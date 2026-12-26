@@ -1528,6 +1528,14 @@ returned by `compiler/syntax.rv`. A visible collection binding requires
 a complete constructor suffix. Keep incomplete expressions and truncated
 assignment operators in the generated cases.
 
+Run `python3 tools/contracts.py compiler.dispatch compiler.record_metadata compiler.reads compiler.transfers --stage 2 --cases 512 --seed 1223137`.
+Count dependency lookups as well as emitted names. A repeated lookup
+can be hidden by the output set. Pair generic names and bounds only
+over the shared prefix for readers and writers. Verify both the name
+table and the field count because aliases share a positional slot.
+Keep truncated comparisons in `trials` so the out-of-range returns
+are exercised with generated inputs.
+
 Run `python3 tools/contracts.py compiler.transfers compiler.reads --seed 961711 --cases 1024`
 and `python3 tests/stages/value_transfers.py`. The return and last-input scans
 in `compiler/transfers.rv` include a token at distance 64. The local-list

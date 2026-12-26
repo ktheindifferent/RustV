@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use std task;
 use std test;
 
 fn test_compiler_saved_receiver() -> result<unit> {
@@ -149,11 +150,16 @@ fn test_compiler_target_columns() -> result<unit> {
 }
 
 fn test_compiler_embedded_imports() -> result<unit> {
-    test.equal(embedded_imports([], |name| [name]), []);
     trials(|n| {
         let shared = "base" + int_text(n);
         let roots = ["host", "app", "theme", "app"];
+        let visits: task.Slot<text> = task.slot();
+        let expected = ["app", shared, "theme", "host"];
         let order = embedded_imports(roots, |name| {
+            let pos = task.slot_read(visits).revision;
+            test.expect(pos < list_len(expected), "duplicate dependency lookup");
+            test.equal(name, expected[pos]);
+            test.expect(task.slot_publish(visits, pos, name), "visit order");
             match name {
                 "app" { ["theme", shared, "app"] }
                 "theme" { [shared, "app"] }
@@ -161,7 +167,12 @@ fn test_compiler_embedded_imports() -> result<unit> {
                 _ { [shared] }
             }
         });
-        test.equal(order, ["app", shared, "theme", "host"]);
+        test.equal(order, expected);
+        test.equal(task.slot_read(visits).revision, list_len(expected));
+        test.equal(embedded_imports([], |name| {
+            test.expect(false, "dependency lookup without a root");
+            [name]
+        }), []);
         test.equal(embedded_imports([shared, shared], |s| [s]), [shared]);
         ok(())
     })

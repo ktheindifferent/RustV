@@ -3258,6 +3258,32 @@ next argument. A predicate must use the original value. An indexed read
 returns the original byte or the sentinel `256` outside its bounds.
 The replacement must still take effect exactly once.
 
+## Check compiler scans and record layouts
+
+```sh
+python3 tools/contracts.py compiler.transfers compiler.reads compiler.dispatch compiler.record_metadata --stage 2 --cases 512 --seed 1223137
+python3 tests/stages/schema_migration.py
+```
+
+The [transfer tests](../tests/contracts/compiler/transfers.rv) move the
+closing token across each scan limit. A final match can close 384 tokens
+after its subject. An index can close 16 tokens after the opening bracket.
+The field scan examines offsets 0 through 127 after the declaration.
+The [comparison tests](../tests/contracts/compiler/reads.rv) try the
+first absent token, the following token and the largest integer.
+
+The [import tests](../tests/contracts/compiler/dispatch.rv) count every
+lookup in a graph with repeated roots, shared dependencies and a cycle.
+Each name must be requested once, in traversal order. With no roots
+there must be no lookups.
+
+The [record tests](../tests/contracts/compiler/record_metadata.rv)
+supply different numbers of generic names and bounds to the reader
+and writer. They check that aliases map to the same position, an
+absent optional field uses its default and an absent required field
+reports the correct name or index. The migration test runs compiled
+programs against earlier and later record layouts.
+
 ## Check arguments beside enum variants
 
 Run `python3 tools/contracts.py compiler.reads --stage 2 --cases 1024 --seed 1131137`.

@@ -537,11 +537,18 @@ fn test_compiler_literal_byte_offsets() -> result<unit> {
 
 fn test_compiler_comparison_bounds() -> result<unit> {
     let sample = ["return", "s", "==", "t", ";"];
-    for i in [5, 6, MAX_INT] {
-        test.expect(!read_left_edge(sample, i) && !read_right_edge(sample, i) &&
-                    !read_comparator(sample, i), "delimiter outside the file");
-    }
     trials(|n| {
+        let prefix = sample[..n % 6];
+        let size = list_len(prefix);
+        for i in [size, size + 1, MAX_INT] {
+            test.expect(!read_left_edge(prefix, i) && !read_right_edge(prefix, i) &&
+                        !read_comparator(prefix, i), "delimiter outside the file");
+        }
+        // A valid delimiter may appear after an arbitrary offset.
+        let pos = n % 19;
+        let tokens = [..["."; pos], "return", ">=", ";"];
+        test.expect(read_left_edge(tokens, pos) && read_comparator(tokens, pos + 1) &&
+                    read_right_edge(tokens, pos + 2), "missing delimiter at a valid offset");
         for (first, stop) in [(0, 1), (1, 1), (3, 2), (1, 5), (1, MAX_INT), (MAX_INT, n)] {
             test.expect(!read_comparison(sample, first, stop, |i| {
                 test.expect(false, "invalid interval queried bindings");

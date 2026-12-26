@@ -9,6 +9,7 @@ fn test_compiler_record_parameter_prefix() -> result<unit> {
         let mut names = ["rv_A"];
         let mut bounds = [owned];
         let mut expected = list<text>();
+        let mut write = list<text>();
         for i in 0..(n % 13) {
             let name = "rv_T" + int_text(i);
             push(names,name);
@@ -18,19 +19,22 @@ fn test_compiler_record_parameter_prefix() -> result<unit> {
                 _ {
                     push(bounds,name + ": Clone");
                     push(expected,name + ": rustv_modules::serde::Deserialize<'de>");
+                    push(write,name + ": rustv_modules::serde::Serialize");
                 }
             }
         }
-        let target = text_join(expected,",");
-        test.equal(record_bounds(names,bounds,false),target);
         let mut longer = names;
         push(longer,"rv_extra");
-        test.equal(record_bounds(longer,bounds,false),target);
         let mut extra = bounds;
         push(extra,"rv_extra: Clone");
-        test.equal(record_bounds(names,extra,false),target);
-        test.equal(record_bounds(names,[],false),"");
-        test.equal(record_bounds([],bounds,false),"");
+        for writing in [false, true] {
+            let wanted = text_join(if writing { write } else { expected }, ",");
+            test.equal(record_bounds(names, bounds, writing), wanted);
+            test.equal(record_bounds(longer, bounds, writing), wanted);
+            test.equal(record_bounds(names, extra, writing), wanted);
+            test.equal(record_bounds([], bounds, writing), "");
+            test.equal(record_bounds(names, [], writing), "");
+        }
         ok(())
     })
 }
@@ -65,6 +69,8 @@ fn test_compiler_record_writer() -> result<unit> {
         test.expect(text_contains(code, " for rv_A" + applied + " where " + bound + " {"),"writer bounds");
         let output = "record = output.serialize_struct(\"rv_A\"," + size + ")?; " + writes + "record.end()";
         test.expect(text_contains(code,output),"size and field order");
+        let binding = if count == 0 { "let record = " } else { "let mut record = " };
+        test.expect(text_contains(code, binding + "output.serialize_struct("), "writer mutability");
         let plain = render_record_writer("B", "", "", [], [], []);
         test.expect(text_contains(plain," for rv_B {") && text_contains(plain,"let record = "),"empty object");
         ok(())
@@ -87,7 +93,15 @@ fn test_compiler_record_reader() -> result<unit> {
         let code = render_record_reader(label,"<rv_T>",["rv_T"],["rv_T: Clone"],fields,strict);
         test.expect(text_contains(code,"impl<'de,rv_T: Clone> de::Visitor<'de> for Reader<rv_" + label +
             "<rv_T>> where rv_T: rustv_modules::serde::Deserialize<'de>"),"reader bounds");
-        test.expect(text_contains(code,"strict: " + policy),"field policy");
+        // Wire aliases share a slot. The positional count excludes them.
+        let extra = if n % 3 == 0 { "" } else { ",\"key\"" };
+        let names = "const NAMES: &[&str] = &[" + text_join(aliases,",") + extra + "];";
+        test.expect(text_contains(code,names),"wire names");
+        let shape = "names: NAMES, count: " + int_text(list_len(fields)) + ", strict: " + policy;
+        test.expect(text_contains(code,shape),"field policy");
+        let message = "return Err(de::Error::invalid_length(" + int_text(n) + ",&\"" + header + "\"))";
+        test.equal(record_missing(first,n,header,true),message);
+        test.equal(record_missing(other,n,header,false),"fallback()");
         test.expect(text_contains(code,text_join(aliases,"|") + " => Some(0)"),"alternative spellings");
         test.expect(text_contains(code,"duplicate_field(\"value\")"),"canonical errors");
         let bad = record_missing(first,0,header,true);
