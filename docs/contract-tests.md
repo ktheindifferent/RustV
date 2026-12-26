@@ -126,7 +126,10 @@ A line or outcome reached only by a fixed example still leaves a gap.
 If all cases pass but coverage falls short, expand **Unmet requirements**.
 Choose **Review compiler gaps** to show only functions missed in trials
 and open the first gap. **Review missing calls** and **Review source gaps**
-take you to the source list. Select a function or helper there to see the
+take you to the source list. Search for a file, function or probe name
+across all groups. Each group displays up to 50 entries per page.
+Use the arrows or choose a range to see more. **Clear** restores the
+first page of every group. Select a function or helper to see the
 suites that exercise it and copy a command to run them. Some files
 have several entries under **Shared across targets**. For example,
 `glob.paths` opens tests that use the SDK, and `core/glob.rv/paths`

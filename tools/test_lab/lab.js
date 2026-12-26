@@ -545,13 +545,84 @@ document.addEventListener('DOMContentLoaded', () => {
     lookup.showModal();
     suites.scrollTop = 0;
   }
+  function preparePages(container, pages) {
+    const page = pages.querySelector('select');
+    const [prev, next] = pages.querySelectorAll('button');
+    const size = 50;
+    let matches = [];
+    function display(index) {
+      const start = index * size;
+      page.selectedIndex = index;
+      prev.disabled = index <= 0;
+      next.disabled = start + size >= matches.length;
+      // The other rows remain searchable and available to the function
+      // dialog. Reuse the nodes so expanded details survive a page change.
+      container.replaceChildren(...matches.slice(start, start + size).map(entry => entry.row));
+      container.scrollTop = 0;
+    }
+    page.onchange = () => display(page.selectedIndex);
+    prev.onclick = () => display(page.selectedIndex - 1);
+    next.onclick = () => display(page.selectedIndex + 1);
+    return entries => {
+      matches = entries;
+      pages.hidden = matches.length <= size;
+      page.replaceChildren();
+      for (let i = 0; i < matches.length; i += size) {
+        page.add(new Option((i + 1) + '–' + Math.min(i + size, matches.length)));
+      }
+      display(0);
+    };
+  }
+  function prepareSources(section) {
+    const filter = section.querySelector('.source-filter');
+    const query = filter.querySelector('input'), clear = filter.querySelector('button');
+    const groups = Array.from(section.querySelectorAll('.source-group'), group => {
+      const list = group.querySelector('.chips'), count = group.querySelector('h3 span');
+      const show = preparePages(list, group.querySelector('.path-pages'));
+      // Keep a shared function and its target names on the same page.
+      const entries = Array.from(list.children, row => {
+        const keys = Array.from(row.querySelectorAll('.lookup'), node => node.textContent);
+        if (row.hasAttribute('aria-label')) keys.push(row.getAttribute('aria-label'));
+        return {row, search: keys.join(' ').toLowerCase()};
+      });
+      return {group, count, show, entries};
+    });
+    function apply() {
+      const term = query.value.trim().toLowerCase();
+      let total = 0;
+      for (const {group, count, show, entries} of groups) {
+        const matches = term ? entries.filter(entry => entry.search.includes(term)) : entries;
+        total += matches.length;
+        group.hidden = !matches.length;
+        count.textContent = term ? matches.length + ' of ' + entries.length : entries.length;
+        show(matches);
+      }
+      clear.disabled = !query.value;
+      filter.querySelector('output').textContent = !term ? '' : !total ? 'No matching entries' :
+        total === 1 ? '1 matching entry' : total + ' matching entries';
+    }
+    function reset() {
+      query.value = '';
+      apply();
+    }
+    filter.hidden = !groups.length;
+    query.oninput = apply;
+    clear.onclick = () => { reset(); query.focus(); };
+    reset();
+    const review = $('#review-sources');
+    if (review) review.onclick = () => {
+      reset();
+      section.open = true;
+      section.querySelector('summary').focus({preventScroll: true});
+      section.scrollIntoView({block: 'start'});
+    };
+  }
   function prepareCoverage(section) {
     const area = section.dataset.area;
     const filters = section.querySelector('.path-filters');
-    const query = filters.querySelector('input'), [status, order, page] = filters.querySelectorAll('select');
+    const query = filters.querySelector('input'), [status, order] = filters.querySelectorAll('select');
     const paths = section.querySelector('.paths'), pages = section.querySelector('.path-pages');
-    const [prev, next] = pages.querySelectorAll('button');
-    const size = 50;
+    const show = preparePages(paths, pages);
     const entries = Array.from(paths.children, row => {
       const name = row.dataset.key;
       if (!locations.has(name)) locations.set(name, []);
@@ -610,21 +681,10 @@ document.addEventListener('DOMContentLoaded', () => {
       query.focus({preventScroll: true});
       scope.scrollIntoView({block: 'nearest'});
     };
-    let matches = [];
-    function display(index) {
-      const start = index * size;
-      page.selectedIndex = index;
-      prev.disabled = index <= 0;
-      next.disabled = start + size >= matches.length;
-      // The other rows remain searchable and available to the function
-      // dialog. Reuse the nodes so expanded details survive a page change.
-      paths.replaceChildren(...matches.slice(start, start + size).map(entry => entry.row));
-      paths.scrollTop = 0;
-    }
     function apply() {
       const term = query.value.trim().toLowerCase();
       const filter = status.value;
-      matches = entries.filter(({row, search, lines, outcomes, source: file}) => {
+      const matches = entries.filter(({row, search, lines, outcomes, source: file}) => {
         if ((source && source !== file) || !search.includes(term)) return false;
         if (filter === 'outside') return row.hasAttribute('data-outside');
         if (filter === 'trial-gaps') return lines > 0 || outcomes > 0;
@@ -635,12 +695,7 @@ document.addEventListener('DOMContentLoaded', () => {
       if (key === 'name') matches.sort((a, b) => a.name.localeCompare(b.name));
       if (key === 'lines' || key === 'outcomes') matches.sort((a, b) => b[key] - a[key]);
       section.querySelector('output').textContent = matches.length + ' of ' + entries.length;
-      pages.hidden = matches.length <= size;
-      page.replaceChildren();
-      for (let i = 0; i < matches.length; i += size) {
-        page.add(new Option((i + 1) + '–' + Math.min(i + size, matches.length)));
-      }
-      display(0);
+      show(matches);
     }
     if (area === 'Compiler' && $('#review-compiler')) {
       $('#review-compiler').onclick = () => {
@@ -658,9 +713,6 @@ document.addEventListener('DOMContentLoaded', () => {
       };
     }
     query.oninput = status.onchange = order.onchange = apply;
-    page.onchange = () => display(page.selectedIndex);
-    prev.onclick = () => display(page.selectedIndex - 1);
-    next.onclick = () => display(page.selectedIndex + 1);
     apply();
   }
   // Keep the draw and the value separate. Convert to Number only after
@@ -752,13 +804,8 @@ document.addEventListener('DOMContentLoaded', () => {
     locations.clear();
     prepareInputs();
     for (const section of all('.by-function')) prepareCoverage(section);
-    const review = $('#review-sources');
-    if (review) review.onclick = () => {
-      const section = $('#source-coverage');
-      section.open = true;
-      section.querySelector('summary').focus({preventScroll: true});
-      section.scrollIntoView({block: 'start'});
-    };
+    const sources = $('#source-coverage');
+    if (sources) prepareSources(sources);
     const available = new Set(rows.filter(r => r.box).map(r => r.name));
     for (const name of selected) if (!available.has(name)) selected.delete(name);
     const baseline = $('#baseline');

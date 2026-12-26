@@ -725,6 +725,14 @@ def verify_case_sites(work, source, page, fixture):
     assert "core/fixture.rv/&lt;only&gt;" in html and "<tag>" not in html
     if "--browser" in sys.argv:
         (work / "targets.html").write_text(html, encoding="utf-8")
+    # The raw HTML must include every entry even when browser paging is off.
+    extra = [f"core/demo.rv/entry{i:03}" for i in range(102)]
+    render(refs, sources=dict(sources, missing=extra + [missing], total=sources["total"] + len(extra)))
+    html = page.read_text(encoding="utf-8")
+    assert "id='source-search'" in html and "id='source-clear'" in html
+    assert html.count(">core/demo.rv/entry") == len(extra) and ">io.write</button>" in html
+    if "--browser" in sys.argv:
+        (work / "source-pages.html").write_text(html, encoding="utf-8")
     for changes in ({body: []}, {body: ["bytes.len"]}, {body: ["bytes.len"] * 2},
                     {missing: [""]}, {missing: ["bytes.len"]}, {"not.listed": ["other.name"]}):
         render(refs, b"Invalid RustV source targets", dict(sources, targets={**targets, **changes}))

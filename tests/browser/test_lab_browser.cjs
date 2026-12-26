@@ -304,6 +304,49 @@ async function test(browser) {
     }
     await page.setViewportSize({width: 1280, height: 800});
 
+    await page.goto(pathToFileURL("source-pages.html").href);
+    await page.click("#source-coverage > summary");
+    const missing = page.locator(".source-group").filter({hasText: "No test reached these functions"});
+    const ranges = missing.locator("select");
+    const entries = missing.locator(".chips > *");
+    assert.deepEqual(await ranges.locator("option").allTextContents(), ["1–50", "51–100", "101–103"]);
+    assert.equal(await entries.count(), 50);
+    assert.ok(await missing.getByRole("button", {name: "Previous page"}).isDisabled());
+    await missing.getByRole("button", {name: "Next page"}).click();
+    assert.equal(await entries.first().textContent(), "core/demo.rv/entry050");
+    await ranges.selectOption({index: 2});
+    assert.equal(await entries.count(), 3);
+    assert.ok(await missing.getByRole("button", {name: "Next page"}).isDisabled());
+    assert.equal(await entries.last().locator(".lookup").textContent(), "io.write");
+    for (const width of [1280, 390, 320]) {
+        await page.setViewportSize({width, height: 640});
+        assert.ok(await page.evaluate(() => Array.from(document.querySelectorAll(
+            "#source-coverage, .source-filter, .source-heading, .sources .chips"
+        )).every(node => node.scrollWidth <= node.clientWidth + 1)), width);
+    }
+    await page.fill("#source-search", "  DEMO.rv/entry0  ");
+    assert.equal(await missing.locator("h3 span").textContent(), "100 of 103");
+    assert.equal(await entries.first().textContent(), "core/demo.rv/entry000");
+    await page.fill("#source-search", "streams.rv");
+    assert.equal(await entries.count(), 1);
+    assert.ok(await ranges.isHidden());
+    await page.fill("#source-search", "bytes.len");
+    assert.ok(await missing.isHidden());
+    const pair = page.locator(".source-group:visible .source-targets");
+    assert.deepEqual(await pair.locator(".lookup").allTextContents(), ["bytes.len", "core/bytes.rv/len"]);
+    await pair.getByRole("button", {name: "bytes.len"}).click();
+    assert.equal(await page.textContent("#function-name"), "bytes.len");
+    await page.keyboard.press("Escape");
+    await page.fill("#source-search", "<not present>");
+    assert.equal(await page.textContent(".source-filter output"), "No matching entries");
+    assert.equal(await page.locator(".source-group:visible").count(), 0);
+    await page.click("#source-clear");
+    assert.equal(await page.inputValue("#source-search"), "");
+    assert.ok(await page.locator("#source-search:focus").count());
+    assert.equal(await entries.count(), 50);
+    assert.equal(await missing.locator("h3 span").textContent(), "103");
+    await page.setViewportSize({width: 1280, height: 800});
+
     await page.goto(pathToFileURL("linked.html").href);
     await inspect(page, "bytes.len");
     assert.match(await page.textContent("#function-summary"), /2 tests reference it · 1 matched during trials/);
@@ -337,9 +380,11 @@ async function test(browser) {
         await page.fill("#path-search", "absent");
         await page.click("#review-sources");
         assert.ok(await page.locator("#source-coverage > summary:focus").count());
+        assert.equal(await page.inputValue("#source-search"), "");
         await page.click("#source-coverage .lookup");
         assert.equal(await page.textContent("#function-name"), "lantern.example");
         await page.keyboard.press("Escape");
+        await page.fill("#source-search", "absent");
     }
     await page.setViewportSize({width: 1280, height: 800});
     await page.goto(pathToFileURL("paths.html").href);

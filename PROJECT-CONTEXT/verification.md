@@ -1787,6 +1787,10 @@ its source key. The SDK uses its public name. Keep the keys separate in
 [the Test Lab view](../tools/test_lab/view.rv) so one copy cannot claim a
 trial hit or replay from the other. Check with `python3 tools/contracts.py stdlib.glob stdlib.glob_collect --sdk-coverage --stage 2 --cases 32`
 and `python3 tests/test_lab.py --browser`. Older reports omit the map.
+Source search uses the complete entry list in each group. Keep a shared
+function and all its lookup buttons together when filtering or paging.
+The 103-entry browser fixture checks the final page, a name on a hidden
+page and clearing the search. Raw HTML retains every entry.
 
 Run `python3 tools/contracts.py stdlib.git stdlib.test --cases 256 --seed 761399`
 after editing Git or the assertion library. Keep `git_history` in
