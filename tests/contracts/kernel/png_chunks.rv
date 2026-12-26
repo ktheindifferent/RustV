@@ -1,0 +1,222 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use native;
+
+// Supply the chunk payload at pos+8. Repair the CRC even on deliberately
+// invalid headers so the decoder has to check the fields themselves.
+fn fixture_png_chunk(native.Buffer file, int pos, native.View tag, int count) -> int {
+    native.put_uint(file,pos,count,4,false);
+    native.copy(file,pos+4,tag,0,4);
+    let crc = native.crc32(native.slice(native.view(file),pos+4,4+count));
+    native.put_uint(file,pos+8+count,crc,4,false);
+    pos+12+count
+}
+
+fn fixture_png_header(native.Buffer file, int w, int h, int depth, int kind, int passes) {
+    native.copy(file,0,hex"89504e470d0a1a0a",0,8);
+    native.put_uint(file,16,w,4,false);
+    native.put_uint(file,20,h,4,false);
+    native.put_u8(file,24,depth);
+    native.put_u8(file,25,kind);
+    native.put_uint(file,26,passes,3,false);
+    fixture_png_chunk(file,8,b"IHDR",13);
+}
+
+// One uncompressed DEFLATE block. The first row starts at pos+15.
+fn fixture_png_end(native.Buffer file, int pos, int count) -> native.View {
+    native.copy(file,pos+8,hex"780101",0,3);
+    native.put_uint(file,pos+11,count,2,true);
+    native.put_uint(file,pos+13,65535-count,2,true);
+    let raw = native.slice(native.view(file),pos+15,count);
+    native.put_uint(file,pos+15+count,native.adler32(raw),4,false);
+    let end = fixture_png_chunk(file,pos,b"IDAT",count+11);
+    let size = fixture_png_chunk(file,end,b"IEND",0);
+    native.slice(native.view(file),0,size)
+}
+
+// Classify each destination directly, independently of the decoder's
+// per-pass origin, width, height and stride calculations.
+fn fixture_adam7(int x, int y) -> int {
+    if y%2!=0 { return 6; }
+    if x%2!=0 { return 5; }
+    if y%4!=0 { return 4; }
+    if x%4!=0 { return 3; }
+    if y%8!=0 { return 2; }
+    if x%8!=0 { return 1; }
+    0
+}
+
+fn fixture_rgb(int index) -> int {
+    (index<<16) | ((255-index)<<8) | (index^85)
+}
+
+export fn test_kernel_png_passes(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let w = if n%7==0 { 1 } else { 1+_draw(n,0)%13 };
+    let h = if n%11==0 { 1 } else { 1+_draw(n,1)%12 };
+    let kind = match n%3 { 0 { 3 } 1 { 0 } _ { 2 } };
+    let depth = if kind==2 { 8 } else { 1<<(_draw(n,2)%4) };
+    let limit = 1<<depth;
+    let key = _draw(n,3)%limit;
+    let file = native.region(work,0,2048);
+    let bytes = 4*w*h;
+    let pixels = native.region(work,2064,bytes);
+    fixture_png_header(file,w,h,depth,kind,1);
+    let mut pos = 33;
+    if kind==3 {
+        for i in 0..limit { native.put_uint(file,pos+8+3*i,fixture_rgb(i),3,false); }
+        pos = fixture_png_chunk(file,pos,b"PLTE",3*limit);
+        native.put_u8(file,pos+8,17);
+        pos = fixture_png_chunk(file,pos,b"tRNS",1);
+    } else if kind==0 {
+        native.put_uint(file,pos+8,key,2,false);
+        pos = fixture_png_chunk(file,pos,b"tRNS",2);
+    } else {
+        native.put_uint(file,pos+8,key,2,false);
+        native.put_uint(file,pos+10,255-key,2,false);
+        native.put_uint(file,pos+12,key^85,2,false);
+        pos = fixture_png_chunk(file,pos,b"tRNS",6);
+    }
+    let mut next = pos+15;
+    for pass in 0..7 {
+        for y in 0..h {
+            let mut columns = 0;
+            for x in 0..w {
+                if fixture_adam7(x,y)!=pass { continue; }
+                if columns==0 {
+                    native.put_u8(file,next,0);
+                    next += 1;
+                }
+                let sample = (key+x+y*w)%limit;
+                if kind==2 {
+                    native.put_uint(file,next,fixture_rgb(sample),3,false);
+                    next += 3;
+                } else {
+                    // All unused bits are one. They are not extra indices.
+                    let bit = columns*depth%8;
+                    if bit==0 {
+                        native.put_u8(file,next,255);
+                        next += 1;
+                    }
+                    let old = native.u8(native.view(file),next-1);
+                    native.put_u8(file,next-1,old^((limit-1-sample)<<(8-depth-bit)));
+                }
+                columns += 1;
+            }
+        }
+    }
+    let raw = next-pos-15;
+    let png = fixture_png_end(file,pos,raw);
+    let some(info) = native.png_layout(png) else { return violation(report,b"Adam7 header"); };
+    if !info.interlaced || !info.transparency || info.width!=w || info.height!=h ||
+        info.depth!=depth || info.color!=kind || info.pixels!=bytes || info.scratch!=4416+raw {
+        return violation(report,b"Adam7 layout or pass workspace");
+    }
+    let space = native.region(out,0,info.scratch);
+    if native.png_decode(png,false,pixels,native.region(space,0,info.scratch-1)) ||
+        !guard(work,2048) || !guard(out,0) || !native.png_decode(png,false,pixels,space) {
+        return violation(report,b"Adam7 short workspace or decode");
+    }
+    for i in 0..w*h {
+        let sample = (key+i)%limit;
+        let rgb = if kind==0 { sample*255/(limit-1)*0x010101 } else { fixture_rgb(sample) };
+        let alpha = if kind==3 {
+            if sample==0 { 17 } else { 255 }
+        } else if sample==key { 0 } else { 255 };
+        if native.read_uint(native.view(pixels),4*i,4,false)!=some((rgb<<8)|alpha) {
+            return violation(report,b"Adam7 scatter, sample expansion or transparency");
+        }
+    }
+    if !guard(work,2064+bytes) || !guard(native.region(work,2048,16),0) || !guard(out,info.scratch) {
+        return violation(report,b"Adam7 output limits");
+    }
+    0
+}
+
+// Every rejected file has valid chunk checksums. For a bad palette
+// index the layout is still valid, so require failure at decode time.
+export fn test_kernel_png_chunk_limits(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let file = native.region(work,0,256);
+    let pixels = native.region(work,272,4);
+    fixture_png_header(file,1,1,1,3,0);
+    native.put_uint(file,41,0xa4c2e5,3,false);
+    let entry = fixture_png_chunk(file,33,b"PLTE",3);
+    native.put_uint(file,entry+15,0x007f,2,false);
+    let valid = fixture_png_end(file,entry,2);
+    let some(plan) = native.png_layout(valid) else { return violation(report,b"one-entry palette"); };
+    let space = native.region(out,0,plan.scratch);
+    if plan.transparency || !native.png_decode(valid,false,pixels,space) ||
+        !native.equal(native.view(pixels),hex"a4c2e5ff") {
+        return violation(report,b"palette padding bits");
+    }
+    // Alter just one zlib header bit while keeping the outer CRC valid.
+    native.put_u8(file,entry+8,120^(1<<(n%8)));
+    fixture_png_chunk(file,entry,b"IDAT",13);
+    if native.png_layout(valid)!=some(plan) || native.png_decode(valid,false,pixels,space) {
+        return violation(report,b"corrupt zlib header");
+    }
+    native.put_u8(file,entry+16,128+(n%128));
+    let missing = fixture_png_end(file,entry,2);
+    if native.png_layout(missing)!=some(plan) || native.png_decode(missing,false,pixels,space) ||
+        !guard(work,276) || !guard(out,plan.scratch) {
+        return violation(report,b"missing palette entry or output extent");
+    }
+
+    // The last legal area only needs a layout. It must not accept the
+    // small windows previously used for one pixel, even with a valid CRC.
+    native.put_u8(file,entry+16,127);
+    fixture_png_end(file,entry,2);
+    let w = if n%2==0 { 67108864 } else { 8192 };
+    let h = 67108864/w;
+    fixture_png_header(file,w,h,1,3,0);
+    let some(large) = native.png_layout(valid) else { return violation(report,b"pixel area limit"); };
+    if large.width!=w || large.height!=h || large.pixels!=268435456 ||
+        native.png_decode(valid,false,pixels,space) {
+        return violation(report,b"stale PNG dimensions");
+    }
+    fixture_png_header(file,w,h+1,1,3,0);
+    if native.png_layout(valid)!=none() { return violation(report,b"excess PNG area"); }
+    fixture_png_header(file,1,1,1,3,0);
+    native.fill_u8(out,0,plan.scratch,0xa5);
+    native.fill_u8(pixels,0,4,0xa5);
+    let mut pos = entry;
+    match n%18 {
+        0 { fixture_png_header(file,0,1,1,3,0); }
+        1 { fixture_png_header(file,67108865,1,1,3,0); }
+        2 { fixture_png_header(file,1,1,8,5,0); }
+        3 { fixture_png_header(file,1,1,16,3,0); }
+        4 { fixture_png_header(file,1,1,1,3,2); }
+        5 { pos = fixture_png_chunk(file,33,b"PLTE",0); }
+        6 { pos = fixture_png_chunk(file,33,b"PLTE",4); }
+        7 { pos = fixture_png_chunk(file,33,b"PLTE",9); }
+        8 { pos = fixture_png_chunk(file,pos,b"PLTE",3); }
+        9 { pos = fixture_png_chunk(file,pos,b"tRNS",2); }
+        10 {
+            pos = fixture_png_chunk(file,pos,b"tRNS",1);
+            pos = fixture_png_chunk(file,pos,b"tRNS",1);
+        }
+        11 { pos = 33; }
+        12 { pos = fixture_png_chunk(file,pos,b"TEST",1); }
+        13 {
+            pos = fixture_png_chunk(file,pos,b"IDAT",0);
+            pos = fixture_png_chunk(file,pos,b"tEXt",3);
+        }
+        14 {
+            fixture_png_header(file,1,1,8,6,0);
+            pos = fixture_png_chunk(file,33,b"tRNS",2);
+        }
+        15 {
+            fixture_png_header(file,1,1,8,0,0);
+            pos = fixture_png_chunk(file,33,b"tRNS",1);
+        }
+        16 { pos = fixture_png_chunk(file,pos,b"IEND",0); }
+        _ { pos = fixture_png_chunk(file,pos,b"IEND",1); }
+    }
+    native.put_uint(file,pos+15,0,2,false);
+    let invalid = fixture_png_end(file,pos,2);
+    if native.png_layout(invalid)!=none() || native.png_decode(invalid,false,pixels,space) ||
+        !guard(work,256) || !guard(out,0) {
+        return violation(report,b"invalid header, chunk order or size accepted");
+    }
+    0
+}

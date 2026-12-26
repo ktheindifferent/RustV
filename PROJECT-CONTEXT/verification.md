@@ -1409,6 +1409,13 @@ body-only edit could be credited to an old compiler.
 
 Run `python3 tools/contracts.py kernel --stage 2 --sdk-coverage --cases 256 --seed 1295137 --timeout 1200 --report build/contracts/kernel-review.json`
 and `build/contracts/test-lab --verify-checks kernel build/contracts/kernel-review.json`.
+Run `python3 tools/contracts.py kernel.png kernel.png_chunks kernel.png_deflate --stage 2 --seed 1300137 --cases 384 --sdk-coverage --timeout 1200`
+to check the shared PNG code. In `tests/contracts/kernel/png_chunks.rv`,
+classify each pixel by coordinate independently of the decoder's pass
+strides. Update the CRC after changing chunk content so parsing reaches
+the intended check. Query the 64 Mi pixel limit with a header and small
+buffers. The test never needs to allocate a full image at that size.
+
 The manifest uses `kernel.native.` for native entries and `kernel.`
 for the other kernels. Link a function to the case that checks its
 result. For example, `kernel.fields` checks `put_uint` directly while

@@ -140,8 +140,16 @@ export fn test_kernel_png_aliases(int n, native.View data, native.Buffer out,
 export fn test_kernel_png_channels(int n, native.View data, native.Buffer out,
     native.Buffer work, native.Buffer report) -> int {
     let channels = 1+n%4;
-    let w = 1+_draw(n,0)%15;
-    let h = 1+_draw(n,1)%7;
+    // Cover the filter sampler changing from every pixel to a stride.
+    // Keep the input in the first 512 bytes even for RGBA.
+    let w = match n%9 {
+        0 { 63 }
+        1 { 64 }
+        2 { 65 }
+        3 { 128 }
+        _ { 1+_draw(n,0)%15 }
+    };
+    let h = if w>=63 { 1 } else { 1+_draw(n,1)%7 };
     let count = w*h;
     let raw = native.region(work,0,count*channels);
     let src = native.view(raw);
@@ -157,9 +165,10 @@ export fn test_kernel_png_channels(int n, native.View data, native.Buffer out,
     let input = native.slice(native.view(file),0,size);
     let some(header) = native.png_layout(input) else { return violation(report,b"metadata"); };
     let types = array[0,4,2,6];
-    let dst = native.region(work,1024,count*4);
+    let start = 512+space.output;
+    let dst = native.region(work,start,count*4);
     if header.color != types[channels-1] || header.transparency != (channels%2 == 0) ||
-        !native.png_decode(input,false,dst,out) || !guard(work,1024+4*count) ||
+        !native.png_decode(input,false,dst,out) || !guard(work,start+4*count) ||
         !guard(out,header.scratch) { return violation(report,b"header and decode"); }
     let rgba = native.view(dst);
     for i in 0..count {

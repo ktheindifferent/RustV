@@ -2517,7 +2517,14 @@ and the exact inflated byte count. A transparent color has to match
 before a 16-bit sample is reduced to eight bits. Invalid cases include
 corrupt checksums and malformed chunks with valid checksums.
 
-The [kernel PNG checks](../tests/contracts/kernel/png.rv) use the same row code with caller-owned memory. They compare round trips, test independently compressed 16-bit samples and distinguish an invalid filter from a bad checksum. They also check short buffers, overlapping windows and untouched guard bytes. Run `python3 tools/contracts.py kernel.png --stage 2 --cases 900`.
+The [kernel PNG checks](../tests/contracts/kernel/png.rv) use the same row code with caller-owned memory. They compare round trips, test independently compressed 16-bit samples and distinguish an invalid filter from a bad checksum. They also check short buffers, overlapping windows and untouched guard bytes.
+
+The [interlaced fixtures](../tests/contracts/kernel/png_chunks.rv)
+check every pixel after all seven Adam7 passes. They use packed samples,
+nonzero padding, partial palette transparency and transparent colors.
+They also test the last legal pixel count, reject a scratch buffer one
+byte too short and check malformed chunks with valid checksums.
+Run `python3 tools/contracts.py kernel.png kernel.png_chunks kernel.png_deflate --stage 2 --seed 1300137 --cases 384`.
 
 The [JPEG and WebP kernel checks](../tests/contracts/kernel/photo.rv)
 compare libjpeg scan variants, transparent palette colors, a separate
@@ -2924,7 +2931,7 @@ python3 tools/contracts.py kernel --stage 2 --sdk-coverage --cases 256 --seed 12
 build/contracts/test-lab --verify-checks kernel build/contracts/kernel-review.json
 ```
 
-The checks cover 591 functions. They include [stale heap handles](../tests/contracts/kernel/heap.rv),
+The checks include [stale heap handles](../tests/contracts/kernel/heap.rv),
 [work queue tickets](../tests/contracts/kernel/work.rv), [buffer capacities](../tests/contracts/kernel/io.rv)
 and [image row bounds](../tests/contracts/kernel/surface.rv). The
 [packed record](../tests/contracts/kernel/records.rv) and
