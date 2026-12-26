@@ -81,7 +81,9 @@ with tempfile.TemporaryDirectory(prefix="Lantern games ") as tmp:
     project = root / "Begin here"
     call("new", "--lantern", project)
     source = project / "main.rv"
-    starter = {source: source.read_bytes(), project / "RustV.toml": (project / "RustV.toml").read_bytes()}
+    starter = {source: source.read_bytes(), project / "RustV.toml": (project / "RustV.toml").read_bytes(),
+               project / ".gitignore": b"/.env\n/.env.*\n!/.env.example\n"}
+    assert {p: p.read_bytes() for p in project.iterdir()} == starter
     preserved = root / "earlier.html"
     preserved.write_text("keep")
     invalid = root / "invalid.rv"
