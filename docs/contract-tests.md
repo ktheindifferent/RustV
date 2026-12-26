@@ -2578,6 +2578,13 @@ terminal palette slot. Other trials sample the palette, expand short
 hexadecimal values by hand, try malformed exponent and separator
 sequences and rotate colors by arbitrary floating-point bit patterns.
 
+Run `python3 tools/contracts.py stdlib.color --from-input 0 --cases 256`
+to compare compact and spaced output in all ten formats across every
+alpha byte. The [color tests](../tests/contracts/stdlib/color.rv) also
+check a fractional opacity that rounds to one. The terminal trials
+combine foreground, background, bold, italic and underline, check the
+exact escape sequence and require a final reset after the original text.
+
 To check color ordering, run
 `python3 tools/contracts.py stdlib.color --stage 2 --seed 872120 --cases 512`.
 The [palette property](../tests/contracts/stdlib/color.rv) compares each

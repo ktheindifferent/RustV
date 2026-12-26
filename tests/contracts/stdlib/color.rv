@@ -225,3 +225,94 @@ fn test_color_generated_palettes() -> result<unit> {
         ok(())
     })
 }
+
+// Byte alpha has an odd denominator so it never lands on a half
+// thousandth. Round with integers and strip trailing decimal places.
+fn color_opacity(int byte) -> text {
+    let scaled = (byte*1000+127)/255;
+    if scaled == 0 { return "0"; }
+    if scaled == 1000 { return "1"; }
+    if scaled%100 == 0 { return "0."+int_text(scaled/100); }
+    if scaled%10 == 0 {
+        let digits = scaled/10;
+        return f"0.{digits:02}";
+    }
+    f"0.{scaled:03}"
+}
+
+fn test_color_output_formats() -> result<unit> {
+    trials(|n| {
+        // Keep the coordinates of the media example fixed while
+        // sweeping every alpha byte, both separators and tag casing.
+        let byte = n & 255;
+        let value = c.from_rgba(0x143f8500 | byte);
+        for compact in [true,false] {
+            let sep = if compact { "," } else { ", " };
+            for (name,tag,fields) in [
+                ("rGb","rgb",["20","63","133"]),
+                ("RGB-FLOAT","rgb",["0.078","0.247","0.522"]),
+                ("HSL","hsl",["217","73.9%","30.0%"]),
+                ("hSv","hsv",["217","85.0%","52.2%"]),
+                ("LAB","Lab",["28","13","-43"]),
+                ("lch","LCh",["28","45","287"]),
+                ("OkLab","OkLab",["0.3823","-0.0222","-0.1250"]),
+                ("okLCH","OkLCh",["0.3823","0.1269","259.9433"])
+            ] {
+                let has_suffix = tag == "rgb" || tag == "hsl" || tag == "hsv";
+                let suffix = if byte < 255 && has_suffix { "a" } else { "" };
+                let alpha = if byte < 255 { sep+color_opacity(byte) } else { "" };
+                test.equal(c.format(value,name,compact),
+                    ok(tag+suffix+"("+text_join(fields,sep)+alpha+")"));
+            }
+            let hash = if compact { "" } else { "#" };
+            let digits = if byte < 255 { f"{byte:02x}" } else { "" };
+            test.equal(c.format(value,"Hex",compact),ok(hash+"143f85"+digits));
+            test.equal(c.format(value,"CmYK",compact),
+                ok("cmyk("+text_join(["85","53","0","48"],sep)+")"));
+            let bad = "lab\0"+sample_text(n);
+            test.equal(c.format(value,bad,compact),err("unknown color format: "+bad));
+        }
+        // Alpha can round to one without making the color opaque.
+        for (opacity,expected) in [(0.9994f64,"rgba(0,0,0,0.999)"),(0.9996f64,"rgba(0,0,0,1)"),
+                                   (1f64,"rgb(0,0,0)"),(2f64,"rgb(0,0,0)")] {
+            let ink = c.make("rgb",0f64,0f64,0f64,opacity)?;
+            test.equal(c.format(ink,"rgb",true),ok(expected));
+        }
+        ok(())
+    })
+}
+
+fn test_color_paint_sequences() -> result<unit> {
+    trials(|n| {
+        let content = sample_text(n);
+        let r = draw(n,0) & 255;
+        let g = draw(n,1) & 255;
+        let b = draw(n,2) & 255;
+        let front = if n & 1 == 0 { none::<c.Value>() } else { some(c.rgb(r,g,b)) };
+        let back = if n & 2 == 0 { none::<c.Value>() } else { some(c.rgb(b,r,g)) };
+        let bold = n & 4 != 0;
+        let italic = n & 8 != 0;
+        let underline = n & 16 != 0;
+        let mut codes = list<text>();
+        if n & 1 != 0 { push(codes,f"38;2;{r};{g};{b}"); }
+        if n & 2 != 0 { push(codes,f"48;2;{b};{r};{g}"); }
+        for i in 0..3 { if n & (4 << i) != 0 { push(codes,["1","3","4"][i]); } }
+        let prefix = if list_len(codes) == 0 { "0" } else { text_join(codes,";") };
+        for mode in ["24bit","truecolor"] {
+            test.equal(c.paint(content,front,back,mode,bold,italic,underline),
+                ok("\x1b["+prefix+"m"+content+"\x1b[0m"));
+        }
+        // The fixed cube begins at 16. Red, green and blue use steps
+        // of 36, 6 and 1 with the highest intensity at coordinate 5.
+        let (word,index) = [(0,16),(0xff0000,196),(0x00ff00,46),(0x0000ff,21),(0xffffff,231)][n%5];
+        let color = c.from_rgb(word);
+        test.equal(c.ansi_index(color),index);
+        test.equal(c.paint(content,some(color),some(color),"8bit",false,false,false),
+            ok(f"\x1b[38;5;{index};48;5;{index}m"+content+"\x1b[0m"));
+        test.equal(c.paint(content,front,back,"off",bold,italic,underline),ok(content));
+        let invalid = "8bit\0"+content;
+        test.equal(c.paint(content,front,back,invalid,bold,italic,underline),
+            err("unknown color mode: "+invalid));
+        ok(())
+    })
+}

@@ -493,6 +493,12 @@ names. Check both the module mapping and the direct calls. A probe may
 record a hit even if the suite omits the function from its report.
 
 Run `python3 tools/contracts.py stdlib.color stdlib.color_input stdlib.palette --stage 2 --cases 512 --seed 872120 --sdk-coverage --timeout 1200`.
+Run `python3 tools/contracts.py stdlib.color --from-input 0 --cases 256`
+for every byte opacity and all 32 combinations of terminal layers and
+style flags. `test_color_output_formats` uses the fixed coordinates in
+`tests/programs/media/color_core.rv` and integer rounding for alpha.
+The terminal test uses the fixed color cube, avoiding configurable slots.
+
 The public palette property recomputes distances over the whole chosen
 prefix and allows ties within one thousandth. Run the 300,000-step
 search only at input zero. Its unfixed swatch depends on host entropy.
