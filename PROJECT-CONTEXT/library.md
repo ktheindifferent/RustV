@@ -744,7 +744,18 @@ of one in `tests/programs/math/integer_math.rs`.
 
 The slice and static library generators share `scalar_prelude` in
 `bootstrap/abi.rs`. An unqualified `sqrt` pulls in `math_algorithms`
-even without a module import. Reuse `sqrt64` between precisions.
+even without a module import. In `core/math/elementary.rv`, keep
+`_sqrt_single` in binary32 for normal positive inputs. Halving the biased
+bits gives an estimate whose largest relative error occurs near two.
+Three averages land within one step. In final-place units the two squared
+midpoints are `n*n ± n + 1/4`. Comparing the 48-bit scaled integer avoids
+double rounding. Include a carry into the next exponent when recovering
+`n`. The remaining inputs use the double-precision implementation.
+Run `make check-scalar-roots` for every significand at both exponent
+parities and `build/check-square-roots --all` for the full binary32 domain.
+Both compare the generated slice library with the native square root.
+`tests/contracts/stdlib/math_f32.rv` checks both corrections against
+independently squared midpoints.
 `python3 tests/interop/native_library.py` links the generated code and
 checks the sign, exponent boundaries and NaN behavior in a `no_std` host.
 

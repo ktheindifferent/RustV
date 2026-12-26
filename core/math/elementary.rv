@@ -43,11 +43,31 @@ fn sqrt64(f64 value) -> f64 {
     raw.from_bits64((rounded - 0x3ff0000000000000) + ((exponent >> 1) << 52))
 }
 
-// An f32 input has at most 24 significant bits. A squared midpoint
-// between adjacent f32 roots has at most 50. The extra precision in
-// binary64 keeps the root on the correct side before narrowing.
+// For a positive normal input the root and every iterate are normal.
+// Halving the biased bit pattern gives a seed within 6.1% of the root.
+// Three averages bring it within one binary32 step. Decide which side
+// of the rounding boundary it lies on with integers, without f64 division.
 fn _sqrt_single(f32 value) -> f32 {
-    raw.narrow(sqrt64(raw.widen(value)))
+    let word = raw.bits(value);
+    if word < 0x800000 || word >= 0x7f800000 {
+        // Preserve signed zero, NaN payloads and the subnormal path.
+        return raw.narrow(sqrt64(raw.widen(value)));
+    }
+    let mut estimate = raw.from_bits((word >> 1) + 0x1fc00000);
+    for _ in 0..3 { estimate = 0.5f32 * (estimate + value / estimate); }
+
+    // Measure the root in units of the result's last place. The input
+    // in squared units fits in 48 bits. Include a possible carry into
+    // the next exponent when the estimate lands on a power of two.
+    let exponent = (word >> 23) + 127;
+    let scaled = ((word & 0x7fffff) | 0x800000) << (23 + (exponent & 1));
+    let candidate = raw.bits(estimate);
+    let n = candidate - (((exponent >> 1) - 1) << 23);
+    let square = n * n;
+    // (n ± 1/2)^2 = n^2 ± n + 1/4. The integer input cannot be a tie.
+    if scaled > square + n { return raw.from_bits(candidate + 1); }
+    if scaled <= square - n { return raw.from_bits(candidate - 1); }
+    estimate
 }
 
 // Compute a two-component norm with a correction for squared-sum rounding error.

@@ -7,6 +7,13 @@ build/librustv_sys.rlib: native/sys.rs native/statvfs.c build/toolchain.id
 	$(AR) rcs build/librvstat.a build/rvstat.o
 	rustc --edition=2021 --crate-type=rlib --crate-name rustv_sys -L native=build native/sys.rs -o $@
 
+.PHONY: check-scalar-roots
+check-scalar-roots: build/rustv2 build/rustv-import
+	build/rustv2 emit-sync --slices tests/programs/math/root_function.rv -o build/root_library.rs
+	build/rustv2 project lower tests/programs/math/root_compare.rv >build/root_compare.rs
+	rustc --edition=2024 -O -Dwarnings build/root_compare.rs -o build/check-square-roots
+	build/check-square-roots
+
 .PHONY: bootstrap-report
 bootstrap-report: build/rustv2
 	python3 tools/bootstrap_report.py
@@ -23,7 +30,7 @@ check-project-tools: compiler build/rustv2
 	build/rustv2 mcp --stdio --project "$$work/demo" < tests/stages/project/requests.jsonl > "$$work/replies"; \
 	build/rustv1 run tests/stages/project/replies.rv -- "$$work/replies"
 
-check-bootstrap: compiler build/rustv2 build/sdl_slices.rs build/sound.rs build/light_pass.rs build/lantern_api.rs bootstrap-report check-project-tools
+check-bootstrap: compiler build/rustv2 check-scalar-roots build/sdl_slices.rs build/sound.rs build/light_pass.rs build/lantern_api.rs bootstrap-report check-project-tools
 	cmp build/sdk_image.rs build/sdk_image-stage2.rs
 	build/rustv2 --emit-embedded-sdk -o build/sdk_image-stage3.rs
 	cmp build/sdk_image-stage2.rs build/sdk_image-stage3.rs

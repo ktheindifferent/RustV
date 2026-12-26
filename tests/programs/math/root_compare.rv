@@ -1,0 +1,37 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Compare the generated scalar library with the target's f32 square root.
+include!("root_library.rs");
+
+/// Require identical results including signed zero. NaN payload propagation
+/// is platform-specific, so compare the classification of those results.
+#[inline]
+fn compare(u32 word) {
+    let input = f32::from_bits(word);
+    let expected = input.sqrt();
+    let actual = rustv::rv_root(input);
+    if expected.is_nan() {
+        assert!(actual.is_nan(), "non-NaN root for {word:08x}");
+    } else {
+        assert_eq!(actual.to_bits(), expected.to_bits(), "root for {word:08x}");
+    }
+}
+
+/// Scaling a positive normal input by four doubles its root. Two adjacent
+/// exponent fields cover every significand at both exponent parities.
+fn main() {
+    if std::env::args().nth(1).as_deref() == some("--all") {
+        for word in 0..=u32::MAX { compare(word); }
+        println!("Compared all 4,294,967,296 binary32 inputs");
+        return;
+    }
+    for word in 0x3f800000..0x40800000 { compare(word); }
+    for exponent in 0..256 {
+        for fraction in [0, 1, 0x3fffff, 0x400000, 0x7ffffe, 0x7fffff] {
+            let word = (exponent << 23) | fraction;
+            compare(word);
+            compare(word | 0x80000000);
+        }
+    }
+    println!("Compared 16,777,216 normalized inputs and both signs at every exponent boundary");
+}
