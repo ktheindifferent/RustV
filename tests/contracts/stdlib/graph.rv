@@ -157,3 +157,160 @@ fn test_graph_layers() -> result<unit> {
         ok(())
     })
 }
+
+// A destination can be absent from the adjacency map. It must still
+// survive a disconnection or the removal of its only predecessor.
+fn test_graph_implicit_sinks() -> result<unit> {
+    trials(|n| {
+        let source = n % 65536;
+        let sink = MAX_INT-source;
+        let missing = source+65536;
+        let mut links = map<int,set<int>>();
+        put(links,source,set_from([sink]));
+        let net = g.Graph(links);
+        test.equal(g.nodes(net),[source,sink]);
+        test.equal(g.node_count(net),2);
+        test.expect(g.has_node(net,sink) && !g.has_node(net,missing),"implicit sink");
+        test.equal(g.neighbors(net,sink),list<int>());
+        test.equal(g.predecessors(net,sink),[source]);
+        test.equal(g.sources(net),[source]);
+        test.equal(g.sinks(net),[sink]);
+        test.equal(g.topological(net)?,[source,sink]);
+        test.equal(g.edges(g.transpose(net)),[(sink,source)]);
+        test.equal(g.shortest_path(net,sink,sink),some([sink]));
+        test.equal(g.shortest_path(net,sink,source),none());
+        test.equal(g.nodes(g.remove_node(net,source)),[sink]);
+        let cut = g.disconnect(net,source,sink);
+        test.equal(g.isolated(cut),[source,sink]);
+        test.equal(g.components(cut),[[source],[sink]]);
+        test.equal(g.edges(net),[(source,sink)]);
+
+        let absent = g.routes(net,missing);
+        test.equal(absent.order,list<int>());
+        test.equal(g.depth_first(net,missing),list<int>());
+        test.equal(g.distance(absent,missing),none());
+        test.equal(g.path(absent,missing),none());
+        test.equal(g.layers(absent),list<list<int>>());
+        test.equal(g.within(absent,MAX_INT),list<int>());
+        test.expect(!g.reachable(net,missing,missing),"missing node reached itself");
+        ok(())
+    })
+}
+
+// A corrupt distance cannot be used as an allocation size or walk
+// budget. Keep the predecessor map tiny even at the largest integer.
+fn test_graph_route_bounds() -> result<unit> {
+    trials(|n| {
+        let start = n;
+        let hop = n^1;
+        let finish = n^2;
+        let outside = n^3;
+        let net = g.directed([(start,hop),(hop,finish)]);
+        let search = g.routes(net,start);
+        test.equal(g.path(search,finish),some([start,hop,finish]));
+        let mut distances = search.distances;
+        for length in [0,1,3,MAX_INT-n%8] {
+            put(distances,finish,length);
+            let broken = g.Routes(start,search.order,search.previous,distances);
+            test.equal(g.path(broken,finish),none());
+        }
+        let mut previous = search.previous;
+        put(previous,finish,finish);
+        test.equal(g.path(g.Routes(start,search.order,previous,search.distances),finish),none());
+        put(previous,finish,outside);
+        test.equal(g.path(g.Routes(start,search.order,previous,search.distances),finish),none());
+        let skipped = g.Routes(start,[outside,..search.order],search.previous,search.distances);
+        test.equal(g.layers(skipped),[[start],[hop],[finish]]);
+        test.equal(g.within(skipped,1),[start,hop]);
+        test.equal(g.path(search,finish),some([start,hop,finish]));
+        ok(())
+    })
+}
+
+fn test_graph_component_boundaries() -> result<unit> {
+    trials(|n| {
+        let base = n % 100000;
+        let a = base;
+        let b = base+1;
+        let c = base+2;
+        let d = base+3;
+        let e = base+4;
+        let edges = [(b,a),(a,b),(c,d),(d,c),(d,e),(c,e),(a,d),(b,c),(a,a),(e,e)];
+        let net = g.add_node(g.directed(edges),MAX_INT);
+        let groups = [[a,b],[c,d],[e],[MAX_INT]];
+        test.equal(g.strong_components(net),groups);
+        test.equal(g.components(net),[[a,b,c,d,e],[MAX_INT]]);
+        let folded = g.condensation(net);
+        test.equal(g.nodes(folded),groups);
+        test.equal(g.edges(folded),[([a,b],[c,d]),([c,d],[e])]);
+        test.equal(g.topological(folded)?,groups);
+        test.equal(g.topological_layers(folded)?,[[[a,b],[MAX_INT]],[[c,d]],[[e]]]);
+        test.equal(g.longest_path(folded)?,[[a,b],[c,d],[e]]);
+        test.equal(g.bipartition(net),none());
+        test.equal(g.bipartition(g.directed([(a,b),(a,c),(b,c)])),none());
+        test.equal(g.topological(net),err("graph contains a directed cycle"));
+        test.equal(g.reachable(net,e,a),false);
+        test.equal(g.reachable(net,a,e),true);
+        // The smaller key wins a tie between equal-length routes.
+        let diamond = g.directed([(a,c),(c,e),(a,b),(b,e)]);
+        test.equal(g.shortest_path(diamond,a,e),some([a,b,e]));
+        test.equal(g.topological_layers(diamond)?,[[a],[b,c],[e]]);
+        ok(())
+    })
+}
+
+// With a fixed topological order, every path is one of 31 nonempty
+// subsequences. Enumerate them before asking the library for a route.
+fn test_graph_dag_paths() -> result<unit> {
+    trials(|n| {
+        let keys = [3, 1, MAX_INT, 0, 4];
+        let mut pairs = list<(int, int)>();
+        let mut bit = 0;
+        for i in 0..5 {
+            for j in (i+1)..5 {
+                if n & (1 << bit) != 0 { push(pairs, (keys[i], keys[j])); }
+                bit += 1;
+            }
+        }
+        let mut graph = g.directed(pairs);
+        for k in keys { graph = g.add_node(graph, k); }
+        let mut longest = list<int>();
+        let mut redundant = list<(int, int)>();
+        let mut nearest = map<int, int>();
+        for mask in 1..32 {
+            let route = [for i in 0..5 if mask & (1 << i) != 0 { keys[i] }];
+            let count = list_len(route);
+            let mut valid = true;
+            for j in 1..count {
+                if !list_contains(pairs, (route[j-1], route[j])) { valid = false; }
+            }
+            if !valid { continue; }
+            let end = route[count-1];
+            if route[0] == keys[0] || route[0] == keys[2] {
+                if count-1 < option_unwrap_or(map_get(nearest, end), 5) {
+                    put(nearest, end, count-1);
+                }
+            }
+            if count > 2 { push(redundant, (route[0], end)); }
+            let mut prefer = count > list_len(longest);
+            if count == list_len(longest) {
+                for i in 0..count {
+                    if route[i] == longest[i] { continue; }
+                    prefer = route[i] < longest[i];
+                    break;
+                }
+            }
+            if prefer { longest = route; }
+        }
+        let mut minimal = [for edge in pairs if !list_contains(redundant, edge) { edge }];
+        list_sort(minimal);
+        let reduced = g.reduction(graph)?;
+        test.equal(g.edges(reduced), minimal);
+        test.equal(g.nodes(reduced), [0, 1, 3, 4, MAX_INT]);
+        test.equal(g.longest_path(graph)?, longest);
+        test.equal(g.longest_path(reduced)?, longest);
+        test.equal(g.distances_from(graph, [keys[2], 5, keys[0], keys[2]]), nearest);
+        test.equal(g.distances_from(graph, [5, 5]), map<int, int>());
+        ok(())
+    })
+}

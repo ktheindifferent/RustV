@@ -2129,7 +2129,11 @@ Run `python3 tools/contracts.py --strict --stage 2` after each port. The
 standard library suites now cover the migration inventory. A new public
 RustV name appears as a gap until its own module suite calls it. Prefer
 small independent reference models (see `stdlib/graph.rv` for all-pairs
-distances and `stdlib/ranges.rv` for scheduling). In `stdlib/parallel.rv`
+distances and `stdlib/ranges.rv` for scheduling). In `test_graph_dag_paths`
+the low ten bits select edges in topological order. Keep the node keys out
+of numeric order so that the longest path tie check exercises key ordering.
+Run `python3 tools/contracts.py stdlib.graph --stage 2 --cases 1024 --seed 1240137 --sdk-coverage --timeout 1200`.
+In `stdlib/parallel.rv`
 check the first failing batch, since workers can finish in any order.
 
 Run `python3 tools/contracts.py stdlib.task --stage 2 --cases 128 --seed 934100 --sdk-coverage`

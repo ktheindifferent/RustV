@@ -516,8 +516,20 @@ patterns without exiting the test process.
 
 Each standard library module has its own suite. For example, the
 [graph tests](../tests/contracts/stdlib/graph.rv) compare paths against
-distances computed independently on five nodes. The
-[stream tests](../tests/contracts/stdlib/streams.rv) supply readers that
+distances computed independently on five nodes. For acyclic graphs they
+enumerate the 31 nonempty subsequences of a fixed node order, discard
+paths with missing edges and use the rest to predict the longest path,
+the distance from either of two sources and which edges are redundant.
+They also restore a search with an impossible distance or a broken
+predecessor chain. Replay `18446744073709551615` for a complete acyclic
+graph and `0` for the empty edge set.
+
+```sh
+python3 tools/contracts.py stdlib.graph --stage 2 --cases 1024 --seed 1240137 --sdk-coverage --timeout 1200 --report build/contracts/graph.json
+build/contracts/test-lab --verify-checks stdlib.graph build/contracts/graph.json
+```
+
+The [stream tests](../tests/contracts/stdlib/streams.rv) supply readers that
 return one byte at a time or exceed the requested size. They check
 pending bytes at a buffer threshold and file contents before and after
 a commit or discard. File tests use temporary directories. Generated
