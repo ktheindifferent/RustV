@@ -1,0 +1,54 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Resume a local game from a versioned JSON file in an application directory.
+use lantern_engine::{FileStorage, json};
+
+const SLOT: &str = "saves/夜/slot-1.json";
+const FORMAT: u8 = 1;
+type Checkpoint = (u8, int, int);
+
+/// Start a slot only when the file is absent. Leave invalid and future saves intact.
+fn resume(&FileStorage storage) -> result<Checkpoint, text> {
+    let some(bytes) = storage.read_private(SLOT, 256)? else {
+        return ok((FORMAT, 9007199254740993, 0));
+    };
+    let data = json::from_slice::<Checkpoint>(&bytes).map_err(|e| e.to_string())?;
+    if data.0 != FORMAT { return err("unsupported checkpoint version".into()); }
+    ok(data)
+}
+
+/// Increment the visit counter and replace the old checkpoint after encoding succeeds.
+fn visit(&FileStorage storage) -> result<(int, int), text> {
+    let (version, player, visits) = resume(storage)?;
+    let next = visits.checked_add(1).ok_or("visit counter exhausted")?;
+    let data = json::to_vec(&(version, player, next)).map_err(|e| e.to_string())?;
+    storage.write_private(SLOT, &data)?;
+    ok((player, next))
+}
+
+/// The caller chooses a trusted directory for this application.
+fn main() -> result<(), text> {
+    let root = std::env::args_os().nth(1).ok_or("supply a game data directory")?;
+    let (player, next) = visit(&FileStorage::new(root))?;
+    println!("Player {player}, visit {next}");
+    ok(())
+}
+
+/// Check a reopened slot, the exact integer on disk and rejection before replacement.
+#[test]
+fn preserve_unreadable_checkpoints() {
+    let root = std::env::current_exe().unwrap()
+        .with_file_name(format!("slot check {}", std::process::id()));
+    std::fs::create_dir(&root).unwrap();
+    assert_eq!(visit(&FileStorage::new(&root)).unwrap(), (9007199254740993, 1));
+    let store = FileStorage::new(&root);
+    assert_eq!(visit(&store).unwrap(), (9007199254740993, 2));
+    let path = root.join(SLOT);
+    assert_eq!(std::fs::read(&path).unwrap(), b"[1,9007199254740993,2]");
+    for bad in ["[2,1,0]", "[0]", r#"["x",0,0]"#, "[1,12,18446744073709551615]", &" ".repeat(257)] {
+        store.write_private(SLOT, bad.as_bytes()).unwrap();
+        assert!(visit(&store).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), bad.as_bytes());
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}

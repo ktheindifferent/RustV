@@ -18,6 +18,8 @@ check-lantern: compiler-lantern
 	python3 tests/sdk/sdl_sources.py
 	python3 tests/sdk/launch.py build/lantern-local
 	python3 tests/sdk/lantern.py build/lantern-local
+	build/lantern-local/rustv1 build --lantern-host tests/programs/lantern/checkpoint.rv --test -o build/lantern-checkpoint-test
+	build/lantern-checkpoint-test
 	build/lantern-local/rustv1 test examples/lantern/tern_atlas.rv
 	build/lantern-local/rustv1 test examples/ai/flags.rv examples/ai/flag_lab.rv
 	build/lantern-local/rustv1 test examples/lantern/trace_scope.rv

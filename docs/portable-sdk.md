@@ -346,7 +346,7 @@ pick up the edit or rebuild the whole manifest.
 
 ## Build a local native SDK without Serde
 
-From a source checkout with the native [build prerequisites](../README.md),
+From a source checkout with the native [build prerequisites](getting-started.md#build-from-source),
 run `make direct-sdk`. This builds the native compiler and standard modules
 under `build/direct-sdk/`. RustV programs use the local host
 toolchain. No release archive is created.

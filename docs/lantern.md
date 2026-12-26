@@ -252,6 +252,21 @@ The native SDK enables LanternEngine’s `gltf-import` feature. Call `lantern_en
 
 For an application that also has portable modules, use `rustv1 build -O --lantern-host src/native rustv/*.rv -o game`. The native directory supplies `lib.rv` and the portable modules supply the entry point. Existing `.rs` hosts continue to work. See [native project syntax](native-projects.md). Native modules can call platform APIs and must come from a trusted source.
 
+### Resume a game from a private file
+
+The [checkpoint example](../tests/programs/lantern/checkpoint.rv) saves a format version, player ID and visit count in a JSON array. Run it twice in a new application directory. The second process should print `Player 9007199254740993, visit 2`.
+
+```sh
+build/lantern-local/rustv1 build --lantern-host tests/programs/lantern/checkpoint.rv -o build/checkpoint
+root=$(mktemp -d)
+build/checkpoint "$root"
+build/checkpoint "$root"
+```
+
+`FileStorage::read_private` takes a logical name and a byte limit. Only a missing record starts a new game. The example checks the schema and counter before encoding the next state. `write_private` syncs a sibling file and replaces the prior record. The data is **plaintext**. Use a trusted application directory. On Unix new files request mode 0600 and reads reject files with permissions for other users. Serialize updates to a slot when multiple processes can change the same value.
+
+For native game messages use `lantern_engine::json::from_slice` and `to_vec`. An integer in this codec can use all 64 bits. Send an ID as a string if your peer uses JavaScript numbers. See [message fields and limits](https://github.com/ktheindifferent/LanternEngine/blob/main/docs/json.md) for object records. For browser games with a canvas and SDL input, see [the direct Emscripten player](https://github.com/ktheindifferent/LanternEngine/blob/main/docs/rustv.md). The RustV web worker runs without a window.
+
 ### Use a matching checkout
 
 The engine builder exports the pinned Git object into the build directory. Uncommitted changes stay outside that export. Set `LANTERN_ENGINE_DIR` to use another clone containing the same commit. `RUSTV_SDL_DIR` may point to another checkout containing the exact locked driver and binding sources.
