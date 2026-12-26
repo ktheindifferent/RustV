@@ -1906,6 +1906,25 @@ They check the exact error and reject reads past the terminal event.
 
 ## Check partition tables
 
+Use one report to review the eight modules that read disk images,
+object files, boot archives and firmware. The storage checks also need
+the session suite.
+
+```sh
+python3 tools/contracts.py stdlib.disk stdlib.elf stdlib.fat stdlib.firmware \
+    stdlib.initrd stdlib.pe stdlib.storage stdlib.storage_session stdlib.uefi \
+    --stage 2 --seed 1265137 --cases 256 --sdk-coverage --timeout 1200 \
+    --report build/contracts/boot-storage.json
+build/contracts/test-lab --verify-checks stdlib.disk stdlib.elf stdlib.fat \
+    stdlib.firmware stdlib.initrd stdlib.pe stdlib.storage stdlib.uefi \
+    build/contracts/boot-storage.json
+```
+
+The FAT checks read through the end of a fragmented file and reject
+one extra byte. ELF tests vary the byte order and section table bounds.
+The UEFI linker must reject a different machine, an incomplete file or
+a symbol that only shares the entry point's prefix.
+
 Run `python3 tools/contracts.py stdlib.disk --stage 2 --cases 128 --seed 1084379`.
 The [image tests](../tests/contracts/stdlib/disk.rv) use memory buffers.
 They vary sector sizes from 512 through 4,096 bytes and reverse the

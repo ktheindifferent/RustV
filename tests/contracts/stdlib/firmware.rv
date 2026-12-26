@@ -41,7 +41,29 @@ fn test_firmware_bad_extents() -> result<unit> {
         is_ok(fw.ihex(empty, 256)) || is_ok(fw.ihex(empty, 0)) {
         return err("accepted invalid region or page size");
     }
-    ok(())
+    trials(|n| {
+        let page = 1 << (n%9);
+        let count = 1+draw(n,0)%page;
+        let start = 0x100000000-count;
+        let fill = draw(n,1)%256;
+        let bytes_in = option_ok_or(buf.from_octets([fill^255;count]),"octets")?;
+        let data = fw.image([fw.Region(start,bytes_in)],some(start))?;
+        test.equal((fw.entry(data),fw.size(data)),(some(start),count));
+        test.equal(fw.read(data,start,count,fill)?,bytes_in);
+        let prefix = option_ok_or(buf.from_octets([fill;page-count]),"padding")?;
+        let full = [fw.Region(0x100000000-page,buf.join([prefix,bytes_in],b""))];
+        test.equal(fw.pages(data,page,fill)?,full);
+        test.equal(fw.changed_pages(empty,data,page,fill)?,full);
+        test.equal(fw.changed_pages(data,data,page,fill)?,list<fw.Region>());
+        let extra = buf.join([bytes_in,b"x"],b"");
+        test.expect(is_err(fw.image([fw.Region(start,extra)],none())),"wrapped region");
+        test.expect(is_err(fw.read(data,start,count+1,fill)),"wrapped read");
+        for (width,byte) in [(page,256+fill),(3+2*(n%32767),fill),(MAX_INT,fill)] {
+            test.expect(is_err(fw.pages(data,width,byte)),"invalid page or fill");
+            test.expect(is_err(fw.changed_pages(empty,data,width,byte)),"invalid change request");
+        }
+        ok(())
+    })
 }
 
 fn test_firmware_hex() -> result<unit> {

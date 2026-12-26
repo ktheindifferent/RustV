@@ -903,6 +903,14 @@ and disable the second header to test bounds and UTF-16 validation
 independently of recovery. Check both diagnostic reasons when neither
 copy is usable.
 
+In [the boot and storage run](../docs/contract-tests.md#check-partition-tables),
+check the last sector and the last 32-bit firmware address against
+one extra sector or byte. Keep a valid control after recomputing GPT
+checksums so malformed entries reach the metadata checks. For the
+fragmented FAT16 chain, compare each suffix and exact end read with
+the original content. Include `stdlib.storage_session` when verifying
+the eight modules together.
+
 For FAT directory decoding, compare the [hosted and native readers](kernels.md#freestanding-file-access).
 Run `python3 tools/contracts.py kernel.fat stdlib.fat --stage 2 --sdk-coverage --cases 256 --timeout 720`.
 Check `_fat_oem` in both reports. The same table is compiled in two contexts.

@@ -112,7 +112,21 @@ fn test_disk_reject_malformed() -> result<unit> {
     if is_ok(disk.build(512, ~0, DISK_ID, [])) || is_ok(disk.build(512, 67, DISK_ID, [])) ||
         is_ok(disk.build(512, 128, DISK_ID, [disk.Volume(part, fs)])) ||
         is_ok(disk.parse(fs[1..], 512)) { return err("invalid image size"); }
-    ok(())
+    trials(|n| {
+        let drop = 1 + n%511;
+        let block = 513 + 2*(draw(n,0)%1792);
+        test.expect(is_err(disk.parse(fs[..buf.len(fs)-drop],512)),"partial last sector");
+        test.expect(is_err(disk.parse(fs,block)),"odd sector size");
+        let mut bad = part;
+        bad.start = MAX_INT-n%16;
+        bad.sectors = 17+draw(n,1)%64;
+        test.expect(is_err(disk.build(512,128,DISK_ID,[disk.Volume(bad,b"x")])),"wrapped extent");
+        test.expect(is_err(disk.sectors(fs,512,bad.start,bad.sectors)),"wrapped sector read");
+        let count = n%129;
+        test.equal(disk.sectors(fs,512,128-count,count)?,fs[(128-count)*512..]);
+        test.expect(is_err(disk.sectors(fs,512,128-count,count+1)),"one extra sector");
+        ok(())
+    })
 }
 
 // Keep the checksums valid after tampering. Geometry, Unicode and
@@ -138,7 +152,22 @@ fn test_disk_gpt_metadata_with_valid_checksums() -> result<unit> {
             return err(f"accepted invalid GPT field at {patch.offset}");
         }
     }
-    ok(())
+    trials(|n| {
+        let bad_label = b.uint(second+56,0xdc00+n%1024,2,true)?;
+        let collision = b.uint(second+32,48+draw(n,0)%8,8,true)?;
+        for field in [bad_label,collision] {
+            test.expect(is_err(disk.parse(disk_changed(raw,field)?,512)),"bad checksummed entry");
+        }
+        // A valid change with the same checksums and missing backup must survive.
+        let start = 56+draw(n,1)%30;
+        let updated = disk.parse(disk_changed(raw,b.uint(second+32,start,8,true)?)?,512)?;
+        test.equal((disk.header(updated).primary,disk.header(updated).backup),(true,false));
+        let mut data = disk_data();
+        data.start = start;
+        data.sectors = 86-start;
+        test.equal(disk.partitions(updated),[disk_boot(),data]);
+        ok(())
+    })
 }
 
 fn test_disk_legacy_mbr() -> result<unit> {
@@ -252,6 +281,7 @@ fn test_disk_guid_and_label_limits() -> result<unit> {
     trials(|n| {
         let raw = sample_bytes(n,16);
         let id = disk.decode_guid(raw)?;
+        test.equal(disk.efi_type(),"c12a7328-f81f-11d2-ba4b-00a0c93ec93b");
         let swapped = [3,2,1,0,5,4,7,6,8,9,10,11,12,13,14,15];
         let expected = option_ok_or(buf.from_octets([for i in swapped { raw[i] }]),"bad reference")?;
         test.equal(text_replace(id,"-",""),encoding.hex(expected));

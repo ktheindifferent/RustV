@@ -136,7 +136,21 @@ fn test_elf_reject_corrupt_headers() -> result<unit> {
         is_ok(elf.relocatable64(62, true, [part, part], list<elf.Symbol>(), list<elf.Relocation>())) {
         return err("bad ELF definitions");
     }
-    ok(())
+    trials(|n| {
+        let little = n%2 == 0;
+        let object = elf_fixture(little)?;
+        let size = buf.len(object);
+        let header = elf.header(elf.parse(object)?);
+        test.equal((header.bits,header.little,header.machine),(64,little,62));
+        for offset in [size-1-draw(n,0)%63,size,MAX_INT-draw(n,1)%448] {
+            let changed = b.patch(object,[b.uint(40,offset,8,little)?])?;
+            test.expect(is_err(elf.parse(changed)),"section table outside file");
+        }
+        let short = b.patch(object,[b.uint(58,draw(n,2)%64,2,little)?])?;
+        test.expect(is_err(elf.parse(short)),"short section entry");
+        test.expect(is_err(elf.parse(object[..n%size])),"truncated section table");
+        ok(())
+    })
 }
 
 fn test_elf_generated_mappings() -> result<unit> {

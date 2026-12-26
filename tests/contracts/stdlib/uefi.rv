@@ -103,7 +103,15 @@ fn test_uefi_link_rejects_unsupported_input() -> result<unit> {
             return err("unsupported, overlapping or overflowing relocation");
         }
     }
-    return ok(());
+    trials(|n| {
+        let id = n%65535;
+        let machine = if id >= 62 { id+1 } else { id };
+        let changed = b.patch(good,[b.uint(18,machine,2,true)?])?;
+        test.expect(is_err(uefi.link(changed,"rv_kernel")),"unexpected machine");
+        test.expect(is_err(uefi.link(good[..draw(n,0)%buf.len(good)],"rv_kernel")),"short object");
+        test.expect(is_err(uefi.link(good,f"rv_kernel{n}")),"partial symbol match");
+        ok(())
+    })
 }
 
 fn test_uefi_compatible_runtime_and_archive() -> result<unit> {
@@ -143,6 +151,8 @@ fn test_uefi_generated_handoff() -> result<unit> {
         test.equal(summary.relocations, 2);
         test.equal(summary.entry, 0x2000);
         let default = uefi.defaults();
+        test.equal((default.workspace,default.stack,default.map_capacity,default.emulator),
+                   (4194304,262144,262144,false));
         let stack = 65536 + 4096 * (n % 64);
         let workspace = 4096 * (draw(n, 1) % 80);
         let capacity = 4096 * (1 + draw(n, 2) % 64);

@@ -102,7 +102,24 @@ fn test_fat_fragmented_and_broken_chains() -> result<unit> {
     if is_ok(fat.parse(b.patch(raw, [b.uint(table + 6, 2, 2, true)?])?)) {
         return err("inconsistent mirror");
     }
-    ok(())
+    trials(|n| {
+        let size = buf.len(content);
+        let offset = n%(size+1);
+        let count = draw(n,0)%(size-offset+1);
+        if fat.read_range(split,"FIRST",offset,count)? != content[offset..offset+count] ||
+            fat.read_range(split,"FIRST",offset,size-offset)? != content[offset..] {
+            return err("FAT16 fragmented slice or exact tail");
+        }
+        for (at,amount) in [(offset,size-offset+1),(size+1+n%256,0),(offset,MAX_INT)] {
+            fat_failure(fat.read_range(split,"FIRST",at,amount),"FAT file range out of bounds")?;
+        }
+        let part = draw(n,1)%3;
+        let path = [2,4,3];
+        if fat.chain(split,path[part])? != path[part..] || is_ok(fat.chain(split,MAX_INT-n%256)) {
+            return err("FAT16 chain suffix or invalid first cluster");
+        }
+        ok(())
+    })
 }
 
 fn test_fat_directory_limits() -> result<unit> {
@@ -162,7 +179,18 @@ fn test_fat_corrupt_metadata() -> result<unit> {
         is_ok(fat.build(12, 2880, 0, 0, "BAD?", [])) || is_ok(fat.build(12, 2880, ~0, 0, "X", [])) {
         return err("invalid writer geometry");
     }
-    ok(())
+    trials(|n| {
+        let cut = n%buf.len(raw);
+        if is_ok(fat.parse(raw[..cut])) { return err("partial FAT12 image accepted"); }
+        let offset = draw(n,0)%3;
+        if fat.read_range(recovered,alias,offset,2-offset)? != b"ok"[offset..] ||
+            is_ok(fat.read_range(recovered,alias,offset,3-offset)) ||
+            is_ok(fat.stat(recovered,f"My long name{n}")) ||
+            is_ok(fat.read(recovered,"My long name")) {
+            return err("FAT12 alias range or stale long name");
+        }
+        ok(())
+    })
 }
 
 fn test_fat_active_copy() -> result<unit> {
