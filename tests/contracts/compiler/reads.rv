@@ -379,7 +379,54 @@ fn test_compiler_read_cutoffs() -> result<unit> {
     test.expect(is_some(read_join(binding_tokens(within))), "64 items");
     test.expect(is_none(read_join(binding_tokens(words))), "more than 64 items");
     test.equal(rebind_argument(["x", "=", "y", ";"], 0), 0);
-    ok(())
+    trials(|n| {
+        let count = if n == 0 { 64 } else { 1+draw(n,0)%64 };
+        let at = draw(n,1)%count;
+        let mut pieces = ["["];
+        let mut expected = list<text>();
+        let mut first = 0;
+        let mut last = 0;
+        for i in 0..count {
+            if i > 0 { push(pieces,","); }
+            if i == at { first = list_len(pieces); }
+            match draw(n,i+2)%4 {
+                0 {
+                    let value = "\"雪"+int_text(i)+"\"";
+                    push(pieces,value);
+                    push(expected,value);
+                }
+                1 {
+                    let name = "field"+int_text(i);
+                    list_extend(pieces,["s",".",name]);
+                    push(expected,"String::as_str(&p_s.p_"+name+")");
+                }
+                2 {
+                    list_extend(pieces,["s","[","i","]"]);
+                    push(expected,"String::as_str(RvList::element_ref(&p_s,p_i))");
+                }
+                _ {
+                    list_extend(pieces,["s","[","0","]",".","1"]);
+                    push(expected,"String::as_str(&RvList::element_ref(&p_s,0u64).1)");
+                }
+            }
+            if i == at { last = list_len(pieces); }
+        }
+        if n%2 == 1 { push(pieces,","); }
+        let end = ["]",",","s",".","sep"];
+        let mut tokens = [..pieces,..end];
+        if (n&2) != 0 { push(tokens,","); }
+        let code = "["+text_join(expected,",")+"].join(String::as_str(&p_s.p_sep))";
+        test.equal(read_join(binding_tokens(tokens)),some(code));
+        // Introducing an effect at any one position requires the ordinary
+        // call, even when every earlier element could be borrowed.
+        for value in [["f","(",")"],["s","[","f","(",")","]"],["s","[","0"]] {
+            let changed = [..pieces[..first],..value,..pieces[last..],..end];
+            test.equal(read_join(binding_tokens(changed)),none());
+        }
+        let computed = [..pieces,"]",",","s",".","sep","(",")"];
+        test.equal(read_join(binding_tokens(computed)),none());
+        ok(())
+    })
 }
 
 fn test_compiler_byte_arguments() -> result<unit> {

@@ -124,3 +124,55 @@ fn test_utf8_and_bytes() -> result<unit> {
         ok(())
     })
 }
+
+fn join_operand(mut fn() -> text evaluate) -> text { evaluate() }
+
+// A computed piece can change a later read. A computed separator is
+// evaluated last and must leave all previously selected pieces intact.
+fn test_join_snapshots() -> result<unit> {
+    trials(|n| {
+        let first = sample_text(n);
+        let second = sample_text(draw(n,0));
+        let part = "\0雪"+int_text(n);
+        let glue = sample_text(draw(n,1));
+        let mut words = [first,second];
+        let saved = words;
+        let mut calls = "";
+        let result = text_join([words[0],join_operand(|| {
+            text_append(calls,"part");
+            words[0] = part;
+            words[1] = first+second;
+            part
+        }),words[1]],join_operand(|| {
+            text_append(calls,"/sep");
+            words = [glue];
+            glue
+        }));
+        test.equal(calls,"part/sep");
+        test.equal(result,first+glue+part+glue+first+second);
+        test.equal(words,[glue]);
+        test.equal(saved,[first,second]);
+        let count = [0,1,63,64,65,1+draw(n,2)%96][n%6];
+        let mut values = [for i in 0..count { if i%2 == 0 { first } else { second } }];
+        let mut expected = "";
+        for i in 0..count {
+            if i > 0 { text_append(expected,glue); }
+            text_append(expected,if i%2 == 0 { first } else { second });
+        }
+        let before = values;
+        let joined = text_join(values,join_operand(|| {
+            text_append(calls,"/list");
+            values = [part];
+            glue
+        }));
+        test.equal(calls,"part/sep/list");
+        test.equal(joined,expected);
+        let elements = (count+1)/2*text.byte_len(first)+count/2*text.byte_len(second);
+        let separators = if count == 0 { 0 } else { count-1 };
+        test.equal(text.byte_len(joined),elements+separators*text.byte_len(glue));
+        test.equal(values,[part]);
+        test.equal(list_len(before),count);
+        test.equal(text_join(before,glue),expected);
+        ok(())
+    })
+}

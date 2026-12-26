@@ -4187,6 +4187,14 @@ The field scan examines offsets 0 through 127 after the declaration.
 The [comparison tests](../tests/contracts/compiler/reads.rv) try the
 first absent token, the following token and the largest integer.
 
+Run `python3 tools/contracts.py compiler.reads language.storage --stage 2 --cases 256 --seed 1386137`.
+In `test_compiler_read_cutoffs`, the compiler may borrow up to 64 stable
+pieces of a text join. Replacing a piece or separator with a call must
+preserve the values already read. The [runtime tests](../tests/contracts/language/storage.rv)
+replace list elements while building the pieces and replace the list
+itself while evaluating the separator. Each callback must run once,
+in order, even for an empty list.
+
 The [import tests](../tests/contracts/compiler/dispatch.rv) count every
 lookup in a graph with repeated roots, shared dependencies and a cycle.
 Each name must be requested once, in traversal order. With no roots

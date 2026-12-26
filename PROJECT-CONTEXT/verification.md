@@ -1752,6 +1752,14 @@ Run `python3 tools/contracts.py compiler --stage 2 --cases 512 --seed 1254137 --
 then `build/contracts/test-lab --verify-checks compiler build/contracts/literal-review.json`
 to verify the loop, record and collection checks against their own trials.
 
+Run `python3 tools/contracts.py compiler.reads language.storage --stage 2 --sdk-coverage --seed 1386137 --cases 256 --timeout 1200`.
+In `test_compiler_read_cutoffs`, compare the emitted join with the
+pieces recorded while building the tokens. A computed piece, subscript
+or separator must disable borrowing even at the end of the list.
+`test_join_snapshots` checks that evaluation order at runtime. Keep the
+list and separator mutations in the expression under test so the compiler
+has to preserve the old values while evaluating the next argument.
+
 Run `python3 tools/contracts.py compiler.control compiler.deferred_reads compiler.types compiler.reads --stage 2 --cases 512 --seed 1210137 --sdk-coverage --timeout 1200`.
 For repeated pattern rows, `test_compiler_nested_pattern_budget` in
 `tests/contracts/compiler/control.rv` needs one visit per row for each
