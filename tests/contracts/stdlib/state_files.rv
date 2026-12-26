@@ -398,3 +398,56 @@ fn test_json_snapshot_budget() -> result<unit> {
         ok(())
     })
 }
+
+// Exercise named and positional replays through the same scanner as the
+// state fixtures. A held input counts as many ticks as its duration.
+fn check_tape(text source) -> result<(_InputTape,int)> {
+    _input_replay(encoding.bytes(source),32,16,["A","B"],["South","North"])
+}
+
+fn test_replay_inputs() -> result<unit> {
+    trials(|n| {
+        let ticks = 1+n%35999;
+        let id = 1+draw(n,2)%0xffffffff;
+        let (value,quoted) = state_word(draw(n,3));
+        let step = "{\"ticks\":"+int_text(ticks)+",\"keys\":[\"A\",\"B\"],"+
+            "\"text\":"+quoted+",\"dt\":0,\"x\":1.000000059604644775390626,"+
+            "\"clicked\":true,\"clickedAt\":[1,-2.5],\"focused\":false,"+
+            "\"pad\":{\"buttons\":[\"South\"],\"axes\":[-1,0.5,0,1,0,1]},"+
+            "\"contacts\":[{\"id\":"+int_text(id)+",\"kind\":{\"pen\":null},"+
+            "\"pressure\":0.5,\"tiltX\":90,\"eraser\":true}]}";
+        let (tape,count) = check_tape("{\"version\":1,\"frames\":[{},"+step+"]}")?;
+        test.equal(count,ticks+1);
+        test.equal(list_len(tape.frames),2);
+        let row = tape.frames[1];
+        test.equal(row.payload,value);
+        test.equal(row.dt,some(0.0));
+        test.equal(row.keys,["A","B"]);
+        test.equal(row.focused,some(false));
+        test.equal(row.clicked_at,some((1.0,-2.5)));
+        test.equal(math.bits(row.x),0x3f800001);
+        test.equal(list_len(row.contacts),1);
+        let contact = row.contacts[0];
+        test.equal(contact.id,id);
+        test.expect(contact.pen && contact.eraser,"pen");
+        test.equal(contact.tilt_x,90.0);
+        let some(pad) = row.pad else { return err("controller"); };
+        test.equal(pad.buttons,["South"]);
+        test.equal(pad.axes,[-1.0,0.5,0.0,1.0,0.0,1.0]);
+        let (other,total) = check_tape("[1,32,16,[[null,0],["+int_text(ticks)+"]]]")?;
+        test.equal(total,count);
+        test.equal(other.width,some(32));
+        test.equal(other.frames[0].ticks,none());
+        let bad = "[1,32,16,[["+int_text(ticks)+"],["+int_text(36001-ticks)+"]]]";
+        test.expect(is_err(check_tape(bad)),"tick overflow");
+        let broken = ["{\"ticks\":0}","{\"dt\":\"never\"}","{\"x\":true}",
+            "{\"x\":null}","{\"pad\":{\"axes\":[1,2]}}","{\"keys\":[\"A\",\"A\"]}",
+            "{\"keys\":[\"NotAKey\"]}","{\"clickedAt\":[1,2]}","{\"pressed\":[0]}",
+            "{\"contacts\":[{\"id\":0}]}","{\"contacts\":[{\"id\":1,\"tiltX\":1}]}",
+            "{\"contacts\":[{\"id\":1,\"canceled\":true}]}","{\"contacts\":[{\"id\":2},{\"id\":2}]}",
+            "{\"text\":1,\"x\":0}","{\"x\":0,\"\\u0078\":0}","{\"x\":{}}","{\"x\":[]}",
+            "{\"x\":1e200}","{\"right\":1.5}","{\"focus lost\":true}","{\"ticks\":-1}"];
+        test.expect(is_err(check_tape("[1,32,16,["+broken[n%list_len(broken)]+"]]")),"invalid input");
+        ok(())
+    })
+}
