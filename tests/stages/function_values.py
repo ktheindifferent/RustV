@@ -89,6 +89,11 @@ fn visit(mut int n, mut fn(int) -> int step) -> int {
     if n == 0 { return step(n); }
     n -= 1;
     visit(n,step)
+}
+fn collect<T>(mut int n, T value, mut fn(T) -> T change, fn(T) -> T read, int end = 1) -> T {
+    if n == end { return read(value); }
+    n -= 1;
+    collect(n,change(value),change,read)
 }\n""", encoding="utf-8")
     emissions = []
     for stage in STAGES:
@@ -101,6 +106,8 @@ fn visit(mut int n, mut fn(int) -> int step) -> int {
     assert "fn __relay_rv_walk(p_n: u64," in module
     assert "fn __relay_rv_visit(mut p_n: u64," in module
     assert "fn __relay___defaults_rv_walk(mut p_n: u64," in module
+    assert "fn __relay___defaults_rv_collect<" in module and "__arg_4: Option<u64>" in module
+    assert "__relay___defaults_rv_collect::<rv_T>(" in module
     with bounds.open("a", encoding="utf-8") as file:
         file.write("""
 fn main() {
@@ -108,6 +115,9 @@ fn main() {
     let value = walk(7,|n| n+3);
     let mut count = 0;
     let zero = visit(5,|n| { count += 1; n });
+    let mut changes = 0;
+    let result = collect(5,7,|n| { changes += 1; n+3 },|n| n*2);
+    if changes != 4 || result != 38 { print("wrong recursive default or callback capture"); }
     print(f"{label} {value} {zero} {count}");
 }
 """)

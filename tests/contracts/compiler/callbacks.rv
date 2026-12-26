@@ -278,3 +278,33 @@ fn test_callback_parameter_ownership() -> result<unit> {
         ok(())
     })
 }
+
+fn test_callback_signatures() -> result<unit> {
+    trials(|n| {
+        let helper = n % 2 == 0;
+        let name = if helper { "__defaults_rv_step" } else { "rv_step" };
+        let input = if helper { "__arg_0" } else { "p_value" };
+        let ty = if helper { "Option<T>" } else { "T" };
+        let writable = "impl RvAction<(T,),T>";
+        let reader = "impl AsyncFn(T) -> T";
+        let generics = "<T: Clone,const N: usize>";
+        let params: list<(text,text,bool,option<bool>)> = [
+            (input,ty,!helper,none()), ("p_change",writable,false,some(true)),
+            ("p_read",reader,false,some(false))
+        ];
+        let (export,wrapper,entry,call) = relay_signature(name,generics,"::<T,N>",params);
+        test.equal(export,"__relay_"+name);
+        let binding = input+": "+ty+",";
+        test.equal(wrapper,name+generics+"("+binding+"mut p_change: "+writable+",p_read: "+reader+")");
+        let prefix = if helper { "" } else { "mut " };
+        test.equal(entry,export+generics+"("+prefix+binding+"p_change: &mut "+writable+
+            ",p_read: std::sync::Arc<"+reader+">)");
+        test.equal(call,"{ "+export+"::<T,N>("+input+",&mut p_change,std::sync::Arc::new(p_read)).await }");
+        let output = "rv_Result"+int_text(n);
+        let header = "fn "+wrapper+" -> impl std::future::Future<Output="+output+"> + Send";
+        test.equal(send_definition("async fn",wrapper,output,none()),header+";\n");
+        test.equal(send_definition("pub async fn",wrapper,output,some(call)),
+            "pub "+header+" { async move { let result: "+output+" = "+call+"; result } }");
+        ok(())
+    })
+}

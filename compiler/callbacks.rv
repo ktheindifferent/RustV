@@ -241,3 +241,42 @@ fn relay_parameter(text name, text ty, bool writable) -> (text,text) {
     if writable { return (name + ": &mut " + ty, "&mut " + name); }
     (name + ": std::sync::Arc<" + ty + ">", "std::sync::Arc::new(" + name + ")")
 }
+
+// Keep the public entry by value. Only the internal function borrows a
+// writable callback or owns a shared read-only callback across recursion.
+fn relay_signature(text name, text generics, text types,
+    list<(text,text,bool,option<bool>)> parameters) -> (text,text,text,text) {
+    let mut outer = list<text>();
+    let mut inner = list<text>();
+    let mut args = list<text>();
+    for (binding,ty,mutable,callback) in parameters {
+        let param = binding + ": " + ty;
+        if let some(writable) = callback {
+            let (input,arg) = relay_parameter(binding,ty,writable);
+            push(outer,if writable { "mut " + param } else { param });
+            push(inner,input);
+            push(args,arg);
+        } else {
+            // Ordinary arguments only move in the public wrapper.
+            push(outer,param);
+            push(inner,if mutable { "mut " + param } else { param });
+            push(args,binding);
+        }
+    }
+    let export = "__relay_" + name;
+    let wrapper = name + generics + "(" + text_join(outer,",") + ")";
+    let entry = export + generics + "(" + text_join(inner,",") + ")";
+    let call = "{ " + export + types + "(" + text_join(args,",") + ").await }";
+    (export,wrapper,entry,call)
+}
+
+// A stored closure that calls its factory cannot infer its own Send
+// guarantee. Check the future's output against the declared return type.
+fn send_definition(text signature, text entry, text output, option<text> body) -> text {
+    let prefix = if signature == "async fn" { "fn" } else { "pub fn" };
+    let header = prefix + " " + entry + " -> impl std::future::Future<Output=" + output + "> + Send";
+    if let some(code) = body {
+        return header + " { async move { let result: " + output + " = " + code + "; result } }";
+    }
+    header + ";\n"
+}
