@@ -2136,6 +2136,14 @@ states over the selected tracked area and module, before text and
 status filters. Check the mixed fixed and generated cases in
 `tests/programs/runtime/test_lab_index.rv` and the live and offline
 filters in `tests/browser/test_lab_browser.cjs`.
+Run `build/contracts/test-lab --open build/contracts/full-2.json build/contracts/full-1.json build/contracts/full-0.json`
+to compare completed stages. In `tools/test_lab/main.rv`, validate all
+one to six files before serving them in argument order. Opening history
+must leave the latest saved report untouched. In `tests/test_lab.py`
+and `tests/browser/test_lab_browser.cjs`, check a six-file history,
+incomplete reports and restoring the exact settings and hidden suites
+without submitting a job. The full check keeps the manual selection.
+
 Run `build/contracts/test-lab --verify-full build/contracts/full-2.json`
 on a current `--require-all` report. Passing three paths also requires
 all three stages. In `tools/test_lab/verify.rv`, compare the entire

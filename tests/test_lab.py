@@ -1014,7 +1014,7 @@ def verify_full_trial_gate(work, source, page):
     assert "id='next-draws'" not in render(2, 2, True)
 
 
-def exercise(work, server):
+def connect(server):
     ready = Queue()
     Thread(target=lambda: ready.put(server.stdout.readline()), daemon=True).start()
     line = ready.get(timeout=45)
@@ -1044,6 +1044,53 @@ def exercise(work, server):
         finally:
             client.close()
 
+    return origin, key, request
+
+
+def verify_open(work):
+    # An explicit list takes the place of the saved run in memory.
+    # Loading, comparing and downloading must leave the saved pair intact.
+    page = work / "build/contracts/index.html"
+    last = work / "build/contracts/last.json"
+    prior = page.read_bytes(), last.read_bytes()
+    fixture = json.loads(prior[1])
+    sources = []
+    for i in range(6):
+        file = work / f"run {i}.json"
+        report = dict(fixture, stage=2 - i % 3, version=f"run-{i}")
+        if i == 5:
+            report["trials"] = 10001
+        file.write_text(json.dumps(report), encoding="utf-8")
+        sources.append(file)
+    incomplete = work / "incomplete.json"
+    incomplete.write_text(json.dumps(dict(fixture, seconds=None)), encoding="utf-8")
+    for files, expected in [([], b"one to 6"), (sources + [last], b"one to 6"),
+                            ([sources[0], incomplete], b"Cannot open report 2. Incomplete test report."),
+                            ([sources[0], page], b"Cannot open report 2")]:
+        result = subprocess.run([LAB, "--open", *files], cwd=work, capture_output=True, timeout=45)
+        assert result.returncode and expected in result.stderr and not result.stdout
+    with subprocess.Popen([LAB, "--open", *sources], cwd=work, stdout=subprocess.PIPE, text=True) as server:
+        try:
+            _, _, request = connect(server)
+            first = request("GET", "/view?0", 200)
+            assert "data-version='run-0'" in first and "id='load-run'" in first
+            assert "data-suites='stdlib.bytes'" in first and "id='baseline'" in first
+            assert "id='load-run'" not in request("GET", "/report.html?0.0", 200)
+            for i, file in enumerate(sources):
+                received = json.loads(request("GET", f"/report.json?0.{i}", 200))
+                assert received == json.loads(file.read_text(encoding="utf-8"))
+            large = request("GET", "/view?5", 200)
+            assert "id='copy-run'" in large and "id='load-run'" not in large
+            request("GET", "/view?6", 404)
+            assert not json.loads(request("GET", "/state", 200))["running"]
+        finally:
+            server.terminate()
+            server.wait(timeout=10)
+    assert (page.read_bytes(), last.read_bytes()) == prior
+
+
+def exercise(work, server):
+    origin, key, request = connect(server)
     plan = dict(stage=1, trials=1, seed=LIMIT, replay=LIMIT, suites=["stdlib.bytes"], measure=False)
     for asset in ("/", "/lab.css", "/lab.js"):
         assert request("GET", asset, 200, **{"X-RustV-Session": ""})
@@ -1444,6 +1491,7 @@ Path(sys.argv[sys.argv.index("--report") + 1]).write_text(json.dumps(report), en
 sys.exit(1)
 """, encoding="utf-8")
     export(work)
+    verify_open(work)
     with subprocess.Popen([LAB], cwd=work, stdout=subprocess.PIPE, text=True) as server:
         try:
             exercise(work, server)

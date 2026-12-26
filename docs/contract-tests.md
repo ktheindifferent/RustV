@@ -187,9 +187,17 @@ have several entries under **Shared across targets**. For example,
 `glob.paths` opens tests that use the SDK, and `core/glob/glob.rv/paths`
 opens the copy tested with a scripted cursor. Each name shows its own
 tests and recorded inputs.
-**Copy full check** copies the command for the displayed run, including its
-timeout. The **Tests passed** card counts the property inputs actually
-tried across all cases.
+**Copy full check** copies the command for the displayed full run, including
+its timeout. **Copy run** includes the suites from a partial run, even
+when filters hide some of them. The **Tests passed** card counts the
+property inputs actually tried across all cases.
+
+In the live runner, **Load run** replaces the current selection with
+the suites from a partial run and restores its settings. **Load full
+check settings** keeps your manual selection. Choose **Run full check**
+when ready to run every suite. Loading settings never starts a job.
+If a suite has left the catalog or a run exceeds 10,000 trials, use
+the copied command to review the stored settings.
 
 Expand the **reached** count beside a case to see the measured functions
 it entered. Search for a name such as `compiler.direct_calls` or
@@ -421,8 +429,20 @@ suite selections and saved reports intact.
 Open **Test changes** and choose a test under **Now failing**,
 **Now passing** or **Still failing** to inspect the result. This clears
 the filters and preserves your suite selections. The saved HTML keeps
-the comparison with the previous run. Restarting the server restores
-only the latest JSON report.
+the comparison with the previous run. Restarting the server without
+arguments restores the latest JSON report.
+
+To reopen saved runs, pass one to six JSON reports, newest first.
+
+```sh
+build/contracts/test-lab --open build/contracts/full-2.json \
+    build/contracts/full-1.json build/contracts/full-0.json
+```
+
+The first file opens with the second as its comparison. Choose another
+pair from **Recent runs** and **Compare with**. Opening these files
+leaves both the originals and the last saved run intact. A new run
+joins the front of the list and updates the latest saved report.
 
 Before a run leaves the six-run history, select it and choose **Save
 HTML** to download a self-contained report with the comparison on

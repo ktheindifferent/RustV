@@ -834,6 +834,13 @@ async function test(browser) {
     await page.click("#deselect");
     await page.click("#select-edits");
     assert.ok(await page.isChecked('tr[data-name="stdlib.replacement"] input'));
+    // Loading a full check keeps the manual selection and does not submit it.
+    await page.click("#load-run");
+    assert.equal(await page.inputValue("#from-draw"), last);
+    assert.equal(await page.inputValue("#trials"), "1");
+    assert.equal(await page.inputValue("#input"), "");
+    assert.ok(await page.isChecked('tr[data-name="stdlib.replacement"] input'));
+    await page.click("#configure");
     assert.equal(await page.locator('tr[data-name="stdlib.bytes"] input').count(), 0);
     await page.click("#deselect");
     await page.click("#catalog-edits > summary");
@@ -873,6 +880,11 @@ async function test(browser) {
     assert.equal(await page.inputValue("#baseline"), "");
     const data = JSON.parse(await saveRun(page, "json"));
     assert.equal(data.version, "old-version");
+    // The archived selection can be copied but must never become Run all.
+    assert.equal(await page.locator("#load-run").count(), 0);
+    await page.click("#copy-run");
+    assert.equal(await page.evaluate(() => window.copied),
+        "python3 tools/contracts.py stdlib.bytes --stage 1 --seed 42 --timeout 180 --cases 64");
     assert.equal(Object.values(data.suites[0].results).find(item => !item.passed).trial, last);
     await page.selectOption("#baseline", "1");
     await page.waitForSelector("#changes .comparison[open]");
@@ -937,8 +949,37 @@ async function test(browser) {
     assert.equal(await page.inputValue("#history"), "2");
     assert.equal(await page.inputValue("#baseline"), "1");
 
+    // Restore the archived suite and load its selection while it is
+    // filtered out of the table. Editing controls never starts a run.
+    const restored = JSON.parse(source);
+    restored.suites.find(s => s.name === "stdlib.replacement").name = "stdlib.bytes";
+    fs.writeFileSync("catalog.json", JSON.stringify(restored));
+    try {
+        await page.click("#refresh");
+        await page.waitForSelector("#load-run:enabled");
+        await page.check('tr[data-name="stdlib.color"] input');
+        await page.click("#load-run");
+        assert.equal(await page.inputValue("#stage"), "1");
+        assert.equal(await page.inputValue("#from-draw"), "");
+        assert.equal(await page.inputValue("#timeout"), "180");
+        assert.equal(await page.inputValue("#trials"), "64");
+        assert.equal(await page.inputValue("#seed"), "42");
+        assert.equal(await page.isChecked("#measure"), false);
+        assert.ok(await page.isChecked('tr[data-name="stdlib.bytes"] input'));
+        assert.ok(!await page.isChecked('tr[data-name="stdlib.color"] input'));
+        assert.equal(await page.textContent("#start span"), "Run selected (1)");
+        await page.click("#configure");
+        await page.click("#deselect");
+    } finally {
+        fs.writeFileSync("catalog.json", source);
+    }
+    await page.click("#refresh");
+    await page.waitForSelector('tr[data-name="stdlib.replacement"] input', {state: "attached"});
+    await page.waitForSelector("#refresh:enabled");
+    await page.check('tr[data-name="stdlib.color"] input');
     await page.click("#configure");
     await page.selectOption("#stage", "all");
+    await page.fill("#from-draw", "64");
     assert.ok(await page.isVisible("#stage-guide"));
     assert.equal(await page.textContent("#start span"), "Run 1 suite · 3 stages");
     // Record the plan without starting the full suite from the browser.

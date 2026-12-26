@@ -658,6 +658,28 @@ fn preview_inputs(Report catalog, Report report) -> text {
         "<button class='small' id='copy-preview'></button></div></details>"
 }
 
+// Keep the suite set from the report. The table can also contain
+// current suites absent from that run and rows for archived suites.
+fn run_actions(Report catalog, Report shown, bool live) -> text {
+    if is_none(shown.seconds) { return ""; }
+    let can_load = live && shown.trials <= 10000;
+    if is_some(shown.full_check) {
+        let copy = "<button class='small' id='copy-check'>" + icon("copy") + "Copy full check</button>";
+        if !can_load { return copy; }
+        return copy + "<button class='small' id='load-run' title='Load settings for a new full check and keep the suite selection'>Load full check settings</button>";
+    }
+    if list_len(shown.suites) == 0 { return ""; }
+    let names = [for suite in shown.suites { suite.name }];
+    let suites = escape(text_join(names," "));
+    let copy = f"<button class='small' id='copy-run' data-suites='{suites}'>" + icon("copy") + "Copy run</button>";
+    if !can_load { return copy; }
+    let current = set[for suite in catalog.suites { suite.name }];
+    for name in names {
+        if !set_contains(current,name) { return copy; }
+    }
+    copy + "<button class='small' id='load-run' title='Replace your selection and load the displayed settings without starting a run'>Load run</button>"
+}
+
 // Prepare another range of the same length, shortening only the final
 // range. The index can exceed the browser's exact integer range.
 fn next_draws(Report report) -> text {
@@ -722,9 +744,7 @@ fn render(Report catalog, list<Report> history, int index, option<Report> baseli
     push(out,"<div class='run-info'><div class='summary'>"+summary(shown));
     if let some(id) = shown.source_id { push(out," · <span>Sources " + source_label(id) + "</span>"); }
     push(out,"</div>");
-    if is_some(shown.full_check) {
-        push(out,"<button class='small' id='copy-check'>" + icon("copy") + "Copy full check</button>");
-    }
+    push(out,run_actions(catalog,shown,is_some(session)));
     push(out,next_draws(shown));
     if list_len(history) > 1 {
         let generation = option_unwrap_or(session,0);

@@ -48,6 +48,8 @@ document.addEventListener('DOMContentLoaded', () => {
     $('#failed').disabled = disabled || !failures().length;
     $('#start').disabled = disabled;
     $('#verify').disabled = disabled;
+    const load = $('#load-run');
+    if (load) load.disabled = disabled;
     const stages = $('#stage').value === 'all';
     $('#stage-guide').hidden = !stages;
     const runLabel = selected.size ? 'Run selected (' + selected.size + ')' : 'Run all';
@@ -1024,6 +1026,28 @@ document.addEventListener('DOMContentLoaded', () => {
       ...(trial === undefined && data.fromInput ? {from_input: data.fromInput} : {}),
       timeout: Number(data.timeout), trials: Number(data.trials), replay: trial ?? (data.replay || null), measure: data.measure === 'true'});
   }
+  function displayedRun() {
+    if ($('#copy-check')) return recorded(undefined, true);
+    const names = $('#copy-run')?.dataset.suites;
+    // No suite arguments would run the entire catalog.
+    if (!names) throw new Error('No recorded suites to load.');
+    return recorded(undefined, false, names.split(' '));
+  }
+  function loadRun() {
+    if (!live || busy || submitting) return;
+    const plan = displayedRun();
+    if (plan.trials > 10000) throw new Error('Use the copied command for more than 10,000 trials.');
+    if (!plan.require_all) {
+      const current = new Set(rows.filter(r => r.box).map(r => r.name));
+      if (!plan.suites.every(name => current.has(name))) throw new Error('Some suites are no longer available.');
+      selected.clear();
+      for (const name of plan.suites) selected.add(name);
+      selection();
+    }
+    loadSettings(plan.from_input ?? plan.from_draw ?? '', plan.trials, plan.replay ?? '');
+    $('#stage').focus();
+    toast(plan.require_all ? 'Settings loaded. Choose Run full check when ready.' : 'Selection and settings loaded');
+  }
   function reproduce(plan) {
     return copy(['python3 tools/contracts.py', ...plan.suites, '--stage', plan.stage, '--seed', plan.seed,
       '--timeout', plan.timeout,
@@ -1354,7 +1378,8 @@ document.addEventListener('DOMContentLoaded', () => {
     if (target.closest('.launch')) run([active]);
     const replay = target.closest('.replay');
     try {
-      if (target.closest('#copy-check')) reproduce(recorded(undefined, true));
+      if (target.closest('#load-run')) loadRun();
+      if (target.closest('#copy-check, #copy-run')) reproduce(displayedRun());
       if (target.closest('.copy')) reproduce(recorded());
       if (replay && live) run([active], replay.dataset.trial);
       if (replay && !live) reproduce(recorded(replay.dataset.trial));
