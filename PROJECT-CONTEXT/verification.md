@@ -1725,6 +1725,14 @@ alone would miss a shared spelling error. For the compiler rows in
 `tools/test_lab/checks.tsv`, verify each named target in the specific
 case's references and trial hits after a measured compiler run.
 
+Run `python3 tools/contracts.py compiler.expressions --stage 2 --sdk-coverage --seed 1382137 --cases 256 --timeout 1200`.
+In `test_compiler_postfix_bounds`, record the expected positions while
+building the suffixes. A method reader starts after its name, a call or
+index reader starts at the opener and propagation advances past `?`.
+Keep the failure in the middle of some chains to test early termination.
+Run `python3 tests/stages/receiver_types.py` and `python3 tests/stages/tuples.py`
+with the rebuilt stages.
+
 Run `python3 tests/compiler/compiler_fuzz.py --collections --native --seed 1400000 --cases 1024`
 and `python3 tests/stages/collection_literals.py`. A bare
 `let x = map[1.0 => 2];` inside a function used to pass all three fast

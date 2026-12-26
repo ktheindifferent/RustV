@@ -3978,6 +3978,13 @@ They check each piece before checking the assembled expression. Prefixes
 include null bytes and Unicode so the test detects dropped or repeated
 bytes. The constant tests check signedness independently for each width.
 
+The same suite builds chains of fields, methods, calls, indexes and
+`?` operators. In `test_compiler_postfix_bounds`, each step must
+start at the expected token and stop before the next binary operator.
+An invalid start must fail without calling the reader. After the first
+failure, no more suffixes may run. The parser must keep the original
+message and cap an out-of-range position at the end of input.
+
 ```sh
 python3 tools/contracts.py compiler.expressions compiler.operators compiler.constants compiler.syntax --stage 2 --cases 512 --seed 1199137
 ```

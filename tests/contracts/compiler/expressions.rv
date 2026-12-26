@@ -197,3 +197,92 @@ fn test_compiler_postfix() -> result<unit> {
         ok(())
     })
 }
+
+fn test_compiler_postfix_bounds() -> result<unit> {
+    trials(|n| {
+        // Record the kind, start, reader position and end as we build
+        // the chain. No parser is used to derive the expected cursors.
+        let start = n%7;
+        let mut words = ["x";start];
+        let mut plan = list<(text,int,int,int)>();
+        let count = 1+draw(n,0)%16;
+        for i in 0..count {
+            let pos = list_len(words);
+            let name = "item"+int_text(i);
+            match draw(n,i+1)%6 {
+                0 {
+                    // A numeric field before '(' remains a field.
+                    let slot = int_text(draw(n,i+17)%8);
+                    list_extend(words,[".",name,".",slot]);
+                    push(plan,("field p_"+name,pos,pos+2,pos+2));
+                    push(plan,("field "+slot,pos+2,pos+4,pos+4));
+                }
+                1 | 2 {
+                    list_extend(words,[".",name]);
+                    if draw(n,i+33)%2 == 0 {
+                        list_extend(words,[":",":","<","(","int",",","int",")",">"]);
+                    }
+                    list_extend(words,["(","x",")"]);
+                    push(plan,("method "+name,pos,pos+2,list_len(words)));
+                }
+                3 {
+                    list_extend(words,["(","f","(",")",")"]);
+                    push(plan,("call",pos,pos,list_len(words)));
+                }
+                4 {
+                    list_extend(words,["[","x","[","0","]","]"]);
+                    push(plan,("index",pos,pos,list_len(words)));
+                }
+                _ {
+                    push(words,"?");
+                    push(plan,("propagate",pos,pos+1,pos+1));
+                }
+            }
+        }
+        let stop = list_len(words);
+        list_extend(words,["+","x"]);
+        let limit = list_len(words);
+        let total = list_len(plan);
+        let fault = draw(n,49)%total;
+        let message = "operand "+int_text(n);
+        for mode in 0..5 {
+            let mut seen = 0;
+            let result = postfix_expression(words,start,|step,at| {
+                test.expect(seen < total,"extra reader call");
+                let (kind,pos,reader,end) = plan[seen];
+                let tag = match step {
+                    Postfix::Field(value) { "field "+value }
+                    Postfix::Method(value) { "method "+value }
+                    Postfix::Call { "call" }
+                    Postfix::Index { "index" }
+                    Postfix::Propagate { "propagate" }
+                };
+                test.equal((tag,at),(kind,reader));
+                seen += 1;
+                if seen == fault+1 {
+                    if mode == 1 { return err((at,message)); }
+                    if mode == 2 { return err((MAX_INT,message)); }
+                    if mode == 3 { return ok(pos); }
+                    if mode == 4 { return ok(MAX_INT); }
+                }
+                ok(end)
+            });
+            test.equal(seen,if mode == 0 { total } else { fault+1 });
+            let (_,pos,reader,_) = plan[fault];
+            match mode {
+                0 { test.equal(result,ok(stop)); }
+                1 { test.equal(result,err((reader,message))); }
+                2 { test.equal(result,err((limit,message))); }
+                _ { test.equal(result,err((pos,"invalid postfix operand cursor"))); }
+            }
+        }
+        let mut calls = 0;
+        for begin in [limit,limit+1,MAX_INT] {
+            let result = postfix_expression(words,begin,|_,at| { calls += 1; ok(at) });
+            if begin == limit { test.equal(result,ok(limit)); }
+            else { test.equal(result,err((limit,"invalid postfix start"))); }
+        }
+        test.equal(calls,0);
+        ok(())
+    })
+}

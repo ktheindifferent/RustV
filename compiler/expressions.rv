@@ -154,6 +154,7 @@ fn postfix_expression(list<text> tokens, int start,
                       mut fn(Postfix,int) -> result<int,(int,text)> read)
     -> result<int,(int,text)> {
     let limit = list_len(tokens);
+    if start > limit { return err((limit, "invalid postfix start")); }
     let mut pos = start;
     while pos < limit {
         let (step, at) = match tokens[pos] {
@@ -174,7 +175,15 @@ fn postfix_expression(list<text> tokens, int start,
             "?" { (Postfix::Propagate, pos + 1) }
             _ { break; }
         };
-        let next = read(step, at)?;
+        // The caller also resumes at a diagnostic's cursor. Keep the
+        // reader's message even when its position is past the last token.
+        let next = match read(step, at) {
+            ok(cursor) { cursor }
+            err(issue) {
+                if issue.0 > limit { return err((limit, issue.1)); }
+                return err(issue);
+            }
+        };
         if next <= pos || next < at || next > limit {
             return err((pos, "invalid postfix operand cursor"));
         }
