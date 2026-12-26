@@ -1401,7 +1401,13 @@ to compare each embedded native source with its snapshot. Require the
 verification marker even without line coverage, since otherwise a
 body-only edit could be credited to an old compiler.
 
-Run `python3 tools/contracts.py kernel --stage 2 --sdk-coverage --cases 256 --timeout 720`.
+Run `python3 tools/contracts.py kernel --stage 2 --sdk-coverage --cases 256 --seed 1295137 --timeout 1200 --report build/contracts/kernel-review.json`
+and `build/contracts/test-lab --verify-checks kernel build/contracts/kernel-review.json`.
+The manifest uses `kernel.native.` for native entries and `kernel.`
+for the other kernels. Link a function to the case that checks its
+result. For example, `kernel.fields` checks `put_uint` directly while
+other suites use it to prepare fixtures. The packed record and typed
+region tests exercise built-ins and have no separate entry to link.
 Keep `kernel_coverage` separate from SDK and direct source totals, with
 the same missed functions as the kernel entry probes. The standalone
 Rust host satisfies the site hook locally. Kernel cases run exclusively

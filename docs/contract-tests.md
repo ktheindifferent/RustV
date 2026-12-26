@@ -2916,6 +2916,23 @@ python3 tools/contracts.py kernel --stage 2 --cases 1024
 python3 tools/contracts.py kernel.boot --replay 18446744073709551615
 ```
 
+To check every native and SDL kernel function in Test Lab, write a new
+measured report and verify it against the current catalog.
+
+```sh
+python3 tools/contracts.py kernel --stage 2 --sdk-coverage --cases 256 --seed 1295137 --timeout 1200 --report build/contracts/kernel-review.json
+build/contracts/test-lab --verify-checks kernel build/contracts/kernel-review.json
+```
+
+The checks cover 591 functions. They include [stale heap handles](../tests/contracts/kernel/heap.rv),
+[work queue tickets](../tests/contracts/kernel/work.rv), [buffer capacities](../tests/contracts/kernel/io.rv)
+and [image row bounds](../tests/contracts/kernel/surface.rv). The
+[packed record](../tests/contracts/kernel/records.rv) and
+[typed region](../tests/contracts/kernel/typed.rv) tests exercise language
+operations directly. They have their own test results in **Suites**.
+A kernel function can pass its named checks while some of its branches
+remain untested. Review those separately under **Kernel coverage by function**.
+
 ### Check byte order on PowerPC64
 
 On Linux, install QEMU user-mode emulation with `qemu-ppc64` on the
