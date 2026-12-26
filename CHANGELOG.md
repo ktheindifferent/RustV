@@ -380,6 +380,7 @@
 
 ### Fixed
 
+- Freestanding libraries can name `native.Symbol`, `native.JsonIndex` and `native.JsonToken` in function signatures. Embedded kernel helpers can test a computed option or result directly.
 - `check --fast` now rejects unordered keys in map and set literals, comprehensions and empty constructors. This includes floating-point keys nested inside tuples, lists, arrays and options. Floating-point values remain valid in maps. The [collection fuzzer](docs/contract-tests.md#check-collection-readers-and-callback-names) checks the error location and compares emitted code across all three compiler stages.
 - Synchronous RustV modules can pass a read-only or mutable callback through recursive calls without exceeding the backend's type recursion limit.
   Asynchronous functions also support direct and mutual recursion with callback parameters, including named arguments and stored functions. Interpolated text keeps unrelated functions out of recursive groups, and forwarding wrappers only borrow mutable callbacks. The RustV compiler emits both entry signatures, including generic calls with default arguments and explicit future bounds.

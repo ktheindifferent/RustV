@@ -679,6 +679,21 @@ def tests(work, compiler):
         elif run.returncode:
             raise AssertionError(run.stderr)
 
+    if not sdk:
+        # Check explicit parameter and return names for every public
+        # kernel record. Calling a constructor alone misses alias drift.
+        records = [row.split("\t")[1] for row in (ROOT / "bootstrap/records.api").read_text().splitlines()
+                   if row.startswith("record\tnative.")]
+        assert {"native.JsonIndex", "native.JsonToken", "native.Symbol", "native.Photo"} <= set(records)
+        signatures = [f"fn identity_{i}({name} value) -> {name} {{ return value; }}"
+                      for i, name in enumerate(records)]
+        (work / "records.rv").write_text("use native;\n" + "\n".join(signatures) +
+                                         "\nexport fn anchor() -> int { return 1; }\n")
+        build("build-lib", ["records.rv"], "records.a")
+        build("emit-sync --slices", ["records.rv"], "records.rs")
+        subprocess.run(["rustc", "--edition=2021", "--crate-type=lib", "--emit=metadata",
+                        "-Dwarnings", "records.rs"], cwd=work, check=True)
+
     for mode, output in [("emit-header", "glide.h"), ("build-lib", "glide.a")]:
         build(mode, [example / "glide.rv"], output)
     link(work, example / "glide.c", "glide.a", "glide", "c")

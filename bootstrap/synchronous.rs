@@ -198,7 +198,7 @@ pub(super) fn native_algorithms(slices: bool, program: &str) -> Result<String> {
             (Path::new("core/raster/raster_binary.rv"), include_str!("../core/raster/raster_binary.rv")),
         ]);
     }
-    let photo_type = if photo {
+    if photo {
         sources.extend([
             (Path::new("core/raster/jpeg/raster_jpeg.rv"), include_str!("../core/raster/jpeg/raster_jpeg.rv")),
             (Path::new("core/raster/jpeg/raster_jpeg_dct.rv"), include_str!("../core/raster/jpeg/raster_jpeg_dct.rv")),
@@ -222,15 +222,13 @@ pub(super) fn native_algorithms(slices: bool, program: &str) -> Result<String> {
             (Path::new("core/raster/raster_photo_blocks.rv"), include_str!("../core/raster/raster_photo_blocks.rv")),
             (Path::new("core/native/native_photo.rv"), include_str!("../core/native/native_photo.rv")),
         ]);
-        "pub type Photo = rv_Photo;"
-    } else { "" };
-    let png_types = if png {
+    }
+    if png {
         sources.extend([
             (Path::new("core/raster/raster_png_blocks.rv"), include_str!("../core/raster/raster_png_blocks.rv")),
             (Path::new("core/native/native_png.rv"), include_str!("../core/native/native_png.rv")),
         ]);
-        "pub type Png = rv_Png; pub type PngSpace = rv_PngSpace;"
-    } else { "" };
+    }
     // The slice contract harness compiles from a frozen tree. Do not
     // attribute code embedded by an older compiler to an edited file.
     let verified = if contract {
@@ -246,86 +244,23 @@ pub(super) fn native_algorithms(slices: bool, program: &str) -> Result<String> {
     } else {
         ""
     };
-    let items = compile_sources(&sources, &mut libraries)?;
-    Ok(format!("\n{verified}use super::super::{{rustv_modules, RvPropagate, RvAdd, RvInteger, RvNumber, RvArray, RvSequence, RvWriteIndex}};\n{items}
-        pub type Allocation = rv_Allocation;
-        pub type HeapStats = rv_HeapStats;
-        pub type PageFlags = rv_PageFlags;
-        pub type Gate = rv_Gate;
-        pub type Fault = rv_Fault;
-        pub type PageFault = rv_PageFault;
-        pub type Mapping = rv_Mapping;
-        pub type PageStats = rv_PageStats;
-        pub type BootFile = rv_BootFile;
-        pub type AcpiRoot = rv_AcpiRoot;
-        pub type AcpiHeader = rv_AcpiHeader;
-        pub type ApicInfo = rv_ApicInfo;
-        pub type ApicProcessor = rv_ApicProcessor;
-        pub type IoApic = rv_IoApic;
-        pub type IrqOverride = rv_IrqOverride;
-        pub type Ecam = rv_Ecam;
-        pub type TableRead = rv_TableRead;
-        pub type BootTables = rv_BootTables;
-        pub type PciHeader = rv_PciHeader;
-        pub type PciBar = rv_PciBar;
-        pub type PciWindow = rv_PciWindow;
-        pub type PciBridge = rv_PciBridge;
-        pub type PciCapability = rv_PciCapability;
-        pub type PciMsi = rv_PciMsi;
-        pub type PciMsix = rv_PciMsix;
-        pub type PciVector = rv_PciVector;
-        pub type PciInventory = rv_PciInventory;
-        pub type PciLocation = rv_PciLocation;
-        pub type Console = rv_Console;
-        pub type Canvas = rv_Canvas;
-        {png_types}
-        {photo_type}
-        pub type Atlas = rv_Atlas;
-        pub type Sprite = rv_Sprite;
-        pub type Point = rv_Point;
-        pub type WorkId = rv_WorkId;
-        pub type Dispatch = rv_Dispatch;
-        pub type WorkInfo = rv_WorkInfo;
-        pub type WorkStats = rv_WorkStats;
-        pub type MailStats = rv_MailStats;
-        pub type Message = rv_Message;
-        pub type FatVolume = rv_FatVolume;
-        pub type FatEntry = rv_FatEntry;
-        pub type Writer = rv_Writer;
-        pub type SerialEvent = rv_SerialEvent;
-        pub type SerialReply = rv_SerialReply;
-        pub type LineState = rv_LineState;
-        pub type AtaDrive = rv_AtaDrive;
-        pub type AtaEvent = rv_AtaEvent;
-        pub type AtaReply = rv_AtaReply;
-        pub type BlockRange = rv_BlockRange;
-        pub type BlockPart = rv_BlockPart;
-        pub type Mbr = rv_Mbr;
-        pub type MbrEntry = rv_MbrEntry;
-        pub type GptEntry = rv_GptEntry;
-        pub type GptDisk = rv_GptDisk;
-        pub type GptStep = rv_GptStep;
-        pub type FatStep = rv_FatStep;
-        pub type FatFile = rv_FatFile;
-        pub type FatItem = rv_FatItem;
-        pub type Interrupt = rv_Interrupt;
-        pub type IoEvent = rv_IoEvent;
-        pub type IoReply = rv_IoReply;
-        pub type Clock = rv_Clock;
-        pub type Period = rv_Period;
-        pub type PmTimer = rv_PmTimer;
-        pub type Tick = rv_Tick;
-        pub type Alarm = rv_Alarm;
-        pub type Modifiers = rv_Modifiers;
-        pub type KeyEvent = rv_KeyEvent;
-        pub type Pointer = rv_Pointer;
-        pub type MouseEvent = rv_MouseEvent;
-        pub type MouseSample = rv_MouseSample;
-        pub type KeySample = rv_KeySample;
-        pub type BootInfo = rv_BootInfo;
-        pub type MemoryRegion = rv_MemoryRegion;
-        pub type FrameStats = rv_FrameStats;
-        pub type Surface = rv_Surface;\n"))
+    let mut items = compile_sources(&sources, &mut libraries)?;
+    // Constructors already have generated names. Parameter and return
+    // types need aliases too. Derive them from the same public records as
+    // the type checker, leaving the eight borrowed spans to the ABI.
+    for name in include_str!("records.api").lines()
+        .filter_map(|line| line.strip_prefix("record\tnative."))
+        .filter_map(|record| record.split('\t').next())
+    {
+        if !png && matches!(name, "Png" | "PngSpace") || !photo && name == "Photo" {
+            continue;
+        }
+        items.push_str(&format!("\npub type {name} = rv_{name};"));
+    }
+    // A predicate on a simple place lowers to a borrow. A predicate on
+    // a computed value calls the same scalar prelude as the kernel.
+    Ok(format!("\n{verified}use super::super::{{rustv_modules, RvPropagate, RvAdd, RvInteger, RvNumber, RvArray, RvSequence, RvWriteIndex,
+        rv_is_some, rv_is_none, rv_is_ok, rv_is_err, rv_option_unwrap_or, rv_option_ok_or, rv_bool_then_some}};\n{items}\n"))
 }
 
 fn synchronous_values(source: &str) -> String {
