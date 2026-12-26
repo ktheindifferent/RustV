@@ -1,0 +1,193 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Bind a declared type directly to JSON bytes or an existing value.
+// Object keys retain both the decoded text and the original byte span.
+// A nonzero key_end marks a key, including keys from a parsed tree.
+use std math;
+
+struct _Binding(option<_Source> src, int at, int depth, Value tree, int key_end);
+struct _Bound(_Read report, Value value);
+
+// Start in the original byte buffer, including bounded stream records.
+fn _bind_source(_Source src, int at) -> _Binding {
+    _Binding(some(src),at,0,Value(_Node::Null),0)
+}
+
+// A conversion from a value has no associated source location.
+fn _bind_tree(Value value) -> _Binding {
+    _Binding(none(),0,0,value,0)
+}
+
+// Report the exact position consumed by the target type.
+fn _bind_ok(int at) -> _Read { _Read(at,none(),false,[]) }
+
+// Scanner errors already contain their location. Type errors use the cursor.
+fn _bind_issue(int at, text message, bool located) -> _Read {
+    _Read(at,some(message),located,[])
+}
+
+// Keep the innermost part of a failing path first, as _diagnostic expects.
+fn _bind_path(mut _Read status, option<text> key, int index) -> _Read {
+    if is_some(status.issue) {
+        let mut events = status.events;
+        push(events,(key,index));
+        status.events = events;
+    }
+    status
+}
+
+// A failed scalar has no value to transfer to the destination slot.
+fn _bind_bad(_Read status) -> _Bound { _Bound(status,Value(_Node::Null)) }
+
+// The same names describe wrong scalar and container shapes.
+fn _bind_found(Value value) -> text {
+    match value.node {
+        _Node::Null { "null" }
+        _Node::Flag(_) { "bool" }
+        _Node::Unsigned(_) | _Node::Negative(_) { "integer" }
+        _Node::Real(_) { "float" }
+        _Node::String(_) { "text" }
+        _Node::Array(_) { "list" }
+        _Node::Object(_) { "object" }
+    }
+}
+
+// Read a quoted number from the original bytes when they are available.
+// An escape in a map key only counts as a digit after parsing a tree.
+fn _bind_key(_Binding item, text wanted) -> result<_KeyNumber> {
+    let _Node::String(key) = item.tree.node else { return err("expected object key"); };
+    let end = if is_some(item.src) { item.key_end } else { 0 };
+    let numeric = match wanted {
+        "u8" | "u16" | "u32" | "int" | "i8" | "i16" | "i32" | "i64" | "f32" | "f64" { true }
+        _ { false }
+    };
+    if !numeric && wanted != "bool" { return ok(_KeyNumber(item.tree,end,none())); }
+    if wanted == "bool" {
+        let mut flag = none::<bool>();
+        if let some(src) = item.src { flag = _key_flag(src,item.at+1)?; }
+        else { flag = _tree_key_flag(key); }
+        if let some(bit) = flag {
+            return ok(_KeyNumber(Value(_Node::Flag(bit)),end,none()));
+        }
+        return ok(_KeyNumber(item.tree,end,none()));
+    }
+    if let some(src) = item.src { return _key_number(src,item.at+1,item.key_end-1,true); }
+    _tree_key_number(key)
+}
+
+// The raw spelling is needed for binary32. Rounding through a dynamic
+// value would change inputs just above or below the halfway point.
+fn _bind_token(_Binding item, text wanted) -> result<_KeyNumber> {
+    if item.key_end != 0 { return _bind_key(item,wanted); }
+    let some(src) = item.src else { return ok(_KeyNumber(item.tree,0,none())); };
+    let ch = _peek(src,item.at);
+    if ch == 91 || ch == 123 {
+        // A shape error belongs to the opening delimiter. Check the
+        // depth before rejecting the container, just like a typed read.
+        _typed_open(src,item.at,item.depth,ch+2)?;
+        let empty = if ch == 91 { _Node::Array([]) } else { _Node::Object(map<text,Value>()) };
+        return ok(_KeyNumber(Value(empty),item.at,none()));
+    }
+    if wanted == "f32" {
+        if let some((end,single)) = _json_single(src,item.at)? {
+            return ok(_KeyNumber(Value(_Node::Real(math.widen(single))),end,none()));
+        }
+    }
+    let (end,value) = _typed_item(src,item.at)?;
+    ok(_KeyNumber(value,end,none()))
+}
+
+// Check widths before copying a bit pattern into a narrower RustV value.
+fn _bind_integer(Value value, text wanted) -> bool {
+    let bits = match wanted {
+        "u8" | "i8" { 8 }
+        "u16" | "i16" { 16 }
+        "u32" | "i32" { 32 }
+        "int" | "i64" { 64 }
+        _ { return false; }
+    };
+    let signed = wanted == "i8" || wanted == "i16" || wanted == "i32" || wanted == "i64";
+    match value.node {
+        _Node::Unsigned(n) {
+            if signed { n < (1 << (bits-1)) }
+            else { bits == 64 || n < (1 << bits) }
+        }
+        _Node::Negative(n) {
+            signed && (~math.i64_bits(n)) < (1 << (bits-1))
+        }
+        _ { false }
+    }
+}
+
+// Normalize a numeric view while keeping unrequested integers exact.
+fn _bind_number(Value value) -> option<f64> {
+    match value.node {
+        _Node::Unsigned(n) { some(math.real(n)) }
+        _Node::Negative(n) { some(math.real_i64(n)) }
+        _Node::Real(n) { some(n) }
+        _ { none() }
+    }
+}
+
+// Only a key accepted by the reader contributes a path segment. A
+// numeric prefix can already identify the key before the closing quote.
+fn _bind_rejected(_Binding item, text wanted, _KeyNumber token, text message, bool located) -> _Bound {
+    let mut at = token.end;
+    if located && !is_some(item.src) { at = 0; }
+    let report = _bind_issue(at,message,located);
+    if item.key_end == 0 || wanted == "bool" { return _bind_bad(report); }
+    let name = match token.value.node {
+        _Node::Unsigned(n) { int_text(n) }
+        _Node::Negative(n) { f"{n}" }
+        _Node::String(s) { s }
+        _ { return _bind_bad(report); }
+    };
+    _bind_bad(_bind_path(report,some(name),0))
+}
+
+// Select a scalar, or a dynamic subtree, in the caller's requested width.
+// Reject a bad number before any extra bytes in the same quoted key.
+fn _bind_scalar(_Binding item, text wanted) -> _Bound {
+    if wanted == "value" && is_some(item.src) {
+        let shape = _bind_shape(item);
+        if shape == 91 || shape == 123 { return _bind_dynamic(item,shape); }
+    }
+    let token = match _bind_token(item,wanted) {
+        ok(value) { value }
+        err(reason) { return _bind_bad(_bind_issue(item.at,reason,true)); }
+    };
+    let mut value = token.value;
+    let found = _bind_found(value);
+    let numeric = wanted == "f32" || wanted == "f64";
+    if numeric && (found == "integer" || found == "float") {
+        let n = option_unwrap_or(_bind_number(value),0.0f64);
+        if wanted == "f32" {
+            let ok(single) = _json_narrow(n) else {
+                return _bind_bad(_bind_issue(token.end,"number out of range",false));
+            };
+            value = Value(_Node::Real(math.widen(single)));
+        } else { value = Value(_Node::Real(n)); }
+    } else if wanted != "value" && wanted != found &&
+              !(wanted == "path string" && found == "text") && !_bind_integer(value,wanted) {
+        return _bind_rejected(item,wanted,token,"expected "+wanted+", found "+found,false);
+    }
+    if let some(message) = token.trailing { return _bind_rejected(item,wanted,token,message,true); }
+    _Bound(_bind_ok(token.end),value)
+}
+
+// Inspect an optional field without consuming an occupied slot.
+fn _bind_null(_Binding item) -> bool {
+    if item.key_end != 0 { return false; }
+    if let some(src) = item.src { return _peek(src,item.at) == 110; }
+    match item.tree.node { _Node::Null { true } _ { false } }
+}
+
+// Report object or list input without reading any of its fields.
+fn _bind_shape(_Binding item) -> int {
+    if item.key_end != 0 { return 0; }
+    if let some(src) = item.src { return _peek(src,item.at); }
+    match item.tree.node {
+        _Node::Array(_) { 91 }
+        _Node::Object(_) { 123 }
+        _ { 0 }
+    }
+}

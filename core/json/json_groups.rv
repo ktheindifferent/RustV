@@ -1,0 +1,265 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Bind one child at a time. A target receives an object key before the
+// colon, so it can reject a duplicate without parsing the second value.
+struct _BindLayout(text label, list<text> fields, list<text> names, map<text,int> slots, bool strict);
+
+// Move through a list or an object in source order. Closing a fixed
+// length sequence never visits a surplus element.
+fn _bind_bytes(_Source src, int opening, int depth, bool named, int limit,
+               mut fn(bool,int,option<text>,_Binding) -> _Read visit) -> _Read {
+    let close = if named { 125 } else { 93 };
+    let mut at = match _typed_open(src,opening,depth,close) {
+        ok(start) { start }
+        err(issue) { return _bind_issue(opening,issue,true); }
+    };
+    let mut index = 0;
+    while named || index < limit {
+        let (start,more) = match _typed_next(src,at,close,index == 0) {
+            ok(pair) { pair }
+            err(issue) { return _bind_issue(at,issue,true); }
+        };
+        if !more { return _bind_ok(start+1); }
+        let mut member = none::<text>();
+        let mut child = start;
+        if named {
+            let (next,key) = match _typed_key(src,start) {
+                ok(pair) { pair }
+                err(issue) { return _bind_issue(start,issue,true); }
+            };
+            member = some(key);
+            let token = _Binding(some(src),start,depth+1,Value(_Node::String(key)),next);
+            let status = visit(true,index,member,token);
+            if is_some(status.issue) { return status; }
+            child = match _typed_colon(src,next) {
+                ok(pos) { pos }
+                err(issue) { return _bind_issue(next,issue,true); }
+            };
+        }
+        let mut item = _bind_source(src,child);
+        item.depth = depth+1;
+        let result = visit(false,index,member,item);
+        if is_some(result.issue) { return result; }
+        at = result.at;
+        index += 1;
+    }
+    match _typed_close(src,at,close) {
+        ok(end) { _bind_ok(end) }
+        err(issue) { _bind_issue(at,issue,true) }
+    }
+}
+
+// A stored value already has distinct, sorted keys. Preserve its
+// numeric variants and avoid serializing ignored fields.
+fn _bind_values(Value value, int limit,
+                mut fn(bool,int,option<text>,_Binding) -> _Read visit) -> _Read {
+    match value.node {
+        _Node::Array(items) {
+            for i,child in items {
+                if i == limit {
+                    return _bind_issue(0,f"invalid length {list_len(items)}, expected fewer elements in array",false);
+                }
+                let status = visit(false,i,none(),_bind_tree(child));
+                if is_some(status.issue) { return status; }
+            }
+        }
+        _Node::Object(fields) {
+            let mut i = 0;
+            for key,child in fields {
+                let mut token = _bind_tree(Value(_Node::String(key)));
+                token.key_end = 1;
+                let field = visit(true,i,some(key),token);
+                if is_some(field.issue) { return field; }
+                let status = visit(false,i,some(key),_bind_tree(child));
+                if is_some(status.issue) { return status; }
+                i += 1;
+            }
+        }
+        _ { return _bind_issue(0,"expected a container",false); }
+    }
+    _bind_ok(0)
+}
+
+// Sequence elements are positional. A map also accepts a sequence of
+// key and value pairs. Records accept either positional or named input.
+fn _bind_each(_Binding input, text label, bool objects, int limit,
+               mut fn(bool,int,option<text>,_Binding) -> _Read visit) -> _Read {
+    let shape = _bind_shape(input);
+    let named = shape == 123;
+    if shape != 91 && !(objects && named) {
+        return _bind_scalar(input,label).report;
+    }
+    if let some(src) = input.src {
+        return _bind_bytes(src,input.at,input.depth,named,limit,visit);
+    }
+    _bind_values(input.tree,limit,visit)
+}
+
+// Only errors from the child value have to be extended. A rejected
+// key may have no path yet or may already identify a normalized number.
+fn _bind_group(_Binding input, text label, bool objects, int limit,
+               mut fn(bool,int,option<text>,_Binding) -> _Read visit) -> _Read {
+    _bind_each(input,label,objects,limit,|is_key,index,key,item| {
+        let status = visit(is_key,index,key,item);
+        if is_key { return status; }
+        _bind_path(status,key,index)
+    })
+}
+
+// A pair-list repeats a key only after both values have been decoded.
+// Report that error on the map itself. In an object the last value wins.
+fn _bind_entries(_Binding input, mut fn(bool,bool,_Binding) -> (_Read,bool) visit) -> _Read {
+    _bind_each(input,"a map or a sequence of key/value pairs",true,~0,|is_key,index,key,item| {
+        let (status,duplicate) = visit(is_key,is_some(key),item);
+        if is_key { return status; }
+        if duplicate && !is_some(key) {
+            return _bind_issue(status.at,"duplicate key in map entry sequence",false);
+        }
+        _bind_path(status,key,index)
+    })
+}
+
+// Resolve wire aliases once, independently of how many records are read.
+fn _bind_layout(text label, list<text> fields, list<(text,int)> keys, bool strict) -> _BindLayout {
+    let mut names = list<text>();
+    let mut slots = map<text,int>();
+    for address in keys {
+        push(names,address.0);
+        put(slots,address.0,address.1);
+    }
+    _BindLayout(label,fields,names,slots,strict)
+}
+
+// Keep accepted spellings in declaration order for strict records.
+fn _bind_unknown(text key, list<text> names) -> text {
+    let first = "unknown field `" + key + "`, ";
+    let mut quoted = list<text>();
+    for name in names { push(quoted,"`" + name + "`"); }
+    let count = list_len(names);
+    if count == 0 { return first + "there are no fields"; }
+    if count == 1 { return first + "expected " + quoted[0]; }
+    if count == 2 { return first + "expected " + quoted[0] + " or " + quoted[1]; }
+    first + "expected one of " + text_join(quoted,", ")
+}
+
+// A known field has one slot, even if an alias occurs later in the
+// document. Unknown fields still have to contain a complete JSON value.
+fn _bind_fields(_Binding input, _BindLayout layout,
+                mut fn(int,_Binding) -> _Read bind) -> _Read {
+    let mut seen = set<int>();
+    let mut selected = none::<int>();
+    _bind_group(input,layout.label,true,list_len(layout.fields),|is_key,index,key,item| {
+        if is_key {
+            let name = option_unwrap_or(key,"");
+            selected = map_get(layout.slots,name);
+            let at = if is_some(item.src) { item.key_end } else { 0 };
+            if let some(slot) = selected {
+                if !set_insert(seen,slot) {
+                    return _bind_issue(at,"duplicate field `" + layout.fields[slot] + "`",false);
+                }
+            } else if layout.strict {
+                return _bind_path(_bind_issue(at,_bind_unknown(name,layout.names),false),key,index);
+            }
+            return _bind_ok(at);
+        }
+        if !is_some(key) { return bind(index,item); }
+        if let some(slot) = selected { return bind(slot,item); }
+        let some(src) = item.src else { return _bind_ok(0); };
+        match _typed_ignore(src,item.at) {
+            ok(next) { _bind_ok(next) }
+            err(reason) { _bind_issue(item.at,reason,true) }
+        }
+    })
+}
+
+// Positional records need one value per field unless a default was declared.
+fn _bind_absent(_BindLayout layout, int slot, bool named, int at) -> _Read {
+    if named { return _bind_issue(at,"missing field `" + layout.fields[slot] + "`",false); }
+    let count = list_len(layout.fields);
+    let suffix = if count == 1 { " element" } else { " elements" };
+    _bind_issue(at,"invalid length " + int_text(slot) + ", expected struct rv_" +
+        layout.label + " with " + int_text(count) + suffix,false)
+}
+
+// A result carries one payload. Reject an unknown spelling before
+// attempting to consume the following colon or value.
+fn _bind_tag(text name, int at, bool bare) -> _Read {
+    if name != "Ok" && name != "Err" {
+        return _bind_issue(at,"unknown variant `"+name+"`, expected `Ok` or `Err`",false);
+    }
+    if bare {
+        let missing = _bind_issue(at,"expected newtype variant, found null",true);
+        return _bind_path(missing,some(name),0);
+    }
+    _bind_ok(at)
+}
+
+// A parsed object has no source positions. Check its arity before
+// visiting either arm, even when the first spelling is unknown.
+fn _bind_tree_result(Value value, mut fn(bool,_Binding) -> _Read bind) -> _Read {
+    match value.node {
+        _Node::String(name) { return _bind_tag(name,0,true); }
+        _Node::Object(fields) {
+            if map_len(fields) == 1 {
+                for key,child in fields {
+                    let status = _bind_tag(key,0,false);
+                    if is_some(status.issue) { return status; }
+                    return _bind_path(bind(key=="Ok",_bind_tree(child)),some(key),0);
+                }
+            }
+            return _bind_issue(0,"expected map with a single key, found object",false);
+        }
+        _ { _bind_issue(0,"expected string or map, found "+_bind_found(value),false) }
+    }
+}
+
+// A source result has exactly one closing brace after its payload.
+fn _bind_result(_Binding input, mut fn(bool,_Binding) -> _Read bind) -> _Read {
+    let some(src) = input.src else { return _bind_tree_result(input.tree,bind); };
+    let named = _bind_shape(input) == 123;
+    let mut at = input.at;
+    if named {
+        at = match _typed_open(src,at,input.depth,125) {
+            ok(next) { next }
+            err(issue) { return _bind_issue(at,issue,true); }
+        };
+    }
+    if let err(reason) = _typed_variant(src,at,named) { return _bind_issue(at,reason,true); }
+    let (next,key) = match _typed_key(src,at) {
+        ok(pair) { pair }
+        err(issue) { return _bind_issue(at,issue,true); }
+    };
+    let tag = _bind_tag(key,next,!named);
+    if is_some(tag.issue) { return tag; }
+    let start = match _typed_colon(src,next) {
+        ok(pos) { pos }
+        err(issue) { return _bind_issue(next,issue,true); }
+    };
+    let mut child = _bind_source(src,start);
+    child.depth = input.depth+1;
+    let status = bind(key == "Ok",child);
+    if is_some(status.issue) { return _bind_path(status,some(key),0); }
+    match _typed_variant_end(src,status.at) {
+        ok(end) { _bind_ok(end) }
+        err(issue) { _bind_issue(status.at,issue,true) }
+    }
+}
+
+// Bind a dynamic field with the same cursor as its enclosing record.
+// Reusing the original depth and location keeps errors relative to the
+// complete document, including paths into the dynamic portion.
+fn _bind_dynamic(_Binding input, int shape) -> _Bound {
+    let mut items = list<Value>();
+    let mut fields = map<text,Value>();
+    let status = _bind_group(input,"value",true,~0,|is_key,index,key,child| {
+        if is_key { return _bind_ok(child.key_end); }
+        let bound = _bind_scalar(child,"value");
+        if !is_some(bound.report.issue) {
+            if let some(name) = key { put(fields,name,bound.value); }
+            else { push(items,bound.value); }
+        }
+        bound.report
+    });
+    if is_some(status.issue) { return _bind_bad(status); }
+    let node = if shape == 91 { _Node::Array(items) } else { _Node::Object(fields) };
+    _Bound(status,Value(node))
+}

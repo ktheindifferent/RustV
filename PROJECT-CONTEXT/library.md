@@ -547,6 +547,8 @@ path but no input line. Replacing a field must preserve the old value.
 
 `compiler/constraints.rv` lowers `T: json` to `rustv_modules::json::Record`. The native blanket implementation accepts types with both Serde traits. Keep the bound checks in `compiler/types.rv`, `compiler/records.rv` and the seed in sync. Run `python3 tools/contracts.py compiler.type_inputs compiler.record_metadata --stage 2`.
 
+`core/json/json_binding.rv` keeps raw source spans and dynamic values separate for typed reads. `json_groups.rv` binds object keys before colons, validates aliases and skips unrequested values. A raw numeric map key uses the original digits. A parsed key already has its escapes expanded. Run `python3 tools/contracts.py stdlib.state_files --stage 2` to compare both inputs.
+
 `stdlib/modules/json/json_events.rs` observes Serde reads of bytes and values.
 Enter a field or index when its seed starts so punctuation errors stay on
 the parent. On failure return events innermost first. `core/json/json_path.rv`

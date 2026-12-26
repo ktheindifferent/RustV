@@ -225,6 +225,7 @@ JSON_SCAN_SOURCES := core/bytes/utf8_decode.rv core/json/json_string.rv core/jso
     core/json/json_scan.rv core/json/json_raw.rv core/json/json_pages.rv core/json/json_stream.rv core/storage/storage.rv \
     core/runtime/storage_list.rv core/json/json_value.rv core/text/decimal.rv core/json/json_numbers.rv \
     core/json/json_parse.rv core/json/json_typed.rv core/json/json_access.rv core/json/json_compact.rv \
+    core/json/json_binding.rv core/json/json_groups.rv \
     core/desktop/desktop_messages.rv core/runtime/vault_json.rv core/runtime/service_json.rv \
     core/runtime/replay_input.rv core/runtime/replay_schema.rv core/runtime/replay_checks.rv \
     core/runtime/replay_output.rv core/runtime/replay_ticks.rv core/runtime/storage_output.rv core/runtime/worker_messages.rv
