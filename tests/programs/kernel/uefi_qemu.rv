@@ -238,7 +238,12 @@ fn input_dialog(net.Connection monitor, path log, text marker, list<list<bytes>>
         let packet = buf.join([b"{\"execute\":\"input-send-event\",\"arguments\":{\"events\":[",
             buf.join(keys,b","),b"]}}\r\n"],b"");
         net.tcp_write(monitor,packet,5000)?;
-        if i+1 == list_len(packets) { return ok(()); }
+        if i+1 == list_len(packets) {
+            // The IRQ guest stays up after the key break. Wait for QMP
+            // to consume both edges before closing the monitor socket.
+            if marker == "I" { return qmp_return(monitor); }
+            return ok(());
+        }
         qmp_return(monitor)?;
         time.sleep(delay);
     }
@@ -252,7 +257,7 @@ fn input_boot(mut list<text> options, path log, list<list<bytes>> packets, int d
     let child = process.start_program(path("timeout"),[for arg in options { path(arg) }])?;
     let mouse = text_contains(trace,"M");
     let kind = if mouse { "mouse" } else { "keyboard" };
-    let marker = if mouse { "M" } else { "B" };
+    let marker = if mouse { "M" } else if text_contains(trace,"I") { "I" } else { "B" };
     let outcome = serial_dialog(room,|monitor| { input_dialog(monitor,log,marker,packets,delay) });
     net.listener_close(room);
     while let some(line) = process.next_line(child)? { stderr(line); }
@@ -1234,6 +1239,7 @@ fn main() -> result<unit> {
     nested_files(sdk, root.path, esp, target, log)?;
     boot_filesystem(sdk, root.path, esp, target, log)?;
     fault_checks(sdk,root.path,esp,target,log)?;
+    interrupt_checks(sdk,root.path,esp,target,log)?;
     timer_checks(sdk,esp,target,log)?;
     event_checks(sdk,root.path,esp,target,log)?;
     keyboard_checks(sdk,root.path,esp,target,log)?;

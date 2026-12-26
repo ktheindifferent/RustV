@@ -148,6 +148,37 @@ To boot the raw disk, replace `file=fat:build/esp` on the last line with `file=b
 
 For an automated run, `make check-os` uses GNU timeout, the same QEMU machine and no display window. Set `RUSTV_OVMF_CODE` and `RUSTV_OVMF_VARS` to change the firmware paths. The tests cover graphics, headless operation, archive linking, a raw GPT disk, the boot report and the freestanding memory and array operations. A normal image has no QEMU port writes. The test command adds `--emulator` and attaches a debug console and exit device. A trace of `EK` indicates that the adapter reached EFI entry and then the kernel call. The debug exit status is twice the low seven bits of the return value plus one.
 
+## Sleep between interrupts
+
+Try [Pulse](../examples/os/pulse.rv) on the QEMU q35 PC described above. The green row advances once per ten timer deliveries. Press a key to add an amber mark. Hold a key to check repeat suppression. Escape stops the example.
+
+```sh
+make compiler-os
+mkdir -p build/pulse/EFI/BOOT
+build/rustv-os --interrupts --keyboard --paging --workspace 4096 --stack 65536 \
+    examples/os/pulse.rv -o build/pulse/EFI/BOOT/BOOTX64.EFI
+```
+
+![Pulse showing 25 green timer marks and the five key presses in RUSTV](assets/pulse.png)
+
+Use the [QEMU command](#run-in-qemu) with `build/pulse` as its FAT directory. For a timer alone, omit `--keyboard`. This kernel stops after 100 delivered ticks.
+
+```rustv
+use native;
+
+fn kernel(native.Buffer video, native.View boot, native.Buffer work,
+    native.Interrupt event) -> option<int> {
+    if event.ticks == 100 { return some(0); }
+    none()
+}
+```
+
+The [opening event](api/native.md#decode-a-returning-interrupt) runs once. Return `none()` to sleep again, or `some(0)` through `some(127)` to stop. The loader uses `STI` immediately followed by `HLT`. A hardware stub saves the report, acknowledges the device and returns with `IRETQ`. RustV code runs on its normal stack with interrupts disabled. Keep callbacks short. A slow callback can coalesce timer edges or lose input. Use the [PM timer](#run-periodic-jobs) for elapsed time.
+
+This opt-in path takes ownership of PIT channel 0 and the legacy interrupt controllers on the boot processor. It selects a divisor of 11,932 (about 100 Hz) and vectors 32 and 33. It requires an enabled xAPIC at `0xfee00000` and a legacy PIC declared by ACPI. An optional translated PS/2 keyboard needs the firmware's 8042 flag. The reference target is QEMU with OVMF. Test in a disposable guest. Other routing, x2APIC and physical boards are unqualified.
+
+`--interrupts` includes ACPI capture and [fault handling](#stop-on-a-kernel-fault). Pair it with `--paging` for guarded stacks. The adapter rejects `--timer`, `--mouse`, `--serial` and `--ata`, which use polling callbacks. Emulator logs include `I` after arming the controller. A failed setup returns 120.
+
 ## Run periodic jobs
 
 Boot [Cadence](../examples/os/cadence.rv) to watch three jobs share a hardware timer and the [cooperative queue](#run-cooperative-jobs). Use the [QEMU command](#run-in-qemu) above after building the application.

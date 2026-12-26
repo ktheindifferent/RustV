@@ -89,3 +89,24 @@ fn fault_checks(path sdk, path root, path esp, path target, path log) -> result<
     if let err(why) = outcome { return err(f"NMI guest status {status}, {why}"); }
     compare_fault(log,status,2,"EAFPKS","Non-maskable interrupt")
 }
+
+// Return from 32 timer interrupts both before and after switching page
+// tables. A QMP key must interrupt the wait and leave the next tick intact.
+fn interrupt_checks(path sdk, path root, path esp, path target, path log) -> result<unit> {
+    let source = path("tests/programs/kernel/native_interrupts.rv");
+    let base = [source,path("--emulator"),path("--interrupts"),path("-o"),target];
+    for option_name in ["--serial","--ata","--mouse","--timer"] {
+        let mut flags = base;
+        push(flags,path(option_name));
+        if command(sdk,flags)? == 0 { return err("mixed interrupt and polling entries"); }
+    }
+    if command(sdk,base)? != 0 { return err("timer interrupt compilation failed"); }
+    boot(esp,log,false,74,"EAFKI")?;
+    let resource = fs.join(root,"keys");
+    fs.replace_text(resource,"keys")?;
+    let mut keys = base;
+    list_extend(keys,[path("--paging"),path("--keyboard"),path("--pci"),
+        path("--stack"),path("65536"),path("--resource"),resource]);
+    if command(sdk,keys)? != 0 { return err("keyboard interrupt compilation failed"); }
+    keyboard_boot(machine(esp,log,true,"max",2,false,"none")?,log,["a"],80,75,"EAFPKI")
+}

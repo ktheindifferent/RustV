@@ -36,6 +36,7 @@ Use `use native;` for the host buffer operations in the public guide. The freest
 | Dispatch cooperative jobs | `native.work_bytes`, `native.work_init`, `native.work_add` |
 | Wake on events and deadlines | `native.work_stats`, `native.work_wait`, `native.work_notify` |
 | Extend a hardware counter | `native.clock_start`, `native.clock_sample`, `native.clock_wait` |
+| Decode a returning interrupt | `native.interrupt_hardware`, `native.interrupt_event`, `native.interrupt_control`, `native.x64_interrupt_map` |
 | Schedule a kernel callback | `native.wake_at`, `native.timer_stop` |
 | Test a timer handoff | `native.pm_timer`, `native.timer_open`, `native.timer_sample` |
 | Pass messages through a bounded mailbox | `native.mailbox_bytes`, `native.mailbox_init`, `native.mailbox_stats` |

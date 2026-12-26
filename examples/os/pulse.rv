@@ -1,0 +1,64 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Boot with --interrupts --keyboard. The CPU sleeps between callbacks.
+// Green marks count delivered timer events. Amber marks count key presses.
+use native;
+
+const BACK = 0x0f1823;
+const PANEL = 0x1c2a39;
+const MINT = 0x66dbb4;
+const GOLD = 0xffbd6a;
+
+// Center the header and two 40-column histories on the framebuffer.
+fn caption(native.Buffer pixels, native.Surface s, int y, int color, native.View text) {
+    let some(c) = native.console(s,(s.width-600)/2,y,600,20,2) else { return; };
+    native.console_write(pixels,native.console_colors(c,color,BACK),text);
+}
+
+// Fill one column and erase the next one so the head is always visible.
+fn mark(native.Buffer pixels, native.Surface s, int y, int index, int color) {
+    let x = (s.width-600)/2;
+    native.surface_fill(pixels,s,x+15*(index%40),y,12,28,color);
+    native.surface_fill(pixels,s,x+15*((index+1)%40),y,12,28,PANEL);
+}
+
+// Draw only changed cells after startup. One key-state block and a
+// counter survive across sleep cycles in the kernel's own workspace.
+fn kernel(native.Buffer video, native.View boot, native.Buffer work,
+    native.Interrupt event) -> option<int> {
+    let some(s) = native.boot_surface(boot) else { return some(1); };
+    if s.width < 640 || s.height < 320 || native.capacity(work) < 48 { return some(2); }
+    let keys = native.region(work,8,40);
+    let top = (s.height-252)/2;
+    if event.opened {
+        if !native.keyboard_init(keys) { return some(3); }
+        native.put_u64(work,0,0);
+        native.surface_fill(video,s,0,0,s.width,s.height,BACK);
+        caption(video,s,top,0xe6edf5,b"PULSE   /   RUSTV INTERRUPTS");
+        caption(video,s,top+52,MINT,b"TIMER     10 TICKS PER MARK");
+        caption(video,s,top+128,GOLD,b"KEYS      1 PRESS PER MARK");
+        caption(video,s,top+224,0xa3b7cb,b"TYPE TO RECORD A PRESS   /   ESC TO STOP");
+        for i in 0..40 {
+            mark(video,s,top+80,i,PANEL);
+            mark(video,s,top+156,i,PANEL);
+        }
+    } else if let some(sample) = event.keyboard {
+        if sample.parity || sample.timeout {
+            native.key_release_all(keys);
+            return none();
+        }
+        if let some(key) = native.key_step(keys,sample.data) {
+            if key.pressed && !key.repeat {
+                if key.code == 1 {
+                    caption(video,s,top+224,MINT,b"STOPPED                                 ");
+                    return some(0);
+                }
+                let count = native.u64(native.view(work),0);
+                mark(video,s,top+156,count,GOLD);
+                native.put_u64(work,0,(count+1)%40);
+            }
+        }
+    } else if event.ticks%10 == 0 {
+        mark(video,s,top+80,(event.ticks/10+39)%40,MINT);
+    }
+    none()
+}

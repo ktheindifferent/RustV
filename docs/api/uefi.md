@@ -404,3 +404,35 @@ Supply the object or archive, entry, ACPI collector, page setup, descriptor buil
 The descriptor builder takes `(native.Buffer data, int base, int first)`. Return 1 after [building the tables](native.md#prepare-x64-exception-tables) with a 12-byte vector stride, stacks at `base+12288` and 69,632 bytes per stack including the guard. For paged kernels use [`native.x64_fault_map`](native.md#map-exception-stacks-and-draw-a-report). The loader installs the tables after ACPI capture and before page setup.
 
 The reporter takes `(native.Buffer video, native.View boot, native.View frame, native.Buffer message)`. The frame holds 192 bytes in [RustV exception order](native.md#inspect-an-x64-fault). Write the message into the supplied 1,024-byte buffer and return its length. A length above 1,024 suppresses emulator output. The source command generates this adapter for you.
+
+## Link a sleeping kernel
+
+Use [`rustv-os --interrupts`](../kernels.md#sleep-between-interrupts) for a source kernel. This example places four stub symbols to inspect the link layout without booting the code.
+
+```rustv playground
+use std elf;
+use std uefi;
+
+fn main() -> result<unit> {
+    let part = elf.Part(".text",6,16,hex"c3c3c3c3",0);
+    let names = [elf.Symbol("entry",1,2,0,1,0,1),elf.Symbol("read",1,2,0,1,1,1),
+        elf.Symbol("install",1,2,0,1,2,1),elf.Symbol("report",1,2,0,1,3,1)];
+    let obj = elf.relocatable64(62,true,[part],names,list<elf.Relocation>())?;
+    let program = uefi.link_interrupts(obj,"entry","read","","install","report",true)?;
+    print(int_text(uefi.summary(program).entry));
+    ok(())
+}
+```
+
+```text
+16384
+```
+
+### `uefi.link_interrupts`
+
+Pass an x64 ELF object or archive, entry, ACPI collector, optional page setup, descriptor builder, fault reporter and a keyboard flag. Pass an empty string to keep the firmware page tables. The callbacks follow [the fault adapter](#link-an-exception-handler) except for two changes.
+
+1. A page setup callback must include the [xAPIC window](native.md#decode-a-returning-interrupt).
+2. The entry receives `(native.Buffer video, native.View boot, native.Buffer work, int report, int ticks)`. Decode the final two words with `native.interrupt_event`. At opening, require `native.interrupt_hardware` with the same keyboard choice. Return a word from `native.interrupt_control`.
+
+The loader reserves one device page and one fault page before the linked code. Timed polling, serial and ATA handoffs have incompatible entry contracts.

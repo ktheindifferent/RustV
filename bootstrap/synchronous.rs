@@ -307,6 +307,7 @@ pub(super) fn native_algorithms(slices: bool, program: &str) -> Result<String> {
         pub type FatStep = rv_FatStep;
         pub type FatFile = rv_FatFile;
         pub type FatItem = rv_FatItem;
+        pub type Interrupt = rv_Interrupt;
         pub type IoEvent = rv_IoEvent;
         pub type IoReply = rv_IoReply;
         pub type Clock = rv_Clock;

@@ -3206,6 +3206,10 @@ Heap size includes metadata. `blocks` counts live allocations. `used` and `peak`
 
 An [x64 IDT gate](api/native.md#prepare-x64-exception-tables) holds `int address`, `int selector`, `int stack`, `int privilege` and `bool trap`.
 
+### `native.Interrupt`
+
+A [returning interrupt](api/native.md#decode-a-returning-interrupt) uses `bool opened` for the initial call with both counters zero. Read `int vector` for the source, 32 for timer and 33 for keyboard. `int ticks` counts timer deliveries modulo 2⁶⁴, including the current tick. Only vector 33 supplies `option<native.KeySample> keyboard`. Check for parity and timeout errors before decoding its scan code.
+
 ### `native.Fault`
 
 An [x64 exception](api/native.md#inspect-an-x64-fault) records `int vector`, `int error`, `int rip`, `int cs`, `int flags`, `int rsp`, `int ss`, `int cr2` and `int cr3`.

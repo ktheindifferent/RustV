@@ -1,0 +1,42 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Verify a single opening, the tick sequence, a full keyboard make and
+// break pair, then another timer return on the original callback stack.
+use native;
+
+fn kernel(native.Buffer video, native.View boot, native.Buffer work,
+    native.Interrupt event) -> option<int> {
+    let some(info) = native.boot_info(boot) else { return some(1); };
+    if native.capacity(video) != info.framebuffer_size || native.capacity(work) < 128 {
+        return some(2);
+    }
+    let state = native.view(work);
+    let keys = native.region(work,32,64);
+    let watch = native.equal(native.boot_resource(boot),b"keys");
+    if event.opened {
+        if native.u64(state,0) != 0 || event.vector != 0 || event.ticks != 0 ||
+            event.keyboard != none() || !native.keyboard_init(keys) { return some(3); }
+        native.put_u64(work,0,0x4952455451);
+        return none();
+    }
+    if native.u64(state,0) != 0x4952455451 { return some(4); }
+    let last = native.u64(state,8);
+    let phase = native.u64(state,16);
+    if let some(sample) = event.keyboard {
+        if !watch || event.vector != 33 || last != event.ticks ||
+            sample.timeout || sample.parity { return some(5); }
+        let some(key) = native.key_step(keys,sample.data) else { return some(6); };
+        if key.code != 30 || key.repeat || phase > 1 || key.pressed != (phase == 0) ||
+            (key.pressed && key.ascii != some(97)) { return some(7); }
+        native.put_u64(work,16,phase+1);
+        if phase == 1 { native.put_u64(work,24,last); }
+    } else {
+        if event.vector != 32 || event.ticks != last+1 { return some(8); }
+        native.put_u64(work,8,event.ticks);
+        // Require eight consecutive timer returns after the release.
+        if event.ticks >= 32 && (!watch || (phase == 2 && event.ticks >= native.u64(state,24)+8)) {
+            return some(if watch { 75 } else { 74 });
+        }
+        if event.ticks > 2000 { return some(9+phase); }
+    }
+    none()
+}

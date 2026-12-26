@@ -1223,6 +1223,59 @@ Convert an absolute deadline in nanoseconds to ticks. Zero means it is already d
 
 Supply the scheduled deadline, a positive interval and the current time, all in one unit. An early call returns the unchanged deadline with zero misses. Once due, consume one firing and report the number of additional elapsed periods in `missed`. The next deadline is the first future point in the original schedule. A zero interval or overflow returns `none()`.
 
+## Decode a returning interrupt
+
+Use [`rustv-os --interrupts`](../kernels.md#sleep-between-interrupts) for a complete PC kernel. These helpers also let a host test the adapter with synthetic reports without enabling hardware.
+
+```rustv
+use native;
+
+export fn supported(native.View madt, native.View fadt) -> bool {
+    return native.interrupt_hardware(madt,fadt,true);
+}
+
+fn due(native.Interrupt event) -> bool {
+    return event.vector == 32 && event.ticks >= 10;
+}
+
+export fn check_deadline() -> bool {
+    return !due(native.Interrupt(false,32,9,none())) &&
+        due(native.Interrupt(false,32,10,none()));
+}
+
+export fn route(int report, int ticks) -> int {
+    let some(event) = native.interrupt_event(report,ticks) else { return 120; };
+    let status = if due(event) { some(0) } else { none() };
+    let some(word) = native.interrupt_control(status) else { return 120; };
+    return word;
+}
+
+export fn irq_pages(native.Buffer tables, native.View boot, int ro, int rw, int record, int bits) -> int {
+    let some(address) = native.x64_interrupt_map(tables,boot,ro,rw,record,bits) else { return 0; };
+    return address;
+}
+```
+
+### `native.Interrupt`
+
+`opened` marks the initial callback with vector and ticks both zero. Vector 32 delivers a timer interrupt. Vector 33 carries a [keyboard sample](#read-the-pc-keyboard) in `keyboard`. `ticks` counts delivered timer interrupts modulo 2⁶⁴, including the current timer event. A key carries the latest count.
+
+### `native.interrupt_hardware`
+
+Check the ACPI interrupt table for an enabled processor, the legacy PIC flag and the local APIC base `0xfee00000`. With keyboard input selected the FADT must also advertise an 8042 controller. The loader checks the processor separately. A firmware declaration alone cannot establish that a device works.
+
+### `native.interrupt_event`
+
+Decode a report and the accompanying tick count. The opening report is zero and requires zero ticks. A tick reports 32. A key reports bit 16, the data byte in bits 0–7, timeout in bit 14 and parity error in bit 15. Other reports return `none()`. Only pass error-free data to `native.key_step`.
+
+### `native.interrupt_control`
+
+Encode `none()` as a request to sleep again (128). Encode `some(code)` as the same value for 0–127. Reject larger exit codes.
+
+### `native.x64_interrupt_map`
+
+Build the [fault and guard mappings](#map-exception-stacks-and-draw-a-report), then identity-map one 4 KiB supervisor device page at `0xfee00000`. It is writable, non-executable and selects PAT index 3. Use inactive page storage and discard it if either operation fails.
+
 ## Schedule a kernel callback
 
 A [timer entry](../kernels.md#run-periodic-jobs) receives a ready event and returns one alarm. This example waits 10 ms from the first reading, then stops. To check it on the host, pass a valid FADT and 64 writable bytes to `check_timer`. The adapter reads two simulated samples.

@@ -19,7 +19,7 @@ const INFO = 160;
 copy struct Options(int workspace, int stack, int map_capacity, bool emulator);
 eq struct Kernel(private bytes code, private bytes constants, private bytes globals,
     private int entry, private int ro, private int rw, private list<int> pointers, private int prepare, private int collect, private bool pci, private bool serial, private bool ata, private bool devices, private bool timer, private int events,
-    private int fault_setup, private int fault_report, private list<Function> functions, private bytes symbols);
+    private int fault_setup, private int fault_report, private int irq, private list<Function> functions, private bytes symbols);
 copy struct Summary(int entry, int code, int constants, int globals, int relocations);
 
 // Reserve a 4 MiB zeroed workspace, 256 KiB stack and 256 KiB memory map.
@@ -272,7 +272,7 @@ fn _link_image(bytes object, text entry, text prepare, text collect, bool device
     }
     let file = b.patch(b.build(layout.size, 0, chunks)?, patches)?;
     ok(Kernel(file[base..layout.ro], file[layout.ro..layout.rw], file[layout.rw..],
-        start, layout.ro, layout.rw, pointers, setup, copy, false, false, false, devices, false, 0, traps, panic,
+        start, layout.ro, layout.rw, pointers, setup, copy, false, false, false, devices, false, 0, traps, panic, 0,
         _functions(input,layout), b""))
 }
 
@@ -506,6 +506,7 @@ fn _enter(Kernel program, Options options, _Addresses addresses) -> _Block {
     }
     if program.prepare != 0 { x = _activate(x, program, addresses, options.emulator); }
     x = _signal(x, options.emulator, 75); // K
+    if program.irq != 0 { return _relative(x,hex"e9",_interrupt_start()); }
     if program.events!=0 && (program.events & 1)==0 { return _relative(x, hex"e9", _io_start()); }
     if program.serial || program.devices { return _relative(x, hex"e9", _serial_start()); }
     if program.timer { return _relative(x, hex"e9", _timer_start()); }
@@ -646,7 +647,9 @@ fn _boot(Kernel program, Options options, _Addresses addresses) -> result<bytes>
         push(parts, _part(_pci_done()));
         push(parts, _part(_pci_return()));
     }
-    if program.events != 0 {
+    if program.irq != 0 {
+        for part in _interrupt_parts(program,options.emulator,addresses)? { push(parts,part); }
+    } else if program.events != 0 {
         for part in _event_parts(program.entry,options.emulator,PAGE,program.events)? { push(parts,part); }
     } else if program.serial || program.devices {
         push(parts,_part(_serial_error(options.emulator)));
@@ -692,6 +695,9 @@ fn _addresses(Kernel program, Options options, int length) -> result<_Addresses>
 
 // Build an unsigned EFI application with up to 32 MiB of resource bytes.
 fn application(Kernel program, Options options, bytes resource) -> result<bytes> {
+    if program.irq != 0 && (program.timer || program.ata || program.serial || program.events != 0) {
+        return err("interrupt wakeups require a dedicated entry");
+    }
     if program.timer && (program.collect == 0 || program.serial || program.ata || program.devices) {
         return err("timer callbacks require ACPI capture and a dedicated entry");
     }

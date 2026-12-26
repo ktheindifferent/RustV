@@ -93,7 +93,7 @@ The [kernel guide](docs/kernels.md) covers the current x64 UEFI handoff, polled 
 
 | Proposed addition | First acceptance test |
 | --- | --- |
-| Returning interrupt handlers and idle sleep | Boot with a timer and keyboard. Sleep until the next interrupt, resume the interrupted task with registers intact and handle a key near a tick exactly once. Retain the fatal fault display. |
+| More PC interrupt controllers | Route the timer and keyboard through an I/O APIC with ACPI interrupt overrides. Exercise x2APIC, stalled inputs and interrupt storms alongside the [legacy PIC path](docs/kernels.md#sleep-between-interrupts). |
 | Interrupt routing and deferred work | Route events from two devices into bounded per-CPU queues. Stall a consumer, count overflow and recover without losing the next timer tick. |
 | Typed device registers and DMA buffers | Describe register widths, access modes, alignment and buffer ownership in RustV. Exercise a simulated device that completes late and reject reuse of a buffer still in flight. |
 | Live virtual memory management | Map, protect and unmap pages after boot. Exercise two address spaces using the same virtual address and roll back a failed mapping without leaking frames. |

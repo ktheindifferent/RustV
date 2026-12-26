@@ -340,3 +340,38 @@ export fn test_kernel_clock_keyboard(int n, native.View data, native.Buffer out,
     }
     0
 }
+
+// Check both allowed interrupt vectors and every reserved report bit,
+// including the distinction between controller errors and auxiliary input.
+export fn test_kernel_interrupt_report(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let ticks = _draw(n,1);
+    let some(first) = native.interrupt_event(0,0) else { return violation(report,b"IRQ open"); };
+    let some(timer) = native.interrupt_event(32,ticks) else { return violation(report,b"IRQ tick"); };
+    if !first.opened || first.vector != 0 || first.ticks != 0 || first.keyboard != none() ||
+        timer.opened || timer.vector != 32 || timer.ticks != ticks || timer.keyboard != none() ||
+        native.interrupt_event(0,ticks|1) != none() || native.interrupt_event(33,ticks) != none() {
+        return violation(report,b"IRQ event type");
+    }
+    let raw = n&255;
+    for flags in 0..4 {
+        let word = 0x10000 | (flags<<14) | raw;
+        let some(event) = native.interrupt_event(word,ticks) else { return violation(report,b"IRQ key"); };
+        let expected = native.KeySample(raw,(flags&1)!=0,(flags&2)!=0);
+        if event.opened || event.vector != 33 || event.ticks != ticks || event.keyboard != some(expected) {
+            return violation(report,b"IRQ keyboard flags");
+        }
+        for bit in 8..64 {
+            if bit != 14 && bit != 15 && bit != 16 &&
+                native.interrupt_event(word|(1<<bit),ticks) != none() {
+                return violation(report,b"IRQ report reserved bit");
+            }
+        }
+    }
+    if native.interrupt_control(none()) != some(128) ||
+        native.interrupt_control(some(n&127)) != some(n&127) ||
+        native.interrupt_control(some(n|128)) != none() {
+        return violation(report,b"IRQ control range");
+    }
+    return 0;
+}

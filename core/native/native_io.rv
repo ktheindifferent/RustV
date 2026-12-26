@@ -179,3 +179,35 @@ fn read_mouse(native.Buffer state, IoEvent event) -> option<MouseEvent> {
     }
     mouse_step(state,sample.data)
 }
+
+// The idle adapter delivers one report after returning from its private
+// interrupt stack. Ticks count delivered PIT interrupts, not elapsed time.
+copy struct Interrupt(bool opened, int vector, int ticks, option<KeySample> keyboard);
+
+// Require the legacy interrupt controllers and the xAPIC window used by
+// the PC loader. Leave machines with only an I/O APIC untouched.
+fn interrupt_hardware(native.View madt, native.View fadt, bool keyboard) -> bool {
+    let some(apic) = apic_info(madt) else { return false; };
+    apic.address == 0xfee00000 && apic.legacy_pic && apic.enabled != 0 &&
+        (!keyboard || keyboard_present(fadt))
+}
+
+// Decode the opening call, vector 32 tick or a tagged vector 33 byte.
+// Preserve controller errors and reject auxiliary or reserved bits.
+fn interrupt_event(int report, int ticks) -> option<Interrupt> {
+    if report == 0 && ticks == 0 { return some(Interrupt(true,0,0,none())); }
+    if report == 32 { return some(Interrupt(false,32,ticks,none())); }
+    if (report & ~0xc0ff) != 0x10000 { return none(); }
+    let key = KeySample(report & 255,(report & 0x4000)!=0,(report & 0x8000)!=0);
+    some(Interrupt(false,33,ticks,some(key)))
+}
+
+// A missing status requests another atomic enable-and-halt cycle. The
+// firmware exit port accepts seven-bit results in emulator builds.
+fn interrupt_control(option<int> status) -> option<int> {
+    if let some(code) = status {
+        if code > 127 { return none(); }
+        return some(code);
+    }
+    some(128)
+}

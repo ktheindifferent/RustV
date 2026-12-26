@@ -79,7 +79,12 @@ fn _fault_parts(Kernel program, bool emulator, _Addresses a) -> result<list<b.Pa
         // hardware error word replaces the synthetic zero slot.
         let prefix = if _fault_code(i) { hex"909068" } else { hex"6a0068" };
         let head = buf.concat(prefix,encoding.u64_le(i)[..4]);
-        let stub = _relative(_Block(base+512+12*i,head),hex"e9",base+160);
+        // Returning vectors keep the hardware frame intact. All other
+        // vectors, including software abort 255, keep the terminal path.
+        let at = base+512+12*i;
+        let handler = _interrupt_vector(program.irq,i);
+        let stub = if handler == 0 { _relative(_Block(at,head),hex"e9",base+160) }
+            else { _relative(_Block(at,hex"90909090909090"),hex"e9",handler) };
         if buf.len(stub.data) != 12 { return err("invalid exception stub length"); }
         push(entries,stub.data);
     }
@@ -92,4 +97,142 @@ fn _fault_parts(Kernel program, bool emulator, _Addresses a) -> result<list<b.Pa
 fn _fault_abort(int arena, bytes halt) -> bytes {
     let x = _relative(_Block(0x1c00,b""),hex"0fb605",arena+8193);
     buf.join([x.data,hex"84c07402cdff",halt],b"")
+}
+
+// Dedicated device page before the fault page. Only the narrow idle
+// window enables maskable interrupts. The callbacks cannot be re-entered.
+const IRQ_OPEN = 0x2000;
+const IRQ_SETUP = 0x2100;
+const IRQ_KEYS = 0x2200;
+const IRQ_ARM = 0x2300;
+const IRQ_WAIT = 0x2340;
+const IRQ_TICK = 0x2400;
+const IRQ_KEY = 0x2440;
+const IRQ_ACK = 0x2480;
+const IRQ_RESUME = 0x2490;
+const IRQ_FAIL = 0x24c0;
+const IRQ_STOP = 0x24e0;
+
+// Return the entry address of the optional interrupt page.
+fn _interrupt_start() -> int { IRQ_OPEN }
+
+// Use master IRQ0 and optionally IRQ1. A masked master IRQ7 and the
+// local APIC spurious vector have no in-service bit to acknowledge.
+fn _interrupt_vector(int mask, int vector) -> int {
+    if mask == 0 { return 0; }
+    if vector == 32 { return IRQ_TICK; }
+    if vector == 33 && mask == 3 { return IRQ_KEY; }
+    if vector == 39 || vector == 239 { return IRQ_RESUME; }
+    0
+}
+
+// Two stack words after the six span registers carry report and ticks.
+// A return of 128 arms the next wait. Invalid results terminate the loop.
+fn _interrupt_call(_Block block, int entry, int next) -> _Block {
+    let mut x = _invoke(block,entry);
+    x = _emit(x,hex"483d80000000");
+    x = _relative(x,hex"0f82",IRQ_STOP);
+    x = _relative(x,hex"0f85",IRQ_FAIL);
+    _relative(x,hex"e9",next)
+}
+
+// Check CPUID and IA32_APIC_BASE on the boot CPU. Support enabled
+// xAPIC at the conventional physical address, never x2APIC MMIO.
+fn _interrupt_open(int entry) -> _Block {
+    let mut x = _Block(IRQ_OPEN,hex"b8010000000fa281e22002000081fa20020000"); // MSR, APIC
+    x = _relative(x,hex"0f85",IRQ_FAIL);
+    x = _emit(x,hex"b91b0000000f3285d2"); // RDMSR, upper address
+    x = _relative(x,hex"0f85",IRQ_FAIL);
+    x = _emit(x,hex"3d0009e0fe"); // BSP | enabled | 0xfee00000
+    x = _relative(x,hex"0f85",IRQ_FAIL);
+    x = _emit(x,hex"4883ec1031c0488904244889442408");
+    _interrupt_call(x,entry,IRQ_SETUP)
+}
+
+// Select PC virtual-wire delivery on LINT0. Retain the firmware NMI
+// route on LINT1. Mask the APIC timer before programming PIT channel 0.
+fn _interrupt_setup(bool keyboard) -> _Block {
+    let mut x = _Block(IRQ_SETUP,hex"b0ffe621e6a1ba0000e0fe"); // mask both PICs
+    x = _emit(x,hex"c7822003000000000100"); // LVT timer masked
+    x = _emit(x,hex"c782f0000000ef010000"); // local APIC, spurious vector 239
+    x = _emit(x,hex"c7825003000000070000"); // LINT0 ExtINT
+    x = _emit(x,hex"c7828000000000000000"); // TPR 0
+    x = _emit(x,hex"b011e620e6a0b020e621b028e6a1"); // initialize, vectors 32 and 40
+    x = _emit(x,hex"b004e621b002e6a1b001e621e6a1"); // cascade, 8086 mode
+    x = _emit(x,hex"b0ffe621e6a1b034e643b09ce640b02ee640"); // 11932 clocks, rate generator
+    _relative(x,hex"e9",if keyboard { IRQ_KEYS } else { IRQ_ARM })
+}
+
+// Wait for a clear input buffer or a full output buffer with a fixed
+// instruction budget. Never wait indefinitely for an absent controller.
+fn _interrupt_ready(_Block block, bool reading) -> _Block {
+    let mut x = _emit(block,hex"b900000100");
+    let start = _here(x);
+    x = _emit(x,if reading { hex"e464a801750d" } else { hex"e464a802740d" });
+    x = _relative(_emit(x,hex"ffc9"),hex"0f85",start);
+    _relative(x,hex"e9",IRQ_FAIL)
+}
+
+// Disable the first port while reading the configuration byte. Drain
+// stale output, enable first-port interrupts and leave translation set.
+fn _interrupt_keyboard() -> _Block {
+    let mut x = _interrupt_ready(_Block(IRQ_KEYS,b""),false);
+    x = _interrupt_ready(_emit(x,hex"b0ade664"),false);
+    x = _emit(x,hex"b900000100");
+    let drain = _here(x);
+    x = _emit(x,hex"e464a801740fe460ffc9");
+    x = _relative(x,hex"0f85",drain);
+    x = _relative(x,hex"e9",IRQ_FAIL);
+    x = _interrupt_ready(_emit(x,hex"b020e664"),true);
+    x = _interrupt_ready(_emit(x,hex"e4600c4124ef88c3"),false); // BL = IRQ1, set 1
+    x = _interrupt_ready(_emit(x,hex"b060e664"),false);
+    x = _interrupt_ready(_emit(x,hex"88d8e660"),false);
+    _relative(x,hex"e9",IRQ_ARM)
+}
+
+// Only the two private words in the writable latch page cross the
+// interrupt boundary. Empty and spurious deliveries resume the wait.
+fn _interrupt_wait(int at, int entry) -> _Block {
+    let mut x = _relative(_Block(IRQ_WAIT,hex"31c0"),hex"8905",at);
+    x = _relative(_emit(x,hex"fbf4fa"),hex"8b05",at); // STI, HLT, CLI
+    x = _relative(_emit(x,hex"85c0"),hex"0f84",IRQ_WAIT);
+    x = _relative(_emit(x,hex"48890424"),hex"488b05",at+8);
+    x = _emit(x,hex"4889442408");
+    _interrupt_call(x,entry,IRQ_WAIT)
+}
+
+// Copy one keyboard byte and its parity and timeout flags. An auxiliary
+// byte is drained without presenting it as input from the first port.
+fn _interrupt_key(int at) -> _Block {
+    let mut x = _Block(IRQ_KEY,hex"5031c0e464a801");
+    x = _relative(x,hex"0f84",IRQ_ACK);
+    x = _emit(x,hex"24e088c4e460f6c420");
+    x = _relative(x,hex"0f85",IRQ_ACK);
+    x = _relative(_emit(x,hex"0d00000100"),hex"8905",at);
+    _relative(x,hex"e9",IRQ_ACK)
+}
+
+// Acknowledge the master PIC once and restore RAX. Clear IF in the
+// return frame before IRETQ so no second delivery can replace a report.
+fn _interrupt_parts(Kernel program, bool emulator, _Addresses a) -> result<list<b.Patch>> {
+    let at = a.faults+8200;
+    let keys = program.irq == 3;
+    let arm = _Block(IRQ_ARM,if keys { hex"b0fce621" } else { hex"b0fee621" });
+    let mut tick = _relative(_Block(IRQ_TICK,hex"50b820000000"),hex"8905",at);
+    tick = _relative(tick,hex"48ff05",at+8);
+    let fail = _signal(_Block(IRQ_FAIL,b""),emulator,88);
+    let mut pieces = [
+        _part(_interrupt_open(program.entry)), _part(_interrupt_setup(keys)),
+        _part(_relative(_signal(arm,emulator,73),hex"e9",IRQ_WAIT)),
+        _part(_interrupt_wait(at,program.entry)), _part(_relative(tick,hex"e9",IRQ_ACK)),
+        _part(_relative(_Block(IRQ_ACK,hex"b020e62058"),hex"e9",IRQ_RESUME)),
+        _part(_Block(IRQ_RESUME,hex"4881642410fffdffff48cf")),
+        _part(_stop(_emit(fail,hex"b878000000"),emulator)),
+        _part(_stop(_Block(IRQ_STOP,b""),emulator))
+    ];
+    if keys {
+        push(pieces,_part(_interrupt_keyboard()));
+        push(pieces,_part(_interrupt_key(at)));
+    }
+    ok(pieces)
 }

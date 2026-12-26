@@ -234,3 +234,35 @@ export fn test_kernel_pages_firmware_snapshot(int n, native.View input, native.B
     }
     return 0;
 }
+
+// A valid MADT can still describe a machine that cannot use the PC
+// adapter. Toggle each prerequisite and repair checksums independently.
+export fn test_kernel_interrupt_controller(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    if !native.little_endian() { return 0; }
+    let madt = native.region(work,n%16,52);
+    let fadt = native.region(work,80+n%16,116);
+    table_head(madt,b"APIC",52);
+    native.copy(madt,44,hex"0008070201000000",0,8);
+    let m = native.view(madt);
+    table_head(fadt,b"FACP",116);
+    native.put_u8(fadt,8,3);
+    let f = native.view(fadt);
+    for mask in 0..16 {
+        native.put_u32(madt,36,if (mask&1) == 0 { 0xfee00000 } else { 0xfee01000 });
+        native.put_u32(madt,40,(mask>>1)&1);
+        native.put_u32(madt,48,(mask>>2)&1);
+        native.put_u16(fadt,109,if (mask&8) != 0 { 2 } else { 0 });
+        table_sum(madt,52,9);
+        table_sum(fadt,116,9);
+        if native.interrupt_hardware(m,f,false) != ((mask&7) == 6) ||
+            native.interrupt_hardware(m,f,true) != (mask == 14) ||
+            native.interrupt_hardware(native.slice(m,0,n%52),f,false) ||
+            native.interrupt_hardware(m,native.slice(f,0,n%116),true) {
+            return violation(report,b"interrupt controller or keyboard declaration");
+        }
+        native.put_u8(madt,9,native.u8(m,9)^1);
+        if native.interrupt_hardware(m,f,false) { return violation(report,b"MADT checksum"); }
+    }
+    return 0;
+}

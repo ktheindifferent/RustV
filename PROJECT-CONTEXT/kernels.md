@@ -229,6 +229,14 @@ remain unverified.
 
 Run `python3 tools/contracts.py kernel.work kernel.mailbox --stage 2 --cases 384` for generated ordering, signals, truncation, counter bounds and FIFO checks. `make check-os` runs `tests/programs/kernel/native_work.rv` and the graphical and headless boot log cases in `tests/programs/kernel/uefi_qemu.rv`.
 
+## Interrupt wakeups
+
+`examples/os/compile.rv` generates the `--interrupts [--keyboard]` adapter and implicitly selects ACPI and fault tables. `uefi.link_interrupts` reserves a device page then the fault page. In `core/uefi/uefi_fault.rv` only the selected PIC vectors and two spurious deliveries skip the normalized fault prefix. The only maskable-interrupt window is `STI; HLT; CLI`. The handlers use IST1, save RAX and leave a report and count at offsets 8 and 16 in the private latch page. Clearing IF in the return frame prevents overwriting a report before consumption. A single callback runs with interrupts masked on the original stack. Slow work can lose device edges.
+
+The reference is a QEMU q35 boot CPU with xAPIC at `0xfee00000` in virtual-wire mode. `native.x64_interrupt_map` adds this single supervisor page to the fault map. `native.interrupt_hardware` checks ACPI before touching either controller. The PC path assumes the conventional PAT slot 3 and working PIT and PIC routing. It has no AP startup or physical-board qualification.
+
+Run `make check-os` for the [boot checks](../tests/programs/kernel/uefi_faults.rv) and `python3 tools/contracts.py kernel.acpi kernel.clock kernel.fault stdlib.uefi --stage 2 --cases 256` for table declarations, report bits, permissions and all vector destinations. See [Pulse](../examples/os/pulse.rv) and the [guide](../docs/kernels.md#sleep-between-interrupts).
+
 ## Timed callbacks
 
 `core/native/native_time.rv` carries the division remainder across samples.
