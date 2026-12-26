@@ -477,6 +477,81 @@ def generate_callbacks(seed):
                 f"function value expects {arity} {unit}, got {given}", "E0057")
 
 
+def generate_projections(seed):
+    """Pair a valid projection with an edit on the same nested tuple."""
+    rng = random.Random(seed // 2)
+    width = 2 + seed // 32 % 11
+    index = rng.choice([0, width - 1, rng.randrange(width)])
+    values = ", ".join(str(rng.getrandbits(64)) for _ in range(width))
+    shape = "(" + ", ".join(["int"] * width) + ")"
+    head = (f"// projection seed {seed}\nuse std seq;\n"
+            "struct Packet<T>(T fields);\nfn keep<T>(T value) -> T { value }\n"
+            f'fn sample() {{ let marker = "雪 🍵"; let data = ({values}); '
+            "let mut packet = Packet(data); let pair = (false, packet); ")
+    # Consecutive numeric projections must remain distinct from floats.
+    base = rng.choice(["data", "packet.fields", "pair.1.fields"])
+    read = f"{base}.{index}"
+    mode = seed // 2 % 16
+    if mode >= 12:
+        # The type arguments must bind to pick, even after another dot.
+        head = (f"// receiver seed {seed}\n"
+                "trait Choose { fn pick<T>(self, T a, T b) -> T; }\n"
+                "struct Switch(bool last);\nstruct Packet<T>(T fields);\n"
+                "impl Choose for Switch { fn pick<U>(self, U a, U b) -> U { "
+                "if self.last { b } else { a } } }\n"
+                f'fn sample() {{ let marker = "雪 🍵"; let data = ({values}); '
+                "let item = Packet(Switch(false)); let pair = (false, item); ")
+        receiver = rng.choice(["item", "pair.1", "[pair][0].1"]) + ".fields"
+        a, b = f"data.{index}", f"data.{width - 1}"
+        if seed % 2 == 0:
+            call = f"{receiver}.pick::<(int,int)>(({a},{b}),({b},{a}))"
+            return marked_case(head, f"let value: int = {call}.{mode % 2};")
+        if mode == 12:
+            return marked_case(head, f"let value = {receiver}.@pick@::<int,int>({a},{b});",
+                               "method pick expects 1 type argument, got 2", code="E0107")
+        args = {13: [], 14: [a], 15: [a, b, a]}[mode]
+        return marked_case(head, f"let value = {receiver}.@pick@::<int>({', '.join(args)});",
+                           f"method pick expects 2 arguments, got {len(args)}", code="E0061")
+    if seed % 2 == 0:
+        controls = [
+            f"let value: int = {base}.0;",
+            f"let value: int = {base}.{width-1};",
+            f"let value: int = keep::<int>({read});",
+            f"let value: int = (data, false).0.{index};",
+            f"let value: int = keep::<{shape}>(data).{index};",
+            f"let value = f\"雪 {{{read}}}\";",
+            f"packet.fields.{index} ^= {read};",
+            f"let value = seq.map::<int,int>([{read}],|x| x);",
+            f"let value = ({read}, {read}).1;",
+            f"let value = f\"{{pair.1.fields.{index}}}\";",
+            f"let value: int = {base} . {index};",
+            f"let value = [data][0].{index};",
+        ]
+        return marked_case(head, controls[mode])
+    if mode in (0, 1):
+        bad = width if mode == 0 else 2**32 - 1
+        return marked_case(head, f"let value = data.@{bad}@;",
+                           f"no field `.{bad}` on `{shape}`", code="E0609")
+    if mode < 7:
+        bad = [str(2**32), str(2**64 + rng.randrange(256)), "0" + str(index),
+               "1_" + str(index), "0" * rng.randint(2, 64)][mode - 2]
+        field = f"{base}.@{bad}@"
+        expr = f'f"雪 {{{field}}}"' if mode == 5 else field
+        return marked_case(head, f"let value = {expr};",
+                           f"invalid tuple index {bad}. Use decimal digits without leading zeros")
+    if mode == 7:
+        return marked_case(head, f"let value = {base}.@-@1;", "expected identifier, got -")
+    if mode == 8:
+        return marked_case(head, f"let value = {base}.@[@{index}];", "expected identifier, got [")
+    if mode == 9:
+        return marked_case(head, 'let value = f"雪 {' + base + '.@}@";',
+                           "expected an identifier before the end of the interpolation field")
+    if mode == 10:
+        return marked_case(head, f"let value = @keep@::<int, int>({read});",
+                           "keep expects 1 type argument, got 2")
+    return marked_case(head, f"let value = {read}.@0@;", "no field `.0` on `int`", code="E0609")
+
+
 def generate_pattern_bounds(seed):
     """Exercise the same partition with literals, constants and one bad endpoint."""
     group, mode = divmod(seed, 12)
@@ -1168,6 +1243,7 @@ def main():
     corpus.add_argument("--calls", action="store_true", help="check labels, default arguments and call diagnostics")
     for flag, generate, description in [
         ("--callbacks", generate_callbacks, "check closure captures, loans and call widths"),
+        ("--projections", generate_projections, "check tuple fields, record paths and explicit type arguments"),
         ("--patterns", generate_patterns, "check product matches and exact missing cases"),
         ("--pattern-bounds", generate_pattern_bounds, "check integer endpoints and alternatives at every width"),
         ("--collections", generate_collections, "check collection keys, spreads and comprehensions"),

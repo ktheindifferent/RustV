@@ -4230,6 +4230,24 @@ using exact eighths in both floating-point widths.
 Both suites record evaluation order. An error in a bound or a field must
 propagate unchanged and prevent later expressions from running.
 
+## Check tuple fields and method calls
+
+```sh
+python3 tests/compiler/compiler_fuzz.py --projections --native --seed 1900000 --cases 2112
+python3 tools/contracts.py language.updates --stage 2 --seed 1374137 --cases 512
+```
+
+The first command compares all three compilers on tuples with two to
+twelve fields. An even seed generates a valid program. The next seed
+tests a related error. The compilers must agree on the message and
+the exact source bytes, including inside formatted strings. The final
+compiler also type-checks each distinct accepted program.
+
+The [RustV tests](../tests/contracts/language/updates.rv) update
+`.10` and `.1.0` on the same value and check the saved copy.
+A call like `item.fields.pick::<int>(a,b)` uses the method on
+`fields`. A failed lookup before that call must skip both arguments.
+
 ## Check pattern matching and diagnostics
 
 ```sh

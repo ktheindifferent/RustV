@@ -136,3 +136,76 @@ fn test_language_write_order() -> result<unit> {
         ok(())
     })
 }
+
+// Field .10, the chain .1.0 and the call result .11.0 must select
+// distinct tuple positions even next to braces and generic arguments.
+struct ProjectionPacket<T>(T fields);
+
+fn projection_copy<T>(T value) -> T { value }
+
+fn test_language_nested_projections() -> result<unit> {
+    trials(|n| {
+        let a = draw(n,0);
+        let b = draw(n,1);
+        let c = draw(n,2);
+        let d = draw(n,3);
+        let mask = draw(n,4);
+        let mut packet = ProjectionPacket((0,(a,b),2,3,4,5,6,7,8,9,c,(d,n)));
+        let original = packet;
+        packet.fields.10 ^= mask;
+        packet.fields.1.0 = projection_copy::<int>(packet.fields.11.1);
+        packet.fields.11.0 = packet.fields.1.1;
+        let (first,(left,right),two,three,four,five,six,seven,eight,nine,last,pair) = packet.fields;
+        test.equal([first,left,right,two,three,four,five,six,seven,eight,nine,last,pair.0,pair.1],
+                   [0,n,b,2,3,4,5,6,7,8,9,c^mask,b,n]);
+        test.equal([original.fields.1.0,original.fields.1.1,original.fields.10,original.fields.11.0],
+                   [a,b,c,d]);
+        let values = projection_copy(packet.fields);
+        test.equal(projection_copy((values,original)).0.11.0,b);
+        test.equal(projection_copy((values,original)).1.fields.1.0,a);
+        test.equal(f"雪{values.1.0}.{values.10}.{values.11.0}",
+                   "雪"+int_text(n)+"."+int_text(c^mask)+"."+int_text(b));
+        ok(())
+    })
+}
+
+trait ProjectionChoice {
+    fn pick<T>(self, T first, T last) -> T;
+}
+
+struct ProjectionSwitch(bool choose_last);
+
+impl ProjectionChoice for ProjectionSwitch {
+    fn pick<T>(self, T first, T last) -> T {
+        if self.choose_last { last } else { first }
+    }
+}
+
+// Resolve the type arguments on the method after the last named field.
+// A failed lookup must skip both arguments, including their side effects.
+fn test_language_projection_receivers() -> result<unit> {
+    trials(|n| {
+        let a = draw(n,0);
+        let b = a ^ MAX_INT;
+        let first = ProjectionPacket(ProjectionSwitch(false));
+        let last = ProjectionPacket(ProjectionSwitch(true));
+        let table = [(n,first),(n,last)];
+        for index in [0,1,2,n] {
+            let trace: task.Slot<list<int>> = task.slot();
+            let value: option<int> = try option {
+                list_get(table,observe_write(trace,0,index))?.1.fields.pick::<(int,int)>(
+                    (n,observe_write(trace,1,a)),(n,observe_write(trace,2,b))).1
+            };
+            if index < 2 {
+                test.equal(value,some(if index == 0 { a } else { b }));
+                test.equal(task.slot_read(trace).value,some([0,1,2]));
+            } else {
+                test.equal(value,none());
+                test.equal(task.slot_read(trace).value,some([0]));
+            }
+        }
+        test.equal(table[0].1.fields.pick::<text>("雪","🍵"),"雪");
+        test.equal(table[1].1.fields.pick::<text>("雪","🍵"),"🍵");
+        ok(())
+    })
+}

@@ -1776,6 +1776,15 @@ sends a list to the direct renderer to check its false guard. The language
 test matches five list shapes through the normal extraction path and
 records whether a user guard ran.
 
+Use `python3 tests/compiler/compiler_fuzz.py --projections --native --seed 1900000 --cases 2112`.
+Every 352 seeds cover 16 pairs of valid and invalid programs for
+tuple widths 2 to 12. Keep the invalid index and the field outside
+the tuple distinct. The index 4,294,967,295 is syntactically valid
+and should reach the type checker. The next integer must fail parsing.
+For the compiled values run `python3 tools/contracts.py language.updates --stage 2 --seed 1374137 --cases 512`.
+Keep the observation slot in `test_language_projection_receivers`
+so a failed lookup cannot silently evaluate a method argument.
+
 Run `python3 tests/compiler/compiler_fuzz.py --pattern-bounds --native --seed 1710000 --cases 1536`.
 Each set of 96 seeds exercises six accepted and six rejected variants for each
 RustV integer type. Keep the older `--patterns` seed mapping stable.
