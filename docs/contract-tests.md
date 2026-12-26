@@ -1931,6 +1931,16 @@ incorrect byte counts and simulate failures at inspection, staging,
 publication and directory sync. The display tests vary UTF-8 name sizes
 independently of the number of entries.
 
+The [directory walker](../tests/contracts/stdlib/tree_walk.rv) reads
+up to 18 levels from scripted directory streams. Each stream returns
+a read error followed by a file. The tests check depth, sibling order,
+skipped entries and the ten-stream limit. Input `10` uses one entry per
+page at depth 11. Replay `0` to change the root from a directory to a
+file between observations. Copy trials check the exact budget and
+one entry or one byte too little.
+
+Run `python3 tools/contracts.py stdlib.tree_walk --from-input 0 --cases 90`.
+
 The separate `stdlib.fs` tests use real file watches. On Linux, a full
 inotify watch quota can cause a watch to fail with a space error even
 when the test directory has free disk space.

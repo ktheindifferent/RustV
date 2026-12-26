@@ -147,6 +147,7 @@ COMPANIONS = {
     "stdlib.http_request": ("http_link", "http_request"),
     "stdlib.http_retry": ("calendar", "http_date", "http_retry"),
     "stdlib.directory_batch": ("directory_batch", "entry_times"),
+    "stdlib.tree_walk": ("tree_walk",),
     "stdlib.identity": ("file_identity",),
     "stdlib.inotify": ("inotify",),
     "stdlib.io_policy": ("io_read",),
@@ -224,6 +225,7 @@ COMPANIONS = {
 HOST_MODULES = {
     "audio_device": "playback_host.rv",
     "file_identity": "identity_host.rv",
+    "tree_walk": "tree_host.rv",
     "inotify": "inotify_host.rv",
     "watch_snapshot": "watch_snapshot_host.rv",
 }

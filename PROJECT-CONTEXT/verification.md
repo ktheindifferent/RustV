@@ -384,6 +384,13 @@ inotify tests enabled. If watch
 registration fails with ENOSPC, check the per-user quota separately from
 disk usage and repeat the checks in an isolated guest when needed.
 
+Run `python3 tools/contracts.py stdlib.tree_walk --stage 2 --from-input 0 --cases 90 --sdk-coverage --timeout 1200`.
+The direct suite links `core/fs/tree_walk.rv` to a queue per reader in
+`tests/contracts/tree_host.rv`. Clones must share the unread position.
+Read errors consume one batch slot even after the eleventh open stream
+forces buffering. Input zero also checks the second root observation.
+Keep the real directory and identity trials for the host implementation.
+
 Run `python3 tools/contracts.py stdlib.fs_bounds stdlib.clock_read stdlib.process --stage 2 --cases 128 --seed 1134137 --sdk-coverage --timeout 1200`.
 Use fixed readings for exact clock conversion and the real monotonic
 clock for ordering and minimum sleep duration. Keep the public sleep

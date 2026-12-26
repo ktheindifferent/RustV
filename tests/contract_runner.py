@@ -34,6 +34,7 @@ for suite_name, required in {
     "compiler.operations": {"compiler/operations.rv"},
     "stdlib.io_frame": {"core/io/io_frame.rv", "core/io/io.rv"},
     "stdlib.playback": {"tests/contracts/playback_host.rv"},
+    "stdlib.tree_walk": {"core/fs/tree_walk.rv", "tests/contracts/tree_host.rv"},
     "stdlib.arduino_settings": {"core/arduino/avr_settings.rv"},
     "lantern.clock": {"core/lantern/lantern_clock.rv"},
     "kernel.zstandard": {"core/compression/zstd_frame.rv", "tests/contracts/kernel_host.rs"},

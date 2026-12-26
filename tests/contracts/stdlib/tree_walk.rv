@@ -1,0 +1,184 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use local host;
+use std test;
+use std fs;
+use std task;
+use std text;
+
+fn label(path name) -> text {
+    let ok(value) = path_text(name) else { return "non-text path"; };
+    value
+}
+
+fn status(path name) -> result<Node> {
+    if name == path("missing") { return err("missing root"); }
+    if name == path("file") { return ok(Node(name,false,true,false)); }
+    if name == path("link") { return ok(Node(name,true,false,true)); }
+    if fs.file_name(name) == some(path("changed")) {
+        // The first observation sees a folder. Simulate replacement
+        // before the copy rechecks its root, using a private marker.
+        let replaced = fs.exists(name)?;
+        if !replaced { fs.create_text(name,"")?; }
+        return ok(Node(name,!replaced,replaced,false));
+    }
+    ok(Node(name,true,false,false))
+}
+
+fn open_folder(path name) -> result<host.Reader> {
+    if name == path("blocked") { return err("cannot open"); }
+    let input: task.Channel<result<Node>> = task.channel_of(6)?;
+    let mut items = list<result<Node>>();
+    if name == path("copy") {
+        push(items,ok(Node(path("first"),false,true,false)));
+        push(items,ok(Node(path("branch"),true,false,false)));
+    } else if name == path("branch") {
+        push(items,ok(Node(path("last"),false,true,false)));
+    } else if name == path("links") {
+        push(items,ok(Node(path("link"),true,false,true)));
+    } else if name == path("devices") {
+        push(items,ok(Node(path("special"),false,false,false)));
+    } else if text.starts_with(label(name),"level") {
+        let level = parse_int(text.drop_chars(label(name),5))?;
+        if level > 0 {
+            push(items,ok(Node(path("level"+int_text(level-1)),true,false,false)));
+        } else {
+            push(items,ok(Node(path("link"),true,false,true)));
+            push(items,ok(Node(path("special"),false,false,false)));
+            push(items,ok(Node(path("blocked"),true,false,false)));
+        }
+        push(items,err("unreadable sibling"));
+        push(items,ok(Node(path("leaf"+int_text(level)),false,true,false)));
+    } else { return err("unexpected descent"); }
+    for item in items { test.expect(task.try_send(input.sender,item)?,"reader queue full"); }
+    ok(host.Reader(input))
+}
+
+fn child(host.Reader reader) -> result<option<Node>> {
+    let some(item) = task.try_receive(reader.items.receiver)? else { return ok(none()); };
+    ok(some(item?))
+}
+
+fn test_tree_buffered_siblings() -> result<unit> {
+    trials(|n| {
+        // At the eleventh open directory the oldest unread siblings
+        // move into memory. The expected order is independent of where
+        // the reader stores those entries and their errors.
+        let levels = 1+n%18;
+        let mut events = list<(text,int,text)>();
+        for depth in 0..levels {
+            push(events,("level"+int_text(levels-depth-1),depth,"directory"));
+        }
+        push(events,("link",levels,"symlink"));
+        push(events,("special",levels,"other"));
+        push(events,("blocked",levels,"directory"));
+        push(events,("",0,"skip"));
+        for i in 0..levels {
+            push(events,("",0,"skip"));
+            push(events,("leaf"+int_text(i),levels-i,"file"));
+        }
+
+        let mut cursor = start(path("level"+int_text(levels-1)))?;
+        for bad in [0,4097,MAX_INT] {
+            let (same,rejected) = batch(cursor,bad);
+            let err(reason) = rejected else { return err("invalid batch size"); };
+            test.equal(reason,"directory tree batch limit must be between 1 and 4096");
+            cursor = same;
+        }
+        let mut offset = 0;
+        let total = list_len(events);
+        // A one-entry page after an exactly full batch observes EOF.
+        for turn in 0..total+1 {
+            let limit = if n%5 == 0 { 1 } else if n%5 == 1 { 4096 } else { 1+draw(n,turn)%9 };
+            let (next,page) = batch(cursor,limit);
+            cursor = next;
+            test.expect(cursor.closed <= list_len(cursor.stack),"closed past stack");
+            test.expect(list_len(cursor.stack)-cursor.closed <= 10,"too many streams");
+            let part = page?;
+            let count = if limit < total-offset { limit } else { total-offset };
+            let mut expected = list<(text,int,text)>();
+            for i in offset..offset+count {
+                if events[i].2 != "skip" { push(expected,events[i]); }
+            }
+            let actual = [for entry in part.entries { (label(entry.name),entry.depth,entry.kind) }];
+            test.equal(actual,expected);
+            test.equal(part.skipped,count-list_len(expected));
+            test.equal(part.finished,limit > count);
+            offset += count;
+            if part.finished {
+                test.equal(offset,total);
+                test.equal((cursor.closed,list_len(cursor.stack)),(0,0));
+                let (end,again) = batch(cursor,1);
+                let empty = again?;
+                test.expect(empty.finished && empty.skipped == 0 && list_len(empty.entries) == 0,"EOF changed");
+                return ok(());
+            }
+        }
+        err("tree did not finish")
+    })
+}
+
+fn test_tree_copy_budgets() -> result<unit> {
+    trials(|n| {
+        let first = n%65536;
+        let last = 1+draw(n,0)%65536;
+        let sum = first+last;
+        let room = if n%2 == 0 { sum } else { MAX_INT };
+        let copy = path("copy");
+        let folder = path("branch");
+        let counts = copy_tree(copy,3,room,|name| {
+            test.equal(name,folder);
+            ok(())
+        },|name,left| {
+            if name == path("first") {
+                test.equal(left,room);
+                return ok(first);
+            }
+            test.equal(name,path("last"));
+            test.equal(left,room-first);
+            ok(last)
+        });
+        test.equal(counts,ok((2,1,sum)));
+        // Check the walker's own limit even when the copy callback
+        // returns a count larger than its remaining allowance.
+        test.equal(copy_tree(copy,3,sum-1,|name| ok(()),|name,left| {
+            ok(if name == path("first") { first } else { last })
+        }),err("copy exceeds byte limit"));
+        test.equal(copy_tree(copy,1,room,|name| err("extra folder"),|name,left| ok(first)),
+            err("copy exceeds entry limit"));
+        test.equal(copy_tree(copy,2,room,|name| ok(()),|name,left| {
+            if name == path("first") { ok(first) } else { err("extra file") }
+        }),err("copy exceeds entry limit"));
+        test.equal(copy_tree(copy,3,room,|name| err("folder failed"),|name,left| ok(first)),
+            err("folder failed"));
+        test.equal(copy_tree(copy,3,room,|name| ok(()),|name,left| err("file failed")),
+            err("file failed"));
+        ok(())
+    })
+}
+
+fn test_tree_observation_failures() -> result<unit> {
+    trials(|n| {
+        let directory = "expected a directory that is not a symbolic link";
+        for (source,reason) in [("missing","missing root"),("file",directory),("link",directory),
+            ("blocked","cannot open"),("links","cannot copy link or special file link"),
+            ("devices","cannot copy link or special file special")] {
+            test.equal(copy_tree(path(source),1,n,|name| err("unexpected folder"),|name,left| err("unexpected file")),
+                err(reason));
+        }
+        let mut cursor = start(path("copy"))?;
+        cursor.root = some(path("missing"));
+        let (next,failed) = batch(cursor,1);
+        let skipped = failed?;
+        test.equal((list_len(skipped.entries),skipped.skipped,skipped.finished),(0,1,false));
+        let (done,rest) = batch(next,1);
+        let last = rest?;
+        test.equal((list_len(last.entries),last.skipped,last.finished),(0,0,true));
+        if n == 0 {
+            let fixture = fs.temporary()?;
+            let changed = fs.join(fixture.path,"changed");
+            test.equal(copy_tree(changed,1,n,|name| err("unexpected folder"),|name,left| err("unexpected file")),
+                err("copy source changed"));
+        }
+        ok(())
+    })
+}
