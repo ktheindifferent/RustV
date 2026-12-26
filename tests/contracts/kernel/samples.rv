@@ -121,3 +121,40 @@ export fn test_kernel_mixing(int n, native.View data, native.Buffer out,
     }
     return 0;
 }
+
+// On ARM64 the front channels of a 2.1 to stereo mix are accumulated
+// into the already rounded subwoofer contribution. Binary fractions in
+// this range make the wider reference exact before the final rounding.
+export fn test_kernel_arm_channels(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let format = if native.little_endian() { 0x8120 } else { 0x9120 };
+    let from = SdlChannels(format,3);
+    let to = SdlChannels(format,2);
+    let frames = 1 + n % 23;
+    let size = frames * 12;
+    let input = native.region(work,0,size);
+    let scratch = native.region(work,size,size);
+    let output = native.region(out,0,frames*8);
+    for i in 0..3*frames {
+        let x = math.from_int(contract_draw(n,i) % 2049) / 1024.0 - 1.0;
+        if !native.put_f32(input,4*i,x) { return violation(report,b"ARM channel fixture"); }
+    }
+    let src = native.view(input);
+    if sdl_convert_audio_arm64(output,src,native.region(work,size,size-1),from,to,b"",b"",1.0,0,false) ||
+       !guard(out,0) || !guard(work,size) ||
+       !sdl_convert_audio_arm64(output,src,scratch,from,to,b"",b"",1.0,0,false) ||
+       !guard(out,frames*8) || !guard(work,size*2) {
+        return violation(report,b"ARM channel work and output bounds");
+    }
+    for i in 0..frames {
+        let bass = native.f32(src,12*i+8) * 0.2;
+        for ch in 0..2 {
+            let front = native.f32(src,12*i + 4*ch);
+            let expected = math.narrow(math.widen(front) * math.widen(0.8) + math.widen(bass));
+            if native.f32(native.view(output),8*i + 4*ch) != expected {
+                return violation(report,b"ARM contracted stereo sum");
+            }
+        }
+    }
+    return 0;
+}

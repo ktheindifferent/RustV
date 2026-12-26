@@ -252,6 +252,25 @@ The native SDK enables LanternEngine’s `gltf-import` feature. Call `lantern_en
 
 For an application that also has portable modules, use `rustv1 build -O --lantern-host src/native rustv/*.rv -o game`. The native directory supplies `lib.rv` and the portable modules supply the entry point. Existing `.rs` hosts continue to work. See [native project syntax](native-projects.md). Native modules can call platform APIs and must come from a trusted source.
 
+### Check a game without opening a window
+
+Build the pinned Lantern Ink example to see how mouse, touch, pen pressure and replay fit together. Capture its first software frame with the dummy SDL drivers. The last command compares the complete image against the reference used by the SDK tests.
+
+```sh
+sdk=build/lantern-local
+ink=stdlib/lantern/src/native/examples/rustv_ink.rv
+"$sdk/rustv1" build --lantern-host "$ink" -o build/ink
+SDL_VIDEO_DRIVER=dummy SDL_AUDIO_DRIVER=dummy SDL_RENDER_DRIVER=software \
+  LANTERN_CAPTURE_FRAME=build/ink.ppm build/ink
+"$sdk/rustv1" run tests/programs/lantern/ink_capture.rv < build/ink.ppm
+```
+
+Run `build/ink` without the capture setting to draw in a window. For your own native game, set `EngineConfig::startup_capture_path` to a writable file before starting the engine.
+
+### Target Linux ARM64
+
+The [direct engine build](https://github.com/ktheindifferent/LanternEngine/blob/cf782fc5b3489918bafbd3fca8b6375b1bc82092/docs/rustv.md#cross-compile-for-arm64-linux) accepts `--linux-arm64` with `--test` or `--player`. Use the [ARM64 SDL target](https://github.com/ktheindifferent/RustV-SDL/blob/6bdf88c3021011b07476a8cf1d5f8be8275ae871/docs/linux-arm64.md), GNU ARM64 linker and matching target libraries for all three parts of the game. This is a source build on a Linux x86-64 host. The downloadable Linux Lantern SDK still targets x86-64.
+
 ### Resume a game from a private file
 
 The [checkpoint example](../tests/programs/lantern/checkpoint.rv) saves a format version, player ID and visit count in a JSON array. Run it twice in a new application directory. The second process should print `Player 9007199254740993, visit 2`.

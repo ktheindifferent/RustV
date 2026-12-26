@@ -74,6 +74,43 @@ fn sinc_point(int n, int length, f32 beta, f32 normal) -> f32 {
     return window * ((sine * 24.0) / math.from_int(n));
 }
 
+// Round a product plus a third sample once. A binary64 holds the
+// exact product of two binary32 significands. At a tie the sum may
+// have lost a tiny term, so retain its direction before narrowing.
+fn fused_sample(f32 a, f32 b, f32 c) -> f32 {
+    let product = math.widen(a) * math.widen(b);
+    let term = math.widen(c);
+    let sum = product + term;
+    let bits = math.bits64(sum);
+    // Odd final bits cannot be a binary32 midpoint. This also skips
+    // special values before calculating the residual.
+    if (bits & 1) != 0 || (bits & 0x7ff0000000000000) == 0x7ff0000000000000 {
+        return math.narrow(sum);
+    }
+    let residual = if math.abs64(product) >= math.abs64(term) {
+        (product - sum) + term
+    } else {
+        (term - sum) + product
+    };
+    if residual == 0.0f64 { return math.narrow(sum); }
+    if (sum < 0.0f64) == (residual < 0.0f64) {
+        return math.narrow(math.from_bits64(bits + 1));
+    }
+    return math.narrow(math.from_bits64(bits - 1));
+}
+
+// The optimized AArch64 build rounds scaled neighbors first and
+// contracts the other coefficient products with their additions.
+fn cubic_arm(native.Buffer out, int at, f32 a, f32 b, f32 c, f32 d) {
+    let first = fused_sample(a,-5.5,9.0*b);
+    let second = fused_sample(a,9.0,-22.5*b);
+    let third = fused_sample(a,-4.5,13.5*b);
+    native.put_f32(out,at,a);
+    native.put_f32(out,at+4,fused_sample(c,-4.5,first) + d);
+    native.put_f32(out,at+8,fused_sample(d,-4.5,fused_sample(c,18.0,second)));
+    native.put_f32(out,at+12,fused_sample(d,4.5,third - 13.5*c));
+}
+
 // Store the coefficients of a cubic interpolation segment.
 fn cubic(native.Buffer out, int at, f32 a, f32 b, f32 c, f32 d) {
     native.put_f32(out, at, a);
@@ -86,6 +123,16 @@ fn cubic(native.Buffer out, int at, f32 a, f32 b, f32 c, f32 d) {
 // at three times the resolution and fit a cubic to each interval. The
 // opposite wing uses the same coefficients in reverse sample order.
 export fn sdl_resample_filter(native.Buffer table, int wing) -> bool {
+    return build_filter(table,wing,false);
+}
+
+// Prepare the six-lobe interpolation table used on Linux ARM64.
+export fn sdl_resample_filter_arm64(native.Buffer table) -> bool {
+    return build_filter(table,6,true);
+}
+
+// Build both directions from the same sampled function.
+fn build_filter(native.Buffer table, int wing, bool fused) -> bool {
     if wing != 5 && wing != 6 { return false; }
     if native.capacity(table) != 256 * wing { return false; }
     let length = wing * 24;
@@ -100,8 +147,13 @@ export fn sdl_resample_filter(native.Buffer table, int wing) -> bool {
             let d = sinc_point(base + 3, length, beta, normal);
             let left = phase * 2 * wing + wing - j - 1;
             let right = (7 - phase) * 2 * wing + wing + j;
-            cubic(table, left * 16, previous, b, c, d);
-            cubic(table, right * 16, d, c, b, previous);
+            if fused {
+                cubic_arm(table, left * 16, previous, b, c, d);
+                cubic_arm(table, right * 16, d, c, b, previous);
+            } else {
+                cubic(table, left * 16, previous, b, c, d);
+                cubic(table, right * 16, d, c, b, previous);
+            }
             previous = d;
         }
     }
@@ -153,13 +205,109 @@ fn filter_lane(native.View src, int at, int stride, SdlKernel taps, int wing, in
     let k = native.f32(src, at + 10 * stride) * taps.k;
     let l = native.f32(src, at + 11 * stride) * taps.l;
 
-    // Floating-point association is observable when SDL converts the
-    // result to PCM. Match the grouping used by the selected backend.
+    return sum_twelve(a,b,c,d,e,f,g,h,i,j,k,l,order);
+}
+
+// Keep the backend-specific additions together. A different grouping
+// can change the final PCM value even if the sample products match.
+fn sum_twelve(f32 a, f32 b, f32 c, f32 d, f32 e, f32 f,
+              f32 g, f32 h, f32 i, f32 j, f32 k, f32 l, int order) -> f32 {
     match order {
         1 { return ((a + e + i) + (b + f + j)) + ((c + g + k) + (d + h + l)); }
         2 { return ((a + e + i) + (c + g + k)) + ((b + f + j) + (d + h + l)); }
         3 { return (0.0 + a + c + e + g + i + k) + (0.0 + b + d + f + h + j + l); }
         _ { return 0.0 + a + b + c + d + e + f + g + h + i + j + k + l; }
+    }
+}
+
+// A 12-tap lane spans 11 strides plus the last 4-byte sample. Keep
+// offsets constant so one range check covers all loads. Mono needs
+// 48 bytes and starts at the first sample of the interleaved window.
+fn mono_lane(native.View src, SdlKernel taps, int order) -> f32 {
+    if native.length(src) < 48 { return 0.0; }
+    return sum_twelve(
+        native.f32(src, 0) * taps.a, native.f32(src, 4) * taps.b,
+        native.f32(src, 8) * taps.c, native.f32(src, 12) * taps.d,
+        native.f32(src, 16) * taps.e, native.f32(src, 20) * taps.f,
+        native.f32(src, 24) * taps.g, native.f32(src, 28) * taps.h,
+        native.f32(src, 32) * taps.i, native.f32(src, 36) * taps.j,
+        native.f32(src, 40) * taps.k, native.f32(src, 44) * taps.l, order);
+}
+
+// Read a 92-byte window from one stereo channel, stepping 8 bytes per frame.
+fn stereo_lane(native.View src, SdlKernel taps, int order) -> f32 {
+    if native.length(src) < 92 { return 0.0; }
+    return sum_twelve(
+        native.f32(src, 0) * taps.a, native.f32(src, 8) * taps.b,
+        native.f32(src, 16) * taps.c, native.f32(src, 24) * taps.d,
+        native.f32(src, 32) * taps.e, native.f32(src, 40) * taps.f,
+        native.f32(src, 48) * taps.g, native.f32(src, 56) * taps.h,
+        native.f32(src, 64) * taps.i, native.f32(src, 72) * taps.j,
+        native.f32(src, 80) * taps.k, native.f32(src, 88) * taps.l, order);
+}
+
+// Read a 180-byte window from one quadraphonic channel, stepping 16 bytes per frame.
+fn quad_lane(native.View src, SdlKernel taps, int order) -> f32 {
+    if native.length(src) < 180 { return 0.0; }
+    return sum_twelve(
+        native.f32(src, 0) * taps.a, native.f32(src, 16) * taps.b,
+        native.f32(src, 32) * taps.c, native.f32(src, 48) * taps.d,
+        native.f32(src, 64) * taps.e, native.f32(src, 80) * taps.f,
+        native.f32(src, 96) * taps.g, native.f32(src, 112) * taps.h,
+        native.f32(src, 128) * taps.i, native.f32(src, 144) * taps.j,
+        native.f32(src, 160) * taps.k, native.f32(src, 176) * taps.l, order);
+}
+
+// Read a 268-byte window from one 5.1 channel, stepping 24 bytes per frame.
+fn six_channel_lane(native.View src, SdlKernel taps, int order) -> f32 {
+    if native.length(src) < 268 { return 0.0; }
+    return sum_twelve(
+        native.f32(src, 0) * taps.a, native.f32(src, 24) * taps.b,
+        native.f32(src, 48) * taps.c, native.f32(src, 72) * taps.d,
+        native.f32(src, 96) * taps.e, native.f32(src, 120) * taps.f,
+        native.f32(src, 144) * taps.g, native.f32(src, 168) * taps.h,
+        native.f32(src, 192) * taps.i, native.f32(src, 216) * taps.j,
+        native.f32(src, 240) * taps.k, native.f32(src, 264) * taps.l, order);
+}
+
+// Read a 356-byte window from one 7.1 channel, stepping 32 bytes per frame.
+fn eight_channel_lane(native.View src, SdlKernel taps, int order) -> f32 {
+    if native.length(src) < 356 { return 0.0; }
+    return sum_twelve(
+        native.f32(src, 0) * taps.a, native.f32(src, 32) * taps.b,
+        native.f32(src, 64) * taps.c, native.f32(src, 96) * taps.d,
+        native.f32(src, 128) * taps.e, native.f32(src, 160) * taps.f,
+        native.f32(src, 192) * taps.g, native.f32(src, 224) * taps.h,
+        native.f32(src, 256) * taps.i, native.f32(src, 288) * taps.j,
+        native.f32(src, 320) * taps.k, native.f32(src, 352) * taps.l, order);
+}
+
+// Evaluate one cubic as three contracted operations in scalar mode.
+fn arm_tap(native.View table, int at, f32 x, f32 y, f32 z) -> f32 {
+    let one = fused_sample(native.f32(table,at+4),x,native.f32(table,at));
+    let two = fused_sample(native.f32(table,at+8),y,one);
+    return fused_sample(native.f32(table,at+12),z,two);
+}
+
+// Scalar AArch64 uses fused cubics. Only its generic (three or more
+// channels) loop also fuses the products with the running total.
+fn arm_scalar(native.Buffer dst, int start, native.View src, int stride,
+              native.View phase, int fraction) {
+    let x = math.from_int(fraction & 0x1fffffff) / 536870912.0;
+    let y = x * x;
+    let z = x * y;
+    // The cubic varies by phase, never by channel. Share it across the
+    // frame and keep the original left-to-right order within each lane.
+    let output = native.region(dst, start, stride);
+    for t in 0..12 {
+        let weight = arm_tap(phase, t * 16, x, y, z);
+        for ch in 0..stride / 4 {
+            let sample = native.f32(src, t * stride + ch * 4);
+            let prior = if t == 0 { 0.0 } else { native.f32(native.view(output), ch * 4) };
+            let sum = if stride > 8 { fused_sample(sample, weight, prior) }
+                      else { prior + sample * weight };
+            native.put_f32(output, ch * 4, sum);
+        }
     }
 }
 
@@ -174,15 +322,16 @@ fn filter_order(int mode, int channels, int lane) -> int {
 // src includes exactly one filter wing of history and of future on
 // either side, with silence beyond the ends of a flushed track. dst
 // holds the requested interleaved floats. Buffers must be disjoint.
-// mode 0 uses scalar order, 1 SSE order and 2 NEON order.
+// mode 0 uses scalar order, 1 SSE order, 2 NEON order and 3
+// the six-lobe scalar path for the Linux ARM64 filter.
 export fn sdl_resample(native.Buffer dst, native.View src, native.View table,
                        int channels, i64 rate, i64 offset, int mode) -> SdlResampled {
     let invalid = SdlResampled(-1i64, offset);
-    if channels == 0 || channels > 8 || mode > 2 || rate <= 0i64 || offset < -4294967296i64 {
+    if channels == 0 || channels > 8 || mode > 3 || rate <= 0i64 || offset < -4294967296i64 {
         return invalid;
     }
     let wing = native.length(table) / 256;
-    if (wing != 5 && wing != 6) || native.length(table) % 256 != 0 { return invalid; }
+    if (wing != 5 && wing != 6) || (mode == 3 && wing != 6) || native.length(table) % 256 != 0 { return invalid; }
     let stride = channels * 4;
     let padded = native.length(src) / stride;
     let count = native.capacity(dst) / stride;
@@ -194,6 +343,9 @@ export fn sdl_resample(native.Buffer dst, native.View src, native.View table,
     if count == 0 {
         return SdlResampled(0i64, option_unwrap_or(math.sub_i64(offset, end), -9223372036854775807i64));
     }
+    // Scalar ARM stages each channel's running sum in the output frame.
+    if mode == 3 && (native.overlaps(src, native.view(dst)) ||
+                     native.overlaps(table, native.view(dst))) { return invalid; }
     // Prove the entire walk is in range before writing the first sample.
     let steps = option_unwrap_or(math.mul_i64(math.i64_from_bits(count - 1), rate), -1i64);
     if steps < 0i64 { return invalid; }
@@ -210,13 +362,31 @@ export fn sdl_resample(native.Buffer dst, native.View src, native.View table,
         if native.length(phase) < 160 || native.length(samples) != stride * 2 * wing {
             return invalid;
         }
+        if mode == 3 {
+            arm_scalar(dst, i * stride, samples, stride, phase, fraction);
+            if i + 1 != count { position = position + rate; }
+            continue;
+        }
         let taps = resample_kernel(phase, wing, fraction);
         if wing == 6 && channels == 1 {
-            native.put_f32(dst, i * 4, filter_lane(samples, 0, 4, taps, 6, mode));
+            native.put_f32(dst, i * 4, mono_lane(samples, taps, mode));
         } else if wing == 6 && channels == 2 {
             let order = if mode == 0 { 0 } else { 2 };
-            native.put_f32(dst, i * 8, filter_lane(samples, 0, 8, taps, 6, order));
-            native.put_f32(dst, i * 8 + 4, filter_lane(samples, 4, 8, taps, 6, order));
+            native.put_f32(dst, i * 8, stereo_lane(samples, taps, order));
+            native.put_f32(dst, i * 8 + 4, stereo_lane(native.slice(samples,4,92), taps, order));
+        } else if wing == 6 && (channels == 4 || channels == 6 || channels == 8) {
+            // SIMD groups of four and any trailing pair may require
+            // different sums, even for adjacent lanes of the same frame.
+            for ch in 0..channels {
+                let order = filter_order(mode, channels, ch);
+                let lane = native.slice(samples,ch * 4,11 * stride + 4);
+                let value = match channels {
+                    4 { quad_lane(lane,taps,order) }
+                    6 { six_channel_lane(lane,taps,order) }
+                    _ { eight_channel_lane(lane,taps,order) }
+                };
+                native.put_f32(dst, i * stride + ch * 4, value);
+            }
         } else {
             for ch in 0..channels {
                 let order = filter_order(mode, channels, ch);

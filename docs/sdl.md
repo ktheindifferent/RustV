@@ -766,6 +766,8 @@ RUSTV_SDL_DIRECT=1 RUSTV_SDL_BINDINGS=1 \
 
 `tools/cross.sh` is also available for the SDL overlay build. Set `SDL3_SOURCE_DIR` to an SDL 3.4.14 source directory for that path. The direct build needs only the packaged SDL sources.
 
+For native games on Linux ARM64, follow [the source build](lantern.md#target-linux-arm64). The adapter selects the ARM64 channel mixer and six-lobe resampler. The scalar and NEON paths accumulate samples in different orders. Compare decoded audio with a tolerance when switching processors. [Audio contract tests](contract-tests.md#check-sdl-inputs-and-wave-streams) demonstrate how to check channel isolation, phase and output size.
+
 ## Scope
 
 [SDL 3.4.14](https://github.com/libsdl-org/SDL/tree/147a8ee32dbf9ac02f3794964490687b6bbda1bc) is the reference release. The RustV-SDL repository maintains its original snapshot, the portable functions and the native profiles. RustV uses a Rust backend for native code generation. Platform libraries and drivers remain runtime dependencies. The macOS and Windows SDKs link the pinned upstream static library. The standalone SDL repository also supplies cross-build recipes for Android, MinGW and Emscripten.

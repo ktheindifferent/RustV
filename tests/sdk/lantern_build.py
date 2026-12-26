@@ -37,6 +37,23 @@ if revision == sdk.DEFAULT_REVISION:
     }
     assert not list(native_folder.glob("*.so"))
     assert (native_folder / "SDL").read_text().startswith("RustV-SDL ")
+    # Exercise a complete native RustV game through the SDK. Use the exported
+    # tree so an uncommitted change in an engine checkout cannot affect it.
+    with TemporaryDirectory(prefix="Lantern Ink ", dir=sdk.BUILD) as name:
+        work = Path(name).resolve()
+        driver = sdk.LOCAL / "rustv1"
+        ink = sdk.SOURCE / "src/native/examples/rustv_ink.rv"
+        check = ROOT / "tests/programs/lantern/ink_capture.rv"
+        env = dict(os.environ, SDL_VIDEO_DRIVER="dummy", SDL_AUDIO_DRIVER="dummy",
+                   SDL_RENDER_DRIVER="software", LANTERN_CAPTURE_FRAME=str(work / "ink.ppm"),
+                   XDG_CONFIG_HOME=str(work / "config"), XDG_DATA_HOME=str(work / "data"),
+                   XDG_CACHE_HOME=str(work / "cache"))
+        for flags, output in ((["--test"], "tests"), ([], "ink")):
+            subprocess.run([driver, "build", "--lantern-host", ink, *flags, "-o", work / output],
+                           check=True, timeout=180)
+            subprocess.run([work / output], env=env, cwd=work, check=True, timeout=45)
+        with (work / "ink.ppm").open("rb") as data:
+            subprocess.run([driver, "run", check], check=True, stdin=data, timeout=120)
 assert ("compiled with the rustv feature" in notice) == sdk.rustv_engine()
 # A desktop-only build may precede make docs. Once it exists, the same
 # manual must be available to the two local compilers without an override.

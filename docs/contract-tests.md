@@ -3384,6 +3384,14 @@ for those paths.
 Use the SDL groups to check input handling, text, file names and rendering
 without starting a window or opening devices.
 
+Run `python3 tools/contracts.py kernel.samples kernel.resampling --stage 2 --cases 512 --seed 312561`.
+The [downmix test](../tests/contracts/kernel/samples.rv) checks each stereo
+channel against a wider calculation. The [resampling test](../tests/contracts/kernel/resampling.rv)
+sends a pulse train through one of up to eight channels. It compares scalar
+and NEON accumulation, checks the fractional phase and requires silence in
+every other channel. Both exercise portable kernels on the host. Run the
+native ARM64 SDL tests separately to check selection of these paths.
+
 Run `python3 tools/contracts.py kernel.wave --stage 2 --cases 1024 --seed 1128177`.
 The [WAVE trials](../tests/contracts/kernel/wave.rv) feed one header at a
 time, vary the available byte count and check the requested file position.

@@ -106,3 +106,60 @@ export fn test_kernel_audio_batches(int n, native.View data, native.Buffer out,
     }
     return 0;
 }
+
+// A single channel impulse train should stay in its lane. Compare the
+// six-lobe scalar and NEON paths across the entire fractional phase range.
+export fn test_kernel_arm_resampling(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let channels = 1 + n % 8;
+    let stride = 4 * channels;
+    let frames = 9;
+    let size = frames * stride;
+    let lane = (n >> 9) % channels;
+    let table = native.region(work,0,1536);
+    let input = native.region(work,1536,(frames + 12) * stride);
+    let scalar = native.region(out,0,size);
+    let vector = native.region(out,size,size);
+    if sdl_resample_filter_arm64(native.region(work,0,1535)) || !guard(work,0) ||
+       !sdl_resample_filter_arm64(table) || !guard(work,1536) {
+        return violation(report,b"ARM interpolation table length");
+    }
+    for frame in 0..frames + 12 {
+        for ch in 0..channels {
+            let x = if ch != lane { 0.0 } else if frame % 4 == 0 { 0.75 } else { -0.25 };
+            if !native.put_f32(input, frame*stride + ch*4, x) {
+                return violation(report,b"ARM resampling fixture");
+            }
+        }
+    }
+    let rate = 4294967296i64;
+    let offset = math.i64_from_bits(n & 0xffffffff) - rate;
+    let src = native.view(input);
+    let taps = native.view(table);
+    if sdl_resample(scalar,src,taps,channels,rate,offset,4).frames != -1i64 ||
+       sdl_resample(scalar,src,native.slice(taps,0,1280),channels,rate,offset,3).frames != -1i64 ||
+       sdl_resample(native.region(input,0,size),src,taps,channels,rate,offset,3).frames != -1i64 ||
+       sdl_resample(native.region(table,0,size),src,taps,channels,rate,offset,3).frames != -1i64 ||
+       !guard(out,0) {
+        return violation(report,b"ARM filter mode, wing or overlapping buffers");
+    }
+    let a = sdl_resample(scalar,src,taps,channels,rate,offset,3);
+    let b = sdl_resample(vector,src,taps,channels,rate,offset,2);
+    if a.frames != math.i64_from_bits(frames) || a.frames != b.frames ||
+       a.offset != offset || a.offset != b.offset || !guard(out,2*size) ||
+       !guard(work,1536 + (frames + 12)*stride) {
+        return violation(report,b"ARM filter phase and write boundaries");
+    }
+    let mut energy = 0.0;
+    for i in 0..frames*channels {
+        let x = native.f32(native.view(scalar),i*4);
+        let y = native.f32(native.view(vector),i*4);
+        if !(x >= y - 0.000002 && x <= y + 0.000002) ||
+           (i % channels != lane && (x != 0.0 || y != 0.0)) {
+            return violation(report,b"ARM lane isolation and accumulation order");
+        }
+        energy = energy + x*x;
+    }
+    if !(energy > 0.25 && energy < 6.0) { return violation(report,b"ARM signal lost or amplified"); }
+    return 0;
+}

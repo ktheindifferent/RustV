@@ -8,6 +8,23 @@ compare all decoded RGBA bytes using `tests/programs/lantern/lantern_rgba.rv`. T
 writer can change row filters without changing a single pixel. Keep the
 independent scanline hash for the unfiltered postcard.
 
+## Checking native rendering and sound
+
+`make check-lantern` builds the exported Lantern Ink program and its pressure
+and replay tests through the SDK. The first software frame matches on
+x86-64 Linux and under ARM64 Linux user-mode emulation. Check both captures
+with `build/rustv1 run tests/programs/lantern/ink_capture.rv < ink.ppm`.
+When changing the toolbar, inspect the image before updating its reference.
+The native engine's `src/native/webgl/stream.rv` caps reused instance layouts
+at twelve per mesh, keyed by byte offset. Keep draw order and instance
+contents independent of this cache.
+
+Run `python3 tools/contracts.py kernel.samples kernel.resampling --stage 2`
+after refreshing SDL. The ARM64-specific kernels are callable on any host.
+Their six-lobe scalar path uses the destination for partial sums, so test
+overlaps with both input and coefficient buffers. In the upstream SDL tree
+also compare native NEON and scalar output with the reference under QEMU.
+
 ## Engine and SDL revisions
 
 When a pin changes the pixel text face, `tools/lantern_fonts.rv`

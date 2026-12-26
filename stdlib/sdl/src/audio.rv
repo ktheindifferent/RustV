@@ -105,6 +105,30 @@ export fn sdl_convert_audio(native.Buffer dst, native.View src, native.Buffer wo
                             SdlChannels from, SdlChannels to,
                             native.View input_map, native.View output_map,
                             f32 gain, int rounding, bool sse3) -> bool {
+    return sdl_apply_audio_conversion(dst,src,work,from,to,input_map,output_map,gain,rounding,sse3,false);
+}
+
+// Use contracted channel sums for the optimized Linux ARM64 adapter.
+// Keep the PCM rounding mode independent of the channel arithmetic.
+export fn sdl_convert_audio_arm64(native.Buffer dst, native.View src, native.Buffer work,
+                            SdlChannels from, SdlChannels to,
+                            native.View input_map, native.View output_map,
+                            f32 gain, int rounding, bool sse3) -> bool {
+    return sdl_apply_audio_conversion(dst,src,work,from,to,input_map,output_map,gain,rounding,sse3,true);
+}
+
+// Combine two weighted channels. The separately rounded product depends
+// on the converter's layout and whether it has entered a vector loop.
+fn channel_pair(bool reverse, f32 a, f32 x, f32 b, f32 y) -> f32 {
+    if reverse { return fused_sample(b,y,a*x); }
+    return fused_sample(a,x,b*y);
+}
+
+// Validate the complete conversion before channel or format writes.
+fn sdl_apply_audio_conversion(native.Buffer dst, native.View src, native.Buffer work,
+                            SdlChannels from, SdlChannels to,
+                            native.View input_map, native.View output_map,
+                            f32 gain, int rounding, bool sse3, bool arm) -> bool {
     let frames = audio_frames(native.length(src), from);
     if frames == 0 || frames != audio_frames(native.capacity(dst), to) { return false; }
     let input = sdl_channel_map(input_map, from.count);
@@ -148,7 +172,7 @@ export fn sdl_convert_audio(native.Buffer dst, native.View src, native.Buffer wo
     }
     if change {
         let mixed = if last { native.region(work, 0, frames * to.count * 4) } else { dst };
-        convert_channels(mixed, data, frames, from.count, to.count, sse3);
+        convert_channels(mixed, data, frames, from.count, to.count, sse3, arm);
         data = native.view(mixed);
     }
     if last {
