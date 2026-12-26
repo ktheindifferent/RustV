@@ -324,9 +324,9 @@ def run_directory():
 def snapshot(destination, source=ROOT):
     """Use the same RustV sources for discovery, attribution and execution."""
     # The measured SDK uses the production recipes. The SDL rule verifies
-    # the source and license digest offline, without the direct checkout.
+    # the portable source, guide and license digest without a checkout.
     support = [source / "Makefile", *sorted((source / "mk").rglob("*.mk")),
-               source / "stdlib/sdl.lock",
+               source / "stdlib/sdl.lock", source / "stdlib/sdl/README.md", source / "stdlib/sdl/src/README.md",
                source / "tools/rustv_sdl.py", source / "tools/game_sources.py",
                *(source / "stdlib/sdl").glob("LICENSE*.txt")]
     for path in (*snapshot_files(source), *support):

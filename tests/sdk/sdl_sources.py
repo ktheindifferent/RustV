@@ -20,6 +20,13 @@ with tempfile.TemporaryDirectory() as tmp:
     shutil.copytree(original, sdl.PORT)
     shutil.copyfile(ROOT / "stdlib/sdl.lock", sdl.LOCK)
     assert sdl.verify() == actual
+    for name in ("README.md", "src/README.md"):
+        guide = sdl.PORT / name
+        baseline = guide.read_bytes()
+        guide.write_bytes(baseline + b"\n")
+        with checks.assertRaisesRegex(ValueError, "differ"):
+            sdl.verify()
+        guide.write_bytes(baseline)
     example = sdl.PORT / "src/rect.rv"
     extra = example.with_name("old.rv")
     example.rename(extra)

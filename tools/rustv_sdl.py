@@ -49,7 +49,7 @@ def digest(files):
 
 def kernels(files):
     return {name.removeprefix("port/"): data for name, data in files.items()
-            if re.fullmatch(r"port/(?:src/[\w-]+\.rv|LICENSE(?:\.[\w-]+)?\.txt)", name)}
+            if re.fullmatch(r"port/(?:src/[\w-]+\.rv|LICENSE(?:\.[\w-]+)?\.txt|(?:src/)?README\.md)", name)}
 
 
 def verify(*, pin=True):
