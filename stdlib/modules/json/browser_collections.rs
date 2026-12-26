@@ -12,7 +12,7 @@ fn sequence<'a, T: Pack + 'a>(values: impl Iterator<Item = &'a T>) -> Written {
 
 fn list<T: Unpack>(input: Reader) -> Decoded<Vec<T>> {
     let mut items = Vec::new();
-    let end = input.sequence("list", u64::MAX, |_, child| {
+    let end = input.sequence("list", u64::MAX, &mut |_, child| {
         let (value, end) = T::unpack(child)?;
         items.push(value);
         Ok(end)
@@ -113,8 +113,7 @@ impl<K: Ord + Unpack, V: Unpack> Unpack for RvMap<K, V> {
     fn unpack(input: Reader) -> Decoded<Self> {
         let mut map = BTreeMap::new();
         let mut key = None;
-        let end = status(rv::rv__bind_entries(input.0, |is_key, named, input| {
-            let child = Reader(input);
+        let end = input.entries(&mut |is_key, named, child| {
             if is_key {
                 return (complete(child.slot(&mut key)), false);
             }
@@ -128,7 +127,7 @@ impl<K: Ord + Unpack, V: Unpack> Unpack for RvMap<K, V> {
                 Ok(((k, v), end)) => (rv::rv__bind_ok(end), map.insert(k, v).is_some()),
                 Err(report) => (report, false),
             }
-        }))?;
+        })?;
         Ok((Self(Arc::new(map)), end))
     }
 }
@@ -147,18 +146,17 @@ impl<T: Pack, E: Pack> Pack for Result<T, E> {
 impl<T: Unpack, E: Unpack> Unpack for Result<T, E> {
     fn unpack(input: Reader) -> Decoded<Self> {
         let mut outcome = None;
-        let end = status(rv::rv__bind_result(input.0, |ok, input| {
-            let child = Reader(input);
+        let end = input.outcome(&mut |ok, child| {
             let pair = if ok {
                 T::unpack(child).map(|(v, end)| (Ok(v), end))
             } else {
                 E::unpack(child).map(|(v, end)| (Err(v), end))
             };
-            complete(pair.map(|(value, end)| {
+            pair.map(|(value, end)| {
                 outcome = Some(value);
                 end
-            }))
-        }))?;
+            })
+        })?;
         Ok((outcome.expect("result payload"), end))
     }
 }
@@ -175,7 +173,7 @@ macro_rules! tuple {
             fn unpack(input: Reader) -> Decoded<Self> {
                 $(let mut $slot = None;)+
                 let label = concat!("a tuple of size ",stringify!($count));
-                let end = input.sequence(label,$count,|i, child| match i {
+                let end = input.sequence(label,$count,&mut |i, child| match i {
                     $($i => child.slot(&mut $slot),)+
                     _ => unreachable!(),
                 })?;

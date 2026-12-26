@@ -33,9 +33,39 @@ fn typed<T: Decode>(
     }
 }
 
+// The RustV scanner and diagnostic paths are identical for every destination.
+// Pass only the final write through a temporary callback, with no allocation.
+type SourceSlot<'a> = &'a mut dyn FnMut(syntax::rv__Source, u64) -> syntax::rv__Read;
+type ValueSlot<'a> = &'a mut dyn FnMut(Value) -> syntax::rv__Read;
+
+fn bind_text(text: String, bind: SourceSlot<'_>) -> Result<(), String> {
+    syntax::rv_decode(text, bind)
+}
+
+fn bind_bytes(bytes: std::sync::Arc<[u8]>, bind: SourceSlot<'_>) -> Result<(), String> {
+    syntax::rv_decode_bytes(bytes, bind)
+}
+
+fn bind_range(
+    bytes: std::sync::Arc<[u8]>,
+    start: u64,
+    end: u64,
+    bind: SourceSlot<'_>,
+) -> Result<(), String> {
+    syntax::rv__typed_range(bytes, start, end, bind)
+}
+
+fn bind_value(value: Value, bind: ValueSlot<'_>) -> Result<(), String> {
+    syntax::rv_from_value(value, bind)
+}
+
+fn bind_at(value: Value, pointer: String, bind: ValueSlot<'_>) -> Result<(), String> {
+    syntax::rv_decode_at(value, pointer, bind)
+}
+
 pub async fn rv_decode<T: Decode>(text: String) -> Result<T, String> {
     let mut item = None;
-    syntax::rv_decode(text, |src, at| typed(&mut item, src, at))?;
+    bind_text(text, &mut |src, at| typed(&mut item, src, at))?;
     Ok(item.expect("successful JSON read"))
 }
 
@@ -47,7 +77,7 @@ pub async fn rv_decode_bytes<T: Decode>(
 
 fn read_bytes<T: Decode>(bytes: std::sync::Arc<[u8]>) -> Result<T, String> {
     let mut item = None;
-    syntax::rv_decode_bytes(bytes, |src, at| typed(&mut item, src, at))?;
+    bind_bytes(bytes, &mut |src, at| typed(&mut item, src, at))?;
     Ok(item.expect("successful JSON read"))
 }
 
@@ -104,7 +134,7 @@ fn typed_tree<T: Decode>(
 
 pub async fn rv_from_value<T: Decode>(value: Value) -> Result<T, String> {
     let mut item = None;
-    syntax::rv_from_value(value, |selected| typed_tree(&mut item, selected))?;
+    bind_value(value, &mut |selected| typed_tree(&mut item, selected))?;
     Ok(item.expect("successful JSON conversion"))
 }
 
@@ -113,6 +143,6 @@ pub async fn rv_decode_at<T: Decode>(
     pointer: String,
 ) -> Result<T, String> {
     let mut item = None;
-    syntax::rv_decode_at(value, pointer, |selected| typed_tree(&mut item, selected))?;
+    bind_at(value, pointer, &mut |selected| typed_tree(&mut item, selected))?;
     Ok(item.expect("successful JSON selection"))
 }

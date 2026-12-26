@@ -41,7 +41,7 @@ impl Object {
         Self(Vec::new())
     }
 
-    pub fn field<T: Pack>(&mut self, name: &str, field: &T) -> Result<(), String> {
+    pub fn field(&mut self, name: &str, field: &dyn Pack) -> Result<(), String> {
         self.0.push((name.to_owned(), field.pack()?));
         Ok(())
     }
@@ -111,6 +111,16 @@ impl Reader {
         layout: &'static Layout,
         mut bind: impl FnMut(u64, Self) -> End,
     ) -> Result<Fields, rv::rv__Read> {
+        self.read_fields(layout, &mut bind)
+    }
+
+    // Share the RustV cursor across all layouts in a program. Only the
+    // destination for each completed field depends on the record type.
+    fn read_fields(
+        self,
+        layout: &'static Layout,
+        bind: &mut dyn FnMut(u64, Self) -> End,
+    ) -> Result<Fields, rv::rv__Read> {
         let named = rv::rv__bind_shape(self.0.clone()) == u64::from(b'{');
         let report = rv::rv__bind_fields(self.0, layout.clone(), |slot, input| {
             complete(bind(slot, Self(input)))
@@ -127,7 +137,19 @@ impl Reader {
         Ok((bound.p_value, status(bound.p_report)?))
     }
 
-    fn sequence(self, expected: &str, limit: u64, mut bind: impl FnMut(u64, Self) -> End) -> End {
+    fn entries(self, bind: &mut dyn FnMut(bool, bool, Self) -> (rv::rv__Read, bool)) -> End {
+        status(rv::rv__bind_entries(self.0, |key, named, input| {
+            bind(key, named, Self(input))
+        }))
+    }
+
+    fn outcome(self, bind: &mut dyn FnMut(bool, Self) -> End) -> End {
+        status(rv::rv__bind_result(self.0, |ok, input| {
+            complete(bind(ok, Self(input)))
+        }))
+    }
+
+    fn sequence(self, expected: &str, limit: u64, bind: &mut dyn FnMut(u64, Self) -> End) -> End {
         status(rv::rv__bind_group(
             self.0,
             expected.to_owned(),

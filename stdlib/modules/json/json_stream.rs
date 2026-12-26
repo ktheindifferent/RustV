@@ -69,7 +69,7 @@ mod records {
             end: u64,
         ) -> Result<T, String> {
             let mut item = None;
-            syntax::rv__typed_range(data, start, end, |src, at| typed(&mut item, src, at))?;
+            super::super::bind_range(data, start, end, &mut |src, at| typed(&mut item, src, at))?;
             Ok(item.expect("successful JSON read"))
         }
     }
