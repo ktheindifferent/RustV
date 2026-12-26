@@ -218,3 +218,38 @@ fn test_loopback_serve() -> result<unit> {
         ok(())
     })
 }
+
+fn test_loopback_poll_order() -> result<unit> {
+    trials(|n| {
+        for mask in 0..8 {
+            let stopped = (mask & 1) != 0;
+            let joined = (mask & 2) != 0;
+            let incoming = (mask & 4) != 0;
+            for active in [0,1+n%31,32] {
+                let deadline = if active == 32 { 0 } else { 15000 };
+                let mut order = list<_PageWait>();
+                let answer = _page_poll(active,deadline,|kind| {
+                    push(order,kind);
+                    let ready = match kind {
+                        _PageWait::Stop { stopped }
+                        _PageWait::Complete { joined }
+                        _PageWait::Accept { incoming }
+                    };
+                    if ready { some(kind) } else { none() }
+                });
+                let mut want = [_PageWait::Stop];
+                let mut expected = if stopped { some(_PageWait::Stop) } else { none() };
+                if !stopped && active > 0 {
+                    push(want,_PageWait::Complete);
+                    if joined { expected = some(_PageWait::Complete); }
+                }
+                if !stopped && (active == 0 || !joined) && active < 32 {
+                    push(want,_PageWait::Accept);
+                    if incoming { expected = some(_PageWait::Accept); }
+                }
+                test.equal((answer,order),(expected,want));
+            }
+        }
+        ok(())
+    })
+}

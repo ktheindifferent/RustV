@@ -45,3 +45,16 @@ fn _page_receipt(option<bool> delivered) -> result<unit> {
     if !sent { return err("connection closed"); }
     ok(())
 }
+
+eq enum _PageWait { Stop, Complete, Accept }
+
+// Probe once per wake. Shutdown takes priority and a completed task
+// frees capacity before the listener is allowed to admit another client.
+fn _page_poll<T>(int active, int deadline, mut fn(_PageWait) -> option<T> probe) -> option<T> {
+    if let some(stop) = probe(_PageWait::Stop) { return some(stop); }
+    if active != 0 {
+        if let some(done) = probe(_PageWait::Complete) { return some(done); }
+    }
+    if deadline == 0 { return none(); }
+    probe(_PageWait::Accept)
+}

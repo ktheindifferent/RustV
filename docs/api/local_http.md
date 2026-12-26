@@ -46,4 +46,4 @@ Hand a prepared page to the connection. Copies of one request share a single opp
 
 ### `local_http.shutdown`
 
-Stop accepting connections and allow pending requests up to two seconds to finish. Wait for shutdown with `await_rust`.
+Stop accepting connections and allow pending requests up to two seconds to finish. Wait for shutdown with `await_rust`. If the wait is interrupted, call `shutdown` again on a copy of the same listener to finish waiting.

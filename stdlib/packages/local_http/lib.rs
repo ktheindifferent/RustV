@@ -130,18 +130,36 @@ struct Serving {
 
 impl rustv_std::RvAction<(u64,), Result<Option<u64>, String>> for Serving {
     async fn rv_invoke(&mut self, (deadline,): (u64,)) -> Result<Option<u64>, String> {
-        tokio::select! {
-            biased;
-            _ = &mut self.stop => return Ok(None),
-            _ = self.active.join_next(), if !self.active.is_empty() => (),
-            result = self.listener.accept(), if deadline != 0 => {
-                let (stream, _) = result.map_err(|e| e.to_string())?;
-                self.active.spawn(connection(
-                    stream, self.port, self.queue.clone(), Duration::from_millis(deadline),
-                ));
+        use policy::rv__PageWait as Wait;
+        use std::future::{poll_fn, Future};
+        use std::pin::Pin;
+        use std::task::Poll;
+
+        poll_fn(|cx| {
+            if !tokio::task::coop::has_budget_remaining() {
+                cx.waker().wake_by_ref();
+                return Poll::Pending;
             }
-        }
-        Ok(Some(self.active.len() as u64))
+            let event = policy::rv__page_poll(self.active.len() as u64, deadline, |which| {
+                match which {
+                    Wait::v_Stop => Pin::new(&mut self.stop).poll(cx).is_ready().then_some(Ok(None)),
+                    Wait::v_Complete => self.active.poll_join_next(cx).is_ready()
+                        .then(|| Ok(Some(self.active.len() as u64))),
+                    Wait::v_Accept => {
+                        let Poll::Ready(result) = self.listener.poll_accept(cx) else {
+                            return None;
+                        };
+                        Some(result.map(|(stream, _)| {
+                            self.active.spawn(connection(
+                                stream, self.port, self.queue.clone(), Duration::from_millis(deadline),
+                            ));
+                            Some(self.active.len() as u64)
+                        }).map_err(|e| e.to_string()))
+                    }
+                }
+            });
+            event.map_or(Poll::Pending, Poll::Ready)
+        }).await
     }
 }
 
@@ -158,7 +176,7 @@ async fn serve(mut serving: Serving, capacity: u64) -> Result<(), String> {
 }
 
 struct Worker {
-    stop: oneshot::Sender<()>,
+    stop: Option<oneshot::Sender<()>>,
     task: JoinHandle<Result<(), String>>,
 }
 
@@ -189,7 +207,7 @@ pub fn listen(port: u64) -> TaskFuture<Result<Listener, String>> {
             p_port: port.into(),
             state: Arc::new(State {
                 requests: AsyncMutex::new(requests),
-                shutdown: AsyncMutex::new(Some(Worker { stop: tx, task })),
+                shutdown: AsyncMutex::new(Some(Worker { stop: Some(tx), task })),
             }),
         })
     })
@@ -227,9 +245,15 @@ pub fn next(listener: Listener, milliseconds: u64) -> TaskFuture<Result<Option<R
 pub fn shutdown(listener: Listener) -> TaskFuture<Result<(), String>> {
     Box::pin(async move {
         let mut state = listener.state.shutdown.lock().await;
-        if let Some(worker) = state.take() {
-            let _ = worker.stop.send(());
-            worker.task.await.map_err(|e| e.to_string())??;
+        if let Some(worker) = state.as_mut() {
+            if let Some(stop) = worker.stop.take() {
+                let _ = stop.send(());
+            }
+            // A cancelled caller must leave the join handle available
+            // to the next shutdown. Only a completed join clears it.
+            let result = (&mut worker.task).await;
+            *state = None;
+            result.map_err(|e| e.to_string())??;
         }
         Ok(())
     })
