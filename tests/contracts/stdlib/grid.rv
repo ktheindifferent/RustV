@@ -122,3 +122,82 @@ fn test_grid_routes_and_regions() -> result<unit> {
         ok(())
     })
 }
+
+// On nine cells the shortest simple walk has at most eight steps.
+// Relax all edges simultaneously. The table is independent of the
+// board coordinate arithmetic and also encodes the documented tie order.
+fn check_grid_walls(int mask, int target) -> result<unit> {
+    let edges = [[1,3],[2,0,4],[1,5],[4,6,0],[5,3,7,1],[4,8,2],[7,3],[8,6,4],[7,5]];
+    let walls = [for i in 0..9 { (mask & (1<<i)) != 0 }];
+    let board = g.Grid(3,3,walls);
+    let goal = g.Cell(target%3,target/3);
+    let routes = g.routes_to(board,goal);
+    let tiles = g.Grid(3,3,[for i in 0..9 { i }]);
+    test.equal(g.routes_for(tiles,goal,|i| walls[i]),routes);
+    if walls[target] {
+        test.expect(is_none(routes),"route through blocked goal");
+        return ok(());
+    }
+    let some(field) = routes else { return err("missing route field"); };
+    let mut costs = [MAX_INT;9];
+    costs[target] = 0;
+    for pass in 0..8 {
+        let before = costs;
+        for i, adjacent in edges {
+            if walls[i] { continue; }
+            for j in adjacent {
+                if before[j] < costs[i] { costs[i] = before[j]+1; }
+            }
+        }
+    }
+    test.equal(field,g.Routes(goal,g.Grid(3,3,costs)));
+    for i in 0..9 {
+        let start = g.Cell(i%3,i/3);
+        test.equal(g.distance(field,start),bool_then_some(costs[i] < MAX_INT,costs[i]));
+        let mut at = i;
+        let mut expected = [start];
+        // A wall under the walker permits one step off that wall.
+        // A disconnected open cell has no reachable neighbor.
+        while at != target {
+            let mut best = at;
+            for next in edges[at] {
+                if costs[next] < costs[best] { best = next; }
+            }
+            if best == at { break; }
+            at = best;
+            push(expected,g.Cell(at%3,at/3));
+        }
+        if at == target {
+            let first = if i == target { start } else { expected[1] };
+            test.equal(g.next_step(field,start),some(first));
+            test.equal(g.path(field,start),some(expected));
+        } else {
+            test.expect(is_none(g.next_step(field,start)) && is_none(g.path(field,start)),"no path");
+        }
+    }
+    ok(())
+}
+
+fn test_grid_wall_patterns() -> result<unit> {
+    trials(|n| {
+        check_grid_walls(n%512,(n/512)%9)?;
+        let size = 1 + draw(n,0)%16;
+        let inside = g.Cell(0,0);
+        let outside = g.Cell(if n%2 == 0 { size } else { MAX_INT },0);
+        let bad = g.Grid(size,MAX_INT,[false;size]);
+        let row = g.Grid(size,1,[false;size]);
+        let field = g.Routes(inside,g.Grid(size,MAX_INT,[n;size]));
+        test.expect(is_none(g.routes_for(bad,inside,|_| {
+            test.expect(false,"visited an invalid board"); false
+        })),"oversized dimensions");
+        test.expect(is_none(g.routes_for(row,outside,|_| {
+            test.expect(false,"visited with an invalid goal"); false
+        })),"invalid goal");
+        for cell in [inside,outside] {
+            test.equal(g.distance(field,cell),none());
+            test.equal(g.next_step(field,cell),none());
+            test.equal(g.path(field,cell),none());
+        }
+        ok(())
+    })
+}

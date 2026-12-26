@@ -138,3 +138,54 @@ fn test_range_index_and_schedule() -> result<unit> {
         ok(())
     })
 }
+
+// Exercise dense offsets near the unsigned limit without materializing
+// the selected points. Only the final point and a small gap are absent.
+fn test_range_sparse_limits() -> result<unit> {
+    trials(|n| {
+        let tail = 1 + draw(n,0)%31;
+        let gap = 1 + draw(n,1)%31;
+        let last = MAX_INT - 1;
+        let right = last - tail;
+        let split = right - gap;
+        let a = r.Span(0,split);
+        let b = r.Span(right,last);
+        let data = r.index([b,a,b,r.Span(n,n)]);
+        test.equal(data.spans,[a,b]);
+        test.equal(data.offsets,[0,split]);
+        test.equal(r.total([b,a,b]),last-gap);
+        for point in [0,split-1,split,right-1,right,last-1,last,MAX_INT,n] {
+            if point < split {
+                test.equal(r.locate(data,point),some(0));
+                test.equal(r.rank(data,point),some(point));
+            } else if point >= right && point < last {
+                test.equal(r.locate(data,point),some(1));
+                test.equal(r.rank(data,point),some(point-gap));
+            } else {
+                test.equal(r.locate(data,point),none());
+                test.equal(r.rank(data,point),none());
+            }
+        }
+        for offset in [0,split-1,split,last-gap-1,last-gap,last,MAX_INT,n] {
+            if offset >= last-gap { test.equal(r.select(data,offset),none()); }
+            else {
+                let p = if offset < split { offset } else { offset+gap };
+                test.equal(r.select(data,offset),some(p));
+                test.equal(r.rank(data,p),some(offset));
+            }
+        }
+
+        // A restored index can have mismatched list lengths or a stale
+        // prefix. Missing entries and overflowing sums must not wrap.
+        let missing = r.Index([a,b],[0]);
+        let extra = r.Index([a],[0,split]);
+        test.equal(r.rank(missing,right),none());
+        test.equal(r.select(missing,split),none());
+        test.equal(r.select(extra,split),none());
+        let saved = r.Index([r.Span(0,64)],[MAX_INT-tail]);
+        test.equal(r.rank(saved,tail),some(MAX_INT));
+        test.equal(r.rank(saved,tail+1),none());
+        test.equal(r.select(saved,MAX_INT),some(tail));
+        ok(())
+    })
+}

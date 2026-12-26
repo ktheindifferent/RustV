@@ -550,6 +550,25 @@ python3 tools/contracts.py stdlib.graph --stage 2 --cases 1024 --seed 1240137 --
 build/contracts/test-lab --verify-checks stdlib.graph build/contracts/graph.json
 ```
 
+The [grid tests](../tests/contracts/stdlib/grid.rv) use a nine-cell board.
+The low nine bits select walls. The next part of the input selects the
+goal modulo nine. An independent adjacency table supplies the tie order.
+Eight rounds of distance updates suffice for every simple path. The
+test checks paths from all nine starting cells, including the case
+where a wall appears under the walker. An invalid goal or an oversized
+board must be rejected before the cell predicate runs.
+
+The [range tests](../tests/contracts/stdlib/ranges.rv) place a gap between
+two long spans. They check both sides of the gap and the exclusive
+end without enumerating the spans. A restored index with a missing
+offset or a rank that would wrap must return `none()`.
+
+```sh
+python3 tools/contracts.py stdlib.grid stdlib.ranges --stage 2 --cases 256 --seed 1255137 --sdk-coverage --timeout 1200 --report build/contracts/grid-ranges.json
+build/contracts/test-lab --verify-checks stdlib.grid build/contracts/grid-ranges.json
+build/contracts/test-lab --verify-checks stdlib.ranges build/contracts/grid-ranges.json
+```
+
 The [stream tests](../tests/contracts/stdlib/streams.rv) supply readers that
 return one byte at a time or exceed the requested size. They check
 pending bytes at a buffer threshold and file contents before and after

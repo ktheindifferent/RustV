@@ -2175,6 +2175,14 @@ distances and `stdlib/ranges.rv` for scheduling). In `test_graph_dag_paths`
 the low ten bits select edges in topological order. Keep the node keys out
 of numeric order so that the longest path tie check exercises key ordering.
 Run `python3 tools/contracts.py stdlib.graph --stage 2 --cases 1024 --seed 1240137 --sdk-coverage --timeout 1200`.
+Run `python3 tools/contracts.py stdlib.grid stdlib.ranges stdlib.binary stdlib.bytes stdlib.color stdlib.color_input stdlib.unicode stdlib.uuid stdlib.ids stdlib.csv stdlib.csv_records stdlib.structured_text --stage 2 --seed 1255137 --cases 256 --sdk-coverage --timeout 1200`.
+Keep the edge order in `check_grid_walls` independent of the coordinate
+helpers. Distances omit blocked cells, but a walker may leave a newly
+blocked start. In `test_range_sparse_limits` compute the expected rank
+by subtracting the gap, so the test never forms a sum beyond `MAX_INT`.
+For CSV verification include `stdlib.structured_text` for the mutated
+records check. Check each module using `--verify-checks stdlib.NAME`.
+
 In `stdlib/parallel.rv`
 check the first failing batch, since workers can finish in any order.
 
