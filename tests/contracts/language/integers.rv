@@ -231,3 +231,26 @@ fn test_language_bit_casts() -> result<unit> {
         ok(())
     })
 }
+
+// A cast is a single read even when its argument is a fallible
+// expression with a side effect. Keep a second value as a canary.
+fn test_language_bit_cast_evaluation() -> result<unit> {
+    trials(|n| {
+        let guard = n ^ MAX_INT;
+        let mut values = [guard,n];
+        let signed = bit_cast::<i64>(option_ok_or(list_pop(values),"missing input")?);
+        let magnitude = option_ok_or(to_i64(n & 0x7fffffffffffffff),"low bits")?;
+        let expected = if n >> 63 == 1 { -9223372036854775808i64 + magnitude } else { magnitude };
+        test.equal(signed,expected);
+        test.equal(values,[guard]);
+        let result = bit_cast::<int>(bit_cast::<f64>(option_ok_or(list_pop(values),"missing guard")?));
+        test.equal(result,guard);
+        test.equal(list_len(values),0);
+        let mut words = [0u32,option_ok_or(to_u32(draw(n,2)&0xffffffff),"word")?];
+        let bits = words[1];
+        let returned = bit_cast::<u32>(bit_cast::<f32>(option_ok_or(list_pop(words),"missing word")?));
+        test.equal(returned,bits);
+        test.equal(words,[0u32]);
+        ok(())
+    })
+}

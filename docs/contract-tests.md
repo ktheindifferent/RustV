@@ -577,6 +577,14 @@ same factor. A negative exact multiple must produce negative zero.
 When converting to single precision, check the two doubles adjacent
 to a tie as well as the tie itself.
 
+Run `python3 tools/contracts.py stdlib.math stdlib.math_f32 compiler.literals language.integers --stage 2 --cases 512 --seed 1182137 --sdk-coverage --timeout 1200`.
+The [word conversions](../tests/contracts/stdlib/math.rv) compare raw
+words with values built by signed arithmetic and exact binary fractions.
+The [language trials](../tests/contracts/language/integers.rv) pop a
+value from a list inside the cast, then check the remaining list. Replays
+also test malformed type names in both operand positions and preserve NaN
+payloads through nested casts.
+
 Run `python3 tools/contracts.py stdlib.math stdlib.math_f32 --stage 2 --seed 1051537 --cases 512 --sdk-coverage --timeout 1200`.
 The [single-precision trials](../tests/contracts/stdlib/math_f32.rv)
 compare the result with a series evaluated in double precision near zero.

@@ -806,3 +806,48 @@ fn test_math_closed_limits() -> result<unit> {
         ok(())
     })
 }
+
+// Check the public word conversions against exact binary fractions and
+// integer arithmetic. A pair of inverse functions can agree on a wrong
+// representation, so a round trip alone would not test the bit positions.
+fn test_math_scalar_words() -> result<unit> {
+    trials(|n| {
+        let low = option_ok_or(to_i64(n & 0x7fffffffffffffff),"low signed word")?;
+        let negative = n >> 63 == 1;
+        let signed = if negative { -9223372036854775808i64 + low } else { low };
+        test.equal(m.i64_bits(signed),n);
+        test.equal(m.i64_from_bits(n),signed);
+
+        let fraction = draw(n,1) & 0x7fffff;
+        let mantissa = draw(n,2) & 0xfffffffffffff;
+        let x = 1f64 + m.real(fraction)/8388608f64;
+        let y = 1f64 + m.real(mantissa)/4503599627370496f64;
+        let single = m.narrow(if negative { -x } else { x });
+        let double = if negative { -y } else { y };
+        let sign32 = if negative { 1 << 31 } else { 0 };
+        let sign64 = if negative { 1 << 63 } else { 0 };
+        let word = sign32 | 0x3f800000 | fraction;
+        let wide = sign64 | 0x3ff0000000000000 | mantissa;
+        test.equal(m.bits(single),word);
+        test.equal(m.bits64(double),wide);
+        test.equal(m.from_bits(word | (draw(n,3) << 32)),single);
+        test.equal(m.from_bits64(wide),double);
+
+        // Moving the sign bit, retaining high input bits or quieting
+        // a signalling NaN must be visible even when floats compare equal
+        // or unordered. Avoid float arithmetic on these representations.
+        for payload in [0,1,0x7fffff,0x800000,0x7f7fffff,0x7f800000,0x7f800001,
+                        0x7fc00000 | fraction,0x7fffffff,n & 0x7fffffff] {
+            let bits = sign32 | payload;
+            let got = m.bits(m.from_bits(bits | 0xffffffff00000000));
+            test.equal(got,bits);
+            test.equal(got >> 32,0);
+        }
+        for payload in [0,1,0xfffffffffffff,0x10000000000000,0x7fefffffffffffff,0x7ff0000000000000,
+                        0x7ff0000000000001,0x7ff8000000000000 | mantissa,0x7fffffffffffffff,n >> 1] {
+            let bits = sign64 | payload;
+            test.equal(m.bits64(m.from_bits64(bits)),bits);
+        }
+        ok(())
+    })
+}

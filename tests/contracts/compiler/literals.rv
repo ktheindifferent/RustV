@@ -448,6 +448,17 @@ fn test_compiler_bit_casts() -> result<unit> {
     trials(|n| {
         let i = n % 4;
         let j = draw(n,1) % 4;
+        // Keep invalid spellings in the generated trials as well as the
+        // examples. A type prefix is insufficient for either operand.
+        let prefix = groups[i][draw(n,2) % list_len(groups[i])];
+        for invalid in [prefix + int_text(n) + "!", " "+prefix, prefix+"\0", prefix+"é", "u64"] {
+            let target_error = "bit_cast needs a concrete integer or float destination";
+            test.equal(representation_width(invalid),0);
+            test.equal(check_bit_cast(invalid,prefix),err(target_error));
+            test.equal(check_bit_cast(prefix,invalid),err("bit_cast needs an integer or float with a known width"));
+            // Only the lowering step accepts Rust's spelling of RustV int.
+            if invalid != "u64" { test.equal(bit_cast_expression(invalid,"x"),err(target_error)); }
+        }
         for target in groups[i] {
             test.equal(representation_width(target),8 << i);
             let lowered = if target == "int" { "u64" } else { target };
