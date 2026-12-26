@@ -199,3 +199,78 @@ fn test_coverage_families() -> result<unit> {
         ok(())
     })
 }
+
+fn test_coverage_named_owners() -> result<unit> {
+    trials(|n| {
+        let type_name = "Job"+int_text(n);
+        let tag = "rv_"+type_name;
+        let a = tag+"::v_A";
+        let b = tag+"::v_B";
+        let c = tag+"::v_C";
+        let mut tags = [(c,true),(b,false),(a,true),("Option::None",true)];
+        let mut seen = list<text>();
+        let result = coverage_named(false,|| list_pop(tags),|name| {
+            push(seen,name);
+            ok(())
+        })?;
+        test.equal(seen,[a,c]);
+        test.equal(result,some((type_name,["A","C"])));
+        let mut record = [(tag,true)];
+        test.equal(coverage_named(false,|| list_pop(record),|name| ok(()))?,
+                   some((type_name,[""])));
+        let mut done = [(b,true),(a,false)];
+        test.expect(is_none(coverage_named(true,|| list_pop(done),|name| err("skipped"))?),
+                    "catch-all suppresses payload checks");
+        let mut foreign = [("rv_Other::v_X",true),(a,false)];
+        let mixed = coverage_named(true,|| list_pop(foreign),|name| err("skipped"));
+        test.equal(mixed,err("all patterns in a match must use the same type"));
+        let mut early = [("rv_Other::v_X",true),(a,true)];
+        let failed = coverage_named(false,|| list_pop(early),|name| err(name));
+        test.equal(failed,err(a));
+        test.equal(list_len(early),1);
+        test.expect(is_none(coverage_named(false,|| none(),|name| err("unused"))?),"no owner");
+        ok(())
+    })
+}
+
+fn test_coverage_finish() -> result<unit> {
+    trials(|n| {
+        let present = n%2 == 0;
+        let required = "match needs an unconditional arm";
+        for family in ["","other","named","tuple"] {
+            let state = CoverageState(family,false,present,present,false,false,false);
+            let visits = present && (family == "tuple" || family == "named");
+            let message = if visits { "payload" } else { required };
+            test.equal(coverage_finish(state,|i| err("payload")),err(message));
+            let sealed = CoverageState(family,true,false,false,false,false,false);
+            test.equal(is_err(coverage_finish(sealed,|i| err("owner"))),family == "named");
+        }
+        for width in ["int","i64","i8","u8","i16","u16","i32","u32"] {
+            let state = CoverageState(width,false,false,false,false,false,false);
+            test.equal(coverage_finish(state,|i| ok(())),
+                       err("integer match has a gap. Add a final _ arm or cover every value"));
+        }
+        let flag = CoverageState("bool",false,false,false,present,false,false);
+        let missing = if present { "true" } else { "false" };
+        test.equal(coverage_finish(flag,|i| ok(())),
+                   err("bool matches require both true and false or a final _ arm. Add an unconditional "+missing+" arm"));
+        let words = CoverageState("text",false,false,false,false,false,false);
+        test.equal(coverage_finish(words,|i| ok(())),err("text matches require a final _ arm"));
+        let items = CoverageState("list",false,false,false,false,false,false);
+        test.equal(coverage_finish(items,|i| ok(())),
+                   err("list match has a gap. Add a final _ arm or cover every length"));
+        for family in ["option","result"] {
+            let slot = CoverageState(family,false,false,false,false,present,!present);
+            let expected = if present { ["none()","err(_)"] } else { ["some(_)","ok(_)"] };
+            let which = if family == "option" { 0 } else { 1 };
+            test.equal(coverage_finish(slot,|i| ok(())),
+                       err("match requires ok/err or some/none arms. Add an unconditional "+expected[which]+" arm"));
+            let pair = CoverageState(family,false,false,false,false,true,true);
+            let mut order = list<int>();
+            coverage_finish(pair,|i| { push(order,i); ok(()) })?;
+            test.equal(order,[0,1]);
+            test.equal(coverage_finish(pair,|i| err(int_text(i))),err("0"));
+        }
+        ok(())
+    })
+}

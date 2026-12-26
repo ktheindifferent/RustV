@@ -419,6 +419,26 @@ impl Coverage {
         Ok(())
     }
 
+    #[cfg(rv_scanner)]
+    fn check_named(&self, declarations: &mut Declarations, pos: usize) -> Result<()> {
+        let mut entries = self.named.iter();
+        let names = syntax::rv_coverage_named(
+            self.complete,
+            || entries.next().map(|(tag, cases)| (tag.clone(), !cases.is_empty())),
+            |tag| {
+                if let Some(payload) = &self.named[&tag].payload {
+                    payload.check(declarations, pos)?;
+                }
+                Ok(())
+            },
+        )?;
+        if let Some((owner, variants)) = names {
+            declarations.exhaustive(pos, &owner, variants.into_vec().into_iter().collect());
+        }
+        Ok(())
+    }
+
+    #[cfg(not(rv_scanner))]
     fn check_named(&self, declarations: &mut Declarations, pos: usize) -> Result<()> {
         let mut owner = None;
         let mut covered = BTreeSet::new();
@@ -445,6 +465,36 @@ impl Coverage {
         Ok(())
     }
 
+    #[cfg(rv_scanner)]
+    fn check(&self, declarations: &mut Declarations, pos: usize) -> Result<()> {
+        let family = self.family.as_deref().unwrap_or_default();
+        let tuple = self.tuple.as_ref().map(|(_, cases)| cases);
+        let state = syntax::rv_CoverageState {
+            p_family: family.to_owned(),
+            p_complete: self.complete,
+            p_named: self.named.values().any(|cases| !cases.is_empty()),
+            p_tuple_case: tuple.is_some_and(|cases| !cases.is_empty()),
+            p_has_false: self.booleans[0],
+            p_left: self.branches[0].is_some(),
+            p_right: self.branches[1].is_some(),
+        };
+        syntax::rv_coverage_finish(state, |index| {
+            if family == "named" {
+                return self.check_named(declarations, pos);
+            }
+            let child = if family == "tuple" {
+                tuple.and_then(|cases| cases.payload.as_deref())
+            } else {
+                self.branches[index as usize].as_deref()
+            };
+            if let Some(child) = child {
+                child.check(declarations, pos)?;
+            }
+            Ok(())
+        })
+    }
+
+    #[cfg(not(rv_scanner))]
     fn check(&self, declarations: &mut Declarations, pos: usize) -> Result<()> {
         if self.family.as_deref() == Some("named") {
             if !self.complete && self.named.values().all(VariantCoverage::is_empty) {
