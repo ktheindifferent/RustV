@@ -218,7 +218,7 @@ pub(super) fn callback_edges(
     for i in body + 1..words.len() {
         match words[i].as_str() {
             "{" | "@{" => level += 1,
-            "}" => {
+            "}" | "@}" => {
                 level -= 1;
                 if level == 0 { break; }
             }

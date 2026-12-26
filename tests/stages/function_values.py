@@ -70,6 +70,49 @@ fn main() {
 """)
     program(work, sample, "135 11 7 14\n", fallible=False)
 
+    # An interpolated field closes with @}. A later declaration is not
+    # part of the callback graph for the function containing that field.
+    bounds = work / "bounds.rv"
+    bounds.write_text("""\nfn report(mut int n, fn(int) -> int step) -> text {
+    n += 1;
+    f"value {step(n)}"
+}
+fn later(int n, fn(int) -> int step) -> text {
+    report(n,step)
+}
+fn walk(mut int n, fn(int) -> int step, int extra = 2) -> int {
+    if n == 0 { return step(extra); }
+    n -= 1;
+    walk(n,step)
+}
+fn visit(mut int n, mut fn(int) -> int step) -> int {
+    if n == 0 { return step(n); }
+    n -= 1;
+    visit(n,step)
+}\n""", encoding="utf-8")
+    emissions = []
+    for stage in STAGES:
+        subprocess.run([stage, "emit-module", bounds, "-o", host], check=True, timeout=60)
+        emissions.append(host.read_text(encoding="utf-8"))
+    assert len(set(emissions)) == 1
+    module = emissions[0]
+    assert "__relay_rv_report" not in module and "__relay_rv_later" not in module
+    assert "fn rv_walk(p_n: u64," in module and "fn rv_visit(p_n: u64,mut p_step:" in module
+    assert "fn __relay_rv_walk(p_n: u64," in module
+    assert "fn __relay_rv_visit(mut p_n: u64," in module
+    assert "fn __relay___defaults_rv_walk(mut p_n: u64," in module
+    with bounds.open("a", encoding="utf-8") as file:
+        file.write("""
+fn main() {
+    let label = later(6,|n| n*2);
+    let value = walk(7,|n| n+3);
+    let mut count = 0;
+    let zero = visit(5,|n| { count += 1; n });
+    print(f"{label} {value} {zero} {count}");
+}
+""")
+    program(work, bounds, "value 14 5 0 1\n", fallible=False)
+
     funcs = work / "helpers.rv"
     funcs.write_text("""module numbers;
 pub fn plus(int n) -> fn(int) -> int { |v| v + n }

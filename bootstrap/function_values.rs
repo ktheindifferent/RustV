@@ -94,17 +94,22 @@ impl Parser {
             return self.definition(target, signature, entry, output, body);
         }
         let mut inputs = Vec::new();
+        let mut outer_params = Vec::new();
         let mut args = Vec::new();
         for (i, param) in params.iter().enumerate() {
             let (binding, ty) = param.split_once(": ").unwrap();
             let name = binding.strip_prefix("mut ").unwrap_or(binding);
             if let Some(slot) = self.declarations.callback_slot(target, i) {
+                outer_params.push(if slot.writable { format!("mut {name}: {ty}") } else { param.clone() });
                 let (input, arg) = super::syntax::rv_relay_parameter(
                     name.to_owned(), ty.to_owned(), slot.writable,
                 );
                 inputs.push(input);
                 args.push(arg);
             } else {
+                // Ordinary arguments are only moved in the wrapper. A
+                // mutable callback is the one parameter borrowed there.
+                outer_params.push(param.strip_prefix("mut ").unwrap_or(param).to_owned());
                 inputs.push(param.clone());
                 args.push(name.to_owned());
             }
@@ -114,7 +119,8 @@ impl Parser {
         self.exports.push(format!("__relay_{name}"));
         let inner = format!("__relay_{header}({})", inputs.join(","));
         let pass = format!("{{ __relay_{name}{types}({}).await }}", args.join(","));
-        let outer = self.definition(target, signature, entry, output, &pass);
+        let wrapper = format!("{header}({})", outer_params.join(","));
+        let outer = self.definition(target, signature, &wrapper, output, &pass);
         let code = self.definition(target, signature, &inner, output, body);
         format!("{outer}\n#[doc(hidden)] {code}")
     }

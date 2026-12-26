@@ -4361,7 +4361,10 @@ impl Parser {
             self.exports.push(helper.clone());
             ""
         };
-        let required = params.clone();
+        // The full-arity relay only forwards to the helper. Keep mutable
+        // value bindings in the helper that executes the actual body.
+        let required = params.iter().map(|p| p.strip_prefix("mut ").unwrap_or(p).to_owned())
+            .collect::<Vec<_>>();
         let mut args = names.iter().map(|n| format!("p_{n}")).collect::<Vec<_>>();
         for (i, value) in defaults {
             let (binding, ty) = params[i].split_once(": ").unwrap();
