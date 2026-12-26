@@ -502,3 +502,45 @@ export fn test_kernel_wave_sample_guards(int n, native.View data, native.Buffer 
         !guard(out,4) { return violation(report,b"A-law peak magnitude or default stride"); }
     return 0;
 }
+
+export fn test_kernel_wave_seek_limits(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let last = 0x7fffffffffffffff;
+    let space = 7+n%14;
+    let base = last-space;
+    let begin = sdl_wave_begin(base,0,1,1);
+    if space < 8 {
+        if begin.error != 1 || begin.phase != 0 || begin.want != 0 {
+            return violation(report, b"RIFF header crosses signed seek limit");
+        }
+        return 0;
+    }
+    let tag = sdl_wave_step(begin,hex"5249464604000000");
+    if begin.error != 0 || begin.at != base || begin.want != 8 ||
+        tag.at > last || tag.want > last-tag.at {
+        return violation(report, b"WAVE tag read crosses signed seek limit");
+    }
+    if space < 12 {
+        if tag.error != 1 || tag.phase != 0 || tag.want != 0 ||
+            sdl_wave_step(tag,data).error != 1 {
+            return violation(report, b"out-of-range WAVE read was not terminal");
+        }
+        return 0;
+    }
+    if tag.error != 0 || tag.phase != 2 || tag.at != base+8 || tag.want != 4 ||
+        sdl_wave_step(tag,b"WAVE").error != 7 {
+        return violation(report, b"valid WAVE tag at signed seek limit");
+    }
+    // A nonempty span starts a chunk only if its entire header fits.
+    let longer = sdl_wave_step(begin,hex"5249464605000000");
+    let chunk = sdl_wave_step(longer,b"WAVE");
+    if space < 20 {
+        if chunk.error != 1 || chunk.want != 0 || chunk.phase != 0 {
+            return violation(report, b"short signed seek range for first chunk");
+        }
+    } else if chunk.error != 0 || chunk.phase != 3 || chunk.at != last-8 || chunk.want != 8 ||
+              sdl_wave_step(chunk,hex"666d742001000000").error != 1 {
+        return violation(report, b"chunk payload crosses signed seek limit");
+    }
+    return 0;
+}

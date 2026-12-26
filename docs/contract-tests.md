@@ -2134,6 +2134,12 @@ and check that guard bytes beyond the destination stay unchanged.
 Replay `0` in `test_kernel_wave_format_errors` for zero channels or `11`
 for a block declaring more frames than it can hold.
 
+`test_kernel_wave_seek_limits` starts a stream close to the largest
+signed 64-bit file offset. With input `4` only three bytes remain after
+the RIFF header. The reader must return a terminal range error before it
+requests the four-byte WAVE tag. Input `5` leaves exactly four bytes,
+and input `13` also leaves room for the next eight-byte chunk header.
+
 ```sh
 python3 tools/contracts.py kernel.sdl_policy kernel.sdl_devices kernel.sdl_paths kernel.sdl_text kernel.sdl_graphics --stage 2 --cases 1024 --seed 892747
 ```
