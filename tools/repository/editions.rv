@@ -1,0 +1,104 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Add navigation only to the hosted pair. The downloadable manuals each
+// remain self-contained and have no links to an absent sibling edition.
+use std encoding;
+use std fs;
+use std test;
+use std text;
+
+// Restrict generated labels to canonical release numbers before inserting
+// them into HTML. The release and development folders cannot be reversed.
+fn edition_number(text value, bool preview) -> result<text> {
+    let parts = text_split(value, "-");
+    if (preview && (list_len(parts) != 2 || parts[1] != "dev")) ||
+            (!preview && list_len(parts) != 1) {
+        return err("Expected a release in the root and a -dev build in preview.");
+    }
+    let components = text_split(parts[0], ".");
+    if list_len(components) != 3 { return err("Expected a three-part version."); }
+    for part in components {
+        if int_text(parse_int(part)?) != part { return err("Expected a decimal version."); }
+    }
+    ok(parts[0])
+}
+
+// The generated manual begins with its version. The first 64 bytes contain
+// the full field even when the rest of the manual is many megabytes long.
+fn edition_version(path folder, bool preview) -> result<text> {
+    let data = fs.join(fs.join(folder,"compiled"), "manual.js");
+    let stamp = fs.file_stamp(data)?;
+    let prefix = encoding.text(fs.read_range_stamped(data,stamp,0,64)?)?;
+    let fields = text_split(prefix,"\"");
+    if list_len(fields) < 5 || fields[0] != "const MANUAL = {" ||
+            fields[1] != "version" || fields[2] != ":" {
+        return err("Missing version at the start of compiled/manual.js.");
+    }
+    edition_number(fields[3],preview)
+}
+
+// A missing or ambiguous anchor usually means a template has changed.
+// Refuse to publish duplicate links after an interrupted staging run.
+fn edition_page(text html, text release, text preview, bool staging) -> result<text> {
+    let nav = "<nav class=\"nav\" id=\"nav\" aria-label=\"Main navigation\">";
+    let title = "<title>RustV documentation</title>";
+    let split = text_split(html,nav);
+    if list_len(split) != 2 || list_len(text_split(html,title)) != 2 ||
+            !text_contains(split[0],title) || text_contains(html,"class=\"edition\"") {
+        return err("Expected a fresh copy of the documentation home page.");
+    }
+    let end = text_split(split[1],"</nav>");
+    if list_len(end) != 2 { return err("Expected exactly one navigation block."); }
+    let link = if staging { "../index.html" } else { "preview/index.html" };
+    let label = if staging { "Stable " + release } else { "Preview " + preview };
+    let edition = if staging { preview + "-dev preview" } else { release };
+    let item = "<a class=\"edition\" href=\"" + link + "\">" + label + "</a>";
+    let new_title = "<title>RustV " + edition + " documentation</title>";
+    let stylesheet = "<link rel=\"stylesheet\" href=\"editions.css\">";
+    let before = text_replace(split[0],title,new_title + "\n    " + stylesheet);
+    ok(before + nav + end[0] + "    " + item + "\n        </nav>" + end[1])
+}
+
+// Validate both inputs before replacing either file in the staging tree.
+fn main() -> result<unit> {
+    let inputs = args();
+    if list_len(inputs) != 1 { return err("Expected a staged site directory."); }
+    let base = inputs[0];
+    let dev = fs.join(base,"preview");
+    let release = edition_version(base,false)?;
+    let preview = edition_version(dev,true)?;
+    let stable_file = fs.join(base,"index.html");
+    let preview_file = fs.join(dev,"index.html");
+    let stable = edition_page(fs.read_text_bounded(stable_file,1048576)?,release,preview,false)?;
+    let staging = edition_page(fs.read_text_bounded(preview_file,1048576)?,release,preview,true)?;
+    let styles = embed_text("editions.css");
+    fs.create_text(fs.join(dev,"editions.css"),styles)?;
+    fs.create_text(fs.join(base,"editions.css"),styles)?;
+    fs.replace_text_preserving_mode(preview_file,staging)?;
+    fs.replace_text_preserving_mode(stable_file,stable)?;
+    print("Linked RustV " + release + " and " + preview + "-dev.");
+    ok(())
+}
+
+// Versions embedded in labels must come from the correct kind of build.
+fn test_edition_versions() -> result<unit> {
+    test.expect(edition_number("0.1.0-dev",true)? == "0.1.0","preview");
+    test.expect(edition_number("0.0.9",false)? == "0.0.9","stable");
+    for bad in ["0.1.0","0.1.0-rc","2.3-dev","0.<.0-dev","00.1.0-dev","0.1.0-dev-dev"] {
+        test.expect(is_err(edition_number(bad,true)),bad);
+    }
+    test.expect(is_err(edition_number("0.1.0-dev",false)),"development build in stable folder");
+    ok(())
+}
+
+// Check both relative links with the smallest shell that can contain them.
+fn test_edition_links() -> result<unit> {
+    let shell = "<title>RustV documentation</title><nav class=\"nav\" id=\"nav\" aria-label=\"Main navigation\"></nav>";
+    let stable = edition_page(shell,"0.0.9","0.1.0",false)?;
+    let preview = edition_page(shell,"0.0.9","0.1.0",true)?;
+    test.expect(text_contains(stable,"href=\"preview/index.html\">Preview 0.1.0</a>"),"preview link");
+    test.expect(text_contains(preview,"href=\"../index.html\">Stable 0.0.9</a>"),"return link");
+    for changed in [shell + shell, shell + "</nav>", stable, "", text_replace(shell, "</nav>", "")] {
+        test.expect(is_err(edition_page(changed,"0.0.9","0.1.0",true)),"ambiguous page");
+    }
+    ok(())
+}

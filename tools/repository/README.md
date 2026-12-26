@@ -24,3 +24,8 @@ in the index, including files under hidden, tracked directories.
   [pinned copy](../../PROJECT-CONTEXT/lantern.md).
 - [tests.rv](tests.rv) covers nested paths, submodules, malformed inputs,
   duplicate links, quoted tokens, modifiers and indented methods.
+- [editions.rv](editions.rv) checks release and preview versions, links
+  the two hosted manuals and installs [responsive navigation](editions.css).
+  See [staging a preview](../../PROJECT-CONTEXT/editor.md#stage-a-documentation-preview)
+  for the directory layout and verification steps. The tool operates on
+  fresh site copies and leaves offline archives independent.

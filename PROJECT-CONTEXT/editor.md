@@ -1,5 +1,24 @@
 # Editor tools
 
+## Stage a documentation preview
+
+Keep the most recent release at the site root and stage a development
+manual under `preview/` only while its version ends in `-dev`. Start
+with a fresh tree under `build/`. Extract the verified release
+`rustv-docs.zip` at its root, with `index.html` next to `compiled/`.
+Run `make docs check-docs` in the development checkout and copy the contents
+of `build/site/` into that tree's `preview/` directory. Run
+`build/rustv1 run tools/repository/editions.rv -- build/hosted` if the tree
+is `build/hosted/`. Stage the hosted tree on the publishing branch only.
+
+Check that only the two home pages and the two generated `editions.css`
+files differ from the two standalone editions. Open both manuals in
+Chromium and Firefox, follow the links both ways, and open the API index
+and playground from the preview. Check both sides of the menu breakpoint
+at 760 px and the search breakpoint at 940 px. Keep the release archive,
+its scripts and all offline links unchanged. Publishing a release replaces
+the pair with that release's clean site.
+
 ## Playground execution history
 
 The [Trace tab](../docs/playground.md#trace-a-program) requests a history
