@@ -173,6 +173,13 @@ Include `callback.rs` in the host and compile it with a compatible LanternEngine
 - [`temp_space` · Create temporary files and directories](api/temp_space.md)
 - [`terminal` · Adapt output to the terminal](api/terminal.md)
 
+### Databases
+
+- [`db` · Build SQL and read results](api/db.md)
+- [`mssql` · Access SQL Server](api/mssql.md)
+- [`mysql` · Use MySQL prepared statements](api/mysql.md)
+- [`postgres` · Query PostgreSQL](api/postgres.md)
+
 ### Network and repositories
 
 - [`git` · Inspect and synchronize Git repositories](api/git.md)

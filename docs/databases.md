@@ -1,0 +1,81 @@
+# Connect to databases
+
+Choose a driver by the service and transport available to your program. RustV supplies SQL builders, PostgreSQL and MySQL clients, a SQL Server service client and TDS codecs. A server or REST service runs separately. The [SQLite packages](sqlite.md) work with local files.
+
+## Choose a connection
+
+| Use case | Import | Requirements |
+| --- | --- | --- |
+| Build SQL, bind text and read results | [`use std db;`](api/db.md) | No connection needed. |
+| Local PostgreSQL | [`use std postgres;`](api/postgres.md) | Protocol 3.0, UTF-8, SCRAM-SHA-256 or explicitly configured passwordless access. |
+| Local MySQL or MariaDB | [`use std mysql;`](api/mysql.md) | Protocol 4.1, prepared statements, a supported plugin and a compatible server authentication state. |
+| SQL Server or Azure SQL through REST | [`use std mssql;`](api/mssql.md) | Full SDK and a configured Data API builder service. Use HTTPS for bearer credentials. |
+| TDS 7.4 requests and replies | [`use std mssql;`](api/mssql.md#work-with-an-authenticated-tds-session) | Full SDK and an application-owned, authenticated session with its own transport. |
+| SQLite read or write | [`use sdk sqlite;`](api/sqlite.md), [`use sdk sqlite_store;`](api/sqlite_store.md) | An installed SDK package and a file path. Follow the package's value format. |
+
+The PostgreSQL and MySQL clients only open `127.0.0.1` and exchange unencrypted protocol data. Use a trusted local service on a host where other processes cannot impersonate that endpoint. A local address alone does not authenticate the server. For remote deployments use an appropriately secured service or a trusted local proxy that authenticates its upstream and protects the remote connection. Do not expose the local listener on the network.
+
+The MySQL client supports the fast path of `caching_sha2_password` and the legacy `mysql_native_password` plugin for compatible installations. It refuses a request for a full password exchange. A server can require this after a restart or cache miss. Keep server authentication policy in place and use a compatible transport when required.
+
+## Configure a local project
+
+In the directory of a [RustV project](toolchain.md#configure-project-settings), run `rustv env`. Add the keys below and fill in the values locally. Use a dedicated database account with only the required privileges. Keep the actual `.env` file out of version control and deployment bundles. Share only an empty template.
+
+```text
+DB_PORT=
+DB_NAME=
+DB_USER=
+DB_PASSWORD=
+```
+
+Choose port 5432 for a default PostgreSQL installation or 3306 for MySQL. Use the actual listener port if it differs. This program reads only a file you pass on the command line. It binds a parameter even though the query needs no application table.
+
+```rustv
+use std db;
+use std dotenv;
+use std postgres;
+
+fn main() -> result<unit> {
+    let file = option_ok_or(list_first(args()), "supply the local settings path")?;
+    let settings = dotenv.load(file)?;
+    let port = parse_int(option_ok_or(map_get(settings, "DB_PORT"), "missing port")?)?;
+    let user = option_ok_or(map_get(settings, "DB_USER"), "missing user")?;
+    let name = option_ok_or(map_get(settings, "DB_NAME"), "missing database")?;
+    let password = option_ok_or(map_get(settings, "DB_PASSWORD"), "missing password")?;
+    let server = db.local(port, user, name, 30000)?;
+    let cmd = db.statement("SELECT $1::text AS greeting", [some("Hello")])?;
+    let table = postgres.query(server, password, cmd)?;
+    print(option_unwrap_or(db.cell(table, 0, "greeting")?, "NULL"));
+    ok(())
+}
+```
+
+Save the example as `main.rv`. Run `rustv run main.rv -- .env`. A configured PostgreSQL service returns `Hello`. For MySQL, use the [MySQL query example](api/mysql.md#query-a-local-service). Keep passwords out of process arguments, logs, public HTTP responses and generated client code.
+
+## Build a query from application input
+
+Keep identifiers and operations under application control. For example, map a sort option to a small list of permitted columns. Check authorization independently from syntax. Parameter binding protects values in a fixed query. It cannot decide which records a user may access.
+
+```rustv
+use std db;
+
+fn find_book(text supplied_id) -> result<db.Statement> {
+    db.select_by(db.Dialect::Postgres, "books", ["title", "author"], "id", supplied_id)
+}
+
+fn main() -> result<unit> {
+    let query = find_book("42")?;
+    print(query.sql);
+    ok(())
+}
+```
+
+The result is `SELECT "title", "author" FROM "books" WHERE "id" = $1` with one separate value. Use `db.cell` to distinguish a missing row from SQL null. In an HTTP handler, check for an empty table before reading a cell. Choose a response such as 404 for a missing resource. Avoid exposing server errors or a complete database row by default.
+
+## Set limits and handle failures
+
+- Use `query` for one request or serialize access to a reused connection. Close the handle on every path. Reconnect after an exchange error.
+- Bound results in SQL. One PostgreSQL or MySQL exchange accepts up to 16 MiB of response frames, 1024 columns, 65536 rows and 262144 cells. These wire limits do not specify the memory size of the decoded table.
+- A transaction accepts up to 128 commands with one shared deadline and an additional aggregate result budget. Use transactional statements and storage. Some database operations commit implicitly. A failed connection while committing can leave the outcome unknown. Confirm the outcome before retrying.
+- Bind plain text or null. Explicit casts help the server resolve types. Use SQL conversion functions for other encodings. In the MySQL binary protocol, select arbitrary binary columns as `HEX(column)` when their contents may be invalid UTF-8.
+- For SQL Server, configure the service to expose only the necessary entities and operations. Pass a trusted service root to `mssql.client`. The REST client uses HTTP paths and JSON, while `mssql.rpc` emits TDS packets for an existing session. Neither API implements native SQL Server login.

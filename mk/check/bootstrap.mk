@@ -140,6 +140,14 @@ check-bootstrap: compiler build/rustv2 build/sdl_slices.rs build/sound.rs build/
 	cmp build/sensors.rs build/sensors-stage2.rs
 	build/rustv2 emit-module core/datagrid.rv -o build/datagrid-stage2.rs
 	cmp build/datagrid.rs build/datagrid-stage2.rs
+	build/rustv2 emit-module core/database/db.rv -o build/db-stage2.rs
+	cmp build/db.rs build/db-stage2.rs
+	build/rustv2 emit-module core/database/mssql/mssql.rv core/database/mssql/tds_rpc.rv core/database/mssql/tds_rows.rv -o build/mssql-stage2.rs
+	cmp build/mssql.rs build/mssql-stage2.rs
+	build/rustv2 emit-module core/database/mysql/mysql.rv core/database/db_client.rv core/database/mysql/mysql_auth.rv core/database/mysql/mysql_rows.rv -o build/mysql-stage2.rs
+	cmp build/mysql.rs build/mysql-stage2.rs
+	build/rustv2 emit-module core/database/postgres/postgres.rv core/database/db_client.rv core/database/postgres/postgres_auth.rv -o build/postgres-stage2.rs
+	cmp build/postgres.rs build/postgres-stage2.rs
 	build/rustv2 emit-module core/sse.rv -o build/sse-stage2.rs
 	cmp build/sse.rs build/sse-stage2.rs
 	build/rustv2 emit-module core/multipart.rv -o build/multipart-stage2.rs

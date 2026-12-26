@@ -1,0 +1,147 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Transport shared by PostgreSQL and MySQL. Only this file opens their
+// sockets. One operation has one monotonic deadline even when
+// its input is delivered in many little packets.
+use std bytes as buf;
+use std db;
+use std encoding;
+use std net;
+use std text;
+use std time;
+
+const _DB_RESPONSE = 16777216;
+const _DB_ROWS = 65536;
+const _DB_CELLS = 262144;
+const _DB_FIELDS = 1024;
+
+// Convert a relative timeout to an absolute expiry without wrapping.
+fn _db_deadline(int milliseconds) -> result<int> {
+    let now = time.monotonic_ms();
+    if milliseconds == 0 || milliseconds > 300000 || milliseconds > ~now {
+        return err("database timeout out of range");
+    }
+    ok(now + milliseconds)
+}
+
+// Never turn an expired budget into an unlimited socket wait.
+fn _db_remaining(int deadline) -> result<int> {
+    let now = time.monotonic_ms();
+    if now >= deadline { return err("database deadline reached"); }
+    ok(deadline - now)
+}
+
+// Bound every read before reaching the network, including empty payloads.
+fn _db_read(net.Connection stream, int size, int deadline) -> result<bytes> {
+    if size > _DB_RESPONSE { return err("database message too large"); }
+    if size == 0 { return ok(b""); }
+    let some(data) = net.tcp_read_exact(stream, size, _db_remaining(deadline)?)?
+        else { return err("truncated database response"); };
+    if buf.len(data) != size { return err("short database message"); }
+    ok(data)
+}
+
+// Write a complete framed payload using the operation's remaining budget.
+fn _db_send(net.Connection stream, bytes data, int deadline) -> result<unit> {
+    net.tcp_write(stream, data, _db_remaining(deadline)?)
+}
+
+// Validate before computing the extent. Use subtraction even for lengths
+// decoded from eight bytes. They can be larger than the entire response.
+fn _db_field(bytes data, int offset, int length) -> result<bytes> {
+    if offset > buf.len(data) || length > buf.len(data) - offset { return err("truncated database field"); }
+    ok(data[offset..offset + length])
+}
+
+// Return the first byte after a terminated field. Reject a missing marker.
+fn _db_cstring(bytes data, int offset) -> result<(bytes, int)> {
+    if offset >= buf.len(data) { return err("missing database string"); }
+    let some(end) = buf.find_byte(data, offset, 0) else { return err("unterminated database string"); };
+    ok((data[offset..end], end + 1))
+}
+
+// Avoid placing raw data or a failed decoder's input into diagnostics.
+fn _db_utf8(bytes bytes) -> result<text> {
+    let ok(value) = encoding.text(bytes) else { return err("expected UTF-8 database text"); };
+    ok(value)
+}
+
+// Revalidate even manually constructed records. The numeric endpoint never
+// resolves through the network and passwords never appear in an address.
+fn _db_open(db.Config server, text password, int deadline) -> result<net.Connection> {
+    db.local(server.port, server.user, server.database, server.timeout_ms)?;
+    if text.byte_len(password) > 4096 || text_contains(password, "\0") {
+        return err("invalid database password");
+    }
+    let stream = net.tcp_connect("127.0.0.1:" + int_text(server.port), _db_remaining(deadline)?)?;
+    if let err(error) = _login(stream, server, password, deadline) {
+        net.tcp_close(stream);
+        return err(error);
+    }
+    ok(stream)
+}
+
+// Fail closed. A partially consumed response must never be mistaken for
+// the result of another statement on the same connection.
+fn _db_execute(net.Connection stream, db.Statement command, int timeout_ms) -> result<db.Table> {
+    let query = db.statement(command.sql, command.values)?;
+    let outcome = _exchange(stream, query, _db_deadline(timeout_ms)?);
+    if is_err(outcome) { net.tcp_close(stream); }
+    outcome
+}
+
+// Use a fresh connection for one statement and release it on every path.
+fn _db_one(db.Config server, text password, db.Statement command) -> result<db.Table> {
+    let query = db.statement(command.sql, command.values)?;
+    let deadline = _db_deadline(server.timeout_ms)?;
+    let stream = _db_open(server, password, deadline)?;
+    let outcome = _exchange(stream, query, deadline);
+    net.tcp_close(stream);
+    outcome
+}
+
+// Count aggregate result sizes as well as individual network frame sizes.
+fn _db_charge(db.Table table, int budget) -> result<int> {
+    let mut remaining = budget;
+    for name in table.columns {
+        if text.byte_len(name) > remaining { return err("database result limit"); }
+        remaining -= text.byte_len(name);
+    }
+    for row in table.rows {
+        for value in row {
+            let size = 1 + text.byte_len(option_unwrap_or(value, ""));
+            if size > remaining { return err("database result limit"); }
+            remaining -= size;
+        }
+    }
+    ok(remaining)
+}
+
+// Only send COMMIT after every result has been decoded successfully.
+// Disconnection on error abandons the open transaction. There is no
+// automatic retry because losing a commit reply leaves its outcome unknown.
+fn _db_batch(net.Connection stream, list<db.Statement> commands, text begin, text commit,
+             int deadline) -> result<list<db.Table>> {
+    _exchange(stream, db.Statement(begin, []), deadline)?;
+    let mut remaining = _DB_RESPONSE;
+    let mut results = list<db.Table>();
+    for command in commands {
+        let table = _exchange(stream, command, deadline)?;
+        remaining = _db_charge(table, remaining)?;
+        push(results, table);
+    }
+    _exchange(stream, db.Statement(commit, []), deadline)?;
+    ok(results)
+}
+
+// Validate all requests before contacting the database. The transaction
+// is intended for transactional statements on a single local database.
+fn _db_transaction(db.Config server, text password, list<db.Statement> commands, text begin,
+                   text commit) -> result<list<db.Table>> {
+    if list_len(commands) == 0 || list_len(commands) > 128 { return err("expected 1 to 128 statements"); }
+    for command in commands { db.statement(command.sql, command.values)?; }
+    let deadline = _db_deadline(server.timeout_ms)?;
+    let stream = _db_open(server, password, deadline)?;
+    let outcome = _db_batch(stream, commands, begin, commit, deadline);
+    net.tcp_close(stream);
+    outcome
+}

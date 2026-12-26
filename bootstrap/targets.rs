@@ -48,7 +48,7 @@ Use --out-dir with multiple targets. List standard modules with rustv1 --modules
 pub(super) fn supports(module: &str) -> bool {
     !matches!(
         module,
-        "archive" | "audio" | "desktop" | "document" | "git" | "lfs" |
+        "archive" | "audio" | "desktop" | "document" | "git" | "lfs" | "mssql" |
         "parquet" | "service" | "syntax" | "vault"
     )
 }

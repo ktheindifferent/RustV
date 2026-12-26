@@ -1608,6 +1608,36 @@ One event from `xml.next`. Kinds `start`, `end` and `empty` carry a tag name. Th
 
 `text kind` · `text value`
 
+## Database connections and results
+
+### `db.Dialect`
+
+Choose `db.Dialect::Postgres`, `db.Dialect::MySql`, `db.Dialect::SqlServer` or `db.Dialect::SQLite` for the [SQL builders](api/db.md). A dialect controls quoting and parameter markers. It opens no connection.
+
+### `db.Config`
+
+A trusted local endpoint stores `int port`, `text user`, `text database` and `int timeout_ms`. Use [`db.local`](api/db.md#configure-a-loopback-endpoint) to validate settings. Supply credentials separately when connecting.
+
+### `db.Statement`
+
+The SQL template is `text sql` and the ordered bindings are `list<option<text>> values`. An absent value represents SQL null. Avoid logging bound values.
+
+### `db.Table`
+
+Column labels in `list<text> columns` describe the nullable cells in `list<list<option<text>>> rows`. The count in `int affected` depends on the command and protocol. Read cells by index and name with [`db.cell`](api/db.md#distinguish-missing-data).
+
+### `mysql.Column`
+
+A binary result describes a field with its displayed `text name`, protocol `int type_id` and `bool unsigned` flag. Pass these descriptors in column order to [`mysql.data_row`](api/mysql.md#encode-a-request-and-decode-a-row).
+
+### `mssql.Client`
+
+An opaque HTTP pool, API root and optional bearer credential created by [`mssql.client`](api/mssql.md#read-a-page-and-continue). Reuse this handle across calls to the same service.
+
+### `mssql.Page`
+
+The response has `list<json.Value> items` and an `option<text> after` cursor. Pass the cursor to the same paged search. An absent cursor marks the final page.
+
 ## Tables and measurements
 
 ### `csv.Dialect`

@@ -160,11 +160,13 @@ Use the [language guide](docs/language.md), [native slice rules](docs/native.md)
 
 ## Data and storage
 
-Build on [SQLite batches](docs/api/sqlite_store.md), [Parquet](docs/api/parquet.md), [streams](docs/api/streams.md), [archives](docs/api/archive.md) and [local storage](docs/api/storage.md).
+Build on [database drivers](docs/databases.md), [SQLite batches](docs/api/sqlite_store.md), [Parquet](docs/api/parquet.md), [streams](docs/api/streams.md), [archives](docs/api/archive.md) and [local storage](docs/api/storage.md).
 
 | Proposed addition | First acceptance test |
 | --- | --- |
 | Versioned SQLite migration plans | Upgrade a database through two schema versions, fail halfway and reopen it. Check the original data and schema before retrying successfully. |
+| Authenticated database transports | Test remote PostgreSQL and MySQL over verified TLS, including a cold authentication cache, while rejecting the wrong host and untrusted service certificates. |
+| Native SQL Server sessions | Negotiate an encrypted SQL Server connection and execute a bound statement on the server. Verify transaction rollback and multi-packet results against the existing TDS tests. |
 | Typed query bindings and paged cursors | Check named parameters and nullable row fields against a fixture schema. Cancel a large query between pages and verify that another writer can proceed. |
 | Bounded table processing | Filter and join CSV and Parquet inputs larger than memory. Spill intermediate rows to temporary files and compare ordering, nulls and aggregates with a small in-memory model. |
 | Exact decimal values and explicit rounding | Import decimal quantities from text, aggregate them, round at a requested scale and export without passing through binary floating point. Include negative ties and overflow. |

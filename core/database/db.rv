@@ -1,0 +1,151 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Shared SQL values, bounded local endpoints and parameterized statements.
+// A statement never derives SQL syntax from its bound values.
+use std text;
+
+copy enum Dialect { Postgres, MySql, SqlServer, SQLite }
+eq struct Config(int port, text user, text database, int timeout_ms);
+eq struct Statement(text sql, list<option<text>> values);
+eq struct Table(list<text> columns, list<list<option<text>>> rows, int affected);
+
+// A port number can only select a local service. Credentials are supplied
+// separately to a driver and are never kept in the connection settings.
+fn local(int port, text user, text database, int timeout_ms) -> result<Config> {
+    if port == 0 || port > 65535 { return err("database port out of range"); }
+    if timeout_ms == 0 || timeout_ms > 300000 { return err("database timeout out of range"); }
+    for item in [user, database] {
+        if item == "" || text.byte_len(item) > 128 { return err("invalid database or user name"); }
+        for point in text.iter_codepoints(item) {
+            if point < 32 || (point >= 127 && point <= 159) { return err("control in database or user name"); }
+        }
+    }
+    ok(Config(port, user, database, timeout_ms))
+}
+
+// Keep null distinct from an empty string. Limit the combined request
+// before allocating a transport frame or opening a socket.
+fn statement(text sql, list<option<text>> values) -> result<Statement> {
+    if text.byte_len(sql) > 262144 || text.trim(sql) == "" || text_contains(sql, "\0") {
+        return err("expected SQL text of at most 256 KiB");
+    }
+    if list_len(values) > 1024 { return err("too many SQL parameters"); }
+    let mut budget = 4194304 - text.byte_len(sql);
+    for item in values {
+        if let some(value) = item {
+            let n = text.byte_len(value);
+            if n > budget || text_contains(value, "\0") { return err("invalid or oversized SQL parameter"); }
+            budget -= n;
+        }
+    }
+    ok(Statement(sql, values))
+}
+
+// Quote a single portable identifier. Callers decide which tables and
+// columns a user is allowed to select. Values belong in parameters.
+fn identifier(Dialect dialect, text name) -> result<text> {
+    let n = text.byte_len(name);
+    if n == 0 || n > 63 { return err("expected a 1 to 63 byte SQL identifier"); }
+    for i in 0..n {
+        let c = text_byte_at(name, i);
+        let letter = (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95;
+        if !letter && (i == 0 || c < 48 || c > 57) { return err("invalid SQL identifier"); }
+    }
+    match dialect {
+        Dialect::MySql { ok("\x60" + name + "\x60") }
+        Dialect::SqlServer { ok("[" + name + "]") }
+        _ { ok("\"" + name + "\"") }
+    }
+}
+
+// Return a native parameter marker for a one-based position.
+fn placeholder(Dialect dialect, int position) -> result<text> {
+    if position == 0 || position > 1024 { return err("parameter position out of range"); }
+    match dialect {
+        Dialect::Postgres { ok("$" + int_text(position)) }
+        Dialect::SqlServer { ok("@p" + int_text(position)) }
+        _ { ok("?") }
+    }
+}
+
+// Check the shape and column uniqueness once for all statement builders.
+fn _columns(Dialect dialect, list<text> columns) -> result<list<text>> {
+    let n = list_len(columns);
+    if n == 0 || n > 1024 { return err("expected 1 to 1024 columns"); }
+    let mut quoted = list<text>();
+    let mut seen = set<text>();
+    for name in columns {
+        let column = identifier(dialect, name)?;
+        let folded = text.lower(name);
+        if set_contains(seen, folded) { return err("repeated SQL column"); }
+        set_insert(seen, folded);
+        push(quoted, column);
+    }
+    ok(quoted)
+}
+
+// Build a single-row INSERT using the supplied column and value order.
+fn insert_row(Dialect dialect, text table, list<text> columns, list<option<text>> values) -> result<Statement> {
+    if list_len(columns) != list_len(values) { return err("column and value counts differ"); }
+    let fields = _columns(dialect, columns)?;
+    let mut markers = list<text>();
+    for i in 0..list_len(fields) { push(markers, placeholder(dialect, i + 1)?); }
+    let sql = "INSERT INTO " + identifier(dialect, table)? + " (" + text_join(fields, ", ") +
+              ") VALUES (" + text_join(markers, ", ") + ")";
+    statement(sql, values)
+}
+
+// Select only named columns using one equality predicate.
+fn select_by(Dialect dialect, text table, list<text> columns, text key, text value) -> result<Statement> {
+    let fields = _columns(dialect, columns)?;
+    let sql = "SELECT " + text_join(fields, ", ") + " FROM " + identifier(dialect, table)? +
+              " WHERE " + identifier(dialect, key)? + " = " + placeholder(dialect, 1)?;
+    statement(sql, [some(value)])
+}
+
+// Updates always have a selector. The key is bound after the new values.
+fn update_by(Dialect dialect, text table, list<text> columns, list<option<text>> values,
+             text key, text value) -> result<Statement> {
+    if list_len(columns) != list_len(values) { return err("column and value counts differ"); }
+    let fields = _columns(dialect, columns)?;
+    let mut assignments = list<text>();
+    for i, column in fields {
+        push(assignments, column + " = " + placeholder(dialect, i + 1)?);
+    }
+    let mut params = values;
+    push(params, some(value));
+    let sql = "UPDATE " + identifier(dialect, table)? + " SET " + text_join(assignments, ", ") +
+              " WHERE " + identifier(dialect, key)? + " = " + placeholder(dialect, list_len(params))?;
+    statement(sql, params)
+}
+
+// Delete by an explicitly named field. The caller supplies the key value.
+fn delete_by(Dialect dialect, text table, text key, text value) -> result<Statement> {
+    let sql = "DELETE FROM " + identifier(dialect, table)? + " WHERE " +
+              identifier(dialect, key)? + " = " + placeholder(dialect, 1)?;
+    statement(sql, [some(value)])
+}
+
+// Distinguish a SQL NULL from a missing row or missing column. A join
+// returning two fields with the same label requires explicit SQL aliases.
+fn cell(Table table, int row, text field) -> result<option<text>> {
+    if row >= list_len(table.rows) { return err("row out of range"); }
+    let values = table.rows[row];
+    if list_len(values) != list_len(table.columns) { return err("invalid row width"); }
+    let mut position = none();
+    for i, name in table.columns {
+        if name == field {
+            if is_some(position) { return err("ambiguous result column"); }
+            position = some(i);
+        }
+    }
+    let some(index) = position else { return err("unknown result column"); };
+    ok(values[index])
+}
+
+// Convert exactly one cell, keeping the no-row and many-row cases explicit.
+fn scalar(Table table) -> result<option<text>> {
+    if list_len(table.columns) != 1 || list_len(table.rows) != 1 || list_len(table.rows[0]) != 1 {
+        return err("expected one result cell");
+    }
+    ok(table.rows[0][0])
+}

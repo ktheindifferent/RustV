@@ -41,6 +41,7 @@ SECTIONS = {
         ("data", "Data processing"),
         ("learning", "Train an image classifier"),
         ("text-models", "Build text models"),
+        ("databases", "Connect to databases"),
         ("sqlite", "SQLite snapshots"),
         ("local-http", "Loopback HTTP"),
         ("web-forms", "Build a local CSV dashboard"),

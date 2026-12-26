@@ -1,0 +1,147 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// SQL Server using Microsoft Data API builder. Keep the service root and
+// authentication private. Never follow an address returned by a response.
+use std db;
+use std http;
+use std json;
+use std text;
+use std url;
+use std webapp;
+
+struct Client(private http.Client pool, private text root, private option<text> token);
+struct Page(list<json.Value> items, option<text> after);
+
+// Accept an HTTPS API root, or a literal anonymous loopback service for
+// local development. Embedded credentials, fragments and queries are banned.
+fn client(text root, option<text> bearer, int timeout_ms) -> result<Client> {
+    if timeout_ms == 0 || timeout_ms > 300000 || text.byte_len(root) > 4096 ||
+       text_contains(root, "@") || text_contains(root, "?") || text_contains(root, "#") ||
+       text_contains(root, "\\") || text.trim(root) != root { return err("invalid SQL API root"); }
+    let ok(address) = url.parse(root) else { return err("invalid SQL API address"); };
+    let some(host) = url.host(address) else { return err("missing SQL API host"); };
+    if !text.starts_with(root, "https://") {
+        if host != "127.0.0.1" || !text.starts_with(root, "http://127.0.0.1") || is_some(bearer) {
+            return err("SQL API requires HTTPS or anonymous local development");
+        }
+    }
+    if let some(secret) = bearer {
+        if secret == "" || text.byte_len(secret) > 8192 { return err("invalid bearer token"); }
+        for c in text.iter_codepoints(secret) {
+            if c < 33 || c > 126 { return err("invalid bearer token"); }
+        }
+    }
+    let base = text.trim_end_slashes(url.text(address));
+    http.request("GET", base)?;
+    ok(Client(http.client(4, timeout_ms)?, base, bearer))
+}
+
+// Build exactly one entity segment. Use the same restrictive name grammar
+// for field selection, key names, procedure names and table names.
+fn _endpoint(Client service, text name) -> result<text> {
+    db.identifier(db.Dialect::SqlServer, name)?;
+    ok(service.root + "/" + name)
+}
+
+// Only unreserved key characters enter URL paths. In particular, never
+// allow an encoded path separator, dot segment or query in a key.
+fn _by_key(Client service, text entity, text key, text id) -> result<text> {
+    let base = _endpoint(service, entity)?;
+    db.identifier(db.Dialect::SqlServer, key)?;
+    if id == "" || id == "." || id == ".." || text.byte_len(id) > 256 {
+        return err("invalid SQL API key");
+    }
+    for c in text.iter_codepoints(id) {
+        if (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) ||
+           c == 45 || c == 95 || c == 46 || c == 126 { continue; }
+        return err("SQL API key needs unreserved characters");
+    }
+    ok(base + "/" + key + "/" + id)
+}
+
+// Preserve the opaque pagination token. Discard the origin, path and
+// other parameters so a response cannot redirect an authenticated call.
+fn page(json.Value body) -> result<Page> {
+    let some(data) = json.get(body, "value") else { return err("missing SQL API value"); };
+    let ok(rows) = json.array(data) else { return err("expected an array of SQL API rows"); };
+    if list_len(rows) > 65536 { return err("too many SQL API rows"); }
+    let mut after = none();
+    if let some(next) = json.get(body, "nextLink") {
+        if !json.is_null(next) {
+            let some(address) = json.text(next) else { return err("invalid SQL API next link"); };
+            if text.byte_len(address) > 16384 || text_contains(address, "#") { return err("invalid SQL API next link"); }
+            let ok(parts) = text.split_once(address, "?") else { return err("missing SQL API cursor"); };
+            let pairs = webapp.query(parts[1])?;
+            let some(token) = webapp.single(pairs, "$after")? else { return err("missing SQL API cursor"); };
+            if token == "" || text.byte_len(token) > 8192 { return err("invalid SQL API cursor"); }
+            after = some(token);
+        }
+    }
+    ok(Page(rows, after))
+}
+
+// Parse a bounded response once. Never turn an HTTP error page, redirect
+// location, raw transport failure or token into an application diagnostic.
+fn _send(Client service, http.Call initial) -> result<Page> {
+    let mut call = initial;
+    if let some(token) = service.token {
+        call = http.set_header(call, "Authorization", "Bearer " + token)?;
+    }
+    let ok(response) = http.send(service.pool, call, 16777216) else { return err("SQL API transport failed"); };
+    if response.status < 200 || response.status >= 300 {
+        return err("SQL API returned HTTP " + int_text(response.status));
+    }
+    if response.status == 204 || response.body == "" { return ok(Page([], none())); }
+    let ok(body) = json.parse(response.body) else { return err("invalid SQL API response"); };
+    page(body)
+}
+
+// Read a bounded page. Page tokens always return to the configured root.
+fn select_rows(Client service, text entity, list<text> fields, int first, option<text> after) -> result<Page> {
+    if first == 0 || first > 1000 || list_len(fields) > 256 { return err("invalid SQL API selection size"); }
+    let mut call = http.request("GET", _endpoint(service, entity)?)?;
+    call = http.query(call, "$first", int_text(first));
+    if list_len(fields) > 0 {
+        for name in fields { db.identifier(db.Dialect::SqlServer, name)?; }
+        call = http.query(call, "$select", text_join(fields, ","));
+    }
+    if let some(token) = after {
+        if token == "" || text.byte_len(token) > 8192 { return err("invalid SQL API cursor"); }
+        call = http.query(call, "$after", token);
+    }
+    _send(service, call)
+}
+
+// Fetch by a single primary key. An absent row can produce an empty page.
+fn get_row(Client service, text entity, text key, text id) -> result<Page> {
+    _send(service, http.request("GET", _by_key(service, entity, key, id)?)?)
+}
+
+// Bind one object through the JSON encoder. No field is spliced into SQL.
+fn _write_object(Client service, http.Call call, json.Value values) -> result<Page> {
+    if is_none(json.keys(values)) || text.byte_len(json.encode(values)) > 4194304 {
+        return err("expected a bounded SQL API object");
+    }
+    _send(service, http.json_body(call, values)?)
+}
+
+// Insert one row through a configured Data API builder entity.
+fn insert_row(Client service, text entity, json.Value values) -> result<Page> {
+    _write_object(service, http.request("POST", _endpoint(service, entity)?)?, values)
+}
+
+// Modify only provided fields on an existing row. Require If-Match to
+// avoid accidentally inserting a missing row through an upsert.
+fn update_row(Client service, text entity, text key, text id, json.Value patch) -> result<Page> {
+    let call = http.request("PATCH", _by_key(service, entity, key, id)?)?;
+    _write_object(service, http.set_header(call, "If-Match", "*")?, patch)
+}
+
+// Delete one entity by its full key location. No bulk deletion route.
+fn delete_row(Client service, text entity, text key, text id) -> result<Page> {
+    _send(service, http.request("DELETE", _by_key(service, entity, key, id)?)?)
+}
+
+// Invoke a procedure exposed for POST with a JSON object of named inputs.
+fn procedure(Client service, text name, json.Value parameters) -> result<Page> {
+    _write_object(service, http.request("POST", _endpoint(service, name)?)?, parameters)
+}

@@ -14,6 +14,38 @@ pub mod binary;
 pub mod collections;
 pub mod color;
 pub mod crypto;
+#[allow(unused, nonstandard_style)]
+pub mod db {
+    use crate as rustv_modules;
+    use rustv_std::prelude::*;
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/db.rs"));
+    pub type Config = rv_Config;
+    pub type Dialect = rv_Dialect;
+    pub type Statement = rv_Statement;
+    pub type Table = rv_Table;
+}
+#[cfg(feature = "full")]
+#[allow(unused, nonstandard_style)]
+pub mod mssql {
+    use crate as rustv_modules;
+    use rustv_std::prelude::*;
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/mssql.rs"));
+    pub type Client = rv_Client;
+    pub type Page = rv_Page;
+}
+#[allow(unused, nonstandard_style)]
+pub mod mysql {
+    use crate as rustv_modules;
+    use rustv_std::prelude::*;
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/mysql.rs"));
+    pub type Column = rv_Column;
+}
+#[allow(unused, nonstandard_style)]
+pub mod postgres {
+    use crate as rustv_modules;
+    use rustv_std::prelude::*;
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/postgres.rs"));
+}
 pub mod docopt;
 #[allow(unused, nonstandard_style)]
 pub mod dotenv {

@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Run only against an explicitly configured disposable PostgreSQL database.
+// The fixture user needs permission to create temporary tables.
+use std db;
+use std dotenv;
+use std postgres;
+
+// Credentials stay local. Never log a password or include a value in SQL.
+fn main() -> result<unit> {
+    let files = args();
+    if list_len(files) != 1 { return err("expected a test settings file"); }
+    let settings = dotenv.load(files[0])?;
+    let port = parse_int(option_unwrap_or(map_get(settings, "DB_PORT"), ""))?;
+    let database = option_unwrap_or(map_get(settings, "DB_NAME"), "");
+    let user = option_unwrap_or(map_get(settings, "DB_USER"), "");
+    let some(password) = map_get(settings, "DB_PASSWORD") else { return err("missing password"); };
+    let server = db.local(port, user, database, 30000)?;
+    let sample = "東京 😺'); SELECT 0; --";
+    let first = db.statement("SELECT $1::text AS label, $2::text AS blank, $3::text AS absent",
+                             [some(sample), some(""), none()])?;
+    let stream = postgres.connect(server, password)?;
+    let data = postgres.execute(stream, first, 5000)?;
+    if db.cell(data, 0, "label")? != some(sample) || db.cell(data, 0, "blank")? != some("") ||
+       db.cell(data, 0, "absent")? != none() { return err("bind result mismatch"); }
+    let count = db.statement("SELECT count(*) FROM generate_series(1, 20)", [])?;
+    if db.scalar(postgres.execute(stream, count, 5000)?)? != some("20") { return err("connection reuse"); }
+    postgres.close(stream);
+    let create = db.statement("CREATE TEMP TABLE notes (id integer PRIMARY KEY, label text)", [])?;
+    let insert = db.insert_row(db.Dialect::Postgres, "notes", ["id", "label"], [some("1"), some(sample)])?;
+    let select = db.select_by(db.Dialect::Postgres, "notes", ["label"], "id", "1")?;
+    let change = db.update_by(db.Dialect::Postgres, "notes", ["label"], [none()], "id", "1")?;
+    let remove = db.delete_by(db.Dialect::Postgres, "notes", "id", "1")?;
+    let tables = postgres.transaction(server, password, [create, insert, select, change, select, remove, select])?;
+    if list_len(tables) != 7 || tables[1].affected != 1 || db.scalar(tables[2])? != some(sample) ||
+       db.scalar(tables[4])? != none() || tables[5].affected != 1 || list_len(tables[6].rows) != 0 {
+        return err("transaction mismatch");
+    }
+    let fail = db.statement("SELECT $1::integer", [some("synthetic_not_an_integer")])?;
+    let err(message) = postgres.query(server, password, fail) else { return err("expected conversion error"); };
+    if message != "PostgreSQL SQLSTATE 22P02" { return err("unexpected or unredacted error"); }
+    let good = db.statement("SELECT 42 AS answer", [])?;
+    if db.scalar(postgres.query(server, password, good)?)? != some("42") { return err("wrong scalar"); }
+    print("PostgreSQL authentication, binds, reuse, CRUD, NULL and redacted errors passed");
+    ok(())
+}

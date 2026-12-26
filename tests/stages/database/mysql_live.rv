@@ -1,0 +1,47 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Explicit opt-in fixture. Only a session-local temporary table is created.
+use std db;
+use std dotenv;
+use std mysql;
+
+// Check the native binary protocol against a disposable MySQL-compatible
+// server with prepared statements and transactions enabled.
+fn main() -> result<unit> {
+    let files = args();
+    if list_len(files) != 1 { return err("expected a test settings file"); }
+    let settings = dotenv.load(files[0])?;
+    let port = parse_int(option_unwrap_or(map_get(settings, "DB_PORT"), ""))?;
+    let user = option_unwrap_or(map_get(settings, "DB_USER"), "");
+    let database = option_unwrap_or(map_get(settings, "DB_NAME"), "");
+    let some(password) = map_get(settings, "DB_PASSWORD") else { return err("missing password"); };
+    let server = db.local(port, user, database, 30000)?;
+    let sample = "á😺'); SELECT 0; --";
+    let stream = mysql.connect(server, password)?;
+    let first = db.statement("SELECT ? AS label, ? AS absent, ? AS blank", [some(sample), none(), some("")])?;
+    let reply = mysql.execute(stream, first, 5000)?;
+    if db.cell(reply, 0, "label")? != some(sample) || db.cell(reply, 0, "absent")? != none() ||
+       db.cell(reply, 0, "blank")? != some("") { return err("MySQL parameters"); }
+    let numbers = db.statement("SELECT -42 AS n, CAST(18446744073709551615 AS UNSIGNED) AS big, 12.50 AS amount, CAST('2024-02-29' AS DATE) AS today", [])?;
+    let mixed = mysql.execute(stream, numbers, 5000)?;
+    if db.cell(mixed, 0, "n")? != some("-42") || db.cell(mixed, 0, "big")? != some("18446744073709551615") ||
+       db.cell(mixed, 0, "amount")? != some("12.50") || db.cell(mixed, 0, "today")? != some("2024-02-29") {
+        return err("typed MySQL result");
+    }
+    mysql.close(stream);
+    let create = db.statement("CREATE TEMPORARY TABLE notes (id integer PRIMARY KEY, label text) ENGINE=InnoDB", [])?;
+    let insert = db.insert_row(db.Dialect::MySql, "notes", ["id", "label"], [some("1"), some(sample)])?;
+    let select = db.select_by(db.Dialect::MySql, "notes", ["label"], "id", "1")?;
+    let change = db.update_by(db.Dialect::MySql, "notes", ["label"], [none()], "id", "1")?;
+    let remove = db.delete_by(db.Dialect::MySql, "notes", "id", "1")?;
+    let tables = mysql.transaction(server, password, [create, insert, select, change, select, remove, select])?;
+    if list_len(tables) != 7 || tables[1].affected != 1 || db.scalar(tables[2])? != some(sample) ||
+       db.scalar(tables[4])? != none() || tables[5].affected != 1 || list_len(tables[6].rows) != 0 {
+        return err("MySQL transaction");
+    }
+    let missing = db.statement("SELECT ?", [])?;
+    if !is_err(mysql.query(server, password, missing)) { return err("unbound parameter"); }
+    let good = db.statement("SELECT 42 AS answer", [])?;
+    if db.scalar(mysql.query(server, password, good)?)? != some("42") { return err("wrong scalar"); }
+    print("MySQL authentication, bound statements, reuse, integer, decimal, date, CRUD and NULL passed");
+    ok(())
+}

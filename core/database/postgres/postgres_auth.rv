@@ -1,0 +1,148 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// PostgreSQL SCRAM-SHA-256 for trusted loopback sessions. Passwords are
+// restricted to printable ASCII so that no partial SASLprep is applied.
+// Use the SDK HMAC implementation and its tag verifier.
+use std bytes as buf;
+use std crypto;
+use std db;
+use std encoding;
+use std net;
+use std text;
+
+// Combine two complete SHA-256 outputs. These inputs are produced by the
+// standard HMAC implementation. Do not truncate mismatched lengths.
+fn _pg_xor(bytes left, bytes right) -> result<bytes> {
+    if buf.len(left) != 32 || buf.len(right) != 32 { return err("invalid SCRAM digest length"); }
+    let mut output = list<int>();
+    for i in 0..32 { push(output, buf.index(left, i) ^ buf.index(right, i)); }
+    option_ok_or(buf.from_octets(output), "invalid SCRAM digest")
+}
+
+// SCRAM needs exactly the first PBKDF2 block. Bound the iteration count
+// before beginning work and poll the same absolute deadline as the socket.
+fn _pg_salted(text password, bytes salt, int rounds, int deadline) -> result<bytes> {
+    if rounds < 4096 || rounds > 65536 || buf.len(salt) < 8 || buf.len(salt) > 128 {
+        return err("unsupported SCRAM work factor or salt");
+    }
+    for c in text.iter_codepoints(password) {
+        if c < 32 || c > 126 { return err("SCRAM password must be printable ASCII"); }
+    }
+    let secret = encoding.bytes(password);
+    let mut term = crypto.hmac_sha256(secret, buf.concat(salt, encoding.uint_be(1, 4)?));
+    let mut result_bytes = term;
+    for i in 1..rounds {
+        if i % 128 == 0 { _db_remaining(deadline)?; }
+        term = crypto.hmac_sha256(secret, term);
+        result_bytes = _pg_xor(result_bytes, term)?;
+    }
+    ok(result_bytes)
+}
+
+// Accept exactly one value per required attribute, in protocol order.
+// The server's nonce must extend the full random nonce sent by the client.
+fn _pg_challenge(text message, text nonce) -> result<(text, bytes, int)> {
+    if text.byte_len(message) > 1024 { return err("oversized SCRAM challenge"); }
+    let parts = text_split(message, ",");
+    if list_len(parts) != 3 || !text.starts_with(parts[0], "r=" + nonce) ||
+       !text.starts_with(parts[1], "s=") || !text.starts_with(parts[2], "i=") {
+        return err("invalid SCRAM challenge");
+    }
+    let combined = text.drop_chars(parts[0], 2);
+    if text.byte_len(combined) <= text.byte_len(nonce) { return err("missing server nonce"); }
+    for code in text.iter_codepoints(combined) {
+        if code < 33 || code > 126 { return err("invalid server nonce"); }
+    }
+    let ok(salt) = encoding.decode64(text.drop_chars(parts[1], 2)) else { return err("invalid SCRAM salt"); };
+    let digits = text.drop_chars(parts[2], 2);
+    let ok(rounds) = parse_int(digits) else { return err("invalid SCRAM iteration count"); };
+    if digits != int_text(rounds) { return err("invalid SCRAM iteration count"); }
+    ok((combined, salt, rounds))
+}
+
+// A continuation or final message must be a bounded authentication frame.
+// Ignore no unexpected packet between the steps of the challenge.
+fn _pg_auth_data(net.Connection stream, int expected, int deadline) -> result<text> {
+    let (kind, body, remaining) = _pg_read(stream, deadline, 4096)?;
+    if kind != 82 || encoding.read_uint_be(body, 0, 4) != some(expected) {
+        return err("PostgreSQL authentication failed");
+    }
+    _db_utf8(body[4..])
+}
+
+// Build the proof from the exact UTF-8 transcript. No credentials, server
+// challenges or authentication payloads are included in a diagnostic.
+fn _pg_scram(net.Connection stream, text password, int deadline) -> result<unit> {
+    if password == "" { return err("PostgreSQL requires a password"); }
+    let nonce = encoding.base64(crypto.random_bytes(24)?);
+    let bare = "n=,r=" + nonce;
+    let first = encoding.bytes("n,," + bare);
+    let start = buf.join([b"SCRAM-SHA-256\0", encoding.uint_be(buf.len(first), 4)?, first], b"");
+    _db_send(stream, _pg_message(b"p", start)?, deadline)?;
+    let challenge = _pg_auth_data(stream, 11, deadline)?;
+    let (full_nonce, salt, rounds) = _pg_challenge(challenge, nonce)?;
+    let final_part = "c=biws,r=" + full_nonce;
+    let transcript = encoding.bytes(bare + "," + challenge + "," + final_part);
+    let salted = _pg_salted(password, salt, rounds, deadline)?;
+    let key = crypto.hmac_sha256(salted, b"Client Key");
+    let stored = encoding.unhex(encoding.sha256(key))?;
+    let proof = _pg_xor(key, crypto.hmac_sha256(stored, transcript))?;
+    let response = encoding.bytes(final_part + ",p=" + encoding.base64(proof));
+    _db_send(stream, _pg_message(b"p", response)?, deadline)?;
+    let verifier = _pg_auth_data(stream, 12, deadline)?;
+    if !text.starts_with(verifier, "v=") { return err("PostgreSQL authentication failed"); }
+    let ok(tag) = encoding.decode64(text.drop_chars(verifier, 2)) else {
+        return err("invalid SCRAM server signature");
+    };
+    let server_key = crypto.hmac_sha256(salted, b"Server Key");
+    if !crypto.verify_hmac_sha256(server_key, transcript, tag) { return err("unverified PostgreSQL server"); }
+    ok(())
+}
+
+// Require exact, terminated mechanism names before choosing SCRAM-SHA-256.
+fn _pg_mechanisms(bytes data) -> result<unit> {
+    let mut at = 4;
+    let mut found = false;
+    loop {
+        let (name, end) = _db_cstring(data, at)?;
+        if buf.len(name) == 0 {
+            if !found || end != buf.len(data) { return err("expected SCRAM-SHA-256"); }
+            return ok(());
+        }
+        if name == b"SCRAM-SHA-256" { found = true; }
+        at = end;
+    }
+}
+
+// Request UTF-8 text results and consume startup frames through ReadyForQuery.
+// A trust-only endpoint is allowed only when explicitly given no password.
+fn _login(net.Connection stream, db.Config server, text password, int deadline) -> result<unit> {
+    let body = buf.join([encoding.uint_be(196608, 4)?, b"user\0", encoding.bytes(server.user),
+        b"\0database\0", encoding.bytes(server.database), b"\0client_encoding\0UTF8\0\0"], b"");
+    _db_send(stream, _pg_message(b"", body)?, deadline)?;
+    let mut verified = false;
+    let mut authenticated = false;
+    let mut budget = 65536;
+    loop {
+        let (kind, data, left) = _pg_read(stream, deadline, budget)?;
+        budget = left;
+        if kind == 78 { continue; }
+        if kind == 69 { return err("PostgreSQL refused the connection"); }
+        if kind == 82 && !authenticated {
+            let code = encoding.read_uint_be(data, 0, 4);
+            if code == some(10) && !verified {
+                _pg_mechanisms(data)?;
+                _pg_scram(stream, password, deadline)?;
+                verified = true;
+                continue;
+            }
+            if code != some(0) || buf.len(data) != 4 || (password != "" && !verified) {
+                return err("PostgreSQL requires verified SCRAM-SHA-256 or explicit passwordless access");
+            }
+            authenticated = true;
+            continue;
+        }
+        if authenticated && (kind == 83 || kind == 75) { continue; }
+        if authenticated && kind == 90 && data == b"I" { return ok(()); }
+        return err("unexpected PostgreSQL startup response");
+    }
+}

@@ -1,0 +1,205 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// MySQL protocol 4.1 with native prepared statements. Keep parameters
+// separate from SQL, including values that contain quote characters.
+use std bytes as buf;
+use std db;
+use std encoding;
+use std net;
+
+eq struct Column(text name, int type_id, bool unsigned);
+struct _Reader(net.Connection stream, int sequence, int deadline, int remaining);
+
+// Open a trusted local MySQL or MariaDB connection. Do not enable local
+// file upload, multiple statements, compression or protocol downgrades.
+fn connect(db.Config server, text password) -> result<net.Connection> {
+    _db_open(server, password, _db_deadline(server.timeout_ms)?)
+}
+
+// Execute a prepared statement on an idle session. A protocol failure
+// closes the stream. Use one caller at a time per connection.
+fn execute(net.Connection stream, db.Statement command, int timeout_ms) -> result<db.Table> {
+    _db_execute(stream, command, timeout_ms)
+}
+
+// Release an idle connection without expecting a final response.
+fn close(net.Connection stream) { net.tcp_close(stream); }
+
+// Open a dedicated connection and release it after one bound statement.
+fn query(db.Config server, text password, db.Statement command) -> result<db.Table> {
+    _db_one(server, password, command)
+}
+
+// Use transactional tables and statements without implicit commits.
+fn transaction(db.Config server, text password, list<db.Statement> commands) -> result<list<db.Table>> {
+    _db_transaction(server, password, commands, "START TRANSACTION", "COMMIT")
+}
+
+// Messages of exactly 0xffffff bytes continue in another packet. This
+// bounded client handles complete single packets only.
+fn _packet(bytes data, int sequence) -> result<bytes> {
+    let size = buf.len(data);
+    if size == 0 || size >= 0xffffff { return err("invalid MySQL packet length"); }
+    ok(buf.join([encoding.uint_le(size, 3)?, encoding.uint_le(sequence, 1)?, data], b""))
+}
+
+// Read exactly one packet and charge the header as well as the payload.
+// Return only numeric error codes. Diagnostics can include bound values.
+fn _packet_read(_Reader reader) -> result<(bytes, _Reader)> {
+    if reader.remaining < 5 { return err("MySQL response limit"); }
+    let header = _db_read(reader.stream, 4, reader.deadline)?;
+    let size = _little(header, 0, 3)?;
+    if buf.index(header, 3) != reader.sequence || size == 0 || size == 0xffffff ||
+       size > reader.remaining - 4 { return err("invalid MySQL packet header"); }
+    let data = _db_read(reader.stream, size, reader.deadline)?;
+    if buf.index(data, 0) == 255 {
+        let code = _little(data, 1, 2)?;
+        return err("MySQL error " + int_text(code));
+    }
+    let next = _Reader(reader.stream, (reader.sequence + 1) & 255, reader.deadline, reader.remaining - size - 4);
+    ok((data, next))
+}
+
+// Reject a missing primitive field before using it to compute an offset.
+fn _little(bytes data, int offset, int width) -> result<int> {
+    option_ok_or(encoding.read_uint_le(data, offset, width), "short MySQL integer")
+}
+
+// MySQL length-encoded integers reserve 251 for the text protocol NULL.
+fn _length(bytes data, int offset) -> result<(int, int)> {
+    let first = _little(data, offset, 1)?;
+    if first < 251 { return ok((first, offset + 1)); }
+    let width = match first {
+        252 { 2 } 253 { 3 } 254 { 8 }
+        _ { return err("invalid MySQL field length"); }
+    };
+    ok((_little(data, offset + 1, width)?, offset + width + 1))
+}
+
+// Bound the extent before adding an untrusted length to the cursor.
+fn _variable(bytes data, int offset) -> result<(bytes, int)> {
+    let (size, start) = _length(data, offset)?;
+    let value = _db_field(data, start, size)?;
+    ok((value, start + size))
+}
+
+// The request limit is smaller than the 24-bit encoding threshold.
+fn _length_prefix(int size) -> result<bytes> {
+    if size < 251 { return encoding.uint_le(size, 1); }
+    if size < 65536 { return ok(buf.concat(encoding.uint_le(252, 1)?, encoding.uint_le(size, 2)?)); }
+    ok(buf.concat(encoding.uint_le(253, 1)?, encoding.uint_le(size, 3)?))
+}
+
+// Build a complete COM_STMT_PREPARE packet starting at sequence zero.
+fn prepare_packet(db.Statement command) -> result<bytes> {
+    let checked = db.statement(command.sql, command.values)?;
+    _packet(buf.concat(encoding.uint_le(22, 1)?, encoding.bytes(checked.sql)), 0)
+}
+
+// COM_STMT_EXECUTE uses bit zero for the first parameter. Supply the type
+// vector explicitly on every execution. Null fields contribute no data.
+fn execute_packet(int id, list<option<text>> parameters) -> result<bytes> {
+    db.statement("?", parameters)?;
+    let mut parts = [encoding.uint_le(23, 1)?, encoding.uint_le(id, 4)?, b"\0", encoding.uint_le(1, 4)?];
+    let count = list_len(parameters);
+    if count > 0 {
+        let mut mask = [for i in 0..(count + 7) / 8 { 0 }];
+        let mut types = list<int>();
+        let mut values = list<bytes>();
+        for index, parameter in parameters {
+            if let some(value) = parameter {
+                let raw = encoding.bytes(value);
+                push(types, 253);
+                push(values, _length_prefix(buf.len(raw))?);
+                push(values, raw);
+            } else {
+                mask[index / 8] = mask[index / 8] | (1 << (index % 8));
+                push(types, 6);
+            }
+            push(types, 0);
+        }
+        push(parts, option_ok_or(buf.from_octets(mask), "invalid parameter bitmap")?);
+        push(parts, encoding.uint_le(1, 1)?);
+        push(parts, option_ok_or(buf.from_octets(types), "invalid parameter type")?);
+        push(parts, buf.join(values, b""));
+    }
+    _packet(buf.join(parts, b""), 0)
+}
+
+// A result terminator carries warnings and server status. A second result
+// would leave unread data on the session and is deliberately unsupported.
+fn _eof(bytes data) -> result<unit> {
+    if buf.len(data) != 5 || buf.index(data, 0) != 254 || (_little(data, 3, 2)? & 8) != 0 {
+        return err("expected final MySQL result marker");
+    }
+    ok(())
+}
+
+// Consume all column definitions and the protocol 4.1 end marker.
+fn _definitions(_Reader reader, int count) -> result<(list<Column>, _Reader)> {
+    if count > _DB_FIELDS { return err("too many MySQL columns"); }
+    let mut fields = list<Column>();
+    let mut cursor = reader;
+    if count == 0 { return ok((fields, cursor)); }
+    for i in 0..count {
+        let (data, after) = _packet_read(cursor)?;
+        push(fields, column(data)?);
+        cursor = after;
+    }
+    let (marker, next) = _packet_read(cursor)?;
+    _eof(marker)?;
+    ok((fields, next))
+}
+
+// Parse the fixed OK prefix and ignore informational text.
+fn _affected(bytes data) -> result<int> {
+    if buf.len(data) < 7 || buf.index(data, 0) != 0 { return err("expected MySQL OK"); }
+    let (affected, pos) = _length(data, 1)?;
+    let (insert_id, fields) = _length(data, pos)?;
+    if fields + 4 > buf.len(data) || (_little(data, fields, 2)? & 8) != 0 {
+        return err("invalid or multiple MySQL results");
+    }
+    ok(affected)
+}
+
+// Distinguish an OK packet from a result set. A server LOCAL INFILE
+// request is rejected without opening or sending any local file.
+fn _result_set(_Reader reader) -> result<db.Table> {
+    let (data, header) = _packet_read(reader)?;
+    if buf.index(data, 0) == 0 { return ok(db.Table([], [], _affected(data)?)); }
+    let (count, end) = _length(data, 0)?;
+    if count == 0 || count > _DB_FIELDS || end != buf.len(data) { return err("invalid MySQL column count"); }
+    let (fields, after) = _definitions(header, count)?;
+    let mut cursor = after;
+    let mut rows = list<list<option<text>>>();
+    loop {
+        let (payload, next) = _packet_read(cursor)?;
+        if buf.index(payload, 0) == 254 { _eof(payload)?; break; }
+        if list_len(rows) >= _DB_ROWS || (list_len(rows) + 1) * count > _DB_CELLS {
+            return err("MySQL result limit");
+        }
+        push(rows, data_row(payload, fields)?);
+        cursor = next;
+    }
+    ok(db.Table([for field in fields { field.name }], rows, list_len(rows)))
+}
+
+// Validate the server's reported parameter count before binding. A
+// statement is closed after a complete response, with no reply expected.
+fn _exchange(net.Connection stream, db.Statement command, int deadline) -> result<db.Table> {
+    _db_send(stream, prepare_packet(command)?, deadline)?;
+    let (reply, first) = _packet_read(_Reader(stream, 1, deadline, _DB_RESPONSE))?;
+    if buf.len(reply) != 12 || buf.index(reply, 0) != 0 || buf.index(reply, 9) != 0 {
+        return err("invalid MySQL preparation reply");
+    }
+    let id = _little(reply, 1, 4)?;
+    let count = _little(reply, 5, 2)?;
+    let expected = _little(reply, 7, 2)?;
+    if expected != list_len(command.values) { return err("MySQL parameter count mismatch"); }
+    let (params, second) = _definitions(first, expected)?;
+    let (hints, ready) = _definitions(second, count)?;
+    _db_send(stream, execute_packet(id, command.values)?, deadline)?;
+    let result_set = _result_set(_Reader(stream, 1, deadline, ready.remaining))?;
+    let end = buf.concat(encoding.uint_le(25, 1)?, encoding.uint_le(id, 4)?);
+    _db_send(stream, _packet(end, 0)?, deadline)?;
+    ok(result_set)
+}

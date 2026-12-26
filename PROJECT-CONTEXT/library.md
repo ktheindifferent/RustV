@@ -1179,6 +1179,25 @@ Run `build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/regex.r
 `build/rustv1 run tests/programs/text/regex_time.rv`, `python3 tests/library/streams.py` and
 `echo "[]" | node tests/browser/docs_worker.cjs` after rebuilding the playground.
 
+## Databases
+
+[`core/database`](../core/database/) contains four standard modules.
+The source manifest resolves the primary RustV file by its unique stem
+through `sdk_packages.core_source`. Keep the helper order in `mk/library.mk`,
+`mk/check/bootstrap.mk` and `tools/build_portable_sdk.py` aligned. PostgreSQL
+and MySQL each compile `db_client.rv` privately. The SQL Server service client
+depends on `std http` inside the full SDK, so its module is excluded from
+portable targets. The TDS helpers require an authenticated session. Native
+SQL Server login, remote encrypted database sockets and full MySQL
+password exchange remain open. See [the driver limits](../docs/databases.md).
+
+Run `python3 tools/contracts.py --stage 2 stdlib.db stdlib.postgres stdlib.mysql stdlib.mssql`.
+The loopback fixtures check binding, login refusals, commit sequencing,
+transport closure and redacted diagnostics. Run [the live checks](../tests/stages/database/)
+separately. PostgreSQL 17.12 and MariaDB 11.8.9 passed with disposable
+databases. Oracle MySQL, a deployed Data API builder service and live TDS
+interoperability remain unverified.
+
 ## Networking
 
 `core/webapp.rv` separates paths from queries. Select a route shape before

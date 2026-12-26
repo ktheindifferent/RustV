@@ -1,0 +1,169 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Decode a single SQL Server result. Keep every metadata and row cursor
+// bounded, including values split across transport packets.
+use std bytes as buf;
+use std db;
+use std encoding;
+use std math;
+use std text;
+
+struct _TdsField(text label, int kind, int width, int prefix);
+
+// Fail before any offset arithmetic involving a server-supplied width.
+fn _number(bytes data, int at, int width) -> result<int> {
+    option_ok_or(encoding.read_uint_le(data, at, width), "truncated TDS integer")
+}
+
+// Decode only complete UTF-16 sequences and never substitute characters.
+fn _string(bytes data, int at, int width) -> result<text> {
+    if width % 2 != 0 || at > buf.len(data) || width > buf.len(data) - at { return err("truncated TDS string"); }
+    option_ok_or(encoding.decode_utf16(data[at..at + width], true, width), "invalid TDS UTF-16")
+}
+
+// UserType and Flags occupy six bytes in TDS 7.4. Reject encrypted or
+// large-value columns whose extra metadata is not part of this codec.
+fn _metadata(bytes data, int at) -> result<(_TdsField, int)> {
+    let flags = _number(data, at + 4, 2)?;
+    if (flags & 0x800) != 0 { return err("unsupported encrypted TDS column"); }
+    let kind = _number(data, at + 6, 1)?;
+    let mut pos = at + 7;
+    let mut prefix = 0;
+    let mut width = match kind {
+        48 { 1 } 50 { 1 } 52 { 2 } 56 { 4 } 59 { 4 } 62 { 8 } 127 { 8 }
+        _ { 0 }
+    };
+    if kind == 38 || kind == 104 || kind == 109 {
+        width = _number(data, pos, 1)?;
+        if !list_contains([1, 2, 4, 8], width) || (kind == 104 && width != 1) || (kind == 109 && width < 4) {
+            return err("invalid TDS numeric width");
+        }
+        pos += 1;
+        prefix = 1;
+    } else if kind == 231 || kind == 239 || kind == 165 || kind == 173 {
+        width = _number(data, pos, 2)?;
+        if width > 8000 || ((kind == 231 || kind == 239) && width % 2 != 0) {
+            return err("unsupported TDS field width");
+        }
+        pos += 2;
+        if kind == 231 || kind == 239 { pos += 5; }
+        prefix = 2;
+    } else if width == 0 { return err("unsupported TDS column type"); }
+    let length = 2 * _number(data, pos, 1)?;
+    let name = _string(data, pos + 1, length)?;
+    ok((_TdsField(name, kind, width, prefix), pos + 1 + length))
+}
+
+// Only TINYINT is unsigned. Finite decimal formatting keeps text results
+// independent of the server and client's locale.
+fn _numeric(int value, int bytes, int kind) -> result<text> {
+    if kind == 50 || kind == 104 {
+        if value > 1 { return err("invalid TDS bit"); }
+        return ok(int_text(value));
+    }
+    if kind == 59 || (kind == 109 && bytes == 4) {
+        let real = math.from_bits(value);
+        if !math.finite(real) { return err("nonfinite TDS real"); }
+        return ok(text.decimal32(real));
+    }
+    if kind == 62 || kind == 109 {
+        let real = math.from_bits64(value);
+        if !math.finite64(real) { return err("nonfinite TDS float"); }
+        return ok(text.decimal(real));
+    }
+    if bytes == 1 { return ok(int_text(value)); }
+    if bytes == 8 { return ok(i64_text(math.i64_from_bits(value))); }
+    let span = 1 << (bytes * 8);
+    if value >= span / 2 { return ok("-" + int_text(span - value)); }
+    ok(int_text(value))
+}
+
+// The nullable numeric length zero and character length 0xffff represent
+// NULL. A zero-length NVARCHAR is an ordinary empty string.
+fn _cell_value(bytes data, int at, _TdsField field) -> result<(option<text>, int)> {
+    let mut width = field.width;
+    let pos = at + field.prefix;
+    if field.prefix > 0 {
+        width = _number(data, at, field.prefix)?;
+        if (field.prefix == 1 && width == 0) || (field.prefix == 2 && width == 65535) {
+            return ok((none(), pos));
+        }
+        if width > field.width || (field.prefix == 1 && width != field.width) {
+            return err("invalid TDS cell width");
+        }
+    }
+    if pos > buf.len(data) || width > buf.len(data) - pos { return err("short TDS row"); }
+    let value = if field.kind == 231 || field.kind == 239 { _string(data, pos, width)? }
+        else if field.kind == 165 || field.kind == 173 { "0x" + encoding.hex(data[pos..pos + width]) }
+        else { _numeric(_number(data, pos, width)?, width, field.kind)? };
+    ok((some(value), pos + width))
+}
+
+// NBCROW omits the payload entirely for fields marked in its bitmap.
+fn _tds_row(bytes data, int at, list<_TdsField> fields, bool compressed)
+    -> result<(list<option<text>>, int)> {
+    let bitmap = if compressed { (list_len(fields) + 7) / 8 } else { 0 };
+    if at + bitmap > buf.len(data) { return err("short TDS null bitmap"); }
+    let mut pos = at + bitmap;
+    let mut row = list<option<text>>();
+    for i, field in fields {
+        if compressed && (buf.index(data, at + i / 8) & (1 << (i % 8))) != 0 {
+            push(row, none());
+        } else {
+            let (value, next) = _cell_value(data, pos, field)?;
+            push(row, value);
+            pos = next;
+        }
+    }
+    ok((row, pos))
+}
+
+// Reject errors, attention acknowledgements, multiple rowsets and a
+// missing final DONE. Do not expose a server-supplied error message.
+fn _tokens(bytes data) -> result<db.Table> {
+    let mut at = 0;
+    let mut fields = list<_TdsField>();
+    let mut rows = list<list<option<text>>>();
+    let mut affected = 0;
+    let mut finished = false;
+    let mut ended_rows = false;
+    while at < buf.len(data) {
+        if finished { return err("trailing TDS token"); }
+        let token = buf.index(data, at);
+        at += 1;
+        if token == 129 {
+            let count = _number(data, at, 2)?;
+            at += 2;
+            if count == 0 || count > 1024 || list_len(fields) != 0 { return err("invalid TDS column count"); }
+            for i in 0..count {
+                let (column, next) = _metadata(data, at)?;
+                push(fields, column);
+                at = next;
+            }
+        } else if token == 209 || token == 210 {
+            if list_len(fields) == 0 || ended_rows || list_len(rows) >= 65536 ||
+               (list_len(rows) + 1) * list_len(fields) > 262144 { return err("unexpected or oversized TDS row"); }
+            let (values, next) = _tds_row(data, at, fields, token == 210)?;
+            push(rows, values);
+            at = next;
+        } else if token == 253 || token == 254 || token == 255 {
+            let status = _number(data, at, 2)?;
+            let count = _number(data, at + 4, 8)?;
+            if (status & 0x122) != 0 { return err("SQL Server did not complete the statement"); }
+            if (status & 16) != 0 { affected = count; }
+            if list_len(fields) != 0 { ended_rows = true; }
+            finished = (status & 1) == 0;
+            at += 12;
+        } else if token == 121 {
+            if _number(data, at, 4)? != 0 { return err("SQL Server procedure failed"); }
+            at += 4;
+        } else if token == 171 || token == 169 {
+            // INFO and ORDER have byte-counted bodies. No messages are logged.
+            let length = _number(data, at, 2)?;
+            at += length + 2;
+            if at > buf.len(data) { return err("truncated TDS token"); }
+        } else if token == 170 { return err("SQL Server rejected the request"); }
+        else { return err("unsupported TDS token"); }
+    }
+    if !finished { return err("missing final TDS result marker"); }
+    ok(db.Table([for column in fields { column.label }], rows, affected))
+}

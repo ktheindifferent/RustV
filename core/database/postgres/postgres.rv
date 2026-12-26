@@ -1,0 +1,172 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// PostgreSQL protocol 3.0. Use the unnamed statement and portal. Every
+// request carries its parameters outside the SQL and ends with Sync.
+use std bytes as buf;
+use std db;
+use std encoding;
+use std net;
+use std text;
+
+// Connect to a trusted loopback endpoint. A nonempty password requires
+// SCRAM-SHA-256 and verification of the server's final signature.
+fn connect(db.Config server, text password) -> result<net.Connection> {
+    _db_open(server, password, _db_deadline(server.timeout_ms)?)
+}
+
+// Execute one statement on an idle session. Serialize accesses to a
+// connection and close it when done. A protocol error closes the socket.
+fn execute(net.Connection stream, db.Statement command, int timeout_ms) -> result<db.Table> {
+    _db_execute(stream, command, timeout_ms)
+}
+
+// Close without waiting for another server reply.
+fn close(net.Connection stream) { net.tcp_close(stream); }
+
+// Connect, execute a single statement and release the socket.
+fn query(db.Config server, text password, db.Statement command) -> result<db.Table> {
+    _db_one(server, password, command)
+}
+
+// Send a bounded group of statements on one fresh connection. Use only
+// statements intended for the transaction, without transaction control.
+fn transaction(db.Config server, text password, list<db.Statement> commands) -> result<list<db.Table>> {
+    _db_transaction(server, password, commands, "BEGIN", "COMMIT")
+}
+
+// A frontend message includes the length word but excludes the type byte.
+fn _pg_message(bytes tag, bytes payload) -> result<bytes> {
+    ok(buf.join([tag, encoding.uint_be(4 + buf.len(payload), 4)?, payload], b""))
+}
+
+// Read a fixed header before allocating the body. Include headers in the
+// aggregate budget so a stream of empty notices cannot run indefinitely.
+fn _pg_read(net.Connection stream, int deadline, int budget) -> result<(int, bytes, int)> {
+    if budget < 5 { return err("PostgreSQL response limit"); }
+    let header = _db_read(stream, 5, deadline)?;
+    let length = option_unwrap_or(encoding.read_uint_be(header, 1, 4), 0);
+    if length < 4 || length >= budget { return err("invalid PostgreSQL frame length"); }
+    let data = _db_read(stream, length - 4, deadline)?;
+    ok((buf.index(header, 0), data, budget - length - 1))
+}
+
+// Encode Parse, Bind, Describe, Execute and Sync. Text parameters are
+// length-prefixed UTF-8. A length of all ones denotes a database NULL.
+fn request(db.Statement command) -> result<bytes> {
+    let query = db.statement(command.sql, command.values)?;
+    let parse = _pg_message(b"P", buf.join([b"\0", encoding.bytes(query.sql), b"\0\0\0"], b""))?;
+    let mut fields = [b"\0\0\0\0", encoding.uint_be(list_len(query.values), 2)?];
+    for value in query.values {
+        if let some(item) = value {
+            let raw = encoding.bytes(item);
+            push(fields, encoding.uint_be(buf.len(raw), 4)?);
+            push(fields, raw);
+        } else { push(fields, encoding.uint_be(0xffffffff, 4)?); }
+    }
+    push(fields, b"\0\0");
+    let bind = _pg_message(b"B", buf.join(fields, b""))?;
+    let describe = _pg_message(b"D", b"P\0")?;
+    let execute = _pg_message(b"E", b"\0\0\0\0\0")?;
+    ok(buf.join([parse, bind, describe, execute, _pg_message(b"S", b"")?], b""))
+}
+
+// Parse RowDescription. Each terminated label has 18 bytes of type and
+// origin metadata. A binary field would invalidate the text decoder.
+fn columns(bytes body) -> result<list<text>> {
+    let some(count) = encoding.read_uint_be(body, 0, 2) else { return err("short RowDescription"); };
+    if count > _DB_FIELDS { return err("too many PostgreSQL columns"); }
+    let mut fields = list<text>();
+    let mut at = 2;
+    for i in 0..count {
+        let (label, next) = _db_cstring(body, at)?;
+        if buf.len(label) > 1024 || encoding.read_uint_be(body, next + 16, 2) != some(0) {
+            return err("unsupported PostgreSQL field format");
+        }
+        push(fields, _db_utf8(label)?);
+        at = next + 18;
+    }
+    if at != buf.len(body) { return err("trailing RowDescription bytes"); }
+    ok(fields)
+}
+
+// Decode exactly one text DataRow. Enforce the established column count
+// and distinguish a null length from zero before slicing any payload.
+fn data_row(bytes body, int width) -> result<list<option<text>>> {
+    if width > _DB_FIELDS || encoding.read_uint_be(body, 0, 2) != some(width) {
+        return err("wrong PostgreSQL row width");
+    }
+    let mut row = list<option<text>>();
+    let mut at = 2;
+    for i in 0..width {
+        let some(length) = encoding.read_uint_be(body, at, 4) else { return err("short DataRow"); };
+        at += 4;
+        if length == 0xffffffff { push(row, none()); continue; }
+        let data = _db_field(body, at, length)?;
+        push(row, some(_db_utf8(data)?));
+        at += length;
+    }
+    if at != buf.len(body) { return err("trailing DataRow bytes"); }
+    ok(row)
+}
+
+// The final number in a command tag is the affected or selected row count.
+// Commands without a numeric tag, including transaction control, report zero.
+fn _pg_count(bytes body) -> result<int> {
+    if buf.len(body) > 256 { return err("oversized PostgreSQL command tag"); }
+    let (tag, end) = _db_cstring(body, 0)?;
+    if end != buf.len(body) || buf.len(tag) == 0 { return err("invalid PostgreSQL command tag"); }
+    let words = text_split(_db_utf8(tag)?, " ");
+    let last = words[list_len(words) - 1];
+    if last == "" || text_byte_at(last, 0) < 48 || text_byte_at(last, 0) > 57 { return ok(0); }
+    let ok(count) = parse_int(last) else { return err("invalid PostgreSQL row count"); };
+    ok(count)
+}
+
+// Limit diagnostics to the five-character SQLSTATE. A server may include
+// query text or bound values elsewhere in its error response.
+fn _pg_error(bytes body) -> text {
+    let mut at = 0;
+    while at < buf.len(body) && at < 4096 {
+        let kind = buf.index(body, at);
+        if kind == 0 { break; }
+        let ok(pair) = _db_cstring(body, at + 1) else { break; };
+        let (value, next) = pair;
+        if kind == 67 && buf.len(value) == 5 && buf.all_in_set(value, b"ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789") {
+            return "PostgreSQL SQLSTATE " + buf.utf8_lossy(value);
+        }
+        at = next;
+    }
+    "PostgreSQL rejected the request"
+}
+
+// Accept only the expected transition sequence. Notice, parameter change
+// and asynchronous notification messages do not count as query results.
+fn _exchange(net.Connection stream, db.Statement command, int deadline) -> result<db.Table> {
+    _db_send(stream, request(command)?, deadline)?;
+    let mut fields = list<text>();
+    let mut rows = list<list<option<text>>>();
+    let mut budget = _DB_RESPONSE;
+    let mut state = 0;
+    let mut count = 0;
+    loop {
+        let (kind, body, left) = _pg_read(stream, deadline, budget)?;
+        budget = left;
+        if kind == 69 { return err(_pg_error(body)); }
+        if kind == 78 || kind == 83 || kind == 65 { continue; }
+        if state == 0 && kind == 49 && buf.len(body) == 0 { state = 1; continue; }
+        if state == 1 && kind == 50 && buf.len(body) == 0 { state = 2; continue; }
+        if state == 2 && kind == 84 { fields = columns(body)?; state = 3; continue; }
+        if state == 2 && kind == 110 && buf.len(body) == 0 { state = 4; continue; }
+        if state == 3 && kind == 68 {
+            if list_len(rows) >= _DB_ROWS || (list_len(rows) + 1) * list_len(fields) > _DB_CELLS {
+                return err("PostgreSQL result limit");
+            }
+            push(rows, data_row(body, list_len(fields))?);
+            continue;
+        }
+        if (state == 3 || state == 4) && kind == 67 { count = _pg_count(body)?; state = 5; continue; }
+        if state == 5 && kind == 90 && (body == b"I" || body == b"T") {
+            return ok(db.Table(fields, rows, count));
+        }
+        return err("unexpected PostgreSQL response");
+    }
+}

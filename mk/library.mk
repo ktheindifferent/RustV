@@ -45,6 +45,9 @@ $(CORE_MODULES): build/rustv0 $(GENERATOR_RULES)
 
 build/math.rs: core/math/elementary.rv core/math/angles.rv core/text/math_text.rv
 build/sensors.rs: core/arduino/sensors_trace.rv
+build/mssql.rs: core/database/mssql/tds_rpc.rv core/database/mssql/tds_rows.rv
+build/mysql.rs: core/database/db_client.rv core/database/mysql/mysql_auth.rv core/database/mysql/mysql_rows.rv
+build/postgres.rs: core/database/db_client.rv core/database/postgres/postgres_auth.rv
 build/music.rs: core/notes.rv
 build/json.rs: core/runtime/record_values.rv core/json/json_encode.rv
 build/source.rs: compiler/scanner.rv compiler/integers.rv compiler/escapes.rv compiler/names.rv

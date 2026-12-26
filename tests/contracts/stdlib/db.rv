@@ -1,0 +1,102 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// No database is needed. Check identifiers, parameters and table shapes.
+use std db;
+use std test;
+use std text;
+
+// A changing parameter must never change the shape or the SQL of a query.
+fn test_db_binding() -> result<unit> {
+    trials(|n| {
+        let dialects = [db.Dialect::Postgres, db.Dialect::MySql, db.Dialect::SqlServer, db.Dialect::SQLite];
+        let flavor = dialects[n % 4];
+        let config = db.local(n % 65535 + 1, "user", "test", n % 300000 + 1)?;
+        test.equal(config.port, n % 65535 + 1);
+        let label = ["\"item_2\"", "\x60item_2\x60", "[item_2]", "\"item_2\""][n % 4];
+        let marker = ["$2", "?", "@p2", "?"][n % 4];
+        test.equal(db.identifier(flavor, "item_2")?, label);
+        test.equal(db.placeholder(flavor, 2)?, marker);
+        let raw = "東京 ' ? $1 --\n" + int_text(n);
+        let args = [some(raw), none()];
+        let fields = ["title", "detail"];
+        let insert = db.insert_row(flavor, "items", fields, args)?;
+        let select = db.select_by(flavor, "items", fields, "item_2", raw)?;
+        let change = db.update_by(flavor, "items", fields, args, "item_2", raw)?;
+        let remove = db.delete_by(flavor, "items", "item_2", raw)?;
+        for operation in [insert, select, change, remove] {
+            test.expect(!text_contains(operation.sql, raw), "value became SQL");
+            test.equal(operation, db.statement(operation.sql, operation.values)?);
+        }
+        test.equal(insert.values, args);
+        test.equal(select.values, [some(raw)]);
+        test.equal(change.values, [some(raw), none(), some(raw)]);
+        test.equal(remove.values, [some(raw)]);
+        let suffix = " WHERE " + label + " = ";
+        test.expect(text_contains(select.sql, suffix + db.placeholder(flavor, 1)?), "select key missing");
+        test.expect(text_contains(change.sql, suffix + db.placeholder(flavor, 3)?), "update key missing");
+        test.expect(text_contains(remove.sql, suffix + db.placeholder(flavor, 1)?), "delete key missing");
+        for bad in ["", "2nd", "a.b", "id--", "id name", "name\n", "ß", "x]", text.repeat("a", 64)] {
+            test.expect(is_err(db.identifier(flavor, bad)), "unsafe field name");
+            test.expect(is_err(db.delete_by(flavor, bad, "id", raw)), "unsafe table name");
+        }
+        test.expect(is_err(db.update_by(flavor, "t", ["id", "ID"], args, "id", raw)), "repeated field");
+        test.expect(is_err(db.insert_row(flavor, "t", fields, [])), "missing fields");
+        test.expect(is_err(db.select_by(flavor, "t", [], "id", raw)), "implicit select all");
+        ok(())
+    })
+}
+
+// Exhaust the allowed field bytes in both positions independently.
+fn test_db_identifier_alphabet() -> result<unit> {
+    for index in 0..128 {
+        let c = option_ok_or(text.from_codepoint(index), "ASCII conversion")?;
+        let first = (index >= 65 && index <= 90) || (index >= 97 && index <= 122) || index == 95;
+        let rest = first || (index >= 48 && index <= 57);
+        test.equal(is_ok(db.identifier(db.Dialect::Postgres, c)), first);
+        test.equal(is_ok(db.identifier(db.Dialect::Postgres, "_" + c)), rest);
+    }
+    ok(())
+}
+
+// Keep SQL NULL distinguishable from empty text, no row and ambiguous names.
+fn test_db_results() -> result<unit> {
+    trials(|n| {
+        let value = [none(), some(""), some(int_text(n))][n % 3];
+        let one = db.Table(["v"], [[value]], n);
+        test.equal(db.cell(one, 0, "v")?, value);
+        test.equal(db.scalar(one)?, value);
+        test.expect(is_err(db.cell(one, 1, "v")), "bad row");
+        test.expect(is_err(db.cell(one, 0, "V")), "unknown alias");
+        test.expect(is_err(db.cell(db.Table(["v", "v"], [[value, value]], n), 0, "v")), "ambiguous alias");
+        test.expect(is_err(db.cell(db.Table(["v"], [[]], n), 0, "v")), "short row");
+        test.expect(is_err(db.scalar(db.Table(["v"], [], n))), "no rows");
+        test.expect(is_err(db.scalar(db.Table(["v"], [[value], [value]], n))), "many rows");
+        ok(())
+    })
+}
+
+// Check both ends of each inclusive budget, including aggregate UTF-8 size.
+fn test_db_budgets() -> result<unit> {
+    for port in [1, 65535] {
+        test.equal(db.local(port, "me", "demo", 300000)?, db.Config(port, "me", "demo", 300000));
+    }
+    for bad in [0, 65536, MAX_INT] {
+        test.expect(is_err(db.local(bad, "me", "demo", 1)), "port");
+        test.expect(is_err(db.placeholder(db.Dialect::MySql, bad)), "index");
+    }
+    test.expect(is_err(db.local(1, "me", "a\nb", 1)), "multiline database");
+    test.expect(is_err(db.local(1, "", "a", 1)), "empty user");
+    test.expect(is_err(db.local(1, "me", "a", 300001)), "timeout");
+    for sql in ["", " \n", "a\0b", text.repeat("x", 262145)] {
+        test.expect(is_err(db.statement(sql, [])), "invalid query");
+    }
+    let query = text.repeat("x", 262144);
+    let value = text.repeat("é", 1966080);
+    test.expect(is_ok(db.statement(query, [some(value)])), "exact byte budget");
+    test.expect(is_err(db.statement(query, [some(value), some("a")])), "oversize statement");
+    test.expect(is_err(db.statement(query, [some("a\0b")])), "zero byte in text");
+    let mut params = [for i in 0..1024 { some("") }];
+    test.expect(is_ok(db.statement(query, params)), "exact parameter budget");
+    push(params, none());
+    test.expect(is_err(db.statement(query, params)), "too many parameters");
+    ok(())
+}

@@ -123,7 +123,7 @@ def module_sources(source, directory, parent_paths):
         yield with_includes(path.read_text(), path.parent), selected
 
 
-RUSTV_MODULES = ("algorithms", "archive", "arduino", "atlas", "audio", "autodiff", "binary", "buffer", "bytes", "cli", "collections", "color", "csv", "datagrid", "devices", "disk", "docopt", "dotenv", "dsp", "editing", "elf", "encoding", "fat", "firmware", "forms", "fs", "geo", "glob", "graph", "grid", "hash", "history", "html", "http", "http_stream", "ids", "initrd", "io", "iter", "json", "layout", "log", "math", "matrix", "modbus", "mqtt", "multipart", "music", "navigation", "net", "neural", "numeric", "option", "packed", "parallel", "parquet", "pcm", "pe", "physics", "plot", "qr", "random", "ranges", "raster", "regex", "resample", "result", "safetensors", "sensors", "seq", "source", "sse", "stats", "streams", "strokes", "task", "tensor", "terminal", "test", "time", "tokenizer", "toml", "text", "tracing", "transformer", "tween", "uefi", "ui", "unicode", "url", "uuid", "vision", "wav", "webapp", "wire", "xml")
+RUSTV_MODULES = ("algorithms", "archive", "arduino", "atlas", "audio", "autodiff", "binary", "buffer", "bytes", "cli", "collections", "color", "csv", "datagrid", "db", "devices", "disk", "docopt", "dotenv", "dsp", "editing", "elf", "encoding", "fat", "firmware", "forms", "fs", "geo", "glob", "graph", "grid", "hash", "history", "html", "http", "http_stream", "ids", "initrd", "io", "iter", "json", "layout", "log", "math", "matrix", "modbus", "mqtt", "mssql", "multipart", "music", "mysql", "navigation", "net", "neural", "numeric", "option", "packed", "parallel", "parquet", "pcm", "pe", "physics", "plot", "postgres", "qr", "random", "ranges", "raster", "regex", "resample", "result", "safetensors", "sensors", "seq", "source", "sse", "stats", "streams", "strokes", "task", "tensor", "terminal", "test", "time", "tokenizer", "toml", "text", "tracing", "transformer", "tween", "uefi", "ui", "unicode", "url", "uuid", "vision", "wav", "webapp", "wire", "xml")
 
 
 # These workers and codecs borrow callbacks, record metadata or streams.
@@ -248,7 +248,9 @@ READ_ONLY = {"autodiff": ("Carry",),
 def rustv_sources():
     """A target-specific part can add declarations to a public module."""
     for module in RUSTV_MODULES:
-        yield module, ROOT / "core" / f"{module}.rv"
+        yield module, sdk_packages.core_source(module)
+    yield "mysql", sdk_packages.core_source("mysql_rows")
+    yield "mssql", sdk_packages.core_source("tds_rpc")
     yield "time", ROOT / "core/time/clock_read.rv"
     yield "fs", ROOT / "core/fs/watch_queue.rv"
     yield "fs", ROOT / "core/fs/fs_lexical.rv"

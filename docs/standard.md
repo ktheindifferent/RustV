@@ -46,6 +46,10 @@ An operation can move from a Rust crate into RustV without changing how an appli
 | [`navigation`](api/navigation.md) | Plan paths with A*, guide crowds toward exits, budget moves and calculate visibility and clearance. |
 | [`history`](api/history.md) | [Undo and redo edits](api/history.md) to text, collections or a complete game state. Set a limit on saved versions. |
 | [`docopt`](api/docopt.md) | [Parse usage strings](data.md#parse-a-usage-string), repeatable flags and positional arguments. |
+| [`db`](api/db.md) | [Build parameterized SQL](databases.md), bind nullable text and read checked result cells. |
+| [`postgres`](api/postgres.md) | Connect to PostgreSQL on loopback, reuse sessions and run transactions. |
+| [`mysql`](api/mysql.md) | Use MySQL and MariaDB prepared statements on loopback and decode binary results. |
+| [`mssql`](api/mssql.md) | Read and write SQL Server entities through Data API builder or encode requests and decode results for an existing TDS session. |
 | [`dotenv`](api/dotenv.md) | Read literal project settings, edit assignments and export an empty template. |
 | [`stats`](api/stats.md) | Compute [quantiles and sample statistics](api/stats.md#describe-a-distribution), [track rolling percentiles](api/stats.md#track-moving-percentiles), [fit a trend](api/stats.md#fit-a-trend-line) or collect [column summaries and frequencies](data.md#summarize-observations). |
 | [`storage`](api/storage.md) | Save text, settings and high scores. Standalone games can keep progress. Recordings, replays and playground sessions have isolated saves. |

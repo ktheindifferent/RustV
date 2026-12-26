@@ -1,0 +1,136 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// MySQL binary result rows use a type vector from ColumnDefinition41.
+use std bytes as buf;
+use std encoding;
+use std math;
+use std text;
+
+// Decode six length-prefixed names and the mandatory fixed metadata.
+// Use the label chosen by the query, which may be an alias.
+fn column(bytes data) -> result<Column> {
+    let mut cursor = 0;
+    let mut name = "";
+    for index in 0..6 {
+        let (value, next) = _variable(data, cursor)?;
+        if buf.len(value) > 1024 { return err("oversized MySQL field name"); }
+        if index == 4 { name = _db_utf8(value)?; }
+        cursor = next;
+    }
+    let (size, at) = _length(data, cursor)?;
+    if size != 12 || at + 12 != buf.len(data) { return err("invalid MySQL column description"); }
+    let kind = _little(data, at + 6, 1)?;
+    let flags = _little(data, at + 7, 2)?;
+    ok(Column(name, kind, (flags & 32) != 0))
+}
+
+// Convert two's complement without shifting by the machine word width.
+fn _mysql_number(int value, int width, bool unsigned) -> text {
+    if unsigned { return int_text(value); }
+    if width == 8 { return i64_text(math.i64_from_bits(value)); }
+    let span = 1 << (width * 8);
+    if value >= span / 2 { return "-" + int_text(span - value); }
+    int_text(value)
+}
+
+// Parse TIME, DATE, DATETIME and TIMESTAMP in the binary protocol. A zero
+// date is representable on servers configured to allow it.
+fn _temporal(bytes data, int pos, int kind) -> result<(text, int)> {
+    let n = _little(data, pos, 1)?;
+    let value = _db_field(data, pos + 1, n)?;
+    let next = pos + 1 + n;
+    let mut date = "";
+    let mut sign = "";
+    let mut start = 0;
+    if kind == 11 {
+        if n == 0 { return ok(("00:00:00", next)); }
+        if n != 8 && n != 12 { return err("invalid MySQL time length"); }
+        let negative = _little(value, 0, 1)?;
+        if negative > 1 { return err("invalid MySQL time sign"); }
+        if negative == 1 { sign = "-"; }
+        start = 5;
+    } else {
+        if n != 0 && n != 4 && n != 7 && n != 11 { return err("invalid MySQL date length"); }
+        date = "0000-00-00";
+        if n > 0 {
+            let year = _little(value, 0, 2)?;
+            let month = _little(value, 2, 1)?;
+            let day = _little(value, 3, 1)?;
+            if year > 9999 || month > 12 || day > 31 { return err("invalid MySQL date"); }
+            date = f"{year:04}-{month:02}-{day:02}";
+        }
+        if kind == 10 {
+            if n > 4 { return err("unexpected MySQL date time component"); }
+            return ok((date, next));
+        }
+        if n <= 4 { return ok((date + " 00:00:00", next)); }
+        date = date + " ";
+        start = 4;
+    }
+    let mut hour = _little(value, start, 1)?;
+    let minute = _little(value, start + 1, 1)?;
+    let second = _little(value, start + 2, 1)?;
+    if hour > 23 || minute > 59 || second > 59 { return err("invalid MySQL time"); }
+    if kind == 11 { hour += _little(value, 1, 4)? * 24; }
+    let mut clock = f"{hour:02}:{minute:02}:{second:02}";
+    if n == start + 7 {
+        let micros = _little(value, start + 3, 4)?;
+        if micros > 999999 { return err("invalid MySQL microseconds"); }
+        text_append(clock, f".{micros:06}");
+    }
+    ok((date + sign + clock, next))
+}
+
+// Numeric results are fixed-width. Character, decimal and binary fields
+// have a length prefix. Request HEX(binary_field) for arbitrary octets.
+fn _mysql_value(bytes data, int pos, Column field) -> result<(text, int)> {
+    let kind = field.type_id;
+    let width = match kind {
+        1 { 1 } 2 { 2 } 13 { 2 } 3 { 4 } 9 { 4 } 8 { 8 }
+        _ { 0 }
+    };
+    if width != 0 {
+        let value = _little(data, pos, width)?;
+        return ok((_mysql_number(value, width, field.unsigned), pos + width));
+    }
+    if kind == 4 {
+        let value = math.from_bits(_little(data, pos, 4)?);
+        if !math.finite(value) { return err("nonfinite MySQL float"); }
+        return ok((text.decimal32(value), pos + 4));
+    }
+    if kind == 5 {
+        let value = math.from_bits64(_little(data, pos, 8)?);
+        if !math.finite64(value) { return err("nonfinite MySQL double"); }
+        return ok((text.decimal(value), pos + 8));
+    }
+    if list_contains([7, 10, 11, 12], kind) { return _temporal(data, pos, kind); }
+    if list_contains([0, 15, 16, 245, 246, 247, 248, 249, 250, 251, 252, 253, 254], kind) {
+        let (raw, end) = _variable(data, pos)?;
+        if kind == 16 { return ok(("0x" + encoding.hex(raw), end)); }
+        return ok((_db_utf8(raw)?, end));
+    }
+    err("unsupported MySQL result type")
+}
+
+// Row null bits begin two places later than parameter null bits. Validate
+// the full bitmap, then decode only non-null fields in column order.
+fn data_row(bytes body, list<Column> fields) -> result<list<option<text>>> {
+    let count = list_len(fields);
+    if count == 0 || count > _DB_FIELDS || _little(body, 0, 1)? != 0 { return err("invalid MySQL row"); }
+    let size = (count + 9) / 8;
+    let mask = _db_field(body, 1, size)?;
+    if (buf.index(mask, 0) & 3) != 0 { return err("invalid MySQL null mask"); }
+    let mut pos = 1 + size;
+    let mut values = list<option<text>>();
+    for index, field in fields {
+        let bit = index + 2;
+        if (buf.index(mask, bit / 8) & (1 << (bit % 8))) != 0 {
+            push(values, none());
+        } else {
+            let (value, next) = _mysql_value(body, pos, field)?;
+            push(values, some(value));
+            pos = next;
+        }
+    }
+    if pos != buf.len(body) { return err("unexpected MySQL row bytes"); }
+    ok(values)
+}

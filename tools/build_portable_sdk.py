@@ -59,7 +59,7 @@ def build_drivers(sdk, target, host, version, *, headless=False):
     translate("file_time", calendar, "emit-sync")
     for name in ("file_identity", "tree_walk"):
         translate(name, [core_source(name)], "emit-sync")
-    for name in ("algorithms", "arduino", "atlas", "autodiff", "binary", "buffer", "cli", "collections", "csv_file", "cuid", "datagrid", "devices", "disk", "docopt", "dotenv", "dsp", "editing", "elf", "encoding", "error_context", "fat", "firmware", "forms", "fs", "fs_stream", "geo", "glob", "graph", "grid", "history", "html", "http_client", "http_stream", "ids", "initrd", "io", "iter", "json", "json_records", "layout", "log", "math", "matrix", "modbus", "mqtt", "multipart", "music", "navigation", "net", "neural", "numeric", "object_id", "option", "packed", "parallel", "parquet", "pcm", "pe", "physics", "plot", "random", "random_native", "ranges",
+    for name in ("algorithms", "arduino", "atlas", "autodiff", "binary", "buffer", "cli", "collections", "csv_file", "cuid", "datagrid", "db", "devices", "disk", "docopt", "dotenv", "dsp", "editing", "elf", "encoding", "error_context", "fat", "firmware", "forms", "fs", "fs_stream", "geo", "glob", "graph", "grid", "history", "html", "http_client", "http_stream", "ids", "initrd", "io", "iter", "json", "json_records", "layout", "log", "math", "matrix", "modbus", "mqtt", "multipart", "music", "mysql", "navigation", "net", "neural", "numeric", "object_id", "option", "packed", "parallel", "parquet", "pcm", "pe", "physics", "plot", "postgres", "random", "random_native", "ranges",
                  "regex", "resample", "result", "safetensors", "sensors", "seq", "source", "sse", "stats", "stats_table", "streams", "strokes", "syntax_tree", "system", "task", "tensor", "terminal", "test", "time", "tokenizer", "toml", "tracing", "transformer", "tween", "uefi", "ui", "unicode", "url", "uuid", "uuid_native", "vision", "webapp", "wire"):
         sources = [core_source(name)]
         if name == "cli":
@@ -142,6 +142,10 @@ def build_drivers(sdk, target, host, version, *, headless=False):
             sources.append(ROOT / "core/math/elementary.rv")
             sources.append(ROOT / "core/math/angles.rv")
             sources.append(ROOT / "core/text/math_text.rv")
+        if name in ("mysql", "postgres"):
+            sources.extend([core_source("db_client"), core_source(f"{name}_auth")])
+        if name == "mysql":
+            sources.append(core_source("mysql_rows"))
         if name == "music":
             sources.append(ROOT / "core/notes.rv")
         translate(name, sources, "emit-module")

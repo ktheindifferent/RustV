@@ -1,0 +1,81 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Restrict the handshake to protocol 4.1, negotiated database selection,
+// UTF-8 text and plugin authentication. Never send a plaintext password.
+use std bytes as buf;
+use std db;
+use std encoding;
+use std net;
+
+// Negotiate only long flags, initial database, protocol 4.1, transaction
+// status, secure challenge length and the plugin name.
+const _MYSQL_CAPS = 0x8a20d;
+
+// Read the two challenge fragments from a version 10 greeting. Reject
+// older servers with a shorter challenge or unadvertised plugin fields.
+fn _greeting(bytes data) -> result<(bytes, bytes, int)> {
+    if buf.len(data) < 46 || buf.len(data) > 4096 || buf.index(data, 0) != 10 {
+        return err("expected MySQL handshake version 10");
+    }
+    let (version, start) = _db_cstring(data, 1)?;
+    let low = _little(data, start + 13, 2)?;
+    let high = _little(data, start + 18, 2)?;
+    let flags = (low | (high << 16)) & _MYSQL_CAPS;
+    if (flags & 0x88208) != 0x88208 || _little(data, start + 20, 1)? != 21 {
+        return err("unsupported MySQL capabilities");
+    }
+    let first = _db_field(data, start + 4, 8)?;
+    let last = _db_field(data, start + 31, 12)?;
+    if _little(data, start + 12, 1)? != 0 || _little(data, start + 43, 1)? != 0 {
+        return err("invalid MySQL challenge framing");
+    }
+    let (plugin, end) = _db_cstring(data, start + 44)?;
+    if end != buf.len(data) { return err("unexpected MySQL handshake bytes"); }
+    ok((plugin, buf.concat(first, last), flags))
+}
+
+// Generate only the negotiated protocol response using SDK digests.
+// mysql_native_password is the legacy MariaDB compatibility mechanism.
+fn _response(bytes plugin, bytes challenge, text password) -> result<bytes> {
+    if plugin != b"caching_sha2_password" && plugin != b"mysql_native_password" {
+        return err("unsupported MySQL authentication plugin");
+    }
+    if buf.len(challenge) != 20 { return err("invalid MySQL challenge size"); }
+    if password == "" { return ok(b""); }
+    let secret = encoding.bytes(password);
+    let legacy = plugin == b"mysql_native_password";
+    let first = encoding.unhex(if legacy { encoding.sha1(secret) } else { encoding.sha256(secret) })?;
+    let second = encoding.unhex(if legacy { encoding.sha1(first) } else { encoding.sha256(first) })?;
+    let combined = if legacy {
+        encoding.sha1_parts([challenge, second])
+    } else {
+        encoding.sha256_parts([second, challenge])
+    };
+    let digest = encoding.unhex(combined)?;
+    let mut octets = list<int>();
+    for i in 0..buf.len(first) { push(octets, buf.index(first, i) ^ buf.index(digest, i)); }
+    option_ok_or(buf.from_octets(octets), "invalid authentication response")
+}
+
+// A full authentication challenge needs a separate secure transport.
+// Fail closed on that request, a plugin switch or a local file request.
+fn _login(net.Connection stream, db.Config server, text password, int deadline) -> result<unit> {
+    let (greeting, next) = _packet_read(_Reader(stream, 0, deadline, 65536))?;
+    let (plugin, challenge, flags) = _greeting(greeting)?;
+    let auth = _response(plugin, challenge, password)?;
+    let zeros = encoding.u64_le(0);
+    let message = buf.join([encoding.uint_le(flags, 4)?, encoding.uint_le(_DB_RESPONSE, 4)?,
+        encoding.uint_le(45, 1)?, zeros, zeros, zeros[..7], encoding.bytes(server.user), b"\0",
+        encoding.uint_le(buf.len(auth), 1)?, auth, encoding.bytes(server.database), b"\0", plugin, b"\0"], b"");
+    _db_send(stream, _packet(message, 1)?, deadline)?;
+    let (answer, after) = _packet_read(_Reader(stream, 2, deadline, next.remaining))?;
+    if buf.index(answer, 0) == 0 { _affected(answer)?; return ok(()); }
+    if plugin == b"caching_sha2_password" && buf.len(answer) == 2 && buf.index(answer, 0) == 1 {
+        if buf.index(answer, 1) == 3 {
+            let (complete, ready) = _packet_read(after)?;
+            _affected(complete)?;
+            return ok(());
+        }
+        if buf.index(answer, 1) == 4 { return err("full MySQL password exchange requires secure transport"); }
+    }
+    err("unsupported MySQL authentication exchange")
+}

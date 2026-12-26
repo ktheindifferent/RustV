@@ -1,0 +1,241 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Local protocol fixtures. See tests/stages/database for a real-server run.
+use std bytes as wire;
+use std db;
+use std encoding;
+use std net;
+use std postgres;
+use std task;
+use std test;
+
+const PG_MS = 10000;
+
+// Include the message length but exclude the type byte from that length.
+fn pg_message(bytes tag, bytes data) -> result<bytes> {
+    ok(wire.join([tag, encoding.uint_be(4 + wire.len(data), 4)?, data], b""))
+}
+
+// One text column with an 18-byte fixed descriptor and a nullable value.
+fn pg_columns() -> bytes {
+    hex"0001760000000000000000000019ffffffffffff0000"
+}
+
+// Compare complete frontend bytes against independently framed messages.
+fn test_postgres_request() -> result<unit> {
+    trials(|n| {
+        let item = "🐈' ; " + int_text(n);
+        let data = encoding.bytes(item);
+        let cmd = db.Statement("SELECT $1, $2, $3", [some(item), none(), some("")]);
+        let bind = wire.join([hex"000000000003", encoding.uint_be(wire.len(data), 4)?, data,
+                              hex"ffffffff000000000000"], b"");
+        let wanted = wire.join([pg_message(b"P", b"\0SELECT $1, $2, $3\0\0\0")?,
+            pg_message(b"B", bind)?, pg_message(b"D", b"P\0")?, pg_message(b"E", hex"0000000000")?,
+            pg_message(b"S", b"")?], b"");
+        test.equal(postgres.request(cmd)?, wanted);
+        test.expect(is_err(postgres.request(db.Statement("", cmd.values))), "unchecked SQL record");
+        ok(())
+    })
+}
+
+// Every truncated prefix must fail before a successful field is returned.
+fn test_postgres_row_bounds() -> result<unit> {
+    let meta = pg_columns();
+    test.equal(postgres.columns(meta)?, ["v"]);
+    for i in 0..wire.len(meta) {
+        test.expect(is_err(postgres.columns(meta[..i])), "truncated column accepted");
+    }
+    let binary = wire.concat(meta[..wire.len(meta) - 1], hex"01");
+    test.expect(is_err(postgres.columns(binary)), "binary column labeled text");
+    let body = hex"0003ffffffff0000000000000003e78cab";
+    test.equal(postgres.data_row(body, 3)?, [none(), some(""), some("猫")]);
+    for i in 0..wire.len(body) {
+        test.expect(is_err(postgres.data_row(body[..i], 3)), "truncated cell accepted");
+    }
+    test.expect(is_err(postgres.data_row(body, 2)), "width");
+    for bad in [hex"0001fffffffe", hex"000100000001ff", hex"00010000000000", hex"000100000002c080"] {
+        test.expect(is_err(postgres.data_row(bad, 1)), "invalid length, text or trailing data");
+    }
+    ok(())
+}
+
+// Check each byte of the startup and query before returning a synthetic
+// response. A passwordless fixture sends no challenge.
+struct PgFixture(net.Listener listener, bytes login, list<(bytes, bytes)> steps);
+fn pg_server(PgFixture script) -> result<unit> {
+    let some(peer) = net.tcp_accept(script.listener, PG_MS)? else { return err("accept"); };
+    net.listener_close(script.listener);
+    let start = hex"00030000";
+    let body = wire.concat(start, b"user\0me\0database\0demo\0client_encoding\0UTF8\0\0");
+    let startup = pg_message(b"", body)?;
+    test.equal(net.tcp_read_exact(peer, wire.len(startup), PG_MS)?, some(startup));
+    net.tcp_write(peer, script.login, PG_MS)?;
+    for step in script.steps {
+        let (query, response) = step;
+        test.equal(net.tcp_read_exact(peer, wire.len(query), PG_MS)?, some(query));
+        net.tcp_write(peer, response, PG_MS)?;
+    }
+    net.tcp_finish(peer, PG_MS)?;
+    test.expect(net.tcp_read(peer, 1024, PG_MS)? == some(b""), "client sent unexpected data");
+    net.tcp_close(peer);
+    ok(())
+}
+
+// Require verified authentication for nonempty credentials. After an
+// invalid response, an alias of the same connection must also be closed.
+fn test_postgres_session() -> result<unit> {
+    let login = wire.concat(pg_message(b"R", hex"00000000")?, pg_message(b"Z", b"I")?);
+    let query = db.Statement("SELECT 7 AS v", []);
+    let command = postgres.request(query)?;
+    let result_bytes = wire.join([pg_message(b"1", b"")?, pg_message(b"2", b"")?,
+        pg_message(b"T", pg_columns())?, pg_message(b"D", hex"00010000000137")?,
+        pg_message(b"C", b"SELECT 1\0")?, pg_message(b"Z", b"I")?], b"");
+    let fault = pg_message(b"E", b"Mprivate_sentinel\0C23505\0\0")?;
+    let cases = [result_bytes, fault, pg_message(b"2", b"")?, hex"5400000003", hex"54ffffffff"];
+    for i in 0..list_len(cases) {
+        let room = net.tcp_listen("127.0.0.1:0")?;
+        let port = parse_int(text_split(room.address, ":")[1])?;
+        let jobs = task.group();
+        task.submit(jobs, PgFixture(room, login, [(command, cases[i])]), pg_server);
+        let server = db.local(port, "me", "demo", PG_MS)?;
+        if i == 0 {
+            let row = postgres.query(server, "", query)?;
+            test.equal(row, db.Table(["v"], [[some("7")]], 1));
+        } else {
+            let conn = postgres.connect(server, "")?;
+            let err(reason) = postgres.execute(conn, query, PG_MS) else { return err("bad response succeeded"); };
+            if i == 1 { test.equal(reason, "PostgreSQL SQLSTATE 23505"); }
+            test.expect(is_err(net.tcp_write(conn, b"x", PG_MS)), "connection remains usable");
+            postgres.close(conn);
+        }
+        let some(done) = task.next(jobs)? else { return err("missing server"); };
+        done?;
+    }
+    for reply in [login, pg_message(b"R", hex"00000003")?, pg_message(b"R", hex"0000000a00")?] {
+        let room = net.tcp_listen("127.0.0.1:0")?;
+        let jobs = task.group();
+        task.submit(jobs, PgFixture(room, reply, []), pg_server);
+        let server = db.local(parse_int(text_split(room.address, ":")[1])?, "me", "demo", PG_MS)?;
+        test.expect(is_err(postgres.connect(server, "fixture")), "authentication requirement ignored");
+        let some(done) = task.next(jobs)? else { return err("missing server"); };
+        done?;
+    }
+    let empty = db.Config(0, "me", "demo", 0);
+    test.expect(is_err(postgres.transaction(empty, "", [])), "empty transaction");
+    test.expect(is_err(postgres.transaction(empty, "", [db.Statement("", [])])), "invalid transaction");
+    ok(())
+}
+
+// A successful command returns to idle or stays inside the transaction.
+fn pg_completed(bytes tag, bytes state) -> result<bytes> {
+    ok(wire.join([pg_message(b"1", b"")?, pg_message(b"2", b"")?, pg_message(b"n", b"")?,
+        pg_message(b"C", tag)?, pg_message(b"Z", state)?], b""))
+}
+
+// The scripted peer observes every command including the final commit.
+// A server error must end the session before a commit reaches the wire.
+fn test_postgres_transactions() -> result<unit> {
+    trials(|n| {
+        let login = wire.concat(pg_message(b"R", hex"00000000")?, pg_message(b"Z", b"I")?);
+        let query = db.Statement("UPDATE notes SET label = $1", [some("label_" + int_text(n))]);
+        let rows = n % 800;
+        let tag = encoding.bytes("UPDATE " + int_text(rows) + "\0");
+        let batch = n % 4 < 2;
+        let fail = n % 4 == 1;
+        let mut steps = list<(bytes, bytes)>();
+        if batch {
+            let start = postgres.request(db.Statement("BEGIN", []))?;
+            push(steps, (start, pg_completed(b"BEGIN\0", b"T")?));
+        }
+        let response = if fail { pg_message(b"E", b"C22000\0\0")? }
+                       else { pg_completed(tag, if batch { b"T" } else { b"I" })? };
+        push(steps, (postgres.request(query)?, response));
+        if batch && !fail {
+            let commit = postgres.request(db.Statement("COMMIT", []))?;
+            push(steps, (commit, pg_completed(b"COMMIT\0", b"I")?));
+        }
+        let room = net.tcp_listen("127.0.0.1:0")?;
+        let server = db.local(parse_int(text_split(room.address, ":")[1])?, "me", "demo", PG_MS)?;
+        let jobs = task.group();
+        task.submit(jobs, PgFixture(room, login, steps), pg_server);
+        if batch {
+            let result_tables = postgres.transaction(server, "", [query]);
+            if fail { test.expect(is_err(result_tables), "commit after server error"); }
+            else {
+                let ok(tables) = result_tables else { return err("transaction failed"); };
+                test.equal(tables, [db.Table([], [], rows)]);
+            }
+        } else if n % 4 == 2 {
+            let connection = postgres.connect(server, "")?;
+            let table = postgres.execute(connection, query, PG_MS)?;
+            test.equal(table.affected, rows);
+            postgres.close(connection);
+        } else {
+            test.equal(postgres.query(server, "", query)?.affected, rows);
+        }
+        let some(done) = task.next(jobs)? else { return err("missing server"); };
+        done?;
+        ok(())
+    })
+}
+
+// Read one short frontend authentication message from the local peer.
+fn pg_input(net.Connection peer) -> result<bytes> {
+    let some(head) = net.tcp_read_exact(peer, 5, 60000)? else { return err("missing auth header"); };
+    let size = option_unwrap_or(encoding.read_uint_be(head, 1, 4), 0);
+    if wire.index(head, 0) != 112 || size < 5 || size > 512 { return err("invalid auth frame"); }
+    option_ok_or(net.tcp_read_exact(peer, size - 4, 60000)?, "missing auth data")
+}
+
+struct PgChallenge(net.Listener listener, int input);
+// Send a valid challenge and a deliberately wrong server signature for
+// the zero edge. Vary the invalid salt, work factor or nonce on other trials.
+fn pg_auth_fixture(PgChallenge script) -> result<unit> {
+    let some(peer) = net.tcp_accept(script.listener, PG_MS)? else { return err("accept"); };
+    net.listener_close(script.listener);
+    let body = wire.concat(hex"00030000", b"user\0me\0database\0demo\0client_encoding\0UTF8\0\0");
+    let startup = pg_message(b"", body)?;
+    test.equal(net.tcp_read_exact(peer, wire.len(startup), PG_MS)?, some(startup));
+    let methods = wire.concat(hex"0000000a", b"SCRAM-SHA-256\0\0");
+    net.tcp_write(peer, pg_message(b"R", methods)?, PG_MS)?;
+    let initial = pg_input(peer)?;
+    let some(prefix) = wire.find(initial, b"n,,n=,r=") else { return err("missing initial nonce"); };
+    let nonce = wire.utf8_lossy(initial[prefix + 8..]);
+    let n = script.input;
+    let suffix = "r=" + nonce + "server" + int_text(n);
+    let challenge = if n == 0 { suffix + ",s=YWJjZGVmZ2g=,i=4096" }
+        else if n % 3 == 0 { suffix + ",s=YWJjZGVmZ2g=,i=" + int_text(n % 4096) }
+        else if n % 3 == 1 { suffix + ",s=YQ==,i=4096" }
+        else { "r=" + nonce + ",s=YWJjZGVmZ2g=,i=4096" };
+    let continuation = wire.concat(hex"0000000b", encoding.bytes(challenge));
+    net.tcp_write(peer, pg_message(b"R", continuation)?, PG_MS)?;
+    if n == 0 {
+        let response = pg_input(peer)?;
+        test.expect(is_some(wire.find(response, b",p=")), "missing client proof");
+        let signature = encoding.base64(hex"0000000000000000000000000000000000000000000000000000000000000000");
+        let final_message = wire.concat(hex"0000000c", encoding.bytes("v=" + signature));
+        net.tcp_write(peer, pg_message(b"R", final_message)?, PG_MS)?;
+    }
+    net.tcp_finish(peer, PG_MS)?;
+    test.expect(net.tcp_read(peer, 1024, PG_MS)? == some(b""), "unexpected auth data");
+    net.tcp_close(peer);
+    ok(())
+}
+
+// The returned reason must identify the failed check without echoing a
+// challenge or a supplied credential.
+fn test_postgres_authentication() -> result<unit> {
+    trials(|n| {
+        let room = net.tcp_listen("127.0.0.1:0")?;
+        let jobs = task.group();
+        task.submit(jobs, PgChallenge(room, n), pg_auth_fixture);
+        let config = db.local(parse_int(text_split(room.address, ":")[1])?, "me", "demo", 60000)?;
+        let err(message) = postgres.connect(config, "synthetic") else { return err("unexpected login"); };
+        let some(done) = task.next(jobs)? else { return err("missing authentication fixture"); };
+        done?;
+        let want = if n == 0 { "unverified PostgreSQL server" }
+                   else if n % 3 == 2 { "missing server nonce" }
+                   else { "unsupported SCRAM work factor or salt" };
+        test.equal(message, want);
+        ok(())
+    })
+}

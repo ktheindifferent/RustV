@@ -109,6 +109,7 @@ check-standard: compiler build/rustv0 build/rustv2 build/sdl_slices.rs
 	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/plot.rv
 	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/dsp.rv
 	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/dotenv.rv
+	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/db.rv tests/contracts/stdlib/postgres.rv tests/contracts/stdlib/mysql.rv tests/contracts/stdlib/mssql.rv
 	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/ui.rv tests/contracts/stdlib/ui_canvas.rv tests/contracts/stdlib/datagrid.rv
 	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/devices.rv tests/contracts/stdlib/wire.rv tests/contracts/stdlib/modbus.rv tests/contracts/stdlib/mqtt.rv tests/contracts/stdlib/sensors.rv tests/contracts/stdlib/sensor_trace.rv
 	build/rustv1 check --fast examples/iot/climate_log.rv

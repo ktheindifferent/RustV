@@ -1,0 +1,178 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std bytes as wire;
+use std db;
+use std encoding;
+use std http;
+use std json;
+use std mssql;
+use std task;
+use std test;
+use std text;
+use std webapp;
+
+// Simulate Data API builder with strict method, path and argument checks.
+// Advertise a different origin so following a next link directly would fail.
+fn sql_api_route(http.Request request) -> result<http.Reply> {
+    let row = json.parse("{\"value\":[{\"id\":7}]}")?;
+    if is_some(http.request_header(request, "authorization")) { return http.plain(400, "unexpected credential"); }
+    if request.method == "GET" && request.path == "/api/Books" {
+        let pairs = http.query_pairs(request)?;
+        if webapp.single(pairs, "$select")? != some("id,name") || webapp.single(pairs, "$first")? != some("10") {
+            return http.plain(400, "bad query");
+        }
+        if webapp.single(pairs, "$after")? == some("abc+/==") { return http.json_reply(200, row); }
+        return http.json_reply(200, json.parse("{\"value\":[],\"nextLink\":\"https://example.invalid/other?$after=abc%2B%2F%3D%3D\"}")?);
+    }
+    if request.path == "/api/Books/id/7" {
+        if request.method == "GET" { return http.json_reply(200, row); }
+        if request.method == "DELETE" { return http.reply(204, "text/plain", b""); }
+        if request.method == "PATCH" && http.request_header(request, "if-match") == some("*") {
+            return http.json_reply(200, row);
+        }
+    }
+    if request.method == "POST" && (request.path == "/api/Books" || request.path == "/api/Find") {
+        let object = http.request_json(request)?;
+        let some(name) = json.get(object, "name") else { return http.plain(400, "name"); };
+        if is_some(json.text(name)) { return http.json_reply(201, row); }
+    }
+    http.plain(404, "private_sentinel")
+}
+
+// Bind on an ephemeral loopback port, never use a deployed service.
+fn sql_api_serve(http.Listener listener) -> result<unit> {
+    http.serve(listener, 0, sql_api_route)
+}
+
+// Exercise all operations over actual HTTP. Credential-bearing requests
+// must be rejected before an insecure connection can be made.
+fn test_mssql_api() -> result<unit> {
+    let server = http.listen("127.0.0.1:0", 512)?;
+    let jobs: task.Group<result<unit>> = task.group();
+    task.submit(jobs, server, sql_api_serve);
+    let root = "http://" + server.address + "/api/";
+    test.expect(is_err(mssql.client(root, some("test_token"), 1000)), "insecure bearer");
+    test.expect(is_err(mssql.client("https://example.org/api", some("a\r\nb"), 1000)), "header injection");
+    test.expect(is_err(mssql.client("http://example.org", none(), 1000)), "nonlocal HTTP");
+    let service = mssql.client(root, none(), 5000)?;
+    let first = mssql.select_rows(service, "Books", ["id", "name"], 10, none())?;
+    test.equal(first.after, some("abc+/=="));
+    let second = mssql.select_rows(service, "Books", ["id", "name"], 10, first.after)?;
+    test.equal(list_len(second.items), 1);
+    test.equal(second.after, none());
+    let object = json.parse("{\"name\":\"abc\"}")?;
+    test.equal(list_len(mssql.get_row(service, "Books", "id", "7")?.items), 1);
+    test.equal(list_len(mssql.insert_row(service, "Books", object)?.items), 1);
+    test.equal(list_len(mssql.update_row(service, "Books", "id", "7", object)?.items), 1);
+    test.equal(list_len(mssql.delete_row(service, "Books", "id", "7")?.items), 0);
+    test.equal(list_len(mssql.procedure(service, "Find", object)?.items), 1);
+    let err(message) = mssql.get_row(service, "Books", "id", "9") else { return err("missing row accepted"); };
+    test.equal(message, "SQL API returned HTTP 404");
+    for key in ["..", "", "/", "1?x", "%2f", "a#b"] {
+        test.expect(is_err(mssql.delete_row(service, "Books", "id", key)), "unsafe entity path");
+    }
+    test.expect(is_err(mssql.page(json.parse("{\"value\":[],\"nextLink\":\"?$after=a&$after=b\"}")?)), "duplicate cursor");
+    task.cancel_group(jobs);
+    ok(())
+}
+
+// Construct a TDS response fragment independently from the SDK encoder.
+fn tds_piece(int serial, int last, bytes data) -> result<bytes> {
+    ok(wire.join([hex"04", encoding.uint_le(last, 1)?, encoding.uint_be(8 + wire.len(data), 2)?,
+                  hex"0023", encoding.uint_le(serial, 1)?, b"\0", data], b""))
+}
+
+// Split at every byte boundary, including inside UTF-16 and DONE fields.
+// Exercise both ROW and NBCROW, negative numbers, Unicode, null and empty.
+fn test_mssql_response() -> result<unit> {
+    let meta = hex"81020000000000000038016900000000000100e720000904d00034017400";
+    let rows = hex"d1ffffffff04003dd83aded20202000000d1030000000000";
+    let done = hex"fd100000000300000000000000";
+    let payload = wire.join([meta, rows, done], b"");
+    for i in 1..wire.len(payload) {
+        let first = tds_piece(1, 0, payload[..i])?;
+        let last = tds_piece(2, 1, payload[i..])?;
+        let table = mssql.reply([first, last])?;
+        test.equal(table.columns, ["i", "t"]);
+        test.equal(table.affected, 3);
+        test.equal(db.cell(table, 0, "i")?, some("-1"));
+        test.equal(db.cell(table, 0, "t")?, some("😺"));
+        test.equal(db.cell(table, 1, "t")?, none());
+        test.equal(db.cell(table, 2, "t")?, some(""));
+        test.expect(is_err(mssql.reply([last, first])), "sequence gap");
+        test.expect(is_err(mssql.reply([tds_piece(1, 1, payload[..i])?])), "accepted truncated token");
+    }
+    test.expect(is_err(mssql.reply([tds_piece(1, 1, hex"aa00")?])), "accepted server error");
+    test.expect(is_err(mssql.reply([tds_piece(1, 1, hex"fd020000000000000000000000")?])), "accepted DONE error");
+    ok(())
+}
+
+// Use a supplementary Unicode character and a value longer than one packet.
+fn test_mssql_rpc() -> result<unit> {
+    let command = db.statement("SELECT @p1, @p2", [some(text.repeat("😺", 300)), none()])?;
+    let packets = mssql.rpc(command, 512)?;
+    test.expect(list_len(packets) > 1, "expected fragmented RPC");
+    for i, packet in packets {
+        test.equal(wire.index(packet, 0), 3);
+        test.equal(wire.index(packet, 1), if i + 1 == list_len(packets) { 1 } else { 0 });
+        test.equal(wire.index(packet, 6), i + 1);
+        test.equal(encoding.read_uint_be(packet, 2, 2), some(wire.len(packet)));
+    }
+    let excess = db.statement("SELECT @p1", [some(text.repeat("😺", 2001))])?;
+    test.expect(is_err(mssql.rpc(excess, 4096)), "incorrect surrogate count");
+    test.expect(is_err(mssql.rpc(command, 511)), "undersized packets");
+    ok(())
+}
+
+// A generated request varies the value, the packet size and the split
+// point of a valid reply. Every strict prefix of the final packet fails.
+fn test_mssql_packet_trials() -> result<unit> {
+    trials(|n| {
+        let id = n % 0x80000000;
+        let text_value = text.repeat("😺", n % 880) + int_text(id);
+        let command = db.statement("SELECT @p1", [some(text_value)])?;
+        let cap = 512 + n % 1200;
+        let request = mssql.rpc(command, cap)?;
+        for packet in request {
+            test.expect(wire.len(packet) <= cap, "exceeded packet size");
+        }
+        let column = hex"81010000000000000038016900d1";
+        let done = hex"fd100000000100000000000000";
+        let payload = wire.join([column, encoding.uint_le(id, 4)?, done], b"");
+        let cut = 1 + draw(n, 1) % (wire.len(payload) - 1);
+        let head = tds_piece(1, 0, payload[..cut])?;
+        let tail = tds_piece(2, 1, payload[cut..])?;
+        test.equal(db.scalar(mssql.reply([head, tail])?)?, some(int_text(id)));
+        test.expect(is_err(mssql.reply([head, tail[..n % wire.len(tail)]])), "short final packet");
+        test.expect(is_err(mssql.reply([head, head, tail])), "repeated packet");
+        ok(())
+    })
+}
+
+// Cycle through the public service operations with generated input. Keep
+// a single listener for all trials and clean it up even after a failure.
+fn test_mssql_request_trials() -> result<unit> {
+    let server = http.listen("127.0.0.1:0", 512)?;
+    let jobs: task.Group<result<unit>> = task.group();
+    task.submit(jobs, server, sql_api_serve);
+    let root = "http://" + server.address + "/api";
+    let outcome = trials(|n| {
+        let service = mssql.client(root, none(), 5000 + n % 1000)?;
+        let value = json.value(sample_text(n))?;
+        let object = json.parse("{\"name\":" + json.encode(value) + "}")?;
+        let page = match n % 6 {
+            0 { mssql.get_row(service, "Books", "id", "7")? }
+            1 { mssql.insert_row(service, "Books", object)? }
+            2 { mssql.update_row(service, "Books", "id", "7", object)? }
+            3 { mssql.delete_row(service, "Books", "id", "7")? }
+            4 { mssql.procedure(service, "Find", object)? }
+            _ { mssql.select_rows(service, "Books", ["id", "name"], 10, some("abc+/=="))? }
+        };
+        test.equal(list_len(page.items), if n % 6 == 3 { 0 } else { 1 });
+        test.expect(is_err(mssql.get_row(service, "Books", "id", "/" + int_text(n))), "path escaped");
+        let invalid = json.parse("{\"value\":[],\"nextLink\":\"?$after=" + int_text(n) + "&$after=x\"}")?;
+        test.expect(is_err(mssql.page(invalid)), "ambiguous continuation");
+        ok(())
+    });
+    task.cancel_group(jobs);
+    outcome
+}

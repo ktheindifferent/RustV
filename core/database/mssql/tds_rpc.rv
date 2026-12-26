@@ -1,0 +1,100 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// TDS 7.4 RPC packets for an already authenticated, idle, auto-commit
+// session. The owner of that session provides transport and encryption.
+use std bytes as buf;
+use std db;
+use std encoding;
+use std text;
+use std unicode;
+
+// Encode a bounded NVARCHAR in little-endian UTF-16, counting surrogate
+// pairs as two code units. The on-wire data length is a byte count.
+fn _wide(text value) -> result<bytes> {
+    if text.byte_len(value) > 16000 || unicode.utf16_len(value) > 4000 {
+        return err("TDS NVARCHAR exceeds 4000 UTF-16 units");
+    }
+    let mut data = list<int>();
+    for unit in unicode.utf16(value) {
+        let code = option_unwrap_or(to_int(unit), 0);
+        push(data, code & 255);
+        push(data, code >> 8);
+    }
+    option_ok_or(buf.from_octets(data), "invalid TDS text")
+}
+
+// Each RPC argument has an independent name, type and value length.
+// Use NVARCHAR(4000) with a Unicode collation and the explicit NULL marker.
+fn _parameter(text name, option<text> value) -> result<bytes> {
+    let label = _wide(name)?;
+    let head = [encoding.uint_le(buf.len(label) / 2, 1)?, label, hex"00e7401f0904d00034"];
+    let mut parts = head;
+    if let some(item) = value {
+        let raw = _wide(item)?;
+        push(parts, encoding.uint_le(buf.len(raw), 2)?);
+        push(parts, raw);
+    } else { push(parts, hex"ffff"); }
+    ok(buf.join(parts, b""))
+}
+
+// Encode an sp_executesql request. The first two positional parameters
+// contain the statement and declarations. Bind @p1, @p2, ... by name.
+// Use the packet size negotiated by the session, including each header.
+fn rpc(db.Statement command, int packet_size) -> result<list<bytes>> {
+    let query = db.statement(command.sql, command.values)?;
+    if packet_size < 512 || packet_size > 32767 { return err("invalid TDS packet size"); }
+    if list_len(query.values) > 128 { return err("too many TDS parameters"); }
+    let mut declarations = list<text>();
+    let mut parameters = list<bytes>();
+    for index, value in query.values {
+        let name = db.placeholder(db.Dialect::SqlServer, index + 1)?;
+        push(declarations, name + " nvarchar(4000)");
+        push(parameters, _parameter(name, value)?);
+    }
+    // ALL_HEADERS contains the auto-commit transaction descriptor and one
+    // outstanding request. The numeric procedure id for sp_executesql is 10.
+    let prefix = hex"16000000120000000200000000000000000001000000ffff0a000000";
+    let sql = _parameter("", some(query.sql))?;
+    let signature = _parameter("", some(text_join(declarations, ", ")))?;
+    let data = buf.join([prefix, sql, signature, buf.join(parameters, b"")], b"");
+    let mut packets = list<bytes>();
+    let mut start = 0;
+    while start < buf.len(data) {
+        let room = packet_size - 8;
+        let left = buf.len(data) - start;
+        let n = if left > room { room } else { left };
+        let flags = if left == n { 1 } else { 0 };
+        let sequence = (list_len(packets) + 1) & 255;
+        let packet = buf.join([encoding.uint_be(3, 1)?, encoding.uint_be(flags, 1)?,
+            encoding.uint_be(n + 8, 2)?, b"\0\0", encoding.uint_be(sequence, 1)?,
+            b"\0", data[start..start + n]], b"");
+        push(packets, packet);
+        start += n;
+    }
+    ok(packets)
+}
+
+// Validate the complete response envelope before reading column metadata.
+// Packet identifiers wrap at 256 and the final packet alone must carry EOM.
+fn reply(list<bytes> packets) -> result<db.Table> {
+    let count = list_len(packets);
+    if count == 0 || count > 32768 { return err("invalid TDS packet count"); }
+    let mut budget = 16777216;
+    let mut data = list<bytes>();
+    let mut session = none();
+    for i, packet in packets {
+        let n = buf.len(packet);
+        if n < 9 || n > 32767 || n > budget || buf.index(packet, 0) != 4 ||
+           encoding.read_uint_be(packet, 2, 2) != some(n) || buf.index(packet, 7) != 0 {
+            return err("invalid TDS packet header");
+        }
+        let server = encoding.read_uint_be(packet, 4, 2);
+        if i == 0 { session = server; }
+        let status = if i + 1 == count { 1 } else { 0 };
+        if session != server || buf.index(packet, 1) != status || buf.index(packet, 6) != ((i + 1) & 255) {
+            return err("out of sequence TDS response");
+        }
+        budget -= n;
+        push(data, packet[8..]);
+    }
+    _tokens(buf.join(data, b""))
+}
