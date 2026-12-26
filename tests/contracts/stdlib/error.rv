@@ -166,3 +166,29 @@ fn test_error_system_cause_and_description() -> result<unit> {
         ok(())
     })
 }
+
+fn test_error_trace_sites() -> result<unit> {
+    let anchor = error.here();
+    test.expect(anchor.source != "" && anchor.line > 0 && anchor.column > 0,"missing source site");
+    trials(|n| {
+        let base = error.with_code(error.new("input"),int_text(n));
+        let given = error.position(sample_text(n),n,draw(n,1));
+        let original = error.at(base,given);
+        let failed: result<int,error.Error> = err(original);
+        let message = sample_text(draw(n,2));
+        let err(outer) = error.trace(failed,message) else { return err("lost cause"); };
+        let some(site) = error.location(outer) else { return err("missing trace"); };
+        test.equal(site.source,anchor.source);
+        test.expect(site.line > anchor.line && site.column > 0,"wrong trace position");
+        test.equal(error.message(outer),message);
+        test.equal(error.depth(outer),2);
+        test.expect(!is_some(error.code(outer)),"code belongs to the cause");
+        let some(cause) = error.cause(outer) else { return err("missing cause"); };
+        test.equal(error.location(cause),some(given));
+        test.equal(error.location(original),some(given));
+        test.equal(error.code(cause),some(int_text(n)));
+        let passed: result<int,error.Error> = ok(n);
+        test.equal(error.into_text(error.trace(passed,message))?,n);
+        ok(())
+    })
+}

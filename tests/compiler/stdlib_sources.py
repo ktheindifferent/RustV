@@ -29,8 +29,8 @@ def main():
     # Constructors, private helpers and host-only entry points do not
     # inflate the count of functions defined in RustV.
     assert "binary.Decoder" not in found and "encoding._hex" not in found
-    assert len(functions["error"]["rustv"]) == 21
-    assert set(functions["error"]["other"]) == {"error.here", "error.trace"}
+    assert {"error.here", "error.trace"} <= set(functions["error"]["rustv"])
+    assert not functions["error"]["other"]
     assert {"http.client", "http.read_bytes", "http.read_text", "http.read_chunk",
             "http.close"} <= set(functions["http"]["rustv"])
     assert not functions["http"]["other"]
@@ -210,6 +210,8 @@ def main():
     assert not any(item["name"] == "csv.Reader" for item in api)
     assert {"csv.columns", "csv.encode", "csv.encode_with", "csv.decode", "csv.decode_with"} <= set(
         functions["csv"]["rustv"])
+    sites = {item["name"]: item["args"] for item in api if item["name"] in ("error.here", "error.trace")}
+    assert sites == {"error.here": [], "error.trace": ["outcome", "message"]}
     clock = {item["name"]: (item["args"], item["types"]) for item in api
              if item["name"] in ("test.advance", "test.event")}
     assert clock == {"test.advance": (["milliseconds"], ["int"]), "test.event": (["name"], ["text"])}

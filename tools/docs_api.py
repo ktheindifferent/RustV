@@ -130,6 +130,7 @@ RUSTV_MODULES = ("algorithms", "archive", "arduino", "atlas", "audio", "autodiff
 # Take the user-facing parameter names and types from the SDK adapter
 # while retaining the RustV implementation for source links and tests.
 ADAPTER_SIGNATURES = {
+    "error.here", "error.trace",
     "sdl.load_wav", "sdl.save_wav", "sdl.audio_stream", "sdl.push_audio", "sdl.finish_audio",
     "sdl.remap_audio", "sdl.convert_audio",
     "sdl.memory", "sdl.writer", "sdl.tell", "sdl.stream_size", "sdl.seek", "sdl.contents",
@@ -584,14 +585,14 @@ def collect(*, records=None, rustv_functions=None):
         else:
             source = (STDLIB / f"{group}.rs").read_text()
         add_rust(group, source, "standard", directory)
-        for path in sources.get(group, ()):
-            add_rustv(group, rustv_exports(path, group, records))
-        for record in READ_ONLY.get(group, ()):
-            del index[f"{group}.{record}"]
         if group == "error":
             # The compiler inserts a source location at each call site.
             add(group, [("here", [], [], "Location"),
                         ("trace", ["outcome", "message"], ["Result<T,Error>", "String"], "Result<T,Error>")])
+        for path in sources.get(group, ()):
+            add_rustv(group, rustv_exports(path, group, records))
+        for record in READ_ONLY.get(group, ()):
+            del index[f"{group}.{record}"]
         if group == "time":
             add(group, [("sleep", ["ms"], ["int"], "unit")])
         if not any(item["module"] == group for item in index.values()):

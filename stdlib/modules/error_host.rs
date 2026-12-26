@@ -53,8 +53,12 @@ impl Eq for rv_Location {}
 
 // The compiler supplies a constant site. Only materialize the location
 // when the result contains an error.
+fn owned_site(site: (&str, u64, u64)) -> (String, u64, u64) {
+    (site.0.to_owned(), site.1, site.2)
+}
+
 pub fn here(site: (&str, u64, u64)) -> rv_Location {
-    rv_position(site.0.to_owned(), site.1, site.2)
+    rv_here(owned_site(site))
 }
 
 pub fn trace<T>(
@@ -62,5 +66,5 @@ pub fn trace<T>(
     message: String,
     site: (&str, u64, u64),
 ) -> Result<T, Error> {
-    outcome.map_err(|cause| rv_at(rv_context(cause, message), here(site)))
+    outcome.map_err(|cause| rv_trace(cause, message, owned_site(site)))
 }

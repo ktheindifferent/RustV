@@ -15,8 +15,12 @@ fn new(text message) -> error.Error {
     store(_Detail(message, none(), none(), none(), none(), none()), none())
 }
 
+fn _context(error.Error cause, text message, option<Location> site) -> error.Error {
+    store(_Detail(message, none(), none(), none(), site, some(cause)), none())
+}
+
 fn context(error.Error cause, text message) -> error.Error {
-    store(_Detail(message, none(), none(), none(), none(), some(cause)), none())
+    _context(cause, message, none())
 }
 
 fn cause(error.Error error) -> option<error.Error> { detail(error).cause }
@@ -31,6 +35,19 @@ fn with_code(error.Error error, text code) -> error.Error {
 
 fn position(text source, int line, int column) -> Location {
     Location(source, line, column)
+}
+
+// The compiler passes a constant source site separately from the
+// public arguments. Its filename is only copied when a location is used.
+fn here((text,int,int) site) -> Location {
+    let (source,line,column) = site;
+    position(source,line,column)
+}
+
+// The adapter passes just the failing branch. Store a single new layer
+// with its location already set and keep the original cause shared.
+fn trace(error.Error cause, text message, (text,int,int) site) -> error.Error {
+    _context(cause, message, some(here(site)))
 }
 
 fn location(error.Error error) -> option<Location> { detail(error).location }
