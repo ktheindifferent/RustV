@@ -722,6 +722,13 @@ over two minutes and 3 GiB during native compilation. The small functions
 leave only dispatch in that match. Keep fixed sweeps outside the trial
 markers so a single failing input replays independently.
 
+Run `python3 tests/compiler/compiler_fuzz.py --inference --native --seed 900000 --cases 384`
+for generated type holes and concrete conflicts. Build the expected
+spans from the UTF-8 source before invoking a stage. Keep the 63, 64,
+65 and 80 variable cases in the corpus. A literal and its outer call
+share one diagnostic. All stages must accept the controls and produce
+identical code. `make check-bootstrap` runs a shorter sample.
+
 Run `python3 tests/compiler/compiler_fuzz.py --calls --native --seed 18100000 --cases 190`
 to compare call acceptance, emitted code and diagnostics across stages.
 `generate_calls` and `generate_constructors` use the same byte marker

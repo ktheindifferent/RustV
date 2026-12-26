@@ -3172,6 +3172,27 @@ A type parameter already names a complete type. The checker must flag
 generated declaration on all three stages with
 `python3 tests/compiler/compiler_fuzz.py --declarations --native --seed 20572935 --cases 1`.
 
+## Compare type inference across compiler stages
+
+```sh
+python3 tests/compiler/compiler_fuzz.py --inference --native --seed 900000 --cases 384
+python3 tests/compiler/compiler_fuzz.py --inference --seed 900094 --cases 1
+```
+
+The fuzzer builds small programs around empty lists, option and result
+literals, generic calls and stored functions. Later uses through aliases
+can supply a missing type. The generator predicts which programs should
+compile and checks the emitted code across stages. `--native` adds a
+native type check for each distinct accepted program. It never runs the
+generated code.
+
+For a rejected program, the test checks the diagnostic code, message,
+help, byte range, line and Unicode column. A concrete mismatch should
+take priority over an unrelated unresolved type. Seed 900094 creates
+65 unresolved variables. The first 64 should get one diagnostic each,
+even when an enclosing generic call depends on the same variable.
+Use seeds 900190, 900382 and 900286 for 63, 64 and 80 variables.
+
 ## Compare numeric literals across compiler stages
 
 ```sh

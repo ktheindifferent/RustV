@@ -349,6 +349,121 @@ def marked_case(head, source, message="", hint="", code=None):
     return marked_program(head + source + " }\n", message, help_lines, code)
 
 
+def generate_inference(seed):
+    """Predict holes or type conflicts from the construction, before checking any stage."""
+    rng = random.Random(seed)
+    head = (f"// inference seed {seed}\n"
+            "fn keep<T>(T x) -> T { x }\n"
+            "fn empty<T>() -> list<T> { list<T>() }\n"
+            "fn size<T, U>() -> int { 3 }\n"
+            'fn sample() { let mark = "雪🌱"; ')
+    mode, slot = seed % 3, (seed // 3) % 8
+    name = rng.choice(("item", "bucket", "entry", "chosen"))
+    kinds = [("int", str(rng.randrange(1000))), ("bool", rng.choice(("true", "false"))), ("text", '"é"')]
+    kind, value = rng.choice(kinds)
+
+    if mode == 2:
+        # An unrelated hole must not displace a concrete disagreement.
+        # The outer expression owns the span, the leaf types own the message.
+        actual, token = rng.choice(kinds[:2])
+        want = "int" if actual == "bool" else "bool"
+        found = f"@{token}@"
+        whole = want
+        for _ in range(rng.randrange(6)):
+            inner = found.replace("@", "")
+            frame = rng.choice(("keep", "some", "list"))
+            if frame == "list":
+                found, whole = f"@[@{inner}]", f"list<{whole}>"
+            else:
+                found = f"@{frame}@({inner})"
+                if frame == "some":
+                    whole = f"option<{whole}>"
+        if rng.randrange(2):
+            head += "let loose = none(); "
+        source = head + f"let {name}: {whole} = {found}; }}\n"
+        return marked_program(source, f"expected `{want}`, found `{actual}`", code="E0308")
+
+    if mode == 1 and (seed // 3) % 32 == 31:
+        # Put a literal under an inferred call. Each needs one diagnostic,
+        # even though the same unresolved slot occurs in the call as well.
+        count = (63, 80, 64, 65)[(seed // 96) % 4]
+        expected = []
+        for index in range(count):
+            variable = f"open_{index}"
+            token, suffix, label = rng.choice((("none", "()", "option<_>"), ("[", "]", "list<_>")))
+            head += f"let {variable} = keep("
+            start = len(head.encode())
+            head += token + suffix + ");\n    "
+            message = f"cannot infer a complete type for `{label}`"
+            hint = f"give `{variable}` a concrete type or supply explicit type arguments"
+            expected.append(("E0282", message, [hint], start, start + len(token)))
+        return head + "}\n", expected[:64]
+
+    concrete = rng.choice(("int", "bool", "text"))
+    give = f"give `{name}` a concrete type"
+    call_help = "supply explicit type arguments with ::<...>"
+    if slot == 6:
+        # A generic argument absent from the result cannot be solved
+        # with a local annotation. Only a type at the call can solve it.
+        index = rng.randrange(2)
+        args = [kind, concrete]
+        leaf = args[index] if not mode else "_"
+        args[index] = rng.choice((leaf, f"list<{leaf}>", f"option<{leaf}>"))
+        source = f"let {name} = size::<{args[0]},{args[1]}@>@();"
+        message, hint = f"cannot infer type argument {index + 1} at this call", call_help
+    elif slot == 5:
+        spelling = rng.choice(("@keep@", "@keep@::<_>"))
+        source = f"let {name} = {spelling}; let alias = {name};"
+        if not mode:
+            source += f" let typed: fn({kind}) -> {kind} = alias;"
+        message, hint = "cannot infer type argument 1 for this function value", give
+    else:
+        # Build expressions with exactly one unsolved type variable. A
+        # later use through a chain of aliases either supplies it or is
+        # omitted. Nesting changes the final type but not the error site.
+        choices = [
+            ("@none@()", f"option<{concrete}>", "option<_>"),
+            ("@[@]", f"list<{concrete}>", "list<_>"),
+            (f"@ok@({value})", f"result<{kind},{concrete}>", f"result<{kind}, _>"),
+            (f"@err@({value})", f"result<{concrete},{kind}>",
+             "result<_>" if kind == "text" else f"result<_, {kind}>"),
+            ("@empty@()", f"list<{concrete}>", ""),
+        ]
+        expr, complete, hole = rng.choice(choices) if slot == 7 else choices[slot]
+        for _ in range(rng.randrange(5)):
+            wrapper = rng.choice(("keep", "some", "list", "tuple"))
+            if wrapper == "keep":
+                expr = f"keep({expr})"
+            elif wrapper == "some":
+                expr, complete = f"some({expr})", f"option<{complete}>"
+            elif wrapper == "list":
+                expr, complete = f"[{expr}]", f"list<{complete}>"
+            else:
+                expr, complete = f"({expr},true)", f"({complete},bool)"
+        # list_len discards the element type, so annotating its result cannot help.
+        hidden = mode == 1 and slot == 7
+        if hidden:
+            expr = f"list_len([{expr}])"
+        source = f"let {name} = {expr};"
+        last = name
+        for index in range(rng.randrange(4)):
+            source += f" let step_{index} = {last};"
+            last = f"step_{index}"
+        if not mode:
+            source += f" let typed: {complete} = {last};"
+        if hole:
+            message = f"cannot infer a complete type for `{hole}`"
+            hint = ("add a type annotation or explicit type arguments" if hidden
+                    else give + " or supply explicit type arguments")
+        else:
+            message = "cannot infer type argument 1 at this call"
+            hint = call_help if hidden else call_help + " or " + give
+    program = head + source + " }\n"
+    if not mode:
+        return program.replace("@", ""), None
+    return marked_program(program, message, [hint], "E0282")
+
+
 def generate_calls(seed):
     rng = random.Random(seed)
     head = (f"// call seed {seed}\n"
@@ -615,9 +730,12 @@ def generate_shapes(seed):
 
 
 def exercise(root, drivers, seed, declarations=False, floats=False, records=False, arguments=False, modules=(),
-             shapes=False, constructors=False, calls=False, imports=False):
+             shapes=False, constructors=False, calls=False, imports=False, inference=False):
     expected = None
-    if imports:
+    if inference:
+        text, expected = generate_inference(seed)
+        edits = expected is not None
+    elif imports:
         text, expected = generate_imports(seed)
         edits = expected is not None
         if seed % 2:
@@ -651,13 +769,14 @@ def exercise(root, drivers, seed, declarations=False, floats=False, records=Fals
             rows = response["diagnostics"]
             assert response["ok"] == (not rows) == (proc.returncode == 0), response
             assert len(rows) <= 64 and (edits or not rows), rows
-            if (constructors or calls or imports) and expected:
-                assert len(rows) == 1, (driver, expected, response)
-                issue = rows[0]
-                at = issue["location"]
-                assert issue["severity"] == "error" and Path(at["path"]) == path, issue
-                actual = (issue["code"], issue["message"], issue["help"], at["start"], at["end"])
-                assert actual == expected, (driver, expected, response)
+            if (constructors or calls or imports or inference) and expected:
+                wanted = expected if isinstance(expected, list) else [expected]
+                assert len(rows) == len(wanted), (driver, wanted, response)
+                for issue, target in zip(rows, wanted):
+                    at = issue["location"]
+                    assert issue["severity"] == "error" and Path(at["path"]) == path, issue
+                    actual = (issue["code"], issue["message"], issue["help"], at["start"], at["end"])
+                    assert actual == target, (driver, target, actual)
             elif shapes and expected:
                 actual = [(row["code"], row["message"], row["location"]["start"], row["location"]["end"])
                           for row in rows]
@@ -686,7 +805,7 @@ def exercise(root, drivers, seed, declarations=False, floats=False, records=Fals
                 assert at["column"] == len(prefix.rsplit("\n", 1)[-1]) + 1, row
             assert baseline is None or baseline == response, (driver, baseline, response)
             baseline = response
-            if (floats or records or arguments or modules or shapes or constructors or calls) and response["ok"]:
+            if (floats or records or arguments or modules or shapes or constructors or calls or inference) and response["ok"]:
                 # Compare lowering in addition to the frontend diagnostics.
                 emit = ["emit-sync", "--inline"] if floats else ["emit-module"]
                 subprocess.run([driver, *emit, path, *modules, "-o", output],
@@ -746,6 +865,7 @@ def main():
     corpus.add_argument("--shapes", action="store_true", help="check nested generic declarations and bound locations")
     corpus.add_argument("--constructors", action="store_true", help="check variant payloads, field hints and matches")
     corpus.add_argument("--calls", action="store_true", help="check labels, default arguments and call diagnostics")
+    corpus.add_argument("--inference", action="store_true", help="check inferred types, holes and diagnostic limits")
     cli.add_argument("--native", action="store_true",
                      help="also type-check each distinct accepted case with the last native driver")
     cli.add_argument("--seed", type=int, default=1000)
@@ -761,7 +881,7 @@ def main():
         modules = import_modules(root) if args.imports else field_modules(root) if args.fields else ()
         results = pool.map(lambda seed: exercise(root, args.drivers, seed, args.declarations, args.floats,
                                                  args.records, args.arguments, modules, args.shapes, args.constructors,
-                                                 args.calls, args.imports), seeds)
+                                                 args.calls, args.imports, args.inference), seeds)
         total = 0
         distinct = {}
         for seed, text in zip(seeds, results):
@@ -772,7 +892,7 @@ def main():
                 # The seed comment is the only difference between many
                 # pristine samples. Keep the first seed for reproduction.
                 distinct.setdefault(text.partition("\n")[2], (seed, text))
-        if args.arguments or modules or args.shapes or args.constructors or args.calls:
+        if args.arguments or modules or args.shapes or args.constructors or args.calls or args.inference:
             check_sample_groups(root, args.drivers[-1], distinct.values(), modules)
         elif args.floats or args.records:
             # Each case declares a single item. Use unique names within
