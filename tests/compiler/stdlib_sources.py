@@ -208,6 +208,9 @@ def main():
     assert not any(item["name"] == "csv.Reader" for item in api)
     assert {"csv.columns", "csv.encode", "csv.encode_with", "csv.decode", "csv.decode_with"} <= set(
         functions["csv"]["rustv"])
+    clock = {item["name"]: (item["args"], item["types"]) for item in api
+             if item["name"] in ("test.advance", "test.event")}
+    assert clock == {"test.advance": (["milliseconds"], ["int"]), "test.event": (["name"], ["text"])}
     typed = {item["name"]: item for item in api if item["name"].startswith("csv.")}
     assert typed["csv.columns"]["args"] == []
     assert typed["csv.columns"]["returns"] == "list<text>"

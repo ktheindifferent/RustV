@@ -155,6 +155,7 @@ ADAPTER_SIGNATURES = {
     "git.working_files", "git.worktrees", "git.blob_size",
     "git.head", "git.bounded_head", "git.limits",
     "test.expect", "test.equal", "test.not_equal", "test.close", "test.close64",
+    "test.advance", "test.event",
     "http.client", "http.read_bytes", "http.read_text", "http.read_chunk", "http.close",
     "http.listen", "http.serve",
     "net.ws_connect", "net.ws_accept",
