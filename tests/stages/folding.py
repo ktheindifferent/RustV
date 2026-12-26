@@ -48,6 +48,9 @@ fn product() -> u16 { 32768u16 * 2u16 }
 fn divide() -> int { 2 / 0 }
 fn remainder() -> int { 4 % 0 }
 fn mixed(int x) -> int { x + 2 * 3 + 4 }
+fn both_sides(int x) -> int { 2 * 3 + x + 5 * 7 }
+fn late_overflow() -> u8 { 10u8 * 5u8 + 15u8 * 14u8 }
+fn dynamic_shift(int x) -> bool { 1 << 7 == x + 2 * 5 }
 """ + "fn long_chain() -> int { " + " + ".join(["1"] * 6000) + " }\n")
     output = work / "fold.rs"
     bodies = []
@@ -59,7 +62,9 @@ fn mixed(int x) -> int { x + 2 * 3 + 4 }
         for i, (_, expr, expected) in enumerate(samples):
             assert values.get(str(i)) == expected, (compiler, i, expr, expected, values.get(str(i)))
         for retained in ("RvAdd::rv_plus(255u8,1u8)", "(0u64 - 1u64)", "(32768u16 * 2u16)",
-                         "(2u64 / 0u64)", "(4u64 % 0u64)", "rv_plus(p_x,6u64)", "6000u64"):
+                         "(2u64 / 0u64)", "(4u64 % 0u64)", "rv_plus(p_x,6u64)", "6000u64",
+                         "rv_plus(RvAdd::rv_plus(6u64,p_x),35u64)", "rv_plus(50u8,210u8)",
+                         "128u64 == RvAdd::rv_plus(p_x,10u64)"):
             assert retained in body, (compiler, retained)
     assert len(set(bodies)) == 1
 print(f"Verified {len(samples)} constant results, long chains, overflow and evaluation order")

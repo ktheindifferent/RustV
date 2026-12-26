@@ -11,7 +11,7 @@ use super::{infix_at, operator_level, FlowOp, Parser, Result, Scope, PREFIX};
 #[cfg(rv_scanner)]
 use super::super::scanner::{
     binary_expression as emit, reductions, rv_BinaryStep as Step, rv_binary_pair as pair,
-    rv_fold_operation as fold,
+    rv_folded_literal as folded_literal, rv_literal_expression as literal_expression,
 };
 
 #[derive(Clone, Copy)]
@@ -39,9 +39,18 @@ struct Slot {
     value: Value,
     constant: Option<Literal>,
     index: u64,
+    pending_literal: bool,
 }
 
 impl Slot {
+    // Only surviving constants need a spelling. A chain of constant
+    // reductions can use the same leaf without formatting each prefix.
+    fn materialize(self, values: &mut [String]) {
+        if let (true, Some(value)) = (self.pending_literal, self.constant) {
+            values[self.index as usize] = value.render();
+        }
+    }
+
     fn checked(self, op: Infix, right: Self, parser: &mut Parser) -> Checked {
         let instruction = Instruction {
             op: op.op,
@@ -104,23 +113,32 @@ impl Literal {
     fn evaluate(checked: &Checked, a: Option<Self>, b: Option<Self>) -> Option<Self> {
         let (a, b) = (a?, b?);
         let op = checked.instruction.op;
-        let value = fold(op, a.width, a.value, b.width, b.value)?;
-        use Op::*;
-        let width = match op {
-            v_Equal | v_Unequal | v_Less | v_LessEqual | v_Greater | v_GreaterEqual => 1,
-            _ => a.width,
-        };
+        let (width, value) = folded_literal(op, a.width, a.value, b.width, b.value)?;
         Some(Self { width, value })
     }
 
-    fn render(self, text: &mut String) {
-        use std::fmt::Write;
-        text.clear();
-        if self.width == 1 {
-            text.push_str(if self.value == 0 { "false" } else { "true" });
-        } else {
-            write!(text, "{}u{}", self.value, self.width).unwrap();
-        }
+    fn render(self) -> String {
+        literal_expression(self.width, self.value)
+    }
+}
+
+#[cfg(not(rv_scanner))]
+fn folded_literal(op: Op, width: u64, a: u64, right: u64, b: u64) -> Option<(u64, u64)> {
+    use Op::*;
+    let value = fold(op, width, a, right, b)?;
+    let width = match op {
+        v_Equal | v_Unequal | v_Less | v_LessEqual | v_Greater | v_GreaterEqual => 1,
+        _ => width,
+    };
+    Some((width, value))
+}
+
+#[cfg(not(rv_scanner))]
+fn literal_expression(width: u64, value: u64) -> String {
+    if width == 1 {
+        (value != 0).to_string()
+    } else {
+        format!("{value}u{width}")
     }
 }
 
@@ -154,6 +172,7 @@ impl Parser {
             },
             constant: Literal::from_source(self, token, self.words.pos),
             index,
+            pending_literal: false,
         }
     }
 
@@ -204,10 +223,7 @@ impl Parser {
                 let literal = Literal::evaluate(&checked, input.constant, right.constant);
                 self.save_result(first, checked.result, literal);
                 return Ok(match literal {
-                    Some(x) => {
-                        x.render(&mut text);
-                        text
-                    }
+                    Some(x) => x.render(),
                     None => {
                         let site = self.arithmetic_site(op);
                         let rhs = if site == 0 { rhs } else {
@@ -239,11 +255,11 @@ impl Parser {
             let (a, b) = (slots[left], slots[i + 1]);
             let checked = a.checked(operators[i], b, self);
             let constant = Literal::evaluate(&checked, a.constant, b.constant);
-            let index = if let Some(value) = constant {
-                // Both subtrees were constant. Reuse their leftmost leaf.
-                value.render(&mut values[left]);
+            let index = if constant.is_some() {
                 left as u64
             } else {
+                a.materialize(&mut values);
+                b.materialize(&mut values);
                 let index = (values.len() + program.len()) as u64;
                 program.push(Step {
                     p_op: checked.instruction.op,
@@ -260,10 +276,12 @@ impl Parser {
                 },
                 constant,
                 index,
+                pending_literal: constant.is_some(),
             };
         }
         self.save_result(first, slots[0].value.ty, slots[0].constant);
         if program.is_empty() {
+            slots[0].materialize(&mut values);
             return Ok(values.swap_remove(0));
         }
         Ok(emit(values, program))

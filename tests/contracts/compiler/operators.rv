@@ -362,3 +362,26 @@ fn test_compiler_operator_lookahead() -> result<unit> {
         ok(())
     })
 }
+
+fn test_compiler_folded_literals() -> result<unit> {
+    trials(|n| {
+        let width = [8, 16, 32, 64][n % 4];
+        let limit = MAX_INT >> (64 - width);
+        let a = n & limit;
+        let b = (n >> 3) & limit;
+        for (op, truth) in [(Opcode::Equal, a == b), (Opcode::Unequal, a != b),
+                            (Opcode::Less, a < b), (Opcode::LessEqual, a <= b),
+                            (Opcode::Greater, a > b), (Opcode::GreaterEqual, a >= b)] {
+            let bit = if truth { 1 } else { 0 };
+            test.equal(folded_literal(op, width, a, width, b), some((1, bit)));
+            test.equal(literal_expression(1, bit), if truth { "true" } else { "false" });
+            test.equal(folded_literal(Opcode::And, 1, bit, 1, 1), some((1, bit)));
+        }
+        let x = a ^ b;
+        test.equal(folded_literal(Opcode::BitXor, width, a, width, b), some((width, x)));
+        test.equal(literal_expression(width, x), int_text(x) + "u" + int_text(width));
+        test.equal(folded_literal(Opcode::Add, width, limit, width, 1), none::<(int, int)>());
+        test.equal(folded_literal(Opcode::Divide, width, a, width, 0), none::<(int, int)>());
+        ok(())
+    })
+}
