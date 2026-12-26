@@ -19,7 +19,7 @@ eq struct Control(text name, Role role, text caption, layout.Rect bounds);
 eq struct Event(bool pointer, bool inside, int x, int y, bool pressed, bool down,
     bool released, option<int> caret, Key key, bool shift, bool word, text committed);
 eq struct Panel(private forms.Form data, private list<Control> items,
-    private map<text, int> index, private text focus, private text hover,
+    private map<text, int> index, private set<text> inactive, private text focus, private text hover,
     private text capture, private int anchor, private int caret, private text action);
 eq struct Line(text value, int start, int left, int right, option<int> caret);
 
@@ -86,7 +86,7 @@ fn panel(forms.Form data, list<Control> items) -> result<Panel> {
             return err(f"missing control for {f.name}");
         }
     }
-    ok(Panel(data, items, index, "", "", "", 0, 0, ""))
+    ok(Panel(data, items, index, set<text>(), "", "", "", 0, 0, ""))
 }
 
 // Return the panel's current form for inspecting draft values and validation issues.
@@ -124,14 +124,43 @@ fn action(Panel p) -> option<text> {
     _name(p.action)
 }
 
-// Check whether a control can participate given the field's enabled state.
+// Resolve one control's state for hit testing, traversal and activation.
 fn _active(Panel p, Control item) -> bool {
-    item.role != Role::Field || forms.enabled(p.data, item.name)
+    if item.role == Role::Field { forms.enabled(p.data, item.name) }
+    else { !set_contains(p.inactive, item.name) }
 }
 
 // Look up a panel control through its name index.
 fn _item(Panel p, text name) -> option<Control> {
     some(p.items[map_get(p.index, name)?])
+}
+
+// Check whether a named field or button can receive input. Unknown names
+// are inactive. Fields always use the current form's enabled state.
+fn enabled(Panel p, text name) -> bool {
+    let some(item) = _item(p, name) else { return false; };
+    _active(p, item)
+}
+
+// Change control availability without losing edits. A disabled target
+// cannot keep hover, focus, pointer capture or a pending action.
+fn enable(mut Panel p, text name, bool active) -> result<Panel> {
+    let item = option_ok_or(_item(p, name), "unknown control")?;
+    if _active(p, item) == active { return ok(p); }
+    if item.role == Role::Field {
+        p.data = forms.enable(p.data, name, active)?;
+    } else if active {
+        set_remove(p.inactive, name);
+    } else {
+        set_insert(p.inactive, name);
+    }
+    if !active {
+        if p.hover == name { p.hover = ""; }
+        if p.capture == name { p.capture = ""; }
+        if p.action == name { p.action = ""; }
+        if p.focus == name { p = _focus(p, "")?; }
+    }
+    ok(p)
 }
 
 // Hit-test from the last painted rectangle toward the first.
@@ -203,6 +232,12 @@ fn focus(mut Panel p, option<text> target) -> result<Panel> {
 // Validate a replacement form and control list.
 fn replace(Panel previous, forms.Form data, list<Control> items) -> result<Panel> {
     let mut p = panel(data, items)?;
+    // Keep button availability by name. The replacement form owns fields.
+    for name in previous.inactive {
+        if let some(item) = _item(p, name) {
+            if item.role != Role::Field { set_insert(p.inactive, name); }
+        }
+    }
     if let some(item) = _item(p, previous.focus) {
         if _active(p, item) {
             p.focus = item.name;
@@ -373,6 +408,7 @@ fn slider_position(Panel p, text name) -> result<int> {
 
 // Apply a field interaction or invoke the control's button action.
 fn _activate(mut Panel p, Control item, bool backwards) -> result<Panel> {
+    if !_active(p, item) { return ok(p); }
     if item.role == Role::Field {
         let f = option_ok_or(forms.field(p.data, item.name), "missing field")?;
         if f.kind == forms.Kind::Toggle {

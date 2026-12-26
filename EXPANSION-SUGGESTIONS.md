@@ -4,15 +4,15 @@ These are open ideas from the 0.1.0 development cycle. The [development notes](P
 
 ## Where to start
 
-**A reviewable table editor** is a useful first project. [Signal Desk](examples/lantern/signal_desk.rv) can combine [keyed cell drafts](docs/api/datagrid.md#edit-a-row-across-a-sort) with undo, persistence and keyboard navigation on desktop and web.
+**Resolving conflicting changes** is a useful next project. [Signal Desk](examples/lantern/signal_desk.rv) already supports [batch reviews](docs/api/datagrid.md#review-a-batch-of-changes) and one level of undo. When a local save changes elsewhere, it currently stops the write.
 
 | Next project | First result someone can use | Build on |
 | --- | --- | --- |
-| [Edit a table](#interfaces-and-forms) | Change several rows, review the pending edits and apply them together | Signal Desk and keyed cell drafts |
+| [Resolve conflicting edits](#interfaces-and-forms) | Reload a changed file and compare local and saved values before choosing which ones to keep | Signal Desk and batch reviews |
 | [Resume a browser upload](#http-and-web-applications) | Close a tab midway and finish the transfer after the receiver restarts | Waypoint and Carry |
 | [Design a game route](#lantern-and-game-tools) | Draw a path and immediately play it | Petal Post and the shared canvas |
 | [Restore an animation](#tensors-and-machine-learning) | Compare frames, correct one and export the sheet | Loupe Studio and sprite atlases |
-| [Wake a sleeping kernel](#operating-systems) | Idle between ticks and react to a key without polling | Cadence and the x64 exception tables |
+| [Route device interrupts](#operating-systems) | Deliver timer and keyboard events through the I/O APIC with ACPI routing | [Pulse](examples/os/pulse.rv) and the x64 interrupt tables |
 | [Check a physical board](#boards-and-connected-devices) | Compare real serial and timing traces to emulator output | Register Bank and Panel Meter |
 | [Edit a long capture](#audio-and-signals) | Zoom, trim and filter a recording larger than available memory | Listening Room and the DSP filters |
 
@@ -24,7 +24,7 @@ Start with the [UI model](docs/api/ui.md), [form validation](docs/api/forms.md),
 
 | Proposed addition | First acceptance test |
 | --- | --- |
-| Reviewable batches of edits | Edit cells across sorts in Signal Desk. Highlight changes, undo a batch and reload an externally changed record before confirming. |
+| Merge concurrent edits | Reconcile two windows editing the same table. Preserve independent changes, flag competing edits and reject a save if the underlying version changes during the comparison. |
 | Platform input method events | Feed a native composition into `ui.preedit` and position the candidate window over a scrolled selection. Check cancellation on focus loss. |
 | Multiline editing with shaped text and bidirectional selection | Mix Arabic, Latin, emoji and combining marks. Select a wrapped range by pointer and keyboard and copy the same logical text. |
 | Platform accessibility bridges | Send `ui.access_changes` to a native bridge and complete a booking by keyboard and screen reader, including a modal dialog. |

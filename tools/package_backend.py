@@ -146,6 +146,9 @@ if lantern:
         atlas = example.with_suffix(".rvat")
         if atlas.is_file():
             files[str(atlas.relative_to(root))] = atlas
+    # Signal Desk has a second recording for the batch review and undo flow.
+    review = "examples/lantern/signal_desk_review.json"
+    files[review] = root / review
     if options.web:
         target = visual.parent / "lantern-web"
         if lantern_package.include_sources(files, target, build / "lantern-web-src", "lantern-web") != licensed:

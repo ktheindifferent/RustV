@@ -366,6 +366,18 @@ A stable `text row` key, zero-based `int column`, baseline `text original`, prop
 
 A bounded set of outstanding cell revisions for one column layout. Retain this state across sorts and pass the latest state to each handler.
 
+### `datagrid.CellValue`
+
+A stored cell with `text row`, `int column` and `text value`. The row key identifies the underlying record across changes in display order.
+
+### `datagrid.Change`
+
+A change to one cell. `text row` and `int column` identify the cell. `text before` and `text after` describe the replacement. See [Review a batch of changes](api/datagrid.md#review-a-batch-of-changes).
+
+### `datagrid.Batch`
+
+An opaque review of one edit state. Call `datagrid.changes` to inspect it. After a successful application, retain the new state and inverse batch together for undo.
+
 ### `datagrid.Grid`
 
 The state of a [virtual table](api/datagrid.md). Keeps column definitions and geometry, row count, scroll position, sort request, selection, focus and pointer state. The application owns the data.

@@ -1454,7 +1454,10 @@ The [review tests](../tests/contracts/stdlib/forms_review.rv) change a
 value twice, then submit the old approval after the new decision.
 [Grid checks](../tests/contracts/stdlib/datagrid_edits.rv) deliver
 validation after a sort and consume a revision twice. Only one write can
-emerge. [Panel checks](../tests/contracts/stdlib/ui_input.rv) vary both
+emerge. Batch tests also change a value after review, supply duplicate
+or missing cells and try undo after a later edit. A successful undo
+must restore every value even when the caller reorders the rows.
+[Panel checks](../tests/contracts/stdlib/ui_input.rv) vary both
 ends of the selection around multibyte text and check focus changes
 against the visible errors.
 
@@ -2477,13 +2480,18 @@ must fail at the first short block without allocating the full result.
 ## Check panel controls and panes
 
 ```sh
-python3 tools/contracts.py stdlib.ui --stage 2 --seed 637468 --cases 256 --sdk-coverage --timeout 1200
+python3 tools/contracts.py stdlib.ui stdlib.ui_input stdlib.ui_view --stage 2 --seed 637468 --cases 256 --sdk-coverage --timeout 1200
 ```
 
 The [panel trials](../tests/contracts/stdlib/ui.rv) drive keyboard and
 pointer events without a display. They check that disabled controls
 block clicks, lost capture cancels an action, and a selection still
 indexes Unicode scalars after wrapping or replacing the form.
+The [input trials](../tests/contracts/stdlib/ui_input.rv) disable a held
+button and enable it again before release. Check that a fresh press is
+required and that a disabled default submit ignores Enter. The
+[view trials](../tests/contracts/stdlib/ui_view.rv) repeat the sequence
+over an overlapping button inside a scrolled pane.
 
 For wide sliders the expected position comes from integer addition
 with a carry. For nested panes the trial checks how many pixels each

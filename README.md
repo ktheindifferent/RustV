@@ -15,7 +15,7 @@ Build a native app, run a web service or draw a game in the browser with RustV. 
 | Project | Start here | Explore the library |
 | --- | --- | --- |
 | A game with sprites and sound | [Play Reef Roll](docs/lantern.md#play-reef-roll), then [record a replay](docs/lantern.md#record-and-replay-a-game) | [Lantern](docs/api/lantern.md), [physics](docs/api/physics.md), [pathfinding](docs/api/navigation.md), [audio](docs/api/audio.md) |
-| A point-and-click desktop app | [Edit a map in Tern Atlas](docs/lantern.md#edit-a-chart-in-tern-atlas) or [browse a table in Signal Desk](examples/lantern/signal_desk.rv) | [UI](docs/api/ui.md), [forms](docs/api/forms.md), [data grids](docs/api/datagrid.md) |
+| A point-and-click desktop app | [Edit a map in Tern Atlas](docs/lantern.md#edit-a-chart-in-tern-atlas) or [edit readings in Signal Desk](examples/lantern/signal_desk.rv) | [UI](docs/api/ui.md), [forms](docs/api/forms.md), [data grids](docs/api/datagrid.md) |
 | A dashboard or HTTP service | [Upload a CSV, plot a chart and stream new readings](docs/web-forms.md) | [HTTP](docs/api/http.md), [web apps](docs/api/webapp.md), [HTML](docs/api/html.md), [JSON](docs/api/json.md) |
 | A database-backed application | [Choose a connection and bind a query](docs/databases.md) | [SQLite](docs/api/sqlite.md), [PostgreSQL](docs/api/postgres.md), [MySQL](docs/api/mysql.md), [SQL Server adapters](docs/api/mssql.md) |
 | A model you can train and run locally | [Recognize drawings](docs/learning.md) or [predict the next flag](docs/text-models.md) | [Tensors](docs/api/tensor.md), [autodiff](docs/api/autodiff.md), [transformers](docs/api/transformer.md), [SafeTensors](docs/api/safetensors.md) |
@@ -257,7 +257,7 @@ These applications use the compiler and libraries on `main`. Build them from the
 | [Cutline](docs/web-forms.md#pack-sprites-in-cutline) | Cut a PNG into sprites, compare packing options and download a Lantern atlas. |
 | [Tern Atlas](docs/lantern.md#edit-a-chart-in-tern-atlas) | Draw island maps with a tile palette, searchable menus, modal settings and 64 undo steps. |
 | [Loop Room](examples/lantern/loop_room.rv) | Paint notes, mix six voices in [nested panes](docs/lantern.md#mix-a-loop-in-nested-panes) and save a loop. |
-| [Signal Desk](examples/lantern/signal_desk.rv) | Filter and sort a [virtual table](docs/api/datagrid.md), pin a detail chart and copy a range as CSV. |
+| [Signal Desk](examples/lantern/signal_desk.rv) | Filter and sort a [virtual table](docs/api/datagrid.md), review and undo wind corrections, pin a chart and copy a range as CSV. |
 | [File receiver](docs/web-forms.md#receive-a-file) | Stream a local download into a staged file and discard it if the response is incomplete. |
 | [Listening Room](docs/web-forms.md#compare-a-recording-in-listening-room) | Compare two filtered versions of a local WAV with the original, inspect the waveforms and save a take. |
 | [File server](examples/web/download.rv) | Run `build/rustv1 run examples/web/download.rv -- README.md` for a local download with [resumable byte ranges](docs/api/http_stream.md#resume-a-download). |

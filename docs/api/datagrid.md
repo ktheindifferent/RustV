@@ -2,7 +2,7 @@
 
 Keep the records in your application and give `std datagrid` a count. It stores column geometry and a few positions. A million rows and a dozen rows take the same space in the widget. Only fetch or format the interval reported by `window`. Read positions in display order and use your own identifier to keep a pinned item across a sort or a filter.
 
-[Signal Desk](../../examples/lantern/signal_desk.rv) combines a search form, a table, a detail chart and CSV clipboard support. Use [Lantern](lantern.md#browse-a-table) to supply input and draw the result or drive the grid with [UI events](ui.md) without a window.
+[Signal Desk](../../examples/lantern/signal_desk.rv) combines a search form, a table, a detail chart, a [review of pending edits](#review-a-batch-of-changes) and CSV clipboard support. Use [Lantern](lantern.md#browse-a-table) to supply input and draw the result or drive the grid with [UI events](ui.md) without a window.
 
 ## Format visible rows
 
@@ -294,3 +294,62 @@ After a sort or reload, supply the current row number and its actual key. Verify
 ### `datagrid.commit_edit`
 
 Use on Enter. Supply the actual key and current value from the underlying store. A changed record or outstanding issue fails the commit. Retain the returned edit state before applying the optional change. An old request or unchanged value gives no write. For external storage, compare the original value again in the write transaction.
+
+## Review a batch of changes
+
+Use a single review when several cells must change together. Give each `CellValue` the same row key and zero-based column as its draft. The order of the values can differ from the order in the review.
+
+```rustv playground
+use std datagrid as d;
+use std layout as l;
+
+fn main() -> result<unit> {
+    let grid = d.create(l.Rect(0, 0, 180, 100), 20,
+        [d.Column("Units", l.flex(32, 1), true)], 2)?;
+    let stock = [d.CellValue("pears", 0, "7"), d.CellValue("apples", 0, "3")];
+    let edits = d.edits(grid, 2)?;
+    let take = d.revise(edits, "pears", 0, "7", "5", none())?;
+    let give = d.revise(take, "apples", 0, "3", "5", none())?;
+    let batch = d.review(give)?;
+    let expected = d.Change("apples", 0, "3", "5");
+    if d.changes(batch)[0] != expected { return err("unexpected change"); }
+    for item in d.changes(batch) {
+        print(item.row + " " + item.before + " -> " + item.after);
+    }
+    let (saved, updated, undo) = d.apply_batch(give, batch, stock)?;
+    let (_, restored, _) = d.apply_batch(saved, undo, updated)?;
+    if restored != stock { return err("undo failed"); }
+    print(restored[0].value);
+    ok(())
+}
+```
+
+```text
+apples 3 -> 5
+pears 7 -> 5
+7
+```
+
+### `datagrid.CellValue`
+
+Describe one stored value by its stable row key, zero-based column and current text. A sort can change the visible row number without changing this key. Pass the latest values in the order you want to keep.
+
+### `datagrid.Change`
+
+Describe a single proposed replacement with a row key, column, previous text and new text. Constructing a `Change` creates a data record. To apply edits, obtain a batch from `datagrid.review`.
+
+### `datagrid.review`
+
+Freeze the current edits for confirmation. A message on any draft blocks review. At least one cell must change. The returned `Batch` includes the revision of the entire edit store. Typing and then restoring the same text still requires a new review.
+
+### `datagrid.changes`
+
+List just the changed cells in draft order. Each `Change` gives the row key, column, original text (`before`) and replacement (`after`). Show this list when asking for confirmation.
+
+### `datagrid.apply_batch`
+
+Pass the latest edit state, the reviewed batch and the current values. Every changed key must occur exactly once with its original text. Other entries pass through. A failure leaves the inputs intact. Success returns the cleared edit state, the updated values in input order and an inverse batch. Use `d.apply_batch(saved, undo, updated)` to undo. The next inverse will redo the change.
+
+Keep the latest state and values together. A later edit invalidates the inverse. A batch cannot detect a caller restoring an old state or a concurrent write elsewhere. To persist to a database, compare every original and write the replacements in the same transaction. Publish the new state only after that transaction succeeds.
+
+[Signal Desk](../../examples/lantern/signal_desk.rv) shows how to keep drafts through a sort, review hidden rows and recover from a failed save.

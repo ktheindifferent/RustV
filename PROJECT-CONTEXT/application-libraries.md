@@ -207,6 +207,14 @@ in `history`. Recheck with `python3 tools/contracts.py stdlib.ui_input stdlib.fo
 
 `core/ui/ui_view.rv` shares the panel's pointer and keyboard transitions in `core/ui/ui.rv`. Intersect in the parent’s content coordinates before translating into screen pixels. Keep the offset into the original control as well as the visible rectangle. This avoids signed coordinates and supports a full-width `int` extent. Parent-first order and disjoint siblings let one forward pass refresh descendants. Wheel movement consumes distance inside out. Drag deltas use the initial thumb position to avoid rounding drift.
 
+`ui.enable` delegates field state to the form. Panel buttons keep a
+separate disabled set by name so `replace` can preserve them and take
+the replacement form's field states. Keep disabled hit blocking in both
+`ui.hit` and `ui.view_hit`. `_activate` also checks availability because
+Enter can reach a submit button without focusing it. Exercise
+`test_ui_enabled_controls` and `test_ui_view_enable` with
+`python3 tools/contracts.py stdlib.ui_input stdlib.ui_view --stage 2`.
+
 `native/lantern/view.rv` draws full controls directly. For a partial control it draws at a negative local origin into a transparent frame and freezes just the visible region. This keeps the text grid, slider inset and pointer coordinates aligned. `tests/programs/lantern/lantern.rv` compares five crops against an unscrolled panel.
 
 Run `python3 tools/contracts.py stdlib.ui stdlib.layout stdlib.forms stdlib.datagrid --stage 2 --cases 256`. With the [Lantern SDK](lantern.md) run `build/lantern-local/rustv1 test examples/lantern/loop_room.rv` and replay `examples/lantern/loop_room.json`. Frame 22 supplies `docs/assets/loop-room.png`. The recording exercises both axes, validation, typing, notes, save and revert. The two pane sources must stay under 32 KiB each for the Playground.
@@ -231,6 +239,19 @@ viewport offset as a row ID. Check the underlying key and value before
 consuming a revision and persist with a matching condition. Run
 `python3 tools/contracts.py stdlib.datagrid_edits --stage 2` to exercise
 the last valid virtual row, repeated Enter and stale validation.
+
+`review` captures the entire edit state so that a late validation result
+or an edit to a different cell invalidates the batch. `apply_batch`
+indexes only changed keys. It verifies every match and original before
+replacing any value. Always keep the returned state with the updated
+values and inverse. Reusing old inputs defeats revision checks.
+`test_grid_batch_conflicts` covers stale reviews, duplicates and stale
+undo. Signal Desk sorts saved speeds with the source index as the tie
+breaker, even after undo. The example checks the loaded slot before
+preparing the model, then uses `storage.replace_versioned` to verify the
+snapshot under the disk write lock. Browser tabs still hold separate
+snapshots. Replay `signal_desk_review.json` to exercise nine drafts, both
+review pages and the last batch's undo and redo.
 
 ## Pen and pointer input
 

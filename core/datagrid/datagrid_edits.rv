@@ -95,3 +95,69 @@ fn resume_edit(Grid g, Edits state, Draft expected, int index, text row) -> resu
     }
     select(focus(g, true), Cell(index, expected.column), false)
 }
+
+// Application data stays in caller order. The review is opaque so that
+// undo and redo can use the same checks as the initial apply.
+eq struct CellValue(text row, int column, text value);
+eq struct Change(text row, int column, text before, text after);
+eq struct Batch(private Edits expected, private list<Change> writes);
+
+// Freeze the whole draft set, including unchanged cells and revisions.
+// A later keystroke invalidates the review even when the text returns to
+// its previous value. Only actual changes appear in the write list.
+fn review(Edits state) -> result<Batch> {
+    let mut writes = list<Change>();
+    for _, item in state.slots {
+        if is_some(item.issue) { return err("resolve the cell message first"); }
+        if item.original != item.value {
+            push(writes, Change(item.row, item.column, item.original, item.value));
+        }
+    }
+    if list_len(writes) == 0 { return err("no changes to review"); }
+    ok(Batch(state, writes))
+}
+
+// Show the exact before and after values in the same stable order as drafts.
+fn changes(Batch batch) -> list<Change> { batch.writes }
+
+// Match each changed cell exactly once, independent of the supplied row
+// order. Keep scratch space proportional to the number of changes. Ignore
+// keys longer than any allowed draft without constructing a second copy.
+fn _locate(list<Change> writes, list<CellValue> cells) -> result<list<int>> {
+    let mut index = map<text, int>();
+    let mut positions = list<int>();
+    for i, item in writes {
+        put(index, _slot(item.row, item.column), i);
+        push(positions, ~0);
+    }
+    let mut found = 0;
+    for i, cell in cells {
+        if text.byte_len(cell.row) > 1024 { continue; }
+        if let some(j) = map_get(index, _slot(cell.row, cell.column)) {
+            if positions[j] != ~0 { return err("duplicate cell in batch"); }
+            if cell.value != writes[j].before { return err("cell changed since review"); }
+            positions[j] = i;
+            found = found + 1;
+        }
+    }
+    if found != list_len(writes) { return err("missing cell in batch"); }
+    ok(positions)
+}
+
+// Validate every write before changing any cell. Return a fresh state, the
+// updated list and a one-use inverse tied to that state. The caller owns
+// persistence and must publish the state and values together.
+fn apply_batch(mut Edits state, Batch batch, mut list<CellValue> cells)
+        -> result<(Edits, list<CellValue>, Batch)> {
+    if state != batch.expected { return err("edits changed since review"); }
+    if state.serial == ~0 { return err("no more edit revisions"); }
+    let positions = _locate(batch.writes, cells)?;
+    let mut inverse = list<Change>();
+    for j, item in batch.writes {
+        cells[positions[j]] = CellValue(item.row, item.column, item.after);
+        push(inverse, Change(item.row, item.column, item.after, item.before));
+    }
+    state.slots = map<text, Draft>();
+    state.serial = state.serial + 1;
+    ok((state, cells, Batch(state, inverse)))
+}

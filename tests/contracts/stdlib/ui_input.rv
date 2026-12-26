@@ -158,3 +158,65 @@ fn test_ui_accessibility() -> result<unit> {
         ok(())
     })
 }
+
+// Exercise the same actions through clicks, Tab, Enter and accessibility.
+// Re-enabling a captured button must not complete an old press.
+fn test_ui_enabled_controls() -> result<unit> {
+    let data = forms.create([forms.input("field","Code","ab",12)])?;
+    let items = [
+        u.control("field",layout.Rect(0,0,100,20)),
+        u.submit("submit","Save",layout.Rect(0,20,100,20)),
+        u.button("more","More",layout.Rect(0,40,100,20)),
+        u.reset("clear","Reset",layout.Rect(0,60,100,20))
+    ];
+    let base = u.panel(data,items)?;
+    let enter = u.key(u.Key::Enter);
+    let tab = u.key(u.Key::Tab);
+    test.expect(!u.enabled(base,"missing") && is_err(u.enable(base,"missing",false)),"unknown control");
+    let typed = u.step(u.focus(base,some("field"))?,u.typing("c"))?;
+    let block = u.enable(typed,"submit",false)?;
+    test.equal(u.focused(block),some("field"));
+    test.equal(u.action(u.step(block,enter)?),none());
+    test.equal(u.focused(u.step(block,tab)?),some("more"));
+    test.equal(u.access_changes(typed,block),["submit"]);
+    test.expect(!u.accessibility(block)[1].enabled,"disabled submit");
+    let hidden = u.enable(block,"field",false)?;
+    test.expect(!forms.enabled(u.model(hidden),"field"),"form disabled");
+    test.equal(forms.value(u.model(hidden),"field")?,"abc");
+    test.equal(u.focused(hidden),none());
+    test.equal(u.action(u.step(hidden,enter)?),none());
+    let renewed = u.replace(hidden,data,items)?;
+    test.expect(u.enabled(renewed,"field") && !u.enabled(renewed,"submit"),"replace policy");
+    let group = u.enable(u.enable(hidden,"more",false)?,"clear",false)?;
+    test.equal(u.focused(u.step(group,tab)?),none());
+    test.equal(u.action(u.step(u.enable(block,"submit",true)?,enter)?),some("submit"));
+    trials(|n| {
+        let index = 1 + draw(n,0) % 3;
+        let item = items[index];
+        let key = item.name;
+        let x = draw(n,1) % 100;
+        let y = item.bounds.y + draw(n,2) % 20;
+        let down = u.pointer(x,y,true,true,false);
+        let up = u.pointer(x,y,false,false,true);
+        let held = u.step(base,down)?;
+        test.equal(u.captured(held),some(key));
+        test.equal(u.enable(held,key,true)?,held);
+        let off = u.enable(held,key,false)?;
+        test.expect(!u.accessibility(off)[index].enabled,"disabled in accessibility tree");
+        let restored = u.enable(off,key,true)?;
+        test.expect(u.accessibility(restored)[index].enabled,"re-enabled in accessibility tree");
+        test.expect(!u.enabled(off,key) && is_err(u.focus(off,some(key))),"disabled target");
+        test.equal(u.hit(off,x,y),none());
+        test.equal(u.focused(off),none());
+        test.equal(u.captured(off),none());
+        test.equal(u.hovered(off),none());
+        test.equal(u.action(u.step(u.step(off,down)?,up)?),none());
+        let again = u.enable(off,key,true)?;
+        test.equal(u.action(u.step(again,up)?),none());
+        let acted = u.step(u.step(again,down)?,up)?;
+        test.equal(u.action(acted),some(key));
+        test.equal(u.action(u.enable(acted,key,false)?),none());
+        test.expect(u.enabled(base,key),"original changed");
+        ok(())
+    })
+}

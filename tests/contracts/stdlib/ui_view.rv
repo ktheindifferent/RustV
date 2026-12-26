@@ -236,3 +236,36 @@ fn test_ui_pane_capacity_and_minimum_size() -> result<unit> {
         ok(())
     })
 }
+
+// Turning off a scrolled button should not move the pane or transfer the
+// release to a second control behind the disabled one.
+fn test_ui_view_enable() -> result<unit> {
+    let rect = l.Rect(10,62,52,20);
+    let form = forms.create(list<forms.Field>())?;
+    let items = [ui.button("a","A",rect),ui.button("b","B",rect)];
+    let pane = ui.Pane("body","",l.Rect(0,0,100,60),l.Size(100,140),["a","b"]);
+    let view = ui.view_move(ui.view(ui.panel(form,items)?,[pane])?,"body",0,50)?;
+    let offset = pane_window(view,"body")?;
+    test.expect(is_err(ui.view_enable(view,"missing",false)),"unknown name");
+    trials(|n| {
+        let x = 10 + draw(n,1)%52;
+        let y = 12 + draw(n,2)%20;
+        let down = ui.pointer(x,y,true,true,false);
+        let up = ui.pointer(x,y,false,false,true);
+        let held = ui.view_step(view,down)?;
+        test.equal(ui.captured(ui.view_panel(held)),some("b"));
+        let off = ui.view_enable(held,"b",false)?;
+        test.expect(!ui.view_captured(off) && !ui.enabled(ui.view_panel(off),"b"),"capture survived");
+        test.equal(ui.view_hit(off,x,y),none());
+        test.equal(ui.view_target(off,down),none());
+        test.expect(is_err(ui.view_focus(off,some("b"))),"focus blocked control");
+        test.equal(pane_window(off,"body")?,offset);
+        let back = ui.view_enable(off,"b",true)?;
+        test.equal(ui.view_hit(back,x,y),some("b"));
+        test.equal(ui.action(ui.view_panel(ui.view_step(back,up)?)),none());
+        let changed = ui.view_replace(off,form,items,[pane])?;
+        test.equal(ui.view_hit(changed,x,y),none());
+        test.equal(pane_window(changed,"body")?,offset);
+        ok(())
+    })
+}

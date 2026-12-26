@@ -2974,7 +2974,7 @@ fn main() -> result<unit> {
 
 ### `lantern.table_input`
 
-Pass a grid and the current input snapshot once per frame. Convert the panel key bindings, pointer state and Page Up or Page Down to table actions. The platform shortcut key sets the word flag. Use the resulting sort request and viewport to choose rows before drawing. When a table shares a window with a form, deliver traversal keys only to the focused widget. See [Signal Desk](../../examples/lantern/signal_desk.rv).
+Pass a grid and the current input snapshot once per frame. Convert the panel key bindings, pointer state and Page Up or Page Down to table actions. The platform shortcut key sets the word flag. Use the resulting sort request and viewport to choose rows before drawing. When a table shares a window with a form, deliver traversal keys only to the focused widget. [Signal Desk](../../examples/lantern/signal_desk.rv) also shows how to give a [batch review](datagrid.md#review-a-batch-of-changes) exclusive input until the user confirms or returns to the table.
 
 ### `lantern.draw_table`
 

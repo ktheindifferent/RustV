@@ -8,6 +8,7 @@ Build a point-and-click panel. Import with `use std ui;`.
 | --- | --- |
 | Validate before saving | `ui.control`, `ui.submit`, `ui.panel` |
 | Capture the pointer | `ui.fields`, `ui.button`, `ui.pointer` |
+| Disable a control during a save | `ui.enabled`, `ui.enable`, `ui.view_enable` |
 | Show the selected text | `ui.focus`, `ui.selection`, `ui.lines` |
 | Replace the model or layout | `ui.reset`, `ui.replace`, `ui.controls` |
 | Scroll a form | `ui.view`, `ui.view_panel`, `ui.viewport` |

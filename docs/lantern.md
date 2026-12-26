@@ -655,7 +655,39 @@ rustv web --replay examples/lantern/signal_desk.json examples/lantern/signal_des
 
 Drag across several cells or extend the selection with Shift and the arrow keys. Press Ctrl+C or Command+C on a clipboard-enabled desktop to copy CSV. Focus a cell and press Control+Space to request a sort. Tab traverses cells in order and passes focus back to the form at the last cell. Use Ctrl+End to jump there. Reset filters restores source order and removes the pin.
 
-The [grid](api/datagrid.md) stores display positions. Signal Desk keeps a separate list of record IDs and rebuilds it only when sorting or filtering changes. The [renderer](api/lantern.md#browse-a-table) receives nine rows even near the end of the data. For a remote source, request the visible interval from your service and keep an independent limit on clipboard exports.
+The [grid](api/datagrid.md) stores display positions. Signal Desk keeps a separate list of record IDs and rebuilds it after a new sort, filter or change in the sorted values. The [renderer](api/lantern.md#browse-a-table) receives nine rows even near the end of the data. For a remote source, request the visible interval from your service and keep an independent limit on clipboard exports.
+
+### Review wind corrections
+
+Select a reading, then click **−1** or **+1** to change its wind speed.
+The limit is 0 to 240 km/h. An amber line and an asterisk mark each draft.
+Restoring the original speed clears its draft. **Discard** clears all drafts,
+including rows hidden by a filter. The chart, sorting and CSV export use
+saved values until you apply the changes.
+
+Choose **Review** to compare the before and after values. Page Up and
+Page Down move between groups of eight. **Back** or Escape keeps the
+drafts. **Apply all** saves changes on every page, including filtered
+rows. **Undo** reverses the most recent batch and **Redo** reapplies it.
+Starting another edit or closing the app clears that history. With the
+grid focused, Ctrl+S, Ctrl+Z and Ctrl+Y review, undo and redo. Use Command
+on macOS or the buttons if a browser reserves a shortcut.
+
+![Signal Desk comparing the original and corrected wind at each station](assets/signal-desk-review.png)
+
+Try the [nine-reading replay](../examples/lantern/signal_desk_review.json).
+It sorts the measurements, checks both pages, saves, undoes and redoes.
+Replays use temporary storage. Run without the replay to keep a real save.
+
+```sh
+rustv web --replay examples/lantern/signal_desk_review.json examples/lantern/signal_desk.rv -o review.html
+```
+
+The app stores one [versioned save](api/storage.md#save-only-if-the-record-is-current).
+On disk, if another writer changes the saved data, the editor keeps
+your drafts and declines to overwrite it. Note your changes before
+reopening the desk. Browser tabs keep independent snapshots. Use a
+single tab when editing.
 
 ## Inspect two sensor channels
 

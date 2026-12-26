@@ -129,6 +129,51 @@ Hit-test from the last painted rectangle toward the first. A disabled top contro
 
 Return the zero-based horizontal pixel of a slider thumb on the full control width. The first and last pixels represent the two endpoints. Thin controls can span many steps. Midpoint ties round upward.
 
+## Disable a control during a save
+
+Disable the button as soon as the request starts. This cancels a press
+in progress. The release of that press cannot start another request,
+even if you re-enable the button first.
+
+```rustv playground
+use std ui;
+use std forms;
+use std layout as l;
+
+fn main() -> result<unit> {
+    let button = ui.submit("save", "Save", l.Rect(0, 0, 120, 36));
+    let panel = ui.panel(forms.create([])?, [button])?;
+    let held = ui.step(panel, ui.pointer(50, 12, true, true, false))?;
+    let busy = ui.enable(held, "save", false)?;
+    if !ui.enabled(busy, "save") { print("Saving"); }
+    let ready = ui.enable(busy, "save", true)?;
+    let released = ui.step(ready, ui.pointer(50, 12, false, false, true))?;
+    if is_some(ui.action(released)) { return err("unexpected second write"); }
+    let clicked = ui.step(released, ui.pointer(50, 12, true, false, true))?;
+    print(option_unwrap_or(ui.action(clicked), "no action"));
+    ok(())
+}
+```
+
+```text
+Saving
+save
+```
+
+### `ui.enabled`
+
+Check whether a named field or button can receive input. Unknown names
+return `false`. Disabled controls stay in the layout and accessibility tree.
+
+### `ui.enable`
+
+Pass a panel, control name and desired state. Unknown names return an
+error. Disabling a control clears its own focus, hover, capture and
+outstanding action. Disabled controls block hits on anything behind them.
+Tab skips them and Enter cannot activate a disabled submit button.
+For a field the panel also updates its [form](forms.md#read-a-complete-submission),
+which retains the draft and clears custom errors on a change of state.
+
 ## Show the selected text
 
 The visible line and caret use [Unicode scalar offsets](editing.md). For a fixed-width font pass the available columns and rows, then use `line_index` to translate pointer coordinates back into the original text.
@@ -206,7 +251,7 @@ Create a button that restores saved values before emitting its action. The form'
 
 ### `ui.replace`
 
-Validate a replacement form and control list. Preserve focus by name if possible, clamp the selection to new text and clear hover, capture and action.
+Validate a replacement form and control list. Preserve focus by name if possible, clamp the selection to new text and clear hover, capture and action. Keep disabled buttons by name. The replacement form sets the field states.
 
 ### `ui.controls`
 
@@ -239,7 +284,8 @@ fn main() -> result<unit> {
     print(option_unwrap_or(ui.action(submitted), "pending"));
     let stored = f.commit(ui.model(submitted))?;
     let updated = ui.view_replace(ready, stored, ui.controls(submitted), [body])?;
-    let top = ui.view_move(updated, "body", 0, 0)?;
+    let saved = ui.view_enable(updated, "save", false)?;
+    let top = ui.view_move(saved, "body", 0, 0)?;
     let page = ui.view_page(top, false, false);
     let wheel = ui.view_scroll(page, 20, 50, false, true, 20);
     print(int_text(option_ok_or(ui.viewport(wheel, "body"), "pane")?.window.y));
@@ -283,6 +329,10 @@ Scroll under a screen point by a pixel distance. Set `horizontal` for horizontal
 ### `ui.view_page`
 
 Page by one usable width or height in the focused pane. At an edge try its parent. With no focused pane use the first scrollable root on that axis. Keyboard focus stays on its control.
+
+### `ui.view_enable`
+
+Change a field or button's availability inside a scrolling view. It follows `ui.enable`, preserves pane offsets and leaves independent scrollbar drags in progress. Read the resulting control state with `ui.enabled(ui.view_panel(view), name)`.
 
 ### `ui.view_focus`
 

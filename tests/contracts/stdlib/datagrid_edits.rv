@@ -156,3 +156,77 @@ fn test_grid_edit_limits() -> result<unit> {
         ok(())
     })
 }
+
+// Match by key and column even if a sort reverses the loaded page. Return
+// one inverse for the entire group and keep unrelated records unchanged.
+fn test_grid_review_batch() -> result<unit> {
+    let g = edit_fixture(9)?;
+    trials(|n| {
+        let key = "dock:雪:" + int_text(n);
+        let tag = "a" + int_text(draw(n, 9));
+        let left = d.CellValue(key, 1, "3");
+        let right = d.CellValue(key, 0, tag);
+        let extra = d.CellValue("other", 0, "elsewhere");
+        let initial = d.edits(g, 3)?;
+        test.expect(is_err(d.review(initial)), "empty review");
+        let noop = d.revise(initial, "other", 0, "elsewhere", "elsewhere", none())?;
+        test.expect(is_err(d.review(noop)), "no-op review");
+        let more = d.revise(noop, key, 1, "3", "7", none())?;
+        let ready = d.revise(more, key, 0, tag, "dock", none())?;
+        let plan = d.review(ready)?;
+        test.equal(d.changes(plan), [d.Change(key, 0, tag, "dock"), d.Change(key, 1, "3", "7")]);
+        let forward = n % 2 == 0;
+        let values = if forward { [left, extra, right] } else { [right, extra, left] };
+        let (saved, changed, inverse) = d.apply_batch(ready, plan, values)?;
+        let a = d.CellValue(key, 1, "7");
+        let b = d.CellValue(key, 0, "dock");
+        test.equal(changed, if forward { [a, extra, b] } else { [b, extra, a] });
+        test.equal(d.drafts(saved), list<d.Draft>());
+        test.equal(d.changes(inverse), [d.Change(key, 0, "dock", tag), d.Change(key, 1, "7", "3")]);
+        let (undone, restored, redo) = d.apply_batch(saved, inverse, [b, a])?;
+        test.equal(restored, [right, left]);
+        test.equal(d.changes(redo), d.changes(plan));
+        let (again, repeated, _) = d.apply_batch(undone, redo, values)?;
+        test.equal(repeated, changed);
+        test.expect(is_err(d.apply_batch(again, inverse, changed)), "old undo after redo");
+        ok(())
+    })
+}
+
+// A later edit, failure or conflict in any row must not consume the plan
+// or publish only the prefix that happened to match.
+fn test_grid_batch_conflicts() -> result<unit> {
+    let g = edit_fixture(2)?;
+    let initial = d.edits(g, 2)?;
+    let first = d.revise(initial, "one", 1, "x", "1", none())?;
+    let edits = d.revise(first, "two", 1, "y", "2", none())?;
+    let x = d.CellValue("one", 1, "x");
+    let y = d.CellValue("two", 1, "y");
+    let changed = d.CellValue("two", 1, "z");
+    let item = option_ok_or(d.draft(edits, "one", 1), "expected first")?;
+    let blocked = d.reject_edit(edits, item, "pending")?;
+    let retyped = d.revise(blocked, "one", 1, "x", "1", none())?;
+    let dropped = d.cancel_edit(edits, item);
+    let long_key = d.CellValue(text.repeat("x", 1025), 1, "y");
+    trials(|n| {
+        let plan = d.review(edits)?;
+        let rejected = d.reject_edit(edits, item, "pending " + int_text(n))?;
+        test.expect(is_err(d.review(rejected)), "validation message");
+        let mut cells = [x, y];
+        if n % 2 == 0 { cells = [y, x]; }
+        for stale in [first, dropped, retyped, blocked] {
+            test.expect(is_err(d.apply_batch(stale, plan, cells)), "stale review");
+        }
+        for wrong in [[x], [x, x, y], [x, changed], [y, x, y], [x, long_key], [x, d.CellValue("two", 0, "y")]] {
+            test.expect(is_err(d.apply_batch(edits, plan, wrong)), "missing, ambiguous or conflicting value");
+        }
+        let (next, saved, undo) = d.apply_batch(edits, plan, [x, long_key, y])?;
+        test.equal(saved[1], long_key);
+        test.equal(list_len(d.drafts(edits)), 2);
+        test.expect(is_err(d.apply_batch(next, plan, cells)), "reused plan");
+        test.expect(is_err(d.apply_batch(next, undo, [saved[0], changed])), "conflicting undo");
+        let revised = d.revise(next, "one", 1, "1", int_text(n), none())?;
+        test.expect(is_err(d.apply_batch(revised, undo, saved)), "undo over later edit");
+        ok(())
+    })
+}
