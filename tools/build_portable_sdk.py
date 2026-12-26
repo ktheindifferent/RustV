@@ -23,6 +23,21 @@ ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "build"
 SUFFIX = ".exe" if os.name == "nt" else ""
 LIBRARIES = {"rustv_std", "rustv_modules"}
+# Primary emit-module targets. The full SDK also builds the HTTP server
+# and SQL Server. Check both lists in tests/compiler/generated_sources.py.
+CORE_MODULES = (
+    "algorithms", "arduino", "atlas", "autodiff", "binary", "buffer", "cli", "collections",
+    "csv_file", "cuid", "datagrid", "db", "devices", "disk", "docopt", "dotenv", "dsp", "editing",
+    "elf", "encoding", "env", "error_context", "fat", "firmware", "forms", "fs", "fs_stream",
+    "geo", "glob", "graph", "grid", "history", "html", "http_client", "http_stream", "ids",
+    "initrd", "io", "iter", "json", "json_records", "layout", "log", "math", "matrix", "modbus",
+    "mqtt", "multipart", "music", "mysql", "navigation", "net", "neural", "numeric", "object_id",
+    "option", "packed", "parallel", "parquet", "pcm", "pe", "physics", "plot", "postgres",
+    "random", "random_native", "ranges", "regex", "resample", "result", "safetensors", "sensors",
+    "seq", "source", "sse", "stats", "stats_table", "streams", "strokes", "syntax_tree", "task",
+    "tensor", "terminal", "test", "time", "tokenizer", "toml", "tracing", "transformer", "tween",
+    "uefi", "ui", "unicode", "url", "uuid", "uuid_native", "vision", "webapp", "wire",
+)
 
 
 def build_driver(output, env, host, *flags):
@@ -59,8 +74,7 @@ def build_drivers(sdk, target, host, version, *, headless=False):
     translate("file_time", calendar, "emit-sync")
     for name in ("file_identity", "tree_walk"):
         translate(name, [core_source(name)], "emit-sync")
-    for name in ("algorithms", "arduino", "atlas", "autodiff", "binary", "buffer", "cli", "collections", "csv_file", "cuid", "datagrid", "db", "devices", "disk", "docopt", "dotenv", "dsp", "editing", "elf", "encoding", "error_context", "fat", "firmware", "forms", "fs", "fs_stream", "geo", "glob", "graph", "grid", "history", "html", "http_client", "http_stream", "ids", "initrd", "io", "iter", "json", "json_records", "layout", "log", "math", "matrix", "modbus", "mqtt", "multipart", "music", "mysql", "navigation", "net", "neural", "numeric", "object_id", "option", "packed", "parallel", "parquet", "pcm", "pe", "physics", "plot", "postgres", "random", "random_native", "ranges",
-                 "regex", "resample", "result", "safetensors", "sensors", "seq", "source", "sse", "stats", "stats_table", "streams", "strokes", "syntax_tree", "task", "tensor", "terminal", "test", "time", "tokenizer", "toml", "tracing", "transformer", "tween", "uefi", "ui", "unicode", "url", "uuid", "uuid_native", "vision", "webapp", "wire"):
+    for name in CORE_MODULES:
         sources = [core_source(name)]
         if name == "cli":
             sources.extend(sorted((ROOT / "core/cli").glob("cli_*.rv")))

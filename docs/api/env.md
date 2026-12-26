@@ -21,7 +21,7 @@ fn main() {
 
 ### `env.path`
 
-Read an environment variable as an optional native path, preserving non-Unicode bytes. A missing variable yields `none()` and an empty value stays present.
+Read an environment variable as an optional native path, preserving non-Unicode bytes. A missing variable yields `none()` and an empty value stays present. Both `env.path` and `env.get` return `none()` for empty names, names containing a null byte and names containing `=`. A Windows drive directory such as `=C:` can still be queried by its native name.
 
 ### `env.get`
 

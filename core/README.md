@@ -20,7 +20,7 @@ platform adapters and packages. A helper can serve several modules.
 | Boards and devices | [Arduino](arduino/arduino.rv) and [board helpers](arduino/), [sensors](sensors/sensors.rv), [wire formats](wire/wire.rv), [Modbus](modbus/modbus.rv), [MQTT](mqtt/mqtt.rv) |
 | Text | [Text and decimal conversion](text/), [Unicode](unicode/), [regular expressions](regex/), [syntax](syntax/), [time zones](time/) |
 | Files and formats | [Files and directories](fs/), [Git history](git/), [streams](io/), [bytes](bytes/), [compression and archives](compression/), [CSV](csv/), [JSON](json/), [Parquet](parquet/), [TOML](toml/) |
-| Shared code | [Test helpers](test/), [processes](process/process.rv), [runtime helpers](runtime/), [hashes](hash/), [identifiers](ids/) |
+| Shared code | [Test helpers](test/), [environment](env/), [processes](process/process.rv), [runtime helpers](runtime/), [hashes](hash/), [identifiers](ids/) |
 
 Large image codecs have their own folders under [raster/](raster/). Keep embedded tables next to the source that reads them. Source paths are independent of RustV import names.
 

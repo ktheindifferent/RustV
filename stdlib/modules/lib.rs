@@ -1,6 +1,5 @@
 //! RustV standard module implementations. The compiler imports only requested namespaces.
 use rustv_std::RvList;
-use std::path::PathBuf;
 
 // Synchronous RustV modules share one runtime inside the native SDK.
 mod native_core {
@@ -325,26 +324,7 @@ pub mod fs {
         pub p_children: RvList<String>,
     }
 }
-pub mod env {
-    pub async fn rv_temp_dir() -> std::path::PathBuf {
-        std::env::temp_dir()
-    }
-
-    pub async fn rv_process_id() -> u64 {
-        u64::from(std::process::id())
-    }
-
-    use super::*;
-    pub async fn rv_path(name: String) -> Option<PathBuf> {
-        std::env::var_os(name).map(PathBuf::from)
-    }
-    pub async fn rv_get(name: String) -> Option<String> {
-        std::env::var(name).ok()
-    }
-    pub async fn rv_os() -> String {
-        std::env::consts::OS.into()
-    }
-}
+pub mod env;
 
 #[cfg(unix)]
 #[path = "platform/private_state.rs"]

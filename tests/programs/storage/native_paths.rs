@@ -127,3 +127,49 @@ fn check_text(value: &OsString) {
     assert_eq!(ready(fs::rv_display(path.clone())), path.display().to_string(), "{value:?}");
     assert_eq!(ready(fs::rv_to_text(path.clone())).as_deref(), value.to_str(), "{value:?}");
 }
+
+// Only the child receives these values. Other parallel tests can keep
+// reading their own environment without global mutation.
+#[test]
+fn inherited_environment() {
+    use rustv_modules::env;
+    const CHILD: &str = "RUSTV_TEST_ENV_PARENT_PID";
+    if let Some(parent) = std::env::var_os(CHILD) {
+        let pid = ready(env::rv_process_id());
+        assert_eq!(pid, u64::from(std::process::id()));
+        assert_ne!(parent, OsString::from(pid.to_string()));
+        assert_eq!(ready(env::rv_os()), std::env::consts::OS);
+        assert_eq!(ready(env::rv_temp_dir()).as_os_str(), std::env::temp_dir().as_os_str());
+        for key in ["RV_MISSING", "RV_EMPTY", "RV_RAW", "RV_É", "RV_DUP", "RV_DUP=a"] {
+            let expect = if key == "RV_DUP=a" { None } else { std::env::var_os(key) };
+            let raw = ready(env::rv_path(key.to_owned()));
+            assert_eq!(raw.as_deref().map(Path::as_os_str), expect.as_deref());
+            assert_eq!(ready(env::rv_get(key.to_owned())).as_deref(), expect.as_deref().and_then(|s| s.to_str()));
+        }
+        assert!(ready(env::rv_path("RV_EMPTY".into())).is_some());
+        #[cfg(any(unix, windows))]
+        {
+            assert!(ready(env::rv_path("RV_RAW".into())).is_some());
+            assert!(ready(env::rv_get("RV_RAW".into())).is_none());
+        }
+        return;
+    }
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+    child.args(["--exact", "inherited_environment"])
+        .env(CHILD, std::process::id().to_string())
+        .env_remove("RV_MISSING")
+        .env("RV_EMPTY", "")
+        .env("RV_É", "相//対/🌱=a=b")
+        .env("RV_DUP", "a=b");
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStringExt;
+        child.env("RV_RAW", OsString::from_vec(vec![b'/', 0xff, b'/', b'/']));
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStringExt;
+        child.env("RV_RAW", OsString::from_wide(&[0xd800, 0x005c, 0x0061]));
+    }
+    assert!(child.status().unwrap().success());
+}
