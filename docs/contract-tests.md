@@ -2178,6 +2178,13 @@ corrupt checksums and malformed chunks with valid checksums.
 
 The [kernel PNG checks](../tests/contracts/kernel/png.rv) use the same row code with caller-owned memory. They compare round trips, test independently compressed 16-bit samples and distinguish an invalid filter from a bad checksum. They also check short buffers, overlapping windows and untouched guard bytes. Run `python3 tools/contracts.py kernel.png --stage 2 --cases 900`.
 
+The [JPEG and WebP kernel checks](../tests/contracts/kernel/photo.rv)
+compare libjpeg scan variants, transparent palette colors, a separate
+alpha plane and an offset first frame. The three-group WebP sample needs
+a larger scratch allocation after reading its entropy map. Check the
+advertised retry size, short buffers, overlap and boundary guards with
+`python3 tools/contracts.py kernel.photo --stage 2`.
+
 The [QOI trials](../tests/contracts/stdlib/raster_qoi.rv) predict
 individual samples from the opcodes, including color differences
 that wrap, indexed pixels and repeated runs. Only the payload goes
@@ -2195,6 +2202,13 @@ check all four interlace passes and the transition from an exact palette
 to weighted color averages. The [icon tests](../tests/contracts/stdlib/raster_ico.rv)
 compare each bitmap row with its transparency mask across byte and word
 boundaries, including a width of 256 encoded as zero.
+
+For predictive JPEG, the [hosted suite](../tests/contracts/stdlib/raster_jpeg.rv)
+uses the same RGB source in interleaved and separate scans, at eight and
+sixteen bits, and in FFmpeg's nine-bit reversible form. The [kernel
+suite](../tests/contracts/kernel/photo.rv) generates complete grayscale
+streams and checks the point transform, the sign of each difference and
+the special 16-bit category against the source samples.
 
 The [JPEG tests](../tests/contracts/stdlib/raster_jpeg.rv) insert comments
 in progressive and sequential files, check grayscale ramps and mutate

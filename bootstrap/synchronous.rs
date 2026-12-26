@@ -189,10 +189,42 @@ pub(super) fn native_algorithms(slices: bool, program: &str) -> Result<String> {
     // Include optional bodies so an uncalled entry appears with zero hits.
     let contract = slices && std::env::var_os("RUSTV_CONTRACT_KERNEL").is_some();
     let png = contract || program.contains("native::rv_png_") || program.contains("native::Png");
-    let png_types = if png {
+    let photo = contract || program.contains("native::rv_photo_") || program.contains("native::Photo");
+    if png || photo {
         sources.extend([
             (Path::new("core/compression/deflate.rv"), include_str!("../core/compression/deflate.rv")),
             (Path::new("core/compression/inflate.rv"), include_str!("../core/compression/inflate.rv")),
+            (Path::new("core/raster/raster_binary.rv"), include_str!("../core/raster/raster_binary.rv")),
+        ]);
+    }
+    let photo_type = if photo {
+        sources.extend([
+            (Path::new("core/raster/jpeg/raster_jpeg.rv"), include_str!("../core/raster/jpeg/raster_jpeg.rv")),
+            (Path::new("core/raster/jpeg/raster_jpeg_dct.rv"), include_str!("../core/raster/jpeg/raster_jpeg_dct.rv")),
+            (Path::new("core/raster/jpeg/raster_jpeg_lossless.rv"), include_str!("../core/raster/jpeg/raster_jpeg_lossless.rv")),
+            (Path::new("core/raster/jpeg/raster_jpeg_layout.rv"), include_str!("../core/raster/jpeg/raster_jpeg_layout.rv")),
+            (Path::new("core/raster/jpeg/raster_jpeg_pixels.rv"), include_str!("../core/raster/jpeg/raster_jpeg_pixels.rv")),
+            (Path::new("core/raster/jpeg/raster_jpeg_scan.rv"), include_str!("../core/raster/jpeg/raster_jpeg_scan.rv")),
+            (Path::new("core/raster/jpeg/raster_jpeg_tables.rv"), include_str!("../core/raster/jpeg/raster_jpeg_tables.rv")),
+            (Path::new("core/raster/webp/raster_vp8.rv"), include_str!("../core/raster/webp/raster_vp8.rv")),
+            (Path::new("core/raster/webp/raster_vp8_filter.rv"), include_str!("../core/raster/webp/raster_vp8_filter.rv")),
+            (Path::new("core/raster/webp/raster_vp8_frame.rv"), include_str!("../core/raster/webp/raster_vp8_frame.rv")),
+            (Path::new("core/raster/webp/raster_vp8_modes.rv"), include_str!("../core/raster/webp/raster_vp8_modes.rv")),
+            (Path::new("core/raster/webp/raster_vp8_pixels.rv"), include_str!("../core/raster/webp/raster_vp8_pixels.rv")),
+            (Path::new("core/raster/webp/raster_vp8_predict.rv"), include_str!("../core/raster/webp/raster_vp8_predict.rv")),
+            (Path::new("core/raster/webp/raster_vp8_tables.rv"), include_str!("../core/raster/webp/raster_vp8_tables.rv")),
+            (Path::new("core/raster/webp/raster_vp8_transform.rv"), include_str!("../core/raster/webp/raster_vp8_transform.rv")),
+            (Path::new("core/raster/webp/raster_webp.rv"), include_str!("../core/raster/webp/raster_webp.rv")),
+            (Path::new("core/raster/webp/raster_webp_lossless.rv"), include_str!("../core/raster/webp/raster_webp_lossless.rv")),
+            (Path::new("core/raster/webp/raster_webp_prefix.rv"), include_str!("../core/raster/webp/raster_webp_prefix.rv")),
+            (Path::new("core/raster/webp/raster_webp_transform.rv"), include_str!("../core/raster/webp/raster_webp_transform.rv")),
+            (Path::new("core/raster/raster_photo_blocks.rv"), include_str!("../core/raster/raster_photo_blocks.rv")),
+            (Path::new("core/native/native_photo.rv"), include_str!("../core/native/native_photo.rv")),
+        ]);
+        "pub type Photo = rv_Photo;"
+    } else { "" };
+    let png_types = if png {
+        sources.extend([
             (Path::new("core/raster/raster_png_blocks.rv"), include_str!("../core/raster/raster_png_blocks.rv")),
             (Path::new("core/native/native_png.rv"), include_str!("../core/native/native_png.rv")),
         ]);
@@ -246,6 +278,7 @@ pub(super) fn native_algorithms(slices: bool, program: &str) -> Result<String> {
         pub type Console = rv_Console;
         pub type Canvas = rv_Canvas;
         {png_types}
+        {photo_type}
         pub type Atlas = rv_Atlas;
         pub type Sprite = rv_Sprite;
         pub type Point = rv_Point;

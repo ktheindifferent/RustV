@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Decode a JPEG or the first WebP frame to caller-owned RGBA8 pixels.
+use native;
+
+copy struct Photo(int width, int height, int depth, bool jpeg, bool grayscale, bool alpha,
+                  bool progressive, bool predictive, bool animated, int pixels, int scratch);
+
+// Bound the same component and prefix tables as the desktop raster reader.
+fn _photo_limit() -> int { 67108864 }
+
+// JPEG dimensions are 16-bit. Reject a large logical canvas before any
+// multiplication and keep all work sizes representable on 32-bit hosts.
+fn _photo_size(int w, int h) -> result<unit,int> {
+    if w == 0 || h == 0 || w > 65535 || h > 65535 || w * h > _photo_limit() {
+        return err(1);
+    }
+    ok(())
+}
+
+// Inspect the frame header. A lossless payload can carry alpha even
+// when its optional hint is unset. The caller can reject animations.
+fn photo_layout(native.View file) -> option<Photo> {
+    if native.length(file) > 2147483647 { return none(); }
+    if _prefix(file, hex"ffd8") {
+        let ok(f) = _j_layout(file) else { return none(); };
+        let alpha = f.predictive && f.count == 4 && f.precision == 9;
+        return some(Photo(f.w, f.h, f.precision, true, f.count == 1, alpha, f.progressive,
+                          f.predictive, false, f.w * f.h * 4, _j_space(f)));
+    }
+    let ok(f) = _wp_layout(file) else { return none(); };
+    some(Photo(f.w, f.h, 8, false, false, f.lossless || f.alpha != 0 || f.animated,
+               false, false, f.animated, f.w * f.h * 4, _wp_space(f)))
+}
+
+// Return some(0) only after all pixels are ready. A positive size requests
+// more scratch space, including additional lossless WebP prefix groups.
+// A rejected stream or invalid buffer can leave unpublished partial pixels.
+fn photo_decode(native.View file, native.Buffer pixels, native.Buffer work) -> option<int> {
+    let out = native.view(pixels);
+    let scratch = native.view(work);
+    if native.length(file) > 2147483647 || native.overlaps(file, out) ||
+       native.overlaps(file, scratch) || native.overlaps(out, scratch) { return none(); }
+    if _prefix(file, hex"ffd8") {
+        let ok(f) = _j_layout(file) else { return none(); };
+        if native.capacity(pixels) != f.w * f.h * 4 { return none(); }
+        if native.capacity(work) < _j_space(f) { return some(_j_space(f)); }
+        let ok(_) = _j_render(file, f, pixels, work, false) else { return none(); };
+        return some(0);
+    }
+    let ok(f) = _wp_layout(file) else { return none(); };
+    if native.capacity(pixels) != f.w * f.h * 4 { return none(); }
+    if native.capacity(work) < _wp_space(f) { return some(_wp_space(f)); }
+    match _wp_render(file, f, pixels, work) {
+        ok(_) { some(0) }
+        err(code) {
+            if code > 0x100000000 { return some(code - 0x100000000); }
+            none()
+        }
+    }
+}

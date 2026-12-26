@@ -1,0 +1,147 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Hosted adapters restore the same diagnostic text as the file readers.
+use native;
+
+// Follow the active SDK target's sample and table limit.
+fn _photo_limit() -> int { pixel_limit() }
+
+// Check both the browser and desktop limits before calculating workspace.
+fn _photo_size(int w, int h) -> result<unit,int> {
+    match dimensions(w, h) { ok(_) { ok(()) } err(_) { err(1) } }
+}
+
+// Keep formatting and error strings out of freestanding builds.
+fn _photo_message(int code) -> text {
+    match code {
+        1 { "invalid image dimensions" }
+        2 { "missing JPEG component data" }
+        3 { "multiple JPEG frames" }
+        4 { "invalid JPEG restart interval" }
+        5 { "invalid JPEG scan sequence" }
+        6 { "unsupported JPEG marker" }
+        7 { "missing JPEG end" }
+        8 { "missing JPEG marker" }
+        9 { "invalid JPEG marker" }
+        10 { "invalid JPEG segment length" }
+        11 { "missing JPEG start" }
+        12 { "unsupported JPEG frame" }
+        13 { "duplicate JPEG component" }
+        14 { "invalid JPEG sampling" }
+        15 { "JPEG sample storage exceeds limit" }
+        16 { "missing JPEG frame" }
+        17 { "invalid JPEG DC length" }
+        18 { "JPEG DC coefficient out of range" }
+        19 { "invalid sequential JPEG run" }
+        20 { "long JPEG zero run" }
+        21 { "invalid JPEG AC symbol" }
+        22 { "JPEG AC coefficient out of range" }
+        23 { "JPEG refinement out of range" }
+        24 { "invalid JPEG refinement symbol" }
+        25 { "long JPEG refinement run" }
+        26 { "invalid JPEG table selectors" }
+        27 { "missing JPEG Huffman table" }
+        28 { "JPEG component needs a DC scan first" }
+        29 { "missing JPEG quantizer" }
+        30 { "out of order JPEG scans" }
+        31 { "unknown JPEG component" }
+        32 { "invalid JPEG scan length" }
+        33 { "invalid progressive JPEG scan" }
+        34 { "invalid sequential JPEG scan" }
+        35 { "unexpected JPEG restart boundary" }
+        36 { "invalid JPEG restart marker" }
+        37 { "long JPEG scan" }
+        38 { "invalid JPEG quantization table" }
+        39 { "zero JPEG quantizer" }
+        40 { "invalid JPEG code table" }
+        41 { "invalid JPEG Huffman lengths" }
+        42 { "empty JPEG code table" }
+        43 { "missing JPEG sample bits" }
+        44 { "short JPEG code" }
+        45 { "unknown JPEG Huffman code" }
+        46 { "invalid VP8 key frame" }
+        47 { "unsupported VP8 color space" }
+        48 { "short VP8 partition table" }
+        49 { "short VP8 token partition" }
+        50 { "truncated VP8 header" }
+        51 { "short VP8 mode partition" }
+        52 { "short VP8 residual partition" }
+        53 { "invalid WebP alpha header" }
+        54 { "wrong WebP alpha size" }
+        55 { "invalid WebP container" }
+        56 { "truncated WebP container" }
+        57 { "truncated WebP chunk" }
+        58 { "invalid extended WebP header" }
+        59 { "invalid WebP frame" }
+        60 { "WebP frame exceeds canvas" }
+        61 { "invalid WebP alpha chunk" }
+        62 { "missing WebP animation frame" }
+        63 { "invalid VP8 start" }
+        64 { "WebP dimensions differ" }
+        65 { "missing WebP image" }
+        66 { "invalid WebP pixel run" }
+        67 { "invalid WebP color index" }
+        68 { "truncated WebP samples" }
+        69 { "invalid WebP table count" }
+        70 { "invalid WebP cache width" }
+        71 { "invalid WebP prefix code" }
+        72 { "invalid WebP prefix count" }
+        73 { "invalid WebP code length run" }
+        74 { "invalid WebP simple symbol" }
+        75 { "invalid WebP simple pair" }
+        76 { "truncated WebP prefix table" }
+        77 { "invalid WebP predictor" }
+        78 { "repeated WebP transform" }
+        79 { "invalid WebP lossless header" }
+        80 { "invalid lossless JPEG predictor or point transform" }
+        81 { "lossless JPEG restart interval must cover complete rows" }
+        82 { "lossless JPEG sample exceeds declared precision" }
+        _ { "invalid image workspace" }
+    }
+}
+
+// Allocate sample planes and render the decoded JPEG image.
+fn _read_jpeg(native.View data, bool direct) -> result<image> {
+    let frame = match _j_layout(data) {
+        ok(header) { header }
+        err(code) { return err(_photo_message(code)); }
+    };
+    canvas(frame.w, frame.h, |out| {
+        storage(_j_space(frame), |pool| {
+            match _j_render(data, frame, out, pool, direct) {
+                ok(end) { ok(end) }
+                err(code) { err(_photo_message(code)) }
+            }
+        })?;
+        ok(())
+    })
+}
+
+// A WebP code map can reveal additional prefix groups. Return the size
+// to the caller and release the old storage before trying again.
+fn _wp_try(native.View data, _Webp frame, native.Buffer out, int size) -> result<int> {
+    storage(size, |pool| {
+        match _wp_render(data, frame, out, pool) {
+            ok(_) { ok(0) }
+            err(code) {
+                if code > 0x100000000 { return ok(code - 0x100000000); }
+                err(_photo_message(code))
+            }
+        }
+    })
+}
+
+// Only the final table can exceed the initial estimate. Auxiliary
+// images have one prefix group and always fit the first allocation.
+fn _read_webp(native.View data) -> result<image> {
+    let frame = match _wp_layout(data) {
+        ok(header) { header }
+        err(code) { return err(_photo_message(code)); }
+    };
+    canvas(frame.w, frame.h, |out| {
+        let next = _wp_try(data, frame, out, _wp_space(frame))?;
+        if next != 0 && _wp_try(data, frame, out, next)? != 0 {
+            return err("invalid image workspace");
+        }
+        ok(())
+    })
+}

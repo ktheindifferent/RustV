@@ -2,7 +2,6 @@
 // T.81 Annexes B and C. Keep the entropy cursor, predictors, table
 // selectors and the eight decoding tables in one image-local allocation.
 use native;
-use std math;
 
 // 0..40   byte position, bit accumulator, bit count, EOB run, DC values
 // 40..64  restart interval, Adobe color transform, quantizer presence
@@ -13,18 +12,18 @@ use std math;
 fn _j_table(int selector) -> int { 1536 + 1024 * selector }
 
 // Read and validate the quantization tables in a JPEG segment.
-fn _j_quant(native.View data, mut int pos, int end, native.Buffer work) -> result<unit> {
+fn _j_quant(native.View data, mut int pos, int end, native.Buffer work) -> result<unit,int> {
     while pos < end {
         let info = native.u8(data, pos);
         let table = info & 15;
         let bytes_per = 1 + (info >> 4);
         pos += 1;
         if table > 3 || bytes_per > 2 || pos + 64 * bytes_per > end {
-            return err("invalid JPEG quantization table");
+            return err(38);
         }
         for i in 0..64 {
             let value = if bytes_per == 1 { native.u8(data, pos) } else { _be16(data, pos) };
-            if value == 0 { return err("zero JPEG quantizer"); }
+            if value == 0 { return err(39); }
             native.put_u16(work, 64 + 128 * table + 2 * i, value);
             pos += bytes_per;
         }
@@ -34,10 +33,10 @@ fn _j_quant(native.View data, mut int pos, int end, native.Buffer work) -> resul
 }
 
 // Build decode tables from a Huffman definition segment.
-fn _j_huffman(native.View data, mut int pos, int end, native.Buffer work) -> result<unit> {
+fn _j_huffman(native.View data, mut int pos, int end, native.Buffer work) -> result<unit,int> {
     while pos < end {
         let kind = native.u8(data, pos);
-        if kind > 19 || (kind & 15) > 3 || pos + 17 > end { return err("invalid JPEG code table"); }
+        if kind > 19 || (kind & 15) > 3 || pos + 17 > end { return err(40); }
         let base = _j_table((kind & 3) + (kind >> 4) * 4);
         let counts = pos + 1;
         pos += 17;
@@ -48,7 +47,7 @@ fn _j_huffman(native.View data, mut int pos, int end, native.Buffer work) -> res
             let count = native.u8(data, counts + i);
             let length = 1 + i;
             if index + count > 256 || pos + index + count > end || code + count >= 1 << length {
-                return err("invalid JPEG Huffman lengths");
+                return err(41);
             }
             // The long-code path compares the next 16 bits with an
             // exclusive upper bound and reads one symbol by rank.
@@ -69,7 +68,7 @@ fn _j_huffman(native.View data, mut int pos, int end, native.Buffer work) -> res
             index += count;
             code = (code + count) << 1;
         }
-        if index == 0 { return err("empty JPEG code table"); }
+        if index == 0 { return err(42); }
         native.copy(work, base + 128, data, pos, index);
         native.put_u8(work, base + 896, 1);
         pos += index;
@@ -104,44 +103,44 @@ fn _j_peek(native.View data, native.Buffer work) -> int {
 }
 
 // Consume the requested entropy bits from the JPEG bit buffer.
-fn _j_bits(native.View data, native.Buffer work, int n) -> result<int> {
+fn _j_bits(native.View data, native.Buffer work, int n) -> result<int,int> {
     if n == 0 { return ok(0); }
     let value = _j_peek(data, work);
     let left = native.u8(native.view(work), 12);
-    if left < n { return err("missing JPEG sample bits"); }
+    if left < n { return err(43); }
     native.put_u8(work, 12, left - n);
     ok(value >> (16 - n))
 }
 
 // Resolve the next Huffman symbol in the selected table.
-fn _j_code(native.View data, native.Buffer work, int base) -> result<int> {
+fn _j_code(native.View data, native.Buffer work, int base) -> result<int,int> {
     let value = _j_peek(data, work);
     let state = native.view(work);
     let left = native.u8(state, 12);
     let item = native.u16(state, base + 384 + 2 * (value >> 8));
     if item != 0 {
         let width = item >> 8;
-        if width > left { return err("short JPEG code"); }
+        if width > left { return err(44); }
         native.put_u8(work, 12, left - width);
         return ok(item & 255);
     }
     for i in 8..16 {
         let at = base + 8 * i;
         if value < native.u32(state, at) {
-            if left <= i { return err("short JPEG code"); }
+            if left <= i { return err(44); }
             let first = native.u16(state, at + 4);
             let index = native.u16(state, at + 6) + (value >> (15 - i)) - first;
             native.put_u8(work, 12, left - i - 1);
             return ok(native.u8(state, base + 128 + index));
         }
     }
-    err("unknown JPEG Huffman code")
+    err(45)
 }
 
 // Extend JPEG magnitude bits into a signed difference.
-fn _j_signed(native.View data, native.Buffer work, int width) -> result<i64> {
+fn _j_signed(native.View data, native.Buffer work, int width) -> result<i64,int> {
     if width == 0 { return ok(0i64); }
     let value = _j_bits(data, work, width)?;
-    if value >= 1 << (width - 1) { return ok(math.i64_from_bits(value)); }
-    ok(math.i64_from_bits(value + 1) - math.i64_from_bits(1 << width))
+    if value >= 1 << (width - 1) { return ok(bit_cast::<i64>(value)); }
+    ok(bit_cast::<i64>(value + 1) - bit_cast::<i64>(1 << width))
 }

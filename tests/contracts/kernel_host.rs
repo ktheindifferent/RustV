@@ -97,6 +97,7 @@ fn main() {
     let capacity = match name.as_str() {
         "test_kernel_editor_capacity" => 4120 + 16, // largest editor and untouched tail
         "test_kernel_delivery_capacity" => 40 + 80 * 64 + 16, // full work queue and untouched tail
+        case if case.starts_with("test_kernel_photo_") => 32768, // prefix groups and JPEG planes
         case if case.starts_with("test_kernel_png_") => 8192, // inflate tables, filtered rows and guards
         case if case.starts_with("test_kernel_pages_") => 1 << 20, // private EFI tables
         case if case.starts_with("test_kernel_zstd_") => 9 * 131072, // codec buffers with gaps

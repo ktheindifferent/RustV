@@ -2,26 +2,25 @@
 // ITU T.81 Annexes F and G. DC prediction is per component. An AC
 // end-of-band run can span blocks, but never a restart boundary.
 use native;
-use std math;
 
 copy struct _JPart(int index, _JPlane plane, int dc, int ac);
 
 // Decode the initial or refinement bits of a DC coefficient.
 fn _j_dc(native.View data, native.Buffer work, native.Buffer block,
-         _JPart part, _JScan scan) -> result<unit> {
+         _JPart part, _JScan scan) -> result<unit,int> {
     if scan.ah > 0 {
         let bit = _j_bits(data, work, 1)?;
         let value = native.i16(native.view(block), 0);
-        native.put_i16(block, 0, value | (math.i64_from_bits(bit) << scan.al));
+        native.put_i16(block, 0, value | (bit_cast::<i64>(bit) << scan.al));
         return ok(());
     }
     let code = _j_code(data, work, part.dc)?;
-    if code > 11 { return err("invalid JPEG DC length"); }
+    if code > 11 { return err(17); }
     let diff = _j_signed(data, work, code)?;
     let at = 20 + 4 * part.index;
     let predictor = native.i32(native.view(work), at) + diff;
     let sample = predictor << scan.al;
-    if sample < -32768i64 || sample > 32767i64 { return err("JPEG DC coefficient out of range"); }
+    if sample < -32768i64 || sample > 32767i64 { return err(18); }
     native.put_i32(work, at, predictor);
     native.put_i16(block, 0, sample);
     ok(())
@@ -29,7 +28,7 @@ fn _j_dc(native.View data, native.Buffer work, native.Buffer block,
 
 // Decode the first pass over a band of AC coefficients.
 fn _j_first(native.View data, native.Buffer work, native.Buffer block, int table,
-            _JScan scan, int start) -> result<unit> {
+            _JScan scan, int start) -> result<unit,int> {
     let run = native.u32(native.view(work), 16);
     if run > 0 {
         native.put_u32(work, 16, run - 1);
@@ -42,19 +41,19 @@ fn _j_first(native.View data, native.Buffer work, native.Buffer block, int table
         let width = symbol & 15;
         if width == 0 {
             if zeros < 15 {
-                if zeros > 0 && scan.low == 0 { return err("invalid sequential JPEG run"); }
+                if zeros > 0 && scan.low == 0 { return err(19); }
                 let extra = _j_bits(data, work, zeros)?;
                 native.put_u32(work, 16, (1 << zeros) + extra - 1);
                 return ok(());
             }
             index += 16;
-            if index > scan.high + 1 { return err("long JPEG zero run"); }
+            if index > scan.high + 1 { return err(20); }
             continue;
         }
         index += zeros;
-        if index > scan.high || width > 10 { return err("invalid JPEG AC symbol"); }
+        if index > scan.high || width > 10 { return err(21); }
         let value = _j_signed(data, work, width)? << scan.al;
-        if value < -32768i64 || value > 32767i64 { return err("JPEG AC coefficient out of range"); }
+        if value < -32768i64 || value > 32767i64 { return err(22); }
         native.put_i16(block, 2 * index, value);
         index += 1;
     }
@@ -63,11 +62,11 @@ fn _j_first(native.View data, native.Buffer work, native.Buffer block, int table
 
 // Apply one correction bit to an existing nonzero coefficient.
 fn _j_correct(native.View data, native.Buffer work, native.Buffer block,
-              int at, i64 value, i64 step) -> result<unit> {
+              int at, i64 value, i64 step) -> result<unit,int> {
     if _j_bits(data, work, 1)? == 0 { return ok(()); }
     let magnitude = if value < 0i64 { 0i64 - value } else { value };
     if (magnitude & step) == 0i64 {
-        if magnitude + step > 32767i64 { return err("JPEG refinement out of range"); }
+        if magnitude + step > 32767i64 { return err(23); }
         let refined = if value < 0i64 { value - step } else { value + step };
         native.put_i16(block, at, refined);
     }
@@ -76,7 +75,7 @@ fn _j_correct(native.View data, native.Buffer work, native.Buffer block,
 
 // Refine an AC band, including new coefficients and end-of-band runs.
 fn _j_refine(native.View data, native.Buffer work, native.Buffer block,
-             int table, _JScan scan) -> result<unit> {
+             int table, _JScan scan) -> result<unit,int> {
     let read = native.view(block);
     let step = 1i64 << scan.al;
     let mut run = native.u32(native.view(work), 16);
@@ -85,7 +84,7 @@ fn _j_refine(native.View data, native.Buffer work, native.Buffer block,
         let symbol = _j_code(data, work, table)?;
         let width = symbol & 15;
         let mut zeros = symbol >> 4;
-        if width > 1 { return err("invalid JPEG refinement symbol"); }
+        if width > 1 { return err(24); }
         if width == 0 && zeros < 15 {
             run = (1 << zeros) + _j_bits(data, work, zeros)?;
             break;
@@ -111,7 +110,7 @@ fn _j_refine(native.View data, native.Buffer work, native.Buffer block,
                 break;
             }
         }
-        if zeros != 0 || addition != 0i64 { return err("long JPEG refinement run"); }
+        if zeros != 0 || addition != 0i64 { return err(25); }
     }
     if run > 0 {
         while index <= scan.high {
@@ -126,41 +125,41 @@ fn _j_refine(native.View data, native.Buffer work, native.Buffer block,
 
 // Resolve a scan component identifier against the frame.
 fn _j_part(native.View data, native.Buffer work, _JFrame frame,
-           _JScan scan, int pos) -> result<_JPart> {
+           _JScan scan, int pos) -> result<_JPart,int> {
     let id = native.u8(data, pos);
     let tables = native.u8(data, pos + 1);
-    if (tables & 0xcc) != 0 { return err("invalid JPEG table selectors"); }
+    if (tables & 0xcc) != 0 { return err(26); }
     let dc = _j_table(tables >> 4);
     let ac = _j_table(4 + (tables & 3));
     let state = native.view(work);
     if (scan.low == 0 && scan.ah == 0 && native.u8(state, dc + 896) == 0) ||
        (scan.high > 0 && native.u8(state, ac + 896) == 0) {
-        return err("missing JPEG Huffman table");
+        return err(27);
     }
     for i in 0..frame.count {
         let plane = _j_plane(data, frame, i);
         if plane.id != id { continue; }
         let start = 1088 + i * 64;
         if native.u8(state, start) == 0 {
-            if scan.low > 0 { return err("JPEG component needs a DC scan first"); }
-            if native.u8(state, 48 + plane.q) == 0 { return err("missing JPEG quantizer"); }
+            if scan.low > 0 { return err(28); }
+            if native.u8(state, 48 + plane.q) == 0 { return err(29); }
             native.copy(work, 576 + i * 128, state, 64 + plane.q * 128, 128);
         }
         let prior = if scan.ah == 0 { 0 } else { 1 + scan.ah };
         for j in scan.low..(scan.high + 1) {
-            if native.u8(state, start + j) != prior { return err("out of order JPEG scans"); }
+            if native.u8(state, start + j) != prior { return err(30); }
             native.put_u8(work, start + j, scan.al + 1);
         }
         return ok(_JPart(i, plane, dc, ac));
     }
-    err("unknown JPEG component")
+    err(31)
 }
 
 // Parse scan components, spectral bounds and approximation parameters.
-fn _j_scan_header(native.View data, int start, int end, _JFrame frame) -> result<_JScan> {
+fn _j_scan_header(native.View data, int start, int end, _JFrame frame) -> result<_JScan,int> {
     let count = native.u8(data, start);
     if count < 1 || count > frame.count || start + 4 + count * 2 != end {
-        return err("invalid JPEG scan length");
+        return err(32);
     }
     let low = native.u8(data, end - 3);
     let high = native.u8(data, end - 2);
@@ -169,8 +168,8 @@ fn _j_scan_header(native.View data, int start, int end, _JFrame frame) -> result
     let al = pair & 15;
     if frame.progressive {
         if low > high || high > 63 || (low == 0 && high != 0) || (low > 0 && count != 1) ||
-           al > 13 || ah > 13 || (ah != 0 && ah != al + 1) { return err("invalid progressive JPEG scan"); }
-    } else if low != 0 || high != 63 || pair != 0 { return err("invalid sequential JPEG scan"); }
+           al > 13 || ah > 13 || (ah != 0 && ah != al + 1) { return err(33); }
+    } else if low != 0 || high != 63 || pair != 0 { return err(34); }
     ok(_JScan(end, count, low, high, ah, al))
 }
 
@@ -182,7 +181,7 @@ fn _j_reset(native.Buffer work, int pos) {
 
 // Decode one complete JPEG scan and return its final input position.
 fn _j_scan(native.View data, int start, int end, _JFrame frame,
-           native.Buffer work, native.Buffer pixels) -> result<int> {
+           native.Buffer work, native.Buffer pixels) -> result<int,int> {
     let scan = _j_scan_header(data, start, end, frame)?;
     let initial = _j_part(data, work, frame, scan, start + 1)?;
     let mut parts = array[initial; 4];
@@ -199,10 +198,10 @@ fn _j_scan(native.View data, int start, int end, _JFrame frame,
     for mcu in 0..(columns * rows) {
         if interval > 0 && mcu > 0 && mcu % interval == 0 {
             if native.u32(state, 16) > 0 || native.u8(state, 12) >= 8 {
-                return err("unexpected JPEG restart boundary");
+                return err(35);
             }
             let (tag, pos) = _j_marker(data, native.u64(state, 0))?;
-            if tag != 0xd0 + restart { return err("invalid JPEG restart marker"); }
+            if tag != 0xd0 + restart { return err(36); }
             _j_reset(work, pos);
             restart = (restart + 1) & 7;
         }
@@ -235,6 +234,6 @@ fn _j_scan(native.View data, int start, int end, _JFrame frame,
             }
         }
     }
-    if native.u32(state, 16) != 0 || native.u8(state, 12) >= 8 { return err("long JPEG scan"); }
+    if native.u32(state, 16) != 0 || native.u8(state, 12) >= 8 { return err(37); }
     ok(native.u64(state, 0))
 }

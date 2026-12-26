@@ -170,6 +170,22 @@ to the console. See the [panel example](../docs/api/native.md#draw-a-scaled-pane
 
 Preserve the two 16-bit conversion modes. The full raster reader rounds samples. Texture imports can discard the low byte after comparing the original value with tRNS. `png_layout` verifies framing through IEND. Validate dimensions and apply caller budgets before allocating. Publish pixels only if `png_decode` succeeds. Run `python3 tools/contracts.py kernel.png stdlib.raster_png --stage 2 --cases 900` and `python3 tests/stages/raster_filters.py`.
 
+## JPEG and WebP image kernels
+
+`core/raster/raster_binary.rv` shares byte order and signatures across PNG and the photo readers. `raster_photo_blocks.rv`, `jpeg/` and `webp/` implement the same decoder for `core/native/native_photo.rv` and the hosted `raster_photo.rv` adapter. Keep the numeric diagnostics and the hosted message table synchronized. Prefix groups reuse a zeroed window. The entropy map can request one larger allocation. The internal error above 2^32 carries that byte count. Only expose the output after `some(0)`.
+
+`bootstrap/synchronous.rs` includes optional codecs for every contract build so a focused run records zero hits for unused bodies. Normal applications only include codecs they reference. Rebuild the selected compiler and run `python3 tools/contracts.py kernel.heap kernel.photo kernel.png stdlib.raster_jpeg stdlib.raster_webp stdlib.raster_vp8 --stage 2`. Run `kernel.heap` alone to check inventory completeness with no image calls.
+
+[Predictive JPEG](../core/raster/jpeg/raster_jpeg_lossless.rv) implements
+[ITU-T T.81 Annex H](https://www.w3.org/Graphics/JPEG/itu-t81.pdf#page=136).
+Keep reconstructed samples at full precision until the final RGBA pass.
+FFmpeg's nine-bit RGB profile wraps differences within its sample width.
+The suite in `tests/contracts/stdlib/raster_jpeg.rv` includes this case and
+independent scans from libjpeg-turbo 3.1.2. To reproduce with a small PPM,
+encode with `cjpeg -precision 16 -lossless 7 -restart 1 input.ppm > test.jpg`
+or `ffmpeg -i input.ppm -c:v ljpeg -pred 3 -pix_fmt bgr24 rgb.jpg`.
+Compare decoded pixels, including the first row after each restart.
+
 ## Freestanding sprites
 
 `core/native/native_atlas.rv` reads RVAT v1, the same [format](../docs/api/atlas.md#save-and-load-a-sheet)

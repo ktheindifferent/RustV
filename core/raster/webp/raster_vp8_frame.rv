@@ -2,7 +2,6 @@
 // Reconstruct each macroblock in Y, U, V order. Keep the unfiltered
 // planes for prediction until the last macroblock has been decoded.
 use native;
-use std math;
 
 // Reconstruct one macroblock channel from predictions and coefficients.
 fn _vp_channel(native.View data, native.Buffer cursor, native.Buffer work, native.Buffer plane,
@@ -49,47 +48,46 @@ fn _vp_channel(native.View data, native.Buffer cursor, native.Buffer work, nativ
 fn _vp_level(native.View p, _VpHeader header, _VpModes modes) -> int {
     let level = native.u16(p, 3640 + modes.segment * 16 + 12);
     let delta = if modes.y == 4 { header.reference + header.intra } else { header.reference };
-    _vp_clip(math.i64_from_bits(level) + delta, 63)
+    _vp_clip(bit_cast::<i64>(level) + delta, 63)
 }
 
 // Decode VP8 macroblocks and prepare the image planes for display.
-fn _vp_frame(native.View data, int width, int height, native.Buffer out) -> result<int> {
+fn _vp_frame(native.View data, int width, int height, native.Buffer out, native.Buffer pool) -> result<int,int> {
     let cols = (width + 15) / 16;
     let rows = (height + 15) / 16;
     let count = cols * rows;
     let workspace = 4096 + 16 * cols;
-    storage(workspace + count * 386, |mem| {
-        let work = native.region(mem, 0, workspace);
-        let header = _vp_header(data, work)?;
-        let flags = native.region(mem, workspace, count * 2);
-        let base = workspace + count * 2;
-        let y = native.region(mem, base, count * 256);
-        let u = native.region(mem, base + count * 256, count * 64);
-        let v = native.region(mem, base + count * 320, count * 64);
-        for by in 0..rows {
-            native.fill_u8(work, 3720, 16, 0);
-            let cursor = _vp_cursor(work, 1 + by % header.parts);
-            for bx in 0..cols {
-                let modes = _vp_modes(data, work, header, 4096 + 16 * bx);
-                if !_vp_valid(_vp_cursor(work, 0)) { return err("short VP8 mode partition"); }
-                let y_used = _vp_channel(data, cursor, work, y, modes, 0, cols, bx, by);
-                let u_used = _vp_channel(data, cursor, work, u, modes, 1, cols, bx, by);
-                let v_used = _vp_channel(data, cursor, work, v, modes, 2, cols, bx, by);
-                if !_vp_valid(cursor) { return err("short VP8 residual partition"); }
-                let index = 2 * (by * cols + bx);
-                let inner = modes.y == 4 || y_used || u_used || v_used;
-                native.put_u8(flags, index, _vp_level(native.view(work), header, modes));
-                native.put_u8(flags, index + 1, if inner { 1 } else { 0 });
-            }
+    let mem = _photo_take(pool, 0, workspace + count * 386)?;
+    let work = native.region(mem, 0, workspace);
+    let header = _vp_header(data, work)?;
+    let flags = native.region(mem, workspace, count * 2);
+    let base = workspace + count * 2;
+    let y = native.region(mem, base, count * 256);
+    let u = native.region(mem, base + count * 256, count * 64);
+    let v = native.region(mem, base + count * 320, count * 64);
+    for by in 0..rows {
+        native.fill_u8(work, 3720, 16, 0);
+        let cursor = _vp_cursor(work, 1 + by % header.parts);
+        for bx in 0..cols {
+            let modes = _vp_modes(data, work, header, 4096 + 16 * bx);
+            if !_vp_valid(_vp_cursor(work, 0)) { return err(51); }
+            let y_used = _vp_channel(data, cursor, work, y, modes, 0, cols, bx, by);
+            let u_used = _vp_channel(data, cursor, work, u, modes, 1, cols, bx, by);
+            let v_used = _vp_channel(data, cursor, work, v, modes, 2, cols, bx, by);
+            if !_vp_valid(cursor) { return err(52); }
+            let index = 2 * (by * cols + bx);
+            let inner = modes.y == 4 || y_used || u_used || v_used;
+            native.put_u8(flags, index, _vp_level(native.view(work), header, modes));
+            native.put_u8(flags, index + 1, if inner { 1 } else { 0 });
         }
-        if header.level != 0 {
-            _vp_filter(y, 16, cols, rows, header, native.view(flags));
-            if !header.simple {
-                _vp_filter(u, 8, cols, rows, header, native.view(flags));
-                _vp_filter(v, 8, cols, rows, header, native.view(flags));
-            }
+    }
+    if header.level != 0 {
+        _vp_filter(y, 16, cols, rows, header, native.view(flags));
+        if !header.simple {
+            _vp_filter(u, 8, cols, rows, header, native.view(flags));
+            _vp_filter(v, 8, cols, rows, header, native.view(flags));
         }
-        _vp_paint(width, height, cols * 16, native.view(y), native.view(u), native.view(v), out);
-        ok(0)
-    })
+    }
+    _vp_paint(width, height, cols * 16, native.view(y), native.view(u), native.view(v), out);
+    ok(0)
 }

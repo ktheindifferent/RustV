@@ -29,6 +29,7 @@ Use `use native;` for the host buffer operations in the public guide. The freest
 | Draw on a linear framebuffer | `native.surface`, `native.boot_surface`, `native.surface_read` |
 | Draw a scaled panel | `native.canvas_at`, `native.canvas_fit`, `native.canvas_region` |
 | Load and save PNG images without a heap | `native.png_layout`, `native.png_decode`, `native.png_space`, `native.png_encode` |
+| Decode JPEG and WebP in caller memory | `native.photo_layout`, `native.photo_decode` |
 | Draw sprites from an atlas | `native.atlas_storage`, `native.atlas_open`, `native.atlas_frame` |
 | Sample and export RGBA pixels | `native.sprite`, `native.sprite_rgba`, `native.atlas_grid_size` |
 | Write to a framebuffer console | `native.console`, `native.console_colors`, `native.console_clear` |

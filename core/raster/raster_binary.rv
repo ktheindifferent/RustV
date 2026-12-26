@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Shared container and pixel operations for hosted and freestanding readers.
+use native;
+
+// Check a byte signature after verifying that the input is long enough.
+fn _prefix(native.View data, native.View prefix) -> bool {
+    let size = native.length(prefix);
+    size <= native.length(data) && native.equal(native.slice(data, 0, size), prefix)
+}
+
+// Exchange the order of the four bytes on little-endian machines.
+fn _png_word(int word) -> int {
+    if !native.little_endian() { return word; }
+    ((word & 255) << 24) | ((word & 65280) << 8) | ((word >> 8) & 65280) | ((word >> 24) & 255)
+}
+
+// Read two consecutive bytes as a big-endian field.
+fn _be16(native.View data, int offset) -> int {
+    (native.u8(data, offset) << 8) | native.u8(data, offset + 1)
+}
+
+// Read a big-endian 32-bit field at a byte offset.
+fn _be32(native.View data, int offset) -> int {
+    _png_word(native.u32(data, offset))
+}
+
+// Read a little-endian 32-bit raster field from two halves.
+fn _raster_le32(native.View data, int at) -> int {
+    _read16(data, at) | (_read16(data, at + 2) << 16)
+}

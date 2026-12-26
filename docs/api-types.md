@@ -3246,6 +3246,12 @@ The [PNG layout](api/native.md#load-and-save-png-images-without-a-heap) reports 
 
 The [encoder](api/native.md#load-and-save-png-images-without-a-heap) needs a destination of at least `int output` bytes and a separate workspace of at least `int scratch` bytes. Save only the number of bytes reported by `native.png_encode`.
 
+### `native.Photo`
+
+A [photo layout](api/native.md#decode-jpeg-and-webp-in-caller-memory) describes JPEG when `jpeg` is true and WebP otherwise. `depth` is the encoded precision per sample. `grayscale`, `progressive` and `predictive` refer to JPEG. `alpha` signals possible transparency and includes all lossless WebP streams. `animated` identifies a WebP animation. `pixels` counts output bytes, including alpha, and `scratch` is the initial work buffer size in bytes.
+
+`int width` · `int height` · `int depth` · `bool jpeg` · `bool grayscale` · `bool alpha` · `bool progressive` · `bool predictive` · `bool animated` · `int pixels` · `int scratch`
+
 ### `native.Atlas`
 
 The [atlas descriptor](api/native.md#draw-sprites-from-an-atlas) gives `int width` and `int height` in pixels and `int count` in frames. Keep the matching archive and index alive and unchanged.

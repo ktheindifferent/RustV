@@ -117,7 +117,8 @@ COMPILER_SOURCES += core/resample/resample.rv stdlib/modules/types/resample_type
 COMPILER_SOURCES += core/random/random.rv core/random/random_draw.rv core/random/seeded.rv
 COMPILER_SOURCES += core/math/math.rv core/math/elementary.rv core/math/angles.rv core/text/math_text.rv core/url/url.rv core/url/url_address.rv
 COMPILER_SOURCES += $(wildcard core/native/native_*.rv) \
-    core/compression/deflate.rv core/compression/inflate.rv core/raster/raster_png_blocks.rv
+    core/compression/deflate.rv core/compression/inflate.rv core/raster/raster_binary.rv core/raster/raster_png_blocks.rv \
+    core/raster/raster_photo_blocks.rv $(wildcard core/raster/jpeg/*.rv core/raster/webp/*.rv)
 COMPILER_SOURCES += core/text/text.rv core/text/text_case.rv core/text/text_views.rv core/text/text_segments.rv core/text/text_ranges.rv core/text/text_storage.rv core/text/decimal.rv \
     core/text/decimal_shortest.rv core/text/text_decimal.rv core/text/unicode_case.bin \
     core/unicode/LICENSE.unicode.txt stdlib/modules/types/text_types.rs

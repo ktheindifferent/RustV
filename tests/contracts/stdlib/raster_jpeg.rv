@@ -246,3 +246,68 @@ fn test_jpeg_sampling_grid() -> result<unit> {
         ok(())
     })
 }
+
+// Compare independent encodings of six RGB samples. libjpeg-turbo 3.1.2
+// supplied the restart, split and high-precision scans. The reversible
+// nine-bit stream came from FFmpeg's lossless BGR encoder (predictor 3).
+fn test_jpeg_predictive() -> result<unit> {
+    let restarted = bytes.join([
+        hex"ffd8ffee000e41646f626500640000000000ffc30011080002000303521100471100421100ffc400",
+        hex"1800010101010100000000000000000000000708050406ffdd00040003ffda000c03520047004200",
+        hex"05000017f3e818e4120bfbfdfbffd0000002bfbbfbe00cfcdfffd9"
+    ],b"");
+    let split = bytes.join([
+        hex"ffd8ffee000e41646f626500640000000000ffc30011080002000303521100471100421100ffc400",
+        hex"160000030000000000000000000000000000050708ffda00080152000100004b877f88bfa00fffc4",
+        hex"0017000100030000000000000000000000000007040608ffda0008014700020000af903f904fcfff",
+        hex"00ffc400160001010100000000000000000000000000080507ffda0008014200070000d0082fd215",
+        hex"03bfffd9"
+    ],b"");
+    let high = bytes.join([
+        hex"ffd8ffee000e41646f626500640000000000ffc30011100002000303521100471100421100ffc400",
+        hex"1900010100030100000000000000000000000f0d01090c0affdd00040003ffda000c035200470042",
+        hex"00070000181780be81811f9c82810509fdfdfdff00cfe7ffd0010001000302d7ef787f787e67f7cd",
+        hex"edffd9"
+    ],b"");
+    let reversible = bytes.join([
+        hex"ffd8fffe00104c61766336312e31392e31303100ffc401a200000105010101010101000000000000",
+        hex"00000102030405060708090a0b010003010101010101010101000000000000010203040506070809",
+        hex"0a0b100002010303020403050504040000017d010203000411051221314106135161072271143281",
+        hex"91a1082342b1c11552d1f02433627282090a161718191a25262728292a3435363738393a43444546",
+        hex"4748494a535455565758595a636465666768696a737475767778797a838485868788898a92939495",
+        hex"969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9",
+        hex"dae1e2e3e4e5e6e7e8e9eaf1f2f3f4f5f6f7f8f9fa11000201020404030407050404000102770001",
+        hex"02031104052131061241510761711322328108144291a1b1c109233352f0156272d10a162434e125",
+        hex"f11718191a262728292a35363738393a434445464748494a535455565758595a636465666768696a",
+        hex"737475767778797a82838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6",
+        hex"b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae2e3e4e5e6e7e8e9eaf2f3f4f5f6f7f8f9fa",
+        hex"ffc30011090002000303011100021100031100ffda000c03010002100310030000f997f60fcdfc6b",
+        hex"f20fd1fe9efdf8f1afc87f48c5fc87f8d913ffd9"
+    ],b"");
+    let pixels = hex"1860c0ff000102ff7f80ffff010103ffff1012ff000000ff";
+    for file in [restarted,split,high,reversible] {
+        let picture = raster.decode(file)?;
+        test.equal((image_width(picture),image_height(picture)),(3,2));
+        test.equal(image_bytes(picture),pixels);
+    }
+
+    let interval = option_ok_or(bytes.find(restarted,hex"ffdd"),"restart length")?;
+    let reset = option_ok_or(bytes.find(restarted,hex"ffd0"),"first restart")?;
+    let scan = option_ok_or(bytes.find(restarted,hex"ffda"),"scan header")?;
+    trials(|n| {
+        let mut input = restarted;
+        match n%7 {
+            0 { input[interval+5] = 1+n%2; }
+            1 { input[reset+1] = 0xd1+n%7; }
+            2 { input[scan+11] = 0; }
+            3 { input[scan+11] = 8+n%248; }
+            4 { input[scan+13] = 8+n%248; }
+            5 { input[scan+7] = input[scan+5]; }
+            _ { input[scan+9] = 255; }
+        }
+        test.expect(is_err(raster.decode(input)),"malformed predictive JPEG");
+        let cut = draw(n,0)%bytes.len(reversible);
+        test.expect(is_err(raster.decode_as(reversible[..cut],"jpeg")),"partial reversible JPEG");
+        ok(())
+    })
+}

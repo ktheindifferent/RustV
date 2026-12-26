@@ -265,10 +265,11 @@ def build_drivers(sdk, target, host, version, *, headless=False):
 
 def generate_graphics(generated, translate):
     raster = ("raster", "raster_resize", "raster_format", "raster_qoi",
+              "raster_binary", "raster_photo_blocks", "raster_photo",
               "raster_png_blocks", "raster_png", "raster_png_write", "raster_farbfeld", "raster_tga",
               "raster_pnm", "raster_dds", "raster_hdr", "raster_ico",
               "raster_gif", "raster_palette", "raster_gif_write", "raster_jpeg",
-              "raster_jpeg_layout", "raster_jpeg_tables", "raster_jpeg_dct", "raster_jpeg_scan",
+              "raster_jpeg_layout", "raster_jpeg_lossless", "raster_jpeg_tables", "raster_jpeg_dct", "raster_jpeg_scan",
               "raster_jpeg_pixels", "raster_jpeg_write", "raster_tiff", "raster_tiff_layout",
               "raster_lzw", "raster_tiff_write", "raster_webp", "raster_webp_prefix",
               "raster_webp_lossless", "raster_webp_transform", "raster_webp_codes", "raster_webp_write",

@@ -2,7 +2,6 @@
 // RFC 6386 sections 7 to 10. WebP stores a single VP8 key frame per
 // lossy payload. Each partition has a separate binary range decoder.
 use native;
-use std math;
 
 copy struct _VpHeader(int parts, int skip, bool segments, bool simple,
                       int sharpness, int level, i64 reference, i64 intra);
@@ -67,14 +66,14 @@ fn _vp_unsigned(native.View data, native.Buffer cursor, int width) -> int {
 // Read an optional signed adjustment from the range stream.
 fn _vp_delta(native.View data, native.Buffer cursor, int width) -> i64 {
     if _vp_bit(data, cursor, 128) == 0 { return 0i64; }
-    let value = math.i64_from_bits(_vp_unsigned(data, cursor, width));
+    let value = bit_cast::<i64>(_vp_unsigned(data, cursor, width));
     if _vp_bit(data, cursor, 128) == 0 { value } else { 0i64 - value }
 }
 
 // Clamp a signed value to the specified unsigned range.
 fn _vp_clip(i64 value, int limit) -> int {
     if value < 0i64 { return 0; }
-    let n = math.i64_bits(value);
+    let n = bit_cast::<int>(value);
     if n > limit { limit } else { n }
 }
 
@@ -116,18 +115,18 @@ fn _vp_filters(native.View data, native.Buffer cursor) -> (i64, i64) {
 
 // Look up the DC quantizer after clipping the adjusted index.
 fn _vp_qdc(native.View table, int base, i64 delta) -> int {
-    native.u8(table, 3012 + _vp_clip(math.i64_from_bits(base) + delta, 127))
+    native.u8(table, 3012 + _vp_clip(bit_cast::<i64>(base) + delta, 127))
 }
 
 // Look up the AC quantizer after clipping the adjusted index.
 fn _vp_qac(native.View table, int base, i64 delta) -> int {
-    _read16(table, 3140 + 2 * _vp_clip(math.i64_from_bits(base) + delta, 127))
+    _read16(table, 3140 + 2 * _vp_clip(bit_cast::<i64>(base) + delta, 127))
 }
 
 // Derive plane quantizers and filter settings for each segment.
 fn _vp_quant(native.View data, native.Buffer work, native.Buffer cursor, bool absolute, int level) {
     let table = native.view(work);
-    let base = math.i64_from_bits(_vp_unsigned(data, cursor, 7));
+    let base = bit_cast::<i64>(_vp_unsigned(data, cursor, 7));
     let ydc = _vp_delta(data, cursor, 4);
     let y2dc = _vp_delta(data, cursor, 4);
     let y2ac = _vp_delta(data, cursor, 4);
@@ -138,7 +137,7 @@ fn _vp_quant(native.View data, native.Buffer work, native.Buffer cursor, bool ab
         let mut filter = native.i16(table, 3632 + 2 * i);
         if !absolute {
             quant += base;
-            filter += math.i64_from_bits(level);
+            filter += bit_cast::<i64>(level);
         }
         let at = 3640 + i * 16;
         let q = _vp_clip(quant, 127);
@@ -155,16 +154,16 @@ fn _vp_quant(native.View data, native.Buffer work, native.Buffer cursor, bool ab
 }
 
 // Parse the frame coding parameters and partition boundaries.
-fn _vp_header(native.View data, native.Buffer work) -> result<_VpHeader> {
+fn _vp_header(native.View data, native.Buffer work) -> result<_VpHeader,int> {
     let size = native.length(data);
     let tag = _wp_u24(data, 0);
     let end = 10 + (tag >> 5);
     if size < 10 || end > size || end == 10 || (tag & 1) != 0 ||
-       (tag & 16) == 0 || ((tag >> 1) & 7) > 3 { return err("invalid VP8 key frame"); }
+       (tag & 16) == 0 || ((tag >> 1) & 7) > 3 { return err(46); }
     _vp_constants(work);
     let cursor = _vp_cursor(work, 0);
     _vp_open(data, cursor, 10, end);
-    if _vp_bit(data, cursor, 128) != 0 { return err("unsupported VP8 color space"); }
+    if _vp_bit(data, cursor, 128) != 0 { return err(47); }
     _vp_bit(data, cursor, 128);
     let (segments, absolute) = _vp_segments(data, work, cursor);
     let simple = _vp_bit(data, cursor, 128) == 1;
@@ -173,10 +172,10 @@ fn _vp_header(native.View data, native.Buffer work) -> result<_VpHeader> {
     let (reference, intra) = _vp_filters(data, cursor);
     let parts = 1 << _vp_unsigned(data, cursor, 2);
     let mut offset = end + 3 * (parts - 1);
-    if offset > size { return err("short VP8 partition table"); }
+    if offset > size { return err(48); }
     for i in 0..parts {
         let next = if i + 1 == parts { size } else { offset + _wp_u24(data, end + i * 3) };
-        if next > size { return err("short VP8 token partition"); }
+        if next > size { return err(49); }
         _vp_open(data, _vp_cursor(work, i + 1), offset, next);
         offset = next;
     }
@@ -190,6 +189,6 @@ fn _vp_header(native.View data, native.Buffer work) -> result<_VpHeader> {
     }
     let has_skip = _vp_bit(data, cursor, 128) != 0;
     let skip = if has_skip { _vp_unsigned(data, cursor, 8) } else { 256 };
-    if !_vp_valid(cursor) { return err("truncated VP8 header"); }
+    if !_vp_valid(cursor) { return err(50); }
     ok(_VpHeader(parts, skip, segments, simple, sharp, level, reference, intra))
 }

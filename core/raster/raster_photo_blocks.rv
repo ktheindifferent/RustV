@@ -1,0 +1,64 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Workspace shared by std raster and freestanding JPEG and WebP readers.
+use native;
+
+// A larger value than any 32-bit diagnostic requests an exact retry size.
+// Clear only the borrowed portion. Several subimages reuse these bytes.
+fn _photo_take(native.Buffer pool, int base, int size) -> result<native.Buffer,int> {
+    if base + size > native.capacity(pool) { return err(0x100000000 + base + size); }
+    native.fill_u8(pool, base, size, 0);
+    ok(native.region(pool, base, size))
+}
+
+// Progressive JPEG needs two bytes per coefficient until the last scan.
+fn _j_space(_JFrame frame) -> int {
+    let size = if frame.predictive { 2 } else if frame.progressive { 128 } else { 64 };
+    9728 + frame.blocks * size
+}
+
+// The first workspace holds the tables. The planes follow in block order.
+fn _j_render(native.View data, _JFrame frame, native.Buffer out,
+             native.Buffer pool, bool direct) -> result<int,int> {
+    let size = _j_space(frame);
+    let mem = _photo_take(pool, 0, size)?;
+    _j_decode(data, frame, native.region(mem, 0, 9728),
+              native.region(mem, 9728, size - 9728), out, direct)
+}
+
+// VP8L needs two transform maps, a palette, an optional entropy map,
+// one prefix group and a color cache of up to 2,048 entries. The main
+// image can need more groups once the entropy map has been read.
+fn _wp_space(_Webp frame) -> int {
+    let mut size = 0;
+    if frame.lossless || frame.alpha != 0 {
+        let map = 4 * _wl_grid(frame.width, 2) * _wl_grid(frame.height, 2);
+        size = 3 * map + 1024 + 3548 + _wl_group(2048) + 2048 * 4;
+    }
+    if !frame.lossless {
+        let cols = (frame.width + 15) / 16;
+        let rows = (frame.height + 15) / 16;
+        let video = 4096 + 16 * cols + cols * rows * 386;
+        if video > size { size = video; }
+    }
+    size
+}
+
+// Alpha is decoded before VP8. Its temporary storage can then be reused
+// by the color planes. Lossless decoding produces native ARGB words.
+fn _wp_render(native.View data, _Webp frame, native.Buffer out,
+              native.Buffer pool) -> result<unit,int> {
+    let payload = native.slice(data, frame.start, frame.size);
+    if !frame.lossless {
+        _vp_alpha(data, frame, out, pool)?;
+        _vp_frame(payload, frame.width, frame.height, out, pool)?;
+    } else {
+        _wl_unpack(payload, 40, frame.width, frame.height, out, pool)?;
+        let words = native.view(out);
+        for i in 0..(frame.width * frame.height) {
+            let pixel = native.u32(words, i * 4);
+            native.put_u32(out, 4 * i, _png_word(((pixel & 0xffffff) << 8) | (pixel >> 24)));
+        }
+    }
+    _wp_place(out, frame);
+    ok(())
+}

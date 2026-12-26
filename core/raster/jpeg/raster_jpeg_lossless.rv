@@ -1,0 +1,200 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// ITU-T T.81, Annex H. Predictive Huffman frames carry differences
+// between samples, with no quantizers, coefficient scans or IDCT.
+use native;
+
+// Lookup a DC difference table and reject repeated components. Each
+// predictive component has exactly one scan, possibly interleaved.
+fn _jl_part(native.View file, native.Buffer work, _JFrame f, int pos) -> result<_JPart,int> {
+    let id = native.u8(file, pos);
+    let selector = native.u8(file, pos + 1);
+    if (selector & 0xcf) != 0 { return err(26); }
+    let dc = _j_table(selector >> 4);
+    let state = native.view(work);
+    if native.u8(state, dc + 896) == 0 { return err(27); }
+    for i in 0..f.count {
+        let plane = _j_plane(file, f, i);
+        if plane.id == id {
+            let seen = 1088 + 64 * i;
+            if native.u8(state, seen) != 0 { return err(30); }
+            native.put_u8(work, seen, 1);
+            return ok(_JPart(i, plane, dc, 0));
+        }
+    }
+    err(31)
+}
+
+// Values in the plane already include the point transform. Undo it for
+// prediction and keep the intermediate arithmetic signed and unclipped.
+fn _jl_previous(native.View samples, int at, int shift) -> i64 {
+    bit_cast::<i64>(native.u16(samples, 2 * at) >> shift)
+}
+
+// A restart begins at a row boundary. The first row predicts from the
+// left and subsequent rows predict their first sample from above.
+fn _jl_predict(native.View samples, int at, int pitch, int x, bool first,
+               int mode, int shift, int precision) -> i64 {
+    if first && x == 0 { return 1i64 << (precision - shift - 1); }
+    if x == 0 { return _jl_previous(samples, at - pitch, shift); }
+    let a = _jl_previous(samples, at - 1, shift);
+    if first || mode == 1 { return a; }
+    let b = _jl_previous(samples, at - pitch, shift);
+    if mode == 2 { return b; }
+    let c = _jl_previous(samples, at - pitch - 1, shift);
+    match mode {
+        3 { c }
+        4 { a + b - c }
+        5 { a + ((b - c) >> 1) }
+        6 { b + ((a - c) >> 1) }
+        _ { (a + b) >> 1 }
+    }
+}
+
+// Category 16 represents a difference of 32768 modulo 65536. It has
+// no following bits. This exception matters for full-precision samples.
+fn _jl_difference(native.View data, native.Buffer work, int dc) -> result<i64,int> {
+    let width = _j_code(data, work, dc)?;
+    if width > 16 { return err(17); }
+    if width == 16 { return ok(32768i64); }
+    _j_signed(data, work, width)
+}
+
+// The reversible RGB profile uses nine-bit components numbered 1, 2
+// and 3, with unit sampling and no explicit Adobe color transform.
+fn _jl_rct(native.View data, _JFrame f, int adobe) -> bool {
+    if f.precision != 9 || f.count < 3 || f.mx != 1 || f.my != 1 || adobe != 255 {
+        return false;
+    }
+    native.u8(data, f.start + 8) == 1 && native.u8(data, f.start + 11) == 2 &&
+        native.u8(data, f.start + 14) == 3
+}
+
+// Read samples into independent 16-bit planes. The full dimensions of
+// an interleaved scan include the padded edge of its last sampling unit.
+fn _jl_scan(native.View data, int start, int end, _JFrame frame,
+            native.Buffer work, native.Buffer samples) -> result<int,int> {
+    let count = native.u8(data, start);
+    if count < 1 || count > frame.count || start + 4 + 2 * count != end { return err(32); }
+    let mode = native.u8(data, end - 3);
+    let shift = native.u8(data, end - 1);
+    if mode < 1 || mode > 7 || native.u8(data, end - 2) != 0 || shift >= frame.precision {
+        return err(80);
+    }
+    let initial = _jl_part(data, work, frame, start + 1)?;
+    let mut parts = array[initial; 4];
+    for i in 1..count { parts[i] = _jl_part(data, work, frame, start + 1 + 2 * i)?; }
+    let single = count == 1;
+    let columns = if single { initial.plane.w } else { frame.across };
+    let rows = if single { initial.plane.height } else { frame.down };
+    let state = native.view(work);
+    let interval = native.u16(state, 40);
+    if interval % columns != 0 { return err(81); }
+    let reversible = _jl_rct(data, frame, native.u8(state, 42));
+    let mut restart = 0;
+    let mut top = 0;
+    _j_reset(work, end);
+    let prior = native.view(samples);
+    for mcu in 0..(columns * rows) {
+        if interval != 0 && mcu > 0 && mcu % interval == 0 {
+            if native.u8(state, 12) >= 8 { return err(35); }
+            let (tag, pos) = _j_marker(data, native.u64(state, 0))?;
+            if tag != 0xd0 + restart { return err(36); }
+            _j_reset(work, pos);
+            restart = (restart + 1) & 7;
+            top = mcu / columns;
+        }
+        for i in 0..count {
+            let p = parts[i].plane;
+            let h = if single { 1 } else { p.h };
+            let v = if single { 1 } else { p.v };
+            for line in 0..v {
+                let y = (mcu / columns) * v + line;
+                for col in 0..h {
+                    let x = (mcu % columns) * h + col;
+                    let at = p.first + y * p.pitch + x;
+                    let guess = _jl_predict(prior, at, p.pitch, x, y == top * v,
+                                            mode, shift, frame.precision);
+                    let delta = _jl_difference(data, work, parts[i].dc)?;
+                    let value = bit_cast::<int>(guess + delta) & 65535;
+                    // Reversible color encoders can represent a 9-bit
+                    // difference by the shorter wrap around that range.
+                    let limit = 1 << (frame.precision - shift);
+                    if !reversible && value >= limit { return err(82); }
+                    native.put_u16(samples, 2 * at, (value & (limit - 1)) << shift);
+                }
+            }
+        }
+    }
+    if native.u8(state, 12) >= 8 { return err(37); }
+    ok(native.u64(state, 0))
+}
+
+// Select the containing sample of a possibly subsampled plane.
+fn _jl_sample(native.View data, _JFrame f, _JPlane p, int x, int y) -> int {
+    let at = p.first + (y * p.v / f.my) * p.pitch + x * p.h / f.mx;
+    native.u16(data, 2 * at)
+}
+
+// Convert the original range to eight bits after undoing prediction.
+// A right shift would discard most of the range for low precisions.
+fn _jl_byte(int value, int top) -> int { (value * 255 + top / 2) / top }
+
+// FFmpeg's nine-bit reversible transform stores luminance and the
+// blue/green and red/green differences with a bias of 256.
+fn _jl_reversible(int luminance, int blue, int red) -> (int,int,int) {
+    let db = bit_cast::<i64>(blue) - 256i64;
+    let dr = bit_cast::<i64>(red) - 256i64;
+    let g = bit_cast::<i64>(luminance) - ((dr + db) >> 2);
+    (_j_byte(g + dr), _j_byte(g), _j_byte(g + db))
+}
+
+// Convert reconstructed samples only after every plane has finished.
+// RGB identifiers take precedence over optional color transform hints.
+fn _jl_paint(native.View file, native.View samples, _JFrame f,
+             native.Buffer out, int adobe, bool direct) {
+    let a = _j_plane(file, f, 0);
+    let b = if f.count > 1 { _j_plane(file, f, 1) } else { a };
+    let c = if f.count > 1 { _j_plane(file, f, 2) } else { a };
+    let d = if f.count == 4 { _j_plane(file, f, 3) } else { a };
+    let top = (1 << f.precision) - 1;
+    let rgb = direct || adobe == 0 || (a.id == 82 && b.id == 71 && c.id == 66);
+    let reversible = !direct && _jl_rct(file, f, adobe);
+    for y in 0..f.h {
+        for x in 0..f.w {
+            let at = 4 * (y * f.w + x);
+            let first = _jl_sample(samples, f, a, x, y);
+            if f.count == 1 {
+                native.fill_u8(out, at, 3, _jl_byte(first, top));
+                native.put_u8(out, at + 3, 255);
+                continue;
+            }
+            let second = _jl_sample(samples, f, b, x, y);
+            let third = _jl_sample(samples, f, c, x, y);
+            let one = _jl_byte(first, top);
+            let two = _jl_byte(second, top);
+            let three = _jl_byte(third, top);
+            let (r, g, blue) = if reversible {
+                _jl_reversible(first, second, third)
+            } else if (f.count == 3 && !rgb) || (f.count == 4 && adobe == 2) {
+                _j_rgb(one, two, three)
+            } else { (one, two, three) };
+            if f.count == 4 && !reversible {
+                let black = _jl_byte(_jl_sample(samples, f, d, x, y), top);
+                let factor = if adobe == 255 { 255 - black } else { black };
+                let colors = array[r, g, blue];
+                for i in 0..3 {
+                    let ink = if adobe == 0 { colors[i] } else { 255 - colors[i] };
+                    native.put_u8(out, at + i, (ink * factor + 127) / 255);
+                }
+            } else {
+                native.put_u8(out, at, r);
+                native.put_u8(out, at + 1, g);
+                native.put_u8(out, at + 2, blue);
+            }
+            let alpha = if reversible && f.count == 4 {
+                _jl_sample(samples, f, d, x, y) & 255
+            } else { 255 };
+            native.put_u8(out, at + 3, alpha);
+        }
+    }
+}

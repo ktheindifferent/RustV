@@ -886,6 +886,56 @@ Return the [output and workspace sizes](../api-types.md#nativepngspace) for 8-bi
 
 Write a non-interlaced PNG from exactly `width * height * channels` interleaved bytes. Use straight alpha for two or four channels. Source, output and scratch must be disjoint. Reserve the capacities given by `native.png_space`. Keep only the returned prefix of the output. Ignore the output if the result is `none()`.
 
+## Decode JPEG and WebP in caller memory
+
+An asset loader can check the dimensions, set an allocation budget and decode without a filesystem or heap. The decoder borrows three disjoint windows for the whole call. The pixels and scratch contents can change even if the image fails to decode. Keep the previous visible frame until the new one is ready.
+
+This loader accepts a still image up to 512 × 512, reserves at most 2 MiB of work memory and reports a larger requirement to the caller. A zero result means success. This example reserves the value 1 for invalid or over-budget input.
+
+```rustv
+use native;
+
+export fn decode_still(native.View file, native.Buffer rgba,
+                       native.Buffer scratch) -> int {
+    let some(layout) = native.photo_layout(file) else { return 1; };
+    if layout.animated || layout.width > 512 || layout.height > 512 ||
+        layout.pixels > native.capacity(rgba) || layout.scratch > 2097152 {
+        return 1;
+    }
+    let size = native.capacity(scratch);
+    let available = if size > 2097152 { 2097152 } else { size };
+    let pixels = native.region(rgba,0,layout.pixels);
+    let work = native.region(scratch,0,available);
+    let some(more) = native.photo_decode(file,pixels,work) else { return 1; };
+    if more > 2097152 { return 1; }
+    more
+}
+
+export fn grayscale_tile(native.View file) -> bool {
+    let some(info) = native.photo_layout(file) else { return false; };
+    let tile = native.Photo(32,32,8,true,true,false,false,false,false,4096,info.scratch);
+    info == tile
+}
+```
+
+### `native.Photo`
+
+Group dimensions, format flags and byte counts in a [Photo](../api-types.md#nativephoto). A constructed record is useful for comparisons. Decoding always checks the original file.
+
+### `native.photo_layout`
+
+Read a Huffman-coded JPEG header (eight-bit DCT or 2–16 bit predictive) or locate the first VP8 or VP8L image in a WebP container. Return `none()` for a rejected header or size. Successful inspection does not validate compressed pixels. Files are limited to 2,147,483,647 bytes, dimensions to 65,535 per side and canvases to 67,108,864 pixels. Additional sample and table limits apply. Use tighter limits for your application.
+
+### `native.photo_decode`
+
+Decode to exactly `pixels` bytes of top-down, tightly packed RGBA8. Predictive JPEG samples are scaled from their declared range to eight bits after reversing the point transform. WebP animations yield the first frame on a transparent canvas. Pass separate storage of at least `scratch` bytes, which the decoder initializes as needed.
+
+| Return value | Caller action |
+| --- | --- |
+| `some(0)` | Publish the decoded pixels. |
+| `some(n)` with positive `n` | Check the budget, then retry the same file with at least `n` scratch bytes. A lossless WebP entropy map can reveal extra tables. Starting with the advertised size takes at most one retry. |
+| `none()` | Discard partial output. Check the stream, pixel count and buffer overlap. |
+
 ## Draw sprites from an atlas
 
 The same [RVAT v1 file](atlas.md) works in a Lantern game, a freestanding kernel and a program using `emit-sync --slices`. Pixels have four bytes per texel in R, G, B, A order with straight alpha. The top left pixel is first.

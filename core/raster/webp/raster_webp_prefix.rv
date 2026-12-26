@@ -10,7 +10,7 @@ fn _wl_order(int index) -> int {
 }
 
 // Build and validate a prefix decode table from symbol lengths.
-fn _wl_table(native.Buffer table, native.View sizes) -> result<unit> {
+fn _wl_table(native.Buffer table, native.View sizes) -> result<unit,int> {
     let mut count = 0;
     let mut last = 0;
     for i in 0..native.length(sizes) {
@@ -24,7 +24,7 @@ fn _wl_table(native.Buffer table, native.View sizes) -> result<unit> {
     } else {
         native.put_u32(table, 0, 0);
         if !_tree(native.region(table, 4, native.capacity(table) - 4), sizes, false, true) {
-            return err("invalid WebP prefix code");
+            return err(71);
         }
     }
     ok(())
@@ -38,7 +38,7 @@ fn _wl_value(native.View data, int pos, native.View table) -> int {
 }
 
 // Expand compressed code lengths into individual symbol widths.
-fn _wl_lengths(native.View data, mut int pos, native.Buffer sizes, native.Buffer work) -> result<int> {
+fn _wl_lengths(native.View data, mut int pos, native.Buffer sizes, native.Buffer work) -> result<int,int> {
     let lengths = native.region(work, 0, 19);
     let tree = native.region(work, 20, 1200);
     native.fill_u8(lengths, 0, 19, 0);
@@ -58,7 +58,7 @@ fn _wl_lengths(native.View data, mut int pos, native.Buffer sizes, native.Buffer
         pos += 4;
         codes = 2 + (_peek(data, pos) & ((1 << width) - 1));
         pos += width;
-        if codes > limit { return err("invalid WebP prefix count"); }
+        if codes > limit { return err(72); }
     }
     let mut previous = 8;
     let mut i = 0;
@@ -76,7 +76,7 @@ fn _wl_lengths(native.View data, mut int pos, native.Buffer sizes, native.Buffer
             let first = if symbol == 18 { 11 } else { 3 };
             let run = first + (_peek(data, pos) & ((1 << width) - 1));
             pos += width;
-            if run > limit - i { return err("invalid WebP code length run"); }
+            if run > limit - i { return err(73); }
             if symbol == 16 { native.fill_u8(sizes, i, run, previous); }
             i += run;
         }
@@ -86,7 +86,7 @@ fn _wl_lengths(native.View data, mut int pos, native.Buffer sizes, native.Buffer
 
 // Parse a simple or full prefix code for the indicated alphabet.
 fn _wl_prefix(native.View data, mut int pos, native.Buffer table,
-              native.Buffer scratch, int alphabet) -> result<int> {
+              native.Buffer scratch, int alphabet) -> result<int,int> {
     let sizes = native.region(scratch, 1220, alphabet);
     native.fill_u8(sizes, 0, alphabet, 0);
     let bits = _peek(data, pos);
@@ -94,19 +94,19 @@ fn _wl_prefix(native.View data, mut int pos, native.Buffer table,
     if (bits & 1) != 0 {
         let width = if (bits & 4) == 0 { 1 } else { 8 };
         let first = (bits >> 3) & ((1 << width) - 1);
-        if first >= alphabet { return err("invalid WebP simple symbol"); }
+        if first >= alphabet { return err(74); }
         native.put_u8(sizes, first, 1);
         pos += 2 + width;
         if (bits & 2) != 0 {
             let second = _peek(data, pos) & 255;
-            if second >= alphabet || second == first { return err("invalid WebP simple pair"); }
+            if second >= alphabet || second == first { return err(75); }
             native.put_u8(sizes, second, 1);
             pos += 8;
         }
     } else {
         pos = _wl_lengths(data, pos, sizes, scratch)?;
     }
-    if pos > 8 * native.length(data) { return err("truncated WebP prefix table"); }
+    if pos > 8 * native.length(data) { return err(76); }
     _wl_table(table, native.view(sizes))?;
     ok(pos)
 }
@@ -121,7 +121,7 @@ fn _wl_group(int cache) -> int { 7956 + 2 * cache }
 
 // Populate all channel tables for each prefix group.
 fn _wl_setup(native.View data, mut int pos, int cache, int groups,
-             native.Buffer tables, native.Buffer scratch) -> result<int> {
+             native.Buffer tables, native.Buffer scratch) -> result<int,int> {
     let mut at = 0;
     for i in 0..groups {
         for channel in 0..5 {

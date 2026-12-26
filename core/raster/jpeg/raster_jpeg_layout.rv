@@ -4,41 +4,44 @@
 use native;
 
 copy struct _JFrame(int start, int w, int h, int count, int mx, int my,
-                    int across, int down, int blocks, bool progressive);
+                    int across, int down, int blocks, bool progressive,
+                    bool predictive, int precision);
 copy struct _JPlane(int id, int h, int v, int q, int first, int pitch, int w, int height);
 copy struct _JScan(int start, int count, int low, int high, int ah, int al);
 
 // Read a marker code after its JPEG prefix bytes.
-fn _j_marker(native.View data, mut int pos) -> result<(int, int)> {
-    if native.u8(data, pos) != 255 { return err("missing JPEG marker"); }
+fn _j_marker(native.View data, mut int pos) -> result<(int, int),int> {
+    if native.u8(data, pos) != 255 { return err(8); }
     while native.u8(data, pos) == 255 { pos += 1; }
     let tag = native.u8(data, pos);
-    if tag == 0 { return err("invalid JPEG marker"); }
+    if tag == 0 { return err(9); }
     ok((tag, pos + 1))
 }
 
 // Check a length-prefixed JPEG segment and locate its end.
-fn _j_end(native.View data, int at) -> result<int> {
+fn _j_end(native.View data, int at) -> result<int,int> {
     let size = _be16(data, at);
-    if size < 2 || at + size > native.length(data) { return err("invalid JPEG segment length"); }
+    if size < 2 || at + size > native.length(data) { return err(10); }
     ok(at + size)
 }
 
 // Identify the JPEG frame and validate its component layout.
-fn _j_layout(native.View data) -> result<_JFrame> {
-    if !_prefix(data, hex"ffd8") { return err("missing JPEG start"); }
+fn _j_layout(native.View data) -> result<_JFrame,int> {
+    if !_prefix(data, hex"ffd8") { return err(11); }
     let mut pos = 2;
     while pos < native.length(data) {
         let (tag, at) = _j_marker(data, pos)?;
         if tag == 0xd9 || tag == 0xda { break; }
         pos = _j_end(data, at)?;
-        if tag != 0xc0 && tag != 0xc1 && tag != 0xc2 { continue; }
+        if tag < 0xc0 || tag > 0xc3 { continue; }
+        let predictive = tag == 0xc3;
+        let depth = native.u8(data, at + 2);
         let count = native.u8(data, at + 7);
-        if native.u8(data, at + 2) != 8 || (count != 1 && count != 3 && count != 4) ||
-           pos != at + 8 + 3 * count { return err("unsupported JPEG frame"); }
+        if depth < 2 || depth > 16 || (!predictive && depth != 8) || (count != 1 && count != 3 && count != 4) ||
+           pos != at + 8 + 3 * count { return err(12); }
         let w = _be16(data, at + 5);
         let h = _be16(data, at + 3);
-        dimensions(w, h)?;
+        _photo_size(w, h)?;
         let mut mx = 1;
         let mut my = 1;
         let mut units = 0;
@@ -46,13 +49,14 @@ fn _j_layout(native.View data) -> result<_JFrame> {
             let offset = at + 8 + 3 * i;
             let id = native.u8(data, offset);
             for j in 0..i {
-                if native.u8(data, at + 8 + j * 3) == id { return err("duplicate JPEG component"); }
+                if native.u8(data, at + 8 + j * 3) == id { return err(13); }
             }
             let factor = native.u8(data, offset + 1);
             let x = factor >> 4;
             let y = factor & 15;
-            if x < 1 || x > 4 || y < 1 || y > 4 || native.u8(data, offset + 2) > 3 {
-                return err("invalid JPEG sampling");
+            let q = native.u8(data, offset + 2);
+            if x < 1 || x > 4 || y < 1 || y > 4 || q > 3 || (predictive && q != 0) {
+                return err(14);
             }
             if count > 1 {
                 if x > mx { mx = x; }
@@ -60,15 +64,17 @@ fn _j_layout(native.View data) -> result<_JFrame> {
                 units += x * y;
             } else { units = 1; }
         }
-        let across = (w + 8 * mx - 1) / (8 * mx);
-        let down = (h + 8 * my - 1) / (8 * my);
+        // Each predictive data unit carries one sample. DCT units carry 64.
+        let unit = if predictive { 1 } else { 8 };
+        let across = (w + unit * mx - 1) / (unit * mx);
+        let down = (h + unit * my - 1) / (unit * my);
         let blocks = across * down * units;
-        if units > 10 || blocks * 64 > 4 * pixel_limit() {
-            return err("JPEG sample storage exceeds limit");
+        if units > 10 || blocks * unit * unit > 4 * _photo_limit() {
+            return err(15);
         }
-        return ok(_JFrame(at, w, h, count, mx, my, across, down, blocks, tag == 0xc2));
+        return ok(_JFrame(at, w, h, count, mx, my, across, down, blocks, tag == 0xc2, predictive, depth));
     }
-    err("missing JPEG frame")
+    err(16)
 }
 
 // Compute a component plane's block offset and sampling geometry.
