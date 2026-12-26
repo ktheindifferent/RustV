@@ -82,3 +82,67 @@ fn test_response_whole_and_close() -> result<unit> {
         ok(())
     })
 }
+
+fn test_initial_response_retry() -> result<unit> {
+    trials(|n| {
+        let method = if n%2==0 { "GET" } else { "HEAD" };
+        let mut steps = list<_Exchange>();
+        let mut reads = 0;
+        let response = _initial_response(method,true,true,|step| {
+            push(steps,step);
+            if step==_Exchange::Reuse {
+                if n%3==0 { return err(("write failed",false)); }
+                return ok(b"");
+            }
+            ok(b"x")
+        },|data| {
+            test.equal(data,b"x");
+            reads += 1;
+            if reads<3 { return ok(none()); }
+            ok(some(n))
+        });
+        test.equal(response,ok(n));
+        test.equal(steps,[_Exchange::Reuse,_Exchange::Connect,_Exchange::Read,_Exchange::Read]);
+        let mut visits = 0;
+        let failed = _initial_response(method,true,true,|step| {
+            visits += 1;
+            if visits==1 { return ok(b""); }
+            err(("offline",true))
+        },|data| ok(some(n)));
+        test.equal(visits,2);
+        test.equal(failed,err(("offline",true)));
+        ok(())
+    })
+}
+
+fn test_initial_response_no_replay() -> result<unit> {
+    trials(|n| {
+        for (method,empty,pooled) in [("POST",true,true),("GET",false,true),
+            ("HEAD",false,true),("GET",true,false),("PUT",false,false)] {
+            let mut calls = 0;
+            let result = _initial_response(method,empty,pooled,|step| {
+                calls += 1;
+                test.equal(step,if pooled { _Exchange::Reuse } else { _Exchange::Connect });
+                if n%2==0 { return err(("write failed",false)); }
+                ok(b"")
+            },|data| ok(some(n)));
+            test.equal(calls,1);
+            let reason = if n%2==0 { "write failed" } else { "HTTP response closed" };
+            test.equal(result,err((reason,false)));
+        }
+        let mut seen = list<_Exchange>();
+        let partial = _initial_response("GET",true,true,|step| {
+            push(seen,step);
+            if step==_Exchange::Reuse { return ok(b"HTTP/1."); }
+            ok(b"")
+        },|data| ok(none::<int>()));
+        test.equal(partial,err(("HTTP response closed",false)));
+        test.equal(seen,[_Exchange::Reuse,_Exchange::Read]);
+        let malformed = _initial_response("GET",true,true,|step| {
+            test.equal(step,_Exchange::Reuse);
+            ok(b"invalid")
+        },|data| err("bad status"));
+        test.equal(malformed,err::<int,(text,bool)>(("bad status",false)));
+        ok(())
+    })
+}

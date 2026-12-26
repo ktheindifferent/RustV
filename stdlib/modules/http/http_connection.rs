@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Stream ownership for the RustV HTTP/1 client. Only return a socket to
 //! the pool after consuming exactly one complete, reusable response.
+use super::requests::{rv__Exchange as Exchange, rv__initial_response};
+use rustv_std::RvAction;
 use super::{policy, rv__Wire as Wire, CLOSED, TIMEOUT, TOO_LARGE};
 use crate::http_stream as codec;
 use rustls::pki_types::ServerName;
@@ -162,6 +164,55 @@ async fn send(socket: &mut Connection, wire: &Wire) -> std::io::Result<()> {
     socket.flush().await
 }
 
+// The RustV client chooses when an idle request may be replayed.
+// Keep the socket in the exchange so later reads cannot reconnect.
+struct Transport<'a> {
+    peer: &'a Peer,
+    wire: &'a Wire,
+    socket: Option<Connection>,
+}
+
+impl RvAction<(Exchange,), Result<Arc<[u8]>, (String, bool)>> for Transport<'_> {
+    async fn rv_invoke(&mut self, (step,): (Exchange,)) -> Result<Arc<[u8]>, (String, bool)> {
+        if step == Exchange::v_Connect {
+            self.socket = None;
+            self.socket = Some(
+                timeout(Duration::from_secs(15), self.peer.connect())
+                    .await
+                    .map_err(|_| (TIMEOUT.to_owned(), true))?
+                    .map_err(|e| (e, true))?,
+            );
+        }
+        let socket = self.socket.as_mut().ok_or_else(|| (CLOSED.to_owned(), false))?;
+        if step != Exchange::v_Read {
+            send(socket, self.wire).await.map_err(|e| (e.to_string(), false))?;
+        }
+        read(socket).await.map_err(|e| (e, false))
+    }
+}
+
+struct Headers {
+    method: String,
+    partial: Option<codec::Receiver>,
+}
+
+type Decoded = (codec::Receiver, codec::ResponseHead, Arc<[u8]>, Option<u64>);
+
+impl RvAction<(Arc<[u8]>,), Result<Option<Decoded>, String>> for Headers {
+    async fn rv_invoke(&mut self, (data,): (Arc<[u8]>,)) -> Result<Option<Decoded>, String> {
+        let parser = match self.partial.take() {
+            Some(parser) => parser,
+            None => codec::rv_receiver(std::mem::take(&mut self.method), u64::MAX).await?,
+        };
+        let (parser, rest, length) = codec::rv__client_head(parser, data).await?;
+        if let Some(head) = parser.p_head.clone() {
+            return Ok(Some((parser, head, rest, length)));
+        }
+        self.partial = Some(parser);
+        Ok(None)
+    }
+}
+
 impl Incoming {
     // A connect failure is eligible for a bounded retry. A malformed
     // response is not. Never include a request target or headers in errors.
@@ -171,58 +222,17 @@ impl Incoming {
             host: wire.p_hostname.clone(),
             port: u16::try_from(wire.p_port).map_err(|_| ("invalid HTTP port".into(), false))?,
         };
-        let mut reused = pool.reuse(&peer).await;
-        let (mut socket, mut block) = loop {
-            let retry = reused.is_some()
-                && wire.p_body.is_empty()
-                && matches!(wire.p_method.as_str(), "GET" | "HEAD");
-            let mut socket = match reused.take() {
-                Some(socket) => socket,
-                None => timeout(Duration::from_secs(15), peer.connect())
-                    .await
-                    .map_err(|_| (TIMEOUT.to_owned(), true))?
-                    .map_err(|e| (e, true))?,
-            };
-            if let Err(e) = send(&mut socket, &wire).await {
-                if retry {
-                    continue;
-                }
-                return Err((e.to_string(), false));
-            }
-            match read(&mut socket).await {
-                Ok(first) if !first.is_empty() => break (socket, first),
-                _ if retry => continue,
-                Err(e) => return Err((e, false)),
-                _ => return Err((CLOSED.to_owned(), false)),
-            }
-        };
-        let mut parser = codec::rv_receiver(wire.p_method, u64::MAX)
-            .await
-            .map_err(|e| (e, false))?;
-        loop {
-            let rest;
-            let length;
-            (parser, rest, length) = codec::rv__client_head(parser, block)
-                .await
-                .map_err(|e| (e, false))?;
-            if let Some(head) = parser.p_head.clone() {
-                let mut response = Self {
-                    head,
-                    length,
-                    pool,
-                    peer,
-                    socket: Some(socket),
-                    parser,
-                    pending: rest,
-                };
-                response.finish();
-                return Ok(response);
-            }
-            block = read(&mut socket).await.map_err(|e| (e, false))?;
-            if block.is_empty() {
-                return Err((CLOSED.to_owned(), false));
-            }
-        }
+        let socket = pool.reuse(&peer).await;
+        let pooled = socket.is_some();
+        let mut transport = Transport { peer: &peer, wire: &wire, socket };
+        let headers = Headers { method: wire.p_method.clone(), partial: None };
+        let (parser, head, pending, length) = rv__initial_response(
+            wire.p_method.clone(), wire.p_body.is_empty(), pooled, &mut transport, headers,
+        ).await?;
+        let socket = transport.socket;
+        let mut response = Self { head, length, pool, peer, socket, parser, pending };
+        response.finish();
+        Ok(response)
     }
 
     fn finish(&mut self) {
@@ -275,6 +285,63 @@ impl Incoming {
 mod tests {
     use super::*;
     use tokio::io::duplex;
+
+    // Drop a peer after it has accepted the request, so the idle probe
+    // succeeds and the next operation encounters EOF deterministically.
+    #[test]
+    fn only_a_stale_bodyless_read_can_reconnect_before_response_bytes() {
+        tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
+            timeout(Duration::from_secs(10), async {
+                for (method, body, partial, replay) in [
+                    ("GET", "", false, true),
+                    ("HEAD", "", false, true),
+                    ("POST", "", false, false),
+                    ("GET", "x", false, false),
+                    ("GET", "", true, false),
+                ] {
+                    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+                    let port = listener.local_addr().unwrap().port();
+                    let peer = Peer { host: "127.0.0.1".into(), tls: false, port };
+                    let head = format!(
+                        "{method} / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Length: {}\r\n\r\n",
+                        body.len(),
+                    );
+                    let request = format!("{head}{body}");
+                    let wire = Wire {
+                        p_method: method.into(),
+                        p_hostname: peer.host.clone(),
+                        p_secure: false,
+                        p_port: port.into(),
+                        p_head: Arc::from(head.as_bytes()),
+                        p_body: Arc::from(body.as_bytes()),
+                    };
+                    let (socket, mut remote) = duplex(1024);
+                    let pool = Pool::new(Some(1));
+                    pool.put(peer, Box::new(socket));
+                    let response = tokio::spawn(Incoming::start(pool, wire));
+                    let mut sent = vec![0; request.len()];
+                    remote.read_exact(&mut sent).await.unwrap();
+                    assert_eq!(sent, request.as_bytes());
+                    if partial {
+                        remote.write_all(b"HTTP/1.").await.unwrap();
+                    }
+                    drop(remote);
+                    if replay {
+                        let (mut server, _) = listener.accept().await.unwrap();
+                        server.read_exact(&mut sent).await.unwrap();
+                        assert_eq!(sent, request.as_bytes());
+                        server.write_all(b"HTTP/1.1 204 No Content\r\n\r\n").await.unwrap();
+                        let reply = response.await.unwrap().unwrap();
+                        assert_eq!(reply.head.p_status, 204);
+                        assert!(reply.complete());
+                    } else {
+                        let Err(issue) = response.await.unwrap() else { panic!("unexpected replay") };
+                        assert_eq!(issue, (CLOSED.to_owned(), false));
+                    }
+                }
+            }).await.unwrap()
+        });
+    }
 
     #[test]
     fn reuse_skips_readable_and_closed_sockets_without_mixing_peers() {

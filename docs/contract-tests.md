@@ -1877,6 +1877,11 @@ simulate a series of failed probes before a clean socket or an empty
 pool. The [local peer](../tests/stages/http_client.py) counts requests
 on each connection to verify reuse.
 
+The [response cursor tests](../tests/contracts/stdlib/http_cursor.rv)
+simulate a stale pooled socket and a header split across several reads.
+Only an empty GET or HEAD can reconnect before the first response byte.
+A partial status line or malformed header must never replay the request.
+
 The [retry tests](../tests/contracts/stdlib/http_retry.rv) use fixed
 Unix day counts and generated clock readings. They check all three HTTP
 date formats, the retry parser's two-digit year window of 1970 through

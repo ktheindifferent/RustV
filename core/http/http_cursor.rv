@@ -46,3 +46,36 @@ fn close(mut fn(_Release) -> unit release) -> unit {
     release(_Release::Wake);
     release(_Release::Discard("HTTP response closed"));
 }
+
+eq enum _Exchange { Reuse, Connect, Read }
+
+// Only an empty GET or HEAD on a stale pooled socket may be replayed.
+// Once the first byte has arrived, even an incomplete status line must
+// continue on that connection. Decoder failures are never connect errors.
+fn _initial_response<T>(text method, bool empty, bool pooled,
+                        mut fn(_Exchange) -> result<bytes,(text,bool)> transfer,
+                        mut fn(bytes) -> result<option<T>> accept)
+    -> result<T,(text,bool)> {
+    let mut action = if pooled { _Exchange::Reuse } else { _Exchange::Connect };
+    let mut retry = pooled && empty && (method=="GET" || method=="HEAD");
+    loop {
+        let data = match transfer(action) {
+            err(issue) {
+                if !retry { return err(issue); }
+                b""
+            }
+            ok(block) { block }
+        };
+        if data == b"" {
+            if !retry { return err(("HTTP response closed",false)); }
+            action = _Exchange::Connect;
+        } else {
+            match accept(data) {
+                err(reason) { return err((reason,false)); }
+                ok(some(head)) { return ok(head); }
+                ok(none()) { action = _Exchange::Read; }
+            }
+        }
+        retry = false;
+    }
+}
