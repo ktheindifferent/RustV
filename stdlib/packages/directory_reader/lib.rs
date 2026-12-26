@@ -59,10 +59,12 @@ pub fn open(path: PathBuf) -> TaskFuture<Result<Reader, String>> {
 
 /// Return none for a missing directory, preserving other open failures.
 pub fn open_if_present(path: PathBuf) -> TaskFuture<Result<Option<Reader>, String>> {
-    Box::pin(rustv_std::worker(move || match open_reader(&path) {
-        Ok(cursor) => Ok(Some(cursor)),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error.to_string()),
+    Box::pin(rustv_std::worker(move || {
+        let opened = open_reader(&path).map_err(|error| rustv::rv__DirectoryIssue {
+            p_missing: error.kind() == std::io::ErrorKind::NotFound,
+            p_message: error.to_string(),
+        });
+        rustv::rv__directory_present(opened)
     }))
 }
 
@@ -147,9 +149,10 @@ pub fn read_regular(path: PathBuf, maximum: u64) -> TaskFuture<Result<Sample, St
 
 fn sample(path: &Path, maximum: u64) -> Result<Sample, String> {
     let initial = fs::symlink_metadata(path).map_err(|e| e.to_string())?;
-    if !initial.is_file() {
-        return Err("expected a regular file".into());
-    }
+    rustv::rv__directory_regular(initial.is_file(), || sample_file(path, maximum))
+}
+
+fn sample_file(path: &Path, maximum: u64) -> Result<Sample, String> {
     let mut options = File::options();
     options.read(true);
     #[cfg(unix)]

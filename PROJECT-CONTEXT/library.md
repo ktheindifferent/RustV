@@ -837,6 +837,9 @@ observations. [RustV](../core/fs/directory_batch.rv) validates the limit
 before the cursor lock, counts both successes and failures and requests
 one byte beyond the open file length. The host returns no observation
 only at EOF. It must keep native handles, link flags and the byte buffer.
+Only the missing-path error maps to an absent optional cursor. RustV checks
+the initial kind before opening a file. Keep the no-follow flags and second
+metadata check on the opened file to handle a replacement between lookups.
 Run `python3 tools/contracts.py stdlib.directory_batch` and
 `make build/directory_batch.rs build/mount_table.rs build/vendor.toml`,
 then `RUSTV_CORE_DIR="$PWD/build" cargo test --locked --offline --config build/vendor.toml --manifest-path stdlib/Cargo.toml --target-dir build/cargo -p directory_reader` and

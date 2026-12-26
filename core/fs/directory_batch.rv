@@ -39,3 +39,24 @@ fn _directory_sample(int expected, mut fn(int) -> result<int> read) -> result<un
     if actual != expected { return err("file size changed during read"); }
     ok(())
 }
+
+struct _DirectoryIssue(bool missing, text message);
+
+// Only a missing path is optional. Keep a file in place of a directory,
+// lack of permission, and other failures visible to the caller.
+fn _directory_present<T>(result<T,_DirectoryIssue> opened) -> result<option<T>> {
+    match opened {
+        ok(handle) { ok(some(handle)) }
+        err(issue) {
+            if issue.missing { return ok(none()); }
+            err(issue.message)
+        }
+    }
+}
+
+// Reject links, devices and pipes before asking the host to open a file.
+// The callback still checks the open handle in case the path changed.
+fn _directory_regular<T>(bool regular, mut fn() -> result<T> open) -> result<T> {
+    if !regular { return err("expected a regular file"); }
+    open()
+}
