@@ -277,7 +277,10 @@ class Measurement:
             names = {}
             for source in sources:
                 for name, symbol in sdk_symbols(self.root / source):
-                    key = public_sources.get(source, "") + "." + name
+                    # Report a re-export by its public spelling. Keep the
+                    # source symbol for probe insertion and line coverage.
+                    module = public_sources.get(source, "")
+                    key = module + "." + docs_api.rustv_name(module, name)
                     if key not in self.public:
                         key = source + "/" + name
                     if symbol in names or not re.fullmatch(r"[\w./]+", key):

@@ -398,6 +398,12 @@ def rustv_headers(code):
         yield match, params
 
 
+def rustv_name(group, symbol):
+    """Translate a RustV definition to the name re-exported by its SDK module."""
+    # time.rs exports sleep_ms under the reserved runtime name.
+    return "sleep" if (group, symbol) == ("time", "sleep_ms") else symbol
+
+
 def rustv_exports(source, group=None, records=None):
     # Match balanced callback parentheses before looking for the return type.
     # A positional record also contributes a callable constructor.
@@ -425,9 +431,7 @@ def rustv_exports(source, group=None, records=None):
                 continue
             if params:
                 result += "<" + ", ".join(params) + ">"
-        # time.rs re-exports sleep_ms under the reserved runtime name.
-        name = "sleep" if group == "time" and match[2] == "sleep_ms" else match[2]
-        yield name, names, types, result
+        yield rustv_name(group, match[2]), names, types, result
 
 
 ATOMIC = {

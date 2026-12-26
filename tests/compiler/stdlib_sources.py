@@ -276,6 +276,11 @@ def main():
         "time.zone_offset", "time.format_zoned", "time.monotonic_ms", "time.unix_ms",
         "time.unix_nanos_le", "time.sleep"}
     assert not functions["time"]["other"]
+    assert docs_api.rustv_name("time", "sleep_ms") == "sleep"
+    assert docs_api.rustv_name("other", "sleep_ms") == "sleep_ms"
+    names = {docs_api.rustv_name("time", name): symbol
+             for name, symbol in contract_coverage.sdk_symbols(root / "time/clock_read.rv")}
+    assert names["sleep"] == "sleep_ms"
     assert {"task.deadline", "task.is_cancelled", "task.cancel", "task.cancellation", "task.child", "task.wait_cancelled"} <= set(functions["task"]["rustv"])
     assert {"task.wait_cancelled_timeout", "task.send_until"} <= set(functions["task"]["rustv"])
     assert {"task.timeout", "task.run_until"} <= set(functions["task"]["rustv"])
