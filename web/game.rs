@@ -6,62 +6,21 @@ use super::replay_format::{Step, BUTTONS, BYTE_LIMIT};
 #[cfg(feature = "console-only")]
 const BYTE_LIMIT: usize = 2 * 1024 * 1024;
 use super::*;
-use serde::{Deserialize, Serialize};
+use crate::json_scan::rustv as messages;
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::task::{Context, Poll, Waker};
 
-#[derive(Default, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-struct Options {
-    args: Vec<PathBuf>,
-    stdin: String,
-    replay: Option<String>,
-    record: bool,
-    saves: Option<String>,
+type Options = messages::rv__WebOptions;
+type Response = messages::rv__WebReply;
+
+impl Default for Options {
+    fn default() -> Self { messages::rv__web_options() }
 }
 
-#[derive(Serialize)]
-struct Game {
-    number: u64,
-    title: String,
-    fps: u64,
-    audio: bool,
-    text: bool,
-    volume: f32,
-    replay: Option<u64>,
-    record: bool,
-}
-
-#[derive(Default, Serialize)]
-struct Response {
-    status: Option<u8>,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    console: bool,
-    error: Option<String>,
-    game: Option<Game>,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    still: bool,
-    width: usize,
-    height: usize,
-    samples: usize,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    file: Option<(String, usize)>,
-    segment: usize,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg(not(feature = "console-only"))]
-    recorded: Option<Step>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    saves: Option<crate::storage::Saves>,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    invalid_saves: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    buttons: Option<&'static [&'static str]>,
-    #[serde(skip_serializing_if = "String::is_empty")]
-    stdout: String,
-    #[serde(skip_serializing_if = "String::is_empty")]
-    stderr: String,
+impl Default for Response {
+    fn default() -> Self { messages::rv__web_pending() }
 }
 
 #[derive(Default)]
@@ -92,12 +51,12 @@ thread_local! {
 }
 
 pub fn arguments() -> Vec<PathBuf> {
-    STATE.with_borrow(|b| b.options.args.clone())
+    STATE.with_borrow(|b| b.options.p_args.as_slice().iter().map(PathBuf::from).collect())
 }
 
 pub fn read_line() -> Option<String> {
     STATE.with_borrow_mut(|b| {
-        let remaining = &b.options.stdin[b.consumed..];
+        let remaining = &b.options.p_stdin[b.consumed..];
         if remaining.is_empty() {
             return None;
         }
@@ -118,9 +77,9 @@ pub fn write(text: &str, error: bool, newline: bool) {
             return;
         }
         let output = if error {
-            &mut b.reply.stderr
+            &mut b.reply.p_stderr
         } else {
-            &mut b.reply.stdout
+            &mut b.reply.p_stdout
         };
         b.printed = b.printed.saturating_add(text.len()).saturating_add(usize::from(newline));
         if b.printed > MAX {
@@ -139,12 +98,12 @@ pub fn write(text: &str, error: bool, newline: bool) {
 pub fn offer_file(path: String, data: Arc<[u8]>) {
     STATE.with_borrow_mut(|b| {
         if data.len() > 8 * 1024 * 1024 {
-            b.reply.error = Some("Web game output files must fit in 8 MiB".into());
+            b.reply.p_error = Some("Web game output files must fit in 8 MiB".into());
             return;
         }
         let name = path.rsplit(['/', '\\']).next().unwrap_or("");
         let name = if name.len() > 240 { "rustv-output.bin" } else { name };
-        b.reply.file = Some((name.into(), data.len()));
+        b.reply.p_file = Some((name.into(), data.len() as u64));
         b.file = Some(data);
     });
 }
@@ -205,36 +164,23 @@ impl<T: WebExit> WebExit for Result<T, String> {
 }
 
 pub fn start<T: WebExit>(main: impl Future<Output = T> + 'static, console: bool) -> usize {
-    let options = STATE.with_borrow(|b| crate::json::read_message::<Options>(&b.bytes));
+    let options = STATE.with_borrow(|b| messages::rv__web_launch(b.bytes.as_slice().into(), console));
     let mut options = match options {
         Ok(value) => value,
         Err(error) => return respond(Err(error)),
     };
-    if console {
-        if options.record || options.replay.is_some() {
-            return respond(Err("a console program has no input to record or replay".into()));
-        }
-        let size = options.args.iter().map(|arg| arg.as_os_str().len()).sum::<usize>()
-            + options.args.len().saturating_sub(1) + options.stdin.len();
-        if options.args.len() > 256 || size > 32 * 1024 {
-            return respond(Err("use up to 256 arguments and 32 KiB of input".into()));
-        }
-    }
-    let saves = if options.record || options.replay.is_some() {
-        None
-    } else {
-        options.saves.take()
-    };
-    let invalid_saves = !crate::storage::restore(saves.as_deref());
+    let invalid_saves = !crate::storage::restore(options.p_saves.take().as_deref());
     STATE.replace(Browser {
         options,
         #[cfg(not(feature = "console-only"))]
         input: Some(Step::default()),
         reply: Response {
-            console,
+            p_console: console,
             #[cfg(not(feature = "console-only"))]
-            buttons: (!console).then_some(&BUTTONS),
-            invalid_saves,
+            p_buttons: (!console).then(|| messages::RvList::new(
+                BUTTONS.iter().map(|name| (*name).to_owned()).collect()
+            )),
+            p_invalid_saves: invalid_saves,
             ..Response::default()
         },
         ..Browser::default()
@@ -267,7 +213,7 @@ pub(super) fn remember(frame: &rv_Frame, drawn: bool) {
 
 fn finish(result: Result<u8, String>) -> Result<u8, String> {
     let status = match result {
-        Err(message) if STATE.with_borrow(|b| b.reply.console) => {
+        Err(message) if STATE.with_borrow(|b| b.reply.p_console) => {
             write(&format!("Error: {message}"), true, true);
             return Ok(1);
         }
@@ -277,8 +223,8 @@ fn finish(result: Result<u8, String>) -> Result<u8, String> {
     return Ok(status);
     #[cfg(not(feature = "console-only"))]
     STATE.with_borrow_mut(|b| {
-        if !b.running && !b.reply.console {
-            if b.options.record || b.options.replay.is_some() {
+        if !b.running && !b.reply.p_console {
+            if b.options.p_record || b.options.p_replay.is_some() {
                 return Err("a still drawing has no input to record or replay".into());
             }
             if status != 0 {
@@ -286,9 +232,9 @@ fn finish(result: Result<u8, String>) -> Result<u8, String> {
             }
             let last = b.drawing.take().ok_or("the program did not create a canvas")?;
             let frame = FrameCapture::from_frame(&last.lock());
-            b.reply.width = frame.width();
-            b.reply.height = frame.height();
-            b.reply.still = true;
+            b.reply.p_width = frame.width() as u64;
+            b.reply.p_height = frame.height() as u64;
+            b.reply.p_still = true;
             b.image = Some(frame);
         }
         Ok(status)
@@ -303,7 +249,7 @@ fn advance() -> usize {
         .as_mut()
         .poll(&mut Context::from_waker(Waker::noop()))
     {
-        Poll::Pending if STATE.with_borrow(|b| b.reply.game.is_some()) => {
+        Poll::Pending if STATE.with_borrow(|b| b.reply.p_game.is_some()) => {
             APP.replace(Some(program));
             respond(Ok(None))
         }
@@ -316,17 +262,13 @@ fn respond(result: Result<Option<u8>, String>) -> usize {
     STATE.with_borrow_mut(|b| {
         let mut reply = std::mem::take(&mut b.reply);
         match result {
-            Ok(status) => reply.status = status,
-            Err(message) => reply.error = Some(message),
+            Ok(status) => reply.p_status = status.map(u64::from),
+            Err(message) => reply.p_error = Some(message),
         }
-        if reply.error.is_none() && reply.status.unwrap_or_default() == 0 {
-            reply.saves = crate::storage::take_changes();
+        if reply.p_error.is_none() && reply.p_status.unwrap_or_default() == 0 {
+            reply.p_saves = crate::storage::take_changes();
         }
-        if reply.status.is_some() || reply.error.is_some() {
-            reply.game = None;
-        }
-        b.bytes.clear();
-        crate::json::write_message(&mut b.bytes, &reply).expect("serializable frame");
+        b.bytes = messages::rv__web_message(reply).into_bytes();
         b.bytes.len()
     })
 }
@@ -345,13 +287,13 @@ where
     }
     let mut stream = match STATE.with_borrow_mut(|b| {
         b.drawing = None;
-        b.options.replay.take()
+        b.options.p_replay.take()
     }) {
         Some(source) => replay::Stream::play(source.as_bytes(), &window)?,
         None => replay::Stream::Live,
     };
     let page = rv_frame(window.p_width, window.p_height).await?;
-    let record = stream.length().is_none() && STATE.with_borrow(|b| b.options.record);
+    let record = stream.length().is_none() && STATE.with_borrow(|b| b.options.p_record);
     let dt = 1.0 / window.p_fps as f32;
     let mut text_input = window.p_text_input;
     let mut audio = Audio::new(44100, window.p_volume);
@@ -416,7 +358,7 @@ where
         let elapsed = event.p_dt;
         seconds += f64::from(elapsed);
         if record {
-            STATE.with_borrow_mut(|b| b.reply.recorded = Some(replay::capture(&event)));
+            STATE.with_borrow_mut(|b| b.reply.p_recorded = Some(replay::capture(&event).sample()));
         }
         let next = callback(page.clone(), event, state).await;
         // Limit device catch-up without discarding the elapsed time seen by
@@ -437,8 +379,8 @@ where
         let image = FrameCapture::from_frame(&page.lock());
         STATE.with_borrow_mut(|b| {
             b.image = Some(image);
-            b.reply.width = width;
-            b.reply.height = height;
+            b.reply.p_width = width as u64;
+            b.reply.p_height = height as u64;
             b.audio.clear();
             if window.p_audio {
                 let mix = lantern_engine::rustv_audio_samples(&mut audio);
@@ -447,27 +389,21 @@ where
                     // The worker owns the unplayed tail and carries partial
                     // frames across ticks. Its slice is exactly one block.
                     // Older archives return the entire burst immediately.
-                    b.reply.segment = if cfg!(lantern_audio_blocks) {
-                        mix.len() / 2
+                    b.reply.p_segment = if cfg!(lantern_audio_blocks) {
+                        (mix.len() / 2) as u64
                     } else if playing {
-                        (slice * 44100.0) as usize
+                        (slice * 44100.0) as usize as u64
                     } else {
                         0
                     };
                     b.audio.extend_from_slice(mix);
                 }
             }
-            b.reply.samples = b.audio.len();
-            b.reply.game = Some(Game {
-                number,
-                title: window.p_title.clone(),
-                fps: window.p_fps,
-                audio: window.p_audio,
-                text: text_input,
-                volume: window.p_volume,
-                replay: stream.length(),
-                record,
-            });
+            b.reply.p_samples = b.audio.len() as u64;
+            b.reply.p_game = Some(messages::rv__WebGame(
+                number, window.p_title.clone(), window.p_fps, window.p_audio,
+                text_input, window.p_volume, stream.length(), record,
+            ));
         });
         number += 1;
         let Some(next) = next else { break };

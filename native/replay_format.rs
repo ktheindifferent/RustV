@@ -192,7 +192,6 @@ impl From<input::Pad> for Pad {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 impl Pad {
     fn sample(&self) -> input::Pad {
         input::Pad {
@@ -225,7 +224,6 @@ impl From<input::Contact> for Contact {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 impl Contact {
     fn sample(&self) -> input::Contact {
         input::Contact {
@@ -287,9 +285,8 @@ impl Step {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 impl Step {
-    fn sample(&self) -> input::Step {
+    pub fn sample(&self) -> input::Step {
         input::Step {
             p_ticks: self.ticks,
             p_dt: self.dt,
@@ -319,6 +316,7 @@ impl Step {
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn encode(&self) -> Result<String, String> {
         let (keys, buttons) = input_names();
         input::record(self.sample(), keys, buttons)

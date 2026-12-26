@@ -103,6 +103,12 @@ impl Wire for std::path::PathBuf {
     }
 }
 
+impl<T: Wire> Wire for rv::RvMap<String, T> {
+    fn send(&self, out: &mut Output<'_>) -> Written {
+        self.as_map().send(out)
+    }
+}
+
 impl<T: Wire> Wire for BTreeMap<String, T> {
     fn send(&self, out: &mut Output<'_>) -> Written {
         out.object(|row| {

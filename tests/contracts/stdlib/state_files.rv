@@ -748,3 +748,44 @@ fn test_replay_header_limits() -> result<unit> {
         ok(())
     })
 }
+
+// Exercise the two sides of a worker exchange without a browser.
+fn test_worker_messages() -> result<unit> {
+    trials(|n| {
+        let (value,quoted) = state_word(n);
+        let input = "{\"args\":[\"a\","+quoted+"],\"stdin\":"+quoted+",\"saves\":\"{}\"}";
+        let options = _web_launch(encoding.bytes(input),true)?;
+        test.equal(options.args,["a",value]);
+        test.equal(options.stdin,value);
+        test.equal(options.saves,some("{}"));
+        let replay = "[[],\"\",\"{}\",false,\"{}\"]";
+        test.expect(is_err(_web_launch(encoding.bytes(replay),true)),"console replay");
+        let game = _web_launch(encoding.bytes(replay),false)?;
+        test.equal((game.replay,game.saves),(some("{}"),none()));
+        for bad in ["{}[]","{\"args\":[1]}","{\"stdin\":true}","{\"record\":0}",
+                    "{\"record\":false,\"\\u0072ecord\":true}","{\"saves\":1}"] {
+            test.expect(is_err(_web_launch(encoding.bytes(bad),false)),"invalid worker options");
+        }
+        let mut reply = _web_pending();
+        let idle = "{\"status\":null,\"error\":null,\"game\":null,\"width\":0,\"height\":0,\"samples\":0,\"segment\":0}";
+        test.equal(_web_message(reply),idle);
+        reply.game = some(_WebGame(n,value,60,true,false,0.5,some(100),true));
+        reply.file = some((value,n));
+        reply.buttons = some(["South"]);
+        reply.recorded = some(_input_live(encoding.bytes("{}"),[],[])?);
+        let mut slots = map<text,text>();
+        put(slots,"slot",value);
+        let mut saves = map<text,map<text,text>>();
+        put(saves,"game",slots);
+        reply.saves = some(saves);
+        reply.stdout = value;
+        let wire = _web_message(reply);
+        test.expect(text_contains(wire,"\"title\":"+quoted+",\"fps\":60"),"game title");
+        test.expect(text_contains(wire,"\"recorded\":{}"),"empty input");
+        test.expect(text_contains(wire,"\"saves\":{\"game\":{\"slot\":"+quoted+"}}"),"save snapshot");
+        test.expect(text_contains(wire,"\"file\":["+quoted+","+int_text(n)+"]"),"file data");
+        reply.status = some(0);
+        test.expect(text_contains(_web_message(reply),"\"game\":null"),"terminal response");
+        ok(())
+    })
+}

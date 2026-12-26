@@ -1,0 +1,130 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Console programs and games share the same WebAssembly worker messages.
+// The canvas, audio buffer and downloaded file travel outside the JSON reply.
+use std text as utf8;
+
+struct _WebOptions(list<text> args, text stdin, option<text> replay, bool record, option<text> saves);
+
+// Start each program with a fresh set of options, even after a previous run.
+fn _web_options() -> _WebOptions {
+    _WebOptions([],"",none(),false,none())
+}
+
+// Browser arguments become paths at the host boundary. Retain the
+// path-specific diagnostic, including the array index on type errors.
+fn _web_argument(_Source src, int at, text path) -> result<(int,text)> {
+    if _peek(src,at) != 34 { return err(_input_type(src,at,path,"path string")); }
+    _input_text(src,at,path)
+}
+
+// A console launch counts a separator between arguments and charges UTF-8
+// bytes. An empty argument still separates its two neighbours.
+fn _web_launch(bytes data, bool console) -> result<_WebOptions> {
+    let limit = "use up to 256 arguments and 32 KiB of input";
+    let size = length(data);
+    let src = _range_source(data,0,size,false);
+    let mut options = _web_options();
+    let fields = ["args","stdin","replay","record","saves"];
+    let end = _input_record(src,_skip(src,0),"$","Options",fields,|key,at,path| {
+        match key {
+            "args" {
+                let (next,values) = _input_list(src,at,path,size,"list",limit,_web_argument)?;
+                options.args = values;
+                ok(next)
+            }
+            "stdin" {
+                let (next,value) = _input_text(src,at,path)?;
+                options.stdin = value;
+                ok(next)
+            }
+            "replay" {
+                let (next,value) = _input_optional(src,at,path,_input_text)?;
+                options.replay = value;
+                ok(next)
+            }
+            "record" {
+                let (next,value) = _input_flag(src,at,path)?;
+                options.record = value;
+                ok(next)
+            }
+            "saves" {
+                let (next,value) = _input_optional(src,at,path,_input_text)?;
+                options.saves = value;
+                ok(next)
+            }
+            _ { err("unrecognized launch option") }
+        }
+    })?;
+    _input_at("$",_complete(src,end))?;
+    if console {
+        if options.record || is_some(options.replay) {
+            return err("a console program has no input to record or replay");
+        }
+        if list_len(options.args) > 256 { return err(limit); }
+        let mut used = utf8.byte_len(options.stdin);
+        for i,arg in options.args {
+            if i > 0 { used += 1; }
+            used += utf8.byte_len(arg);
+        }
+        if used > 32768 { return err(limit); }
+    }
+    if options.record || is_some(options.replay) { options.saves = none(); }
+    ok(options)
+}
+
+struct _WebGame(int number, text title, int fps, bool audio, bool typing, f32 volume,
+                option<int> replay, bool record);
+struct _WebReply(option<int> status, bool console, option<text> error, option<_WebGame> game,
+    bool still, int width, int height, int samples, option<(text,int)> file, int segment,
+    option<_InputStep> recorded, option<map<text,map<text,text>>> saves,
+    bool invalid_saves, option<list<text>> buttons, text stdout, text stderr);
+
+// Reset one-shot fields when a response leaves the worker.
+fn _web_pending() -> _WebReply {
+    _WebReply(none(),false,none(),none(),false,0,0,0,none(),0,none(),none(),false,none(),"","")
+}
+
+// Pending status and the absence of a replay length are explicit null values.
+fn _web_number(option<int> value) -> text {
+    if let some(n) = value { return int_text(n); }
+    "null"
+}
+
+// Write the controls for an active game in protocol order.
+fn _web_game(_WebGame game) -> text {
+    let parts = ["\"number\":" + int_text(game.number),"\"title\":" + _json_string(game.title),
+        "\"fps\":" + int_text(game.fps),if game.audio { "\"audio\":true" } else { "\"audio\":false" },
+        if game.typing { "\"text\":true" } else { "\"text\":false" },
+        "\"volume\":" + _frame_float(game.volume),"\"replay\":" + _web_number(game.replay),
+        if game.record { "\"record\":true" } else { "\"record\":false" }];
+    "{" + text_join(parts,",") + "}"
+}
+
+// Encode only changed saves. A terminal reply has no active game, even if
+// the final callback drew a frame or failed after drawing it.
+fn _web_message(_WebReply row) -> text {
+    let mut parts = ["\"status\":" + _web_number(row.status)];
+    if row.console { push(parts,"\"console\":true"); }
+    let message = if let some(reason) = row.error { _json_string(reason) } else { "null" };
+    push(parts,"\"error\":" + message);
+    let mut game = "null";
+    if is_none(row.status) && is_none(row.error) {
+        if let some(value) = row.game { game = _web_game(value); }
+    }
+    push(parts,"\"game\":" + game);
+    if row.still { push(parts,"\"still\":true"); }
+    push(parts,"\"width\":" + int_text(row.width));
+    push(parts,"\"height\":" + int_text(row.height));
+    push(parts,"\"samples\":" + int_text(row.samples));
+    if let some((name,size)) = row.file {
+        push(parts,"\"file\":[" + _json_string(name) + "," + int_text(size) + "]");
+    }
+    push(parts,"\"segment\":" + int_text(row.segment));
+    if let some(frame) = row.recorded { push(parts,"\"recorded\":" + _frame_json(frame)); }
+    if let some(saves) = row.saves { push(parts,"\"saves\":" + _session_object(saves)); }
+    if row.invalid_saves { push(parts,"\"invalid_saves\":true"); }
+    if let some(names) = row.buttons { push(parts,"\"buttons\":" + _frame_names(names)); }
+    if row.stdout != "" { push(parts,"\"stdout\":" + _json_string(row.stdout)); }
+    if row.stderr != "" { push(parts,"\"stderr\":" + _json_string(row.stderr)); }
+    "{" + text_join(parts,",") + "}"
+}

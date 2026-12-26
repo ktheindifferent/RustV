@@ -227,7 +227,7 @@ JSON_SCAN_SOURCES := core/bytes/utf8_decode.rv core/json/json_string.rv core/jso
     core/json/json_parse.rv core/json/json_typed.rv core/json/json_access.rv core/json/json_compact.rv \
     core/desktop/desktop_messages.rv core/runtime/vault_json.rv core/runtime/service_json.rv \
     core/runtime/replay_input.rv core/runtime/replay_schema.rv core/runtime/replay_checks.rv \
-    core/runtime/replay_output.rv
+    core/runtime/replay_output.rv core/runtime/storage_output.rv core/runtime/worker_messages.rv
 build/json_scan.rs: $(JSON_SCAN_SOURCES) build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync --use-runtime crate::unicode::shared::rustv $(JSON_SCAN_SOURCES))
 

@@ -10,10 +10,6 @@ type Tables = rules::rv__Saves;
 type Slots = rules::rv__Slots;
 const MAX_DATA: usize = 128 * 1024;
 
-#[cfg(target_family = "wasm")]
-pub(crate) type Saves =
-    std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>;
-
 struct Session {
     saves: Tables,
     persistent: bool,
@@ -48,16 +44,10 @@ pub(crate) fn restore(snapshot: Option<&str>) -> bool {
 }
 
 #[cfg(target_family = "wasm")]
-pub(crate) fn take_changes() -> Option<Saves> {
+pub(crate) fn take_changes() -> Option<Tables> {
     let mut state = SESSION.lock().ok()?;
     if state.persistent && std::mem::take(&mut state.changed) {
-        Some(
-            state
-                .saves
-                .pairs()
-                .map(|(app, slots)| (app, slots.into_map()))
-                .collect(),
-        )
+        Some(state.saves.clone())
     } else {
         None
     }

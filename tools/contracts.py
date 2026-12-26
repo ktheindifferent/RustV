@@ -184,6 +184,7 @@ COMPANIONS = {
     "stdlib.state_files": ("json_string", "json_scan", "json_raw", "json_typed",
                            "json_value", "json_parse", "json_numbers", "json_path",
                            "replay_input", "replay_schema", "replay_checks", "replay_output",
+                           "storage_output", "worker_messages",
                            "service_json", "vault_json", "json_pages", "json_snapshot", "json_compact",
                            "decimal", "decimal_shortest", "csv_float"),
     "stdlib.system": ("desktop_messages", "json_string", "json_path"),

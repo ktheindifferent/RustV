@@ -17,10 +17,18 @@ module.exports = function checkMessages(bytes, game) {
         return JSON.parse(decoder.decode(reply));
     }
     assert.match(send("start", '{"args":[],"args":[]}').error, /duplicate field/);
-    assert.match(send("start", '{"args":["ok",false]}').error, /\$\.args\[1\]/);
+    assert.match(send("start", '{"args":["ok",false]}').error, /\$\.args\[1\]: expected path string/);
     assert.match(send("start", '{"unexpected":0}').error, /unknown field/);
     assert.ok(send("start", [123, 34, 255, 34, 58, 48, 125]).error);
-    assert.ok(send("start", "{} []").error);
+    assert.equal(send("start", "{} []").error, "$: trailing characters at line 1 column 4");
+    assert.match(send("start", '{"args":[],"\\u0061rgs":[]}').error, /duplicate field/);
+    if (!game) {
+        const many = JSON.stringify({args: Array(257).fill("")});
+        assert.match(send("start", many).error, /256 arguments/);
+        const large = JSON.stringify({stdin: "茶".repeat(10923)});
+        assert.match(send("start", large).error, /32 KiB/);
+        assert.match(send("start", '{"replay":"{}"}').error, /console program/);
+    }
     if (game) {
         const first = send("start", '{"record":true}');
         assert.ok(first.game && first.recorded);
