@@ -2267,6 +2267,15 @@ than once, as the CSV tests do. Reuse `same_inputs` in `model.rv` to
 keep the visual comparison and the command consistent. The RustV test
 `test_lab_full_review` checks missing suites, changes to the test plan,
 partial sequences, repeated stages and mismatched inputs.
+Run `build/contracts/test-lab --verify-stage-calls build/contracts/full-2.json build/contracts/full-0.json build/contracts/full-1.json`.
+In `compare_stage_calls`, compare each property's trial hits, including
+indirect calls, after the full checks pass. Keep it optional. Timing can
+change which helpers run even with identical inputs. The
+`test_lab_full_review` fixture checks all six ways a function can occur on
+only one or two stages, empty and missing measurements, reordered calls
+and the twelve-line diagnostic limit. `publish_stages` reuses those
+verified reports and passes the same differences to all three pages.
+
 Run `build/contracts/test-lab --export-stages build/contracts/stages build/contracts/full-2.json build/contracts/full-0.json build/contracts/full-1.json`
 with a fresh destination. In `tools/test_lab/verify.rv`, keep the three
 reports returned by the loader until publication. Opening the files

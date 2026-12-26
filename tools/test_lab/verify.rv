@@ -333,12 +333,10 @@ fn stage_file(int stage) -> text {
     if stage == 2 { "index.html" } else { f"stage-{stage}.html" }
 }
 
-// Retain the exact reports that passed verification. A new run might
-// replace a file between verification and rendering. Deliver one
-// standalone page per stage, only after all three pages are ready.
-fn publish_stages(Report catalog, list<path> files, text manifest,
-                  fn(path) -> result<Report> load, path target,
-                  fn(Report,option<Report>) -> text page) -> result<text> {
+// Use the same three full reports for the comparison and the offline
+// pages. A file might be replaced between verification and a second read.
+fn verified_stages(Report catalog, list<path> files, text manifest,
+                   fn(path) -> result<Report> load) -> result<(text,list<Report>)> {
     if list_len(files) != 3 { return err("Supply a full report for each of stages 0, 1 and 2."); }
     let mut by_stage = map<int,Report>();
     let summary = verify_files(catalog,files,manifest,|file| {
@@ -346,12 +344,99 @@ fn publish_stages(Report catalog, list<path> files, text manifest,
         put(by_stage,report.stage,report);
         ok(report)
     })?;
+    let mut reports = list<Report>();
+    for stage in 0..3 {
+        let some(report) = map_get(by_stage,stage) else { return err(f"Missing stage {stage}."); };
+        push(reports,report);
+    }
+    ok((summary,reports))
+}
+
+struct TrialChange(text suite, text name, int index, text hit, list<text> stages);
+struct StageCalls(int properties, int changed, int differences, list<TrialChange> details);
+
+// Full verification checks the declared calls. Also compare helper
+// functions reached indirectly by each property. An empty measurement
+// is meaningful. A fixed example supplies no trial evidence.
+fn compare_stage_calls(Report catalog, list<Report> reports) -> result<StageCalls> {
+    if list_len(reports) != 3 { return err("Expected three verified stages."); }
+    let mut stages = list<map<text,Suite>>();
+    for report in reports {
+        push(stages,map[for item in report.suites { (item.name,item) }]);
+    }
+    let mut properties = 0;
+    let mut changed_cases = 0;
+    let mut differences = 0;
+    let mut details = list<TrialChange>();
+    for plan in catalog.suites {
+        let mut results = list<map<text,Check>>();
+        for suites in stages {
+            let some(suite) = map_get(suites,plan.name) else { return err("Missing suite " + plan.name); };
+            let some(rows) = suite.results else { return err("Missing results for " + plan.name); };
+            push(results,rows);
+        }
+        let generated = set_from(option_unwrap_or(plan.properties,list<text>()));
+        for index, name in plan.cases {
+            if !set_contains(generated,name) { continue; }
+            properties += 1;
+            let label = plan.name + "/" + name;
+            let mut seen = map<text,int>();
+            for stage in 0..3 {
+                let some(row) = map_get(results[stage],name) else { return err("Missing result for " + label); };
+                let some(hits) = row.trial_hits else { return err(f"Stage {stage}  Missing trial hits for {label}"); };
+                for hit in hits {
+                    let mask = option_unwrap_or(map_get(seen,hit),0);
+                    put(seen,hit,mask | (1 << stage));
+                }
+            }
+            // Each bit represents one stage. Ignore order and the
+            // first input that reached a function.
+            let mut changed = [for hit, mask in seen if mask != 7 { hit }];
+            if list_len(changed) == 0 { continue; }
+            changed_cases += 1;
+            differences += list_len(changed);
+            if list_len(details) == 12 { continue; }
+            list_sort(changed);
+            for hit in changed {
+                if list_len(details) == 12 { break; }
+                let mask = option_unwrap_or(map_get(seen,hit),0);
+                let which = [for stage in 0..3 if (mask & (1 << stage)) != 0 { int_text(stage) }];
+                push(details,TrialChange(plan.name,name,index,hit,which));
+            }
+        }
+    }
+    ok(StageCalls(properties,changed_cases,differences,details))
+}
+
+fn verify_stage_calls(Report catalog, list<path> files, text manifest,
+                      fn(path) -> result<Report> load) -> result<text> {
+    let (summary,reports) = verified_stages(catalog,files,manifest,load)?;
+    let calls = compare_stage_calls(catalog,reports)?;
+    if calls.differences == 0 {
+        return ok(summary + f"\nAll three stages reached the same functions in each of {calls.properties} properties.");
+    }
+    let mut details = list<text>();
+    for item in calls.details {
+        let label = item.suite + "/" + item.name;
+        push(details,label + "  " + item.hit + "  stages " + text_join(item.stages,", "));
+    }
+    let extra = calls.differences-list_len(details);
+    if extra > 0 { push(details,f"And {extra} more."); }
+    err("Trial calls differ across stages. Each line lists the stages that reached the function.\n" +
+        text_join(details,"\n"))
+}
+
+// Deliver the standalone pages only once all three are ready.
+fn publish_stages(Report catalog, list<path> files, text manifest,
+                  fn(path) -> result<Report> load, path target,
+                  fn(Report,option<Report>,StageCalls) -> text page) -> result<text> {
+    let (summary,reports) = verified_stages(catalog,files,manifest,load)?;
+    let calls = compare_stage_calls(catalog,reports)?;
     fs.build_dir(target,|folder| {
         let mut previous = none::<Report>();
-        for stage in 0..3 {
-            let some(report) = map_get(by_stage,stage) else { return err(f"Missing stage {stage}."); };
-            let name = fs.join(folder,stage_file(stage));
-            if !fs.create_text(name,page(report,previous))? { return err("Duplicate stage page."); }
+        for report in reports {
+            let name = fs.join(folder,stage_file(report.stage));
+            if !fs.create_text(name,page(report,previous,calls))? { return err("Duplicate stage page."); }
             previous = some(report);
         }
         ok(())

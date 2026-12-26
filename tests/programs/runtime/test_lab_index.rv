@@ -308,6 +308,66 @@ fn test_lab_review_progress() -> result<unit> {
     ok(())
 }
 
+// Change the indirect calls from the language case while keeping all
+// named calls and input counts intact.
+fn language_calls(Report report, option<list<text>> calls) -> Report {
+    let hits = option_unwrap_or(calls,list<text>());
+    let mut row = Check(true,none(),"",some(hits),some(8),calls,none());
+    if list_len(hits) > 0 {
+        row.first_inputs = some([for _ in hits { some(int_text(report.stage)) }]);
+    }
+    let fixed = Check(true,none(),"",some([int_text(report.stage)]),some(0),some(list<text>()),none());
+    let mut changed = report;
+    changed.suites[4].results = some(map["test_lang" => row,"test_fixed" => fixed]);
+    changed
+}
+
+fn compare_stage_trials(Report catalog, list<path> paths, text rules, Report run) -> result<unit> {
+    let load: fn(path) -> result<Report> = |file| {
+        let mut report = run;
+        report.stage = if file == path("zero") { 0 } else if file == path("one") { 1 } else { 2 };
+        ok(report)
+    };
+    let same = "All three stages reached the same functions in each of 5 properties.";
+    let empty = verify_stage_calls(catalog,paths,rules,load)?;
+    test.expect(text_contains(empty,same),"empty trial sets");
+    let reordered: fn(path) -> result<Report> = |file| {
+        let hits = if file == path("one") { ["b","a"] } else { ["a","b"] };
+        ok(language_calls(load(file)?,some(hits)))
+    };
+    test.equal(verify_stage_calls(catalog,paths,rules,reordered),ok(empty));
+    let changed: fn(path) -> result<Report> = |file| {
+        let hits = if file == path("zero") { ["zx","xy","x"] }
+            else if file == path("one") { ["xy","yz","y"] } else { ["z","yz","zx"] };
+        ok(language_calls(load(file)?,some(hits)))
+    };
+    test.expect(is_ok(verify_files(catalog,paths,rules,changed)),"full check accepts different helper sets");
+    let (_,reports) = verified_stages(catalog,paths,rules,changed)?;
+    let calls = compare_stage_calls(catalog,reports)?;
+    test.equal((calls.properties,calls.changed,calls.differences),(5,1,6));
+    test.equal((calls.details[0].index,calls.details[0].name),(0,"test_lang"));
+    test.equal(calls.details[5].stages,["0","2"]);
+    test.expect(is_err(compare_stage_calls(catalog,reports[..2])),"missing stage in comparison");
+    let err(reason) = verify_stage_calls(catalog,paths,rules,changed) else { return err("missing change"); };
+    let label = "language.demo/test_lang  ";
+    let expected = ["x  stages 0","xy  stages 0, 1","y  stages 1","yz  stages 1, 2",
+                    "z  stages 2","zx  stages 0, 2"];
+    test.equal(text_split(reason,"\n")[1..],[for line in expected { label+line }]);
+    let many: fn(path) -> result<Report> = |file| {
+        let report = load(file)?;
+        if report.stage != 2 { return ok(report); }
+        ok(language_calls(report,some([for i in 0..26 { int_text(i) }])))
+    };
+    let err(more) = verify_stage_calls(catalog,paths,rules,many) else { return err("missing differences"); };
+    let lines = text_split(more,"\n");
+    test.equal(list_len(lines),14);
+    test.equal(lines[13],"And 14 more.");
+    let missing: fn(path) -> result<Report> = |file| { ok(language_calls(load(file)?,none())) };
+    test.equal(verify_stage_calls(catalog,paths,rules,missing),
+               err("Stage 0  Missing trial hits for language.demo/test_lang"));
+    ok(())
+}
+
 // Full verification also includes suites with no public calls. The
 // reader validates the coverage totals before verify_full gets them.
 fn test_lab_full_review() -> result<unit> {
@@ -359,17 +419,21 @@ fn test_lab_full_review() -> result<unit> {
         ok(two)
     };
     let report_set = verify_files(catalog,paths,rules,load)?;
+    compare_stage_trials(catalog,paths,rules,run)?;
     let scratch = fs.temporary()?;
     let target = fs.join(scratch.path,"reports");
-    let page: fn(Report,option<Report>) -> text = |shown,prior| {
+    let page: fn(Report,option<Report>,StageCalls) -> text = |shown,prior,calls| {
+        test.equal((calls.properties,calls.differences),(5,0));
         let previous = if let some(baseline) = prior { int_text(baseline.stage) } else { "none" };
         int_text(shown.stage)+" from "+previous
     };
     for incomplete in [[paths[0]],paths[..2],[..paths,paths[0]]] {
         test.expect(is_err(publish_stages(catalog,incomplete,rules,load,target,page)),"wrong stage count");
+        test.expect(is_err(verify_stage_calls(catalog,incomplete,rules,load)),"partial trial calls");
     }
     let repeated = [paths[2],paths[1],paths[2]];
     test.equal(publish_stages(catalog,repeated,rules,load,target,page),err("Duplicate stage 1."));
+    test.equal(verify_stage_calls(catalog,repeated,rules,load),err("Duplicate stage 1."));
     test.expect(text_contains(report_set,"Stage 0  6 tests passed"),"stage zero not verified");
     test.equal(verify_files(catalog,[path("one")],rules,load),ok(summary));
     test.expect(is_err(verify_files(catalog,paths[..2],rules,load)), "partial stage set");
@@ -378,6 +442,8 @@ fn test_lab_full_review() -> result<unit> {
     other.seed = "43";
     let changed: fn(path) -> result<Report> = |name| { if name == path("zero") { ok(other) } else { load(name) } };
     test.equal(verify_files(catalog,paths,rules,changed),err("Stage 0 used different input settings or counts."));
+    test.equal(verify_stage_calls(catalog,paths,rules,changed),
+               err("Stage 0 used different input settings or counts."));
     test.equal(publish_stages(catalog,paths,rules,changed,target,page),
                err("Stage 0 used different input settings or counts."));
     test.expect(!fs.entry_exists(target)?,"published a partial set");

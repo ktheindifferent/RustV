@@ -284,6 +284,12 @@ def verify_review_command(work, original):
         destination = work / "stage-review"
         previous = page.with_name("last.json")
         saved = previous.read_bytes() if previous.exists() else None
+        for args, message in [([report] * 2, "Supply a full report"), ([report] * 3, "Expected a full check")]:
+            result = subprocess.run([LAB, "--verify-stage-calls", *args], cwd=work,
+                                    capture_output=True, text=True, timeout=45)
+            assert result.returncode and message in result.stderr, result
+            assert (page.read_bytes() if page.exists() else None) == before
+            assert (previous.read_bytes() if previous.exists() else None) == saved
         for args, message in [([report] * 2, "Usage:"), ([report] * 3, "Expected a full check")]:
             result = subprocess.run([LAB, "--export-stages", destination, *args], cwd=work,
                                     capture_output=True, text=True, timeout=45)

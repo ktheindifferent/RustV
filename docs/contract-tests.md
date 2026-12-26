@@ -424,6 +424,23 @@ also checks that they used matching input settings and reported the
 same input count for every case. A passing check describes the recorded
 runs. It does not establish correctness on every possible input.
 
+For a stricter comparison, run
+
+```sh
+build/contracts/test-lab --verify-stage-calls build/contracts/full-0.json \
+    build/contracts/full-1.json build/contracts/full-2.json
+```
+
+This performs the full checks and compares the set of functions reached
+during each property's trials, including helpers. It ignores fixed examples,
+call order, frequency and which input first reached each function. On a
+difference it exits with an error and lists up to twelve test and function
+pairs with the stages that reached them. The linked offline pages show
+the same differences under **Trial calls varied across stages**. Select
+a row to open the test on the current stage.
+Operations that depend on scheduling or time can take different paths even
+with the same inputs.
+
 To review all three stages offline, choose a new directory and pass
 the same full reports in any order.
 

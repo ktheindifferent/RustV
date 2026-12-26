@@ -39,4 +39,7 @@ for running and saving a suitable report.
 Use `build/contracts/test-lab --verify-full REPORT.json` for a complete
 run. Supply three report paths to check stages 0, 1 and 2 together with
 matching input settings and per-case counts. The [full run guide](../../docs/contract-tests.md#verify-a-full-run-or-compare-three-stages)
-includes the commands for collecting all three reports.
+includes the commands for collecting all three reports. Use
+`--verify-stage-calls` with those three paths to also compare the functions
+reached during each property's trials. Differences include indirect calls
+and can reflect timing, particularly in network tests.
