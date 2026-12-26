@@ -1,0 +1,433 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Exercise source diagnostics and output budgets without a physical board.
+use std arduino as a;
+use std bytes as buf;
+use std encoding;
+use std test;
+use std text;
+
+fn board_for(int n) -> a.Board {
+    [a.Board::Uno,a.Board::Nano,a.Board::Duemilanove168,a.Board::Mega2560][n%4]
+}
+
+// Check the line and exact token column. Padding is part of the input.
+fn bad_board_line(a.Board board, text before, text line, text after, int pad,
+                  int column, text reason) -> result<unit> {
+    let source = before + "\n" + text.repeat(" ",pad) + line + "\n" + after;
+    let at = pad + column;
+    let err(actual) = a.compile(board,source) else { return err("unexpected success for "+line); };
+    let expected = f"2:{at}: {reason}";
+    if actual != expected { return err(f"{line} expected {expected}, got {actual}"); }
+    ok(())
+}
+
+fn test_board_peripheral_errors() -> result<unit> {
+    let prefix = "host fn spi_begin(int rate, int mode); host fn i2c_begin(int rate); " +
+        "host fn i2c_start(int id, bool read) -> bool; host fn millis() -> u16; " +
+        "host fn analog_write(int pin, u16 duty); host fn serial_text(text value); " +
+        "host fn pin_output(int pin); host fn eeprom_update(int address, u16 value); " +
+        "host fn eeprom_read(int address) -> u16; fn setup() {} fn cycle() {";
+    trials(|n| {
+        let board = board_for(n);
+        let info = a.profile(board);
+        let budgets = [(32256,2048,1024),(30720,2048,1024),(14336,1024,512),(253952,8192,4096)];
+        test.equal((info.flash,info.ram,info.eeprom),budgets[n%4]);
+        let pad = draw(n,1) % 14;
+        let mode = 4 + n % 252;
+        let id = if n % 2 == 0 { 7 - (n>>1) % 8 } else { 120 + (n>>1) % 136 };
+        let clock_pin = (if board == a.Board::Mega2560 { 11 } else { 9 }) + draw(n,2) % 2;
+        let rate = 400001 + n % 1000;
+        let last = info.eeprom - 1;
+        let byte = n & 255;
+        let good = prefix + "i2c_start(8,true); i2c_start(119,false); spi_begin(125000,3);" +
+            f"eeprom_update({last},{byte}u16); eeprom_read({last});" + "}";
+        let program = a.compile(board,good)?;
+        test.equal(program.target,board);
+        test.expect(buf.len(program.flash) <= info.flash && program.static_ram + program.stack <= info.ram,
+                    "peripheral output outside board");
+        for (line,why) in [
+            (f"spi_begin(125000,{mode});","SPI mode must be 0 through 3"),
+            (f"spi_begin({rate},0);","unsupported SPI frequency"),
+            (f"i2c_begin({rate});","unsupported I2C frequency"),
+            (f"i2c_start({id},true);","expected a 7-bit I2C device address in 8..=119"),
+            ("analog_write(0,1u16);","D0 has no PWM output"),
+            (f"analog_write({clock_pin},2u16);",f"PWM on D{clock_pin} conflicts with the Timer1 clock"),
+            ("eeprom_read(" + int_text(info.eeprom) + ");","byte address outside EEPROM"),
+            ("eeprom_update(" + int_text(info.eeprom) + ",0u16);","byte address outside EEPROM")
+        ] {
+            bad_board_line(board,prefix,line,"}",pad,1,why)?;
+        }
+        for (line,column,why) in [
+            ("eeprom_read(true);",13,"expected an int EEPROM address"),
+            ("eeprom_update(false,2u16);",15,"expected an int EEPROM address"),
+            ("eeprom_update(1+1,true);",19,"expected a u16 EEPROM value"),
+            ("serial_text(\"a\"+\"b\");",13,"expected one string literal"),
+            ("pin_output(1u16);",12,"expected int, found u16"),
+            ("pin_output(1+1);",12,"expected a constant int"),
+            ("pin_output(,1);",12,"empty argument"),
+            ("pin_output();",11,"expected 1 arguments")
+        ] {
+            bad_board_line(board,prefix,line,"}",pad,column,why)?;
+        }
+        ok(())
+    })
+}
+
+fn test_board_serial_flash() -> result<unit> {
+    let head = "host fn serial_text(text s); host fn serial_put(u16 byte); fn setup() {";
+    let tail = "} fn cycle() {}";
+    trials(|n| {
+        let board = board_for(n);
+        let size = a.profile(board).flash;
+        let empty = a.compile(board,head+"serial_text(\"\");"+tail)?;
+        let base = buf.len(empty.flash);
+        let data = text.repeat("é",draw(n,1)%24) + "🔆" + int_text(n);
+        let literal = a.compile(board,head+"serial_text(\""+data+"\");"+tail)?;
+        let raw = encoding.bytes(data);
+        test.equal(buf.len(literal.flash),base+6*buf.len(raw));
+        test.equal(literal.stack,if board == a.Board::Mega2560 { 6 } else { 4 });
+        test.equal(literal.static_ram,0);
+        // Decode the LDI r24 instruction for each byte, followed by
+        // a two-word CALL to the shared transmit routine.
+        for i in 0..buf.len(raw) {
+            let at = base - 4 + 6*i;
+            let byte = buf.index(raw,i);
+            test.equal(buf.index(literal.flash,at),0x80 | (byte & 15));
+            test.equal(buf.index(literal.flash,at+1),0xe0 | (byte >> 4));
+            test.equal(literal.flash[at+2..at+6],hex"0e940b00");
+        }
+        let put = a.compile(board,head+"serial_put("+int_text(n&255)+"u16);"+tail)?;
+        test.equal(put.stack,literal.stack);
+        test.expect(buf.len(put.flash) <= size,"byte write exceeds flash");
+        if n < 4 {
+            let bytes = (size-base)/6;
+            let body = text.repeat("x",bytes);
+            let start = head+"serial_text(\"";
+            let end = "\");"+tail;
+            let max = a.compile(board,start+body+end)?;
+            test.equal(buf.len(max.flash),base+bytes*6);
+            test.expect(buf.len(max.flash) <= size && size-buf.len(max.flash) < 6,"last whole byte");
+            // The emit-time check reserves the data. Final linking
+            // also needs the return instructions of both entry points.
+            let why = if base+6*(bytes+1)-4 > size { "1:" + int_text(text.byte_len(head)+1) +
+                ": serial string exceeds remaining flash" } else { "program exceeds board flash" };
+            test.equal(a.compile(board,start+body+"!"+end),err(why));
+            test.equal(a.compile(board,start+body+"é"+end),
+                       err("1:"+int_text(text.byte_len(head)+1)+": serial string exceeds remaining flash"));
+        }
+        ok(())
+    })
+}
+
+fn test_board_declaration_bounds() -> result<unit> {
+    let entries = "fn setup() {} fn cycle() {}";
+    trials(|n| {
+        let name = "part" + int_text(n);
+        let board = board_for(n);
+        let pad = n % 13;
+        let empty = a.compile(board,entries)?;
+        let args = text_join([for i in 0..8 { "u16 p" + int_text(i) }],",");
+        let fields = text_join([for i in 0..64 { "int f" + int_text(i) }],",");
+        let valid = "use std math; const C: int = 3; const X: u16 = 4u16; " +
+                    "copy struct T(" + fields + "); ";
+        let result = a.compile(board,valid+entries)?;
+        test.equal(result,empty);
+        let routine = "fn " + name + "(" + args;
+        let full = a.compile(board,routine+") {} "+entries)?;
+        test.equal(full.static_ram,16);
+        for (left,right,why) in [
+            ("host fn ",name+"();","no board function named "+name),
+            ("host fn ","serial_begin(bool b);","expected serial_begin(int) -> unit"),
+            ("host fn ","serial_ready();","expected serial_ready() -> bool"),
+            ("fn ","setup() {}","duplicate definition of setup"),
+            ("const "+name+": int ","= 0u16;","expected a int literal, found u16"),
+            ("const "+name+": u16 ","= 0;","expected a u16 literal, found int"),
+            ("fn f(","text x) {}","unsupported parameter type"),
+            ("fn f() -> ","text {}","expected a scalar, board record or unit"),
+            ("fn f(int x, bool ","x) {}","duplicate parameter"),
+            (routine+",","bool extra) {}","more than eight parameters"),
+            ("copy struct T("+fields+",","bool extra);","more than 64 board fields"),
+            ("copy struct ","u16(int x);","reserved board record name"),
+            ("copy struct T","();","a board record needs storage"),
+            ("copy struct T(int x, bool ","x);","duplicate board field"),
+            ("copy struct T(","text item);","expected a scalar or a fixed array in a board record"),
+            ("copy struct T(array<","text,2> x);","expected u16, bool or int"),
+            ("copy struct T(array<int,","0u16> x);","expected int, found u16")
+        ] {
+            bad_board_line(board,entries,left+right,"",pad,text.byte_len(left)+1,why)?;
+        }
+        ok(())
+    })
+}
+
+fn test_board_state_signatures() -> result<unit> {
+    let why = "cycle must consume and return the setup state, or both entries must take no arguments and return unit";
+    trials(|n| {
+        let board = board_for(n);
+        let pad = draw(n,5)%15;
+        let number = int_text(n&65535);
+        let setup = "fn setup() -> u16 { "+number+"u16 }";
+        let cycle = "fn cycle(u16 state) -> u16 { state }";
+        let state = a.compile(board,setup+" "+cycle)?;
+        test.equal(state.static_ram,2);
+        test.equal(state.stack,if board == a.Board::Mega2560 { 3 } else { 2 });
+        let no_setup = "fn setup(int x) ";
+        bad_board_line(board,cycle,no_setup+"{}","",pad,text.byte_len(no_setup)+1,"setup takes no arguments")?;
+        for header in ["fn cycle() -> u16 ", "fn cycle(u16 x) ", "fn cycle(int x) -> u16 ",
+                       "fn cycle(u16 x, u16 y) -> u16 ", "fn cycle(array<u16,1> x) -> u16 ",
+                       "fn cycle(u16 x) -> int "] {
+            bad_board_line(board,setup,header+"{}","",pad,text.byte_len(header)+1,why)?;
+        }
+        ok(())
+    })
+}
+
+fn test_board_record_budget() -> result<unit> {
+    trials(|n| {
+        let board = board_for(n);
+        let info = a.profile(board);
+        let ret = if board == a.Board::Mega2560 { 3 } else { 2 };
+        let pad = n%8;
+        let cells = info.ram/2;
+        let entries = "fn setup() {} fn cycle() {}";
+        let start = "copy struct R(array<int,";
+        let full = start+int_text(cells)+"> data); ";
+        let more = start+int_text(cells+1)+"> ";
+        bad_board_line(board,entries,more+"data);","",pad,text.byte_len(more)+1,"record exceeds board SRAM")?;
+        let params = "fn take(R x, bool y) ";
+        bad_board_line(board,full,params+"{}",entries,pad,text.byte_len(params)+1,"parameters exceed SRAM")?;
+        let setup = full + "fn setup() -> R { R(array[0;" + int_text(cells) + "]) }";
+        let helper = "fn clone() -> R ";
+        bad_board_line(board,setup,helper+"{}", "fn cycle(R x) -> R { x }",pad,
+                       text.byte_len(helper)+1,"return value exceeds SRAM")?;
+        // An uncalled helper still reserves space for every parameter.
+        // Leave exactly enough complete two-byte cells for the return address.
+        let available = (info.ram-ret)/2;
+        let count = if n < 4 { available } else { draw(n,0)%(available+1) };
+        let make = |size| "fn take(array<bool,"+int_text(size)+"> x) {} "+entries;
+        let image = a.compile(board,make(count))?;
+        test.equal(image.static_ram,count*2);
+        test.equal(image.stack,ret);
+        test.expect(image.static_ram+image.stack<=info.ram,"stack collision");
+        test.equal(a.compile(board,make(available+1)),err("static variables and stack exceed SRAM"));
+        ok(())
+    })
+}
+
+fn test_board_record_arguments() -> result<unit> {
+    let records = "copy struct Pair(u16 x,u16 y); copy struct Data(array<int,2> items, array<bool,0> bits); ";
+    let before = records + "fn keep(Pair p) -> Pair { p } " +
+                 "fn setup() { let p = Pair(1u16,2u16); let a = array[1,2];";
+    let after = "} fn cycle() {}";
+    trials(|n| {
+        let board = board_for(n);
+        let pad = n%12;
+        let compiled = a.compile(board,before+"let d = Data(a,array<bool,0>[]); let q = keep(p);"+after)?;
+        test.equal(compiled.static_ram,24);
+        let expected = "expected a Pair binding";
+        for (left,right,why) in [
+            ("let q = keep(","a);",expected),
+            ("let q = keep(","p.x);",expected),
+            ("let q = keep(","Pair(1u16,0u16));",expected),
+            ("let q = ","keep(p) == p;","bind the returned record before using its fields"),
+            ("let x = ","p + 1u16;","select a record field or copy the whole value"),
+            ("let x = ","a + 1;","expected an array index"),
+            ("let d = Data(","a[0],array<bool,0>[]);","expected an array name or initializer"),
+            ("let d = Data(","array[1],array<bool,0>[]);","expected array<int, 2>"),
+            ("let d = Data(a,","array<u16,0>[]);","expected array<bool, 0>"),
+            ("let q = Pair(","true,0u16);","expected u16 for x")
+        ] {
+            bad_board_line(board,before,left+right,after,pad,text.byte_len(left)+1,why)?;
+        }
+        ok(())
+    })
+}
+
+// Vary the padding so a diagnostic on the start of the line cannot
+// accidentally satisfy an assertion about the offending token.
+fn board_bad_parts(a.Board board, text before, int pad, list<(text,text,text)> errors) -> result<unit> {
+    for (left,right,why) in errors {
+        bad_board_line(board,before,left+right,"}",pad,text.byte_len(left)+1,why)?;
+    }
+    ok(())
+}
+
+fn test_board_control_errors() -> result<unit> {
+    let prefix = "fn stop() {} fn cycle() {} fn setup() { let a = array[7u16]; let p = array_get(a,0);";
+    trials(|n| {
+        let board = board_for(n);
+        let pad = draw(n,2)%19;
+        let flag = if n%2==0 { "true" } else { "false" };
+        let value = int_text(n&65535)+"u16";
+        let rhs = "let v = if "+flag+" { "+value+" } else ";
+        let valid = prefix+"if "+flag+" {} else if false {} else {} "+
+                    rhs+"if true { 1u16 } else { 0u16 }; }";
+        let result = a.compile(board,valid)?;
+        test.expect(result.static_ram+result.stack<=a.profile(board).ram,"conditional SRAM");
+        board_bad_parts(board,prefix,pad,[
+            ("if ",value+" {}","expected a bool condition"),
+            ("if ","let x {}","expected a pattern and '='"),
+            ("if ","let _ = stop() {}","expected a value"),
+            ("if let some(x) = p ","|| true {}","parenthesize || in a let chain"),
+            ("let some(x) = p else ","{};","let else must exit on every path"),
+            ("let x = ","if true;","expected a block"),
+            ("let x = if true { "+value+" ","};","an if expression requires else"),
+            (rhs,"{ true };","if branches must have the same type"),
+            (rhs,"{ 2u16 } extra;","unexpected tokens after else"),
+            ("","if true;","expected an if block"),
+            ("","match "+value+";","expected match arms"),
+            ("let x = ","match "+value+";","expected match arms"),
+            ("","match stop() { _ {} }","expected a match value"),
+            ("","while true;","expected a block"),
+            ("loop ","true {}","expected '{' after loop"),
+            ("","break;","expected a loop control statement ending in ';'"),
+            ("loop { ","continue extra; }","expected a loop control statement ending in ';'"),
+            ("return; ","stop();","unreachable after an unconditional exit")
+        ])?;
+        ok(())
+    })
+}
+
+fn test_board_match_bounds() -> result<unit> {
+    let prefix = "fn setup() {} fn cycle() { let s = array[1u16]; let p = array_get(s,0); ";
+    trials(|n| {
+        let board = board_for(n);
+        let pad = n%9;
+        let word = int_text(n&65535)+"u16";
+        let head = "match "+word+" { ";
+        let low = int_text(draw(n,0)%65535)+"u16";
+        let high = int_text(draw(n,0)%65535+1)+"u16";
+        let equal = head+low+" {} ";
+        let layout = head+low+" | "+high+" {} _ {} }";
+        let valid = a.compile(board,prefix+layout+"}")?;
+        test.expect(buf.len(valid.flash)<=a.profile(board).flash,"pattern code exceeds flash");
+        board_bad_parts(board,prefix,pad,[
+            (head,low+".."+low+" {} _ {} }","empty pattern range"),
+            (head,high+"..="+low+" {} _ {} }","empty pattern range"),
+            (head,"1 {} _ {} }","expected a u16 pattern"),
+            (head,"sample {} _ {} }","expected an integer or named constant"),
+            (head,"1u16 + 1u16 {} _ {} }","expected a literal or integer range"),
+            (head,low+" | {} _ {} }","missing pattern"),
+            (equal,low+" {} _ {} }","unreachable pattern"),
+            (head+"_ {} ",low+" {} }","unexpected match arm"),
+            (head+low+" ","if 1u16 {} _ {} }","expected a bool guard"),
+            (head,"_ | "+low+" if true {} _ {} }","use separate option or wildcard arms"),
+            (head+low+" | ","_ if true {} _ {} }","use _ in its own arm"),
+            ("","match "+word+" { "+low+" {} }","non-exhaustive match, add a final _ arm"),
+            ("match true { ","0 {} _ {} }","expected true or false"),
+            ("match p { ","true {} _ {} }","expected some or none"),
+            ("match p { ","some() {} _ {} }","bad option pattern"),
+            ("match p { ","none(x) {} _ {} }","bad option pattern"),
+            ("let x = match true { true { true } false ","{ 0u16 } };","match arm type mismatch")
+        ])?;
+        if n == 0 {
+            // Leave exactly one value unhandled on each side of an
+            // internal bitmap boundary, then fill the hole with an arm.
+            for gap in [31,32,32767,32768,65534] {
+                let left = "0u16.."+int_text(gap)+"u16 {} ";
+                let right = int_text(gap+1)+"u16..=65535u16 {} ";
+                let partial = head+left+right;
+                bad_board_line(board,prefix,partial+"}","}",pad,1,"non-exhaustive match, add a final _ arm")?;
+                let complete = a.compile(board,prefix+partial+int_text(gap)+"u16 {} } }")?;
+                test.expect(buf.len(complete.flash)<=a.profile(board).flash,"complete match");
+            }
+        }
+        ok(())
+    })
+}
+
+fn test_board_value_errors() -> result<unit> {
+    let prefix = "fn stop() {} fn cycle() {} fn setup() { ";
+    trials(|n| {
+        let board = board_for(n);
+        let pad = n%7;
+        let key = "v"+int_text(n);
+        let arg = int_text(n & 65535)+"u16";
+        let decl = "let "+key+" = ";
+        let stmt = decl+arg+"; ";
+        let shift = int_text(16+n%128);
+        board_bad_parts(board,prefix,pad,[
+            ("let ",key+" = 1;","declare a bounded board index with ': int' or use a u16 suffix"),
+            ("let ",key+" = stop();","binding requires a value"),
+            ("let "+key+": ","bool = "+arg+";","binding type mismatch"),
+            (stmt+"let ",key+" = true;","duplicate binding "+key),
+            (stmt,key+" = 0u16;",key+" is immutable"),
+            ("",key+" = "+arg+";","unknown variable "+key),
+            ("let mut x = false; ","x += true;","expected integer"),
+            ("let mut x = false; ","x = "+arg+";","assignment type mismatch"),
+            (decl,"!"+arg+";","invalid ! for u16"),
+            (decl,"~true;","invalid ~ for bool"),
+            (decl+arg+" ","+ true;","invalid operands u16 + bool"),
+            (decl+arg+" ","<< "+shift+";","shift requires u16 and a count in 0..16"),
+            (decl+arg+" + ",";","expected an expression"),
+            (decl,"65536;","board index exceeds 65535"),
+            (decl,"true false;","unsupported expression"),
+            ("","return "+arg+";","expected return type unit")
+        ])?;
+        if n < 4 {
+            for depth in [40,41] {
+                let value = text.repeat("(",depth)+arg+text.repeat(")",depth);
+                if depth == 40 {
+                    let plain = a.compile(board,prefix+stmt+"}")?;
+                    test.equal(a.compile(board,prefix+decl+value+";}")?,plain);
+                } else {
+                    bad_board_line(board,prefix,decl+value+";","}",pad,text.byte_len(decl)+42,
+                                   "expression exceeds 40 levels")?;
+                }
+            }
+            let open = text.repeat("if true { ",24);
+            let close = text.repeat("}",24);
+            let fits = a.compile(board,prefix+open+stmt+close+"}")?;
+            test.equal(fits.static_ram,2);
+            bad_board_line(board,prefix+open,"if true {} ",close+"}",pad,9,"block exceeds 24 levels")?;
+        }
+        ok(())
+    })
+}
+
+fn test_board_array_loops() -> result<unit> {
+    let prefix = "fn setup() {} fn cycle() { ";
+    trials(|n| {
+        let board = board_for(n);
+        let pad = n%15;
+        let count = 1 + draw(n,1)%12;
+        let size = int_text(count);
+        let last = int_text(count-1);
+        let data = "let mut a = array[0u16;"+size+"]; ";
+        let head = prefix+data;
+        let loop_source = "for i, v in a { a[i] = v; }";
+        let program = a.compile(board,head+"a["+last+"] = 1u16; "+loop_source+"}")?;
+        // The mutable array has a snapshot, two loop counters and one
+        // loop value. A skipped value should require neither copy nor slot.
+        test.equal(program.static_ram,4*count+6);
+        let ignored = a.compile(board,head+"for i, _ in a {} }")?;
+        test.equal(ignored.static_ram,2*count+4);
+        board_bad_parts(board,head,pad,[
+            ("","for i in a;","expected a for body"),
+            ("","for i in {}","missing loop input"),
+            ("","for i, v in 0.."+size+" {}","range loops take a single index"),
+            ("for i in ","0u16.."+size+" {}","expected int range bounds"),
+            ("for i in ","a[0] {}","expected array name or half-open range"),
+            ("for ","a in 0..1 {}","duplicate binding a"),
+            ("a[",size+"] = 0u16;","array index out of bounds"),
+            ("let x = a[","true];","array index must be int"),
+            ("","a[0] = true;","array element type mismatch"),
+            ("","a = 0u16;","assign an array element by index"),
+            ("let b = a; ","b[0] = 1u16;","array is immutable"),
+            ("let mut b = array[true]; ","b[0] += false;","expected integer"),
+            ("let x = array_get(a,","false);","expected an int index"),
+            ("let x = array_get(","a[0],0);","expected an array name"),
+            ("let x = is_some(","true);","expected an option"),
+            ("let x = option_unwrap_or(array_get(a,0),","true);","expected a u16 fallback"),
+            ("let x = ","array[];","use array[value; 0] for an empty array"),
+            ("let x = array[1u16,","true];","expected matching u16, int or bool array elements")
+        ])?;
+        let cells = a.profile(board).ram/2;
+        let sized = |length| prefix+"let mut a = array[1;"+int_text(length)+"];";
+        bad_board_line(board,sized(cells-1),"for i in 0..1 {}","}",pad,1,"loop exceeds SRAM")?;
+        bad_board_line(board,sized(cells/2),"for v in a {}","}",pad,10,"array snapshot exceeds SRAM")?;
+        bad_board_line(board,sized(cells/2+1),"let b = a;","}",pad,9,"array copy exceeds SRAM")?;
+        bad_board_line(board,prefix,"let a = array[true;"+int_text(cells+1)+"];","}",pad,9,"array exceeds SRAM")?;
+        ok(())
+    })
+}

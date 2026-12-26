@@ -524,7 +524,16 @@ bytes and out-of-range channel indices separately from image decoding.
 Keep the delimiter offset from `_sv_part` when trimming a transform name
 or local URL. A space before the delimiter must not shift the next token.
 
-Run `python3 tools/contracts.py stdlib.arduino stdlib.arduino_math --stage 2 --cases 256 --seed 960833 --sdk-coverage --timeout 1200`.
+Run `python3 tools/contracts.py stdlib.arduino stdlib.arduino_math stdlib.arduino_compile --stage 2 --cases 256 --seed 1181137 --sdk-coverage --timeout 1200`.
+`stdlib.arduino_compile` in `tools/contracts.py` shares the Arduino
+inventory. In `tests/contracts/stdlib/arduino_compile.rv`, vary padding
+and compare the full diagnostic. Both missing patterns and overlapping
+ranges can report a different column than the value that revealed the
+problem. In `arduino_math.rv`, the record fixture permits only calls
+to the first helper after the 11-word startup code. Count the live
+return addresses in the stack budget and check each byte of SRAM.
+Use `make check-arduino` for separate QEMU comparisons.
+
 In `tests/contracts/stdlib/arduino.rv`, a full token buffer still
 reaches syntax checking. One extra token must hit the size limit
 first. Replay 0, 1 and 2 for the expensive boundary checks.

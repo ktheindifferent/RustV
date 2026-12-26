@@ -69,6 +69,8 @@ for target, group in contract_coverage.CODEC_MODULES.items():
     public = {"kernel." + name for stem in group for exported, name in
               contract_kernels.DECLARATION.findall(contracts.core_source(stem).read_text()) if exported}
     assert public and public <= set(suite["calls"]), public - set(suite["calls"])
+board, = contracts.select(report["suites"], ["stdlib.arduino_compile"])
+assert set(board["calls"]) == {"arduino.compile", "arduino.profile"}
 avr, = contracts.select(report["suites"], ["stdlib.arduino_math"])
 assert {"arduino.compile", "arduino.profile"} <= set(avr["calls"])
 assert {"test_avr_math_results", "test_avr_clock_reads", "test_avr_poll_flags",

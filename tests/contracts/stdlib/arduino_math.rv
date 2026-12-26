@@ -44,21 +44,25 @@ fn avr_result(a.Program program, AvrInputs input, bool timed, bool checked) -> r
 
 fn avr_execution(a.Program program, AvrInputs input, bool timed, bool checked, bool early) -> result<(int,int)> {
     let size = if checked { 3 } else { 2 };
-    avr_run(program,input,timed,early,size,[])
+    avr_run(program,input,timed,early,size,[],0)
 }
 
 // The expression tests store one value. For record and assignment tests,
 // compare every write with its expected byte and relative address.
 fn avr_run(a.Program program, AvrInputs input, bool timed, bool early,
-           int size, list<(int,int)> writes) -> result<(int,int)> {
+           int size, list<(int,int)> writes, int calls) -> result<(int,int)> {
     let image = program.flash;
     let info = a.profile(program.target);
     let base = if program.target == a.Board::Mega2560 { 512 } else { 256 };
     let first = base + (if timed { 2 } else { 0 });
     if program.static_ram != first-base+size || buf.len(image) > info.flash ||
         program.static_ram+program.stack > info.ram { return err("AVR storage budget"); }
-    let (begin,end) = avr_setup(image)?;
+    let (setup,cycle) = avr_setup(image)?;
+    let mut begin = setup;
+    let mut end = cycle;
     let mut pc = begin;
+    let mut resume = 0;
+    let mut called = 0;
     let mut r = array[0;32];
     let mut ram = array[0;64];
     let mut initialized = array[false;64];
@@ -74,7 +78,7 @@ fn avr_run(a.Program program, AvrInputs input, bool timed, bool early,
     let mut stamp = input.millis;
     // Even restoring division takes fewer than 512 instructions here.
     for step in 0..512 {
-        if pc < begin || pc >= end { return err("control left setup"); }
+        if pc < begin || pc >= end { return err("control left routine"); }
         let code = avr_word(image,pc);
         pc += 1;
         let pair = code&0xfc00;
@@ -82,7 +86,29 @@ fn avr_run(a.Program program, AvrInputs input, bool timed, bool early,
         let d = (code>>4)&31;
         let s = (code&15)|((code>>5)&16);
         let imm = (code&15)|((code>>4)&240);
-        if code == 0x9508 {
+        if code == 0x940e {
+            // Only the record-return fixture has a helper. It is the
+            // first routine after the eleven-word reset stub. No nested
+            // calls or live operands are allowed at this call site.
+            if called >= calls || resume != 0 || pc+1 >= end || depth != 0 ||
+               setup <= 11 || avr_word(image,pc) != 11 || program.stack < 2*ret {
+                return err("unexpected or out-of-budget AVR call");
+            }
+            called += 1;
+            resume = pc+1;
+            begin = 11;
+            end = setup;
+            pc = begin;
+        } else if code == 0x9508 {
+            if resume != 0 {
+                if pc != end || depth != 0 || r[1] != 0 { return err("invalid helper return"); }
+                pc = resume;
+                resume = 0;
+                begin = setup;
+                end = cycle;
+                continue;
+            }
+            if called != calls { return err("missing helper call"); }
             let stored = if early { 0 } else if traced { list_len(writes) } else { size };
             if (pc < end) != early || depth != 0 || written != stored || r[1] != 0 {
                 return err("unfinished store, unbalanced stack or clobbered zero register");
@@ -108,7 +134,8 @@ fn avr_run(a.Program program, AvrInputs input, bool timed, bool early,
             if pc >= end || (avr_word(image,pc)&0xf000) != 0xc000 { return err("invalid skip"); }
             if (r[d]&(1<<(code&7))) != 0 { pc += 1; }
         } else if single == 0x920f {
-            if depth == array_len(stack) || depth+ret >= program.stack {
+            let returns = if resume == 0 { ret } else { 2*ret };
+            if depth == array_len(stack) || depth+returns >= program.stack {
                 return err("operand stack overflow");
             }
             stack[depth] = r[d];
@@ -534,7 +561,7 @@ fn test_avr_record_copies() -> result<unit> {
         stores = avr_expected_words(stores,3*width,[0]);
         stores = avr_expected_words(stores,3*width,[if choose { y } else { x }]);
         stores = avr_expected_words(stores,0,original);
-        let (first,_) = avr_run(program,AvrInputs(0,0,0,0,false),false,false,3*width+2,stores)?;
+        let (first,_) = avr_run(program,AvrInputs(0,0,0,0,false),false,false,3*width+2,stores,0)?;
         test.equal(first,x);
         ok(())
     })
@@ -657,6 +684,42 @@ fn test_avr_uart_ready() -> result<unit> {
         for status in [flags, flags^32] {
             let input = AvrInputs(status, octet, 0, 0, false);
             test.equal(avr_result(write, input, false, false)?, ((status>>5)&1, 0));
+        }
+        ok(())
+    })
+}
+
+// Calling the same helper twice reuses its argument and result slots.
+// Neither call can change the caller's existing record copies.
+fn test_avr_record_returns() -> result<unit> {
+    trials(|n| {
+        let x = n & 65535;
+        let y = x ^ (1 << (draw(n,1)%16));
+        let board = avr_board(n);
+        let source = "copy struct Pair(u16 x, u16 y); " +
+            "fn swap(Pair p) -> Pair { Pair(p.y,p.x) } " +
+            "fn setup() { let original = Pair(" + int_text(x) + "u16," + int_text(y) + "u16); " +
+            "let a = swap(original); let b = swap(a); let last = a.y; } fn cycle() {}";
+        let program = a.compile(board,source)?;
+        let ret = if board == a.Board::Mega2560 { 3 } else { 2 };
+        test.equal(program.stack,ret*2);
+        let mut writes = avr_expected_words([],8,[x,y]);
+        writes = avr_expected_words(writes,4,[x,y]);
+        writes = avr_expected_words(writes,0,[y,x]);
+        writes = avr_expected_words(writes,12,[y,x]);
+        writes = avr_expected_words(writes,4,[y,x]);
+        writes = avr_expected_words(writes,0,[x,y]);
+        writes = avr_expected_words(writes,16,[x,y]);
+        writes = avr_expected_words(writes,20,[x]);
+        let input = AvrInputs(0,0,0,0,false);
+        let (first,_) = avr_run(program,input,false,false,22,writes,2)?;
+        test.equal(first,x);
+        if n == 0 {
+            let mut short = program;
+            short.stack -= 1;
+            test.equal(avr_run(short,input,false,false,22,writes,2),err("unexpected or out-of-budget AVR call"));
+            test.equal(avr_run(program,input,false,false,22,writes,3),err("missing helper call"));
+            test.equal(avr_run(program,input,false,false,22,writes,1),err("unexpected or out-of-budget AVR call"));
         }
         ok(())
     })

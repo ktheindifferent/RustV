@@ -1607,7 +1607,15 @@ idle periods and supply a new one after a bad checksum or excessive gap.
 Replay zero to check the 65,536-entry register limit and the TCP decoder
 limits of 4,096 frames and one MiB per read.
 
-Run `python3 tools/contracts.py stdlib.arduino stdlib.arduino_math --stage 2 --cases 256 --seed 960833 --sdk-coverage --timeout 1200`.
+Run `python3 tools/contracts.py stdlib.arduino stdlib.arduino_math stdlib.arduino_compile --stage 2 --cases 256 --seed 1181137 --sdk-coverage --timeout 1200`.
+The [board compiler trials](../tests/contracts/stdlib/arduino_compile.rv)
+vary whitespace and check the line and column of rejected code. They also
+decode the instructions for each byte of a UTF-8 serial literal and
+measure the program after the linker adds its final returns. The AVR
+tests trace every write as a record passes through the same helper
+twice. Replay `0` to check that the interpreter rejects a stack one byte
+too short and catches missing or extra calls.
+
 Replay `0` for a 128 KiB sketch ending in a UTF-8 comment, `1` for
 32,768 tokens and `2` for 128 functions. Each test also adds one
 more byte, token or declaration. The serial tests set the receive and
