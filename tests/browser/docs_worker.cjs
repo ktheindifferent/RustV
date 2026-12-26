@@ -1369,8 +1369,18 @@ function replayTests() {
     const source = fs.readFileSync(path.join(__dirname, "../programs/lantern/replay.rv"), "utf8");
     const tape = fs.readFileSync(path.join(__dirname, "../programs/lantern/replay.json"), "utf8");
     const play = replay => session({binary, source, replay, args: [], stdin: ""});
+    // The tape contains a multibyte text event. One more space passes a
+    // UTF-16 code-unit check while exceeding the wire budget by one byte.
+    const limit = 2 * 1024 * 1024;
+    const exact = tape + " ".repeat(limit - Buffer.byteLength(tape, "utf8"));
+    assert.ok(exact.length < limit);
     for (const [bad, problem] of [
         ["{", /invalid Lantern replay/],
+        [" ".repeat(limit + 1), /exceeds 2 MiB/],
+        [exact + " ", /exceeds 2 MiB/],
+        [tape.replace('"version": 1', '"version": "one"'), /invalid Lantern replay.*\$\.version/],
+        [tape.replace('"version": 1', '"version": 1, "version": 1'), /\$\.version.*duplicate field/],
+        [tape.replace('"ticks": 2', '"ticks": 2, "ticks": 1'), /frames\[0\]\.ticks.*duplicate field/],
         [tape.replace('"version": 1', '"version": 9'), /version/],
         [tape.replace('"width": 32', '"width": 10'), /dimensions/],
         [tape.replace("ticks", "tickz"), /unknown field/],
@@ -1386,7 +1396,7 @@ function replayTests() {
     ]) {
         assert.match(play(bad).error, problem);
     }
-    const result = play(tape);
+    const result = play(exact);
     assert.equal(result.game?.replay, 4, result.error || result.stderr);
     // Held device input is ignored throughout playback.
     for (let i = 1; i < 4; i++) {

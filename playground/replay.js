@@ -3,8 +3,12 @@
 // wheel delta or button transitions.
 function replaySequence(wasm, source, screen) {
     if (typeof source !== "string") throw new Error("Expected replay JSON.");
+    // UTF-8 needs at least one byte per UTF-16 code unit. Reject clearly
+    // oversized input before encoding, then check the exact wire length.
+    const limit = 2 * 1024 * 1024;
+    if (source.length > limit) throw new Error("Replay exceeds 2 MiB.");
     const bytes = utf8.encode(source);
-    if (bytes.length > 2 * 1024 * 1024) throw new Error("Replay exceeds 2 MiB.");
+    if (bytes.length > limit) throw new Error("Replay exceeds 2 MiB.");
     const slot = wasm.sdk_request(bytes.length);
     new Uint8Array(wasm.memory.buffer, slot, bytes.length).set(bytes);
     const size = wasm.replay_decode(screen.width, screen.height);
