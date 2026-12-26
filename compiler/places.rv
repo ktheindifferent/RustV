@@ -96,7 +96,7 @@ fn read_text(list<ReadToken> tokens, int start, int end) -> option<text> {
 // neighbors of this operand, counting outwards on either side.
 fn read_left_edge(text token) -> bool {
     match token {
-        "(" | "{" | "if" | "while" | "return" | "break" | "=" | "&&" | "||" | "," { true }
+        "(" | "{" | "}" | ";" | "if" | "while" | "return" | "break" | "=" | "&&" | "||" | "," { true }
         _ { false }
     }
 }
@@ -132,6 +132,14 @@ fn read_comparison(fn(int) -> text before, fn(int) -> text after, fn(text) -> bo
         }
         if !read_literal(first) && !bound(first) { return false; }
         pos += 1;
+        // An upcoming subscript cannot change the left operand if both
+        // the collection and its key are direct reads.
+        if after(pos) == "[" {
+            let key = after(pos + 1);
+            if !bound(first) || (!digit(text_byte_at(key, 0)) && !bound(key)) ||
+               after(pos + 2) != "]" { return false; }
+            pos += 3;
+        }
         while after(pos) == "." { pos += 2; }
         return read_right_edge(after(pos));
     }
@@ -143,7 +151,7 @@ fn read_comparison(fn(int) -> text before, fn(int) -> text after, fn(text) -> bo
         return read_left_edge(before(pos + 3));
     }
     while before(pos + 1) == "." { pos += 2; }
-    // Only the already evaluated left operand can include an index.
+    // Accept the same direct index when looking back at the left operand.
     if before(pos) == "]" && before(pos + 2) == "[" && read_left_edge(before(pos + 4)) &&
        bound(before(pos + 3)) {
         let key = before(pos + 1);

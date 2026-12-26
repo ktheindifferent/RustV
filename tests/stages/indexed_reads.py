@@ -33,6 +33,9 @@ with TemporaryDirectory(prefix="RustV indexed reads ") as folder:
     assert ".element(0u64)).rv_title()" in code
     assert "(Clone::clone(&p_rows)).element(" in code
     assert "rv_text_byte_at((p_words).element(2u64)" in code
+    assert code.count("RvList::element_ref(&p_parts,") == 6
+    assert "(p_checked).element(0u64)" in code
+    assert "(Clone::clone(&p_checked)).element(" in code
     assert code.count("rv_text_join(") == 2
     program(work, source, "indexed reads agree\n")
 

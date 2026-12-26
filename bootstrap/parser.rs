@@ -225,7 +225,7 @@ impl Scope {
     // before the comparison. Only elide snapshots for two complete reads.
     #[cfg(not(rv_scanner))]
     fn comparison_operand(&self, before: &[String], after: &[String]) -> bool {
-        let left = |s: &str| matches!(s, "(" | "{" | "if" | "while" | "return" | "break" | "=" | "&&" | "||" | ",");
+        let left = |s: &str| matches!(s, "(" | "{" | "}" | ";" | "if" | "while" | "return" | "break" | "=" | "&&" | "||" | ",");
         let right = |s: &str| matches!(s, ")" | "}" | "{" | "]" | ";" | "," | "&&" | "||");
         let comparison = |op: &str| matches!(op, "==" | "!=" | "<" | ">" | "<=" | ">=");
         let simple = |word: &str| {
@@ -245,6 +245,16 @@ impl Scope {
             let Some((first, fields)) = rhs.split_first() else { return false };
             if !simple(first) { return false; }
             rhs = fields;
+            if let [open, key, close, rest @ ..] = rhs {
+                if open == "[" {
+                    if close != "]" || !self.bindings.contains_key(first)
+                        || !self.pure_offset(std::slice::from_ref(key))
+                    {
+                        return false;
+                    }
+                    rhs = rest;
+                }
+            }
             while let [dot, _, rest @ ..] = rhs {
                 if dot != "." { break; }
                 rhs = rest;
