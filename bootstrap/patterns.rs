@@ -59,6 +59,12 @@ impl Case {
         })
     }
 
+    #[cfg(rv_scanner)]
+    fn irrefutable(&self) -> bool {
+        syntax::rv_coverage_total(self.match_tree())
+    }
+
+    #[cfg(not(rv_scanner))]
     fn irrefutable(&self) -> bool {
         match self {
             Self::Capture(_, pattern) => pattern.irrefutable(),
@@ -75,6 +81,7 @@ impl Case {
     }
 
     // Aliases, field order and integer spelling cannot affect coverage.
+    #[cfg(not(rv_scanner))]
     fn covers(&self, other: &Self) -> bool {
         match (self.shape(), other.shape()) {
             (Self::Any | Self::Binding(_), _) => true,
@@ -208,6 +215,9 @@ struct Coverage {
     complete: bool,
     booleans: [bool; 2],
     literals: BTreeSet<String>,
+    #[cfg(rv_scanner)]
+    lists: PriorPatterns,
+    #[cfg(not(rv_scanner))]
     lists: Vec<lists::List>,
     // Disjoint, non-adjacent inclusive intervals, keyed by their lower bound.
     ranges: BTreeMap<i128, i128>,
@@ -222,7 +232,33 @@ struct VariantCoverage {
     // A single payload has the same coverage rules as a top-level value.
     // Keep the full patterns only when several fields must match together.
     payload: Option<Box<Coverage>>,
+    #[cfg(rv_scanner)]
+    patterns: PriorPatterns,
+    #[cfg(not(rv_scanner))]
     patterns: Vec<Case>,
+}
+
+// Store each normalized pattern once, including its exact integer bounds.
+// The RustV checker and the renderer use the same child indices.
+#[cfg(rv_scanner)]
+#[derive(Default)]
+struct PriorPatterns(Vec<syntax::rv_MatchTree>);
+
+#[cfg(rv_scanner)]
+impl PriorPatterns {
+    fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    fn observe(&mut self, tree: syntax::rv_MatchTree, remember: bool) -> Result<()> {
+        if self.0.iter().any(|prior| syntax::rv_coverage_includes(prior.clone(), tree.clone())) {
+            return Err(UNREACHABLE.into());
+        }
+        if remember {
+            self.0.push(tree);
+        }
+        Ok(())
+    }
 }
 
 impl VariantCoverage {
@@ -241,13 +277,18 @@ impl VariantCoverage {
                 return Ok(());
             }
         }
-        if self.patterns.iter().any(|other| other.covers(case)) {
-            return Err(UNREACHABLE.into());
+        #[cfg(rv_scanner)]
+        { self.patterns.observe(case.match_tree(), !guarded) }
+        #[cfg(not(rv_scanner))]
+        {
+            if self.patterns.iter().any(|other| other.covers(case)) {
+                return Err(UNREACHABLE.into());
+            }
+            if !guarded {
+                self.patterns.push(case.clone());
+            }
+            Ok(())
         }
-        if !guarded {
-            self.patterns.push(case.clone());
-        }
-        Ok(())
     }
 }
 
@@ -319,6 +360,9 @@ impl Coverage {
                     self.literals.insert(text.clone());
                 }
             }
+            #[cfg(rv_scanner)]
+            Case::List(_) => self.observe_list(case, guarded)?,
+            #[cfg(not(rv_scanner))]
             Case::List(pattern) => self.observe_list(pattern, guarded)?,
             Case::Tuple(items) => {
                 let (length, coverage) = self.tuple.get_or_insert_with(|| (items.len(), VariantCoverage::default()));

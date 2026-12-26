@@ -1,0 +1,186 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The compiler and renderer share MatchTree. All child indices point to
+// earlier nodes. A missing field or item in a later arm matches anything.
+use std text as utf8;
+
+// Captures name an existing pattern without restricting its inputs.
+fn coverage_part(MatchTree tree) -> MatchPart {
+    let mut at = tree.root;
+    while at < list_len(tree.nodes) {
+        let part = tree.nodes[at];
+        if let MatchPart::Capture(_,inner) = part { at = inner; }
+        else { return part; }
+    }
+    MatchPart::Any
+}
+
+// Compare canonical decimal bounds without narrowing either the negative
+// half of i64 or the upper half of int.
+fn coverage_le(text left, text right) -> bool {
+    let negative = utf8.starts_with(left,"-");
+    if negative != utf8.starts_with(right,"-") { return negative; }
+    let width = utf8.byte_len(left);
+    let other = utf8.byte_len(right);
+    if width != other { return (width < other) != negative; }
+    for pos in 0..width {
+        let a = text_byte_at(left,pos);
+        let b = text_byte_at(right,pos);
+        if a != b { return (a < b) != negative; }
+    }
+    true
+}
+
+// A qualified record can have a module prefix. Only ::v_ indicates a
+// variant, whose other constructors still need a match arm.
+fn coverage_total(MatchTree tree) -> bool {
+    match coverage_part(tree) {
+        MatchPart::Any | MatchPart::Local(_) { return true; }
+        MatchPart::Slice(left,rest,right) {
+            return !is_none(rest) && list_len(left)==0 && list_len(right)==0;
+        }
+        MatchPart::Tuple(items) {
+            for at in items {
+                if !coverage_total(MatchTree(tree.nodes,at)) { return false; }
+            }
+            return true;
+        }
+        MatchPart::Named(tag,fields,_) {
+            if !is_none(utf8.find(tag,"::v_")) { return false; }
+            for (_,at) in fields {
+                if !coverage_total(MatchTree(tree.nodes,at)) { return false; }
+            }
+            return true;
+        }
+        _ { return false; }
+    }
+}
+
+// All lists with these lengths are covered only when every fixed item
+// accepts every input. A literal at either end can still hide a later arm.
+fn coverage_lengths(MatchTree tree) -> option<(int,int,bool)> {
+    if let MatchPart::Slice(left,rest,right) = coverage_part(tree) {
+        let low = list_len(left) + list_len(right);
+        let high = if is_none(rest) { low } else { 18446744073709551615 };
+        for items in [left,right] {
+            for at in items {
+                if !coverage_total(MatchTree(tree.nodes,at)) { return some((low,high,false)); }
+            }
+        }
+        return some((low,high,true));
+    }
+    none()
+}
+
+// Tuple elements and positional payloads must match in lockstep.
+fn coverage_items(list<MatchPart> a, list<int> x, list<MatchPart> b, list<int> y) -> bool {
+    if list_len(x) != list_len(y) { return false; }
+    for i,at in x {
+        if !coverage_includes(MatchTree(a,at),MatchTree(b,y[i])) { return false; }
+    }
+    true
+}
+
+// Suffixes line up with the final fixed items in an exact list. For a
+// second open list, no assumptions are possible inside its middle.
+fn coverage_slice(list<MatchPart> nodes, list<int> head, bool open, list<int> tail,
+                  MatchTree other) -> bool {
+    if let MatchPart::Slice(x,rest,y) = coverage_part(other) {
+        if !open { return is_none(rest) && coverage_items(nodes,head,other.nodes,x); }
+        if list_len(head)+list_len(tail) > list_len(x)+list_len(y) { return false; }
+        let missing = list_len(other.nodes);
+        for i,at in head {
+            let index = if i < list_len(x) { x[i] } else { missing };
+            if !coverage_includes(MatchTree(nodes,at),MatchTree(other.nodes,index)) { return false; }
+        }
+        let end = if is_none(rest) { x } else { y };
+        for i,at in tail {
+            let offset = list_len(tail)-i;
+            let index = if offset <= list_len(end) { end[list_len(end)-offset] } else { missing };
+            if !coverage_includes(MatchTree(nodes,at),MatchTree(other.nodes,index)) { return false; }
+        }
+        return true;
+    }
+    false
+}
+
+// The driver visits fields in sorted name order. Walk both sets once,
+// substituting a wildcard for a field omitted in the second pattern.
+fn coverage_fields(list<MatchPart> a, list<(text,int)> fields,
+                   list<MatchPart> b, list<(text,int)> other) -> bool {
+    let mut pos = 0;
+    for (name,at) in fields {
+        while pos < list_len(other) && other[pos].0 < name { pos += 1; }
+        let mut index = list_len(b);
+        if pos < list_len(other) && other[pos].0 == name {
+            index = other[pos].1;
+            pos += 1;
+        }
+        if !coverage_includes(MatchTree(a,at),MatchTree(b,index)) { return false; }
+    }
+    true
+}
+
+// Is every input of the later alternative already accepted?
+fn coverage_includes(MatchTree earlier, MatchTree later) -> bool {
+    let a = earlier.nodes;
+    let b = later.nodes;
+    // Only the later pattern can refer to an omitted item.
+    match a[earlier.root] {
+        MatchPart::Any | MatchPart::Local(_) { return true; }
+        MatchPart::Quoted(value) {
+            if let MatchPart::Quoted(x) = coverage_part(later) { return value == x; }
+        }
+        MatchPart::Truth(value) {
+            if let MatchPart::Truth(x) = coverage_part(later) { return value == x; }
+        }
+        MatchPart::Tag(tag) {
+            if let MatchPart::Tag(x) = coverage_part(later) { return tag == x; }
+        }
+        MatchPart::Range(lo,hi,width) {
+            if let MatchPart::Range(x,y,w) = coverage_part(later) {
+                return w == width && coverage_le(lo,x) && coverage_le(y,hi);
+            }
+        }
+        MatchPart::Tuple(items) {
+            if let MatchPart::Tuple(x) = coverage_part(later) { return coverage_items(a,items,b,x); }
+        }
+        MatchPart::Payload(tag,items) {
+            if let MatchPart::Payload(t,x) = coverage_part(later) {
+                return t == tag && coverage_items(a,items,b,x);
+            }
+        }
+        MatchPart::Named(tag,fields,_) {
+            if let MatchPart::Named(t,x,_) = coverage_part(later) {
+                return t == tag && coverage_fields(a,fields,b,x);
+            }
+        }
+        MatchPart::Slice(head,rest,tail) {
+            return coverage_slice(a,head,!is_none(rest),tail,later);
+        }
+        MatchPart::Capture(_,inner) {
+            return coverage_includes(MatchTree(a,inner),later);
+        }
+    }
+    false
+}
+
+// A constructor is already selected for this check. Only its payload
+// needs to be unconditional, even when other variants still need arms.
+fn coverage_payload(MatchTree tree) -> bool {
+    match coverage_part(tree) {
+        MatchPart::Tag(_) { return true; }
+        MatchPart::Named(_,fields,_) {
+            for (_,at) in fields {
+                if !coverage_total(MatchTree(tree.nodes,at)) { return false; }
+            }
+            return true;
+        }
+        MatchPart::Payload(_,items) {
+            for at in items {
+                if !coverage_total(MatchTree(tree.nodes,at)) { return false; }
+            }
+            return true;
+        }
+        _ { return false; }
+    }
+}

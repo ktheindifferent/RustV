@@ -301,6 +301,10 @@ impl Matrix<'_> {
         let (lo, hi) = width.bounds();
         let bounds = |case: &Case| match case {
             Case::Integer { start, end, .. } => Some((*start, *end)),
+            #[cfg(rv_scanner)]
+            Case::List(_) => super::syntax::rv_coverage_lengths(case.match_tree())
+                .and_then(|(lo, hi, total)| total.then_some((lo.into(), hi.into()))),
+            #[cfg(not(rv_scanner))]
             Case::List(items) => items.lengths(),
             _ => None,
         };

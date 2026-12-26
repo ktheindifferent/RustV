@@ -2,8 +2,8 @@
 //! Decompose a RustV list through its borrowed slice. Only published bindings
 //! become owned RustV values. A skipped middle never needs a new buffer.
 #[cfg(not(rv_scanner))]
-use super::Arm;
-use super::{bind, Case, Coverage, Parser, Result, UNREACHABLE};
+use super::{Arm, UNREACHABLE};
+use super::{bind, Case, Coverage, Parser, Result};
 use std::collections::BTreeSet;
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -57,6 +57,7 @@ impl Parser {
     }
 }
 
+#[cfg(not(rv_scanner))]
 impl List {
     pub(super) fn any_length(&self) -> bool {
         self.rest.is_some() && self.min_len() == 0
@@ -106,6 +107,22 @@ impl List {
     }
 }
 
+impl super::VariantCoverage {
+    fn covers_payload(&self) -> bool {
+        #[cfg(rv_scanner)]
+        { self.patterns.0.iter().any(|tree| super::syntax::rv_coverage_payload(tree.clone())) }
+        #[cfg(not(rv_scanner))]
+        {
+            self.patterns.iter().any(|case| match case {
+                Case::Unit(_) => true,
+                Case::Named(_, fields, _) => fields.values().all(Case::irrefutable),
+                Case::Positional(_, fields) => fields.iter().all(Case::irrefutable),
+                _ => false,
+            })
+        }
+    }
+}
+
 impl Coverage {
     // The backend cannot see through projected slices. A single payload
     // already has recursive coverage checks, including list lengths. For
@@ -129,12 +146,7 @@ impl Coverage {
                 payload.check_projected()?;
             } else if !coverage.is_empty()
                 && (!tag.starts_with("rv_")
-                    || !coverage.patterns.iter().any(|case| match case {
-                        Case::Unit(_) => true,
-                        Case::Named(_, fields, _) => fields.values().all(Case::irrefutable),
-                        Case::Positional(_, fields) => fields.iter().all(Case::irrefutable),
-                        _ => false,
-                    }))
+                    || !coverage.covers_payload())
             {
                 return Err("match needs a fallback for the remaining fields. Add a final _ arm".into());
             }
@@ -142,6 +154,16 @@ impl Coverage {
         Ok(())
     }
 
+    #[cfg(rv_scanner)]
+    pub(super) fn observe_list(&mut self, case: &Case, guarded: bool) -> Result<()> {
+        let tree = case.match_tree();
+        let (lo, hi, total) = super::syntax::rv_coverage_lengths(tree.clone())
+            .ok_or("expected a list pattern")?;
+        self.range(super::Width::WORD, lo.into(), hi.into(), guarded || !total)?;
+        self.lists.observe(tree, !guarded && !total)
+    }
+
+    #[cfg(not(rv_scanner))]
     pub(super) fn observe_list(&mut self, pattern: &List, guarded: bool) -> Result<()> {
         let start = pattern.min_len() as i128;
         let end = if pattern.rest.is_some() {

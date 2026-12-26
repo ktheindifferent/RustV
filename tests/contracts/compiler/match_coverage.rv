@@ -1,0 +1,135 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_coverage_integers() -> result<unit> {
+    trials(|n| {
+        let a = int_text(n);
+        let b = int_text(n/10);
+        test.expect(coverage_le("-1",a) && !coverage_le(a,"-1"),"bounds cross zero");
+        test.expect(coverage_le(b,a),"unsigned order");
+        test.equal(coverage_le(a,b),n==0);
+        if n >= 10 {
+            test.expect(coverage_le("-"+a,"-"+b),"negative order");
+            test.expect(!coverage_le("-"+b,"-"+a),"negative magnitudes");
+        }
+        test.expect(coverage_le("-9223372036854775808","-1"),"i64 lower bound");
+        test.expect(coverage_le("9223372036854775808","18446744073709551615"),"word upper half");
+        let wide = MatchTree([MatchPart::Range("0","18446744073709551615","u64")],0);
+        let point = MatchTree([MatchPart::Range(a,a,"u64"),MatchPart::Capture("alias",0)],1);
+        test.expect(coverage_includes(wide,point),"alias preserves width and limits");
+        test.expect(!coverage_includes(point,wide),"a point cannot cover the word domain");
+        test.expect(!coverage_includes(wide,MatchTree([MatchPart::Range("0","1","i64")],0)),"width differs");
+        if let MatchPart::Range(lo,hi,_) = coverage_part(point) {
+            test.equal((lo,hi),(a,a));
+        } else { return err("integer hidden by capture"); }
+        ok(())
+    })
+}
+
+fn test_coverage_lists() -> result<unit> {
+    trials(|n| {
+        let value = n%2==0;
+        let nodes = [MatchPart::Any, MatchPart::Truth(value), MatchPart::Truth(!value),
+            MatchPart::Slice([0],some("xs"),[1]), MatchPart::Slice([2,0,1],none(),[]),
+            MatchPart::Slice([1,2],none(),[]), MatchPart::Slice([0,1],some("_"),[]),
+            MatchPart::Slice([],some("_"),[]), MatchPart::Slice([0,0],none(),[])];
+        let open = MatchTree(nodes,3);
+        let end = MatchTree([MatchPart::Any,MatchPart::Slice([],some("_"),[0])],1);
+        test.expect(!coverage_slice(nodes,[1],true,[],end),"suffix cannot constrain an open prefix");
+        test.expect(coverage_slice(nodes,[0],true,[],end),"a wildcard may fall in the middle");
+        test.expect(!coverage_slice(nodes,[1],true,[],MatchTree(nodes,4)),"wrong prefix");
+        test.equal(coverage_lengths(open),some((2,18446744073709551615,false)));
+        test.equal(coverage_lengths(MatchTree(nodes,8)),some((2,2,true)));
+        test.expect(is_none(coverage_lengths(MatchTree(nodes,0))),"no list length");
+        test.expect(coverage_total(MatchTree(nodes,7)) && !coverage_total(open),"empty rest");
+        test.expect(coverage_slice(nodes,[0],true,[1],MatchTree(nodes,4)),"align exact suffix");
+        test.expect(!coverage_includes(open,MatchTree(nodes,5)),"wrong suffix");
+        test.expect(!coverage_includes(open,MatchTree(nodes,6)),"a middle may hide a later suffix");
+        test.expect(!coverage_includes(MatchTree(nodes,8),open),"fixed length cannot cover open list");
+        test.expect(coverage_includes(MatchTree(nodes,8),MatchTree(nodes,5)),"exact wildcards");
+        test.expect(!coverage_includes(open,MatchTree(nodes,7)),"empty list is too short");
+        ok(())
+    })
+}
+
+fn test_coverage_fields() -> result<unit> {
+    trials(|n| {
+        let name = "field"+int_text(n);
+        let nodes = [MatchPart::Local("x"),MatchPart::Quoted(name),MatchPart::Tag("a"),
+            MatchPart::Tuple([0,0]),MatchPart::Tuple([1,2]),MatchPart::Payload("x",[0,1]),
+            MatchPart::Payload("x",[2,1]),MatchPart::Named("m::Item",[(name,3)],true),
+            MatchPart::Named("m::Choice::v_Item",[(name,3)],false)];
+        test.expect(coverage_total(MatchTree(nodes,7)) && !coverage_total(MatchTree(nodes,8)),"variant tag");
+        let constrained = MatchTree([MatchPart::Quoted(name),
+            MatchPart::Named("m::Item",[(name,0)],true)],1);
+        test.expect(!coverage_total(MatchTree(nodes,4)),"literal inside tuple");
+        test.expect(!coverage_total(constrained) && !coverage_payload(constrained),"literal field");
+        test.expect(!coverage_items(nodes,[2],nodes,[1]),"distinct payloads");
+        let other = MatchTree([MatchPart::Any],0);
+        let values = [MatchPart::Tag("x"),MatchPart::Range("0","1","u8"),MatchPart::Tuple([]),
+            MatchPart::Payload("x",[]),MatchPart::Named("m::Item",[],true),MatchPart::Slice([],none(),[])];
+        for i in 0..list_len(values) {
+            test.expect(!coverage_includes(MatchTree(values,i),other),"restricted input is not a fallback");
+        }
+        test.expect(coverage_payload(MatchTree(nodes,2)),"unit constructor");
+        test.expect(coverage_payload(MatchTree(nodes,8)),"selected constructor");
+        test.expect(!coverage_payload(MatchTree(nodes,5)),"payload still constrains text");
+        test.expect(!coverage_payload(MatchTree(nodes,3)),"not a constructor");
+        test.expect(coverage_items(nodes,[0,0],nodes,[2,1]),"item bindings");
+        test.expect(!coverage_items(nodes,[0],nodes,[1,2]),"payload length");
+        test.expect(coverage_includes(MatchTree(nodes,3),MatchTree(nodes,4)),"tuple");
+        test.expect(coverage_includes(MatchTree(nodes,5),MatchTree(nodes,6)),"payload");
+        test.expect(coverage_includes(MatchTree(nodes,7),MatchTree(nodes,7)),"same record");
+        test.expect(!coverage_includes(MatchTree(nodes,7),MatchTree(nodes,8)),"record tag");
+        test.expect(coverage_fields(nodes,[("a",0),(name,2)],nodes,[("b",1),(name,2)]),"skip extra field");
+        test.expect(!coverage_fields(nodes,[(name,1)],nodes,[("z",0)]),"missing text constraint");
+        test.expect(coverage_fields(nodes,[(name,0)],nodes,[]),"omitted binding is a wildcard");
+        ok(())
+    })
+}
+
+// A pair has at most two fixed items at either end. Four positions
+// separate all such prefixes and suffixes. Enumerate every Boolean list up
+// to that length and compare the accepted sets with the structural check.
+fn test_coverage_finite_lists() -> result<unit> {
+    trials(|n| {
+        let mut trees = list<MatchTree>();
+        let mut sets = list<list<int>>();
+        for code in [n%36,(n/36)%36] {
+            let gap = code/9;
+            let first = code%3;
+            let last = (code/3)%3;
+            let mut items = [MatchPart::Any,MatchPart::Truth(false),MatchPart::Truth(true)];
+            let before = [first,last];
+            if gap == 3 {
+                push(items,MatchPart::Slice(before,none(),[]));
+            } else {
+                push(items,MatchPart::Slice(before[..gap],some("_"),before[gap..]));
+            }
+            push(trees,MatchTree(items,3));
+            let mut accepted = list<int>();
+            for size in 2..5 {
+                if gap == 3 && size != 2 { continue; }
+                let width = 1 << size;
+                for bits in 0..width {
+                    let a = if gap == 0 { size-2 } else { 0 };
+                    let b = if gap <= 1 { size-1 } else { 1 };
+                    if first != 0 && first != 1+((bits >> a) & 1) { continue; }
+                    if last != 0 && last != 1+((bits >> b) & 1) { continue; }
+                    push(accepted,width+bits);
+                }
+            }
+            push(sets,accepted);
+        }
+        let mut subset = true;
+        for input in sets[1] {
+            let mut found = false;
+            for candidate in sets[0] {
+                if candidate == input { found = true; break; }
+            }
+            if !found { subset = false; break; }
+        }
+        test.equal(coverage_includes(trees[0],trees[1]),subset);
+        ok(())
+    })
+}
