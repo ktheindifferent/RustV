@@ -275,6 +275,7 @@ def rustv_sources():
     yield "regex", ROOT / "core/regex/regex_rewrite.rv"
     yield "net", ROOT / "core/net/net_socket.rv"
     yield "net", ROOT / "core/net/net_lifetime.rv"
+    yield "net", ROOT / "core/net/websocket_io.rv"
     yield "http", ROOT / "core/http/http_client.rv"
     yield "http", ROOT / "core/http/http_cursor.rv"
     yield "http", ROOT / "core/http/http_request.rv"

@@ -129,6 +129,7 @@ def generate_library(generated, translate, *, headless=False):
         if name == "net":
             sources.append(ROOT / "core/net/net_socket.rv")
             sources.append(ROOT / "core/net/net_lifetime.rv")
+            sources.append(ROOT / "core/net/websocket_io.rv")
         if name == "tensor":
             sources.append(ROOT / "core/tensor/tensor_quantized.rv")
             sources.append(ROOT / "core/tensor/tensor_spatial.rv")

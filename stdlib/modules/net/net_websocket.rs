@@ -2,6 +2,9 @@
 //! Native transport for the RustV WebSocket codec. Keep the read buffer,
 //! partial messages, and the write cursor with the shared connection.
 use super::{deadline, error, Listener, Shared};
+use super::protocol::{
+    self as session, rv__WsEvent as Step, rv__WsRead as Input, rv__WsWrite as Output,
+};
 use std::sync::Arc;
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadHalf, WriteHalf},
@@ -74,40 +77,41 @@ struct Writer {
 }
 
 impl Writer {
-    // A receive can time out while flushing a pong. Keep each completed
-    // write visible so that a later send or receive can finish the frame.
-    async fn flush(&mut self) -> Result<(), String> {
-        if self.pending.is_empty() {
-            return Ok(());
-        }
-        while self.sent < self.pending.len() {
-            let n = self
-                .stream
-                .write(&self.pending[self.sent..])
-                .await
-                .map_err(error)?;
-            if n == 0 {
-                return Err("WebSocket write made no progress".into());
-            }
-            self.sent += n;
-        }
-        self.stream.flush().await.map_err(error)?;
-        self.pending = Vec::new();
-        self.sent = 0;
-        Ok(())
+    // Keep all progress on the socket, including the handoff from the
+    // reader's reply slot. A cancelled caller may never be polled again.
+    async fn send(&mut self, item: &mut Option<Vec<u8>>, closing: bool) -> Result<(), String> {
+        let (pending, sent) = (self.pending.len() as u64, self.sent as u64);
+        let (closed, queued) = (self.closing, item.is_some());
+        let perform = rustv_std::rv_borrow!(
+            socket [mut] = self, item [mut] = item,
+            => Self::perform
+        );
+        session::rv__ws_output(pending, sent, closed, queued, closing, perform).await
     }
 
-    async fn send(&mut self, item: &mut Option<Vec<u8>>, closing: bool) -> Result<(), String> {
-        self.flush().await?;
-        if self.closing && item.is_some() {
-            return Err("socket closed".into());
+    async fn perform(
+        &mut self,
+        item: &mut Option<Vec<u8>>,
+        (step,): (Output,),
+    ) -> Result<u64, String> {
+        match step {
+            Output::v_Write(offset) => {
+                let n = self.stream.write(&self.pending[offset as usize..]).await.map_err(error)?;
+                self.sent += n;
+                Ok(n as u64)
+            }
+            Output::v_Flush => {
+                self.stream.flush().await.map_err(error)?;
+                self.pending = Vec::new();
+                self.sent = 0;
+                Ok(0)
+            }
+            Output::v_Begin(close) => {
+                self.pending = item.take().ok_or("missing WebSocket packet")?;
+                self.closing = close;
+                Ok(self.pending.len() as u64)
+            }
         }
-        if let Some(packet) = item.take() {
-            self.pending = packet;
-            self.closing = closing;
-            self.flush().await?;
-        }
-        Ok(())
     }
 }
 
@@ -126,14 +130,8 @@ struct Reader {
     reply: Option<Reply>,
 }
 
-enum Step {
-    NeedBytes,
-    Continue,
-    Deliver(Message),
-}
-
 impl Reader {
-    fn advance(&mut self) -> Result<Step, String> {
+    fn advance(&mut self) -> Result<Step<Message>, String> {
         let remaining = &mut self.data[self.start..];
         let Some(frame) = protocol::rv_next_frame(
             Buffer::new(remaining),
@@ -142,7 +140,7 @@ impl Reader {
             self.fragments.len() as u64,
         )?
         else {
-            return Ok(Step::NeedBytes);
+            return Ok(Step::v_NeedBytes);
         };
         let end = (frame.p_header + frame.p_size) as usize;
         let payload = &remaining[frame.p_header as usize..end];
@@ -162,34 +160,44 @@ impl Reader {
                 packet: Some(packet),
                 close: message,
             });
-            return Ok(Step::Continue);
+            return Ok(Step::v_Reply);
         }
-        Ok(message.map_or(Step::Continue, Step::Deliver))
+        Ok(message.map_or(Step::v_Continue, Step::v_Deliver))
     }
 
     async fn receive(&mut self, output: &Mutex<Writer>) -> Result<Message, String> {
-        loop {
-            if let Some(reply) = self.reply.as_mut() {
+        let pending = self.reply.is_some();
+        let perform = rustv_std::rv_borrow!(
+            socket [mut] = self, output [] = output,
+            => Self::perform
+        );
+        session::rv__ws_input(pending, perform).await
+    }
+
+    async fn perform(
+        &mut self,
+        output: &Mutex<Writer>,
+        (step,): (Input,),
+    ) -> Result<Step<Message>, String> {
+        match step {
+            Input::v_Advance => self.advance(),
+            Input::v_Reply => {
+                let reply = self.reply.as_mut().ok_or("missing WebSocket reply")?;
                 let mut writer = output.lock().await;
                 let sent = writer.send(&mut reply.packet, reply.close.is_some()).await;
-                if let Some(close) = reply.close.take() {
-                    return Ok(close);
-                }
-                sent?;
+                let close = reply.close.take();
                 self.reply = None;
+                Ok(Step::v_Replied(sent, close))
             }
-            match self.advance()? {
-                Step::Deliver(message) => return Ok(message),
-                Step::Continue => continue,
-                Step::NeedBytes => {
-                    // Compact only between reads, even if hundreds of
-                    // short frames arrived in the same read.
-                    if self.start != 0 {
-                        self.data.drain(..self.start);
-                        self.start = 0;
-                    }
-                    read_more(&mut self.stream, &mut self.data).await?;
+            Input::v_Read => {
+                // Compact between reads, even if hundreds of short
+                // frames arrived in the same read.
+                if self.start != 0 {
+                    self.data.drain(..self.start);
+                    self.start = 0;
                 }
+                read_more(&mut self.stream, &mut self.data).await?;
+                Ok(Step::v_Continue)
             }
         }
     }
@@ -436,6 +444,56 @@ mod tests {
             assert_eq!(bytes.unwrap().unwrap(), reply.len());
             assert_eq!(reply, *b"\x8a\x06abcdef");
             assert_eq!(item.unwrap().unwrap().p_text, "ok");
+        });
+    }
+
+    // A worker can suspend in either direction and resume on another thread.
+    #[allow(dead_code)]
+    fn check_worker_futures(reader: &mut Reader, writer: &mut Writer, output: &Mutex<Writer>) {
+        fn transferable(_: impl Send) {}
+        transferable(reader.receive(output));
+        transferable(writer.send(&mut None, false));
+    }
+
+    // Sending a data frame between two receives must finish the old pong
+    // once, including when the reply has left the reader's packet slot.
+    #[test]
+    fn data_send_resumes_a_partial_pong_once() {
+        super::super::run_socket_test(async {
+            let (wire, mut remote) = duplex(3);
+            let mut input = packet(false, 9, b"abcdef").unwrap();
+            input.extend(packet(false, 1, b"next").unwrap());
+            let socket = WebSocket::new(Box::new(wire), true, input).await;
+            assert!(rv_ws_receive(socket.clone(), 10).await.unwrap().is_none());
+            let sending = tokio::spawn(rv_ws_text(socket.clone(), "ok".into(), 2000));
+            let mut frames = [0; 12];
+            tokio::time::timeout(
+                std::time::Duration::from_secs(2),
+                remote.read_exact(&mut frames),
+            ).await.unwrap().unwrap();
+            sending.await.unwrap().unwrap();
+            assert_eq!(frames, *b"\x8a\x06abcdef\x81\x02ok");
+            let item = rv_ws_receive(socket, 1000).await.unwrap().unwrap();
+            assert_eq!(item.p_text, "next");
+        });
+    }
+
+    #[test]
+    fn failed_control_reply_only_preserves_a_peer_close() {
+        super::super::run_socket_test(async {
+            for kind in [8, 9] {
+                let (wire, remote) = duplex(32);
+                let input = packet(false, kind, b"").unwrap();
+                let socket = WebSocket::new(Box::new(wire), true, input).await;
+                drop(remote);
+                let result = rv_ws_receive(socket.clone(), 1000).await;
+                if kind == 8 {
+                    assert_eq!(result.unwrap().unwrap().p_kind, "close");
+                } else {
+                    assert!(result.is_err());
+                }
+                assert_eq!(rv_ws_text(socket, "x".into(), 1000).await.unwrap_err(), "socket closed");
+            }
         });
     }
 

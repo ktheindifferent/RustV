@@ -1817,9 +1817,14 @@ python3 tools/contracts.py stdlib.net stdlib.websocket --stage 2 --seed 182713 -
 ## Check WebSocket handshakes and frames
 
 ```sh
-python3 tools/contracts.py stdlib.websocket --stage 2 --seed 328735 --cases 512 --sdk-coverage
+python3 tools/contracts.py stdlib.websocket stdlib.websocket_io --stage 2 --seed 328735 --cases 512 --sdk-coverage
 python3 tools/contracts.py stdlib.websocket --replay 0
 ```
+
+The [write and receive tests](../tests/contracts/stdlib/websocket_io.rv)
+start with a partially written control reply. They check each write offset
+and the final flush before another packet begins. A valid close is
+delivered even if writing the reply fails. A failed pong ends the read.
 
 The [WebSocket tests](../tests/contracts/stdlib/websocket.rv) use
 temporary IPv4 loopback ports. The client and server exchange text,

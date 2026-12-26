@@ -1,0 +1,58 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The transport retains one packet and its write cursor. Every completed
+// write must update that cursor before the next operation can suspend.
+enum _WsWrite { Write(int), Flush, Begin(bool) }
+
+// Resume a prior reply before touching the caller's packet. A receive
+// interrupted during flush can return here without a second copy to queue.
+fn _ws_output(int pending, int sent, bool closing, bool queued, bool close,
+              mut fn(_WsWrite) -> result<int> perform) -> result<unit> {
+    let mut size = pending;
+    let mut offset = sent;
+    let mut next = queued;
+    loop {
+        if size != 0 {
+            while offset < size {
+                let written = perform(_WsWrite::Write(offset))?;
+                if written == 0 { return err("WebSocket write made no progress"); }
+                if written > size-offset { return err("WebSocket write exceeded the packet size"); }
+                offset += written;
+            }
+            perform(_WsWrite::Flush)?;
+        }
+        if !next { return ok(()); }
+        if closing { return err("socket closed"); }
+        size = perform(_WsWrite::Begin(close))?;
+        offset = 0;
+        next = false;
+    }
+}
+
+enum _WsRead { Advance, Read, Reply }
+enum _WsEvent<T> {
+    NeedBytes,
+    Continue,
+    Reply,
+    Deliver(T),
+    Replied(result<unit>,option<T>),
+}
+
+// Finish any reply before inspecting the following frame. A valid peer
+// close is delivered even if the peer has already closed its read half.
+// An unsuccessful pong must instead stop the receive with the write error.
+fn _ws_input<T>(bool pending, mut fn(_WsRead) -> result<_WsEvent<T>> perform) -> result<T> {
+    let mut step = if pending { _WsRead::Reply } else { _WsRead::Advance };
+    loop {
+        step = match perform(step)? {
+            _WsEvent::NeedBytes { _WsRead::Read }
+            _WsEvent::Continue { _WsRead::Advance }
+            _WsEvent::Reply { _WsRead::Reply }
+            _WsEvent::Deliver(value) { return ok(value); }
+            _WsEvent::Replied(sent,close) {
+                if let some(message) = close { return ok(message); }
+                sent?;
+                _WsRead::Advance
+            }
+        };
+    }
+}

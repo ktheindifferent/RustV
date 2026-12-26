@@ -14,13 +14,13 @@ Connect with TCP, UDP and WebSockets. Import with `use std net;`.
 
 ## Source files
 
-[`net.rv`](net.rv) [`net_lifetime.rv`](net_lifetime.rv) [`net_socket.rv`](net_socket.rv) [`tls_io.rv`](tls_io.rv) [`websocket_frame.rv`](websocket_frame.rv) [View all sources](.)
+[`net.rv`](net.rv) [`net_lifetime.rv`](net_lifetime.rv) [`net_socket.rv`](net_socket.rv) [`tls_io.rv`](tls_io.rv) [`websocket_frame.rv`](websocket_frame.rv) [`websocket_io.rv`](websocket_io.rv) [View all sources](.)
 
 The [SDK adapter](../../stdlib/modules/net.rs) links the implementation to the native runtime.
 
 ## Tests
 
-[`stdlib.net`](../../tests/contracts/stdlib/net.rv) · [`stdlib.websocket`](../../tests/contracts/stdlib/websocket.rv)
+[`stdlib.net`](../../tests/contracts/stdlib/net.rv) · [`stdlib.websocket`](../../tests/contracts/stdlib/websocket.rv) · [`stdlib.websocket_io`](../../tests/contracts/stdlib/websocket_io.rv)
 
 Run from the repository root after building stage 2.
 

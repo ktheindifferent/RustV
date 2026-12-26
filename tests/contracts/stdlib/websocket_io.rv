@@ -1,0 +1,70 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_websocket_write_order() -> result<unit> {
+    trials(|n| {
+        let offset = n%17;
+        let mut events = list<text>();
+        _ws_output(offset+2,offset,false,true,true,|op| {
+            match op {
+                _WsWrite::Write(at) { push(events,int_text(at)); ok(1) }
+                _WsWrite::Flush { push(events,"flush"); ok(0) }
+                _WsWrite::Begin(close) {
+                    if !close { return err("lost close"); }
+                    push(events,"begin");
+                    ok(2)
+                }
+            }
+        })?;
+        test.equal(events,[int_text(offset),int_text(offset+1),"flush","begin","0","1","flush"]);
+        _ws_output(0,0,true,false,false,|op| err("empty writer"))?;
+        let mut flushes = 0;
+        let late = _ws_output(offset+1,offset+1,true,true,false,|op| {
+            let _WsWrite::Flush = op else { return err("wrote past close"); };
+            flushes+=1;
+            ok(0)
+        });
+        test.equal(late,err("socket closed"));
+        test.equal(flushes,1);
+        test.equal(_ws_output(1,0,false,false,false,|op| ok(0)),err("WebSocket write made no progress"));
+        test.equal(_ws_output(1,0,false,false,false,|op| ok(2)),err("WebSocket write exceeded the packet size"));
+        test.equal(_ws_output(1,0,false,false,false,|op| err("write")),err("write"));
+        test.equal(_ws_output(1,1,false,true,false,|op| err("flush")),err("flush"));
+        test.equal(_ws_output(0,0,false,true,false,|op| err("begin")),err("begin"));
+        ok(())
+    })
+}
+
+fn test_websocket_reply_order() -> result<unit> {
+    trials(|n| {
+        let mut seen = list<text>();
+        let mut count = 0;
+        let next = _ws_input::<int>(false,|op| {
+            match op {
+                _WsRead::Advance {
+                    push(seen,"next");
+                    count+=1;
+                    if count==1 { return ok(_WsEvent::NeedBytes); }
+                    if count==2 { return ok(_WsEvent::Reply); }
+                    ok(_WsEvent::Deliver(n))
+                }
+                _WsRead::Read { push(seen,"read"); ok(_WsEvent::Continue) }
+                _WsRead::Reply {
+                    push(seen,"pong");
+                    ok(_WsEvent::Replied(ok(()),none::<int>()))
+                }
+            }
+        });
+        test.equal(next,ok(n));
+        test.equal(seen,["next","read","next","pong","next"]);
+        let closed = _ws_input::<int>(true,|op| {
+            let _WsRead::Reply = op else { return err("missed close"); };
+            ok(_WsEvent::Replied(err("broken pipe"),some(n)))
+        });
+        test.equal(closed,ok(n));
+        test.equal(_ws_input::<int>(true,|op| ok(_WsEvent::Replied(err("pong"),none::<int>()))),
+            err("pong"));
+        test.equal(_ws_input::<int>(false,|op| err("decode")),err("decode"));
+        ok(())
+    })
+}
