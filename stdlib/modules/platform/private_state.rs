@@ -1,7 +1,7 @@
 //! Private per-user state shared by the SDK timer, vault and game saves.
 use std::{
     fs::{self, DirBuilder, File, OpenOptions},
-    io::{self, Read, Write},
+    io::{self, Write},
     os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
 };
@@ -59,7 +59,7 @@ pub fn read_regular(path: &Path, max: usize) -> io::Result<Vec<u8>> {
         return Err(io::Error::other("invalid private data file"));
     }
     let mut bytes = Vec::new();
-    file.take((max + 1) as u64).read_to_end(&mut bytes)?;
+    crate::io::read_prefix(file, (max + 1) as u64, &mut bytes)?;
     if bytes.len() > max {
         return Err(io::Error::other("private file exceeds size limit"));
     }

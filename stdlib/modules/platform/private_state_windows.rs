@@ -1,6 +1,6 @@
 //! Create user-owned files with a protected, inheritable DACL in private SDK directories.
 use super::windows_private::{owner_only, with_attributes};
-use std::{fs::{self,File,OpenOptions},io::{self,Read,Write},os::windows::{ffi::OsStrExt,fs::{MetadataExt, OpenOptionsExt}}, path::{Path,PathBuf}};
+use std::{fs::{self,File,OpenOptions},io::{self,Write},os::windows::{ffi::OsStrExt,fs::{MetadataExt, OpenOptionsExt}}, path::{Path,PathBuf}};
 use std::os::windows::io::FromRawHandle;
 use windows_sys::Win32::{
     Foundation::{GENERIC_READ, GENERIC_WRITE, INVALID_HANDLE_VALUE},
@@ -73,7 +73,7 @@ pub fn read_regular(path:&Path,max:usize)->io::Result<Vec<u8>> {
     let file=OpenOptions::new().read(true).custom_flags(FILE_FLAG_OPEN_REPARSE_POINT).open(path)?;
     regular(path,&file)?;
     let mut bytes=Vec::new();
-    file.take((max+1) as u64).read_to_end(&mut bytes)?;
+    crate::io::read_prefix(file, (max+1) as u64, &mut bytes)?;
     if bytes.len()>max{return Err(io::Error::other("private file exceeds size limit"));}
     Ok(bytes)
 }

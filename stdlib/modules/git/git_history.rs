@@ -133,8 +133,7 @@ pub fn rv_version_refs(sdk: PathBuf, root: PathBuf) -> TaskFuture<VersionRefs> {
 
 fn read_bounded(pipe: impl Read, limit: usize) -> io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
-    pipe.take(limit.saturating_add(1) as u64)
-        .read_to_end(&mut bytes)?;
+    crate::io::read_prefix(pipe, limit.saturating_add(1) as u64, &mut bytes)?;
     Ok(bytes)
 }
 
@@ -311,7 +310,7 @@ fn invoke(
         let diagnostic = scope.spawn(move || {
             let mut data = Vec::new();
             let mut pipe = err;
-            pipe.by_ref().take(16384).read_to_end(&mut data)?;
+            crate::io::read_prefix(&mut pipe, 16384, &mut data)?;
             io::copy(&mut pipe, &mut io::sink())?;
             Ok::<_, io::Error>(data)
         });

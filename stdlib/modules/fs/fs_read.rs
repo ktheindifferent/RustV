@@ -55,9 +55,7 @@ pub(super) fn regular_reader(path: &Path) -> Result<File, String> {
 }
 
 fn receive(file: impl Read, limit: u64, output: &mut Vec<u8>) -> Result<u64, Error> {
-    file.take(limit)
-        .read_to_end(output)
-        .map(|count| count as u64)
+    crate::io::read_prefix(file, limit, output)
         .map_err(|e| Error::native("read file", e))
 }
 

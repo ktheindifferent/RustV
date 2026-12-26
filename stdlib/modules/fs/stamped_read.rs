@@ -57,8 +57,7 @@ pub fn rv_read_range_stamped(
                 file.seek(SeekFrom::Start(start))
                     .map_err(|e| e.to_string())?;
                 let mut data = Vec::new();
-                file.take(amount)
-                    .read_to_end(&mut data)
+                crate::io::read_prefix(file, amount, &mut data)
                     .map_err(|e| e.to_string())?;
                 rustv::rv__exact(data.len() as u64, amount)?;
                 Ok(data.into())

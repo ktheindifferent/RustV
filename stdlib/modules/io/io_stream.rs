@@ -94,6 +94,40 @@ pub fn rv_read_chunk_detailed(reader: Reader, size: u64) -> TaskFuture<Result<Ar
     }))
 }
 
+// Supply one read at a time to the same RustV loop as buffered streams.
+// A temporary BufReader could consume bytes beyond the requested prefix.
+// Retain the OS error so detailed file operations can report its cause.
+pub(crate) fn read_prefix(
+    mut input: impl io::Read,
+    limit: u64,
+    output: &mut Vec<u8>,
+) -> io::Result<u64> {
+    let mut block = [0u8; 8192];
+    let mut cause = None;
+    let result = rustv::rv__collect_input(limit, block.len() as u64, false, |size| {
+        let window = &mut block[..size as usize];
+        match input.read(window) {
+            Ok(n) => {
+                // The collector rejects a count outside the requested window.
+                if let Some(data) = window.get(..n) {
+                    if output.try_reserve(n).is_err() {
+                        cause = Some(io::ErrorKind::OutOfMemory.into());
+                        return Err(String::new());
+                    }
+                    output.extend_from_slice(data);
+                }
+                Ok(Some(n as u64))
+            }
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => Ok(None),
+            Err(error) => {
+                cause = Some(error);
+                Err(String::new())
+            }
+        }
+    });
+    result.map_err(|message| cause.unwrap_or_else(|| io::Error::other(message)))
+}
+
 // Visit one prefix of the current buffer. Search in place and leave
 // everything after the first delimiter available to the next operation.
 fn visit(
@@ -366,6 +400,40 @@ mod tests {
     use super::*;
 
     use std::io::Read;
+
+    #[test]
+    fn raw_prefix_preserves_position_short_reads_and_native_errors() {
+        let data = vec![0x7b; 65538];
+        for size in [0, 1, 8191, 8192, 8193, 65535, 65536, 65537, u64::MAX] {
+            let mut bytes = vec![0x61];
+            let mut source = io::Cursor::new(&data);
+            let count = read_prefix(&mut source, size, &mut bytes).unwrap();
+            assert_eq!(count, size.min(data.len() as u64));
+            assert_eq!(source.position(), count);
+            assert_eq!(bytes[0], 0x61);
+            assert_eq!(&bytes[1..], &data[..count as usize]);
+        }
+        struct Child(u8);
+        impl Read for Child {
+            fn read(&mut self, dst: &mut [u8]) -> io::Result<usize> {
+                assert!(!dst.is_empty());
+                self.0 += 1;
+                match self.0 {
+                    1 | 3 => Err(io::ErrorKind::Interrupted.into()),
+                    2 | 4 => { dst[0] = self.0; Ok(1) }
+                    _ => Err(io::Error::from_raw_os_error(123)),
+                }
+            }
+        }
+        let mut output = Vec::new();
+        let mut reader = Child(0);
+        assert_eq!(read_prefix(&mut reader, 2, &mut output).unwrap(), 2);
+        assert_eq!(output, [2, 4]);
+        assert_eq!(reader.0, 4);
+        let error = read_prefix(reader, 1, &mut output).unwrap_err();
+        assert_eq!(error.raw_os_error(), Some(123));
+        assert_eq!(output, [2, 4]);
+    }
 
     #[test]
     fn delimiter_scans_respect_prefix_and_preserve_the_following_bytes() {

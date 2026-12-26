@@ -3,7 +3,7 @@
 //! never the command or script that handles it.
 use rustv_std::worker;
 use std::{
-    io::{self, Read, Write},
+    io::{self, Write},
     process::{Command, Stdio},
     sync::mpsc,
     thread,
@@ -43,7 +43,7 @@ fn helper(
                     }
                     let mut bytes = Vec::new();
                     if let Some(out) = stdout {
-                        out.take(budget).read_to_end(&mut bytes)?;
+                        crate::io::read_prefix(out, budget, &mut bytes)?;
                     }
                     Ok(bytes)
                 };

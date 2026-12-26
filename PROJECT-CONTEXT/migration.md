@@ -321,7 +321,12 @@ after concurrent configuration changes.
 `core/io/io_read.rv` checks read sizes and seek distances, retries interrupted
 chunks and opens, and chooses when to consume a non-seekable stream.
 `_collect_input` drives `read_exact`, `read_up_to`, `read_all`, non-seekable
-skips, `read_stdin` and `read_remaining`. Only an exact request fails on
+skips, `read_stdin` and `read_remaining`. The `read_prefix` adapter
+uses that same loop for raw file, private state, process and Git reads.
+Borrow at most the remaining limit on every OS read. Retain the native
+error for detailed file results. An extra buffered reader can otherwise
+advance a pipe past its limit. Run `python3 tests/stages/file_ops.py`
+and `python3 tests/library/git_updates.py`. Only an exact request fails on
 early EOF. Subtract delivered bytes before sizing the next request.
 `stdlib/modules/io/io_stream.rs` lends one buffered slice at a time,
 optionally copies it and consumes just that prefix under the same lock.

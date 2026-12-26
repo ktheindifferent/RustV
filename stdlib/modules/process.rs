@@ -47,14 +47,8 @@ mod host {
             .spawn()
             .map_err(error)?;
         let mut data = Vec::new();
-        let count = child
-            .stdout
-            .take()
-            .expect("piped stdout")
-            .take(budget)
-            .read_to_end(&mut data)
-            .ok()
-            .map(|n| n as u64);
+        let output = child.stdout.take().expect("piped stdout");
+        let count = crate::io::read_prefix(output, budget, &mut data).ok();
         // Reap a rejected writer before returning, even when the pipe is full.
         if let Err(message) = check(count) {
             let _ = child.kill();

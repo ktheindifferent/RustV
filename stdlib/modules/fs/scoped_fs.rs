@@ -2,7 +2,7 @@
 use rustv_std::{prelude::TaskFuture, worker, RvList};
 use std::{
     fs::{self, File},
-    io::{self, Read},
+    io,
     path::{Component, Path, PathBuf},
     sync::Arc,
     time::UNIX_EPOCH,
@@ -103,8 +103,7 @@ pub fn rv_read_scoped_regular(
         let size = file.metadata().map_err(|e| e.to_string())?.len();
         let mut data = Vec::new();
         super::fs_read::rustv::rv_read_scoped_regular(size, maximum, |limit| {
-            (&file).take(limit).read_to_end(&mut data)
-                .map(|size| size as u64)
+            crate::io::read_prefix(&file, limit, &mut data)
                 .map_err(|e| e.to_string())
         })?;
         Ok(Arc::from(data))
