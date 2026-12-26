@@ -193,3 +193,25 @@ fn test_parquet_level_ranges() -> result<unit> {
         ok(())
     })
 }
+
+fn test_parquet_footer_windows() -> result<unit> {
+    trials(|n| {
+        let max = 128 << 20;
+        let length = n % (max+1);
+        let word = enc.uint_le(length,4)?;
+        let trailer = buf.concat(word,b"PAR1");
+        let pos = n % 65536 + 4;
+        test.equal(_footer_window(pos+length+8,b"PAR1",trailer),ok((pos,length)));
+        test.equal(_footer_window(length+12,b"PAR1",trailer),ok((4,length)));
+        test.equal(_footer_window(length+11,b"PAR1",trailer),err("invalid Parquet footer length"));
+        test.equal(_footer_window(n%12,b"PAR1",trailer),err("invalid Parquet footer length"));
+        test.equal(_footer_window(~0,b"PAR1",trailer),ok((~0-8-length,length)));
+        for bad in [trailer[..n%8],buf.concat(word,b"PARE"),buf.concat(trailer,b"!")] {
+            test.equal(_footer_window(~0,b"PAR1",bad),err("invalid Parquet file signature"));
+        }
+        test.equal(_footer_window(~0,b"par1",trailer),err("invalid Parquet file signature"));
+        test.equal(_footer_window(max+12,b"PAR1",hex"0000000850415231"),ok((4,max)));
+        test.equal(_footer_window(~0,b"PAR1",hex"0100000850415231"),err("invalid Parquet footer length"));
+        ok(())
+    })
+}

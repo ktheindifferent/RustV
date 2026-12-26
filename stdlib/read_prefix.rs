@@ -6,7 +6,8 @@ use std::io;
 // Supply one read at a time to the same RustV loop as buffered streams.
 // A temporary BufReader could consume bytes beyond the requested prefix.
 // Retain the OS error so detailed file operations can report its cause.
-pub(crate) fn read_prefix(
+#[doc(hidden)]
+pub fn read_prefix(
     input: impl io::Read,
     limit: u64,
     output: &mut Vec<u8>,

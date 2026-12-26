@@ -96,7 +96,9 @@ pub fn rv_read_chunk_detailed(reader: Reader, size: u64) -> TaskFuture<Result<Ar
 
 #[path = "../../read_prefix.rs"]
 mod prefix;
-pub(crate) use prefix::read_prefix;
+// SDK components such as Parquet link against this crate separately.
+#[doc(hidden)]
+pub use prefix::read_prefix;
 
 // Visit one prefix of the current buffer. Search in place and leave
 // everything after the first delimiter available to the next operation.

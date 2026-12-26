@@ -31,19 +31,11 @@ pub(super) fn catalog(file: &mut File) -> Result<Catalog, Failure> {
     let mut tail = [0; 8];
     file.seek(SeekFrom::End(-8))?;
     file.read_exact(&mut tail)?;
-    if header != *b"PAR1" || tail[4..] != *b"PAR1" {
-        return Err("invalid Parquet file signature".into());
-    }
-    let len = u32::from_le_bytes(tail[..4].try_into()?) as u64;
-    block_on(super::rv__footer_size(len))?;
-    if len + 12 > size {
-        return Err("invalid Parquet footer length".into());
-    }
-    let offset = size - 8 - len;
+    let (offset, len) = block_on(super::rv__footer_window(size, header.into(), tail.into()))?;
     file.seek(SeekFrom::Start(offset))?;
     let mut raw = Vec::new();
     raw.try_reserve_exact(len.try_into()?)?;
-    file.take(len).read_to_end(&mut raw)?;
+    rustv_modules::io::read_prefix(file, len, &mut raw)?;
     if raw.len() as u64 != len {
         return Err("truncated Parquet footer".into());
     }

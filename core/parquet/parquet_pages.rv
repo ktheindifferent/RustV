@@ -3,6 +3,8 @@
 // the compressed frame. Validate that prefix against both byte counts.
 // Keep the same bounds on both sides of a round trip. Leave room for
 // level streams and length prefixes alongside a 256 MiB repository row.
+use std bytes as buf;
+
 const _PAGE_VALUES = 16777216;
 
 // Enforce the page limits on value counts and payload sizes.
@@ -17,6 +19,18 @@ fn _page_sizes(int count, int plain, int stored) -> result<unit> {
 fn _footer_size(int length) -> result<unit> {
     if length>134217728 { return err("invalid Parquet footer length"); }
     ok(())
+}
+
+// The trailer holds a four-byte little-endian length followed by PAR1.
+// Reserve the leading signature and the whole trailer before subtracting.
+fn _footer_window(int size, bytes header, bytes trailer) -> result<(int,int)> {
+    if header != b"PAR1" || buf.len(trailer) != 8 || trailer[4..] != b"PAR1" {
+        return err("invalid Parquet file signature");
+    }
+    let length = _fixed(trailer,0,4)?;
+    _footer_size(length)?;
+    if size < 12 || length > size-12 { return err("invalid Parquet footer length"); }
+    ok((size-8-length,length))
 }
 
 struct _Head(int tag, int header, int stored, int plain, int count, int encoding,
