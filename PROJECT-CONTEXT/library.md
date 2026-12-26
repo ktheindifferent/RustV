@@ -920,6 +920,10 @@ Linux sums ordered, disjoint online CPU ranges in RustV before falling back
 to sysconf. Keep this independent of process affinity. The Unix load adapter
 passes the count and three values to RustV. Reject partial samples, negative
 readings and nonfinite values.
+On macOS, keep the Mach record layout and sysctl calls in the host.
+RustV checks the page product, reads CPU ticks with the platform idle index
+and subtracts the boot timestamp. The Mach free count includes speculative
+pages. Test the values independently of platform access with the same suite.
 The Windows adapter gives the record walker a byte callback over the aligned
 allocation, keeping a second copy out of the sampling path.
 Run `python3 tools/contracts.py stdlib.host_counters` and, with the vendor

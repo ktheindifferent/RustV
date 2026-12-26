@@ -196,3 +196,33 @@ fn _host_load(int count, f64 one, f64 five, f64 fifteen) -> option<(f64,f64,f64)
     }
     some((one,five,fifteen))
 }
+
+// Mach reports pages here and bytes for swap. The free count already
+// includes speculative pages. Reject multiplication overflow before
+// comparing the resulting byte count with physical memory.
+fn _host_mach_memory(int total, int pages, int size, option<int> swap, option<int> free)
+    -> option<(int,int,option<int>,option<int>)> {
+    if size == 0 || pages > HOST_MAX_INT/size { return none(); }
+    _host_memory(total,pages*size,swap,free)
+}
+
+// Count the idle state exactly once in the total. Keep the same sampled
+// value as the idle counter even if the caller reads live counters.
+fn _host_mach_ticks(int count, int idle_slot, fn(int) -> int read) -> option<(int,int)> {
+    if idle_slot >= count { return none(); }
+    let mut total = 0;
+    let mut idle = 0;
+    for i in 0..count {
+        let ticks = read(i);
+        if ticks > HOST_MAX_INT-total { return none(); }
+        total += ticks;
+        if i == idle_slot { idle = ticks; }
+    }
+    some((total,idle))
+}
+
+// A boot timestamp in the future cannot establish a nonnegative uptime.
+fn _host_elapsed(int now, int boot) -> option<int> {
+    if boot > now { return none(); }
+    some(now-boot)
+}

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::{Memory, Ticks};
+use super::{rustv, Memory, Ticks};
 use std::{
     ffi::CStr,
     mem::{size_of, zeroed},
@@ -57,21 +57,17 @@ pub fn memory() -> Option<Memory> {
     if result != libc::KERN_SUCCESS || count == 0 {
         return None;
     }
-    // Mach's free_count already includes speculative pages. Adding the
-    // speculative counter here would count those pages twice.
     let page_size = u64::try_from(unsafe { libc::sysconf(libc::_SC_PAGESIZE) }).ok()?;
-    if page_size == 0 {
-        return None;
-    }
-    let available = u64::from(pages.free_count).checked_mul(page_size)?;
     // SAFETY: vm.swapusage returns xsw_usage. The kernel reports bytes.
     let swap = unsafe { scalar::<libc::xsw_usage>(c"vm.swapusage") };
-    Memory::checked(
+    rustv::rv__host_mach_memory(
         total,
-        available,
+        pages.free_count.into(),
+        page_size,
         swap.as_ref().map(|s| s.xsu_total),
         swap.as_ref().map(|s| s.xsu_avail),
     )
+    .map(Memory::from_counters)
 }
 
 pub fn cpu() -> Option<Ticks> {
@@ -90,9 +86,14 @@ pub fn cpu() -> Option<Ticks> {
     if result != libc::KERN_SUCCESS || count != libc::HOST_CPU_LOAD_INFO_COUNT {
         return None;
     }
+    let (total, idle) = rustv::rv__host_mach_ticks(
+        load.cpu_ticks.len() as u64,
+        libc::CPU_STATE_IDLE as u64,
+        |i| u64::from(load.cpu_ticks[i as usize]),
+    )?;
     Some(Ticks {
-        p_total: load.cpu_ticks.iter().copied().map(u64::from).sum(),
-        p_idle: u64::from(load.cpu_ticks[libc::CPU_STATE_IDLE as usize]),
+        p_total: total,
+        p_idle: idle,
         p_iowait: None,
         p_steal: None,
     })
@@ -102,7 +103,7 @@ pub fn uptime() -> Option<u64> {
     // SAFETY: the boot-time sysctl returns a timeval record.
     let boot = unsafe { scalar::<libc::timeval>(c"kern.boottime") }?;
     let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs();
-    now.checked_sub(u64::try_from(boot.tv_sec).ok()?)
+    rustv::rv__host_elapsed(now, u64::try_from(boot.tv_sec).ok()?)
 }
 
 pub fn logical_processors() -> Option<u64> {

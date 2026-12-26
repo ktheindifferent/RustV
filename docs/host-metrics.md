@@ -33,8 +33,9 @@ can have less parallelism than the machine has processors.
   a container's memory limit.
 - macOS uses Mach counters and sysctl. The topology fields come from
   `hw.physicalcpu`, `hw.logicalcpu` and `machdep.cpu.brand_string`.
-  The Mach free count includes
-  speculative pages. This is a free-page estimate. Tick counters can wrap.
+  Mach includes speculative pages in its free count. RustV multiplies
+  that count by the page size once and checks it against physical memory.
+  Uptime is absent for a future boot time. Tick counters can wrap.
 - Windows counts the core records returned by [GetLogicalProcessorInformationEx](https://learn.microsoft.com/en-us/windows/win32/api/sysinfoapi/nf-sysinfoapi-getlogicalprocessorinformationex).
   On x86-64 the optional model comes from the [CPU brand string](https://learn.microsoft.com/en-us/cpp/intrinsics/cpuid-cpuidex).
   Windows uses [GlobalMemoryStatusEx](https://learn.microsoft.com/en-us/windows/win32/api/sysinfoapi/nf-sysinfoapi-globalmemorystatusex)

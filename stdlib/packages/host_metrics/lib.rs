@@ -36,7 +36,7 @@ impl Memory {
         }
     }
 
-    #[cfg(any(test, windows, target_os = "macos"))]
+    #[cfg(any(test, windows))]
     fn checked(
         total: u64,
         available: u64,

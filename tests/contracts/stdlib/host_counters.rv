@@ -126,3 +126,43 @@ fn test_host_load_windows() -> result<unit> {
         ok(())
     })
 }
+
+fn test_host_mach_memory() -> result<unit> {
+    trials(|n| {
+        let size = if n%2 == 0 { 4096 } else { 16384 };
+        let pages = n%10000;
+        let available = pages*size;
+        let total = (pages+1)*size;
+        test.equal(_host_mach_memory(total,pages,size,some(1),some(1)),
+                   some((total,available,some(1),some(1))));
+        test.equal(_host_mach_memory(total,pages+1,size,some(1),some(2)),
+                   some((total,total,some(1),none())));
+        test.expect(is_none(_host_mach_memory(total,pages+2,size,none(),none())),"free exceeds physical");
+        test.expect(is_none(_host_mach_memory(total,pages,0,none(),none())),"page size missing");
+        let fit = HOST_MAX_INT/size;
+        test.equal(_host_mach_memory(HOST_MAX_INT,fit,size,none(),none()),
+                   some((HOST_MAX_INT,fit*size,none(),none())));
+        test.expect(is_none(_host_mach_memory(HOST_MAX_INT,fit+1,size,none(),none())),"overflow");
+        ok(())
+    })
+}
+
+fn test_host_mach_clocks() -> result<unit> {
+    trials(|n| {
+        let ticks = [n,0,4294967295,2];
+        let slot = n%4;
+        let current = _host_mach_ticks(4,slot,|i| ticks[i]);
+        if n > HOST_MAX_INT-4294967297 {
+            test.expect(is_none(current),"sum overflow");
+        } else {
+            test.equal(current,some((n+4294967297,ticks[slot])));
+        }
+        test.expect(is_none(_host_mach_ticks(4,4,|i| ticks[i])),"no idle state");
+        test.expect(is_none(_host_mach_ticks(2,0,|i| HOST_MAX_INT)),"overflowing count");
+        test.equal(_host_mach_ticks(4,1,|i| 0),some((0,0)));
+        test.equal(_host_elapsed(n,n),some(0));
+        test.equal(_host_elapsed(HOST_MAX_INT,n),some(HOST_MAX_INT-n));
+        test.expect(is_none(_host_elapsed(n%100,100)),"boot after sample");
+        ok(())
+    })
+}
