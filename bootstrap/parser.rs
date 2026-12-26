@@ -3340,7 +3340,7 @@ impl Parser {
             code.push_str("{ let __item = ");
             self.block_with_prefix(inner, code, "", element)?;
             code.push_str("; ");
-            code.push_str(kind.insert());
+            code.push_str(&kind.insert());
             code.push_str(" }\n");
         } else {
             self.block(inner, code)?;

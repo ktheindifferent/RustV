@@ -10,18 +10,6 @@ pub(super) enum Collection {
     Set,
 }
 
-impl Collection {
-    pub(super) fn insert(self) -> &'static str {
-        match self {
-            Self::List => "__items.push(__item);",
-            Self::Set => "RvSet::insert(&mut __items, __item);",
-            Self::Map => {
-                "let (__key, __value) = __item; RvMap::insert(&mut __items, __key, __value);"
-            }
-        }
-    }
-}
-
 impl Parser {
     pub(super) fn list_literal(&mut self, scope: &Scope) -> Result<String> {
         let first = self.words.pos - 1;
@@ -50,53 +38,8 @@ impl Parser {
                 .remember(first, self.words.pos, list);
             return Ok(code);
         }
-        let mut values = Vec::new();
-        while !self.at("]") {
-            let spread = self.at("..");
-            if spread {
-                self.take()?;
-                if self.at("]") || self.at(",") || self.at(";") {
-                    return Err("expected a list expression after .. in a list literal".into());
-                }
-            }
-            let start = self.words.pos;
-            let value = self.expression(scope, 0)?;
-            self.expect_expression(scope, start, if spread { list } else { element });
-            if self.at(";") {
-                if spread || !values.is_empty() {
-                    return Err(
-                        "a repeated list needs one value before ;, as in [value; count]".into(),
-                    );
-                }
-                self.take()?;
-                let start = self.words.pos;
-                let count = self.expression(scope, 0)?;
-                let int = self.declarations.typing.graph.atom("int");
-                self.expect_expression(scope, start, int);
-                self.expect("]")?;
-                self.declarations.typing.graph.remember(first, self.words.pos, list);
-                return Ok(format!("RvList::repeat({value},{count})"));
-            }
-            values.push((spread, value));
-            if !self.at(",") {
-                break;
-            }
-            self.take()?;
-        }
-        self.expect("]")?;
+        let code = self.list_values(scope, list, element)?;
         self.declarations.typing.graph.remember(first, self.words.pos, list);
-        if !values.iter().any(|(spread, _)| *spread) {
-            let items = values.into_iter().map(|(_, v)| v).collect::<Vec<_>>();
-            return Ok(format!("RvList::new(vec![{}])", items.join(",")));
-        }
-        // Evaluate in source order. extend_list can reuse the first list's
-        // allocation and preserves any snapshots when appending to it.
-        let mut code = String::from("{ let mut __items = RvList::new(Vec::new()); ");
-        for (spread, value) in values {
-            let method = if spread { "extend_list" } else { "append" };
-            code.push_str(&format!("RvList::{method}(&mut __items, {value}); "));
-        }
-        code.push_str("__items }");
         Ok(code)
     }
 
@@ -112,44 +55,13 @@ impl Parser {
             self.expect(">")?;
         }
         self.expect("[")?;
-        let mut values = Vec::new();
-        let mut repeat = None;
-        while !self.at("]") {
-            let first = self.words.pos;
-            values.push(self.expression(scope, 0)?);
-            self.expect_expression(scope, first, elem);
-            if self.at(";") {
-                if values.len() != 1 { return Err("a repeated array needs one value before ;".into()); }
-                self.discard()?;
-                let end = self.words.as_slice().iter().position(|w| w == "]")
-                    .ok_or("expected ] after array length")?;
-                repeat = Some(self.read_array_length(self.words.pos + end)?);
-                break;
-            }
-            if !self.at(",") { break; }
-            self.discard()?;
-        }
-        self.expect("]")?;
-        let repeated = repeat.is_some();
-        let (size, len) = repeat.unwrap_or_else(|| {
-            let size = values.len().to_string();
-            let len = self.declarations.typing.graph.atom(&size);
-            (size, len)
-        });
-        if let Some(n) = wanted {
-            let actual = size.strip_prefix("rv_").unwrap_or(&size);
-            if n != actual { return Err(format!("expected {n} array elements, got {actual}")); }
-        }
+        let empty = self.at("]");
+        let (code, len) = self.array_values(scope, elem, ty, wanted)?;
         let graph = &mut self.declarations.typing.graph;
         let array = graph.term("array", [elem, len]);
-        if values.is_empty() { graph.incomplete_value(start, array); }
+        if empty { graph.incomplete_value(start, array); }
         graph.remember(start, self.words.pos, array);
-        let items = values.join(",");
-        if repeated {
-            Ok(format!("RvArray::<{ty},{size}>::repeat({items})"))
-        } else {
-            Ok(format!("RvArray::<{ty},{size}>([{items}])"))
-        }
+        Ok(code)
     }
 
     fn read_array_length(&mut self, end: usize) -> Result<(String, Id)> {
@@ -300,13 +212,8 @@ impl Parser {
         }
         self.take()?;
         let mut code = format!("{{ let mut __items: {ty} = ");
-        let empty = if kind == Collection::Set {
-            "RvSet::new()"
-        } else {
-            "RvMap::new()"
-        };
         if self.at("for") {
-            code.push_str(empty);
+            code.push_str(if kind == Collection::Set { "RvSet::new()" } else { "RvMap::new()" });
             code.push_str(";\n");
             let element = if kind == Collection::Map {
                 self.declarations.typing.graph.map_pair(key, value)
@@ -318,59 +225,7 @@ impl Parser {
                 return Err(format!("expected ] after a {name} comprehension"));
             }
         } else {
-            // A leading spread can share its tree until the first edit.
-            let mut first = true;
-            if !self.at("..") {
-                code.push_str(empty);
-                code.push_str("; ");
-            }
-            while !self.at("]") {
-                if self.at("..") {
-                    self.take()?;
-                    if self.at(",") || self.at("]") {
-                        return Err(format!("expected a {name} expression after .."));
-                    }
-                    let at = self.words.pos;
-                    let source = self.expression(scope, 0)?;
-                    self.expect_expression(scope, at, whole);
-                    if first {
-                        code.push_str(&format!("{source}; "));
-                    } else {
-                        let method = if kind == Collection::Set {
-                            "RvSet::elements"
-                        } else {
-                            "RvMap::pairs"
-                        };
-                        code.push_str(&format!(
-                            "for __item in {method}(&({source})) {{ {} }} ",
-                            kind.insert()
-                        ));
-                    }
-                } else {
-                    let at = self.words.pos;
-                    let key_code = self.expression(scope, 0)?;
-                    self.expect_expression(scope, at, key);
-                    if kind == Collection::Map {
-                        if !self.at("=") || self.words.as_slice().get(1).is_none_or(|s| s != ">") {
-                            return Err("expected => between a map key and its value".into());
-                        }
-                        self.words.pos += 2;
-                        let at = self.words.pos;
-                        let value_code = self.expression(scope, 0)?;
-                        self.expect_expression(scope, at, value);
-                        code.push_str(&format!(
-                            "RvMap::insert(&mut __items, {key_code}, {value_code}); "
-                        ));
-                    } else {
-                        code.push_str(&format!("RvSet::insert(&mut __items, {key_code}); "));
-                    }
-                }
-                first = false;
-                if !self.at(",") {
-                    break;
-                }
-                self.take()?;
-            }
+            code.push_str(&self.ordered_values(scope, kind, whole, key, value)?);
         }
         self.expect("]")?;
         self.declarations
@@ -378,6 +233,285 @@ impl Parser {
             .graph
             .remember(start, self.words.pos, whole);
         code.push_str("__items }");
+        Ok(code)
+    }
+}
+
+#[cfg(rv_scanner)]
+impl Collection {
+    pub(super) fn insert(self) -> String {
+        use syntax::rv_LiteralFamily::*;
+        syntax::rv_comprehension_sink(match self {
+            Self::List => v_List,
+            Self::Map => v_Map,
+            Self::Set => v_Set,
+        })
+    }
+}
+
+// Only the host parser needs semantic type IDs. Share the token vector
+// with the RustV parser, including for nested collection expressions.
+#[cfg(rv_scanner)]
+struct Operands {
+    whole: Id,
+    item: Id,
+    value: Id,
+    length: Option<Id>,
+}
+
+#[cfg(rv_scanner)]
+impl Parser {
+    fn literal_operand(
+        &mut self, scope: &Scope, types: &mut Operands, pos: u64, slot: syntax::rv_LiteralSlot,
+    ) -> std::result::Result<(u64, String), (u64, String)> {
+        use syntax::rv_LiteralSlot::*;
+        self.words.pos = pos as usize;
+        let code = match slot {
+            v_Length(end) => self.read_array_length(end as usize).map(|(code, id)| {
+                types.length = Some(id);
+                code
+            }),
+            _ => {
+                let expected = match slot {
+                    v_Item => types.item,
+                    v_Spread => types.whole,
+                    v_Value => types.value,
+                    v_Count => self.declarations.typing.graph.atom("int"),
+                    v_Length(_) => unreachable!(),
+                };
+                self.expression(scope, 0).map(|code| {
+                    self.expect_expression(scope, pos as usize, expected);
+                    code
+                })
+            }
+        };
+        let next = self.words.pos as u64;
+        code.map(|value| (next, value)).map_err(|message| (next, message))
+    }
+
+    fn literal_cursor(
+        &mut self, parsed: std::result::Result<syntax::rv_LiteralBody, (u64, String)>,
+    ) -> Result<syntax::rv_LiteralBody> {
+        match parsed {
+            Ok(body) => {
+                self.words.pos = body.p_next as usize;
+                Ok(body)
+            }
+            Err((pos, issue)) => {
+                self.words.pos = pos as usize;
+                Err(issue)
+            }
+        }
+    }
+
+    fn list_values(&mut self, scope: &Scope, whole: Id, item: Id) -> Result<String> {
+        let mut types = Operands { whole, item, value: UNKNOWN, length: None };
+        let parsed = syntax::rv_sequence_literal(
+            syntax::RvList::from_shared(self.words.all.clone()), self.words.pos as u64,
+            false, String::new(), None,
+            |at, slot| self.literal_operand(scope, &mut types, at, slot),
+        );
+        let body = self.literal_cursor(parsed)?;
+        self.expect("]")?;
+        Ok(body.p_code)
+    }
+
+    fn array_values(
+        &mut self, scope: &Scope, item: Id, ty: String, wanted: Option<String>,
+    ) -> Result<(String, Id)> {
+        let mut types = Operands { whole: UNKNOWN, item, value: UNKNOWN, length: None };
+        let parsed = syntax::rv_sequence_literal(
+            syntax::RvList::from_shared(self.words.all.clone()), self.words.pos as u64,
+            true, ty, wanted,
+            |at, slot| self.literal_operand(scope, &mut types, at, slot),
+        );
+        let body = self.literal_cursor(parsed)?;
+        self.expect("]")?;
+        let len = types.length.unwrap_or_else(|| self.declarations.typing.graph.atom(&body.p_size));
+        Ok((body.p_code, len))
+    }
+
+    fn ordered_values(
+        &mut self, scope: &Scope, kind: Collection, whole: Id, item: Id, value: Id,
+    ) -> Result<String> {
+        let mut types = Operands { whole, item, value, length: None };
+        let parsed = syntax::rv_ordered_literal(
+            syntax::RvList::from_shared(self.words.all.clone()), self.words.pos as u64,
+            kind == Collection::Map,
+            |at, slot| self.literal_operand(scope, &mut types, at, slot),
+        );
+        Ok(self.literal_cursor(parsed)?.p_code)
+    }
+}
+
+
+#[cfg(not(rv_scanner))]
+impl Collection {
+    pub(super) fn insert(self) -> &'static str {
+        match self {
+            Self::List => "__items.push(__item);",
+            Self::Set => "RvSet::insert(&mut __items, __item);",
+            Self::Map => {
+                "let (__key, __value) = __item; RvMap::insert(&mut __items, __key, __value);"
+            }
+        }
+    }
+}
+
+#[cfg(not(rv_scanner))]
+impl Parser {
+    fn list_values(&mut self, scope: &Scope, list: Id, element: Id) -> Result<String> {
+        let mut values = Vec::new();
+        while !self.at("]") {
+            let spread = self.at("..");
+            if spread {
+                self.take()?;
+                if self.at("]") || self.at(",") || self.at(";") {
+                    return Err("expected a list expression after .. in a list literal".into());
+                }
+            }
+            let start = self.words.pos;
+            let value = self.expression(scope, 0)?;
+            self.expect_expression(scope, start, if spread { list } else { element });
+            if self.at(";") {
+                if spread || !values.is_empty() {
+                    return Err(
+                        "a repeated list needs one value before ;, as in [value; count]".into(),
+                    );
+                }
+                self.take()?;
+                let start = self.words.pos;
+                let count = self.expression(scope, 0)?;
+                let int = self.declarations.typing.graph.atom("int");
+                self.expect_expression(scope, start, int);
+                self.expect("]")?;
+                return Ok(format!("RvList::repeat({value},{count})"));
+            }
+            values.push((spread, value));
+            if !self.at(",") {
+                break;
+            }
+            self.take()?;
+        }
+        self.expect("]")?;
+        if !values.iter().any(|(spread, _)| *spread) {
+            let items = values.into_iter().map(|(_, v)| v).collect::<Vec<_>>();
+            return Ok(format!("RvList::new(vec![{}])", items.join(",")));
+        }
+        // Evaluate in source order. extend_list can reuse the first list's
+        // allocation and preserves any snapshots when appending to it.
+        let mut code = String::from("{ let mut __items = RvList::new(Vec::new()); ");
+        for (spread, value) in values {
+            let method = if spread { "extend_list" } else { "append" };
+            code.push_str(&format!("RvList::{method}(&mut __items, {value}); "));
+        }
+        code.push_str("__items }");
+        Ok(code)
+    }
+
+    fn array_values(
+        &mut self, scope: &Scope, elem: Id, ty: String, wanted: Option<String>,
+    ) -> Result<(String, Id)> {
+        let mut values = Vec::new();
+        let mut repeat = None;
+        while !self.at("]") {
+            let first = self.words.pos;
+            values.push(self.expression(scope, 0)?);
+            self.expect_expression(scope, first, elem);
+            if self.at(";") {
+                if values.len() != 1 { return Err("a repeated array needs one value before ;".into()); }
+                self.discard()?;
+                let end = self.words.as_slice().iter().position(|w| w == "]")
+                    .ok_or("expected ] after array length")?;
+                repeat = Some(self.read_array_length(self.words.pos + end)?);
+                break;
+            }
+            if !self.at(",") { break; }
+            self.discard()?;
+        }
+        self.expect("]")?;
+        let repeated = repeat.is_some();
+        let (size, len) = repeat.unwrap_or_else(|| {
+            let size = values.len().to_string();
+            let len = self.declarations.typing.graph.atom(&size);
+            (size, len)
+        });
+        if let Some(n) = wanted {
+            let actual = size.strip_prefix("rv_").unwrap_or(&size);
+            if n != actual { return Err(format!("expected {n} array elements, got {actual}")); }
+        }
+        let items = values.join(",");
+        let code = if repeated {
+            format!("RvArray::<{ty},{size}>::repeat({items})")
+        } else {
+            format!("RvArray::<{ty},{size}>([{items}])")
+        };
+        Ok((code, len))
+    }
+
+    fn ordered_values(
+        &mut self, scope: &Scope, kind: Collection, whole: Id, key: Id, value: Id,
+    ) -> Result<String> {
+        let name = if kind == Collection::Map { "map" } else { "set" };
+        let mut code = String::new();
+        let empty = if kind == Collection::Set {
+            "RvSet::new()"
+        } else {
+            "RvMap::new()"
+        };
+        // A leading spread can share its tree until the first edit.
+        let mut first = true;
+        if !self.at("..") {
+            code.push_str(empty);
+            code.push_str("; ");
+        }
+        while !self.at("]") {
+            if self.at("..") {
+                self.take()?;
+                if self.at(",") || self.at("]") {
+                    return Err(format!("expected a {name} expression after .."));
+                }
+                let at = self.words.pos;
+                let source = self.expression(scope, 0)?;
+                self.expect_expression(scope, at, whole);
+                if first {
+                    code.push_str(&format!("{source}; "));
+                } else {
+                    let method = if kind == Collection::Set {
+                        "RvSet::elements"
+                    } else {
+                        "RvMap::pairs"
+                    };
+                    code.push_str(&format!(
+                        "for __item in {method}(&({source})) {{ {} }} ",
+                        kind.insert()
+                    ));
+                }
+            } else {
+                let at = self.words.pos;
+                let key_code = self.expression(scope, 0)?;
+                self.expect_expression(scope, at, key);
+                if kind == Collection::Map {
+                    if !self.at("=") || self.words.as_slice().get(1).is_none_or(|s| s != ">") {
+                        return Err("expected => between a map key and its value".into());
+                    }
+                    self.words.pos += 2;
+                    let at = self.words.pos;
+                    let value_code = self.expression(scope, 0)?;
+                    self.expect_expression(scope, at, value);
+                    code.push_str(&format!(
+                        "RvMap::insert(&mut __items, {key_code}, {value_code}); "
+                    ));
+                } else {
+                    code.push_str(&format!("RvSet::insert(&mut __items, {key_code}); "));
+                }
+            }
+            first = false;
+            if !self.at(",") {
+                break;
+            }
+            self.take()?;
+        }
         Ok(code)
     }
 }

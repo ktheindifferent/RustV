@@ -71,8 +71,9 @@ with tempfile.TemporaryDirectory() as folder:
                 driver, token, result.stderr)
     assert len(generated) == 1, "bootstrap stages disagree on literal values"
     steps = Path(folder) / f"escape-steps{SUFFIX}"
-    subprocess.run([STAGES[-1], "emit-sync", ROOT / "compiler/integers.rv", ROOT / "compiler/escapes.rv",
-                    "-o", module], check=True)
+    # Integer suffix recognition also uses the scanner's digit predicate.
+    subprocess.run([STAGES[-1], "emit-sync", ROOT / "compiler/scanner.rv",
+                    ROOT / "compiler/integers.rv", ROOT / "compiler/escapes.rv", "-o", module], check=True)
     subprocess.run(["rustc", "--edition=2021", "-O", "-C", "overflow-checks=yes",
                     ROOT / "tests/programs/text/escape_steps.rs", "-o", steps], check=True, timeout=90,
                    env=dict(os.environ, RUSTV_ESCAPES=str(module)))

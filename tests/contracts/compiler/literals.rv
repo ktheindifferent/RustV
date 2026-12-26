@@ -481,3 +481,109 @@ fn test_compiler_bit_casts() -> result<unit> {
         ok(())
     })
 }
+
+// The expression parser returns its own end, including nested commas.
+// Probe literal syntax without relying on the host inference graph.
+fn literal_operand(list<text> words, int at, LiteralSlot kind) -> result<(int,text),(int,text)> {
+    if at >= list_len(words) { return err((at,"missing input")); }
+    match kind {
+        LiteralSlot::Length(close) { return ok((close,text_join(words[at..close],""))); }
+        LiteralSlot::Spread { return ok((at+1,"spread_"+words[at])); }
+        LiteralSlot::Value { return ok((at+1,"value_"+words[at])); }
+        LiteralSlot::Count { return ok((at+1,"count_"+words[at])); }
+        LiteralSlot::Item {
+            if words[at]=="(" { return ok((at+5,text_join(words[at..at+5],""))); }
+            return ok((at+1,words[at]));
+        }
+    }
+}
+
+fn test_compiler_sequence_literals() -> result<unit> {
+    trials(|n| {
+        let word = int_text(n);
+        let sample = ["[","(",word,",","x",")",",","y",",","]"];
+        let ok(plain) = sequence_literal(sample,1,false,"",none(),
+            |at,kind| literal_operand(sample,at,kind)) else { return err("plain list"); };
+        test.equal(plain.next,9);
+        test.equal(plain.code,"RvList::new(vec![("+word+",x),y])");
+        let spread = ["..",word,",","x","]"];
+        let ok(extended) = sequence_literal(spread,0,false,"",none(),
+            |at,kind| literal_operand(spread,at,kind)) else { return err("list spread"); };
+        test.equal(extended.code,"{ let mut __items = RvList::new(Vec::new()); "+
+            "RvList::extend_list(&mut __items, spread_"+word+"); RvList::append(&mut __items, x); __items }");
+        let repeat = [word,";","rv_N","]"];
+        let ok(listed) = sequence_literal(repeat,0,false,"",none(),
+            |at,kind| literal_operand(repeat,at,kind)) else { return err("repeated list"); };
+        test.equal(listed.code,"RvList::repeat("+word+",count_rv_N)");
+        let ok(array) = sequence_literal(repeat,0,true,"u64",some("N"),
+            |at,kind| literal_operand(repeat,at,kind)) else { return err("repeated array"); };
+        test.equal((array.size,array.code,array.next),("rv_N","RvArray::<u64,rv_N>::repeat("+word+")",3));
+        let ok(fixed) = sequence_literal(sample,1,true,"T",some("2"),
+            |at,kind| literal_operand(sample,at,kind)) else { return err("array"); };
+        test.equal(fixed.code,"RvArray::<T,2>([("+word+",x),y])");
+        let err(issue) = sequence_literal(sample,1,true,"T",some("1"),
+            |at,kind| literal_operand(sample,at,kind)) else { return err("array length"); };
+        test.equal(issue,(10,"expected 1 array elements, got 2"));
+        test.equal(comprehension_sink(LiteralFamily::List),"__items.push(__item);");
+        for words in [["..","]"],["a",",","b",";","x","]"],[word,","],["..","x",";","]"]] {
+            let err(reason) = sequence_literal(words,0,false,"",none(),
+                |at,kind| literal_operand(words,at,kind)) else { return err("damaged list"); };
+            test.expect(reason.0>0 && reason.0<=list_len(words),"error token");
+        }
+        ok(())
+    })
+}
+
+fn test_compiler_tree_literals() -> result<unit> {
+    trials(|n| {
+        let item = int_text(n);
+        let entries = ["..","m",",",item,"=",">","x",",","..","n",",","]"];
+        let ok(parsed) = ordered_literal(entries,0,true,|at,kind| literal_operand(entries,at,kind))
+            else { return err("map entries"); };
+        test.equal(parsed.next,11);
+        test.equal(parsed.code,"spread_m; RvMap::insert(&mut __items, "+item+", value_x); "+
+            "for __item in RvMap::pairs(&(spread_n)) { let (__key, __value) = __item; "+
+            "RvMap::insert(&mut __items, __key, __value); } ");
+        let entries2 = [item,",","..","other","]"];
+        let ok(values) = ordered_literal(entries2,0,false,|at,kind| literal_operand(entries2,at,kind))
+            else { return err("set entries"); };
+        test.equal(values.code,"RvSet::new(); RvSet::insert(&mut __items, "+item+"); "+
+            "for __item in RvSet::elements(&(spread_other)) { RvSet::insert(&mut __items, __item); } ");
+        for words in [[item,"=","x"],["..",","],[item,"=",">"]] {
+            let err(reason) = ordered_literal(words,0,true,|at,kind| literal_operand(words,at,kind))
+                else { return err("damaged map"); };
+            test.expect(reason.0>0 && reason.0<=list_len(words),"map error token");
+        }
+        ok(())
+    })
+}
+
+fn test_compiler_collection_bodies() -> result<unit> {
+    trials(|n| {
+        let size = n%12;
+        let ty = "rv_Elem" + int_text(n);
+        let mut values = list<text>();
+        let mut items = list<(bool,text)>();
+        let mut statements = "{ let mut __items = RvList::new(Vec::new()); ";
+        for i in 0..size {
+            let label = "read_" + int_text(i) + "()";
+            push(values,label);
+            push(items,(false,label));
+            text_append(statements,"RvList::append(&mut __items, "+label+"); ");
+        }
+        let joined = text_join(values,",");
+        test.equal(list_body(items,false),"RvList::new(vec!["+joined+"])");
+        let count = int_text(size);
+        let expected = "RvArray::<"+ty+","+count+">(["+joined+"])";
+        test.equal(array_body(ty,some(count),items,none()),ok((expected,count)));
+        test.equal(array_body(ty,none(),items,none()),ok((expected,count)));
+        let other = int_text(size+1);
+        test.equal(array_body(ty,some(other),items,none()),err("expected "+other+" array elements, got "+count));
+        push(items,(true,"tail"));
+        test.equal(list_body(items,true),statements+"RvList::extend_list(&mut __items, tail); __items }");
+        let param = "N"+int_text(n);
+        test.equal(array_body(ty,some(param),[(false,"start()")],some("rv_"+param)),
+            ok(("RvArray::<"+ty+",rv_"+param+">::repeat(start())","rv_"+param)));
+        ok(())
+    })
+}
