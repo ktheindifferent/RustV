@@ -169,3 +169,33 @@ fn test_coverage_payload_positions() -> result<unit> {
         ok(())
     })
 }
+
+fn test_coverage_families() -> result<unit> {
+    trials(|n| {
+        let field = "field" + int_text(n);
+        let base = [MatchPart::Any,MatchPart::Local(field),MatchPart::Truth(n%2==0),
+            MatchPart::Quoted(field),MatchPart::Slice([],some(field),[]),
+            MatchPart::Tuple([1,2]),MatchPart::Tag("Option::None"),
+            MatchPart::Payload("Option::Some",[1]),MatchPart::Payload("Result::Ok",[5]),
+            MatchPart::Payload("Result::Err",[2]),MatchPart::Named(field,[(field,1)],true),
+            MatchPart::Payload(field,[0,3]),MatchPart::Payload(field,[]),
+            MatchPart::Tuple([10]),MatchPart::Payload(field,[13])];
+        let families = ["","","bool","text","list","tuple","option","option",
+            "result","result","named","named","named","tuple","named"];
+        let joint = [false,false,false,false,false,true,false,false,true,false,true,true,false,true,true];
+        for index,kind in families {
+            let tree = MatchTree([..base,MatchPart::Capture("whole",index)],list_len(base));
+            let family = coverage_family(tree);
+            if kind == "" { test.expect(is_none(family),"a wildcard accepts any family"); }
+            else { test.equal(family,some(kind)); }
+            test.equal(coverage_correlated(tree),joint[index]);
+        }
+        for width in ["i8","u8","i16","u16","i32","u32","i64","u64"] {
+            let literal = int_text(n%127);
+            let tree = MatchTree([MatchPart::Range(literal,literal,width)],0);
+            test.equal(coverage_family(tree),some(if width=="u64" { "int" } else { width }));
+            test.expect(!coverage_correlated(tree),"one integer axis");
+        }
+        ok(())
+    })
+}

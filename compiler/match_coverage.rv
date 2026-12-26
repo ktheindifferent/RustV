@@ -184,3 +184,36 @@ fn coverage_payload(MatchTree tree) -> bool {
         _ { return false; }
     }
 }
+
+// A match has one family of literals or constructors. The emitter uses
+// u64 for RustV int. User-defined tags are resolved after declarations.
+fn coverage_family(MatchTree tree) -> option<text> {
+    match coverage_part(tree) {
+        MatchPart::Quoted(_) { some("text") }
+        MatchPart::Slice(_,_,_) { some("list") }
+        MatchPart::Tuple(_) { some("tuple") }
+        MatchPart::Truth(_) { some("bool") }
+        MatchPart::Range(_,_,width) { some(if width == "u64" { "int" } else { width }) }
+        MatchPart::Tag(tag) | MatchPart::Payload(tag,_) | MatchPart::Named(tag,_,_) {
+            match tag {
+                "Option::Some" | "Option::None" { some("option") }
+                "Result::Ok" | "Result::Err" { some("result") }
+                _ { some("named") }
+            }
+        }
+        _ { none() }
+    }
+}
+
+// One-field constructors propagate the need for a joint check. Named
+// patterns can constrain different fields even with one field per arm.
+fn coverage_correlated(MatchTree tree) -> bool {
+    match coverage_part(tree) {
+        MatchPart::Named(_,_,_) { true }
+        MatchPart::Tuple(items) | MatchPart::Payload(_,items) {
+            if list_len(items) == 1 { return coverage_correlated(MatchTree(tree.nodes,items[0])); }
+            list_len(items) > 1
+        }
+        _ { false }
+    }
+}

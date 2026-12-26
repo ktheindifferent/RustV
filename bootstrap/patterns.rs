@@ -40,7 +40,13 @@ impl Case {
         if let Self::Capture(_, pattern) = self { pattern } else { self }
     }
 
-    fn family(&self) -> Option<&'static str> {
+    #[cfg(rv_scanner)]
+    fn family(&self) -> Option<String> {
+        syntax::rv_coverage_family(self.match_tree())
+    }
+
+    #[cfg(not(rv_scanner))]
+    fn family(&self) -> Option<String> {
         Some(match self {
             Self::Capture(_, pattern) => return pattern.family(),
             Self::Any | Self::Binding(_) => return None,
@@ -56,7 +62,7 @@ impl Case {
                     _ => "named",
                 }
             }
-        })
+        }.into())
     }
 
     #[cfg(rv_scanner)]
@@ -211,7 +217,7 @@ impl Case {
 // alternative is free to retry it with bindings from different fields.
 #[derive(Default)]
 struct Coverage {
-    family: Option<&'static str>,
+    family: Option<String>,
     complete: bool,
     booleans: [bool; 2],
     literals: BTreeSet<String>,
@@ -358,9 +364,10 @@ impl Coverage {
 
     fn observe(&mut self, case: &Case, guarded: bool) -> Result<()> {
         if let Some(kind) = case.family() {
-            if self.family.replace(kind).is_some_and(|prior| prior != kind) {
+            if self.family.as_ref().is_some_and(|prior| prior != &kind) {
                 return Err("expected a matching literal or variant in this match".into());
             }
+            self.family = Some(kind);
         }
         if self.complete {
             return Err(UNREACHABLE.into());
@@ -398,7 +405,7 @@ impl Coverage {
             }
             Case::Integer { width, start, end } => self.range(*width, *start, *end, guarded)?,
             Case::Unit(name) if name == "Option::None" => self.branch(1, &Case::Any, guarded)?,
-            Case::Positional(name, fields) if matches!(self.family, Some("option" | "result")) => {
+            Case::Positional(name, fields) if matches!(self.family.as_deref(), Some("option" | "result")) => {
                 self.branch(usize::from(name == "Result::Err"), &fields[0], guarded)?;
             }
             Case::Unit(name) | Case::Positional(name, _) | Case::Named(name, _, _) => {
@@ -439,7 +446,7 @@ impl Coverage {
     }
 
     fn check(&self, declarations: &mut Declarations, pos: usize) -> Result<()> {
-        if self.family == Some("named") {
+        if self.family.as_deref() == Some("named") {
             if !self.complete && self.named.values().all(VariantCoverage::is_empty) {
                 return Err("match needs an unconditional arm".into());
             }
@@ -448,7 +455,7 @@ impl Coverage {
         if self.complete {
             return Ok(());
         }
-        match self.family {
+        match self.family.as_deref() {
             Some("tuple") => {
                 let (_, coverage) = self.tuple.as_ref().unwrap();
                 if coverage.is_empty() {
@@ -469,7 +476,7 @@ impl Coverage {
             }
             Some("option" | "result") => {
                 let [Some(left), Some(right)] = &self.branches else {
-                    let missing = match (self.family, self.branches[0].is_some()) {
+                    let missing = match (self.family.as_deref(), self.branches[0].is_some()) {
                         (Some("option"), true) => "none()",
                         (Some("option"), false) => "some(_)",
                         (_, true) => "err(_)",
@@ -1186,7 +1193,7 @@ impl Parser {
             let fallback = if projected { coverage.check_projected().err() } else { None };
             matrix::queue(&mut self.declarations, pos, &arms, fallback)?;
         }
-        if !projected && coverage.family == Some("text") {
+        if !projected && coverage.family.as_deref() == Some("text") {
             // A guard can change the subject before a later arm sees it.
             // Literal tests without captures finish before any body runs.
             let borrowed = if arms.iter().all(|arm| arm.guard.is_none() && arm.names.is_empty()) {

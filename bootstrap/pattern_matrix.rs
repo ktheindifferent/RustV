@@ -14,6 +14,12 @@ pub(crate) struct Product {
     fallback: Option<String>,
 }
 
+#[cfg(rv_scanner)]
+fn correlated(case: &Case) -> bool {
+    syntax::rv_coverage_correlated(case.match_tree())
+}
+
+#[cfg(not(rv_scanner))]
 fn correlated(case: &Case) -> bool {
     match case.shape() {
         Case::Named(..) => true,
@@ -169,11 +175,8 @@ impl Matrix<'_> {
         let Some(first) = rows.iter().flatten().next() else {
             return Some(Sample::Literal("_".into()));
         };
-        if rows
-            .iter()
-            .flatten()
-            .any(|row| row.family() != first.family())
-        {
+        let family = first.family();
+        if rows.iter().flatten().skip(1).any(|row| row.family() != family) {
             return None;
         }
         match first {
@@ -269,7 +272,7 @@ impl Matrix<'_> {
     }
 
     fn constructors(&mut self, rows: &[Row<'_>], first: &Case) -> Option<Sample> {
-        let tags = match first.family()? {
+        let tags = match first.family().as_deref()? {
             "option" => vec![
                 ("Option::None".into(), Fields::Unit),
                 ("Option::Some".into(), Fields::Positional(1)),
