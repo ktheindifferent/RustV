@@ -23,6 +23,19 @@ with tempfile.TemporaryDirectory() as tmp:
                         "-o", app], check=True)
         data = ("雪\r\r\nprivate\r\nend\r\r\n\n".encode() + b"a" * 65535 + b"\n"
                 + (b"X" * 65536 + b"\n") * 2 + b"\xff\nxyz")
+        if hasattr(os, "openpty"):
+            # Exercise all eight combinations. No process reads the
+            # terminal or writes a prompt during a descriptor check.
+            master, slave = os.openpty()
+            try:
+                for mask in range(8):
+                    streams = [slave if mask & bit else subprocess.DEVNULL for bit in (1, 2, 4)]
+                    expected = ["tty" if fd == slave else "null" for fd in streams]
+                    subprocess.run([app, *expected], stdin=streams[0], stdout=streams[1],
+                                   stderr=streams[2], check=True, timeout=15)
+            finally:
+                os.close(slave)
+                os.close(master)
         redirected = subprocess.run([app], input=data, capture_output=True, check=True, timeout=15)
         assert redirected.stdout == b"name? secret\nemptyexactlargelimit\ninvalideofclosed\ndone\n", redirected
         assert not redirected.stderr, redirected

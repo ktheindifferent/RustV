@@ -12,7 +12,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-struct Staged {
+pub(crate) struct Staged {
     target: PathBuf,
     temp: NamedFile,
     permissions: Option<Permissions>,
@@ -70,23 +70,23 @@ impl Target {
                 self.permissions.take()
             }
         });
-        Ok(Writer(Some(Handle::new(Staged {
+        let staged = Staged {
             target: std::mem::take(&mut self.path),
             temp,
             permissions,
-        }))))
+        };
+        Ok(Writer { p_file: Some(Handle::new(staged)) })
     }
 }
 
-#[derive(Clone)]
-pub struct Writer(Option<Handle<Staged>>);
+pub type Writer = super::pipelines::rv_Writer;
 
 impl Writer {
     pub(crate) fn with_writer<T>(
         &self,
         f: impl FnOnce(&mut dyn Write) -> Result<T, String>,
     ) -> Result<T, String> {
-        if let Some(handle) = &self.0 {
+        if let Some(handle) = &self.p_file {
             let state = handle.state("output already closed")?;
             let mut guard = state.lock().map_err(|e| e.to_string())?;
             let staged = guard.as_mut().ok_or("output already closed")?;
@@ -119,7 +119,7 @@ impl Writer {
                     .flush()
                     .map_err(|e| Error::native("flush output", e))?,
                 Step::v_Take => {
-                    file = Some(Self::staged(self.0.as_ref().expect("staged writer"))?);
+                    file = Some(Self::staged(self.p_file.as_ref().expect("staged writer"))?);
                 }
                 Step::v_Flush => file
                     .as_mut()
@@ -174,10 +174,6 @@ fn sync_directory(_target: &Path) -> Result<(), Error> {
             )
         })?;
     Ok(())
-}
-
-pub async fn rv_stdout() -> Writer {
-    Writer(None)
 }
 
 pub fn rv_stage(file: PathBuf) -> TaskFuture<Result<Writer, String>> {
@@ -243,19 +239,19 @@ pub fn rv_flush(output: Writer) -> TaskFuture<Result<(), String>> {
 
 pub fn rv_commit(output: Writer) -> TaskFuture<Result<(), String>> {
     Box::pin(worker(move || {
-        rustv::rv_commit(output.0.is_some(), output.operations())
+        rustv::rv_commit(output.p_file.is_some(), output.operations())
     }))
 }
 
 pub fn rv_commit_detailed(output: Writer) -> TaskFuture<Result<(), Error>> {
     Box::pin(worker(move || {
-        rustv::rv_commit_detailed(output.0.is_some(), output.operations())
+        rustv::rv_commit_detailed(output.p_file.is_some(), output.operations())
     }))
 }
 
 pub fn rv_discard(output: Writer) -> TaskFuture<Result<(), String>> {
     Box::pin(worker(move || {
-        rustv::rv_discard(output.0.is_some(), output.operations())
+        rustv::rv_discard(output.p_file.is_some(), output.operations())
     }))
 }
 
@@ -266,8 +262,8 @@ pub async fn rv_with_writer<T>(
     let mut call = super::handle::Loan {
         run: Some(body),
         result: None,
-        lend: |owner: Writer, lifetime| {
-            Writer(owner.0.as_ref().map(|state| state.scoped(lifetime)))
+        lend: |owner: Writer, lifetime| Writer {
+            p_file: owner.p_file.as_ref().map(|state| state.scoped(lifetime)),
         },
     };
     super::pipelines::rv_with_writer(file, &mut call).await?;
@@ -279,7 +275,7 @@ pub fn rv_commit_until(
     token: task::Cancellation,
 ) -> TaskFuture<Result<bool, String>> {
     Box::pin(worker(move || {
-        rustv::rv_commit_until(output.0.is_some(), || token.stopped(), output.operations())
+        rustv::rv_commit_until(output.p_file.is_some(), || token.stopped(), output.operations())
     }))
 }
 
@@ -288,6 +284,6 @@ pub fn rv_commit_until_detailed(
     token: task::Cancellation,
 ) -> TaskFuture<Result<bool, Error>> {
     Box::pin(worker(move || {
-        rustv::rv_commit_until_detailed(output.0.is_some(), || token.stopped(), output.operations())
+        rustv::rv_commit_until_detailed(output.p_file.is_some(), || token.stopped(), output.operations())
     }))
 }

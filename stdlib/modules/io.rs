@@ -119,10 +119,28 @@ pub fn rv_secret_line(prompt: String) -> TaskFuture<Result<Option<String>, Strin
     }))
 }
 
-#[allow(unused_parens, unused_braces, unused_variables, non_camel_case_types, non_snake_case)]
+// Record literals inline the two private constructor calls.
+#[allow(dead_code, unused_parens, unused_braces, unused_variables, non_camel_case_types, non_snake_case)]
 pub(super) mod pipelines {
     use crate as rustv_modules;
     use rustv_std::prelude::*;
+    // These opaque types only occur in the private fields of generated records.
+    pub(crate) type rv_InputHandle = super::handle::Handle<std::io::BufReader<std::fs::File>>;
+    pub(crate) type rv_OutputHandle = super::handle::Handle<super::writer::Staged>;
+
+    mod host {
+        use super::rv__Channel as Channel;
+        use std::io::{self, IsTerminal};
+
+        pub(super) async fn rv_terminal(channel: Channel) -> bool {
+            match channel {
+                Channel::v_Input => io::stdin().is_terminal(),
+                Channel::v_Output => io::stdout().is_terminal(),
+                Channel::v_Diagnostic => io::stderr().is_terminal(),
+            }
+        }
+    }
+
     include!(concat!(env!("RUSTV_CORE_DIR"), "/io.rs"));
 }
 pub use pipelines::*;

@@ -68,12 +68,3 @@ pub fn rv_read_stdin(limit: u64) -> TaskFuture<Result<Arc<[u8]>, String>> {
         Ok(Arc::from(bytes))
     }))
 }
-
-pub async fn rv_stdout_terminal() -> bool {
-    use std::io::IsTerminal;
-    io::stdout().is_terminal()
-}
-pub async fn rv_stderr_terminal() -> bool {
-    use std::io::IsTerminal;
-    std::io::stderr().is_terminal()
-}

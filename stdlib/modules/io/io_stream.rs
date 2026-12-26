@@ -11,8 +11,7 @@ use std::sync::Arc;
 
 const CLOSED: &str = "input already closed";
 
-#[derive(Clone)]
-pub struct Reader(Option<Handle<BufReader<File>>>);
+pub type Reader = super::pipelines::rv_Reader;
 
 impl Reader {
     fn with_file<T>(
@@ -20,7 +19,7 @@ impl Reader {
         f: impl FnOnce(&mut BufReader<File>) -> io::Result<T>,
     ) -> Result<T, String> {
         let file = self
-            .0
+            .p_file
             .as_ref()
             .ok_or("standard input does not support absolute positioning")?;
         let state = file.state(CLOSED)?;
@@ -32,16 +31,12 @@ impl Reader {
         &self,
         f: impl FnOnce(&mut dyn BufRead) -> io::Result<T>,
     ) -> Result<T, String> {
-        if self.0.is_some() {
+        if self.p_file.is_some() {
             self.with_file(|reader| f(reader))
         } else {
             f(&mut io::stdin().lock()).map_err(|e| e.to_string())
         }
     }
-}
-
-pub async fn rv_stdin() -> Reader {
-    Reader(None)
 }
 
 pub(super) fn open_input<T>(
@@ -56,7 +51,7 @@ pub(super) fn open_input<T>(
 }
 
 fn buffered(path: &std::path::Path) -> Result<Option<Reader>, Error> {
-    open_input(path, |input| Reader(Some(Handle::new(input))))
+    open_input(path, |input| Reader { p_file: Some(Handle::new(input)) })
 }
 
 pub fn rv_open(path: PathBuf) -> TaskFuture<Result<Reader, String>> {
@@ -77,7 +72,7 @@ fn chunk(reader: &Reader, size: u64) -> Result<Arc<[u8]>, Error> {
         })?;
         Ok(Arc::from(&buf[..count as usize]))
     };
-    if let Some(handle) = &reader.0 {
+    if let Some(handle) = &reader.p_file {
         let closed = |message| Error::failure("read input", "closed", message);
         let state = handle.state(CLOSED).map_err(closed)?;
         let mut guard = state.lock().map_err(|e| closed(e.to_string()))?;
@@ -126,7 +121,7 @@ pub fn rv_read_exact(reader: Reader, size: u64) -> TaskFuture<Result<Arc<[u8]>, 
 
 pub fn rv_seek(reader: Reader, offset: u64) -> TaskFuture<Result<u64, String>> {
     Box::pin(worker(move || {
-        rustv::rv_seek(reader.0.is_none(), offset, |position| {
+        rustv::rv_seek(reader.p_file.is_none(), offset, |position| {
             reader.with_file(|input| input.seek(SeekFrom::Start(position)))
         })
     }))
@@ -142,13 +137,13 @@ pub fn rv_seek_tail(reader: Reader, length: u64) -> TaskFuture<Result<u64, Strin
 
 pub fn rv_skip(reader: Reader, length: u64) -> TaskFuture<Result<u64, String>> {
     Box::pin(worker(move || {
-        let distance = rustv::rv__distance(reader.0.is_none(), length)?;
+        let distance = rustv::rv__distance(reader.p_file.is_none(), length)?;
         let consume = |input: &mut dyn BufRead, count: u64| {
             io::copy(&mut input.take(count), &mut io::sink())
                 .map(Some)
                 .map_err(|e| e.to_string())
         };
-        let Some(handle) = &reader.0 else {
+        let Some(handle) = &reader.p_file else {
             return rustv::rv_skip(distance, length, |_, n| consume(&mut io::stdin().lock(), n));
         };
         let state = handle.state(CLOSED)?;
@@ -199,15 +194,10 @@ pub fn rv_next_line(reader: Reader) -> TaskFuture<Result<Option<String>, String>
     Box::pin(worker(move || reader.with_reader(read_line)))
 }
 
-pub async fn rv_stdin_terminal() -> bool {
-    use std::io::IsTerminal;
-    io::stdin().is_terminal()
-}
-
 pub fn rv_close(reader: Reader) -> TaskFuture<Result<(), String>> {
     Box::pin(worker(move || {
-        rustv::rv_close(reader.0.is_none(), || {
-            reader.0.as_ref().expect("file input").take()?;
+        rustv::rv_close(reader.p_file.is_none(), || {
+            reader.p_file.as_ref().expect("file input").take()?;
             Ok(())
         })
     }))
@@ -220,8 +210,8 @@ pub async fn rv_with_reader<T>(
     let mut call = super::handle::Loan {
         run: Some(body),
         result: None,
-        lend: |owner: Reader, lifetime| {
-            Reader(owner.0.as_ref().map(|state| state.scoped(lifetime)))
+        lend: |owner: Reader, lifetime| Reader {
+            p_file: owner.p_file.as_ref().map(|state| state.scoped(lifetime)),
         },
     };
     super::pipelines::rv_with_reader(file, &mut call).await?;
@@ -230,7 +220,7 @@ pub async fn rv_with_reader<T>(
 
 pub fn rv_tell(reader: Reader) -> TaskFuture<Result<u64, String>> {
     Box::pin(worker(move || {
-        rustv::rv_tell(reader.0.is_none(), || {
+        rustv::rv_tell(reader.p_file.is_none(), || {
             reader.with_file(|input| input.stream_position())
         })
     }))

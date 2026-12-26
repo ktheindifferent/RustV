@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex, Weak};
 
 type Shared<T> = Arc<Mutex<Option<T>>>;
 
-pub(super) enum Handle<T> {
+pub(crate) enum Handle<T> {
     Owner(Shared<T>),
     Scoped(Weak<Mutex<Option<T>>>, Weak<()>),
 }

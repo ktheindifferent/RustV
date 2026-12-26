@@ -363,7 +363,9 @@ In `core/graph/graph.rv`, `reachable` includes zero steps. Transitive `closure` 
 
 ## Streaming file operations
 
-`core/io/io.rv` runs native line, JSON Lines and chunk folds. Count lines from one and byte offsets from zero at the current cursor. Stop on an error before requesting another value. Reuse `io_stream.rs::bounded_line` for `fs.lines` and direct reads. A retained reader discards an oversized record through its delimiter to allow recovery. A producer that ends on error can stop immediately.
+`core/io/io.rv` represents `Reader` and `Writer` as private optional handles. An absent handle denotes the process stream. A closed or expired file must keep its handle to prevent accidental fallback to stdin or stdout. `python3 tests/library/streams.py` checks the three terminal queries with separate redirections.
+
+The module runs native line, JSON Lines and chunk folds. Count lines from one and byte offsets from zero at the current cursor. Stop on an error before requesting another value. Reuse `io_stream.rs::bounded_line` for `fs.lines` and direct reads. A retained reader discards an oversized record through its delimiter to allow recovery. A producer that ends on error can stop immediately.
 
 `stdlib/modules/io/io_handle.rs` separates owners from weak scoped copies. The lifetime token prevents starting more operations during cleanup. Only the owner can close or publish. Keep locks on workers, outside callbacks. See `tests/stages/io_scopes.py` for escaped handles, cancellation from Rust, copy boundaries and the native reference programs. Also run `tests/library/streams.py` and `tests/library/file_streams.py`. File APIs remain native.
 
