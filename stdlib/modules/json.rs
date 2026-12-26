@@ -5,6 +5,12 @@ pub use super::json_snapshot::{rv_read_zstd, rv_store_zstd};
 mod events;
 use crate::json_scan::rustv as syntax;
 
+// Generated RustV code asks the SDK for the two directions together.
+// On native hosts an existing Serde type already satisfies the bound.
+#[doc(hidden)]
+pub trait Record: serde::Serialize + serde::de::DeserializeOwned {}
+impl<T: serde::Serialize + serde::de::DeserializeOwned> Record for T {}
+
 #[doc(hidden)]
 #[path = "json/record_field.rs"]
 pub mod record;

@@ -197,7 +197,12 @@ fn collections() {
 mod record_wire;
 mod replay_json;
 
+// The SDK bound also accepts records declared by the embedding Rust host.
+fn assert_record<T: rustv_modules::json::Record>() {}
+
 fn main() {
+    assert_record::<Sample>();
+    assert_record::<Label>();
     collections();
     record_wire::check();
     replay_json::check();

@@ -394,7 +394,7 @@ impl TypeParameters {
     fn record_bounds(&self, writing: bool) -> String {
         let bound = if writing { "Serialize" } else { "Deserialize<'de>" };
         self.names.iter().zip(&self.bounds)
-            .filter(|(_, bound)| !bound.contains("::DeserializeOwned") && !bound.starts_with("const "))
+            .filter(|(_, bound)| !bound.contains("::json::Record") && !bound.starts_with("const "))
             .map(|(name, _)| format!("{name}: rustv_modules::serde::{bound}"))
             .collect::<Vec<_>>().join(",")
     }
@@ -4001,7 +4001,7 @@ impl Parser {
     // The seed parser and trait declarations use the same import checks.
     // Keep generic parameter diagnostics aligned with compiler/types.rv.
     fn check_bound_imports(&self, bounds: &str) -> Result<()> {
-        if bounds.contains("::DeserializeOwned") && !self.standard.contains("json") {
+        if bounds.contains("::json::Record") && !self.standard.contains("json") {
             return Err("the json bound requires use std json;".into());
         }
         if bounds.contains("::csv::Record") && !self.standard.contains("csv") {
@@ -4130,7 +4130,7 @@ impl Parser {
                 "show" if self.freestanding => return Err("show requires the text runtime".into()),
                 "show" => " + RvTextPart",
                 "csv" => " + rustv_modules::csv::Record",
-                "json" => " + rustv_modules::serde::Serialize + rustv_modules::serde::de::DeserializeOwned",
+                "json" => " + rustv_modules::json::Record",
                 "send" => " + Send + Sync + 'static",
                 _ if self.declarations.contracts.members.contains_key(&bound) => {
                     custom = format!(" + rv_{bound}");
