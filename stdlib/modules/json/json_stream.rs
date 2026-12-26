@@ -49,7 +49,7 @@ mod records {
     use rustv_std::prelude::*;
 
     mod host {
-        use super::super::{syntax, typed, Stream};
+        use super::super::{syntax, typed, Decode, Stream};
         use std::sync::Arc;
 
         pub(super) async fn rv_ready_record(
@@ -63,7 +63,7 @@ mod records {
             syntax::rv__record_error(stream, start, issue)
         }
 
-        pub(super) async fn rv_decode_range<T: serde::de::DeserializeOwned>(
+        pub(super) async fn rv_decode_range<T: Decode>(
             data: Arc<[u8]>,
             start: u64,
             end: u64,

@@ -20,8 +20,6 @@ pub async fn worker<T>(work: impl FnOnce() -> T) -> T {
 }
 
 include!("../bootstrap/value_types.rs");
-pub use serde;
-include!("../bootstrap/map_serde.rs");
 include!("../bootstrap/collections.rs");
 include!("../bootstrap/sets.rs");
 include!("../bootstrap/maps.rs");

@@ -346,7 +346,7 @@ impl Sources {
         {
             title = format!("expected a totally ordered type, received `{ty}`");
         } else if id == Some("E0277") &&
-            (description.contains("json::Record") || description.contains("Serialize") || description.contains("Deserialize")) {
+            (description.contains("json::Record") || description.contains("record::Pack") || description.contains("record::Unpack") || description.contains("Serialize") || description.contains("Deserialize")) {
             title = "expected a JSON-compatible type. Use `json struct` for a record or `T: json` for a type parameter".into();
         } else if id == Some("E0277") && description.contains("RvHash`") {
             title = "the `hash` bound requires a hashable type".into();
@@ -456,7 +456,7 @@ impl Sources {
                         " + rustv_std::RvSigned" | " + RvSigned" => "signed",
                         " + rustv_std::RvFloat" | " + RvFloat" => "float",
                         " + std::marker::Send" | " + std::marker::Sync" => "send",
-                        op if op.contains("json::Record") || op.contains("Serialize") || op.contains("Deserialize") => "json",
+                        op if op.contains("json::Record") || op.contains("record::Pack") || op.contains("record::Unpack") || op.contains("Serialize") || op.contains("Deserialize") => "json",
                         op if ["Sub", "Mul", "Div", "Rem"].iter().any(|name|
                             op.starts_with(&format!(" + std::ops::{name}"))) => "number",
                         _ => continue,

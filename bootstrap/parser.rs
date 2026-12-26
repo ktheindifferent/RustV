@@ -391,6 +391,56 @@ impl TypeParameters {
 
 #[cfg(not(rv_scanner))]
 impl TypeParameters {
+    fn browser_bounds(&self) -> String {
+        let extra = self.names.iter().zip(&self.bounds)
+            .filter(|(_, bound)| !bound.contains("::json::Record") && !bound.starts_with("const "))
+            .map(|(name, _)| format!("{name}: rustv_modules::json::Record"))
+            .collect::<Vec<_>>().join(",");
+        if extra.is_empty() { extra } else { format!(" where {extra}") }
+    }
+
+    fn browser_writer(&self, name: &str, fields: &[(String, bool)]) -> String {
+        let mut out = format!("#[cfg(target_family=\"wasm\")] const _: () = {{ use rustv_modules::json::record; impl{} record::Pack for rv_{name}{}{} {{ fn pack(&self) -> record::Written {{ let ",
+            self.declaration(), self.arguments(), self.browser_bounds());
+        if !fields.is_empty() { out.push_str("mut "); }
+        out.push_str("row = record::Object::new(); ");
+        for (field, omit) in fields {
+            if *omit { out.push_str(&format!("if self.p_{field}.is_some() {{ ")); }
+            out.push_str(&format!("row.field(\"{field}\",&self.p_{field})?; "));
+            if *omit { out.push_str("} "); }
+        }
+        out.push_str("row.finish() } } };\n");
+        out
+    }
+
+    fn browser_reader(&self, name: &str, fields: &[(String, Vec<String>, String)], strict: bool) -> String {
+        let mut keys = Vec::new();
+        let mut labels = Vec::new();
+        let mut slots = String::new();
+        let mut reads = String::new();
+        let mut values = Vec::new();
+        for (i, (field, spellings, fallback)) in fields.iter().enumerate() {
+            let slot = format!("p_{field}");
+            labels.push(format!("{field:?}"));
+            for spelling in spellings { keys.push(format!("({spelling},{i})")); }
+            slots.push_str(&format!("let mut {slot} = None; "));
+            reads.push_str(&format!("{i} => _field.slot(&mut {slot}),"));
+            values.push(if fallback.is_empty() {
+                format!("{slot}: end.required({i},{slot})?")
+            } else {
+                format!("{slot}: {slot}.unwrap_or_else({fallback})")
+            });
+        }
+        format!("#[cfg(target_family=\"wasm\")] const _: () = {{ use rustv_modules::json::record; impl{} \
+            record::Unpack for rv_{name}{}{} {{ fn unpack(input: record::Reader) -> record::Decoded<Self> {{ \
+            static LAYOUT: ::std::sync::OnceLock<record::Layout> = ::std::sync::OnceLock::new(); \
+            let layout = LAYOUT.get_or_init(|| record::layout(\"{name}\",&[{}],&[{}],{strict})); \
+            {slots}let end = input.fields(layout,|index,_field| match index {{ {reads}_ => unreachable!() }})?; \
+            Ok((Self {{ {} }},end.position())) }} }} }};\n",
+            self.declaration(), self.arguments(), self.browser_bounds(),
+            labels.join(","), keys.join(","), values.join(","))
+    }
+
     fn record_bounds(&self, writing: bool) -> String {
         let bound = if writing { "Serialize" } else { "Deserialize<'de>" };
         self.names.iter().zip(&self.bounds)
@@ -433,7 +483,8 @@ impl TypeParameters {
             positional.push(format!("p_{field}: match seq.next_element()? {{ Some(v) => v, None => {short} }}"));
         }
         let source = if count == 0 { "_" } else { "mut seq" };
-        format!("const _: () = {{ use rustv_modules::{{json::record,serde::{{self,de}}}}; \
+        let browser = self.browser_reader(name, fields, strict);
+        format!("{browser}#[cfg(not(target_family=\"wasm\"))] const _: () = {{ use rustv_modules::{{json::record,serde::{{self,de}}}}; \
             const NAMES: &[&str] = &[{}]; \
             struct Reader<T>(::std::marker::PhantomData<fn() -> T>); \
             {header}de::Visitor<'de> for Reader<{target}>{extra} {{ type Value = {target}; \
@@ -451,7 +502,8 @@ impl TypeParameters {
     fn record_writer(&self, name: &str, fields: &[(String, bool)]) -> String {
         let declaration = self.declaration();
         let applied = self.arguments();
-        let mut out = format!("const _: () = {{ use rustv_modules::serde; use serde::ser::SerializeStruct; impl{declaration} serde::Serialize for rv_{name}{applied}");
+        let browser = self.browser_writer(name, fields);
+        let mut out = format!("{browser}#[cfg(not(target_family=\"wasm\"))] const _: () = {{ use rustv_modules::serde; use serde::ser::SerializeStruct; impl{declaration} serde::Serialize for rv_{name}{applied}");
         let bounds = self.record_bounds(true);
         if !bounds.is_empty() { out.push_str(&format!(" where {bounds}")); }
         out.push_str(" { fn serialize<S: serde::Serializer>(&self, output: S) -> ::std::result::Result<S::Ok,S::Error> { let ");

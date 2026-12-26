@@ -1,12 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Included by json.rs in native and compiled WebAssembly runtimes.
 
+#[cfg(target_family = "wasm")]
+use self::record::{source as typed, tree as typed_tree, Unpack as Decode};
+#[cfg(not(target_family = "wasm"))]
+use serde::de::DeserializeOwned as Decode;
+
+#[cfg(not(target_family = "wasm"))]
 #[path = "json_input.rs"]
 mod input;
 #[cfg(feature = "full")]
 pub(crate) use input::read_pages;
 
-fn typed<T: serde::de::DeserializeOwned>(
+#[cfg(not(target_family = "wasm"))]
+fn typed<T: Decode>(
     value: &mut Option<T>,
     src: syntax::rv__Source,
     at: u64,
@@ -26,35 +33,36 @@ fn typed<T: serde::de::DeserializeOwned>(
     }
 }
 
-pub async fn rv_decode<T: serde::de::DeserializeOwned>(text: String) -> Result<T, String> {
+pub async fn rv_decode<T: Decode>(text: String) -> Result<T, String> {
     let mut item = None;
     syntax::rv_decode(text, |src, at| typed(&mut item, src, at))?;
     Ok(item.expect("successful JSON read"))
 }
 
-pub async fn rv_decode_bytes<T: serde::de::DeserializeOwned>(
+pub async fn rv_decode_bytes<T: Decode>(
     bytes: std::sync::Arc<[u8]>,
 ) -> Result<T, String> {
     read_bytes(bytes)
 }
 
-fn read_bytes<T: serde::de::DeserializeOwned>(bytes: std::sync::Arc<[u8]>) -> Result<T, String> {
+fn read_bytes<T: Decode>(bytes: std::sync::Arc<[u8]>) -> Result<T, String> {
     let mut item = None;
     syntax::rv_decode_bytes(bytes, |src, at| typed(&mut item, src, at))?;
     Ok(item.expect("successful JSON read"))
 }
 
-// The desktop recorder and the browser's frame loop are synchronous.
-// Feed their typed records through the same RustV reader and writer as
-// ordinary SDK calls without running an executor inside a callback.
+// Synchronous entry points for native callers with Serde records.
+#[cfg(not(target_family = "wasm"))]
 #[doc(hidden)]
-pub fn read_message<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T, String> {
+pub fn read_message<T: Decode>(bytes: &[u8]) -> Result<T, String> {
     read_bytes(std::sync::Arc::from(bytes))
 }
 
+#[cfg(not(target_family = "wasm"))]
 #[path = "json_output.rs"]
 mod output;
 
+#[cfg(not(target_family = "wasm"))]
 #[doc(hidden)]
 pub fn write_message<T: serde::Serialize>(
     target: &mut dyn std::io::Write,
@@ -71,10 +79,12 @@ pub async fn rv_pointer_parts(pointer: String) -> Result<super::RvList<String>, 
     syntax::rv_pointer_parts(pointer).map(|parts| super::RvList::from_shared(parts.into_shared()))
 }
 
+#[cfg(not(target_family = "wasm"))]
 #[path = "json_tree.rs"]
 mod tree;
 
-fn typed_tree<T: serde::de::DeserializeOwned>(
+#[cfg(not(target_family = "wasm"))]
+fn typed_tree<T: Decode>(
     target: &mut Option<T>,
     item: Value,
 ) -> syntax::rv__Read {
@@ -92,13 +102,13 @@ fn typed_tree<T: serde::de::DeserializeOwned>(
     }
 }
 
-pub async fn rv_from_value<T: serde::de::DeserializeOwned>(value: Value) -> Result<T, String> {
+pub async fn rv_from_value<T: Decode>(value: Value) -> Result<T, String> {
     let mut item = None;
     syntax::rv_from_value(value, |selected| typed_tree(&mut item, selected))?;
     Ok(item.expect("successful JSON conversion"))
 }
 
-pub async fn rv_decode_at<T: serde::de::DeserializeOwned>(
+pub async fn rv_decode_at<T: Decode>(
     value: Value,
     pointer: String,
 ) -> Result<T, String> {

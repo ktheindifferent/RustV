@@ -123,7 +123,8 @@ fn record_bounds(list<text> names, list<text> bounds, bool writing) -> text {
 fn render_record_writer(text name, text declaration, text applied,
                         list<text> names, list<text> bounds, list<(text, bool)> fields) -> text {
     let extra = record_bounds(names, bounds, true);
-    let mut out = text_join(["const _: () = { use rustv_modules::serde; use serde::ser::SerializeStruct; impl",
+    let browser = browser_writer(name,declaration,applied,names,bounds,fields);
+    let mut out = text_join([browser,"#[cfg(not(target_family=\"wasm\"))] const _: () = { use rustv_modules::serde; use serde::ser::SerializeStruct; impl",
         declaration, " serde::Serialize for rv_", name, applied], "");
     if extra != "" { text_append(out, " where " + extra); }
     text_append(out, " { fn serialize<S: serde::Serializer>(&self, output: S) -> ::std::result::Result<S::Ok,S::Error> { let ");
@@ -148,6 +149,69 @@ fn render_record_writer(text name, text declaration, text applied,
 // The parser supplies the accepted literal spellings for each field.
 // Use one logical slot per field even when more than one spelling is valid.
 struct RecordInput(text name, list<text> spellings, text fallback);
+
+// A typed browser record connects its fields to the RustV scanner directly.
+// The native entry points keep their separate, directional visitor bounds.
+fn browser_bounds(list<text> names, list<text> bounds) -> text {
+    let mut extra = list<text>();
+    for i, name in names {
+        if i >= list_len(bounds) { break; }
+        if !utf8.starts_with(bounds[i],"const ") && !text_contains(bounds[i],"::json::Record") {
+            push(extra,name + ": rustv_modules::json::Record");
+        }
+    }
+    if list_len(extra) == 0 { "" } else { " where " + text_join(extra,",") }
+}
+
+// Write only current names. A sparse optional field occupies no slot
+// in the output when it is absent.
+fn browser_writer(text name, text declaration, text applied, list<text> names,
+                  list<text> bounds, list<(text,bool)> fields) -> text {
+    let mut source = text_join(["#[cfg(target_family=\"wasm\")] const _: () = { ",
+        "use rustv_modules::json::record; impl",declaration," record::Pack for rv_",
+        name,applied,browser_bounds(names,bounds),
+        " { fn pack(&self) -> record::Written { let "],"");
+    if list_len(fields) > 0 { text_append(source,"mut "); }
+    text_append(source,"row = record::Object::new(); ");
+    for field in fields {
+        let value = "self.p_" + field.0;
+        if field.1 { text_append(source,"if " + value + ".is_some() { "); }
+        text_append(source,"row.field(\"" + field.0 + "\",&" + value + ")?; ");
+        if field.1 { text_append(source,"} "); }
+    }
+    source + "row.finish() } } };\n"
+}
+
+// A layout is immutable and shared by every instantiation. A field is
+// decoded only after the RustV reader accepts its spelling and position.
+fn browser_reader(text name, text applied, list<text> names, list<text> bounds,
+                  list<RecordInput> fields, bool strict) -> text {
+    let declaration = if list_len(bounds) == 0 { "" } else { "<"+text_join(bounds,",")+">" };
+    let mut keys = list<text>();
+    let mut labels = list<text>();
+    let mut slots = "";
+    let mut reads = "";
+    let mut values = list<text>();
+    for i,field in fields {
+        let index = int_text(i);
+        let slot = "p_" + field.name;
+        push(labels,"\"" + field.name + "\"");
+        for spelling in field.spellings { push(keys,"(" + spelling + "," + index + ")"); }
+        text_append(slots,"let mut " + slot + " = None; ");
+        text_append(reads,index + " => _field.slot(&mut " + slot + "),");
+        if field.fallback != "" { push(values,slot + ": " + slot + ".unwrap_or_else(" + field.fallback + ")"); }
+        else { push(values,slot + ": end.required(" + index + "," + slot + ")?"); }
+    }
+    let policy = if strict { "true" } else { "false" };
+    text_join(["#[cfg(target_family=\"wasm\")] const _: () = { use rustv_modules::json::record; impl",
+        declaration," record::Unpack for rv_",name,applied,browser_bounds(names,bounds),
+        " { fn unpack(input: record::Reader) -> record::Decoded<Self> { ",
+        "static LAYOUT: ::std::sync::OnceLock<record::Layout> = ::std::sync::OnceLock::new(); ",
+        "let layout = LAYOUT.get_or_init(|| record::layout(\"",name,"\",&[",text_join(labels,","),
+        "],&[",text_join(keys,","),"],",policy,")); ",slots,
+        "let end = input.fields(layout,|index,_field| match index { ",reads,"_ => unreachable!() })?; ",
+        "Ok((Self { ",text_join(values,",")," },end.position())) } } };\n"],"")
+}
 
 // Maps can omit an optional field, including a generic T instantiated as
 // option<U>. A positional record needs a value or a declared default.
@@ -195,7 +259,8 @@ fn render_record_reader(text name, text applied, list<text> names, list<text> bo
     let policy = if strict { "true" } else { "false" };
     let source = if count == 0 { "_" } else { "mut seq" };
     let target = label + applied;
-    return text_join(["const _: () = { use rustv_modules::{json::record,serde::{self,de}}; ",
+    let browser = browser_reader(name,applied,names,bounds,fields,strict);
+    return text_join([browser,"#[cfg(not(target_family=\"wasm\"))] const _: () = { use rustv_modules::{json::record,serde::{self,de}}; ",
         "const NAMES: &[&str] = &[", text_join(keys,","), "]; ",
         "struct Reader<T>(::std::marker::PhantomData<fn() -> T>); ",
         header, "de::Visitor<'de> for Reader<", target, ">", constraints, " { type Value = ", target, "; ",

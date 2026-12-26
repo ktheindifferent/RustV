@@ -66,6 +66,62 @@ if (process.argv[2]) {
         exec("web", "main.rv", "-o", "text.wasm");
         const lines = compiledGame(fs.readFileSync(path.join(dir, "text.wasm")))({args: []});
         assert.equal(lines.stdout, "Sequences passed\n", lines.error || lines.stderr);
+        // The two compilers share a schema. Match successful encodings,
+        // failure paths and byte positions for both kinds of input.
+        const binding = String.raw`
+use std json;
+use lantern;
+json sparse strict struct Row<T>(alias("old") T field, default(7) int number, option<text> note);
+json struct Link(int id, option<box<Link>> tail);
+fn show<T: json>(result<T> decoded) {
+    let output = match decoded {
+        ok(value) { json.encode_record(value) }
+        err(message) { err(message) }
+    };
+    match output {
+        ok(value) { print(value); }
+        err(message) { print(message); }
+    }
+}
+fn check<T: json>(text raw) -> result<unit> {
+    show::<T>(json.decode(raw));
+    show::<T>(json.from_value(json.parse(raw)?));
+    ok(())
+}
+fn main() -> result<unit> {
+    let page = lantern.frame(8,8)?;
+    lantern.clear(page,0);
+    check::<Row<list<i8>>>("{\"old\":[-128,127]}")?;
+    check::<Row<list<i8>>>("{\"old\":[0,128]}")?;
+    check::<Row<int>>("{\"field\":2,\"old\":3}")?;
+    check::<Row<int>>("{\"extra\":2}")?;
+    check::<Row<option<int>>>("{}")?;
+    check::<Row<int>>("[1]")?;
+    check::<Link>("{\"id\":1,\"tail\":{\"id\":2}}")?;
+    check::<map<int,text>>("[[9,\"a\"],[2,\"b\"]]")?;
+    check::<map<int,text>>("[[1,\"a\"],[1,\"b\"]]")?;
+    check::<map<int,text>>("{\"\\u0031\":\"b\"}")?;
+    check::<map<bool,bytes>>("{\"true\":[0,255]}")?;
+    check::<map<text,json.Value>>("{\"α\":[true,null,{}]}")?;
+    check::<result<int>>("{\"Ok\":17}")?;
+    check::<result<int>>("{\"Err\":7}")?;
+    check::<(text,int,bool)>("[\"x\",1,true]")?;
+    check::<(text,int,bool)>("[\"x\"]")?;
+    check::<set<int>>("[3,2,2]")?;
+    check::<array<i16,3>>("[1,2]")?;
+    check::<u32>("4294967296")?;
+    check::<i64>("-9223372036854775808")?;
+    check::<f32>("1.000000059604644775390626")?;
+    ok(())
+}`;
+        fs.writeFileSync(path.join(dir, "main.rv"), binding);
+        const reference = exec("run", "main.rv");
+        assert.match(reference, /"field":\[-128,127\]/);
+        assert.match(reference, /expected i8/);
+        exec("web", "main.rv", "-o", "binding.wasm");
+        const bound = compiledGame(fs.readFileSync(path.join(dir, "binding.wasm")))({args: []});
+        assert.equal(bound.stdout, reference, bound.error || bound.stderr);
+
         console.log("Native and compiled WebAssembly typed JSON matched the playground");
     } finally { fs.rmSync(dir, {recursive: true, force: true}); }
 }
