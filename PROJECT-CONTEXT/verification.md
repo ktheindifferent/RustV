@@ -976,6 +976,17 @@ to avoid building a large volume on every draw. Reproduce with
 For the other properties run
 `python3 tools/contracts.py stdlib.cli stdlib.terminal stdlib.fat_info --from-draw 0 --seed 1477271 --cases 128 --measure-stdlib`.
 
+Run `python3 tools/contracts.py stdlib.unicode stdlib.text stdlib.text_decimal --stage 2 --seed 1344137 --cases 512 --sdk-coverage --timeout 1200`.
+With `RUSTV_FROM_INPUT=0 RUSTV_CASES=11172`, filter the RustV tests
+to `test_unicode_hangul_forms` to visit each modern syllable once.
+See [normalization checks](../docs/contract-tests.md#check-unicode-normalization-and-text-limits).
+In `tests/contracts/stdlib/unicode.rv`, the expected marks use classes
+202, 230 and 232. The four orderings and zero through seven repeats
+of each outside mark agree with Python `unicodedata.normalize`.
+Keep the explicit UTF-16 unit positions independent of byte offsets.
+In `tests/contracts/stdlib/text.rv`, test both sides of the four-item
+search threshold in `core/text/text.rv`.
+
 Run `python3 tools/contracts.py stdlib.terminal stdlib.unicode stdlib.csv --stage 2 --cases 128 --seed 909131 --sdk-coverage --timeout 1200`.
 In `test_unicode_column_cuts`, build prefixes and lines from cells of
 known widths. Keep the selector, overlay, Khmer and Kirat Rai examples

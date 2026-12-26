@@ -1245,6 +1245,29 @@ Other trials remove a span of source and insert a broken token, a NUL
 or a line break. Every repaired child must fit its parent, and a text
 query must return a complete UTF-8 prefix within the requested limit.
 
+## Check Unicode normalization and text limits
+
+```sh
+python3 tools/contracts.py stdlib.unicode stdlib.text stdlib.text_decimal --stage 2 --seed 1344137 --cases 512 --sdk-coverage --timeout 1200
+RUSTV_FROM_INPUT=0 RUSTV_CASES=11172 build/rustv2 test tests/contracts/support.rv tests/contracts/stdlib/unicode.rv --filter test_unicode_hangul_forms
+```
+
+The second command checks all 11,172 modern Hangul syllables.
+[The normalization tests](../tests/contracts/stdlib/unicode.rv) also
+put combining marks in descending order and check that marks of equal
+class keep their order. A ligature can have the same compatibility
+form as two letters and still be canonically distinct. The UTF-16
+cases insert a broken pair after a prefix whose byte, code unit and
+scalar lengths differ. The error position must count code units.
+
+Run `python3 tools/contracts.py stdlib.text --stage 2 --from-input 0 --cases 65`
+to try all 65 control characters. The [text tests](../tests/contracts/stdlib/text.rv)
+compare short and long search lists, including invalid scalar values.
+They check repeated and overlapping delimiters, marker truncation,
+mixed indentation and escaping an existing HTML entity. Replay input
+`1` to check a 4,096-digit field and rejection of one extra digit of
+padding.
+
 ## Check display columns
 
 ```sh

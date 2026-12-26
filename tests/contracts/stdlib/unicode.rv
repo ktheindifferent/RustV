@@ -228,3 +228,111 @@ fn test_unicode_column_cuts() -> result<unit> {
         ok(())
     })
 }
+
+fn test_unicode_hangul_forms() -> result<unit> {
+    trials(|n| {
+        // Consecutive inputs 0..11172 enumerate modern syllables in
+        // order, with 28 possible endings for each leading pair.
+        let index = n % 11172;
+        let syllable = option_ok_or(text.from_codepoint(0xac00+index),"Hangul scalar")?;
+        let lead = 0x1100+index/588;
+        let vowel = 0x1161+(index/28)%21;
+        let tail = index%28;
+        let mut points = [lead,vowel];
+        if tail != 0 { push(points,0x11a7+tail); }
+        let jamo = option_ok_or(text.from_codepoints(points),"Hangul jamo")?;
+        for form in ["nfc","NfKc"] {
+            test.equal(u.normalize(jamo,form)?,syllable);
+            test.expect(u.is_normalized(syllable,form)?,"composed syllable");
+            test.expect(!u.is_normalized(jamo,form)?,"uncomposed jamo");
+        }
+        for form in ["NFD","nfkd"] {
+            test.equal(u.normalize(syllable,form)?,jamo);
+            test.expect(u.is_normalized(jamo,form)?,"decomposed jamo");
+            test.expect(!u.is_normalized(syllable,form)?,"composed input");
+        }
+        test.expect(u.equivalent(syllable,jamo),"syllable changed");
+        // An intervening nonstarter blocks composition of the pair.
+        let marks = option_ok_or(text.from_codepoints([lead,0x301,vowel]),"marked jamo")?;
+        test.equal(u.normalize(marks,"NFC")?,marks);
+        test.expect(!u.equivalent(syllable,marks),"missing mark");
+        ok(())
+    })
+}
+
+fn test_unicode_mark_order() -> result<unit> {
+    trials(|n| {
+        // Classes 202, 230 and 232. At class 230, preserve input order.
+        // A mark which composed no longer blocks the next mark.
+        let (above,starter,rest) = [
+            ("\u{30a}\u{301}","\u{1fa}",""),
+            ("\u{301}\u{30a}","Á","\u{30a}"),
+            ("\u{30b}\u{30a}","A","\u{30b}\u{30a}"),
+            ("\u{30a}\u{301}\u{300}","\u{1fa}","\u{300}")
+        ][n%4];
+        let below = text.repeat("\u{327}",draw(n,0)%8);
+        let after = text.repeat("\u{315}",draw(n,1)%8);
+        let raw = "\u{315}\u{300}\u{301}\u{327}A"+after+above+below;
+        let ordered = "\u{327}\u{300}\u{301}\u{315}";
+        let decomposed = ordered+"A"+below+above+after;
+        let composed = ordered+starter+below+rest+after;
+        for form in ["NFC","NFD","NFKC","NFKD"] {
+            let expected = if form == "NFC" || form == "NFKC" { composed } else { decomposed };
+            test.equal(u.normalize(raw,form)?,expected);
+            test.expect(!u.is_normalized(raw,form)?,"unordered leading marks");
+            test.expect(u.is_normalized(expected,form)?,"ordered marks");
+        }
+        test.expect(u.equivalent(raw,composed),"mark order");
+        test.expect(!u.equivalent("A","B"),"distinct starters");
+        let suffix = "\u{212b}ﬁ①";
+        test.equal(u.normalize(raw+suffix,"NFC")?,composed+"Åﬁ①");
+        test.equal(u.normalize(raw+suffix,"NFKC")?,composed+"Åfi1");
+        test.expect(!u.equivalent(suffix,"Åfi1"),"compatibility mapping used as canonical");
+        let bad = [""," NFC","NFC\0","NFKD ","NF"+int_text(n)][n%5];
+        let reason = "expected normalization form NFC, NFD, NFKC or NFKD";
+        test.equal(u.normalize(raw,bad),err(reason));
+        test.equal(u.is_normalized(raw,bad),err(reason));
+        ok(())
+    })
+}
+
+fn test_unicode_pair_errors() -> result<unit> {
+    trials(|n| {
+        let pair = n%0x100000;
+        let high = option_ok_or(to_u16(0xd800+pair/1024),"high surrogate")?;
+        let low = option_ok_or(to_u16(0xdc00+pair%1024),"low surrogate")?;
+        let scalar = option_ok_or(text.from_codepoint(0x10000+pair),"supplementary scalar")?;
+        let count = draw(n,0)%8;
+        let prefix = text.repeat("🌱a",count);
+        let at = 3*count;
+        let pos = 5*count;
+        let mut words = u.utf16(prefix);
+        test.equal(list_len(words),at);
+        let mut broken = words;
+        push(broken,low);
+        test.equal(u.from_utf16(broken),err(f"unpaired low surrogate at unit {at}"));
+        push(words,high);
+        let problem = f"unpaired high surrogate at unit {at}";
+        test.equal(u.from_utf16(words),err(problem));
+        for wrong in [0xd7ffu16,high,0xe000u16,0xffffu16] {
+            let mut invalid = words;
+            push(invalid,wrong);
+            push(invalid,low);
+            test.equal(u.from_utf16(invalid),err(problem));
+        }
+        push(words,low);
+        let value = prefix+scalar;
+        test.equal(u.from_utf16(words)?,value);
+        test.equal(u.utf16(value),words);
+        test.equal(u.utf16_len(value),at+2);
+        test.equal(u.utf16_index(value,pos),some(at));
+        for i in 1..4 { test.equal(u.utf16_index(value,pos+i),none()); }
+        test.equal(u.utf16_index(value,pos+4),some(at+2));
+        test.equal(u.utf16_index(value,pos+5),none());
+        test.equal(u.utf16_offset(value,at),some(pos));
+        test.equal(u.utf16_offset(value,at+1),none());
+        test.equal(u.utf16_offset(value,at+2),some(pos+4));
+        test.equal(u.utf16_offset(value,at+3),none());
+        ok(())
+    })
+}

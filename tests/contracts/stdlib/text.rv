@@ -617,3 +617,123 @@ fn test_text_whitespace_boundaries() -> result<unit> {
         ok(())
     })
 }
+
+fn test_text_scalar_membership() -> result<unit> {
+    trials(|n| {
+        let at = n%65;
+        let point = if at < 32 { at } else { at+95 };
+        let ch = option_ok_or(t.from_codepoint(point),"control scalar")?;
+        let value = "A🌱"+ch+"雪";
+        let others = [0xd800,0xdfff,0x110000,0x100000041,MAX_INT];
+        test.expect(!t.contains_any(value,[]),"empty search");
+        test.expect(!t.contains_any(value,others),"invalid scalar matched");
+        test.expect(t.contains_any(value,[0xd800,point,0xdfff,point]),"short search");
+        test.expect(t.contains_any(value,[point,0xd800,point,0xdfff,MAX_INT]),"long search");
+        let choices = [point,n,0x96ea,65,0x1f331,0x10ffff,0x110000,MAX_INT];
+        let mut wanted = list<int>();
+        let mut hit = false;
+        for i in 0..draw(n,0)%16 {
+            let c = choices[draw(n,i+1)%8];
+            push(wanted,c);
+            hit = hit || c == point || c == 0x96ea || c == 65 || c == 0x1f331;
+        }
+        test.equal(t.contains_any(value,wanted),hit);
+        test.expect(t.has_control_except(value,"雪A"),"control skipped");
+        test.expect(!t.has_control_except(value,ch+ch+"🌱"),"allowed control");
+        test.equal(t.codepoint(ch),some(point));
+        test.equal(t.codepoint(value),none());
+        test.equal(t.from_codepoints([point,others[n%5],65]),none());
+        test.equal(t.from_codepoint(others[n%5]),none());
+        test.equal(t.slice_chars(value,2,1),none());
+        test.equal(t.replace_chars(value,0,MAX_INT,ch),none());
+        test.equal(t.split_at_char(value,5),none());
+        for i in 2..5 { test.equal(t.char_index(value,i),none()); }
+        test.equal(t.char_index(value,5),some(2));
+        test.equal(t.char_index(value,MAX_INT),none());
+        test.equal(t.char_at(value,4),none());
+        ok(())
+    })
+}
+
+fn test_text_markup_and_edges() -> result<unit> {
+    trials(|n| {
+        let plain = ["<",">","&","\"","'","🌱","e\u{301}","\0","&lt;"];
+        let escaped = ["&lt;","&gt;","&amp;","&quot;","&#39;","🌱","e\u{301}","\0","&amp;lt;"];
+        let mut value = "";
+        let mut expected = "";
+        for i in 0..n%32 {
+            let k = draw(n,i)%9;
+            text_append(value,plain[k]);
+            text_append(expected,escaped[k]);
+        }
+        test.equal(t.escape_html(value),expected);
+        let edge = plain[draw(n,33)%9];
+        test.equal(t.strip_edges(edge+value+edge,edge,edge)?,value);
+        let error = "unexpected string boundaries";
+        test.equal(t.strip_edges(edge,edge,edge),err(error));
+        test.equal(t.strip_edges(edge,"@",""),err(error));
+        test.equal(t.strip_edges(edge,"","@"),err(error));
+        test.equal(t.strip_extension(value),value);
+        test.equal(t.strip_extension(value+".雪.🌱"),value+".雪");
+        test.equal(t.strip_prefix(value,"@"),none());
+        test.equal(t.strip_suffix(value,"@"),none());
+        test.equal(t.first_segment(value,"@"),value);
+        test.equal(t.last_segment(value,"@"),value);
+        test.equal(t.split_once(value,"@"),err("missing separator \"@\""));
+        test.equal(t.rsplit_once(value,"@"),none());
+        let middle = int_text(n);
+        test.expect(t.portable_name("a_"+middle+".雪"),"portable name");
+        for special in ["",".","..",middle+"/b",middle+"\0"] {
+            test.expect(!t.portable_name(special),"ambiguous path component");
+        }
+        ok(())
+    })
+}
+
+fn test_text_layout_limits() -> result<unit> {
+    trials(|n| {
+        let spaces = t.repeat(" ",n%9);
+        let prefix = "\t"+spaces;
+        let indented = prefix+"\u{2003}a\r\n \n"+prefix+" b\n";
+        test.equal(t.dedent(indented),"\u{2003}a\r\n \n b\n");
+        let mixed = prefix+"a\n b\n";
+        test.equal(t.dedent(mixed),mixed);
+        test.equal(t.dedent("\t\n"+spaces),"\t\n"+spaces);
+        let count = 1+draw(n,0)%16;
+        let limit = n%8;
+        let lines = "  a  "+t.repeat("\r\n",count)+"b\t";
+        let breaks = if count <= limit+1 { count } else { limit+1 };
+        test.equal(t.clean_lines(lines,limit),"a"+t.repeat("\n",breaks)+"b");
+        test.equal(t.clean_lines(lines,MAX_INT),"a"+t.repeat("\n",count)+"b");
+        test.equal(t.wrap(lines,0),err("wrap width must be positive"));
+        let width = n%6;
+        let markers = ["","🌱","🌱e","🌱e\u{301}","🌱e\u{301}.","🌱e\u{301}.."];
+        test.equal(t.ellipsize("abcdef",width,markers[5]),markers[width]);
+        test.equal(t.ellipsize("abcdef",6,markers[5]),"abcdef");
+        ok(())
+    })
+}
+
+fn test_text_radix_bounds() -> result<unit> {
+    trials(|n| {
+        let base = n%35+2;
+        let bad = [0,1,37,MAX_INT][draw(n,0)%4];
+        let message = "expected a base from 2 to 36 and a width up to 4096";
+        test.equal(t.radix(n,bad,0,false),err(message));
+        test.equal(t.radix(n,base,4097,true),err(message));
+        test.equal(t.radix(n,base,MAX_INT,false),err(message));
+        test.equal(t.parse_radix("0",bad),none());
+        for input in ["","+","++1","-1","1_0","0\0"] {
+            test.equal(t.parse_radix(input,base),none());
+        }
+        let last = t.radix(MAX_INT,base,0,n%2 == 0)?;
+        test.equal(t.parse_radix("+"+last,base),some(MAX_INT));
+        test.equal(t.parse_radix(last+"0",base),none());
+        if n < 2 {
+            let long = t.radix(n,base,4096,false)?;
+            test.equal(long,t.repeat("0",4095)+int_text(n));
+            test.equal(t.parse_radix(long,base),some(n));
+        }
+        ok(())
+    })
+}
