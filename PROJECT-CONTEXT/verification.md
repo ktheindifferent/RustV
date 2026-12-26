@@ -195,6 +195,12 @@ timers. OS file caches, machine load and unrelated changes between commits
 affect the results. These measurements cover the source SDK, excluding
 manual generation, platform packaging and builds of user programs.
 
+To compare native record profiles at the same revision, run once with
+`--target compiler` and once with `--target direct-sdk` using equal
+`--jobs`. Use a revision that provides both targets. Verify the JSON
+`target` field before comparing. The direct run checks for a separate
+installed compiler, absence of Serde artifacts and no companion build.
+
 ## Repeated optimized builds
 
 The generated Lantern check library uses a temporary directory so parallel or failed builds cannot replace the published interface prematurely. The Make rule remaps that source path before invoking Rust's code generator. Without remapping, two builds of identical inputs differed in `librustv_visual_check.rmeta`, `librustv_visual_check.rlib` and their entries in `sdk.version`. Run `python3 tests/compiler/generated_sources.py` to rebuild the pair with a fresh directory and compare both outputs byte for byte.

@@ -22,7 +22,7 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).digest()
 
 
-def measure(commit, jobs, directory):
+def measure(commit, jobs, directory, target="compiler"):
     # Archive extraction is independent of the current checkout and outside
     # the timed region. Start with empty Cargo targets and no SDK outputs.
     with subprocess.Popen(["git", "archive", commit], cwd=ROOT, stdout=subprocess.PIPE) as source:
@@ -34,13 +34,16 @@ def measure(commit, jobs, directory):
         env.pop(key, None)
     env["TMPDIR"] = str(directory / "tmp")
     (directory / "tmp").mkdir()
-    exe = directory / "build/rustv1"
+    sdk = directory / "build"
+    if target == "direct-sdk":
+        sdk = sdk / "direct-sdk"
+    exe = sdk / ("rustv" if target == "direct-sdk" else "rustv1")
     result = {}
 
     def build(name):
         before = resource.getrusage(resource.RUSAGE_CHILDREN)
         start = time.monotonic()
-        subprocess.run(["make", f"-j{jobs}", "compiler"], cwd=directory, env=env, stdout=sys.stderr, check=True)
+        subprocess.run(["make", f"-j{jobs}", target], cwd=directory, env=env, stdout=sys.stderr, check=True)
         elapsed = time.monotonic() - start
         after = resource.getrusage(resource.RUSAGE_CHILDREN)
         result[name] = {
@@ -51,9 +54,17 @@ def measure(commit, jobs, directory):
 
     build("clean")
     executable = digest(exe)
+    version = digest(sdk / "sdk.version")
+    if target == "direct-sdk":
+        if (directory / "build/librustv_modules.rlib").exists():
+            raise RuntimeError("direct build also compiled the host SDK")
+        if any((sdk / "stdlib-deps").glob("*serde*")):
+            raise RuntimeError("unexpected Serde library in direct SDK")
     build("unchanged")
     if executable != digest(exe):
         raise RuntimeError("unchanged build changed the compiler")
+    if version != digest(sdk / "sdk.version"):
+        raise RuntimeError("unchanged build changed the SDK identity")
     # The compiler itself embeds binary.rv for synchronous hosts. An
     # edit to csv.rv rebuilds the library alone. Verify both outcomes.
     for name, stage in [("csv", "library_edit"), ("binary", "embedded_edit")]:
@@ -77,14 +88,16 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--revision", default="HEAD", help="trusted local commit to build")
     parser.add_argument("--jobs", type=int, default=4)
+    parser.add_argument("--target", choices=("compiler", "direct-sdk"), default="compiler",
+                        help="choose the native SDK build to measure (default: compiler)")
     args = parser.parse_args()
     if args.jobs < 1:
         parser.error("provide a positive job count")
     commit = git("rev-parse", "--verify", "--end-of-options", args.revision + "^{commit}")
     (ROOT / "build").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="sdk-benchmark-", dir=ROOT / "build") as temp:
-        data = measure(commit, args.jobs, Path(temp))
-    print(json.dumps({"revision": commit, "jobs": args.jobs, "builds": data,
+        data = measure(commit, args.jobs, Path(temp), args.target)
+    print(json.dumps({"revision": commit, "jobs": args.jobs, "target": args.target, "builds": data,
                       "rustc": subprocess.check_output(["rustc", "--version"], text=True).strip()}, indent=2))
 
 
