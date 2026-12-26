@@ -826,29 +826,69 @@ pub(super) fn link(backend: &mut Command, sdk: &Path, tests: bool) -> Result<()>
     library(backend, "rustv_modules", &sdk.join("librustv_modules.rlib"))?;
     let libraries = fs::read_to_string(sdk.join("packages/host-libraries.txt"))
         .map_err(|e| format!("missing native host library manifest: {e}"))?;
-    // The direct SDK explicitly marks its record interface. A missing
-    // Serde library in a normal host manifest is still an error.
-    let (mut required, libraries) = match libraries.strip_prefix("records direct\n") {
-        Some(entries) => (std::collections::BTreeSet::from(["url"]), entries),
-        None => (std::collections::BTreeSet::from(["serde", "serde_json", "url"]), libraries.as_str()),
-    };
-    for line in libraries.lines() {
-        let (name, file) = line
-            .split_once(' ')
-            .ok_or("invalid native host library manifest")?;
-        if !required.remove(name) || !valid_library(file, name) {
-            return Err(format!("invalid native host library {name}"));
-        }
-        library(backend, name, &sdk.join("stdlib-deps").join(file))?;
-    }
-    if !required.is_empty() {
-        return Err("incomplete native host library manifest".into());
+    for (name, file) in host_libraries(&libraries)? {
+        library(backend, &name, &sdk.join("stdlib-deps").join(file))?;
     }
     Ok(())
 }
 
+#[cfg(rv_scanner)]
+fn host_libraries(libraries: &str) -> Result<Vec<(String, String)>> {
+    super::scanner::rv_host_libraries(libraries.to_owned()).map(|rows| rows.into_vec())
+}
+
+// Independent seed for compiler/targets.rv. Only a marked direct kit may
+// omit both host serialization libraries.
+#[cfg(not(rv_scanner))]
+fn host_libraries(libraries: &str) -> Result<Vec<(String, String)>> {
+    let mut rows = libraries.lines().peekable();
+    let mut required = if rows.next_if_eq(&"records direct").is_some() {
+        std::collections::BTreeSet::from(["url"])
+    } else {
+        std::collections::BTreeSet::from(["serde", "serde_json", "url"])
+    };
+    let mut files = Vec::new();
+    for row in rows {
+        let (name, file) = row.split_once(' ').ok_or("invalid native host library manifest")?;
+        if !required.remove(name) || !valid_library(file, name) {
+            return Err(format!("invalid native host library {name}"));
+        }
+        files.push((name.to_owned(), file.to_owned()));
+    }
+    if !required.is_empty() {
+        return Err("incomplete native host library manifest".into());
+    }
+    Ok(files)
+}
+
+#[cfg(rv_scanner)]
+fn valid_library(file: &str, name: &str) -> bool {
+    super::scanner::rv_native_artifact(file.to_owned(), name.to_owned())
+}
+
+#[cfg(not(rv_scanner))]
 fn valid_library(file: &str, name: &str) -> bool {
     file.strip_prefix(&format!("lib{name}-"))
         .and_then(|n| n.strip_suffix(".rlib"))
         .is_some_and(|hash| !hash.is_empty() && hash.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+#[cfg(test)]
+mod host_tests {
+    use super::*;
+
+    #[test]
+    fn record_profiles_are_explicit_and_complete() {
+        let url = "url liburl-123.a.rlib";
+        assert!(host_libraries(&format!("records direct\n{url}\n")).is_err());
+        let url = "url liburl-ABC07.rlib";
+        let serde = "serde libserde-a.rlib\nserde_json libserde_json-0.rlib";
+        let direct = format!("records direct\r\n{url}\r\n");
+        assert_eq!(host_libraries(&direct).unwrap(), [("url".into(), "liburl-ABC07.rlib".into())]);
+        assert_eq!(host_libraries(&format!("{url}\n{serde}")).unwrap().len(), 3);
+        assert!(host_libraries(url).is_err());
+        assert!(host_libraries(&format!("{direct}{serde}")).is_err());
+        assert!(host_libraries(&format!("{direct}{url}")).is_err());
+        assert!(host_libraries(&format!("{serde}\nurl ../liburl-0.rlib")).is_err());
+    }
 }

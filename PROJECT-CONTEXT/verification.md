@@ -165,7 +165,10 @@ Run `make check-direct-sdk` to compile the workspace without Serde and run
 typed records and compressed snapshots with `build/direct-sdk/rustv`.
 `tools/build_std.py --direct-records` rejects Serde build artifacts.
 The first line of its private host manifest is `records direct` so the driver
-still rejects missing libraries in an unmarked host kit. Build the normal
+still rejects missing libraries in an unmarked host kit. The RustV reader in
+`compiler/targets.rv` validates the full list before opening any artifact.
+Check `python3 tools/contracts.py compiler.dispatch` and compare the
+`synchronous::host_tests` seed in `bootstrap/synchronous.rs`. Build the normal
 profile with `make compiler` and check `python3 tests/library/json_snapshots.py`
 for Rust host interoperability. The targets share generated sources and
 keep separate library identities and search paths.

@@ -20,3 +20,49 @@ fn target_access(text modes, int column, text component, bool graphics, bool lan
     }
     ""
 }
+
+// A host library is a single Cargo artifact name. Checking the complete
+// hexadecimal suffix keeps paths and unversioned files out of the SDK link.
+fn native_artifact(text file, text name) -> bool {
+    let prefix = "lib" + name + "-";
+    let size = utf8.byte_len(file);
+    let start = utf8.byte_len(prefix);
+    if size <= start + 5 || !utf8.starts_with(file,prefix) || !utf8.ends_with(file,".rlib") {
+        return false;
+    }
+    for i in start..size-5 {
+        let c = text_byte_at(file,i);
+        if (c < 48 || c > 57) && (c < 65 || c > 70) && (c < 97 || c > 102) { return false; }
+    }
+    true
+}
+
+// An unmarked kit must supply all Rust host libraries. Only a direct record
+// kit can omit the Serde libraries. Validate the list before linking any file.
+fn host_libraries(text source) -> result<list<(text,text)>> {
+    let lines = utf8.lines(source);
+    let mut required = set<text>();
+    set_insert(required,"url");
+    let mut start = 0;
+    if list_len(lines) > 0 && lines[0] == "records direct" {
+        start = 1;
+    } else {
+        set_insert(required,"serde");
+        set_insert(required,"serde_json");
+    }
+    let mut files = list<(text,text)>();
+    for i in start..list_len(lines) {
+        if let ok(pair) = utf8.split_once(lines[i]," ") {
+            let name = pair[0];
+            if !set_contains(required,name) || !native_artifact(pair[1],name) {
+                return err("invalid native host library " + name);
+            }
+            set_remove(required,name);
+            push(files,(name,pair[1]));
+        } else {
+            return err("invalid native host library manifest");
+        }
+    }
+    if set_len(required) != 0 { return err("incomplete native host library manifest"); }
+    ok(files)
+}

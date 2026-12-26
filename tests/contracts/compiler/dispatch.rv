@@ -177,3 +177,28 @@ fn test_compiler_embedded_imports() -> result<unit> {
         ok(())
     })
 }
+
+fn test_native_host_libraries() -> result<unit> {
+    trials(|n| {
+        let hash = "Afe" + int_text(n);
+        let file = "liburl-"+hash+".rlib";
+        let url = "url "+file+"\n";
+        let marker = "records direct\n";
+        let serde = "serde libserde-a.rlib\nserde_json libserde_json-02F.rlib\n";
+        test.expect(native_artifact(file,"url"),"canonical artifact");
+        test.equal(host_libraries(marker+url),ok([("url",file)]));
+        test.equal(host_libraries("records direct\r\nurl "+file+"\r\n"),ok([("url",file)]));
+        test.equal(host_libraries(url+serde),ok([("url",file),("serde","libserde-a.rlib"),
+            ("serde_json","libserde_json-02F.rlib")]));
+        for bad in ["",url,serde,marker,marker+serde,marker+url+url,marker+marker+url,
+                    url+marker,url+serde+"\n",url+serde+"unknown libunknown-b.rlib"] {
+            test.expect(is_err(host_libraries(bad)),"incomplete or ambiguous library list");
+        }
+        for bad in ["liburl-.rlib","liburl-aZ.rlib","../"+file,file+".bak","liburl-ä.rlib",
+                    "liburl-../"+hash+".rlib","liburl-1/2.rlib","libother-0.rlib",file+" "] {
+            test.expect(!native_artifact(bad,"url"),"exact basename and full hash");
+            test.equal(host_libraries(marker+"url "+bad),err("invalid native host library url"));
+        }
+        ok(())
+    })
+}
