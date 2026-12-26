@@ -26,7 +26,7 @@ LIBRARIES = {"rustv_std", "rustv_modules"}
 # Primary emit-module targets. The full SDK also builds the HTTP server
 # and SQL Server. Check both lists in tests/compiler/generated_sources.py.
 CORE_MODULES = (
-    "algorithms", "arduino", "atlas", "autodiff", "binary", "buffer", "cli", "collections",
+    "algorithms", "arduino", "atlas", "autodiff", "binary", "buffer", "cli", "collections", "crypto",
     "csv_file", "cuid", "datagrid", "db", "devices", "disk", "docopt", "dotenv", "dsp", "editing",
     "elf", "encoding", "env", "error_context", "fat", "firmware", "forms", "fs", "fs_stream",
     "geo", "glob", "graph", "grid", "history", "html", "http_client", "http_stream", "ids",
@@ -78,6 +78,8 @@ def build_drivers(sdk, target, host, version, *, headless=False):
         sources = [core_source(name)]
         if name == "cli":
             sources.extend(sorted((ROOT / "core/cli").glob("cli_*.rv")))
+        if name == "crypto":
+            sources.append(core_source("encoding_aes"))
         if name == "cuid":
             sources.extend([ROOT / "core/ids/cuid_state.rv", ROOT / "core/hash/sha3.rv"])
         if name == "url":

@@ -39,6 +39,12 @@ def main():
     assert {"http.request", "http.query", "http.set_header", "http.send", "http.json_body",
             "http.read_json", "http.get", "http.get_retry", "http.get_retry_all", "http.link",
             "http.get_text", "http.get_public_bytes"} <= set(functions["http"]["rustv"])
+    assert "encoding.open_aes256_gcm" in functions["encoding"]["rustv"]
+    assert not functions["encoding"]["other"]
+    assert len(functions["crypto"]["rustv"]) == 11 and not functions["crypto"]["other"]
+    assert not {"crypto.SigningKey", "crypto.Sealed"} & {item["name"] for item in api}
+    assert records["crypto.Sealed"] == ["bytes nonce", "bytes data"]
+    assert not records.get("crypto.SigningKey")
     assert {"encoding.bytes", "encoding.text", "encoding.base64", "encoding.hex", "encoding.sha1",
             "encoding.sha1_parts", "encoding.sha1_bucket", "encoding.sha256",
             "encoding.sha256_parts", "encoding.u64_le", "encoding.uint_le", "encoding.uint_be",

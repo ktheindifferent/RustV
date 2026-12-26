@@ -13,24 +13,6 @@ use aws_lc_rs::{
 use rustv_std::worker;
 use std::sync::Arc;
 
-pub async fn rv_random_bytes(count: u64) -> Result<Arc<[u8]>, String> {
-    if count > 16 * 1024 * 1024 {
-        return Err("random byte request exceeds 16 MiB".into());
-    }
-    worker(move || {
-        let mut bytes = vec![0; count as usize];
-        rand::fill(&mut bytes).map_err(|_| "random source unavailable")?;
-        Ok(Arc::from(bytes))
-    })
-    .await
-}
-
-#[derive(Clone)]
-pub struct Sealed {
-    pub p_nonce: Arc<[u8]>,
-    pub p_data: Arc<[u8]>,
-}
-
 fn aes_key(bytes: &[u8]) -> Result<RandomizedNonceKey, String> {
     if bytes.len() != 32 {
         return Err("AES-256-GCM needs a 32-byte key".into());
@@ -71,67 +53,77 @@ pub(super) fn open_bytes(
     Ok(data)
 }
 
-pub async fn rv_seal(
-    key: Arc<[u8]>,
-    plaintext: Arc<[u8]>,
-    associated: Arc<[u8]>,
-) -> Result<Sealed, String> {
-    worker(move || {
-        let (nonce, data) = seal_bytes(&key, plaintext.to_vec(), &associated)?;
-        Ok(Sealed {
-            p_nonce: nonce.into(),
-            p_data: data.into(),
-        })
-    })
-    .await
-}
+// The synchronous vault and the async SDK both use the provider above.
+// Only the latter schedules workers. Keep secret key storage in AWS-LC.
+#[allow(unused, nonstandard_style)]
+mod sdk {
+    use crate as rustv_modules;
+    use rustv_std::prelude::*;
 
-pub async fn rv_open(
-    key: Arc<[u8]>,
-    nonce: Arc<[u8]>,
-    data: Arc<[u8]>,
-    associated: Arc<[u8]>,
-) -> Result<Arc<[u8]>, String> {
-    worker(move || open_bytes(&key, &nonce, data.to_vec(), &associated).map(Arc::from)).await
-}
+    pub(crate) type rv_ProviderKey = std::sync::Arc<super::Ed25519KeyPair>;
 
-#[derive(Clone)]
-pub struct SigningKey(Arc<Ed25519KeyPair>);
+    mod host {
+        use super::super::*;
+        type Bytes = Arc<[u8]>;
 
-pub async fn rv_signing_key() -> Result<SigningKey, String> {
-    Ed25519KeyPair::generate()
-        .map(|key| SigningKey(Arc::new(key)))
-        .map_err(|_| "Ed25519 key generation failed".into())
-}
+        pub(super) async fn rv_fill_random(count: u64) -> Option<Bytes> {
+            worker(move || {
+                let mut data = vec![0; count as usize];
+                rand::fill(&mut data).ok()?;
+                Some(Arc::from(data))
+            })
+            .await
+        }
 
-pub async fn rv_signing_key_from_seed(seed: Arc<[u8]>) -> Result<SigningKey, String> {
-    if seed.len() != 32 {
-        return Err("Ed25519 needs a 32-byte seed".into());
+        pub(super) async fn rv_encrypt(
+            key: Bytes, plaintext: Bytes, associated: Bytes,
+        ) -> Result<(Bytes, Bytes), String> {
+            worker(move || {
+                let (nonce, data) = seal_bytes(&key, plaintext.to_vec(), &associated)?;
+                Ok((nonce.into(), data.into()))
+            })
+            .await
+        }
+
+        pub(super) async fn rv_decrypt(
+            key: Bytes, nonce: Bytes, sealed: Bytes, associated: Bytes,
+        ) -> Result<Bytes, String> {
+            worker(move || open_bytes(&key, &nonce, sealed.to_vec(), &associated).map(Arc::from))
+                .await
+        }
+
+        pub(super) async fn rv_keypair(
+            seed: Option<Bytes>,
+        ) -> Option<(Arc<Ed25519KeyPair>, Bytes)> {
+            let key = match seed {
+                Some(seed) => Ed25519KeyPair::from_seed_unchecked(&seed).ok()?,
+                None => Ed25519KeyPair::generate().ok()?,
+            };
+            let public = Arc::from(key.public_key().as_ref());
+            Some((Arc::new(key), public))
+        }
+
+        pub(super) async fn rv_signature(
+            key: Arc<Ed25519KeyPair>, data: Bytes,
+        ) -> Option<Bytes> {
+            worker(move || key.try_sign(&data).ok().map(|s| Arc::from(s.as_ref()))).await
+        }
+
+        pub(super) async fn rv_verify_signature(public: Bytes, data: Bytes, proof: Bytes) -> bool {
+            worker(move || {
+                UnparsedPublicKey::new(&ED25519, public).verify(&data, &proof).is_ok()
+            })
+            .await
+        }
     }
-    Ed25519KeyPair::from_seed_unchecked(&seed)
-        .map(|key| SigningKey(Arc::new(key)))
-        .map_err(|_| "invalid Ed25519 seed".into())
+
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/crypto.rs"));
 }
 
-pub async fn rv_public_key(key: SigningKey) -> Arc<[u8]> {
-    Arc::from(key.0.public_key().as_ref())
-}
-
-pub async fn rv_sign(key: SigningKey, data: Arc<[u8]>) -> Result<Arc<[u8]>, String> {
-    worker(move || {
-        key.0
-            .try_sign(&data)
-            .map(|signature| Arc::from(signature.as_ref()))
-            .map_err(|_| "Ed25519 signing failed".into())
-    })
-    .await
-}
-
-pub async fn rv_verify(public_key: Arc<[u8]>, data: Arc<[u8]>, signature: Arc<[u8]>) -> bool {
-    worker(move || {
-        UnparsedPublicKey::new(&ED25519, public_key)
-            .verify(&data, &signature)
-            .is_ok()
-    })
-    .await
-}
+pub type Sealed = sdk::rv_Sealed;
+pub type SigningKey = sdk::rv_SigningKey;
+pub use sdk::{
+    rv_open, rv_public_key, rv_random_bytes, rv_seal, rv_sign, rv_signing_key,
+    rv_signing_key_from_seed, rv_verify,
+};
+pub(super) use sdk::rv_open_aes256_gcm;

@@ -123,13 +123,14 @@ def module_sources(source, directory, parent_paths):
         yield with_includes(path.read_text(), path.parent), selected
 
 
-RUSTV_MODULES = ("algorithms", "archive", "arduino", "atlas", "audio", "autodiff", "binary", "buffer", "bytes", "cli", "collections", "color", "csv", "datagrid", "db", "devices", "disk", "docopt", "dotenv", "dsp", "editing", "elf", "encoding", "env", "fat", "firmware", "forms", "fs", "geo", "glob", "graph", "grid", "hash", "history", "html", "http", "http_stream", "ids", "initrd", "io", "iter", "json", "layout", "log", "math", "matrix", "modbus", "mqtt", "mssql", "multipart", "music", "mysql", "navigation", "net", "neural", "numeric", "option", "packed", "parallel", "parquet", "pcm", "pe", "physics", "plot", "postgres", "qr", "random", "ranges", "raster", "regex", "resample", "result", "safetensors", "sensors", "seq", "source", "sse", "stats", "streams", "strokes", "task", "tensor", "terminal", "test", "time", "tokenizer", "toml", "text", "tracing", "transformer", "tween", "uefi", "ui", "unicode", "url", "uuid", "vision", "wav", "webapp", "wire", "xml")
+RUSTV_MODULES = ("algorithms", "archive", "arduino", "atlas", "audio", "autodiff", "binary", "buffer", "bytes", "cli", "collections", "color", "crypto", "csv", "datagrid", "db", "devices", "disk", "docopt", "dotenv", "dsp", "editing", "elf", "encoding", "env", "fat", "firmware", "forms", "fs", "geo", "glob", "graph", "grid", "hash", "history", "html", "http", "http_stream", "ids", "initrd", "io", "iter", "json", "layout", "log", "math", "matrix", "modbus", "mqtt", "mssql", "multipart", "music", "mysql", "navigation", "net", "neural", "numeric", "option", "packed", "parallel", "parquet", "pcm", "pe", "physics", "plot", "postgres", "qr", "random", "ranges", "raster", "regex", "resample", "result", "safetensors", "sensors", "seq", "source", "sse", "stats", "streams", "strokes", "task", "tensor", "terminal", "test", "time", "tokenizer", "toml", "text", "tracing", "transformer", "tween", "uefi", "ui", "unicode", "url", "uuid", "vision", "wav", "webapp", "wire", "xml")
 
 
 # These workers and codecs borrow callbacks, record metadata or streams.
 # Take the user-facing parameter names and types from the SDK adapter
 # while retaining the RustV implementation for source links and tests.
 ADAPTER_SIGNATURES = {
+    "encoding.open_aes256_gcm",
     "error.here", "error.trace",
     "sdl.load_wav", "sdl.save_wav", "sdl.audio_stream", "sdl.push_audio", "sdl.finish_audio",
     "sdl.remap_audio", "sdl.convert_audio",
@@ -223,6 +224,7 @@ ADAPTER_SIGNATURES = {
 # These RustV records replace read-only host results. Keep their fields
 # in the editor without exporting unchecked positional constructors.
 READ_ONLY = {"autodiff": ("Carry",),
+             "crypto": ("Sealed",),
              "http_stream": ("ResponseHead", "Received", "Response", "RequestBlock", "Upload"),
              "bytes": ("SplitPair", "AsciiRun", "AsciiRuns"), "cli": ("Diagnostic",), "csv": ("Dialect",),
              "color": ("Components", "Named", "Iteration", "Palette"), "navigation": ("Route",), "safetensors": ("Entry",), "tokenizer": ("Token",), "physics": ("Body", "Contact", "Event", "Hit"), "forms": ("Field", "Issue",), "layout": ("Scroll", "Row",), "ui": ("Control", "Event", "Line", "Placement", "Viewport", "Target", "Scrollbar", "Layer", "MenuRow", "Menu",), "webapp": ("Match", "ByteRange",), "devices": ("Poll", "Press", "Rotation", "Summary",), "wire": ("Batch",), "mqtt": ("Packet", "Batch", "Step",), "source": ("Token", "Section",), "firmware": ("Uf2",), "arduino": ("Profile", "Pin", "Serial", "Program",), "elf": ("Member", "Header", "Section", "Segment", "Plan",), "pe": ("Region", "Header",), "uefi": ("Summary",), "disk": ("Legacy", "Header",), "fat": ("Geometry", "Entry", "Report",), "neural": ("Gradient",), "seq": ("Partition",),
@@ -362,6 +364,7 @@ def rustv_sources():
     yield "encoding", ROOT / "core/hash/sha1_api.rv"
     yield "encoding", ROOT / "core/hash/sha256_api.rv"
     yield "encoding", ROOT / "core/bytes/utf8_convert.rv"
+    yield "encoding", ROOT / "core/crypto/encoding_aes.rv"
     yield "crypto", ROOT / "core/crypto/auth.rv"
     yield "ids", ROOT / "core/ids/object_id.rv"
     yield "ids", ROOT / "core/ids/cuid.rv"

@@ -1,0 +1,65 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Keep provider-owned key material opaque. Only the public half is
+// exposed to RustV callers. Copies share both immutable allocations.
+use std bytes;
+
+struct Sealed(bytes nonce, bytes data);
+struct SigningKey(private ProviderKey key, private bytes public);
+
+// Fill one bounded allocation using the system random source.
+host fn fill_random(int count) -> option<bytes>;
+// Have the provider choose a nonce and append a tag to the ciphertext.
+host fn encrypt(bytes key, bytes plaintext, bytes associated) -> result<(bytes,bytes)>;
+// Create a provider key and obtain its public bytes once.
+host fn keypair(option<bytes> seed) -> option<(ProviderKey,bytes)>;
+// Sign without exporting secret bytes from the provider.
+host fn signature(ProviderKey key, bytes data) -> option<bytes>;
+// Ask the provider to verify a correctly sized public key and signature.
+host fn verify_signature(bytes public_key, bytes data, bytes proof) -> bool;
+
+// Reject unbounded requests before dispatching a blocking worker.
+fn random_bytes(int count) -> result<bytes> {
+    if count > 16777216 { return err("random byte request exceeds 16 MiB"); }
+    let some(data) = fill_random(count) else { return err("random source unavailable"); };
+    ok(data)
+}
+
+// Return the fresh nonce separately from the authenticated ciphertext.
+fn seal(bytes key, bytes plaintext, bytes associated) -> result<Sealed> {
+    if bytes.len(key) != 32 { return err("AES-256-GCM needs a 32-byte key"); }
+    let (nonce,data) = encrypt(key,plaintext,associated)?;
+    ok(Sealed(nonce,data))
+}
+
+// Share the authenticated opening path with the encoding module.
+fn open(bytes key, bytes nonce, bytes data, bytes associated) -> result<bytes> {
+    open_aes256_gcm(key,nonce,data,associated)
+}
+
+// Generate a signing key without exposing the seed.
+fn signing_key() -> result<SigningKey> {
+    let some((key,public)) = keypair(none()) else { return err("Ed25519 key generation failed"); };
+    ok(SigningKey(key,public))
+}
+
+// Import an exact 32-byte seed. Longer expanded keys are invalid here.
+fn signing_key_from_seed(bytes seed) -> result<SigningKey> {
+    if bytes.len(seed) != 32 { return err("Ed25519 needs a 32-byte seed"); }
+    let some((key,public)) = keypair(some(seed)) else { return err("invalid Ed25519 seed"); };
+    ok(SigningKey(key,public))
+}
+
+// Return the immutable public bytes retained at key construction.
+fn public_key(SigningKey key) -> bytes { key.public }
+
+// Return a detached Ed25519 signature or report a provider error.
+fn sign(SigningKey key, bytes data) -> result<bytes> {
+    let some(proof) = signature(key.key,data) else { return err("Ed25519 signing failed"); };
+    ok(proof)
+}
+
+// Only fixed-size Ed25519 inputs reach a verification worker.
+fn verify(bytes public_key, bytes data, bytes signature) -> bool {
+    if bytes.len(public_key) != 32 || bytes.len(signature) != 64 { return false; }
+    verify_signature(public_key,data,signature)
+}

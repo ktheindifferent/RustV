@@ -177,7 +177,7 @@ IMPORT_INPUTS := $(wildcard tools/rust-import/src/*.rs) tools/rust-import/Cargo.
 IMPORT_INPUTS += stdlib/zip.rs stdlib/modules/hash/sha256_stream.rs build/library_archive.rs build/compression.rs
 
 # Modules built by the shared emit-module rule in mk/library.mk.
-CORE_MODULES := $(addprefix build/,$(addsuffix .rs,algorithms arduino atlas autodiff binary buffer cli collections \
+CORE_MODULES := $(addprefix build/,$(addsuffix .rs,algorithms arduino atlas autodiff binary buffer cli collections crypto \
     csv_file cuid datagrid db devices disk docopt dotenv dsp editing elf encoding env error_context fat firmware forms fs \
     fs_stream geo glob graph grid history html http http_client http_stream ids initrd io iter json json_records \
     layout log math matrix modbus mqtt mssql multipart music mysql navigation net neural numeric object_id option packed \

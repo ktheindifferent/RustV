@@ -31,7 +31,7 @@ pub fn rv_open_aes256_gcm(
     sealed: Arc<[u8]>,
     associated: Arc<[u8]>,
 ) -> TaskFuture<Result<Arc<[u8]>, String>> {
-    Box::pin(super::crypto::rv_open(key, nonce, sealed, associated))
+    Box::pin(super::crypto::rv_open_aes256_gcm(key, nonce, sealed, associated))
 }
 
 // The synchronous module reads borrowed file chunks with no asynchronous
