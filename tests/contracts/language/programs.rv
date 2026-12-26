@@ -35,6 +35,66 @@ fn formula_source(Formula pattern) -> text {
     text_join(tokens, " ")
 }
 
+// Test partially folded trees. The two halves of a rotation are
+// constant, but the final XOR and the Boolean trace use the input.
+struct FoldSample(int width, int a, int b, int count);
+
+fn fold_sample(int id) -> FoldSample {
+    let width = [8,16,32,64][id%4];
+    let limit = MAX_INT >> (64-width);
+    let slot = id/4;
+    let count = [0,1,width-1,width,width+1,MAX_INT][slot%6];
+    let a = if slot == 0 { 0 } else if slot == 1 { limit } else { draw(id,31)&limit };
+    let b = if slot == 2 { a } else { draw(id,32)&limit };
+    FoldSample(width,a,if b == 0 { 1 } else { b },count)
+}
+
+fn fold_program() -> text {
+    let mut source = "fn arm(int id, int n) -> bool {\n"+
+        "    print(\"arm\"+int_text(id)); (n/48)%2 == id\n}\n"+
+        "fn rotated(int n) -> result<unit> {\n    match n%48 {\n";
+    for id in 0..48 {
+        let item = fold_sample(id);
+        let width = item.width;
+        let suffix = if width == 64 { "" } else { "u"+int_text(width) };
+        let a = int_text(item.a)+suffix;
+        let b = int_text(item.b)+suffix;
+        let shift = item.count;
+        let back = width-shift%width;
+        let limit = MAX_INT >> (64-width);
+        let input = if width == 64 { "n" } else {
+            f"option_ok_or(to_{suffix}(n & {limit}),\"narrowing\")?"
+        };
+        // Quotient and remainder recover the original numerator. All
+        // intermediate values fit even with the largest numerator.
+        let value = f"(({a}/{b}*{b}+{a}%{b}) << {shift}) | ({a} >> {back})";
+        let truth = f"({a} < {b} && arm(0,n)) || ({a} >= {b} && arm(1,n))";
+        source += "        "+int_text(id)+" {\n"+
+            f"            let value = ({value}) ^ {input};\n"+
+            f"            let checked = {truth};\n"+
+            "            print(f\"{value} {checked}\");\n        }\n";
+    }
+    source+"        _ { return err(\"rotation selector\"); }\n    }\n    ok(())\n}\n"
+}
+
+// Move each set bit independently, without reconstructing the
+// child's shifts, divisions or comparison expression.
+fn check_fold_trace(list<text> lines, int pos, int n) -> result<unit> {
+    let item = fold_sample(n%48);
+    let width = item.width;
+    let mut expected = n & (MAX_INT >> (64-width));
+    for bit in 0..width {
+        if (item.a & (1<<bit)) != 0 {
+            expected ^= 1<<((bit+item.count%width)%width);
+        }
+    }
+    let branch = if item.a < item.b { 0 } else { 1 };
+    let truth = if (n/48)%2 == branch { "true" } else { "false" };
+    test.equal(list_get(lines,pos),some("arm"+int_text(branch)));
+    test.equal(list_get(lines,pos+1),some(int_text(expected)+" "+truth));
+    ok(())
+}
+
 fn program_source() -> text {
     let mut source = "fn observe(int i, int v) -> int { print(int_text(i)); v }\n" +
                      "fn evaluate(int n) -> int {\n    match n % " + int_text(EXPRESSION_COUNT) + " {\n";
@@ -44,7 +104,7 @@ fn program_source() -> text {
     source += "        _ { 0 }\n    }\n}\n" +
               "fn main() -> result<unit> {\n    for arg in args() {\n" +
               "        let n = parse_int(path_text(arg)?)?;\n" +
-              "        print(\"=\" + int_text(evaluate(n)));\n    }\n    ok(())\n}\n";
+              "        print(\"=\" + int_text(evaluate(n)));\n        rotated(n)?;\n    }\n    ok(())\n}\n";
     source
 }
 
@@ -98,7 +158,9 @@ fn test_language_generated_programs() -> result<unit> {
     let binary = fs.join(dir.path, "expressions.exe");
     let code = program_source();
     test.expect(text.byte_len(code) < 16384, "generated program size");
-    fs.replace_text(source, code)?;
+    let folds = fold_program();
+    test.expect(text.byte_len(folds) < 32768, "folded program size");
+    fs.replace_text(source, folds+code)?;
     let build = process.capture_command(path(driver),
         ["build", "--sdk-only", path_text(source)?, "-o", path_text(binary)?])?;
     if !build.success { return err("compiling expressions: " + build.stderr); }
@@ -124,7 +186,8 @@ fn test_language_generated_programs() -> result<unit> {
                 return err(formula_source(pattern) + " expected " + want +
                            " received " + option_unwrap_or(list_get(lines, pos), "no value"));
             }
-            pos += 1;
+            check_fold_trace(lines,pos+1,n)?;
+            pos += 3;
             ok(())
         })?;
         test.equal(pos, list_len(lines));

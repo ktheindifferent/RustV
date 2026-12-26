@@ -901,6 +901,14 @@ short-circuit a division by zero. Keep a live division in the negative
 cases and check the exact failing token after the multibyte label.
 Reproduce any fixed combination with `--replay` and its index from 0 to 159.
 
+Run `python3 tools/contracts.py compiler.operators --stage 2 --cases 2048 --seed 1389137 --timeout 2400`.
+In `test_compiler_folded_product_limits`, use division to find the last
+factor that fits. Check the result and width before trying the next
+product and sum. Run `python3 tools/contracts.py language.programs --stage 2 --from-input 0 --cases 49152 --timeout 2400`
+for the executable check. Keep the expected rotation in `check_fold_trace`
+independent of the generated shifts by moving each set bit separately.
+The trace must identify the selected call even when it returns false.
+
 Run `python3 tools/contracts.py compiler.operators compiler.literals language.programs --stage 2 --seed 10021 --cases 1536`
 for the expression and interpolation oracles. Run
 `python3 tools/contracts.py language.conditions --stage 2 --cases 8192 --seed 4194263`

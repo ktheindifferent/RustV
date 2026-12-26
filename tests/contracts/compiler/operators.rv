@@ -385,3 +385,38 @@ fn test_compiler_folded_literals() -> result<unit> {
         ok(())
     })
 }
+
+// Divide the largest value by a generated factor. The last whole
+// product fits, the next product does not. Feed the returned width and
+// value into each subsequent reduction.
+fn test_compiler_folded_product_limits() -> result<unit> {
+    trials(|n| {
+        let absent = none::<(int,int)>();
+        for width in [8,16,32,64] {
+            let limit = MAX_INT >> (64-width);
+            let factor = 2+n%(limit-1);
+            let count = limit/factor;
+            let tail = limit%factor;
+            let some((bits,product)) = folded_literal(Opcode::Multiply,width,count,width,factor)
+                else { return err("last representable product"); };
+            test.equal((bits,product),(width,limit-tail));
+            test.equal(folded_literal(Opcode::Multiply,width,count+1,width,factor),absent);
+            test.equal(folded_literal(Opcode::Multiply,width,factor,width,count+1),absent);
+            let some((size,total)) = folded_literal(Opcode::Add,bits,product,width,tail)
+                else { return err("exact sum"); };
+            test.equal((size,total),(width,limit));
+            test.equal(literal_expression(size,total),int_text(limit)+"u"+int_text(width));
+            test.equal(folded_literal(Opcode::Add,bits,product,width,tail+1),absent);
+            test.equal(folded_literal(Opcode::Subtract,bits,product,size,total),
+                       if tail == 0 { some((width,0)) } else { absent });
+            let some((flag,equal)) = folded_literal(Opcode::Equal,bits,product,size,total)
+                else { return err("folded comparison"); };
+            test.equal((flag,equal),(1,if tail == 0 { 1 } else { 0 }));
+            test.equal(literal_expression(flag,equal),if tail == 0 { "true" } else { "false" });
+            test.equal(folded_literal(Opcode::Or,flag,equal,1,1),some((1,1)));
+            test.equal(folded_literal(Opcode::Add,size,total,flag,equal),absent);
+            test.equal(folded_literal(Opcode::Remainder,size,total,width,0),absent);
+        }
+        ok(())
+    })
+}

@@ -4020,14 +4020,26 @@ the 22 fixed inputs.
 
 The [program test](../tests/contracts/language/programs.rv) builds and runs
 48 expressions with three to eight operands using the selected compiler and
-SDK. Only a fixed grammar, decimal constants and nine operators enter the
-source. Boundary and generated inputs select the expression and supply its
+SDK. These expressions use a fixed grammar, decimal constants and nine
+operators. Boundary and generated inputs select the expression and supply its
 variable operands through numeric command-line arguments in groups of at
 most 512. Each input has its own expected result, calculated by evaluating
 one precedence level at a time. The test compares both the value and the
 sequence of operand calls, so a duplicated, skipped or reordered call fails
 even if the final number is correct. Replaying an input selects the same
 expression and operands.
+
+The same program includes 48 expressions that combine constant arithmetic
+and comparisons with runtime operands. Each expression reconstructs a
+number from its quotient and remainder, rotates it within 8, 16, 32 or 64
+bits, then combines it with the input using XOR. Shift counts include the
+width, one past it and the largest integer. The test compares the output
+with a bit-by-bit rotation and checks which Boolean operand ran.
+
+Run `python3 tools/contracts.py language.programs --stage 2 --from-input 0 --cases 96`
+to try both Boolean results for each expression. The [compiler tests](../tests/contracts/compiler/operators.rv)
+also check that the last product and sum that fit each width fold to the
+right value and type. The first overflowing operation must stay unfolded.
 
 The [Boolean test](../tests/contracts/language/conditions.rv) compiles
 the five ways of grouping four operands and the same expression without
