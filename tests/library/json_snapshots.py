@@ -24,11 +24,14 @@ def probe(sdk, work):
     subprocess.run([app], cwd=work, check=True, timeout=180)
 
 
-# Both compiled web targets exchange messages through RustV. Native
+# The playground and both compiled web targets exchange messages through RustV. Native
 # callers can still request serde_json via --data-libs.
-for project in ("web", "web/console"):
+for project in ("web", "web/console", "playground"):
     lock = tomllib.loads((ROOT / project / "Cargo.lock").read_text(encoding="utf-8"))
-    assert not any(p["name"] == "serde_json" for p in lock["package"]), project
+    excluded = {"serde_json", "itoa", "zmij"}
+    if project == "playground":
+        excluded.add("memchr")
+    assert not {p["name"] for p in lock["package"]} & excluded, project
 
 
 for folder in sys.argv[1:] or [ROOT / "build"]:

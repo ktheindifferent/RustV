@@ -3,22 +3,20 @@
 //! Keep duplicate names in order until the destination type is known.
 use super::{Reply, MAX_ITEMS, MAX_TEXT};
 use crate::json_scan::rustv::{self as rv, rv__Node as Node};
-use serde_json::{json, Value};
+use super::{array, fields, Value};
 
 pub(super) fn tree(item: &rv::rv_Value) -> Value {
     match &item.p_node {
-        Node::v_Null => Value::Null,
-        Node::v_Flag(flag) => Value::Bool(*flag),
-        Node::v_String(text) => Value::String(text.clone()),
-        Node::v_Unsigned(n) => json!({"integer": n.to_string()}),
-        Node::v_Negative(n) => json!({"integer": n.to_string()}),
-        Node::v_Real(n) => json!({"real": n}),
-        Node::v_Array(items) => Value::Array(items.as_slice().iter().map(tree).collect()),
+        Node::v_Null | Node::v_Flag(_) | Node::v_String(_) => item.clone(),
+        Node::v_Unsigned(n) => fields([("integer", Value::from(n.to_string()))]),
+        Node::v_Negative(n) => fields([("integer", Value::from(n.to_string()))]),
+        Node::v_Real(_) => fields([("real", item.clone())]),
+        Node::v_Array(items) => array(items.as_slice().iter().map(tree).collect()),
         Node::v_Object(fields) => {
             let entries = fields
                 .as_map()
                 .iter()
-                .map(|(k, v)| Value::Array(vec![Value::String(k.clone()), tree(v)]))
+                .map(|(k, v)| array(vec![Value::from(k.clone()), tree(v)]))
                 .collect();
             object(entries)
         }
@@ -26,10 +24,7 @@ pub(super) fn tree(item: &rv::rv_Value) -> Value {
 }
 
 fn object(entries: Vec<Value>) -> Value {
-    Value::Object(serde_json::Map::from_iter([(
-        "fields".to_owned(),
-        Value::Array(entries),
-    )]))
+    fields([("fields", array(entries))])
 }
 
 pub(super) fn decode(text: &str) -> Reply {
@@ -53,7 +48,6 @@ fn read(
     let ch = rv::rv__typed_kind(src.clone(), start);
     if ch != b'[' as u64 && ch != b'{' as u64 {
         let (end, item) = rv::rv__typed_item(src.clone(), start)?;
-        let mut wire = tree(&item);
         // An f32 reader needs the original digits, including any beyond
         // the nearest binary64 halfway point. Integers already have them.
         if let Node::v_Real(_) = item.p_node {
@@ -62,9 +56,12 @@ fn read(
                 .get(start as usize..end as usize)
                 .and_then(|data| std::str::from_utf8(data).ok())
                 .ok_or("invalid JSON number")?;
-            wire["digits"] = Value::String(digits.to_owned());
+            return Ok((end, fields([
+                ("real", item),
+                ("digits", Value::from(digits.to_owned())),
+            ])));
         }
-        return Ok((end, wire));
+        return Ok((end, tree(&item)));
     }
     let close = ch + 2;
     let mut at = rv::rv__typed_open(src.clone(), start, depth, close)?;
@@ -74,7 +71,7 @@ fn read(
         if !more {
             let end = rv::rv__typed_close(src.clone(), next, close)?;
             let value = if ch == b'[' as u64 {
-                Value::Array(entries)
+                array(entries)
             } else {
                 object(entries)
             };
@@ -95,11 +92,11 @@ fn read(
             // direct numeric or boolean map key must use literal digits
             // or letters. Text keys and record names still use the text.
             let escaped = colon - next != key.len() as u64 + 2;
-            let mut pair = vec![Value::String(key), item];
+            let mut pair = vec![Value::from(key), item];
             if escaped {
-                pair.push(Value::Bool(true));
+                pair.push(rv::rv_Value(Node::v_Flag(true)));
             }
-            entries.push(Value::Array(pair));
+            entries.push(array(pair));
             at = end;
         }
     }

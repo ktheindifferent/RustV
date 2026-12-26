@@ -50,9 +50,9 @@ impl Selection {
         &self.master.stereo[self.range.start * 8..self.range.end * 8]
     }
 
-    fn describe(id: &Value, range: std::ops::Range<usize>, rate: u32) -> Value {
+    fn describe(id: &Value, range: std::ops::Range<usize>, rate: u32) -> Reply {
         let frames = range.len();
-        json!([[id, range.start, range.end], frames as f32 / rate as f32, frames])
+        reply(((id, range.start, range.end), frames as f32 / rate as f32, frames))
     }
 }
 
@@ -65,7 +65,7 @@ fn store(clip: Clip) -> Reply {
     let frames = clip.stereo.len() / 8;
     let rate = clip.rate;
     let id = save(Object::Sound(Arc::new(clip)))?;
-    Ok(Selection::describe(&id, 0..frames, rate))
+    Selection::describe(&id, 0..frames, rate)
 }
 
 fn float(value: &Value) -> Result<f64, String> {
@@ -130,7 +130,7 @@ fn mix(time: &Value, voices: &Value, bursts: &Value, volume: &Value, had_voices:
         }
         sound::rv_finish_window(&mut out[..size]);
         WINDOW.set((window.p_bytes, window.p_carry));
-        Ok(json!([size, cursors, size / 8]))
+        reply((size, cursors, size / 8))
     })
 }
 
@@ -141,9 +141,9 @@ pub(super) async fn dispatch(op: &str, v: &Value) -> Reply {
             let clip = Selection::read(a)?;
             let levels = sound::rv_clip_levels(clip.samples());
             let frames = clip.range.len();
-            Ok(json!([
+            reply((
                 clip.master.rate, frames, frames as f32 / clip.master.rate as f32, levels.p_peak, levels.p_rms
-            ]))
+            ))
         }
         "lantern.waveform" => {
             let clip = Selection::read(a)?;
@@ -154,13 +154,13 @@ pub(super) async fn dispatch(op: &str, v: &Value) -> Reply {
             }
             let data: Vec<f32> = peaks.chunks_exact(4)
                 .map(|s| f32::from_ne_bytes([s[0], s[1], s[2], s[3]])).collect();
-            Ok(json!(data))
+            reply(data)
         }
         "lantern.sound_slice" => {
             let clip = Selection::read(a)?;
             let span = clips::range(number(b)?, number(c)?, clip.range.len())?;
             let start = clip.range.start + span.start;
-            Ok(Selection::describe(&a[0], start..start + span.len(), clip.master.rate))
+            Selection::describe(&a[0], start..start + span.len(), clip.master.rate)
         }
         "lantern.sound_wav" => {
             let clip = Selection::read(a)?;
@@ -172,7 +172,7 @@ pub(super) async fn dispatch(op: &str, v: &Value) -> Reply {
         }
         "lantern.sound" => store(Clip::wave(&bytes(a)?, remaining())?),
         "lantern.pcm" => store(Clip::pcm(bytes(a)?, text(b)?, number(c)?, number(d)?).await?),
-        "lantern.pitch" => Ok(json!(clips::pitch(string(a)?)?)),
+        "lantern.pitch" => reply(clips::pitch(string(a)?)?),
         "lantern.note" => {
             let seconds = string(c)?.parse().map_err(|_| "invalid note duration")?;
             store(Clip::note(string(a)?, string(b)?, seconds)?)
@@ -191,7 +191,7 @@ pub(super) async fn dispatch(op: &str, v: &Value) -> Reply {
             let size = data.len();
             WINDOW.set((size as u64, 0.0));
             AUDIO.with_borrow_mut(|out| *out = data);
-            Ok(json!([clip.rate, size]))
+            reply((clip.rate, size))
         }
         "mix-voices" => mix(a, b, c, d, flag(&v[5])?),
         _ => Err(format!("unsupported Lantern call {op}")),

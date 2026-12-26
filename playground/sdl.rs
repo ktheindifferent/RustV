@@ -69,7 +69,7 @@ fn prepare_region(args: &Value) -> Reply {
     )?;
     let rects = plan.as_ref().map(|region| region.rects());
     REGION.with(|slot| slot.set(plan));
-    Ok(json!(rects))
+    reply(rects)
 }
 
 #[no_mangle]
@@ -147,8 +147,8 @@ fn date_time(value: &Value) -> Result<sdl::DateTime, String> {
     })
 }
 
-fn date_fields(date: sdl::DateTime) -> Value {
-    json!([
+fn date_fields(date: sdl::DateTime) -> Reply {
+    reply((
         date.p_year,
         date.p_month,
         date.p_day,
@@ -157,7 +157,7 @@ fn date_fields(date: sdl::DateTime) -> Value {
         date.p_second,
         date.p_nanosecond,
         date.p_utc_offset
-    ])
+    ))
 }
 
 fn channel_map(value: &Value) -> Result<RvList<i64>, String> {
@@ -180,63 +180,61 @@ pub(super) async fn dispatch(op: &str, args: &Value) -> Reply {
             &bytes(a)?, string(b)?, MAX_TEXT,
         )?)),
         "sdl.writer" => save(Object::Stream(sdl::Stream::writer(MAX_TEXT))),
-        "sdl.tell" => Ok(json!(sdl::rv_tell(handle!(a, Stream)).await)),
-        "sdl.stream_size" => Ok(json!(sdl::rv_stream_size(handle!(a, Stream)).await)),
+        "sdl.tell" => reply(sdl::rv_tell(handle!(a, Stream)).await),
+        "sdl.stream_size" => reply(sdl::rv_stream_size(handle!(a, Stream)).await),
         "sdl.seek" => {
             let offset = signed(b)?;
-            Ok(json!(sdl::rv_seek(handle!(a, Stream), offset, text(c)?).await?))
+            reply(sdl::rv_seek(handle!(a, Stream), offset, text(c)?).await?)
         }
         "sdl.contents" => byte_reply(sdl::rv_contents(handle!(a, Stream)).await),
         "sdl.read_bytes" => byte_reply(sdl::rv_read_bytes(handle!(a, Stream), number(b)?).await),
         "sdl.read_exact" => byte_reply(sdl::rv_read_exact(handle!(a, Stream), number(b)?).await?),
-        "sdl.write_bytes" => Ok(json!(sdl::rv_write_bytes(handle!(a, Stream), bytes(b)?).await?)),
-        "sdl.read_uint" => Ok(json!(sdl::rv_read_uint(handle!(a, Stream), text(b)?).await?.to_string())),
-        "sdl.read_int" => Ok(json!(sdl::rv_read_int(handle!(a, Stream), text(b)?).await?.to_string())),
+        "sdl.write_bytes" => reply(sdl::rv_write_bytes(handle!(a, Stream), bytes(b)?).await?),
+        "sdl.read_uint" => reply(sdl::rv_read_uint(handle!(a, Stream), text(b)?).await?.to_string()),
+        "sdl.read_int" => reply(sdl::rv_read_int(handle!(a, Stream), text(b)?).await?.to_string()),
         "sdl.write_uint" => {
             sdl::rv_write_uint(handle!(a, Stream), text(b)?, number(c)?).await?;
-            Ok(Value::Null)
+            Ok(Value::default())
         }
         "sdl.write_int" => {
             let value = signed(c)?;
             sdl::rv_write_int(handle!(a, Stream), text(b)?, value).await?;
-            Ok(Value::Null)
+            Ok(Value::default())
         }
-        "sdl.date" => Ok(date_fields(
-            sdl::rv_date(signed(a)?, number(b)?, number(c)?).await?,
-        )),
-        "sdl.utc" => Ok(date_fields(sdl::rv_utc(signed(a)?).await)),
+        "sdl.date" => date_fields(sdl::rv_date(signed(a)?, number(b)?, number(c)?).await?),
+        "sdl.utc" => date_fields(sdl::rv_utc(signed(a)?).await),
         "sdl.day_info" => {
             let day = sdl::rv_day_info(date_time(a)?).await?;
-            Ok(json!([
+            reply((
                 day.p_days_since_epoch.to_string(),
                 day.p_weekday,
                 day.p_day_of_year,
                 day.p_days_in_month
-            ]))
+            ))
         }
-        "sdl.timestamp" => Ok(json!(sdl::rv_timestamp(date_time(a)?).await?.to_string())),
-        "sdl.to_filetime" => Ok(json!(sdl::rv_to_filetime(signed(a)?).await.to_string())),
-        "sdl.from_filetime" => Ok(json!(sdl::rv_from_filetime(number(a)?).await.to_string())),
-        "sdl.ticks_ns" => Ok(json!(sdl::rv_ticks_ns(number(a)?, number(b)?, number(c)?)
+        "sdl.timestamp" => reply(sdl::rv_timestamp(date_time(a)?).await?.to_string()),
+        "sdl.to_filetime" => reply(sdl::rv_to_filetime(signed(a)?).await.to_string()),
+        "sdl.from_filetime" => reply(sdl::rv_from_filetime(number(a)?).await.to_string()),
+        "sdl.ticks_ns" => reply(sdl::rv_ticks_ns(number(a)?, number(b)?, number(c)?)
             .await?
-            .to_string())),
-        "sdl.ticks_ms" => Ok(json!(sdl::rv_ticks_ms(number(a)?, number(b)?, number(c)?)
+            .to_string()),
+        "sdl.ticks_ms" => reply(sdl::rv_ticks_ms(number(a)?, number(b)?, number(c)?)
             .await?
-            .to_string())),
-        "sdl.gamepad_label" => Ok(json!(sdl::rv_gamepad_label(text(a)?, text(b)?).await?)),
+            .to_string()),
+        "sdl.gamepad_label" => reply(sdl::rv_gamepad_label(text(a)?, text(b)?).await?),
         "sdl.gamepad_value" => {
             let raw = signed(c)?;
-            Ok(json!(sdl::rv_gamepad_value(text(a)?, text(b)?, raw)
+            reply(sdl::rv_gamepad_value(text(a)?, text(b)?, raw)
                 .await?
-                .to_string()))
+                .to_string())
         }
         "sdl.roll" => {
             let draw = sdl::rv_roll(number(a)?, number(b)?).await?;
-            Ok(json!([draw.p_state.to_string(), draw.p_value]))
+            reply((draw.p_state.to_string(), draw.p_value))
         }
-        "sdl.crc16" => Ok(json!(sdl::rv_crc16(number(a)?, bytes(b)?).await)),
-        "sdl.crc32" => Ok(json!(sdl::rv_crc32(number(a)?, bytes(b)?).await)),
-        "sdl.murmur3" => Ok(json!(sdl::rv_murmur3(bytes(a)?, number(b)?).await)),
+        "sdl.crc16" => reply(sdl::rv_crc16(number(a)?, bytes(b)?).await),
+        "sdl.crc32" => reply(sdl::rv_crc32(number(a)?, bytes(b)?).await),
+        "sdl.murmur3" => reply(sdl::rv_murmur3(bytes(a)?, number(b)?).await),
         "sdl.nine_slice" => picture(
             sdl::rv_nine_slice(
                 handle!(a, Picture), number(b)?, number(c)?, number(d)?,
@@ -289,17 +287,17 @@ pub(super) async fn dispatch(op: &str, args: &Value) -> Reply {
             .await?,
         ),
         "sdl.flip" => picture(sdl::rv_flip(handle!(a, Picture), flag(b)?, flag(c)?).await?),
-        "sdl.closest" => Ok(json!(sdl::rv_closest(integers(a)?, number(b)?).await?)),
+        "sdl.closest" => reply(sdl::rv_closest(integers(a)?, number(b)?).await?),
         "sdl.quantize" => picture(sdl::rv_quantize(handle!(a, Picture), integers(b)?).await?),
-        "sdl.pack" => Ok(json!(sdl::rv_pack(text(a)?, number(b)?).await?)),
-        "sdl.unpack" => Ok(json!(sdl::rv_unpack(text(a)?, number(b)?).await?)),
+        "sdl.pack" => reply(sdl::rv_pack(text(a)?, number(b)?).await?),
+        "sdl.unpack" => reply(sdl::rv_unpack(text(a)?, number(b)?).await?),
         "sdl.index_spec" => {
             let spec = sdl::rv_index_spec(number(a)?, text(b)?).await?;
-            Ok(json!([spec.p_bits, spec.p_order]))
+            reply((spec.p_bits, spec.p_order))
         }
-        "sdl.index_bytes" => Ok(json!(
+        "sdl.index_bytes" => reply(
             sdl::rv_index_bytes(number(a)?, number(b)?, index_spec(c)?).await?
-        )),
+        ),
         "sdl.pack_indices" => byte_reply(
             sdl::rv_pack_indices(bytes(a)?, number(b)?, number(c)?, index_spec(d)?).await?,
         ),
@@ -331,14 +329,14 @@ pub(super) async fn dispatch(op: &str, args: &Value) -> Reply {
         ),
         "sdl.pixel_spec" => {
             let spec = sdl::rv_pixel_spec(text(a)?, text(b)?).await?;
-            Ok(json!([spec.p_format, spec.p_space]))
+            reply((spec.p_format, spec.p_space))
         }
-        "sdl.pixel_bytes" => Ok(json!(
+        "sdl.pixel_bytes" => reply(
             sdl::rv_pixel_bytes(number(a)?, number(b)?, pixel_spec(c)?).await?
-        )),
-        "sdl.pixel_pitch" => Ok(json!(
+        ),
+        "sdl.pixel_pitch" => reply(
             sdl::rv_pixel_pitch(number(a)?, pixel_spec(b)?).await?
-        )),
+        ),
         "sdl.pack_rows" => {
             let (width, height) = (number(b)?, number(c)?);
             let spec = pixel_spec(&args[5])?;
@@ -384,19 +382,19 @@ pub(super) async fn dispatch(op: &str, args: &Value) -> Reply {
             let wave = sdl::rv_load_wav(bytes(a)?).await?;
             let spec = wave.p_spec;
             let size = byte_reply(wave.p_samples)?;
-            Ok(json!([
-                [spec.p_format, spec.p_channels, spec.p_rate],
+            reply((
+                (spec.p_format, spec.p_channels, spec.p_rate),
                 wave.p_frames, wave.p_encoding, wave.p_bits, size
-            ]))
+            ))
         }
         "sdl.save_wav" => byte_reply(sdl::rv_save_wav(bytes(a)?, audio_spec(b)?).await?),
         "sdl.audio_spec" => {
             let spec = sdl::rv_audio_spec(text(a)?, number(b)?, number(c)?).await?;
-            Ok(json!([spec.p_format, spec.p_channels, spec.p_rate]))
+            reply((spec.p_format, spec.p_channels, spec.p_rate))
         }
-        "sdl.audio_frames" => Ok(json!(
+        "sdl.audio_frames" => reply(
             sdl::rv_audio_frames(bytes(a)?, audio_spec(b)?).await?
-        )),
+        ),
         "sdl.audio_stream" => save(Object::AudioStream(sdl::AudioStream::open(
             audio_spec(a)?, audio_spec(b)?, MAX_TEXT as u64,
         )?)),
@@ -408,10 +406,10 @@ pub(super) async fn dispatch(op: &str, args: &Value) -> Reply {
         "sdl.convert_audio" => {
             byte_reply(sdl::rv_convert_audio(bytes(a)?, audio_spec(b)?, audio_spec(c)?).await?)
         }
-        "sdl.srgb_to_linear" => Ok(json!(sdl::rv_srgb_to_linear(float(a)?).await.to_string())),
-        "sdl.srgb_from_linear" => Ok(json!(sdl::rv_srgb_from_linear(float(a)?).await.to_string())),
-        "sdl.pq_to_nits" => Ok(json!(sdl::rv_pq_to_nits(float(a)?).await.to_string())),
-        "sdl.pq_from_nits" => Ok(json!(sdl::rv_pq_from_nits(float(a)?).await.to_string())),
+        "sdl.srgb_to_linear" => reply(sdl::rv_srgb_to_linear(float(a)?).await.to_string()),
+        "sdl.srgb_from_linear" => reply(sdl::rv_srgb_from_linear(float(a)?).await.to_string()),
+        "sdl.pq_to_nits" => reply(sdl::rv_pq_to_nits(float(a)?).await.to_string()),
+        "sdl.pq_from_nits" => reply(sdl::rv_pq_from_nits(float(a)?).await.to_string()),
         _ => Err(format!("unknown SDL operation {op}")),
     }
 }

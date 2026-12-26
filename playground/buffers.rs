@@ -3,31 +3,31 @@
 //! to native builds. Buffers cross the SDK boundary as hexadecimal.
 use super::{bytes, flag, number, text, wire_hex, Reply, MAX_ITEMS};
 use crate::byte_ops as buffer;
-use serde_json::{json, Value};
+use super::{reply, Value};
 
 pub(super) async fn dispatch(op: &str, args: &Value) -> Reply {
     let data = bytes(&args[1])?;
     let second = &args[2];
-    Ok(match op {
-        "bytes.plain_utf8" => json!(buffer::rv_plain_utf8(data).await),
-        "bytes.valid_utf8" => json!(buffer::rv_valid_utf8(data).await),
-        "bytes.utf8_lossy" => json!(buffer::rv_utf8_lossy(data).await),
-        "bytes.histogram" => json!(buffer::rv_histogram(data).await.into_vec()),
-        "bytes.contains_any" => json!(buffer::rv_contains_any(data, bytes(second)?).await),
-        "bytes.all_in_set" => json!(buffer::rv_all_in_set(data, bytes(second)?).await),
+    match op {
+        "bytes.plain_utf8" => reply(buffer::rv_plain_utf8(data).await),
+        "bytes.valid_utf8" => reply(buffer::rv_valid_utf8(data).await),
+        "bytes.utf8_lossy" => reply(buffer::rv_utf8_lossy(data).await),
+        "bytes.histogram" => reply(buffer::rv_histogram(data).await.into_vec()),
+        "bytes.contains_any" => reply(buffer::rv_contains_any(data, bytes(second)?).await),
+        "bytes.all_in_set" => reply(buffer::rv_all_in_set(data, bytes(second)?).await),
         "bytes.contains_window" => {
             let width = number(second)?;
             if width == 0 {
                 return Err("window size must be non-zero".into());
             }
-            json!(buffer::rv_contains_window(data, width, bytes(&args[3])?).await)
+            reply(buffer::rv_contains_window(data, width, bytes(&args[3])?).await)
         }
-        "bytes.find" => json!(buffer::rv_find(data, bytes(second)?).await),
-        "bytes.rfind" => json!(buffer::rv_rfind(data, bytes(second)?).await),
-        "bytes.strip_prefix" => json!(buffer::rv_strip_prefix(data, bytes(second)?)
+        "bytes.find" => reply(buffer::rv_find(data, bytes(second)?).await),
+        "bytes.rfind" => reply(buffer::rv_rfind(data, bytes(second)?).await),
+        "bytes.strip_prefix" => reply(buffer::rv_strip_prefix(data, bytes(second)?)
             .await
             .map(wire_hex)),
-        "bytes.strip_suffix" => json!(buffer::rv_strip_suffix(data, bytes(second)?)
+        "bytes.strip_suffix" => reply(buffer::rv_strip_suffix(data, bytes(second)?)
             .await
             .map(wire_hex)),
         "bytes.split_once" | "bytes.rsplit_once" => {
@@ -37,7 +37,7 @@ pub(super) async fn dispatch(op: &str, args: &Value) -> Reply {
             } else {
                 buffer::rv_rsplit_once(data, separator).await
             };
-            json!(pair.map(|p| [wire_hex(p.p_first), wire_hex(p.p_second)]))
+            reply(pair.map(|p| [wire_hex(p.p_first), wire_hex(p.p_second)]))
         }
         "bytes.ascii_runs" => {
             // Request one extra item to distinguish an oversized report
@@ -61,8 +61,8 @@ pub(super) async fn dispatch(op: &str, args: &Value) -> Reply {
                 .into_iter()
                 .map(|row| (row.p_offset, row.p_length, row.p_text))
                 .collect();
-            json!([report.p_total, rows])
+            reply((report.p_total, rows))
         }
-        _ => return Err(format!("unknown byte operation {op}")),
-    })
+        _ => Err(format!("unknown byte operation {op}")),
+    }
 }

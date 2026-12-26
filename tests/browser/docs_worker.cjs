@@ -609,6 +609,27 @@ fn main() -> result<unit> {
         const size = wasm.sdk_run();
         return JSON.parse(new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.sdk_response(), size)));
     }
+    // Check both directions of the worker envelope, including exact integer
+    // digits, escaped keys, malformed UTF-8 and recovery after a failed write.
+    assert.deepEqual(request(["json.decode", '{"a":18446744073709551615,"\\u0061":0.03125}']), {
+        Ok: {fields: [["a", {integer: "18446744073709551615"}],
+                      ["a", {real: 0.03125, digits: "0.03125"}, true]]}
+    });
+    assert.deepEqual(request(["text.upper", "åβ"]), {Ok: "ÅΒ"});
+    assert.match(request(["text.upper"]).Err, /expected text/);
+    for (const bytes of [Buffer.from("[\"text.upper\"]x"), Buffer.from([91, 34, 255, 34, 93])]) {
+        const ptr = wasm.sdk_request(bytes.length);
+        new Uint8Array(wasm.memory.buffer, ptr, bytes.length).set(bytes);
+        const size = wasm.sdk_run();
+        const out = new Uint8Array(wasm.memory.buffer, wasm.sdk_response(), size);
+        assert.ok(JSON.parse(new TextDecoder().decode(out)).Err);
+    }
+    const limit = 3 * 1024 * 1024;
+    assert.equal(wasm.sdk_request(limit + 1), 0);
+    // CSV doubles each quote and JSON escapes both. The input still fits.
+    const quotes = '"'.repeat(limit / 4);
+    assert.deepEqual(request(["csv.row", [quotes]]), {Err: "SDK result exceeds playground memory limit"});
+    assert.deepEqual(request(["csv.row", ["a", 'b"c']]), {Ok: 'a,"b""c"'});
     assert.equal(wasm.sdk_octets(262145), 0);
     assert.equal(request(["sdl.crc32", "0", [0, 0]]).Ok, 0);
     assert.equal(request(["sdl.crc32", "0", [0, 9]], Buffer.from("123456789")).Ok, 0xcbf43926);

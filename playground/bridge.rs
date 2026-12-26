@@ -8,7 +8,9 @@ mod math_calls;
 use crate::identifiers as uuid;
 use crate::regex_text::engine as regex;
 use crate::{cli, color, hash, qr, raster, seeded, settings, Image, RvList};
-use serde_json::{json, Value};
+#[path = "wire.rs"]
+mod wire;
+use wire::{array, fields, reply, Value};
 use std::{
     cell::RefCell,
     future::Future,
@@ -55,7 +57,7 @@ thread_local! {
 }
 
 fn save(object: Object) -> Reply {
-    save_index(object).map(|index| json!(index))
+    save_index(object).map(|index| Value::from(index as i64))
 }
 
 fn save_index(object: Object) -> Result<usize, String> {
@@ -138,7 +140,7 @@ fn bytes(value: &Value) -> Result<Arc<[u8]>, String> {
     if let Some(encoded) = value.as_str() {
         return ready(crate::encoding::rv_unhex(encoded.to_owned()));
     }
-    let [begin, end] = value.as_array().map(Vec::as_slice).unwrap_or_default() else {
+    let [begin, end] = value.as_array().unwrap_or_default() else {
         return Err("expected a byte range".into());
     };
     let offset = |n: &Value| n.as_u64().and_then(|v| usize::try_from(v).ok()).ok_or("invalid SDK byte range");
@@ -162,7 +164,7 @@ fn byte_reply(value: impl AsRef<[u8]>) -> Reply {
         buf.clear();
         buf.extend_from_slice(data);
     });
-    Ok(json!(data.len()))
+    reply(data.len())
 }
 
 #[no_mangle]
@@ -200,7 +202,7 @@ fn wire_ip(ip: crate::url::Ip) -> (String, u64, String) {
 }
 
 fn ip_input(value: &Value) -> Result<crate::url::Ip, String> {
-    let Some([name, version, octets]) = value.as_array().map(Vec::as_slice) else {
+    let Some([name, version, octets]) = value.as_array() else {
         return Err("expected an IP address".into());
     };
     Ok(crate::url::Ip {
@@ -211,7 +213,7 @@ fn ip_input(value: &Value) -> Result<crate::url::Ip, String> {
 }
 
 fn network_input(value: &Value) -> Result<crate::url::Network, String> {
-    let Some([name, address, prefix, first, last]) = value.as_array().map(Vec::as_slice) else {
+    let Some([name, address, prefix, first, last]) = value.as_array() else {
         return Err("expected an IP network".into());
     };
     Ok(crate::url::Network {
@@ -229,7 +231,7 @@ fn wire_hex(data: impl Into<Arc<[u8]>>) -> String {
 }
 
 fn run(request: &[u8]) -> Reply {
-    let message: Value = serde_json::from_slice(request).map_err(|e| e.to_string())?;
+    let message = crate::json_scan::rustv::rv_parse_bytes(Arc::from(request))?;
     let op = string(&message[0])?;
     ready(dispatch(op, &message))
 }
@@ -434,10 +436,7 @@ pub extern "C" fn replay_decode(width: u32, height: u32) -> usize {
 
 fn write_response<T: serde::Serialize>(answer: &T) -> usize {
     RESPONSE.with_borrow_mut(|out| {
-        *out = serde_json::to_vec(answer).unwrap_or_default();
-        if out.len() > MAX_WIRE {
-            *out = br#"{"Err":"SDK result exceeds playground memory limit"}"#.to_vec();
-        }
+        wire::encode(out, answer);
         out.len()
     })
 }
@@ -753,108 +752,108 @@ async fn dispatch(op: &str, v: &Value) -> Reply {
     let c = &v[3];
     match op {
         _ if op.starts_with("bytes.") => buffers::dispatch(op, v).await,
-        "restore-saves" => Ok(json!(crate::storage::restore(Some(string(a)?)))),
-        "take-saves" => Ok(json!(crate::storage::take_changes())),
-        "storage.persistent" => Ok(json!(crate::storage::rv_persistent().await)),
-        "storage.load" => Ok(json!(crate::storage::rv_load(text(a)?, text(b)?).await?)),
-        "storage.load_versioned" => Ok(json!(
+        "restore-saves" => reply(crate::storage::restore(Some(string(a)?))),
+        "take-saves" => reply(crate::storage::take_changes()),
+        "storage.persistent" => reply(crate::storage::rv_persistent().await),
+        "storage.load" => reply(crate::storage::rv_load(text(a)?, text(b)?).await?),
+        "storage.load_versioned" => reply(
             crate::storage::rv_load_versioned(text(a)?, text(b)?, number(c)?)
                 .await?
                 .map(|save| (save.p_version.to_string(), save.p_data))
-        )),
+        ),
         "storage.save_versioned" => {
             crate::storage::rv_save_versioned(text(a)?, text(b)?, number(c)?, text(&v[4])?).await?;
-            Ok(Value::Null)
+            Ok(Value::default())
         }
-        "storage.keys" => Ok(json!(crate::storage::rv_keys(text(a)?)
+        "storage.keys" => reply(crate::storage::rv_keys(text(a)?)
             .await?
             .elements()
-            .collect::<Vec<_>>())),
+            .collect::<Vec<_>>()),
         "storage.save" => {
             crate::storage::rv_save(text(a)?, text(b)?, text(c)?).await?;
-            Ok(Value::Null)
+            Ok(Value::default())
         }
-        "storage.best" => Ok(json!(crate::storage::rv_best(text(a)?, text(b)?, number(c)?)
+        "storage.best" => reply(crate::storage::rv_best(text(a)?, text(b)?, number(c)?)
             .await?
-            .to_string())),
-        "storage.remove" => Ok(json!(crate::storage::rv_remove(text(a)?, text(b)?).await?)),
+            .to_string()),
+        "storage.remove" => reply(crate::storage::rv_remove(text(a)?, text(b)?).await?),
         "random.order" => {
             let size = number(a)?;
             if size > 16384 {
                 return Err("the playground supports up to 16384 items".into());
             }
-            Ok(json!(seeded::draws::rv__order(size, number(b)?, number(c)?).into_vec()))
+            reply(seeded::draws::rv__order(size, number(b)?, number(c)?).into_vec())
         }
-        "random.weighted_index" => Ok(json!(
+        "random.weighted_index" => reply(
             seeded::rv_weighted_index(integers(a)?, number(b)?, number(c)?).await?
-        )),
-        "random.tile_noise" => Ok(json!(seeded::rv_tile_noise(
+        ),
+        "random.tile_noise" => reply(seeded::rv_tile_noise(
             number(a)?, real(b)? as f32, real(c)? as f32, number(&v[4])?, number(&v[5])?
-        ).await?)),
-        "random.fractal_noise" => Ok(json!(seeded::rv_fractal_noise(
+        ).await?),
+        "random.fractal_noise" => reply(seeded::rv_fractal_noise(
             number(a)?, real(b)? as f32, real(c)? as f32, number(&v[4])?
-        ).await?)),
-        "encoding.sha1" => Ok(json!(crate::encoding::digests::rustv::rv_sha1(bytes(a)?))),
-        "encoding.sha256" => Ok(json!(crate::encoding::digests::rustv::rv_sha256(bytes(a)?))),
-        "encoding.hex" => Ok(json!(crate::encoding::rv_hex(bytes(a)?).await)),
-        "encoding.hex_upper" => Ok(json!(crate::encoding::rv_hex_upper(bytes(a)?).await)),
-        "encoding.decode_utf16" => Ok(json!(crate::encoding::rv_decode_utf16(
+        ).await?),
+        "encoding.sha1" => reply(crate::encoding::digests::rustv::rv_sha1(bytes(a)?)),
+        "encoding.sha256" => reply(crate::encoding::digests::rustv::rv_sha256(bytes(a)?)),
+        "encoding.hex" => reply(crate::encoding::rv_hex(bytes(a)?).await),
+        "encoding.hex_upper" => reply(crate::encoding::rv_hex_upper(bytes(a)?).await),
+        "encoding.decode_utf16" => reply(crate::encoding::rv_decode_utf16(
             bytes(a)?, flag(b)?, number(c)?
-        ).await)),
+        ).await),
         "encoding.u64_le" => byte_reply(crate::encoding::rv_u64_le(number(a)?).await),
         "encoding.uint_le" => byte_reply(crate::encoding::rv_uint_le(number(a)?, number(b)?).await?),
         "encoding.uint_be" => byte_reply(crate::encoding::rv_uint_be(number(a)?, number(b)?).await?),
-        "encoding.read_uint_le" => Ok(json!(crate::encoding::rv_read_uint_le(
+        "encoding.read_uint_le" => reply(crate::encoding::rv_read_uint_le(
             bytes(a)?, number(b)?, number(c)?
-        ).await.map(|n| n.to_string()))),
-        "encoding.read_uint_be" => Ok(json!(crate::encoding::rv_read_uint_be(
+        ).await.map(|n| n.to_string())),
+        "encoding.read_uint_be" => reply(crate::encoding::rv_read_uint_be(
             bytes(a)?, number(b)?, number(c)?
-        ).await.map(|n| n.to_string()))),
-        "encoding.hex_int" => Ok(json!(crate::encoding::rv_hex_int(number(a)?).await)),
+        ).await.map(|n| n.to_string())),
+        "encoding.hex_int" => reply(crate::encoding::rv_hex_int(number(a)?).await),
         "encoding.unhex" => byte_reply(crate::encoding::rv_unhex(text(a)?).await?),
-        "encoding.base64" => Ok(json!(crate::encoding::rv_base64(bytes(a)?).await)),
+        "encoding.base64" => reply(crate::encoding::rv_base64(bytes(a)?).await),
         "encoding.decode64" => byte_reply(crate::encoding::rv_decode64(text(a)?).await?),
-        "crypto.hmac_sha256" => Ok(json!(wire_hex(
+        "crypto.hmac_sha256" => reply(wire_hex(
             crate::crypto::rv_hmac_sha256(bytes(a)?, bytes(b)?).await
-        ))),
-        "crypto.verify_hmac_sha256" => Ok(json!(
-            crate::crypto::rv_verify_hmac_sha256(bytes(a)?, bytes(b)?, bytes(c)?).await
         )),
-        "crypto.hkdf_sha256" => Ok(json!(wire_hex(
+        "crypto.verify_hmac_sha256" => reply(
+            crate::crypto::rv_verify_hmac_sha256(bytes(a)?, bytes(b)?, bytes(c)?).await
+        ),
+        "crypto.hkdf_sha256" => reply(wire_hex(
             crate::crypto::rv_hkdf_sha256(bytes(a)?, bytes(b)?, bytes(c)?, number(&v[4])?).await?
-        ))),
-        "hash.adler32" => Ok(json!(hash::rv_adler32(bytes(a)?).await)),
-        "hash.crc32" => Ok(json!(hash::rv_crc32(bytes(a)?).await)),
-        "hash.adler32_append" => Ok(json!(hash::rv_adler32_append(number(a)?, bytes(b)?).await)),
-        "hash.crc32_append" => Ok(json!(hash::rv_crc32_append(number(a)?, bytes(b)?).await)),
+        )),
+        "hash.adler32" => reply(hash::rv_adler32(bytes(a)?).await),
+        "hash.crc32" => reply(hash::rv_crc32(bytes(a)?).await),
+        "hash.adler32_append" => reply(hash::rv_adler32_append(number(a)?, bytes(b)?).await),
+        "hash.crc32_append" => reply(hash::rv_crc32_append(number(a)?, bytes(b)?).await),
         "hash.blake3" => save(Object::Hasher(hash::rv_blake3().await)),
         "hash.keyed" => save(Object::Hasher(hash::rv_keyed(bytes(a)?).await?)),
         "hash.derive_key" => save(Object::Hasher(hash::rv_derive_key(text(a)?).await)),
         "hash.update" => save(Object::Hasher(
             hash::rv_update(handle!(a, Hasher), bytes(b)?).await,
         )),
-        "hash.digest" => Ok(json!(wire_hex(
+        "hash.digest" => reply(wire_hex(
             hash::rv_digest(handle!(a, Hasher)).await
-        ))),
+        )),
         "hash.output" => {
             let size = number(c)?;
             if size > MAX_TEXT as u64 {
                 return Err("playground hash output exceeds 128 KiB".into());
             }
-            Ok(json!(wire_hex(
+            reply(wire_hex(
                 hash::rv_output(handle!(a, Hasher), number(b)?, size).await?
-            )))
+            ))
         }
-        "hash.equal" => Ok(json!(hash::rv_equal(bytes(a)?, bytes(b)?).await)),
-        "json.f32" => Ok(json!(crate::json::rv_encode_record(
+        "hash.equal" => reply(hash::rv_equal(bytes(a)?, bytes(b)?).await),
+        "json.f32" => reply(crate::json::rv_encode_record(
             string(a)?.parse::<f32>().map_err(|e| e.to_string())?
-        ).await?)),
-        "json.f64" => Ok(json!(crate::json::rv_encode_record(
+        ).await?),
+        "json.f64" => reply(crate::json::rv_encode_record(
             string(a)?.parse::<f64>().map_err(|e| e.to_string())?
-        ).await?)),
-        "toml.is_table_at" => Ok(json!(
+        ).await?),
+        "toml.is_table_at" => reply(
             settings::rv_is_table_at(text(a)?, RvList::new(strings(b)?)).await?
-        )),
+        ),
         "toml.edit_table" => {
             let items = v[5].as_array().ok_or("expected JSON values")?;
             if items.len() > MAX_ITEMS {
@@ -871,7 +870,7 @@ async fn dispatch(op: &str, v: &Value) -> Reply {
                     .ok_or("TOML patch values exceed the playground limit")?;
                 values.push((*value).clone());
             }
-            Ok(json!(
+            reply(
                 settings::rv_edit_table(
                     text(a)?,
                     RvList::new(strings(b)?),
@@ -881,11 +880,11 @@ async fn dispatch(op: &str, v: &Value) -> Reply {
                     flag(&v[6])?,
                 )
                 .await?
-            ))
+            )
         }
-        "toml.restore_entry" => Ok(json!(
+        "toml.restore_entry" => reply(
             settings::rv_restore_entry(text(a)?, text(b)?, text(c)?, text(&v[4])?).await?
-        )),
+        ),
         "toml.document" => save(Object::Document(settings::rv_document(text(a)?).await?)),
         "toml.query" => save(Object::Query(settings::rv_query(text(a)?).await?)),
         "toml.key" => save(Object::Query(
@@ -894,16 +893,16 @@ async fn dispatch(op: &str, v: &Value) -> Reply {
         "toml.index" => save(Object::Query(
             settings::rv_index(handle!(a, Query), number(b)?).await?,
         )),
-        "toml.render" => Ok(json!(settings::rv_render(handle!(a, Document)).await)),
-        "toml.get_text" => Ok(json!(
+        "toml.render" => reply(settings::rv_render(handle!(a, Document)).await),
+        "toml.get_text" => reply(
             settings::rv_get_text(handle!(a, Document), handle!(b, Query)).await
-        )),
-        "toml.get_json" => Ok(json!(
+        ),
+        "toml.get_json" => reply(
             settings::rv_get_json(handle!(a, Document), handle!(b, Query)).await?
-        )),
-        "toml.fragment" => Ok(json!(
+        ),
+        "toml.fragment" => reply(
             settings::rv_fragment(handle!(a, Document), handle!(b, Query)).await
-        )),
+        ),
         "toml.remove" => save(Object::Document(
             settings::rv_remove(handle!(a, Document), handle!(b, Query)).await?,
         )),
@@ -918,35 +917,35 @@ async fn dispatch(op: &str, v: &Value) -> Reply {
         "toml.set_text" => save(Object::Document(
             settings::rv_set_text(handle!(a, Document), handle!(b, Query), text(c)?).await?,
         )),
-        "json.encode" => Ok(json!(crate::json::rv_encode((*handle!(a, Json)).clone()).await)),
-        "json.encode_pretty" => Ok(json!(
+        "json.encode" => reply(crate::json::rv_encode((*handle!(a, Json)).clone()).await),
+        "json.encode_pretty" => reply(
             crate::json::rv_encode_pretty((*handle!(a, Json)).clone()).await?
-        )),
+        ),
         "toml.parse" => checked_json(settings::rv_parse(text(a)?).await?),
-        "regex.escape" => Ok(json!(crate::regex_text::rv_escape(text(a)?).await)),
+        "regex.escape" => reply(crate::regex_text::rv_escape(text(a)?).await),
         "url.parse" => save(Object::Address(crate::url::rv_parse(text(a)?).await?)),
         "url.resolve" => save(Object::Address(
             crate::url::rv_resolve(handle!(a, Address), text(b)?).await?,
         )),
-        "url.equal" => Ok(json!(handle!(a, Address) == handle!(b, Address))),
-        "url.text" => Ok(json!(crate::url::rv_text(handle!(a, Address)).await)),
-        "url.host" => Ok(json!(crate::url::rv_host(handle!(a, Address)).await)),
-        "url.scoped" => Ok(json!(
+        "url.equal" => reply(handle!(a, Address) == handle!(b, Address)),
+        "url.text" => reply(crate::url::rv_text(handle!(a, Address)).await),
+        "url.host" => reply(crate::url::rv_host(handle!(a, Address)).await),
+        "url.scoped" => reply(
             crate::url::rv_scoped(text(a)?, text(b)?, text(c)?).await?
-        )),
-        "url.segment" => Ok(json!(crate::url::rv_segment(text(a)?).await)),
-        "url.decode_segment" => Ok(json!(crate::url::rv_decode_segment(text(a)?).await?)),
-        "url.ip" => Ok(json!(crate::url::rv_ip(text(a)?).await.map(wire_ip))),
-        "url.network" => Ok(json!(crate::url::rv_network(text(a)?).await.map(|net| {
+        ),
+        "url.segment" => reply(crate::url::rv_segment(text(a)?).await),
+        "url.decode_segment" => reply(crate::url::rv_decode_segment(text(a)?).await?),
+        "url.ip" => reply(crate::url::rv_ip(text(a)?).await.map(wire_ip)),
+        "url.network" => reply(crate::url::rv_network(text(a)?).await.map(|net| {
             (net.p_text, wire_ip(net.p_address), net.p_prefix, wire_ip(net.p_first), wire_ip(net.p_last))
-        }))),
-        "url.contains_ip" => Ok(json!(
+        })),
+        "url.contains_ip" => reply(
             crate::url::rv_contains_ip(network_input(a)?, ip_input(b)?).await
-        )),
-        "url.contains_network" => Ok(json!(
+        ),
+        "url.contains_network" => reply(
             crate::url::rv_contains_network(network_input(a)?, network_input(b)?).await
-        )),
-        "math.fixed64" => Ok(json!(crate::math::rv_fixed64(real(a)?, number(b)?).await)),
+        ),
+        "math.fixed64" => reply(crate::math::rv_fixed64(real(a)?, number(b)?).await),
         _ if op.starts_with("text.") => text_calls::dispatch(op, v).await,
         _ if op.starts_with("stats.")
             || op.starts_with("docopt.")
@@ -987,20 +986,20 @@ async fn identifiers(op: &str, v: &Value) -> Reply {
     match op {
         "uuid.v3" => save_id(uuid::rv_v3(value, bytes(&v[2])?).await),
         "uuid.v5" => save_id(uuid::rv_v5(value, bytes(&v[2])?).await),
-        "uuid.bytes" => Ok(json!(wire_hex(uuid::rv_bytes(value).await))),
-        "uuid.hyphenated" => Ok(json!(uuid::rv_hyphenated(value).await)),
-        "uuid.simple" => Ok(json!(uuid::rv_simple(value).await)),
-        "uuid.urn" => Ok(json!(uuid::rv_urn(value).await)),
-        "uuid.braced" => Ok(json!(uuid::rv_braced(value).await)),
-        "uuid.version" => Ok(json!(uuid::rv_version(value).await)),
-        "uuid.version_name" => Ok(json!(uuid::rv_version_name(value).await)),
-        "uuid.variant" => Ok(json!(uuid::rv_variant(value).await)),
-        "uuid.node" => Ok(json!(uuid::rv_node(value).await.map(wire_hex))),
-        "uuid.unix_ms" => Ok(json!(uuid::rv_unix_ms(value).await.map(|n| n.to_string()))),
-        "uuid.timestamp" => Ok(json!(uuid::rv_timestamp(value)
+        "uuid.bytes" => reply(wire_hex(uuid::rv_bytes(value).await)),
+        "uuid.hyphenated" => reply(uuid::rv_hyphenated(value).await),
+        "uuid.simple" => reply(uuid::rv_simple(value).await),
+        "uuid.urn" => reply(uuid::rv_urn(value).await),
+        "uuid.braced" => reply(uuid::rv_braced(value).await),
+        "uuid.version" => reply(uuid::rv_version(value).await),
+        "uuid.version_name" => reply(uuid::rv_version_name(value).await),
+        "uuid.variant" => reply(uuid::rv_variant(value).await),
+        "uuid.node" => reply(uuid::rv_node(value).await.map(wire_hex)),
+        "uuid.unix_ms" => reply(uuid::rv_unix_ms(value).await.map(|n| n.to_string())),
+        "uuid.timestamp" => reply(uuid::rv_timestamp(value)
             .await
-            .map(|ts| [ts.p_seconds, ts.p_nanos]))),
-        "uuid.equal" => Ok(json!(value == handle!(&v[2], Identifier))),
+            .map(|ts| [ts.p_seconds, ts.p_nanos])),
+        "uuid.equal" => reply(value == handle!(&v[2], Identifier)),
         _ => Err("unknown UUID call".into()),
     }
 }
@@ -1064,41 +1063,43 @@ async fn command(op: &str, v: &Value) -> Reply {
         "cli.fixed_width" => save(Object::Command(
             cli::rv_fixed_width(spec!(), number(b)?).await,
         )),
-        "cli.manpage" => Ok(json!(cli::rv_manpage(spec!()).await?)),
-        "cli.completion" => Ok(json!(cli::rv_completion(spec!(), text(b)?).await?)),
+        "cli.manpage" => reply(cli::rv_manpage(spec!()).await?),
+        "cli.completion" => reply(cli::rv_completion(spec!(), text(b)?).await?),
         "cli.parse" => {
             let argv = RvList::from_vec(strings(b)?.into_iter().map(PathBuf::from).collect());
             match cli::rv_parse(spec!(), argv).await {
                 Ok(matches) => save(Object::Matches(matches)),
-                Err(err) => Ok(
-                    json!({"stderr":err.p_stderr, "message":err.p_message, "status":err.p_status}),
-                ),
+                Err(err) => Ok(fields([
+                    ("stderr", reply(err.p_stderr)?),
+                    ("message", Value::from(err.p_message)),
+                    ("status", reply(err.p_status)?),
+                ])),
             }
         }
-        "cli.has" => Ok(json!(cli::rv_has(found!(), text(b)?).await)),
-        "cli.get" => Ok(json!(cli::rv_get(found!(), text(b)?).await)),
-        "cli.get_path" => Ok(json!(cli::rv_get_path(found!(), text(b)?).await)),
-        "cli.get_int" => Ok(json!(cli::rv_get_int(found!(), text(b)?)
+        "cli.has" => reply(cli::rv_has(found!(), text(b)?).await),
+        "cli.get" => reply(cli::rv_get(found!(), text(b)?).await),
+        "cli.get_path" => reply(cli::rv_get_path(found!(), text(b)?).await),
+        "cli.get_int" => reply(cli::rv_get_int(found!(), text(b)?)
             .await
-            .map(|n| n.to_string()))),
-        "cli.occurrences" => Ok(json!(cli::rv_occurrences(found!(), text(b)?).await)),
-        "cli.values" => Ok(json!(cli::rv_values(found!(), text(b)?)
+            .map(|n| n.to_string())),
+        "cli.occurrences" => reply(cli::rv_occurrences(found!(), text(b)?).await),
+        "cli.values" => reply(cli::rv_values(found!(), text(b)?)
             .await
             .elements()
-            .collect::<Vec<_>>())),
-        "cli.numbers" => Ok(json!(cli::rv_numbers(found!(), text(b)?)
+            .collect::<Vec<_>>()),
+        "cli.numbers" => reply(cli::rv_numbers(found!(), text(b)?)
             .await
             .elements()
             .map(|n| n.to_string())
-            .collect::<Vec<_>>())),
-        "cli.paths" => Ok(json!(cli::rv_paths(found!(), text(b)?)
+            .collect::<Vec<_>>()),
+        "cli.paths" => reply(cli::rv_paths(found!(), text(b)?)
             .await
             .elements()
-            .collect::<Vec<_>>())),
-        "cli.selected" => Ok(json!(cli::rv_selected(found!()).await)),
+            .collect::<Vec<_>>()),
+        "cli.selected" => reply(cli::rv_selected(found!()).await),
         "cli.child" => match cli::rv_child(found!(), text(b)?).await {
             Some(child) => save(Object::Matches(child)),
-            None => Ok(Value::Null),
+            None => Ok(Value::default()),
         },
         _ => save(Object::Arg(match op {
             "cli.positional" => cli::rv_positional(text(a)?, text(b)?, text(c)?).await,
@@ -1152,24 +1153,24 @@ async fn pictures(op: &str, v: &Value) -> Reply {
     }
     match op {
         "qr.encode" => save(Object::Code(qr::rv_encode(bytes(a)?, text(b)?).await?)),
-        "qr.size" => Ok(json!(qr::rv_size(code!()).await)),
-        "qr.version" => Ok(json!(qr::rv_version(code!()).await)),
-        "qr.level" => Ok(json!(qr::rv_level(code!()).await)),
-        "qr.dark" => Ok(json!(qr::rv_dark(code!(), number(b)?, number(c)?).await)),
+        "qr.size" => reply(qr::rv_size(code!()).await),
+        "qr.version" => reply(qr::rv_version(code!()).await),
+        "qr.level" => reply(qr::rv_level(code!()).await),
+        "qr.dark" => reply(qr::rv_dark(code!(), number(b)?, number(c)?).await),
         "qr.image" => save(Object::Picture(
             qr::rv_image(code!(), number(b)?, number(c)?, flag(d)?).await?,
         )),
-        "qr.svg" => Ok(json!(qr::rv_svg(code!(), number(b)?, flag(c)?).await?)),
-        "qr.unicode" => Ok(json!(qr::rv_unicode(code!(), number(b)?, flag(c)?).await?)),
-        "qr.read" => Ok(json!(qr::rv_read(image!())
+        "qr.svg" => reply(qr::rv_svg(code!(), number(b)?, flag(c)?).await?),
+        "qr.unicode" => reply(qr::rv_unicode(code!(), number(b)?, flag(c)?).await?),
+        "qr.read" => reply(qr::rv_read(image!())
             .await?
             .elements()
-            .collect::<Vec<_>>())),
-        "qr.read_bytes" => Ok(json!(qr::rv_read_bytes(image!())
+            .collect::<Vec<_>>()),
+        "qr.read_bytes" => reply(qr::rv_read_bytes(image!())
             .await?
             .elements()
             .map(wire_hex)
-            .collect::<Vec<_>>())),
+            .collect::<Vec<_>>()),
         "image_from_pixels" => {
             let (w, h) = raster::size(number(a)?, number(b)?)?;
             save(Object::Picture(
@@ -1179,8 +1180,8 @@ async fn pictures(op: &str, v: &Value) -> Reply {
         "lantern.pixel_art" => save(Object::Picture(
             crate::art::rv_pixel_art(RvList::from_vec(strings(a)?), integers(b)?).await?,
         )),
-        "image_width" => Ok(json!(crate::rv_image_width(image!()).await)),
-        "image_height" => Ok(json!(crate::rv_image_height(image!()).await)),
+        "image_width" => reply(crate::rv_image_width(image!()).await),
+        "image_height" => reply(crate::rv_image_height(image!()).await),
         "image_pixel" => {
             let source = image!();
             let (x, y) = (number(b)?, number(c)?);
@@ -1189,7 +1190,7 @@ async fn pictures(op: &str, v: &Value) -> Reply {
             {
                 return Err("pixel outside image".into());
             }
-            Ok(json!(crate::rv_image_pixel(source, x, y).await))
+            reply(crate::rv_image_pixel(source, x, y).await)
         }
         "raster.decode" => save(Object::Picture(raster::rv_decode(bytes(a)?).await?)),
         "raster.decode_svg" => save(Object::Picture(raster::rv_decode_svg(bytes(a)?).await?)),
@@ -1267,7 +1268,7 @@ fn checked_json(value: crate::json::Value) -> Reply {
 fn json_item(item: Option<crate::json::Value>) -> Reply {
     match item {
         Some(value) => save(Object::Json(Arc::new(value))),
-        None => Ok(Value::Null),
+        None => Ok(Value::default()),
     }
 }
 
@@ -1295,53 +1296,49 @@ fn data(op: &str, v: &Value) -> Reply {
                 return Err("raw JSON exceeds the playground text limit".into());
             }
             if op == "json.raw_field" {
-                return Ok(Value::String(scan::rv_raw_field(text(a)?, text(b)?)?));
+                return Ok(Value::from(scan::rv_raw_field(text(a)?, text(b)?)?));
             }
             let elements = scan::rv_raw_array(text(a)?)?;
             if elements.as_slice().len() > MAX_ITEMS {
                 return Err("too many raw JSON elements for the playground".into());
             }
-            Ok(json!(elements.as_slice()))
+            reply(elements.as_slice())
         }
         "json.parse" => checked_json(model::rv_parse(text(a)?)?),
         "json.parse_bytes" => checked_json(model::rv_parse_bytes(bytes(a)?)?),
         "json.get" => json_item(model::rv_get((*value!()).clone(), text(b)?)),
         "json.at" => json_item(model::rv_at((*value!()).clone(), number(b)?)),
         "json.pointer" => json_item(model::rv_pointer((*value!()).clone(), text(b)?)),
-        "json.text" => Ok(json!(value!().as_str())),
-        "json.bool" => Ok(json!(value!().as_bool())),
-        "json.int" => Ok(json!(value!().as_u64().map(|n| n.to_string()))),
-        "json.is_null" => Ok(json!(value!().is_null())),
-        "json.keys" => Ok(json!(model::rv_keys((*value!()).clone()).map(|keys| keys.into_vec()))),
+        "json.text" => reply(value!().as_str()),
+        "json.bool" => reply(value!().as_bool()),
+        "json.int" => reply(value!().as_u64().map(|n| n.to_string())),
+        "json.is_null" => reply(value!().is_null()),
+        "json.keys" => reply(model::rv_keys((*value!()).clone()).map(|keys| keys.into_vec())),
         "json.with_field" => checked_json(model::rv_with_field(
             (*value!()).clone(), text(b)?, (*handle!(c, Json)).clone(),
         )?),
-        "json.array" => Ok(Value::Array(
+        "json.array" => Ok(array(
             model::rv_array((*value!()).clone())?
                 .into_vec().into_iter()
                 .map(|v| json_item(Some(v)))
                 .collect::<Result<_, _>>()?,
         )),
         "regex.compile" => save(Object::Pattern(regex::rv__pattern(text(a)?, 2 << 20)?)),
-        "regex.is_match" => Ok(json!(regex::rv_is_match(pattern!(), text(b)?))),
-        "regex.find" => Ok(json!(regex::rv_find(pattern!(), text(b)?))),
+        "regex.is_match" => reply(regex::rv_is_match(pattern!(), text(b)?)),
+        "regex.find" => reply(regex::rv_find(pattern!(), text(b)?)),
         "regex.find_all" => {
             let matches = regex::rv__collect(pattern!(), text(b)?, MAX_ITEMS as u64 + 1);
             if matches.len() > MAX_ITEMS {
                 return Err("too many regex matches for the playground".into());
             }
-            Ok(Value::Array(
-                matches
-                    .into_vec()
-                    .into_iter()
-                    .map(|m| json!([m.p_text, m.p_start, m.p_end]))
-                    .collect(),
-            ))
+            reply(matches.into_vec().into_iter()
+                .map(|m| (m.p_text, m.p_start, m.p_end))
+                .collect::<Vec<_>>())
         }
-        "regex.captures" => Ok(json!(
+        "regex.captures" => reply(
             regex::rv_captures(pattern!(), text(b)?).map(|groups| groups.into_vec())
-        )),
-        "regex.replace" => Ok(json!(regex::rv__replace_text(
+        ),
+        "regex.replace" => reply(regex::rv__replace_text(
             pattern!(),
             text(b)?,
             text(c)?,
@@ -1349,7 +1346,7 @@ fn data(op: &str, v: &Value) -> Reply {
             flag(&v[5])?,
             MAX_TEXT as u64,
         )
-        .ok_or("regex output exceeds the playground limit")?)),
+        .ok_or("regex output exceeds the playground limit")?),
         _ => Err("unknown SDK call".into()),
     }
 }
@@ -1358,9 +1355,9 @@ fn save_named(items: RvList<color::Named>) -> Reply {
     let mut names = Vec::with_capacity(items.len());
     for item in items.elements() {
         let id = save(Object::Color(item.p_value))?;
-        names.push(json!([item.p_name, id]));
+        names.push(array(vec![Value::from(item.p_name), id]));
     }
-    Ok(Value::Array(names))
+    Ok(array(names))
 }
 
 fn optional_color(input: &Value) -> Result<Option<color::Value>, String> {
@@ -1404,7 +1401,7 @@ async fn colors(op: &str, v: &Value) -> Reply {
             return save_color(color::rv_sample(handle!(a, Gradient), real(b)?).await?)
         }
         "color.paint" => {
-            return Ok(json!(
+            return reply(
                 color::rv_paint(
                     text(a)?,
                     optional_color(b)?,
@@ -1415,26 +1412,26 @@ async fn colors(op: &str, v: &Value) -> Reply {
                     flag(&v[7])?
                 )
                 .await?
-            ))
+            )
         }
         _ => {}
     }
     let value = handle!(a, Color);
     match op {
-        "color.packed" => Ok(json!(color::rv_packed(value).await)),
-        "color.packed_rgba" => Ok(json!(color::rv_packed_rgba(value).await)),
+        "color.packed" => reply(color::rv_packed(value).await),
+        "color.packed_rgba" => reply(color::rv_packed_rgba(value).await),
         "color.components" => {
             let p = color::rv_components(value, text(b)?).await?;
-            Ok(json!([p.p_first, p.p_second, p.p_third, p.p_alpha]))
+            reply((p.p_first, p.p_second, p.p_third, p.p_alpha))
         }
-        "color.hex" => Ok(json!(color::rv_hex(value).await)),
-        "color.format" => Ok(json!(color::rv_format(value, text(b)?, flag(c)?).await?)),
-        "color.luminance" => Ok(json!(color::rv_luminance(value).await)),
-        "color.brightness" => Ok(json!(color::rv_brightness(value).await)),
-        "color.contrast" => Ok(json!(color::rv_contrast(value, handle!(b, Color)).await)),
-        "color.distance" => Ok(json!(
+        "color.hex" => reply(color::rv_hex(value).await),
+        "color.format" => reply(color::rv_format(value, text(b)?, flag(c)?).await?),
+        "color.luminance" => reply(color::rv_luminance(value).await),
+        "color.brightness" => reply(color::rv_brightness(value).await),
+        "color.contrast" => reply(color::rv_contrast(value, handle!(b, Color)).await),
+        "color.distance" => reply(
             color::rv_distance(value, handle!(b, Color), text(c)?).await?
-        )),
+        ),
         "color.text_color" => save_color(color::rv_text_color(value).await),
         "color.complement" => save_color(color::rv_complement(value).await),
         "color.grayscale" => save_color(color::rv_grayscale(value).await),
@@ -1449,9 +1446,9 @@ async fn colors(op: &str, v: &Value) -> Reply {
         "color.mix" => {
             save_color(color::rv_mix(value, handle!(b, Color), real(c)?, text(&v[4])?).await?)
         }
-        "color.ansi_index" => Ok(json!(color::rv_ansi_index(value).await)),
-        "color.ansi" => Ok(json!(color::rv_ansi(value, flag(b)?).await)),
-        "color.equal" => Ok(json!(value == handle!(b, Color))),
+        "color.ansi_index" => reply(color::rv_ansi_index(value).await),
+        "color.ansi" => reply(color::rv_ansi(value, flag(b)?).await),
+        "color.equal" => reply(value == handle!(b, Color)),
         _ => Err("unsupported color function".into()),
     }
 }
