@@ -44,3 +44,40 @@ fn test_adapter_checksum() -> result<unit> {
         ok(())
     })
 }
+
+// The decoder borrows a nonempty window. Use a synthetic base at the
+// top of the integer range to check both lookahead and next positions.
+fn test_adapter_utf8_windows() -> result<unit> {
+    trials(|n| {
+        let point = n%0x110000;
+        let scalar = if point >= 0xd800 && point <= 0xdfff { 0x10ffff } else { point };
+        let mut spelling = "";
+        text_push_codepoint(spelling,scalar);
+        let data = bytes(spelling);
+        let length = buf.len(data);
+        for width in 1..length+1 {
+            let start = MAX_INT-width;
+            let (found,next) = _utf8_read(start,MAX_INT,|i| {
+                test.expect(i >= start && i < MAX_INT,"UTF-8 read outside window");
+                data[i-start]
+            });
+            test.equal(found,if width == length { some(scalar) } else { none() });
+            test.equal(next,MAX_INT);
+            if width < length {
+                let (invalid,stop) = _utf8_read(start-1,MAX_INT,|i| {
+                    test.expect(i >= start-1 && i < MAX_INT,"UTF-8 lookahead");
+                    if i == MAX_INT-1 { 65 } else { data[i-(start-1)] }
+                });
+                test.equal(invalid,none());
+                test.equal(stop,MAX_INT-1);
+            }
+        }
+        // Both sentinels are invalid. Only the specified range can be decoded.
+        let packet = buf.join([hex"ff",data,hex"ff"],b"");
+        test.equal(_utf8_text(packet,1,1+length),ok(spelling));
+        test.equal(_utf8_text(packet,1,1),ok(""));
+        test.equal(_utf8_text(packet,1,2+length),
+            err("invalid utf-8 sequence of 1 bytes from index "+int_text(1+length)));
+        ok(())
+    })
+}

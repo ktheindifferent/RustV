@@ -186,7 +186,8 @@ fn test_bytes_validate_each_octet() -> result<unit> {
 // prefix. If it becomes empty, replace only the old prefix and retry
 // the current byte as a new lead. This also checks replacement counts.
 fn check_utf8_edit(bytes data) -> result<unit> {
-    let mut valid = true;
+    let mut failure = none::<text>();
+    let mut first = 0;
     let mut plain = true;
     let mut expected = "";
     let mut remaining = 0;
@@ -206,7 +207,9 @@ fn check_utf8_edit(bytes data) -> result<unit> {
                 if remaining == 0 { text_push_codepoint(expected,code); }
                 continue;
             }
-            valid = false;
+            if is_none(failure) {
+                failure = some("invalid utf-8 sequence of "+int_text(i-first)+" bytes from index "+int_text(first));
+            }
             remaining = 0;
             text_push_codepoint(expected,0xfffd);
         }
@@ -214,26 +217,35 @@ fn check_utf8_edit(bytes data) -> result<unit> {
             if c < 9 || (c > 13 && c < 32) || c == 127 { plain = false; }
             text_push_codepoint(expected,c);
         } else if c < 194 || c > 244 {
-            valid = false;
+            if is_none(failure) {
+                failure = some("invalid utf-8 sequence of 1 bytes from index "+int_text(i));
+            }
             text_push_codepoint(expected,0xfffd);
         } else {
+            first = i;
             remaining = if c < 224 { 1 } else if c < 240 { 2 } else { 3 };
             code = c % (1 << (6-remaining));
             minimum = if remaining == 1 { 128 } else if remaining == 2 { 2048 } else { 65536 };
         }
     }
     if remaining != 0 {
-        valid = false;
+        if is_none(failure) { failure = some("incomplete utf-8 byte sequence from index "+int_text(first)); }
         text_push_codepoint(expected,0xfffd);
     }
+    let valid = is_none(failure);
     let lossy = bytes.utf8_lossy(data);
     if bytes.valid_utf8(data) != valid || bytes.plain_utf8(data) != (plain && valid) ||
        lossy != expected || text.byte_len(lossy) > 3*bytes.len(data) {
         return err("UTF-8 validity or replacement extent");
     }
-    if let ok(value) = encoding.text(data) {
-        if !valid || value != expected || encoding.bytes(value) != data { return err("UTF-8 round trip"); }
-    } else if valid { return err("valid UTF-8 rejected"); }
+    match encoding.text(data) {
+        ok(value) {
+            if !valid || value != expected || encoding.bytes(value) != data { return err("UTF-8 round trip"); }
+        }
+        err(message) {
+            if failure != some(message) { return err("wrong first UTF-8 error: "+message); }
+        }
+    }
     ok(())
 }
 
@@ -241,6 +253,17 @@ fn test_mutated_utf8() -> result<unit> {
     let edges = encoding.bytes("\u{7f}\u{80}\u{7ff}\u{800}\u{d7ff}\u{e000}\u{ffff}\u{10000}\u{10ffff}");
     for i in 0..bytes.len(edges)+1 { check_utf8_edit(edges[..i])?; }
     trials(|n| {
+        if n == 0 {
+            // Vary every second byte at the four restricted lead bytes,
+            // after a multibyte prefix. Append another error as a decoy.
+            for lead in [0xe0,0xed,0xf0,0xf4] {
+                for next in 0..256 {
+                    let some(tail) = bytes.from_octets([lead,next,0x80,0x80,0xff])
+                        else { return err("UTF-8 fixture"); };
+                    check_utf8_edit(bytes.concat(edges,tail))?;
+                }
+            }
+        }
         let point = n%0x110000;
         let mut seed = sample_text(n);
         if point < 0xd800 || point > 0xdfff { text_push_codepoint(seed,point); }

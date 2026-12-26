@@ -735,6 +735,11 @@ error from its callback to include the edit name and original offset.
 `python3 tools/contracts.py language.mutations compiler.scanner stdlib.bytes stdlib.encoding --cases 512`
 checks the 4 KiB fixture limit, 16-byte growth cap, failure propagation,
 token positions, UTF-8 replacement and Base64 padding.
+The UTF-8 model in `tests/contracts/stdlib/bytes.rv` uses scalar intervals
+to determine the first invalid prefix or incomplete suffix, including its
+byte offset. Keep it independent of the shared decoder. Run
+`python3 tools/contracts.py stdlib.adapters stdlib.bytes stdlib.encoding stdlib.regex_budget --stage 2 --seed 1167137 --cases 512 --sdk-coverage --timeout 1200`
+to exercise both SDK conversion and the callback windows at `MAX_INT`.
 
 Test Lab builds **Preview inputs** with `random.int_at` and the
 catalog's `boundary_inputs` from `tools/contracts.py`. The generated

@@ -849,7 +849,16 @@ Replay the reported trial value to repeat the same edits in the same
 order. The report counts the trial once, even when it runs all eight
 edits. The scanner checks source ranges and Unicode columns. The byte
 and encoding tests check replacement characters and Base64 padding
-against independent decoders.
+against independent decoders. UTF-8 trials check the byte offset and
+length of the first invalid sequence, distinguish a truncated suffix and
+verify the exact replacement text. Replay input 0 of `stdlib.bytes` to
+try every second byte after E0, ED, F0 and F4. The `stdlib.adapters`
+test checks each read in a window ending at `MAX_INT` and confirms that
+the next position stays within the window.
+
+```sh
+python3 tools/contracts.py stdlib.adapters stdlib.bytes stdlib.encoding stdlib.regex_budget --stage 2 --seed 1167137 --cases 512 --sdk-coverage --timeout 1200
+```
 
 ## Check syntax trees
 
