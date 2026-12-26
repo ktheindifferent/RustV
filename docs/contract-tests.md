@@ -51,6 +51,12 @@ Read the three columns separately.
   tested inputs and conditions. It cannot certify arbitrary programs
   or prove the absence of vulnerabilities.
 
+In **Safety**, search for `test_kernel_wave_seek_limits` to inspect
+the signed stream bound. Input 4 leaves only three bytes for the four-byte
+WAVE tag. Search for `test_mssql_table_limits` to compare the row and
+cell limits. Open a check to see its test, the functions it covers and
+the result for the selected run.
+
 The index uses the current checkout. A report with a different or
 missing source identifier can still be inspected under **Suites**.
 Its results do not count towards the current function or safety totals.

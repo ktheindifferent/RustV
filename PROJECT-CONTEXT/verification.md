@@ -1671,6 +1671,10 @@ with the assertions in each named case. Rebuild after editing that file.
 Verify the join with
 `build/rustv1 test tools/test_lab/model.rv tools/test_lab/directory.rv tools/test_lab/evidence.rv tests/programs/runtime/test_lab_index.rv`.
 The browser fixtures also exercise a checkout without API tables.
+Use `test_kernel_wave_seek_limits` to check a rule with multiple kernel
+targets and `test_mssql_table_limits` for one of several checks on
+`mssql.reply`. Verify that searching by case name finds the same rule in
+**Safety** and its targets in **Functions**.
 
 The **All stages** option sends `all_stages: true` with initial stage 0.
 In `tools/test_lab/server.rv` the worker publishes each report and the
