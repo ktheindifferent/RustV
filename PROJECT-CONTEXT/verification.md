@@ -2064,6 +2064,12 @@ Keep the endpoint and wire tests in the regular database cases as well.
 command and requires EOF after invalid metadata or row terminators.
 `test_postgres_generated_rows` builds independent descriptions and
 values and reserves input 0 for the maximum width.
+Run `python3 tools/contracts.py stdlib.mssql --stage 2 --seed 1176137 --cases 256 --sdk-coverage --timeout 1200`.
+Keep the TDS response builders independent of the request encoder.
+The envelope budget includes packet headers. Table inputs 0 and 1 isolate
+the cell and row limits. The API fixture uses a local HTTP listener for a
+failed TLS handshake and requires the exact public transport error so
+a bearer value or a lower-level diagnostic cannot escape.
 
 Run `python3 tools/contracts.py stdlib.http_listener stdlib.http --stage 2 --cases 256 --seed 834150`.
 Use `tests/contracts/stdlib/http_listener.rv` to drive the buffered decoder

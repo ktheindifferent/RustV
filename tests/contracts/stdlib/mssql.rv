@@ -176,3 +176,482 @@ fn test_mssql_request_trials() -> result<unit> {
     task.cancel_group(jobs);
     outcome
 }
+
+// A complete single-column rowset, assembled without the RPC encoder.
+// Type information includes the advertised width for nullable columns.
+fn tds_value(bytes kind, bytes cell) -> result<option<text>> {
+    let data = wire.join([hex"810100000000000000", kind, hex"017600d1", cell,
+                          hex"fd100000000100000000000000"], b"");
+    db.scalar(mssql.reply([tds_piece(1, 1, data)?])?)
+}
+
+// A fixed column and the equivalent nullable column must decode to
+// the same text. Generate both signs independently of the TDS decoder.
+fn test_mssql_numeric_fields() -> result<unit> {
+    trials(|n| {
+        let small = n & 65535;
+        let medium = n & 0xffffffff;
+        let tiny = encoding.uint_le(n & 255, 1)?;
+        let bit = encoding.uint_le(n & 1, 1)?;
+        let short = if small < 32768 { int_text(small) } else { "-" + int_text(65536 - small) };
+        let word = if medium < 0x80000000 { int_text(medium) } else { "-" + int_text(0x100000000 - medium) };
+        let long = if n < 0x8000000000000000 { int_text(n) } else { "-" + int_text(MAX_INT - n + 1) };
+        for (fixed, variable, cell, expected) in [
+            (hex"30", hex"2601", tiny, int_text(n & 255)),
+            (hex"32", hex"6801", bit, int_text(n & 1)),
+            (hex"34", hex"2602", encoding.uint_le(small, 2)?, short),
+            (hex"38", hex"2604", encoding.uint_le(medium, 4)?, word),
+            (hex"7f", hex"2608", encoding.uint_le(n, 8)?, long),
+            (hex"3b", hex"6d04", hex"000000bf", "-0.5"),
+            (hex"3e", hex"6d08", hex"0000000000002940", "12.5")
+        ] {
+            let width = wire.len(cell);
+            let raw = wire.concat(encoding.uint_le(width, 1)?, cell);
+            test.equal(tds_value(fixed, cell)?, some(expected));
+            test.equal(tds_value(variable, raw)?, some(expected));
+            test.equal(tds_value(variable, hex"00")?, none());
+            let bad = wire.concat(encoding.uint_le(width + 1, 1)?, cell);
+            test.equal(tds_value(variable, bad), err("invalid TDS cell width"));
+            if width > 1 {
+                test.equal(tds_value(variable, hex"0100"), err("invalid TDS cell width"));
+            }
+        }
+        test.equal(tds_value(hex"32", encoding.uint_le(2 + n % 254, 1)?), err("invalid TDS bit"));
+        test.equal(tds_value(hex"3b", encoding.uint_le(0x7f800000 | (n & 0x7fffff), 4)?),
+                   err("nonfinite TDS real"));
+        test.equal(tds_value(hex"3e", encoding.uint_le(0x7ff0000000000000 | (n & 0xfffffffffffff), 8)?),
+                   err("nonfinite TDS float"));
+        for invalid in [hex"2600", hex"2603", hex"2609", hex"6802", hex"6d02"] {
+            test.equal(tds_value(invalid, hex"00"), err("invalid TDS numeric width"));
+        }
+        test.equal(tds_value(hex"23", hex"00"), err("unsupported TDS column type"));
+        ok(())
+    })
+}
+
+// Distinguish empty values from NULL and check length units, even when
+// there are enough bytes after the field to read into the DONE token.
+fn test_mssql_variable_fields() -> result<unit> {
+    trials(|n| {
+        let length = if n == 0 { 8000 } else { n % 49 };
+        let raw = sample_bytes(n, length);
+        let limit = encoding.uint_le(length, 2)?;
+        for kind in [hex"a5", hex"ad"] {
+            let info = wire.concat(kind, limit);
+            test.equal(tds_value(info, wire.concat(limit, raw))?, some("0x" + encoding.hex(raw)));
+            test.equal(tds_value(info, hex"ffff")?, none());
+            test.equal(tds_value(info, hex"0000")?, some("0x"));
+            test.equal(tds_value(info, encoding.uint_le(length + 1, 2)?), err("invalid TDS cell width"));
+            test.equal(tds_value(wire.concat(kind, hex"411f"), hex"ffff"), err("unsupported TDS field width"));
+        }
+        let count = if n == 0 { 2000 } else { n % 14 };
+        let mut parts = [encoding.uint_le(count * 4, 2)?];
+        for _ in 0..count { push(parts, hex"3dd83ade"); }
+        let value = wire.join(parts, b"");
+        for kind in [hex"e7", hex"ef"] {
+            let info = wire.concat(kind, hex"401f0904d00034");
+            test.equal(tds_value(info, value)?, some(text.repeat("😺", count)));
+            test.equal(tds_value(info, hex"ffff")?, none());
+            test.equal(tds_value(info, hex"0000")?, some(""));
+            test.equal(tds_value(info, hex"010041"), err("truncated TDS string"));
+            test.equal(tds_value(info, hex"02003dd8"), err("invalid TDS UTF-16"));
+            test.equal(tds_value(wire.concat(kind, hex"ff1f"), value), err("unsupported TDS field width"));
+            test.equal(tds_value(wire.concat(kind, hex"0300"), value), err("unsupported TDS field width"));
+        }
+        ok(())
+    })
+}
+
+// The final DONE reports only the count when its count bit is set.
+// Other tokens can carry arbitrary bytes that must stay out of errors.
+fn tds_reply(bytes payload) -> result<db.Table> {
+    mssql.reply([tds_piece(1, 1, payload)?])
+}
+
+fn test_mssql_token_stream() -> result<unit> {
+    let meta = hex"81010000000000000030017800";
+    let row = hex"d1ff";
+    let more = hex"ff110000000200000000000000";
+    let done = hex"fd000000000000000000000000";
+    trials(|n| {
+        let body = sample_bytes(n, n % 54);
+        let message = wire.concat(encoding.uint_le(wire.len(body), 2)?, body);
+        let marker = match n % 3 { 0 { hex"fd" } 1 { hex"fe" } _ { hex"ff" } };
+        let count = encoding.uint_le(n, 8)?;
+        let last = wire.join([marker, hex"10000000", count], b"");
+        let valid = wire.join([hex"ab", message, meta, hex"a9", message, row, more,
+                               hex"7900000000", last], b"");
+        test.equal(tds_reply(valid)?, db.Table(["x"], [[some("255")]], n));
+        test.equal(tds_reply(wire.concat(more, done))?.affected, 2);
+        for bad in [hex"02000000", hex"20000000", hex"00010000"] {
+            test.equal(tds_reply(wire.join([marker, bad, count], b"")),
+                       err("SQL Server did not complete the statement"));
+        }
+        test.equal(tds_reply(wire.concat(hex"aa", message)), err("SQL Server rejected the request"));
+        test.equal(tds_reply(wire.concat(hex"abffff", message)), err("truncated TDS token"));
+        test.equal(tds_reply(wire.concat(hex"7901000000", last)), err("SQL Server procedure failed"));
+        test.equal(tds_reply(wire.concat(last, more)), err("trailing TDS token"));
+        test.equal(tds_reply(more), err("missing final TDS result marker"));
+        test.equal(tds_reply(wire.concat(hex"00", body)), err("unsupported TDS token"));
+        test.equal(tds_reply(wire.concat(meta, hex"d2")), err("short TDS null bitmap"));
+        test.equal(tds_reply(wire.concat(meta, hex"d1")), err("short TDS row"));
+        for kind in [hex"26", hex"e7", hex"a500"] {
+            test.equal(tds_reply(wire.concat(hex"810100000000000000", kind)), err("truncated TDS integer"));
+        }
+        test.equal(tds_reply(hex"8101000000000000002604017600d1"), err("truncated TDS integer"));
+        test.equal(tds_reply(hex"81010000000000000830"), err("unsupported encrypted TDS column"));
+        test.equal(tds_reply(wire.concat(meta, hex"810100")), err("invalid TDS column count"));
+        for bad in [hex"810000", hex"810104", hex"81ffff"] {
+            test.equal(tds_reply(bad), err("invalid TDS column count"));
+        }
+        for start in [b"", wire.concat(meta, more)] {
+            test.equal(tds_reply(wire.join([start, row, last], b"")), err("unexpected or oversized TDS row"));
+        }
+        // The envelope stays valid, even when token boundaries move.
+        fuzz_bytes(valid, n, |data| {
+            if let ok(table) = tds_reply(data) {
+                let width = list_len(table.columns);
+                let height = list_len(table.rows);
+                if width > 1024 || height > 65536 || width * height > 262144 {
+                    return err("unbounded TDS result");
+                }
+                for cells in table.rows {
+                    if list_len(cells) != width { return err("ragged TDS result"); }
+                }
+            }
+            ok(())
+        })
+    })
+}
+
+// Cross a bitmap byte boundary and compare every decoded field against
+// the original flags, including bits that do not represent a column.
+fn test_mssql_null_bitmap() -> result<unit> {
+    trials(|n| {
+        let count = 9 + n % 8;
+        let mut payload = [hex"81", encoding.uint_le(count, 2)?];
+        let mut names = list<text>();
+        let mut row = list<option<text>>();
+        let bits = n & 65535;
+        for i in 0..count {
+            let mut name = "";
+            text_push_codepoint(name, 65 + i);
+            push(names, name);
+            list_extend(payload, [hex"0000000000003001", encoding.uint_le(65 + i, 2)?]);
+        }
+        list_extend(payload, [hex"d2", encoding.uint_le(bits, 2)?]);
+        for i in 0..count {
+            if (bits & (1 << i)) != 0 {
+                push(row, none());
+            } else {
+                let value = draw(n, i) & 255;
+                push(payload, encoding.uint_le(value, 1)?);
+                push(row, some(int_text(value)));
+            }
+        }
+        let data = wire.join(payload, b"");
+        let last = hex"fd000000000000000000000000";
+        test.equal(tds_reply(wire.concat(data, last))?, db.Table(names, [row], 0));
+        test.expect(is_err(tds_reply(data[..n % wire.len(data)])), "incomplete TDS result");
+        ok(())
+    })
+}
+
+// Build a sequence of byte-counted INFO tokens with a final DONE.
+// The 16 MiB limit counts the eight header bytes of every packet.
+fn tds_envelope(int total) -> result<list<bytes>> {
+    let mut packets = list<bytes>();
+    let full = wire.concat(hex"abf47f", encoding.bytes(text.repeat("x", 32756)));
+    for i in 0..512 { push(packets, tds_piece((i + 1) & 255, 0, full)?); }
+    let size = total - 512 * 32767 - 8 - 3 - 13;
+    let tail = wire.join([hex"ab", encoding.uint_le(size, 2)?, encoding.bytes(text.repeat("y", size)),
+                          hex"fd000000000000000000000000"], b"");
+    push(packets, tds_piece(1, 1, tail)?);
+    ok(packets)
+}
+
+fn test_mssql_envelope_limits() -> result<unit> {
+    let done = hex"fd000000000000000000000000";
+    trials(|n| {
+        let cut = 1 + n % 12;
+        let first = tds_piece(1, 0, done[..cut])?;
+        let last = tds_piece(2, 1, done[cut..])?;
+        test.equal(mssql.reply([first, last])?, db.Table([], [], 0));
+        for at in [0, 1, 2, 3, 4, 5, 6, 7] {
+            let byte = wire.index(last, at) ^ (1 + draw(n, at) % 255);
+            let changed = wire.join([last[..at], encoding.uint_le(byte, 1)?, last[at + 1..]], b"");
+            let message = if at == 0 || at == 2 || at == 3 || at == 7 { "invalid TDS packet header" }
+                          else { "out of sequence TDS response" };
+            test.equal(mssql.reply([first, changed]), err(message));
+        }
+        if n == 0 {
+            test.equal(mssql.reply([]), err("invalid TDS packet count"));
+            let data = wire.join([hex"abf07f", encoding.bytes(text.repeat("x", 32752)), done], b"");
+            let mut packets = list<bytes>();
+            for i in 0..32768 {
+                push(packets, tds_piece((i + 1) & 255, if i == 32767 { 1 } else { 0 }, data[i..i + 1])?);
+            }
+            test.equal(mssql.reply(packets)?, db.Table([], [], 0));
+            push(packets, first);
+            test.equal(mssql.reply(packets), err("invalid TDS packet count"));
+            test.equal(mssql.reply(tds_envelope(16777216)?)?, db.Table([], [], 0));
+            test.equal(mssql.reply(tds_envelope(16777217)?), err("invalid TDS packet header"));
+            let big = tds_piece(1, 1, encoding.bytes(text.repeat("x", 32760)))?;
+            test.equal(mssql.reply([big]), err("invalid TDS packet header"));
+        }
+        ok(())
+    })
+}
+
+// The last parameter holds exactly two UTF-16 units per face. Recover
+// the full stream across packet boundaries and check the NVARCHAR tail.
+fn test_mssql_rpc_limits() -> result<unit> {
+    trials(|n| {
+        let count = if n == 0 { 2000 } else { n % 300 };
+        let query = db.Statement("SELECT @p1", [some(text.repeat("😺", count))]);
+        let size = if n == 0 { 512 } else { 512 + n % 32256 };
+        let packets = mssql.rpc(query, size)?;
+        let mut parts = list<bytes>();
+        for i, packet in packets {
+            let final = i + 1 == list_len(packets);
+            let length = wire.len(packet);
+            test.expect(length > 8 && length <= size && (final || length == size), "TDS request length");
+            let flags = if final { hex"0301" } else { hex"0300" };
+            test.equal(packet[..8], wire.join([flags, encoding.uint_be(length, 2)?, hex"0000",
+                                              encoding.uint_le((i + 1) & 255, 1)?, hex"00"], b""));
+            push(parts, packet[8..]);
+        }
+        let payload = wire.join(parts, b"");
+        let suffix = wire.join([hex"0340007000310000e7401f0904d00034", encoding.uint_le(count * 4, 2)?,
+                                wire.join([for _ in 0..count { hex"3dd83ade" }], b"")], b"");
+        test.expect(wire.len(payload) > wire.len(suffix), "missing TDS metadata");
+        test.equal(payload[wire.len(payload) - wire.len(suffix)..], suffix);
+        test.equal(mssql.rpc(db.Statement("SELECT\0", []), size), err("expected SQL text of at most 256 KiB"));
+        test.equal(mssql.rpc(query, 32768 + n % 1024), err("invalid TDS packet size"));
+        test.equal(mssql.rpc(query, n % 512), err("invalid TDS packet size"));
+        if n == 0 {
+            let maximum = [for _ in 0..128 { none::<text>() }];
+            let over = [for _ in 0..129 { none::<text>() }];
+            test.equal(list_len(mssql.rpc(db.Statement("SELECT @p1", maximum), 32767)?), 1);
+            test.equal(mssql.rpc(db.Statement("SELECT @p1", over), 32767), err("too many TDS parameters"));
+            let bad = db.Statement("SELECT @p1", [some(text.repeat("😺", 2000) + "x")]);
+            test.equal(mssql.rpc(bad, 512), err("TDS NVARCHAR exceeds 4000 UTF-16 units"));
+            let sql = db.Statement(text.repeat("x", 4001), []);
+            test.equal(mssql.rpc(sql, 512), err("TDS NVARCHAR exceeds 4000 UTF-16 units"));
+        }
+        ok(())
+    })
+}
+
+// A row of NULLs costs very few wire bytes. Enforce both the decoded
+// row and cell limits even when the packet budget has room to spare.
+fn tds_null_grid(int width, int height) -> result<db.Table> {
+    let descriptor = hex"0000000000003000";
+    let mask = wire.join([for _ in 0..(width + 7) / 8 { hex"ff" }], b"");
+    let row = wire.concat(hex"d2", mask);
+    let payload = wire.join([hex"81", encoding.uint_le(width, 2)?,
+        wire.join([for _ in 0..width { descriptor }], b""),
+        wire.join([for _ in 0..height { row }], b""), hex"fd000000000000000000000000"], b"");
+    let mut packets = list<bytes>();
+    let mut start = 0;
+    while start < wire.len(payload) {
+        let last = wire.len(payload) - start <= 16384;
+        let end = if last { wire.len(payload) } else { start + 16384 };
+        push(packets, tds_piece(list_len(packets) + 1, if last { 1 } else { 0 }, payload[start..end])?);
+        start = end;
+    }
+    mssql.reply(packets)
+}
+
+fn test_mssql_table_limits() -> result<unit> {
+    trials(|n| {
+        let (width, height) = match n {
+            0 { (1024, 256) }
+            1 { (1, 65536) }
+            _ { (n % 64 + 1, draw(n, 1) % 19) }
+        };
+        let table = tds_null_grid(width, height)?;
+        test.equal(list_len(table.columns), width);
+        test.equal(list_len(table.rows), height);
+        for cells in table.rows {
+            test.equal(list_len(cells), width);
+            for cell in cells { test.equal(cell, none()); }
+        }
+        if n < 2 {
+            test.equal(tds_null_grid(width, height + 1), err("unexpected or oversized TDS row"));
+        }
+        ok(())
+    })
+}
+
+// Construct clients without sending requests. Only anonymous HTTP on
+// the literal loopback host is allowed in development.
+fn test_mssql_api_policy() -> result<unit> {
+    let secure = "https://example.invalid/api";
+    let local = "http://127.0.0.1:8080/api";
+    trials(|n| {
+        let deadline = n % 300000 + 1;
+        let token = some("sample" + int_text(n));
+        test.expect(is_ok(mssql.client(secure, token, deadline)), "HTTPS API root");
+        test.expect(is_ok(mssql.client(local, none(), deadline)), "anonymous local API");
+        test.expect(is_err(mssql.client(local, token, deadline)), "credential on cleartext API");
+        for bad in ["http://example.invalid", "http://localhost", "http://127.0.0.10",
+                    "http://127.0.0.1.invalid/api", secure + "#x", secure + "?q", secure + "\\x",
+                    "https://user@example.invalid", " " + secure, secure + " "] {
+            test.expect(is_err(mssql.client(bad, none(), deadline)), "invalid API root");
+        }
+        for timeout in [0, 300001 + n % 256, MAX_INT] {
+            test.expect(is_err(mssql.client(secure, none(), timeout)), "timeout");
+        }
+        let mut control = "";
+        text_push_codepoint(control, n % 33);
+        for bad in ["", "a" + control + "z", "a\u{7f}", "té"] {
+            test.expect(is_err(mssql.client(secure, some(bad), deadline)), "invalid token byte");
+        }
+        if n == 0 {
+            let base = secure + text.repeat("x", 4096 - text.byte_len(secure));
+            let key = text.repeat("a", 8192);
+            test.expect(is_ok(mssql.client(base, some(key), 300000)), "maximum client limits");
+            test.expect(is_err(mssql.client(base + "x", none(), 1)), "root length");
+            test.expect(is_err(mssql.client(secure, some(key + "z"), 1)), "token length");
+        }
+        ok(())
+    })
+}
+
+fn sql_next(text address) -> result<mssql.Page> {
+    let quoted = json.encode(json.value(address)?);
+    mssql.page(json.parse("{\"value\":[],\"nextLink\":" + quoted + "}")?)
+}
+
+// Only the decoded cursor survives. Neither the remote path nor any
+// additional query pair can change the caller's next destination.
+fn test_mssql_page_bounds() -> result<unit> {
+    trials(|n| {
+        let id = int_text(n);
+        let root = "https://example.invalid/ignored?mode=other&";
+        let link = root + "%24after=" + id + "%2B%2F%26%3D%25&end=1";
+        let page = sql_next(link)?;
+        test.equal(page.after, some(id + "+/&=%"));
+        test.equal(list_len(page.items), 0);
+        for bad in [id, "?other=x", "?$after=", "?$after", "?$after=x&%24after=y",
+                    "?$after=%ff", "?$after=%", link + "#x"] {
+            test.expect(is_err(sql_next(bad)), "invalid continuation");
+        }
+        for body in ["{}", "{\"value\":null}", "{\"value\":[],\"nextLink\":42}"] {
+            test.expect(is_err(mssql.page(json.parse(body)?)), "invalid page shape");
+        }
+        let end = mssql.page(json.parse("{\"value\":[null],\"nextLink\":null}")?)?;
+        test.equal(end.after, none());
+        test.equal(list_len(end.items), 1);
+        if n == 0 {
+            let cursor = text.repeat("é", 4096);
+            test.equal(sql_next("?$after=" + cursor)?.after, some(cursor));
+            test.expect(is_err(sql_next("?$after=" + cursor + "x")), "cursor byte limit");
+            let exact = text.repeat("x", 16384 - text.byte_len(link)) + link;
+            test.equal(sql_next(exact)?.after, page.after);
+            test.expect(is_err(sql_next("x" + exact)), "link byte limit");
+            let rows = text.repeat("0,", 65535) + "0";
+            let prefix = "{\"value\":[" + rows;
+            test.equal(list_len(mssql.page(json.parse(prefix + "]}")?)?.items), 65536);
+            let err(message) = mssql.page(json.parse(prefix + ",0]}")?) else { return err("oversized page"); };
+            test.equal(message, "too many SQL API rows");
+        }
+        ok(())
+    })
+}
+
+// Return an empty successful page only if every request bound was kept.
+// The service never receives credentials, including on a request that fails.
+fn sql_policy_route(http.Request request) -> result<http.Reply> {
+    if is_some(http.request_header(request, "authorization")) { return http.plain(400, "unexpected credentials"); }
+    if request.path == "/api/Probe" && request.method == "GET" {
+        let query = http.query_pairs(request)?;
+        let some(after) = webapp.single(query, "$after")? else { return http.plain(400, "missing cursor"); };
+        if list_len(query) != 2 || webapp.single(query, "$first")? != some("1000") ||
+           !text.starts_with(after, "x+/&=?") { return http.plain(400, "unexpected query"); }
+        return http.plain(200, "");
+    }
+    if request.path == "/api/Bulk" && request.method == "POST" && wire.len(request.body) == 4194304 {
+        return http.reply(204, "text/plain", b"");
+    }
+    if request.path == "/api/Broken" { return http.plain(200, "private_sentinel"); }
+    http.plain(403, "private_sentinel")
+}
+
+fn sql_policy_listen(http.Listener listener) -> result<unit> {
+    http.serve(listener, 0, sql_policy_route)
+}
+
+fn sql_failure(result<mssql.Page> outcome) -> text {
+    let err(message) = outcome else { return "unexpected success"; };
+    message
+}
+
+fn test_mssql_request_bounds() -> result<unit> {
+    let server = http.listen("127.0.0.1:0", 4194304)?;
+    let service = mssql.client("http://" + server.address + "/api", none(), 30000)?;
+    let jobs: task.Group<result<unit>> = task.group();
+    task.submit(jobs, server, sql_policy_listen);
+    let result = trials(|n| {
+        let after = "x+/&=?" + int_text(n);
+        let page = mssql.select_rows(service, "Probe", [], 1000, some(after))?;
+        test.equal(list_len(page.items), 0);
+        test.equal(page.after, none());
+        let code = if n % 2 == 0 { "Broken" } else { "Denied" };
+        let expected = if n % 2 == 0 { "invalid SQL API response" } else { "SQL API returned HTTP 403" };
+        test.equal(sql_failure(mssql.select_rows(service, code, [], 1, none())), expected);
+        for bad in [0, 1001 + n % 16, MAX_INT] {
+            test.equal(sql_failure(mssql.select_rows(service, "Probe", [], bad, none())),
+                       "invalid SQL API selection size");
+        }
+        let cursor = sql_failure(mssql.select_rows(service, "Probe", [], 1, some("")));
+        test.equal(cursor, "invalid SQL API cursor");
+        for key in [".", "..", "", text.repeat("a", 257 + n % 9)] {
+            test.equal(sql_failure(mssql.get_row(service, "Probe", "id", key)), "invalid SQL API key");
+        }
+        for key in ["a+b", "q/r", "x%2f", "x&y", "x\u{7f}", "雪"] {
+            test.equal(sql_failure(mssql.delete_row(service, "Probe", "id", key)),
+                       "SQL API key needs unreserved characters");
+        }
+        let array = json.parse("[]")?;
+        let invalid = "x/" + int_text(n);
+        for failure in [
+            mssql.get_row(service, invalid, "id", "1"),
+            mssql.delete_row(service, "Probe", invalid, "1"),
+            mssql.insert_row(service, invalid, array),
+            mssql.update_row(service, "Probe", invalid, "1", array),
+            mssql.procedure(service, invalid, array),
+            mssql.select_rows(service, invalid, [], 1, none()),
+            mssql.select_rows(service, "Probe", ["id", invalid], 1, none())
+        ] {
+            test.equal(sql_failure(failure), "invalid SQL identifier");
+        }
+        test.equal(sql_failure(mssql.procedure(service, "Probe", array)), "expected a bounded SQL API object");
+        test.equal(sql_failure(mssql.update_row(service, "Probe", "id", "a_7.~z", array)),
+                   "expected a bounded SQL API object");
+        if n == 0 {
+            // This loopback fixture speaks plain HTTP. A TLS request cannot
+            // complete. Do not include the bearer or transport details in the error.
+            let private = mssql.client("https://" + server.address + "/api", some("test_only"), 50)?;
+            test.equal(sql_failure(mssql.select_rows(private, "Probe", [], 1, none())), "SQL API transport failed");
+            let fields = [for i in 0..257 { "f" + int_text(i) }];
+            test.equal(sql_failure(mssql.select_rows(service, "Denied", fields, 1, none())),
+                       "invalid SQL API selection size");
+            test.equal(sql_failure(mssql.select_rows(service, "Denied", fields[..256], 1, none())),
+                       "SQL API returned HTTP 403");
+            let over = some(text.repeat("a", 8193));
+            test.equal(sql_failure(mssql.select_rows(service, "Probe", [], 1, over)), "invalid SQL API cursor");
+            let exact = text.repeat("a", 256);
+            test.equal(sql_failure(mssql.get_row(service, "Denied", "id", exact)), "SQL API returned HTTP 403");
+            let body = "{\"a\":\"" + text.repeat("x", 4194304 - 8);
+            let accepted = mssql.insert_row(service, "Bulk", json.parse(body + "\"}")?)?;
+            test.equal(list_len(accepted.items), 0);
+            let larger = json.parse(body + "x\"}")?;
+            test.equal(sql_failure(mssql.insert_row(service, "Bulk", larger)), "expected a bounded SQL API object");
+        }
+        ok(())
+    });
+    task.cancel_group(jobs);
+    result
+}

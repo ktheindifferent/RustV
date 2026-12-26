@@ -1135,6 +1135,18 @@ The [MySQL tests](../tests/contracts/stdlib/mysql.rv) use a loopback
 connection to verify the commands the client sends. A malformed metadata
 or row terminator must close the stream before the next command.
 
+The [SQL Server tests](../tests/contracts/stdlib/mssql.rv) build TDS packets
+and check decoded numbers, null cells, UTF-16 values and packet order.
+Replay input 0 of `test_mssql_table_limits` for 1,024 columns and
+262,144 cells, or input 1 for 65,536 rows. Both cases try one extra row.
+Input 0 of `test_mssql_envelope_limits` checks the 32,768-packet and
+16 MiB limits separately. The API tests use a loopback listener to check
+escaped cursors, the 4 MiB request body limit and failures with a dummy token.
+
+```sh
+python3 tools/contracts.py stdlib.mssql --stage 2 --seed 1176137 --cases 256 --sdk-coverage --timeout 1200
+```
+
 ## Check HTTP response boundaries
 
 Run the listener, retry and response tests together to check both
