@@ -855,7 +855,13 @@ read-only and preserve `TIME_ERROR` as an observed state. A failed or
 unsupported query returns no value. [The guide](../docs/api/clock_metrics.md)
 explains the limits of this evidence.
 
-With the vendor mirror ready, run `cargo test --locked --offline --config build/vendor.toml --manifest-path stdlib/Cargo.toml --target-dir build/cargo -p clock_metrics`.
+[`core/system/clock_state.rv`](../core/system/clock_state.rv) checks the state
+and flags. The host validates the Linux constants at compile time and
+preserves the 32-bit fields, including negative return codes, as unsigned
+bit patterns. Run `python3 tools/contracts.py stdlib.clock_state` on any host.
+
+With the vendor mirror ready, run `make build/clock_state.rs` then
+`RUSTV_CORE_DIR="$PWD/build" cargo test --locked --offline --config build/vendor.toml --manifest-path stdlib/Cargo.toml --target-dir build/cargo -p clock_metrics`.
 The status matrix runs on every host. Both portable drivers should
 compile `tests/programs/packages/clock_metrics.rv`. A Linux run exercises the kernel.
 The binding uses a single direct dependency on all platforms so the
@@ -921,7 +927,7 @@ Run `RUSTV_CORE_DIR="$PWD/build" cargo test --locked --offline --config build/ve
 after preparing the vendor mirror. The group and mount fixtures run on
 any host. Build `tests/programs/packages/pressure_metrics.rv` with both portable drivers
 and run it on the matching host for the SDK contract.
-The direct libc and `rustv_std` dependencies allow offline extension
+The direct `rustix` and `rustv_std` dependencies on Linux allow offline extension
 of compatible current and 0.0.2 kits. Run
 `python3 tests/sdk/extend_portable_sdk.py SDK --package pressure_metrics`
 with a kit that lacks the binding. Add `--package clock_metrics` to the

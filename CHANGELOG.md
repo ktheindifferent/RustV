@@ -229,6 +229,7 @@
 
 - [Assertions and fixture reads](docs/api/test.md) use RustV on native targets. Equality failures retain scalar values and caller locations. Approximate comparisons accept the tolerance boundary and reject nonfinite tolerances.
 
+- [Clock metrics](docs/api/clock_metrics.md) now interpret Linux leap states, clock faults and synchronization flags in RustV. Offline upgrades from 0.0.2 use the same checks.
 - [Volume metrics](docs/api/volume_metrics.md) select Linux and macOS mounts and Windows drives in RustV. Unix paths retain their original bytes, and only the macOS build requires libc directly.
 - [Host metrics](docs/api/host_metrics.md) now use RustV to read Linux memory, CPU and uptime counters, count physical cores, validate Windows processor records and check memory totals across platforms.
 - [Linux pressure metrics](docs/api/pressure_metrics.md) use RustV to select cgroup v2 mounts and match process IDs. Only the sixteen most specific paths receive the full membership suffix, even on systems with large mount tables. The package now forbids unsafe Rust. Pressure sampling, directory reads and Gitbox receipt checks reuse the SDK's file APIs without a direct libc dependency. A Gitbox receipt replaced by a named pipe during opening no longer blocks the reader.

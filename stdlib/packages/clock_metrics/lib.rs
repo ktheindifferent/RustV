@@ -2,6 +2,8 @@
 //! Read the local Linux kernel's clock discipline. The query has no input
 //! parameters and cannot set the time or modify synchronization flags.
 
+include!(concat!(env!("RUSTV_CORE_DIR"), "/clock_state.rs"));
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Discipline {
     pub p_state: u64,
@@ -40,13 +42,12 @@ fn interpret(state: i32, status: i32) -> Option<Discipline> {
         assert!(libc::TIME_OOP == 3 && libc::TIME_WAIT == 4 && libc::TIME_ERROR == 5);
         assert!(libc::STA_UNSYNC == 0x0040);
     };
-    if !(0..=5).contains(&state) {
-        return None;
-    }
+    let state = u64::from(state as u32);
+    let status = u64::from(status as u32);
     Some(Discipline {
-        p_state: state as u64,
-        p_status_flags: u64::from(status as u32),
-        p_synchronized: state != 5 && status & 0x0040 == 0,
+        p_state: state,
+        p_status_flags: status,
+        p_synchronized: rustv::rv__clock_synchronized(state, status)?,
     })
 }
 

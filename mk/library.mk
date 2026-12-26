@@ -145,6 +145,9 @@ build/host_counters.rs: core/system/host_counters.rv build/rustv0 $(GENERATOR_RU
 build/volume_roots.rs: core/system/volume_roots.rv build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync $<)
 
+build/clock_state.rs: core/system/clock_state.rv build/rustv0 $(GENERATOR_RULES)
+	$(call emit_source,build/rustv0 emit-sync $<)
+
 build/pressure_scope.rs: core/system/pressure_scope.rv build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync $<)
 
@@ -388,7 +391,7 @@ SDK_SUPPORT := build/git_tree.rs build/git_history.rs build/lfs_checkout.rs buil
 SDK_SUPPORT += build/sdl_api.rs build/bytes.rs build/checksum.rs build/hash.rs build/compression.rs \
     build/zstandard.rs build/snappy.rs build/digests.rs build/native_core.rs
 SDK_SUPPORT += build/syntax_machine.rs build/parquet_number.rs build/local_page.rs build/websocket.rs build/tls_io.rs \
-    build/url_scope.rs build/task_state.rs build/host_counters.rs build/volume_roots.rs build/pressure_scope.rs build/sqlite_policy.rs build/zip_writer.rs build/stats_columns.rs build/glob_walk.rs \
+    build/url_scope.rs build/task_state.rs build/host_counters.rs build/volume_roots.rs build/clock_state.rs build/pressure_scope.rs build/sqlite_policy.rs build/zip_writer.rs build/stats_columns.rs build/glob_walk.rs \
     $(NATIVE_CORE) $(GITBOX_STORAGE_RS) build/gitbox_training_text.rs
 define collect_sdk
 @set -eu; started=$$(mktemp build/.sdk-start.XXXXXXXX); \

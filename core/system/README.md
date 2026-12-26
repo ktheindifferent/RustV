@@ -12,6 +12,9 @@ Use the clipboard and notifications. Import with `use std system;`.
 
 [`system.rv`](system.rv)
 
+[`clock_state.rv`](clock_state.rv) interprets Linux clock state and status for
+[clock metrics](../../stdlib/packages/clock_metrics/).
+
 [`host_counters.rv`](host_counters.rv) checks memory, CPU time and processor
 topology for [host metrics](../../stdlib/packages/host_metrics/).
 
@@ -32,6 +35,7 @@ Run from the repository root after building stage 2.
 ```sh
 python3 tools/contracts.py stdlib.system --stage 2
 python3 tools/contracts.py stdlib.pressure_scope --stage 2
+python3 tools/contracts.py stdlib.clock_state --stage 2
 python3 tools/contracts.py stdlib.volume_roots --stage 2
 python3 tools/contracts.py stdlib.host_counters --stage 2
 ```

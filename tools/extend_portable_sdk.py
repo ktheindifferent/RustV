@@ -148,17 +148,16 @@ def extend(pack, compiler, identity, packages, driver, work):
                 subprocess.run([driver, "emit-sync", ROOT / "core/time/calendar.rv",
                                 ROOT / "core/time/utc.rv", "-o", calendar], check=True)
             env["RUSTV_CORE_DIR"] = str(work)
-        if name == "sqlite_store":
-            policy = work / "sqlite_policy.rs"
-            if not policy.exists():
-                subprocess.run([driver, "emit-sync", ROOT / "core/database/sqlite_policy.rv",
-                                "-o", policy], check=True)
-            env["RUSTV_CORE_DIR"] = str(work)
-        if name == "pressure_metrics":
-            scope = work / "pressure_scope.rs"
-            if not scope.exists():
-                subprocess.run([driver, "emit-sync", sdk_packages.core_source("pressure_scope"),
-                                "-o", scope], check=True)
+        kernel = {
+            "clock_metrics": "clock_state",
+            "pressure_metrics": "pressure_scope",
+            "sqlite_store": "sqlite_policy",
+        }.get(name)
+        if kernel:
+            generated = work / f"{kernel}.rs"
+            if not generated.exists():
+                subprocess.run([driver, "emit-sync", sdk_packages.core_source(kernel),
+                                "-o", generated], check=True)
             env["RUSTV_CORE_DIR"] = str(work)
         if name == "gzip":
             codec = work / "compression.rs"
