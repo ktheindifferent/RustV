@@ -196,6 +196,7 @@ COMPANIONS = {
     ),
     "stdlib.playback": ("audio", "audio_device", "wav"),
     "stdlib.clock_read": ("clock_read",),
+    "stdlib.time": ("calendar", "utc"),
     "stdlib.watch_queue": ("watch_queue",),
     "stdlib.watch_snapshot": ("watch_snapshot",),
     "stdlib.watch_windows": ("watch_windows",),

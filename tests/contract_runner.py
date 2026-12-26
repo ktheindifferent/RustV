@@ -175,6 +175,10 @@ for group in contracts.batches(contracts.select(report["suites"], ["stdlib"]), "
     stems = {stem for suite in group for stem in contracts.COMPANIONS.get(suite["name"], ())}
     assert seen.isdisjoint(stems), (seen & stems, [s["name"] for s in group])
     seen.update(stems)
+calendar, = contracts.select(report["suites"], ["stdlib.time"])
+assert {"test_time_millisecond_offsets", "test_time_invalid_instants",
+        "test_time_pre_epoch_fractions"} <= set(calendar["properties"])
+assert [calendar, retry, listener] in list(contracts.batches([calendar, files, retry, listener], "stdlib"))
 tasks, = contracts.select(report["suites"], ["stdlib.task_policy"])
 assert {"test_worker_and_channel_limits", "test_cache_slot_ownership", "test_capped_delays",
         "test_collector_drains_after_failure", "test_queue_rotation_and_revisions"} <= set(tasks["properties"])

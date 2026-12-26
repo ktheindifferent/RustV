@@ -432,6 +432,14 @@ search only at input zero. Its unfixed swatch depends on host entropy.
 Check scores and checkpoint indices independently of that choice.
 
 Run `python3 tools/contracts.py stdlib.time stdlib.time_zones stdlib.url stdlib.url_inputs stdlib.url_policy --stage 2 --cases 256 --seed 449122 --sdk-coverage --timeout 1200`.
+Run `python3 tools/contracts.py stdlib.clock_read stdlib.time stdlib.time_zones stdlib.http_retry stdlib.http_listener --stage 2 --seed 1228137 --cases 512 --sdk-coverage --timeout 1200`.
+Link `calendar.rv` and `utc.rv` in `stdlib.time` for pre-epoch
+durations. Keep that suite in the HTTP date batch so the counters for
+each helper have one owner. The public parser returns unsigned Unix
+milliseconds. A local date in 1969 may map to a valid instant after
+applying the offset. Keep the exact output suffixes separate for
+`format_utc` and `format_rfc3339`.
+
 The time anchors come from the IANA 2025b transitions pinned in
 `tools/zone_offsets.py`. Recheck both signed timestamp limits and the
 local transition dates when updating that data. Link `core/url/url.rv` in

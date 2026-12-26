@@ -1398,8 +1398,20 @@ bound on scheduler latency.
 ## Check time zone boundaries
 
 ```sh
-python3 tools/contracts.py stdlib.time stdlib.time_zones --stage 2 --seed 449122 --cases 256
+python3 tools/contracts.py stdlib.time stdlib.time_zones stdlib.clock_read --stage 2 --seed 1228137 --cases 512 --sdk-coverage --timeout 1200 --report build/contracts/time.json
+build/contracts/test-lab --verify-checks stdlib.time build/contracts/time.json
 ```
+
+The [calendar tests](../tests/contracts/stdlib/time.rv) anchor the
+calculation at midnight on February 29, 2000. They generate signed
+offsets and fractions, including digits beyond millisecond precision,
+and compare the exact Unix timestamp. Replay 0 for a fractional tail
+of 4,096 digits. The formatter tests compare the final `Z` from
+`format_rfc3339` with the explicit `+00:00` from `format_utc`.
+
+The shared formatter also handles times before 1970. Replay 0 checks
+that subtracting one nanosecond borrows a second and that subtracting
+it from the first instant of year zero fails.
 
 The [time zone tests](../tests/contracts/stdlib/time_zones.rv) subtract
 a generated offset from a known local clock, then check the formatted

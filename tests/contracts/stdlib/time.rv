@@ -67,3 +67,113 @@ fn test_time_zone_transitions() -> result<unit> {
         ok(())
     })
 }
+
+// Subtract the generated offset from a known date in the middle of
+// the Unix range. No formatter or calendar code supplies the oracle.
+fn test_time_millisecond_offsets() -> result<unit> {
+    trials(|n| {
+        let offset = n % 1440;
+        let hours = offset / 60;
+        let minutes = offset % 60;
+        let hhmm = f"{hours:02}:{minutes:02}";
+        let ms = draw(n,0) % 1000;
+        let extra = text.repeat("9", if n == 0 { 4096 } else { draw(n,1) % 21 });
+        let separator = ["T","t"," "][n % 3];
+        let date = f"2000-02-29{separator}00:00:00.{ms:03}{extra}";
+        let base = 951782400000 + ms;
+        test.equal(time.parse_rfc3339(date + "+" + hhmm)?, base - offset*60000);
+        for minus in ["-","−"] {
+            test.equal(time.parse_rfc3339(date + minus + hhmm)?, base + offset*60000);
+        }
+        for suffix in ["Z","z"] {
+            test.equal(time.parse_rfc3339(date + suffix)?,base);
+        }
+        test.equal(time.format_rfc3339(base)?,f"2000-02-29T00:00:00.{ms:03}Z");
+        let part = 1 + ms % 999;
+        let whole = "2000-02-29T00:00:00";
+        for (nanos, digits) in [(0,""), (part*1000000,f".{part:03}"),
+                                (part*1000,f".{part:06}"), (part,f".{part:09}")] {
+            test.equal(time.format_utc(951782400,nanos)?,whole + digits + "+00:00");
+        }
+        // Shifting the date by a minute crosses either representable edge.
+        let fraction = f".{ms:03}";
+        test.equal(time.parse_rfc3339("1969-12-31T23:59:00" + fraction + "-00:01")?,ms);
+        test.equal(time.parse_rfc3339("1970-01-01T00:00:00" + fraction + "+00:01"),
+                   err("time precedes Unix epoch"));
+        test.equal(time.parse_rfc3339("9999-12-31T23:58:59" + fraction + "-00:01")?,
+                   253402300799000 + ms);
+        test.equal(time.parse_rfc3339("9999-12-31T23:59:00" + fraction + "-00:01"),
+                   err("time outside RFC 3339 year range"));
+        ok(())
+    })
+}
+
+// Check error categories, including the order of checks on truncated
+// offsets. A NUL and a digit after the zone are both trailing data.
+fn test_time_invalid_instants() -> result<unit> {
+    trials(|n| {
+        let year = 1970 + n % 8030;
+        let date = f"{year:04}-01-01";
+        let base = date + "T23:59:59";
+        let invalid = "input contains invalid characters";
+        let range = "input is out of range";
+        let short = "premature end of input";
+        for suffix in ["", ".", "+", "+0", "+01", "+01:", "+01:0", "−12:"] {
+            test.equal(time.parse_rfc3339(base + suffix), err(short));
+        }
+        for suffix in ["X", ".Z", "+a0:00", "+00-00", "+00:0x", "±00:00", "−−01:00"] {
+            test.equal(time.parse_rfc3339(base + suffix), err(invalid));
+        }
+        for suffix in ["Z\0", "z0", "+01:23x", "-00:00Z"] {
+            test.equal(time.parse_rfc3339(base + suffix), err("trailing input"));
+        }
+        for suffix in ["+00:60", "-24:00", "−99:99"] {
+            test.equal(time.parse_rfc3339(base + suffix), err(range));
+        }
+        for tail in ["-00-01", "-13-01", "-04-31", "-02-30", "-01-00"] {
+            test.equal(time.parse_rfc3339(int_text(year) + tail + "T00:00:00Z"), err(range));
+        }
+        for clock in ["T24:00:00Z", "T00:60:00Z", "T00:00:61Z"] {
+            test.equal(time.parse_rfc3339(date + clock), err(range));
+        }
+        let pos = draw(n,0) % 19;
+        let corrupt = text.take_chars(base,pos) + "x" + text.drop_chars(base,pos+1) + "Z";
+        test.equal(time.parse_rfc3339(corrupt), err(invalid));
+        test.equal(time.parse_rfc3339(date + "T23:59:60Z"),
+                   err("Unix milliseconds cannot represent a leap second"));
+        test.equal(time.parse_rfc3339("0000-01-01T00:00:00+00:01"),
+                   err("time precedes Unix epoch"));
+
+        let limit = 253402300799;
+        let bad = 1000000000 + n % 1000000000;
+        test.equal(time.format_utc(limit,999999999)?, "9999-12-31T23:59:59.999999999+00:00");
+        for seconds in [limit + 1, MAX_INT - n % 1000] {
+            test.equal(time.format_utc(seconds,n % 1000000000), err("time outside RFC 3339 year range"));
+            test.equal(time.format_utc(seconds,bad), err("expected nanoseconds below one second"));
+        }
+        ok(())
+    })
+}
+
+// A pre-epoch fractional duration borrows one whole second. The local
+// clock can reach year zero exactly, but cannot borrow past it.
+fn test_time_pre_epoch_fractions() -> result<unit> {
+    let epoch = 62167219200;
+    trials(|n| {
+        let nanos = 1 + n%999999999;
+        let remainder = 1000000000 - nanos;
+        let ms = remainder / 1000000;
+        test.equal(_utc(true,0,nanos,true),some(f"1969-12-31T23:59:59.{ms:03}Z"));
+        test.equal(_utc(true,epoch-1,nanos,true),some(f"0000-01-01T00:00:00.{ms:03}Z"));
+        test.equal(_utc(true,epoch,0,false),some("0000-01-01T00:00:00+00:00"));
+        test.equal(_utc(true,epoch,nanos,false),none());
+        test.equal(_utc(true,epoch+1,0,true),none());
+        test.equal(_utc(true,MAX_INT,0,true),none());
+        for before in [true,false] {
+            test.equal(_utc(before,n,1000000000,false),none());
+            test.equal(_utc(before,0,0,true),some("1970-01-01T00:00:00.000Z"));
+        }
+        test.equal(_utc(false,253402300800,nanos,true),none());
+        ok(())
+    })
+}
