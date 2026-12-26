@@ -652,6 +652,15 @@ root directly. For a finite positive input, the returned float must
 match the hosted result and the input must lie between the squares of
 the two neighboring midpoints. Each square is exact in binary64.
 
+In [the word tests](../tests/contracts/stdlib/math.rv), each bit moves
+to an independently calculated position. The distance check maps signed
+integers into unsigned order so the distance between the extremes fits.
+The floating-point comparisons include both signs and distinguish
+signaling and quiet NaNs by the encoded bits. Replay `0` for the
+adjacent single-precision inputs that give the last finite exponential
+and the first infinity, or the last positive result and the first zero.
+Try `--replay 4095` to check the far end of each input window.
+
 The [signed](../tests/contracts/language/widths.rv) and
 [unsigned](../tests/contracts/language/integers.rv) tests check all
 65,536 byte pairs for each type. Wider arithmetic gives the expected

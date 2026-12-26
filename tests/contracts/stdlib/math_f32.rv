@@ -249,7 +249,29 @@ fn test_f32_game_replay_bits() -> result<unit> {
     ] {
         test.equal(m.bits(m.exp(m.from_bits(word))), expected);
     }
-    ok(())
+    // Vary the distance from each cutoff. The two closest values
+    // straddle the finite/infinite and positive/zero transitions.
+    trials(|n| {
+        let gap = n % 4096;
+        let before = m.bits(m.exp(m.from_bits(0x42b17217 - gap)));
+        let after = m.bits(m.exp(m.from_bits(0xc2cff1b4 - gap)));
+        test.expect(before > 0 && before <= 0x7f7fff84, "finite below overflow");
+        test.equal(m.bits(m.exp(m.from_bits(0x42b17218 + gap))), 0x7f800000);
+        test.expect(after > 0 && after < 0x800000, "subnormal before underflow");
+        test.equal(m.bits(m.exp(m.from_bits(0xc2cff1b5 + gap))), 0);
+        for cutoff in [0x39800000, 0x3f490fdb, 0x42f00000] {
+            for word in [cutoff - gap, cutoff + gap] {
+                let angle = m.from_bits(word);
+                let sine = m.bits(m.sin(angle));
+                let cosine = m.bits(m.cos(angle));
+                test.expect((sine & 0x7fffffff) <= 0x3f800000, "sine range");
+                test.expect((cosine & 0x7fffffff) <= 0x3f800000, "cosine range");
+                test.equal(m.bits(m.sin(-angle)), sine ^ 0x80000000);
+                test.equal(m.bits(m.cos(-angle)), cosine);
+            }
+        }
+        ok(())
+    })
 }
 
 // Use the distance to the next larger magnitude as a unit of error.

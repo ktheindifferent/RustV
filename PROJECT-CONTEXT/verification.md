@@ -2144,6 +2144,15 @@ native test's `sqrt` calls the host. A binary32 midpoint needs at most
 25 bits and its square at most 50. Keep the independent bounds as well
 as the host comparison. Run `python3 tests/interop/native_library.py` to
 verify export selection.
+Run `python3 tools/contracts.py stdlib.math stdlib.math_f32 --stage 2 --seed 1212137 --cases 512 --sdk-coverage --timeout 1200`.
+In `test_math_signed_bit_positions` compare each destination bit.
+Reversing two rotations can hide a shared direction error. For total
+order, compare words within each sign instead of using the SDK's key
+transform. `test_f32_game_replay_bits` keeps the fixed reference values
+and generates distances up to 4,095 encodings around each cutoff.
+The 31 math checks reached all 128 named functions during input trials
+on each compiler stage.
+
 Run `python3 tools/contracts.py stdlib.numeric --stage 2 --seed 1184137 --cases 1024 --sdk-coverage --timeout 1200`.
 In `tests/contracts/stdlib/numeric.rv`, trace callbacks to check sample
 reuse and the last affordable pair of evaluations. The extremal

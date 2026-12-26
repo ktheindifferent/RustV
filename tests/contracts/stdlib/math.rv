@@ -851,3 +851,73 @@ fn test_math_scalar_words() -> result<unit> {
         ok(())
     })
 }
+
+// Compare the direction and count of each rotation against individual
+// destination bits. Two inverse rotations alone could both be identities.
+fn test_math_signed_bit_positions() -> result<unit> {
+    trials(|n| {
+        let raw = draw(n, 0);
+        let signed = m.i64_from_bits(raw);
+        let amount = n % 64;
+        let mut left = 0;
+        let mut right = 0;
+        for i in 0..64 {
+            if ((raw >> i) & 1) != 0 {
+                left |= 1 << ((i + amount) % 64);
+                right |= 1 << ((i + 64 - amount) % 64);
+            }
+        }
+        test.equal(m.i64_bits(m.rotate_left(signed, n)), left);
+        test.equal(m.i64_bits(m.rotate_right(signed, n)), right);
+
+        // Bias the entire signed range into unsigned order so the
+        // distance between its endpoints remains representable.
+        let x = raw ^ (1 << 63);
+        for word in [0, 1 << 63, MAX_INT >> 1, MAX_INT, n] {
+            let y = word ^ (1 << 63);
+            let distance = if x >= y { x - y } else { y - x };
+            let other = m.i64_from_bits(word);
+            test.equal(m.abs_diff(signed, other), distance);
+            test.equal(m.abs_diff(other, signed), distance);
+        }
+        ok(())
+    })
+}
+
+// Within each sign, compare the original encodings in the prescribed
+// direction. No floating-point comparison can distinguish every NaN.
+fn ordered_words(int a, int b, int sign) -> bool {
+    if (a & sign) != (b & sign) { return (a & sign) != 0; }
+    if (a & sign) == 0 { a < b } else { a > b }
+}
+
+fn test_math_total_order() -> result<unit> {
+    trials(|n| {
+        let high = 1 << 63;
+        let short = n & 0xffffffff;
+        let sign = 1 << 31;
+        // Construct both quiet and signaling NaNs and their negative
+        // counterparts. Keep the equality case for every payload.
+        let tail = 1 + draw(n, 2) % 0x3fffff;
+        let long_tail = 1 + draw(n, 3) % 0x7ffffffffffff;
+        let single = 0x7f800000 | tail;
+        let double = 0x7ff0000000000000 | long_tail;
+        for mask in [0, sign] {
+            let nan = single | mask;
+            for a in [short, nan, nan | 0x400000] {
+                for b in [a, a ^ sign, a ^ 1, mask, nan, 0x7f800000 | mask, draw(n, 1) & 0xffffffff] {
+                    test.equal(m.total_less(m.from_bits(a), m.from_bits(b)), ordered_words(a, b, sign));
+                }
+            }
+        }
+        for mask in [0, high] {
+            let nan = double | mask;
+            for a in [n, nan, nan | 0x8000000000000] {
+                for b in [a, a ^ high, a ^ 1, mask, nan, 0x7ff0000000000000 | mask, draw(n, 1)] {
+                    test.equal(m.total_less64(m.from_bits64(a), m.from_bits64(b)), ordered_words(a, b, high));
+                }
+            }
+        }
+        ok(())
+    })
+}
