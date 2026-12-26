@@ -135,6 +135,28 @@ fn _row(list<Field> fields, text source) -> result<_Cell> {
     ok(cells[0])
 }
 
+// Test the batch limit before parsing the next row. JSON strings are
+// measured in UTF-8 bytes and one large row always stays in one group.
+fn _write_batches(list<Field> fields, list<text> rows,
+                  mut fn(list<_Cell>) -> result<unit> send) -> result<unit> {
+    let mut cells = list<_Cell>();
+    let mut size = 0;
+    for index, row in rows {
+        if list_len(cells)>=8192 || size>=8388608 {
+            send(cells)?;
+            cells = list<_Cell>();
+            size = 0;
+        }
+        size += text.byte_len(row);
+        match _row(fields,row) {
+            ok(cell) { push(cells,cell); }
+            err(message) { return err("row "+int_text(index+1)+": "+message); }
+        }
+    }
+    if list_len(cells)!=0 { send(cells)?; }
+    ok(())
+}
+
 // Page boundaries and projections are computed before allocating the reader.
 // Use subtraction so that a limit of ~0 is a valid request for all rows.
 struct _Window(int offset, int count, option<int> previous, option<int> next,

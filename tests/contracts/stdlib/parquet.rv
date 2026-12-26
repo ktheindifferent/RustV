@@ -6,6 +6,7 @@ use std io;
 use std math;
 use std parquet;
 use std test;
+use std text;
 
 fn test_nested_row() -> result<unit> {
     let tmp = fs.temporary()?;
@@ -96,7 +97,9 @@ fn test_parquet_group_boundary() -> result<unit> {
     test.equal(parquet.read_page(file,8191,3,[])?.rows,rows[8191..]);
     // A late failure after flushing the first group must preserve the file.
     rows[8192] = "{\"n\":false}";
-    test.expect(is_err(parquet.write(file,fields,rows)),"replaced file after invalid final row");
+    let err(issue) = parquet.write(file,fields,rows)
+        else { return err("replaced file after invalid final row"); };
+    test.expect(is_some(text.find(issue,"row 8193: ")),issue);
     test.equal(parquet.read_page(file,8192,1,[])?.rows,["{\"n\":8192}"]);
     ok(())
 }
@@ -182,6 +185,23 @@ fn test_parquet_chunk_totals() -> result<unit> {
         test.equal(group.compressed_bytes+4+length,end);
         test.expect(group.uncompressed_bytes>=list_len(rows)*8,"missing plain integer bytes");
         test.equal(parquet.read_page(file,0,MAX_INT,[])?.rows,rows);
+        ok(())
+    })
+}
+
+fn test_parquet_batch_errors() -> result<unit> {
+    let tmp = fs.temporary()?;
+    let file = fs.join(tmp.path,"batch.parquet");
+    let fields = [parquet.utf8("s",false)];
+    parquet.write(file,fields,[])?;
+    test.equal(list_len(parquet.inspect(file)?.groups),0);
+    trials(|n| {
+        let index = n%12;
+        let mut rows = [for i in 0..(index+1) { "{\"s\":\"雪"+int_text(i)+"\"}" }];
+        rows[index] = "{\"s\":false}";
+        let err(issue) = parquet.write(file,fields,rows) else { return err("bad row was written"); };
+        test.expect(is_some(text.find(issue,"row "+int_text(index+1)+": ")),issue);
+        test.equal(parquet.inspect(file)?.rows,0);
         ok(())
     })
 }

@@ -2,8 +2,8 @@
 //! Staged file I/O for the RustV Parquet writer. Keep only the current
 //! group and a single compressed page in addition to the file metadata.
 use crate::{
-    rv__Cell as Cell, rv__Layout as Layout, rv__PageOp as PageOp, rv__footer, rv__layout, rv__row,
-    rv__write_group, Failure, Field,
+    rv__Cell as Cell, rv__Layout as Layout, rv__PageOp as PageOp, rv__footer, rv__layout,
+    rv__write_batches, rv__write_group, Failure, Field,
 };
 use rustv_std::{block_on, RvList};
 use std::{
@@ -58,16 +58,15 @@ impl<W: Write> Writer<W> {
     }
 
     pub(super) fn group(&mut self, cells: Vec<Cell>) -> Result<(), Failure> {
-        if cells.is_empty() {
+        Ok(block_on(self.append(RvList::from_vec(cells)))?)
+    }
+
+    async fn append(&mut self, cells: RvList<Cell>) -> Result<(), String> {
+        if cells.as_slice().is_empty() {
             return Ok(());
         }
-        let (offset, rows, metadata) = block_on(rv__write_group(
-            self.layout.clone(),
-            self.offset,
-            self.rows,
-            RvList::from_vec(cells),
-            &mut *self,
-        ))?;
+        let (offset, rows, metadata) =
+            rv__write_group(self.layout.clone(), self.offset, self.rows, cells, &mut *self).await?;
         self.offset = offset;
         self.rows = rows;
         self.groups.push(metadata);
@@ -91,26 +90,19 @@ impl<W: Write> Writer<W> {
     }
 }
 
+impl<W: Write> rustv_std::RvAction<(RvList<Cell>,), Result<(), String>> for Writer<W> {
+    async fn rv_invoke(&mut self, (rows,): (RvList<Cell>,)) -> Result<(), String> {
+        self.append(rows).await
+    }
+}
+
 pub(super) fn write(
     output: impl Write,
     fields: RvList<Field>,
     rows: RvList<String>,
 ) -> Result<(), Failure> {
     let mut writer = Writer::new(output, fields.clone())?;
-    let mut cells = Vec::new();
-    let mut size = 0;
-    for (index, row) in rows.as_slice().iter().enumerate() {
-        if cells.len() >= 8192 || size >= 8 * 1024 * 1024 {
-            writer.group(std::mem::take(&mut cells))?;
-            size = 0;
-        }
-        size += row.len();
-        cells.push(
-            block_on(rv__row(fields.clone(), row.clone()))
-                .map_err(|e| format!("row {}: {e}", index + 1))?,
-        );
-    }
-    writer.group(cells)?;
+    block_on(rv__write_batches(fields, rows, &mut writer))?;
     writer.finish()?;
     Ok(())
 }
