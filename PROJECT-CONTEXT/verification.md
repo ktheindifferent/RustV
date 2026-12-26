@@ -307,6 +307,13 @@ in `tools/contracts.py` aligned with `REGEX_TEMPLATE_SOURCES` in
 calls can supply a byte limit and failing callbacks that the public
 native wrapper cannot express. They count separately from SDK probes.
 
+Run `python3 tools/contracts.py stdlib.test stdlib.tracing stdlib.error stdlib.source stdlib.buffer stdlib.regex stdlib.regex_budget --seed 1282137 --cases 256 --sdk-coverage`
+for the 79 public entries in these six modules. `test_runner_replay_limits`
+checks later draws and the inclusive 4,096-attempt reduction budget.
+`test_source_byte_limits` reserves input zero for full-size token tables
+and edits. Keep the extra byte in each retained prefix, gap and suffix
+when checking the 16 MiB output limit.
+
 Run `python3 tools/contracts.py stdlib.buffer compiler.reads --seed 401702 --cases 4096`
 and `python3 tests/stages/value_transfers.py`. Buffer tests reach 262,144 chunks
 and 128 MiB, then check the next write. Generated sequences compare each

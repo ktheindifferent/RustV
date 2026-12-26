@@ -166,3 +166,64 @@ fn test_source_generated_offsets_and_edits() -> result<unit> {
         ok(())
     })
 }
+
+// Bound large fixtures to one replayable input. Repeat short blocks to
+// keep the cost of building the fixture separate from scanning it.
+fn test_source_byte_limits() -> result<unit> {
+    trials(|n| {
+        let width = 1 + draw(n,0)%9;
+        let digits = int_text(width);
+        let full = text.repeat("0",255) + digits;
+        test.equal(s.integer(full,width)?,width);
+        test.expect(is_err(s.integer("0"+full,MAX_INT)), "257-byte literal");
+        test.expect(is_err(s.integer(full,width-1)), "magnitude");
+        let literal = digits + ".125e-1";
+        let group = s.tokenize("{" + literal + "}")?;
+        test.equal(s.matching(group)?,[2,1,0]);
+        test.equal(group[1].kind,s.Kind::Real);
+        test.equal(group[1].word,literal);
+        test.expect(is_err(s.tokenize("// " + digits + "\n\"unfinished")), "unfinished token");
+        let open = text.repeat("(",width);
+        let end = text.repeat(")",width);
+        for broken in [open+"value"+end+"]",open+"value]",open+"value"] {
+            test.expect(is_err(s.matching(s.tokenize(broken)?)), "mismatched delimiter");
+        }
+        for broken in ["(,a)","(a,,b)","(,)"] {
+            test.expect(is_err(s.arguments(s.tokenize(broken)?,0)), "empty argument");
+        }
+        test.equal(list_len(s.arguments(s.tokenize("()")?,0)?),0);
+        let parts = s.arguments(s.tokenize("(a,)")?,0)?;
+        test.equal(list_len(parts),1);
+        test.equal((parts[0].first,parts[0].end),(1,2));
+        let escaped = option_ok_or(text.from_codepoint(1+n%8),"ASCII control")?;
+        test.equal(s.unquote(s.quote(escaped))?,escaped);
+        for malformed in [digits,"\"a\nb\"","\"a\"b\"","\"abc\\\""] {
+            test.expect(is_err(s.unquote(malformed)), "invalid quoted word");
+        }
+        let target = "data" + digits;
+        for prefix in ["b","f","hex"] {
+            let quoted = prefix + "\"12\"";
+            test.equal(s.rename_tokens(quoted+" + "+prefix,prefix,target)?,quoted+" + "+target);
+            test.expect(is_err(s.rename_tokens(prefix,prefix,"-"+target)), "bad identifier");
+        }
+        if n==0 {
+            let spaces = text.repeat(text.repeat(" ",1024),4096);
+            test.equal(list_len(s.tokenize(spaces)?),0);
+            test.expect(is_err(s.tokenize(spaces+"x")), "source over four MiB");
+            let tokens = text.repeat(text.repeat(";",512),512);
+            let all = s.tokenize(tokens)?;
+            test.equal(list_len(all),262144);
+            test.equal((all[262143].start,all[262143].end),(262143,262144));
+            test.expect(is_err(s.tokenize(tokens+";")), "one extra token");
+            let limit = text.repeat(spaces,4);
+            test.equal(text.byte_len(s.rewrite(limit,[])?),16777216);
+            test.expect(is_err(s.rewrite(limit+"x",[])), "oversize source edit");
+            let insert = s.Change(0,0,limit);
+            test.equal(text.byte_len(s.rewrite("",[insert])?),16777216);
+            test.expect(is_err(s.rewrite("x",[insert])), "retained suffix");
+            test.expect(is_err(s.rewrite("x",[s.Change(1,1,limit)])), "retained prefix");
+            test.expect(is_err(s.rewrite("x",[insert,s.Change(1,1,"")])), "intervening byte");
+        }
+        ok(())
+    })
+}

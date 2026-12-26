@@ -126,3 +126,50 @@ fn test_schedule_labels() -> result<unit> {
         ok(())
     })
 }
+
+// Fail after a nonzero prefix and verify the exact trial that a user
+// would replay. A candidate after 4096 checks must never replace it.
+fn test_runner_replay_limits() -> result<unit> {
+    trials(|n| {
+        let index = 1 + draw(n,0)%7;
+        let target = random.int_at(n,index);
+        let count = index+2;
+        let check = |trial: int| if trial==target { err("later") } else { ok(()) };
+        test.equal(test.property(n,count,check),err(f"seed {n}, case {index} (trial {target}): later"));
+        test.property(n,index,check)?;
+        let allowed = target^1;
+        test.each([allowed],check)?;
+        test.table([("accepted",allowed)],check)?;
+        let some(replay) = test.check(n,count,|v| v,test.shrink_int,check)?
+            else { return err("missing replay"); };
+        let candidates = test.shrink_int(target);
+        test.equal((replay.index,replay.value,replay.attempts),(index,target,list_len(candidates)));
+        for v in candidates { test.expect(v < target,"reducer did not decrease"); }
+        test.expect(is_none(test.check(n,index,|v| v,test.shrink_int,check)?), "too early");
+        let some(saved) = test.check(n,count,|v| v,|v| list<int>(),check)?
+            else { return err("missed later trial"); };
+        test.equal((saved.seed,saved.index,saved.trial),(n,index,target));
+        test.equal((saved.original,saved.value,saved.reason,saved.attempts),(target,target,"later",0));
+        let limit = n%127+1;
+        let first = random.int_at(n,0);
+        let original = option_ok_or(random.below_at(first,0,limit),"positive range")?;
+        test.equal(test.integers(n,1,limit,|v| false),
+            err(f"seed {n}, case 0 (trial {first}): failed for 0 (original {original})"));
+        test.expect(is_err(test.integers(n,1,0,|v| true)), "zero domain");
+        test.expect(is_err(test.property(n,0,check)), "empty property");
+        test.expect(is_err(test.each::<int>([],check)) && is_err(test.table::<int>([],check)),
+            "empty cases");
+        test.expect(is_err(test.check(n,0,|v| v,test.shrink_int,check)), "empty run");
+        if n==0 {
+            for skip in [4095,4096] {
+                let some(reduced) = test.check(n,1,|v| 2,
+                    |v| if v==2 { [..[0;skip],1] } else { [] },
+                    |v| if v==0 { ok(()) } else { err(int_text(v)) })?
+                    else { return err("missing bound"); };
+                let value = if skip==4095 { 1 } else { 2 };
+                test.equal((reduced.attempts,reduced.value,reduced.reason),(4096,value,int_text(value)));
+            }
+        }
+        ok(())
+    })
+}

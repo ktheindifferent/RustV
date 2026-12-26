@@ -536,6 +536,13 @@ any acknowledgement or delivery. Replay `0`, `1` and `2` in
 `test_mqtt_edited_payload_limit` to count the UTF-8 topic and any
 identifier against the 1 MiB packet body limit for each delivery level.
 
+Run `python3 tools/contracts.py stdlib.test stdlib.tracing stdlib.error stdlib.source stdlib.buffer stdlib.regex stdlib.regex_budget --stage 2 --cases 256 --seed 1282137 --sdk-coverage`
+to check the test runner and its input and output limits. The [runner tests](../tests/contracts/stdlib/test.rv)
+seed a failure after one to seven successful draws. They compare its
+index, value and reason with the expected draw. Replay `0` to put a
+smaller failure exactly at reduction attempt 4,096, then just beyond it.
+Only the first may change the saved counterexample.
+
 Run `python3 tools/contracts.py stdlib.regex stdlib.regex_budget --stage 2 --cases 1024 --seed 678124 --sdk-coverage`
 to check regular expressions. The [replacement tests](../tests/contracts/stdlib/regex_budget.rv)
 compare capture expansion with known strings, including multibyte
@@ -2646,7 +2653,13 @@ feed the first byte of a restricted UTF-8 sequence, reject a continuation
 and resume from the same prefix with the nearest valid byte.
 
 The [source tests](../tests/contracts/stdlib/source.rv) check which names
-can be used as fields. The other two suites compile fresh readers and
+can be used as fields. Replay input `0` to check the last accepted byte
+and first rejection at 4 MiB of input, 262,144 tokens and 16 MiB of
+rewritten output. Edits count every retained prefix, gap and suffix.
+Each input also tests a 256-byte integer, an extra digit, mismatched
+delimiters, empty arguments and quoted names next to real identifiers.
+
+The other two suites compile fresh readers and
 writers from the [same declaration](../tests/contracts/packed_fixture.rv).
 They compare every byte with an [independent calculation](../tests/contracts/packed_reference.rv),
 including padding, unclaimed bits and bytes outside the record.
