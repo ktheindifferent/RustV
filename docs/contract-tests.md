@@ -562,7 +562,8 @@ commit at both ends, even on a repeated input.
 
 Run `python3 tools/contracts.py stdlib.git --stage 2 --cases 128 --seed 1092371 --sdk-coverage --timeout 1200`.
 In `test_git_local_transport` a loopback server answers Git discovery
-requests with HTTP 404. Clone and fetch must stop after one attempt.
+requests with HTTP 404. The test confirms that response before starting
+the trials. Clone and fetch must stop after one attempt.
 A failed clone must leave the parent directory empty so a local clone
 can use the same path. A failed fetch must preserve the checked-out
 files and commit. Requests with a different scheme or path must stop
@@ -2151,6 +2152,10 @@ close them and drain both through `select`. Either ready queue can win.
 Values must arrive once, in order within each queue. Trials also compare
 cache operations with an ordered list, reject stale slot publications,
 count retry calls and reuse pools and groups after a child fails.
+
+In `test_task_cancel_group_and_reuse` each submitted worker signals that
+it has started before the test cancels the group twice. The test requires
+the group to drain both cancelled jobs and return only the next result.
 
 Run `python3 tools/contracts.py stdlib.task --stage 2 --cases 128 --seed 934100 --sdk-coverage`
 for paired integer and text channels. Cancellation and a zero timeout

@@ -1028,7 +1028,13 @@ fn test_git_local_transport() -> result<unit> {
     let server = http.listen("127.0.0.1:0",1024)?;
     let jobs: task.Group<result<unit>> = task.group();
     task.submit(jobs,server,|site| http.serve(site,0,git_absent_repository));
-    let checks = trials(|n| {
+    defer task.cancel_group(jobs);
+    // Finish server startup outside the measured trial. The first
+    // clone must see the same 404 even when the worker starts late.
+    let url = "http://" + server.address + "/ready/info/refs?service=git-upload-pack";
+    let reply = http.get(url,map<text,text>(),64)?;
+    test.equal((reply.status,reply.body),(404,"no such repository"));
+    trials(|n| {
         let temp = fs.temporary()?;
         let name = "repo-" + int_text(n);
         let dest = fs.join(temp.path,name);
@@ -1078,7 +1084,5 @@ fn test_git_local_transport() -> result<unit> {
         test.equal(git.update_status(repo,remote)?,"ready");
         test.equal(list_len(fs.entries(temp.path)?),1);
         ok(())
-    });
-    task.cancel_group(jobs);
-    checks
+    })
 }

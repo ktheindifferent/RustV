@@ -2620,6 +2620,13 @@ archive fixture to verify all shared writer handles close on failure.
 The Linux display fixture and headless clipboard tests need the runner's
 isolated environment for the entire group to verify.
 
+Run `python3 tools/contracts.py stdlib.task stdlib.git stdlib.mssql --stage 2 --cases 96 --seed 1396137 --sdk-coverage --timeout 2400`
+on each stage to compare trial hits. In `test_task_cancel_group_and_reuse`,
+have each job signal entry before cancellation. Submitting a job does
+not guarantee that it has begun. In `test_git_local_transport`, wait for
+the initial discovery response before counting calls. Otherwise the
+server may start just inside or outside the first trial.
+
 Run `python3 tools/contracts.py stdlib.task --stage 2 --cases 128 --seed 934100 --sdk-coverage`
 for `task.select_pair` and `task.send_timeout`. Start with a new pair
 per draw so that the first ready side is deterministic. Use an already

@@ -413,10 +413,18 @@ fn test_task_cancel_group_and_reuse() -> result<unit> {
         let blocked = task.cancellation();
         task.cancel_group(jobs);
         for i in 0..2 {
+            let entered = task.cancellation();
             task.submit(jobs, i, |value| {
+                task.cancel(entered);
                 task.wait_cancelled(blocked);
                 value
             });
+            // Cancel a running worker. Cancelling immediately after
+            // submit can discard the job before its first instruction.
+            if !task.wait_cancelled_timeout(entered,10000) {
+                task.cancel_group(jobs);
+                return err("worker did not start");
+            }
             task.cancel_group(jobs);
             task.cancel_group(jobs);
             test.equal(task.pending(jobs), i+1);
