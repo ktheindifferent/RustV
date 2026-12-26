@@ -3,7 +3,9 @@
 //! become owned RustV values. A skipped middle never needs a new buffer.
 #[cfg(not(rv_scanner))]
 use super::{Arm, Coverage, UNREACHABLE};
-use super::{bind, Case, Parser, Result};
+use super::{Case, Parser, Result};
+#[cfg(not(rv_scanner))]
+use super::bind;
 use std::collections::BTreeSet;
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -15,6 +17,18 @@ pub(super) struct List {
 }
 
 impl Parser {
+    #[cfg(rv_scanner)]
+    pub(super) fn list_pattern(
+        &mut self,
+        names: &mut BTreeSet<String>,
+        depth: usize,
+    ) -> Result<Case> {
+        let (mut before, items) = self.pattern_items(names, depth, super::syntax::rv_PatternLayout::v_List)?;
+        let after = before.split_off(items.p_before as usize);
+        Ok(Case::List(List { before, rest: items.p_rest, after }))
+    }
+
+    #[cfg(not(rv_scanner))]
     pub(super) fn list_pattern(
         &mut self,
         names: &mut BTreeSet<String>,

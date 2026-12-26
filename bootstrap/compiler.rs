@@ -2389,6 +2389,11 @@ mod scanner {
         }).collect()
     }
 
+    // Borrow the immutable token stream across nested parser callbacks.
+    pub fn pattern_tokens(words: Arc<Vec<String>>) -> RvList<String> {
+        RvList(words)
+    }
+
     pub fn pattern_head(words: Arc<Vec<String>>, pos: usize, depth: usize,
                         constant: bool, imported: bool, library: bool) -> (rv_PatternHead, usize) {
         let parsed = rv_parse_pattern_head(RvList(words), pos as u64, depth as u64,

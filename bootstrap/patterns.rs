@@ -708,6 +708,46 @@ impl Parser {
         Ok(Case::Capture(name, Box::new(pattern)))
     }
 
+    // The RustV parser consumes delimiters and the list rest. Keep the
+    // checked children and symbol locations in the current type graph.
+    #[cfg(rv_scanner)]
+    fn pattern_items(
+        &mut self,
+        names: &mut BTreeSet<String>,
+        depth: usize,
+        layout: syntax::rv_PatternLayout,
+    ) -> Result<(Vec<Case>, syntax::rv_PatternItems)> {
+        use syntax::rv_PatternMember::*;
+        let mut cases = Vec::new();
+        let result = syntax::rv_pattern_items(
+            syntax::pattern_tokens(self.words.all.clone()),
+            self.words.pos as u64,
+            layout,
+            |member| {
+                match member {
+                    v_Item(at) => {
+                        self.words.pos = at as usize;
+                        let case = self.pattern(names, depth + 1)
+                            .map_err(|error| (self.words.pos as u64, error))?;
+                        cases.push(case);
+                    }
+                    v_Rest(at, name) => {
+                        self.words.pos = at as usize + 1;
+                        self.declarations.typing.graph.local(at as usize, 0);
+                        bind(names, name).map_err(|error| (self.words.pos as u64, error))?;
+                    }
+                }
+                Ok(self.words.pos as u64)
+            },
+        );
+        let items = result.map_err(|(next, error)| {
+            self.words.pos = next as usize;
+            error
+        })?;
+        self.words.pos = items.p_next as usize;
+        Ok((cases, items))
+    }
+
     fn pattern_atom(
         &mut self,
         token: String,
@@ -728,6 +768,12 @@ impl Parser {
         match form {
             v_Any => Ok(Case::Any),
             v_List => self.list_pattern(names, depth),
+            #[cfg(rv_scanner)]
+            v_Tuple => {
+                let (mut cases, items) = self.pattern_items(names, depth, syntax::rv_PatternLayout::v_Group)?;
+                if items.p_grouped { Ok(cases.pop().unwrap()) } else { Ok(Case::Tuple(cases)) }
+            }
+            #[cfg(not(rv_scanner))]
             v_Tuple => self.parenthesized(|p| p.pattern(names, depth + 1), Case::Tuple),
             v_Constant => match self.declarations.constants.get(&token) {
                 Some(Value::Bool(flag)) => Ok(Case::Bool(*flag)),
@@ -785,13 +831,19 @@ impl Parser {
             }
             v_Tuple(name) => {
                 tag.push_str(&format!("::v_{name}"));
-                let mut fields = Vec::new();
-                while !self.at(")") {
-                    fields.push(self.pattern(names, depth + 1)?);
-                    if !self.at(",") { break; }
-                    self.discard()?;
-                }
-                self.expect(")")?;
+                #[cfg(rv_scanner)]
+                let (fields, _) = self.pattern_items(names, depth, syntax::rv_PatternLayout::v_Variant)?;
+                #[cfg(not(rv_scanner))]
+                let fields = {
+                    let mut fields = Vec::new();
+                    while !self.at(")") {
+                        fields.push(self.pattern(names, depth + 1)?);
+                        if !self.at(",") { break; }
+                        self.discard()?;
+                    }
+                    self.expect(")")?;
+                    fields
+                };
                 self.declarations.shape(pos, &tag, Fields::Positional(fields.len()), false);
                 return Ok(Case::Positional(tag, fields));
             }

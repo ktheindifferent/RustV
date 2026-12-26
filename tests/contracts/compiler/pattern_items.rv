@@ -1,0 +1,78 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn pattern_step(PatternMember member) -> result<int,(int,text)> {
+    match member {
+        PatternMember::Item(at) | PatternMember::Rest(at,_) { ok(at+1) }
+    }
+}
+
+fn test_pattern_items_groups() -> result<unit> {
+    trials(|n| {
+        let item = "item"+int_text(n);
+        for layout in [PatternLayout::Group,PatternLayout::Variant] {
+            for tokens in [[")"],[item,")"],[item,",",")"],[item,",","_",")"]] {
+                let ok(parts) = pattern_items(tokens,0,layout,|slot| pattern_step(slot))
+                    else { return err("parenthesized pattern"); };
+                test.equal(parts.next,list_len(tokens));
+                test.equal(parts.grouped,layout==PatternLayout::Group && list_len(tokens)==2);
+                test.equal(parts.before,list_len(tokens)/2);
+                test.expect(is_none(parts.rest),"parenthesized rest");
+            }
+        }
+        let ok(nested) = pattern_items(["(",item,")",")","as","outer"],0,
+            PatternLayout::Group,|slot| ok(3)) else { return err("nested pattern"); };
+        test.equal((nested.next,nested.grouped),(4,true));
+        test.equal(pattern_close([")"],0,")"),ok(1));
+        test.equal(pattern_close([],0,"]"),err((0,"unexpected end of file")));
+        test.equal(pattern_close(["@}"],0,")"),err((1,"expected ) before the end of the interpolation field")));
+        let err(wrong) = pattern_items([item,"]"],0,PatternLayout::Group,|slot| pattern_step(slot))
+            else { return err("wrong closer"); };
+        test.equal(wrong,(2,"expected ), got ]"));
+        let err(inner) = pattern_items([item],0,PatternLayout::Group,|slot| err((1,item)))
+            else { return err("swallowed nested error"); };
+        test.equal(inner,(1,item));
+        ok(())
+    })
+}
+
+fn test_pattern_items_lists() -> result<unit> {
+    trials(|n| {
+        let name = "middle"+int_text(n);
+        test.equal(pattern_middle([name],0),ok((1,name)));
+        test.equal(pattern_middle(["]"],0),ok((0,"_")));
+        test.equal(pattern_middle([","],0),ok((0,"_")));
+        test.equal(pattern_middle(["1"],0),err((1,"expected identifier, got 1")));
+        test.equal(pattern_middle(["@}"],0),
+            err((1,"expected an identifier before the end of the interpolation field")));
+        test.equal(pattern_middle([],0),err((0,"unexpected end of file")));
+        let mut events = list<text>();
+        let tokens = ["[","x",",","..",name,",","y",",","]","as","all"];
+        let ok(parts) = pattern_items(tokens,1,PatternLayout::List,|slot| {
+            match slot {
+                PatternMember::Item(at) { push(events,tokens[at]); }
+                PatternMember::Rest(at,word) { push(events,word+int_text(at)); }
+            }
+            pattern_step(slot)
+        }) else { return err("list with a middle"); };
+        test.equal(events,["x",name+"4","y"]);
+        test.equal((parts.next,parts.before,parts.grouped),(9,1,false));
+        test.equal(parts.rest,some(name));
+        for skipped in [["..","]"],["..","_","]"],["..",",","]"]] {
+            let ok(ignore) = pattern_items(skipped,0,PatternLayout::List,|slot| err((0,"extra callback")))
+                else { return err("skipped middle"); };
+            test.equal(ignore.next,list_len(skipped));
+            test.equal(ignore.rest,some("_"));
+        }
+        let err(second) = pattern_items(["..",",","..",name,"]"],0,PatternLayout::List,|slot| pattern_step(slot))
+            else { return err("two rests"); };
+        test.equal(second,(3,"a list pattern can have only one .."));
+        let err(bad) = pattern_items(["..","1"],0,PatternLayout::List,|slot| pattern_step(slot))
+            else { return err("invalid rest name"); };
+        test.equal(bad,(2,"expected identifier, got 1"));
+        let err(duplicate) = pattern_items(["..",name,"]"],0,PatternLayout::List,|slot| err((2,name)))
+            else { return err("duplicate binding"); };
+        test.equal(duplicate,(2,name));
+        ok(())
+    })
+}

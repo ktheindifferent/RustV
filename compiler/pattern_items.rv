@@ -1,0 +1,61 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The opening delimiter is already consumed. The caller owns the child
+// nodes and returns the first token after each nested pattern.
+copy enum PatternLayout { Group, Variant, List }
+enum PatternMember { Item(int), Rest(int,text) }
+struct PatternItems(int next, bool grouped, int before, option<text> rest);
+
+// A skipped middle still separates the prefix from the suffix. Record
+// named middles immediately, before the next element can reuse the name.
+fn pattern_middle(list<text> tokens, int pos) -> result<(int,text),(int,text)> {
+    let word = type_token(tokens,pos);
+    if word == "," || word == "]" { return ok((pos,"_")); }
+    if word == "@}" {
+        return err((pos+1,"expected an identifier before the end of the interpolation field"));
+    }
+    let name = type_name_at(tokens,pos);
+    if name.error != "" { return err((name.next,name.error)); }
+    ok((name.next,name.code))
+}
+
+// Keep the diagnostic at the token consumed by the seed, including
+// missing delimiters at end of file and the end of an interpolation.
+fn pattern_close(list<text> tokens, int pos, text close) -> result<int,(int,text)> {
+    let word = type_token(tokens,pos);
+    if word != close {
+        return err((pos+int_from_flag(word!=""),required_token(word,close)));
+    }
+    ok(pos+1)
+}
+
+// A single ordinary parenthesized pattern is a group. A trailing comma
+// makes a tuple, and a variant always keeps its payload as a sequence.
+fn pattern_items(list<text> tokens, int start, PatternLayout layout,
+                 mut fn(PatternMember) -> result<int,(int,text)> read)
+    -> result<PatternItems,(int,text)> {
+    let slice = layout == PatternLayout::List;
+    let close = if slice { "]" } else { ")" };
+    let mut pos = start;
+    let mut before = 0;
+    let mut rest: option<text> = none();
+    let mut grouped = false;
+    while type_token(tokens,pos) != close {
+        if slice && type_token(tokens,pos) == ".." {
+            if rest != none() { return err((pos+1,"a list pattern can have only one ..")); }
+            let (after,name) = pattern_middle(tokens,pos+1)?;
+            if name != "_" { read(PatternMember::Rest(after-1,name))?; }
+            pos = after;
+            rest = some(name);
+        } else {
+            pos = read(PatternMember::Item(pos))?;
+            if rest == none() { before += 1; }
+        }
+        if type_token(tokens,pos) != "," {
+            grouped = layout == PatternLayout::Group && before == 1;
+            break;
+        }
+        pos += 1;
+    }
+    let next = pattern_close(tokens,pos,close)?;
+    ok(PatternItems(next,grouped,before,rest))
+}
