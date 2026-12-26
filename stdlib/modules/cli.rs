@@ -91,14 +91,21 @@ mod host {
 
     pub(super) async fn rv_write_diagnostic(message: String, stderr: bool) -> bool {
         worker(move || {
-            fn write(mut out: impl Write, data: &[u8]) -> std::io::Result<()> {
-                out.write_all(data)?;
-                out.flush()
-            }
+            let write = |out: &mut dyn Write| {
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    crate::io::write_message(out, &message).is_ok()
+                }
+                // The playground has no native stream module.
+                #[cfg(target_arch = "wasm32")]
+                {
+                    out.write_all(message.as_bytes()).and_then(|_| out.flush()).is_ok()
+                }
+            };
             if stderr {
-                write(std::io::stderr().lock(), message.as_bytes()).is_ok()
+                write(&mut std::io::stderr().lock())
             } else {
-                write(std::io::stdout().lock(), message.as_bytes()).is_ok()
+                write(&mut std::io::stdout().lock())
             }
         })
         .await

@@ -7,7 +7,6 @@ mod host {
     use super::rustv::RvList;
     use std::{
         fs::File,
-        io::Write,
         path::{Path, PathBuf},
         sync::{Arc, Mutex},
     };
@@ -61,7 +60,7 @@ mod host {
         let output = slot.as_mut().ok_or("archive already closed")?;
         let result = parts.and_then(|parts| {
             for part in parts.into_vec() {
-                output.encoder.write_all(&part).map_err(|e| e.to_string())?;
+                crate::io::write_span(&mut output.encoder, &part)?;
             }
             Ok(())
         });
@@ -77,7 +76,7 @@ mod host {
             .map_err(|_| "archive unavailable")?
             .take()
             .ok_or("archive already closed")?;
-        output.encoder.write_all(&end).map_err(|e| e.to_string())?;
+        crate::io::write_span(&mut output.encoder, &end)?;
         let file = output.encoder.finish().map_err(|e| e.to_string())?;
         file.as_file().sync_all().map_err(|e| e.to_string())?;
         file.persist(&output.destination)

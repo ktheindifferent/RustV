@@ -137,7 +137,7 @@ pub(super) fn blocks<'a>(
         }
         match file.read(&mut buffer[..n]) {
             Ok(count) => {
-                digest.write_all(&buffer[..count]).map_err(|e| e.to_string())?;
+                crate::io::write_span(&mut digest, &buffer[..count])?;
                 Ok(Some(count as u64))
             }
             Err(error) if error.kind() == std::io::ErrorKind::Interrupted => Ok(None),

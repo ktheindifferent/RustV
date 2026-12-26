@@ -279,9 +279,9 @@ fn run(
         return Err("SSH Git LFS requires the Linux SDK".into());
     }
     let input = if let Some(pair) = credentials {
-        use std::io::{Seek, Write};
+        use std::io::Seek;
         let mut file = rustv_temp::anonymous().map_err(|e| e.to_string())?;
-        file.write_all(pair.store_record()?.as_bytes())
+        crate::io::write_buffer(&mut file, pair.store_record()?.as_bytes())
             .and_then(|()| file.rewind())
             .map_err(|e| e.to_string())?;
         cmd.args(["--ro-bind-data", "0", "/tmp/credentials"]);

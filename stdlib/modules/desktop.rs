@@ -3,7 +3,7 @@
 use rustv_std::{prelude::TaskFuture, worker};
 use std::{
     fs,
-    io::{self, BufRead, BufReader, Write},
+    io::{self, BufRead, BufReader},
     path::{Path, PathBuf},
     process::{Child, ChildStdin, ChildStdout, Command, Stdio},
     sync::{Arc, Mutex},
@@ -97,7 +97,8 @@ fn session_identity(cmd: &mut Command) -> io::Result<()> {
     let uid = rustix::process::geteuid().as_raw();
     let gid = rustix::process::getegid().as_raw();
     let mut passwd = rustv_temp::anonymous()?;
-    writeln!(passwd, "desktop:x:{uid}:{gid}:SDK Desktop:/work:/bin/false")?;
+    let account = format!("desktop:x:{uid}:{gid}:SDK Desktop:/work:/bin/false\n");
+    crate::io::write_buffer(&mut passwd, account.as_bytes())?;
     passwd.seek(SeekFrom::Start(0))?;
     cmd.arg("--ro-bind-data")
         .arg(passwd.as_raw_fd().to_string())
@@ -268,7 +269,7 @@ pub fn rv_update(
     Box::pin(worker(move || {
         let mut input = session.input.lock().unwrap();
         rustv::rv_update(kind, first, second, crate::json_scan::rustv::rv__display_line, |line| {
-            input.write_all(line.as_bytes()).map_err(|e| e.to_string())
+            crate::io::write_span(&mut *input, line.as_bytes())
         })
     }))
 }
@@ -293,7 +294,7 @@ fn publish(file: &Path, data: &[u8]) -> io::Result<()> {
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
     let mut tmp = rustv_temp::NamedFile::new_in(parent)?;
-    tmp.write_all(data)?;
+    crate::io::write_buffer(&mut tmp, data)?;
     tmp.persist(file)?;
     Ok(())
 }

@@ -3,7 +3,7 @@
 //! never the command or script that handles it.
 use rustv_std::worker;
 use std::{
-    io::{self, Write},
+    io,
     process::{Command, Stdio},
     sync::mpsc,
     thread,
@@ -39,7 +39,7 @@ fn helper(
             .spawn(move || {
                 let io = || -> io::Result<Vec<u8>> {
                     if let (Some(mut stream), Some(bytes)) = (stdin.take(), input) {
-                        stream.write_all(bytes.as_bytes())?;
+                        crate::io::write_buffer(&mut stream, bytes.as_bytes())?;
                     }
                     let mut bytes = Vec::new();
                     if let Some(out) = stdout {

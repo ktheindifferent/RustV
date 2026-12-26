@@ -6,7 +6,7 @@ use super::private_state::{directory, lockfile, publish, read_regular};
 use crate::json_scan::rustv as json;
 use rustv_std::{prelude::TaskFuture, worker, RvList, RvMap};
 #[cfg(unix)]
-use std::{fs::File, io::Write};
+use std::fs::File;
 use std::{
     io,
     path::{Path, PathBuf},
@@ -40,7 +40,7 @@ fn key(create: bool) -> io::Result<[u8; 32]> {
             aws_lc_rs::rand::fill(&mut bytes)
                 .map_err(|_| io::Error::other("random source unavailable"))?;
             let mut file = rustv_temp::NamedFile::new_in(&root)?;
-            file.write_all(&bytes)?;
+            crate::io::write_buffer(&mut file, &bytes)?;
             file.as_file().sync_all()?;
             match file.persist_noclobber(&path) {
                 Ok(_) => {
