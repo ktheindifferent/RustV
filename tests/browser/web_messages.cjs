@@ -27,6 +27,10 @@ module.exports = function checkMessages(bytes, game) {
         const bad = send("step", '{"pad":{"axes":[0,"bad"]}}');
         assert.match(bad.error, /\$\.pad\.axes\[1\]/);
         assert.ok(send("step", '{"text":"a","text":"b"}').error);
+        assert.match(send("step", '{"dt":61}').error, /dt must be/);
+        assert.match(send("step", '{"contacts":[{"id":0}]}').error, /contact IDs/);
+        assert.match(send("step", '{"keys":["A","A"]}').error, /duplicate key/);
+        assert.ok(send("step", "{} []").error);
         const next = send("step", '{"text":"\\ud83c\\udf31"}');
         assert.equal(next.recorded.text, "🌱");
         assert.equal(next.game.number, 1);

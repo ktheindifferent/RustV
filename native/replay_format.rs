@@ -279,6 +279,14 @@ impl From<input::Step> for Step {
     }
 }
 
+#[cfg(target_arch = "wasm32")]
+impl Step {
+    pub fn live(source: &[u8]) -> Result<Self, String> {
+        let (keys, buttons) = input_names();
+        input::live(source.into(), keys, buttons).map(Self::from)
+    }
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 impl Step {
     fn sample(&self) -> input::Step {

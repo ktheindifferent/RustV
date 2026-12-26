@@ -245,14 +245,11 @@ pub fn start<T: WebExit>(main: impl Future<Output = T> + 'static, console: bool)
 
 #[cfg(not(feature = "console-only"))]
 pub fn step() -> usize {
-    let input = STATE.with_borrow(|b| crate::json::read_message::<Step>(&b.bytes));
+    let input = STATE.with_borrow(|b| Step::live(&b.bytes));
     let input = match input {
         Ok(value) => value,
         Err(error) => return respond(Err(error)),
     };
-    if let Err(error) = input.check() {
-        return respond(Err(error));
-    }
     STATE.with_borrow_mut(|b| b.input = Some(input));
     advance()
 }
