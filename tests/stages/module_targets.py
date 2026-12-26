@@ -119,6 +119,13 @@ with TemporaryDirectory(prefix="RustV module inventories ") as tmp:
         for name in profiles["native"]:
             if name in documented:
                 translate([name])
+                if name == "text":
+                    # The compiler drops a direct text import after its
+                    # last reference disappears. Check both outcomes.
+                    emitted(output, [])
+                    path.write_text("use std text as t;\nfn probe(text s) -> t.View { t.view(s) }\n",
+                                    encoding="utf-8")
+                    command(stage, "emit-sync", path, "-o", output)
                 emitted(output, dependencies(name))
             else:
                 error = translate([name], False)
