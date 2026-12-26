@@ -8,13 +8,16 @@ use std bytes as buf;
 eq enum _Session { Linux(bool,bool), Mac, Windows, Other }
 eq struct _Helper(text program, list<text> args);
 
+// Identify the current desktop session for clipboard selection.
 host fn session() -> _Session;
 // An outer error means setup failed. Only a missing Linux executable
 // returns none. Once a helper runs, its result is final.
 host fn attempt(_Helper tool, option<text> input, int budget,
                 fn(bytes) -> result<text> decode) -> result<option<result<text>>>;
+// Ask the host to display a notification with a title and body.
 host fn send_notice(text title, text body) -> result<unit>;
 
+// Build a platform-specific sequence of clipboard readers or writers.
 fn _tools(_Session desktop, bool read) -> result<list<_Helper>> {
     let mut choices = list<_Helper>();
     match desktop {
@@ -46,12 +49,14 @@ fn _tools(_Session desktop, bool read) -> result<list<_Helper>> {
     ok(choices)
 }
 
+// Check clipboard size and text encoding before returning its contents.
 fn _clip_text(bytes data) -> result<text> {
     if buf.len(data) > 1048576 { return err("clipboard text exceeds 1 MiB"); }
     let ok(value) = encoding.text(data) else { return err("expected UTF-8 clipboard text"); };
     ok(value)
 }
 
+// Try the available clipboard helpers for the selected operation.
 fn _clipboard(_Session desktop, option<text> value) -> result<text> {
     let read = !is_some(value);
     let budget = if read { 1048577 } else { 0 };
@@ -71,10 +76,12 @@ fn _clipboard(_Session desktop, option<text> value) -> result<text> {
     err("clipboard needs wl-clipboard on Wayland or xclip or xsel on X11")
 }
 
+// Read up to 1 MiB of UTF-8 text. Preserve whitespace, including trailing newlines.
 fn clipboard_text() -> result<text> {
     _clipboard(session(),none())
 }
 
+// Copy up to 1 MiB of UTF-8 text without NUL characters.
 fn copy_text(text value) -> result<unit> {
     if text.byte_len(value) > 1048576 || text_contains(value, "\0") {
         return err("clipboard text must fit in 1 MiB and contain no NUL");
@@ -83,6 +90,8 @@ fn copy_text(text value) -> result<unit> {
     ok(())
 }
 
+// Request a plain-text notification with a nonblank title up to 128 bytes and a body up to 4,096
+// bytes.
 fn notify(text title, text body) -> result<unit> {
     if text.byte_len(title) > 128 || text.byte_len(body) > 4096 ||
        text.trim(title) == "" || text_contains(title, "\0") || text_contains(body, "\0") {

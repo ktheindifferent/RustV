@@ -12,14 +12,17 @@ struct _Branch(text name, bool nullable, bool repeated, int definition, int repe
 
 struct _Path(list<text> names, int physical);
 
+// Mark a required type as non-null in the schema description.
 fn _described(_Branch branch) -> text {
     if branch.nullable { branch.title } else { "non-null "+branch.title }
 }
 
+// Pair a JSON-quoted field name with its type description.
 fn _named_type(_Branch branch) -> result<text> {
     ok(json.encode_record(branch.name)?+": "+_described(branch))
 }
 
+// Describe the list element type using the supplied Arrow hints.
 fn _list_title(_Hint hint, text name, text element) -> result<text> {
     let tag = _scalar(hint,2,1,0)?;
     let mut label = "List";
@@ -35,6 +38,7 @@ fn _list_title(_Hint hint, text name, text element) -> result<text> {
     ok(label+"("+prefix+element+suffix+")")
 }
 
+// Validate the child layout and describe a composite schema node.
 fn _composite(_Shape shape, list<_Branch> children, _Hint hint) -> result<text> {
     match shape {
         _Shape::Sequence {
@@ -64,6 +68,7 @@ fn _composite(_Shape shape, list<_Branch> children, _Hint hint) -> result<text> 
     ok("Struct("+text_join(labels,", ")+")")
 }
 
+// Parse a bounded subtree and return the next unread schema index.
 fn _branch(list<_T> schema, int at, list<text> path, int definition, int repetition,
            int first, _Shape parent, _Hint hint) -> result<(_Branch,int)> {
     if at>=list_len(schema) || list_len(path)>=256 { return err("invalid Parquet schema depth"); }
@@ -140,6 +145,7 @@ fn _branch(list<_T> schema, int at, list<text> path, int definition, int repetit
     ok((_Branch(name,mode==1,repeated,def,rep,first,span,physical,width,shape,item,title,children),after))
 }
 
+// Collect the paths and physical types of leaves in traversal order.
 fn _paths(list<_Branch> columns) -> list<_Path> {
     let mut paths = list<_Path>();
     let mut stack = [(columns,list<text>(),0)];
@@ -155,6 +161,7 @@ fn _paths(list<_Branch> columns) -> list<_Path> {
     paths
 }
 
+// Validate the root record and resolve top-level schema columns.
 fn _columns(list<_T> schema, _Hint hints) -> result<list<_Branch>> {
     if list_len(schema)==0 || schema[0].tag!=12 { return err("missing Parquet root"); }
     let root = schema[0];

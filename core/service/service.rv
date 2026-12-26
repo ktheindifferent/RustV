@@ -3,24 +3,42 @@
 // and spawning. A separate lease lives for the lifetime of a supervisor.
 use std text as utf8;
 
+// Locate a named timer's host storage directory.
 host fn directory(text name) -> result<path>;
+// Execute a timer control operation under the directory lock.
 host fn exclusive<T>(path root, fn() -> result<T> operation) -> result<T>;
+// Load a stored job when the timer configuration exists.
 host fn current(path root) -> result<option<_Job>>;
+// Resolve executable and login details for a host timer job.
 host fn prepare(text name, list<path> args, int first, int interval, bool login) -> result<_Job>;
+// Persist the supplied job in its timer directory.
 host fn save(path root, _Job job) -> result<unit>;
+// Remove the saved job from the selected timer directory.
 host fn erase(path root) -> result<unit>;
+// Query whether a supervisor already holds the timer.
 host fn running(path root) -> result<bool>;
+// Launch the named timer's supervisor entry point.
 host fn launch(text name, text entry, text executable) -> result<unit>;
+// Install a login entry and return any previous bytes for rollback.
 host fn add_login(path root, text name, text executable, text file, list<path> args) -> result<option<bytes>>;
+// Remove the matching named login entry.
 host fn remove_login(text name, text file) -> result<unit>;
+// Restore a login file from its saved bytes.
 host fn restore_login(text file, bytes data) -> result<unit>;
+// Update or clear the executable link in the timer directory.
 host fn reset_link(path root, option<text> executable) -> result<unit>;
+// Hold the running supervisor lease for the supplied operation.
 host fn lease(path root, fn() -> result<unit> operation) -> result<unit>;
+// Notify the installer that supervisor initialization completed.
 host fn ready() -> result<unit>;
+// Read the scheduling clock in nanoseconds.
 host fn clock() -> int;
+// Recheck the installed job and process one scheduled step.
 host fn step(path root, _Job job, int due) -> result<option<_Step>>;
+// Suspend the supervisor for the requested nanosecond interval.
 host fn pause(int nanos) -> unit;
 
+// Validate the SDK timer name before resolving its directory.
 fn _location(text name) -> result<path> {
     let n = utf8.byte_len(name);
     let issue = "invalid SDK timer name";
@@ -34,21 +52,25 @@ fn _location(text name) -> result<path> {
     directory(name)
 }
 
+// Require an installed job in the requested timer directory.
 fn _required(path root) -> result<_Job> {
     let some(job) = current(root)? else { return err("SDK timer is not installed"); };
     ok(job)
 }
 
+// Start a supervisor only when the timer is not already running.
 fn _start(path root, text name, text entry, _Job job) -> result<unit> {
     if running(root)? { return ok(()); }
     launch(name, entry, job.executable)
 }
 
+// Start an installed timer’s worker if it is stopped.
 fn start(text name, text entry) -> result<unit> {
     let root = _location(name)?;
     exclusive(root, || _start(root, name, entry, _required(root)?))
 }
 
+// Return a human-readable installation state.
 fn status(text name) -> result<text> {
     let root = _location(name)?;
     exclusive(root, || {
@@ -58,6 +80,7 @@ fn status(text name) -> result<text> {
     })
 }
 
+// Remove the named schedule and its managed login entry.
 fn remove(text name) -> result<unit> {
     let root = _location(name)?;
     exclusive(root, || {
@@ -70,6 +93,7 @@ fn remove(text name) -> result<unit> {
     })
 }
 
+// Restore the previous timer configuration after a failed change.
 fn _restore(path root, text name, option<_Job> previous, option<text> file,
             option<bytes> backup) -> result<unit> {
     if let some(old) = previous {
@@ -83,6 +107,7 @@ fn _restore(path root, text name, option<_Job> previous, option<text> file,
     ok(())
 }
 
+// Replace job and login settings with rollback on installation failure.
 fn _replace(path root, text name, text entry, _Job job, option<list<path>> login) -> result<unit> {
     let previous = current(root)?;
     let mut backup = none::<bytes>();
@@ -106,6 +131,7 @@ fn _replace(path root, text name, text entry, _Job job, option<list<path>> login
     ok(())
 }
 
+// Validate and prepare a timer before replacing it under exclusive access.
 fn _install(text name, text entry, list<path> args, int first, int interval,
             option<list<path>> login) -> result<unit> {
     _validate(first, interval)?;
@@ -114,15 +140,18 @@ fn _install(text name, text entry, list<path> args, int first, int interval,
     exclusive(root, || _replace(root, name, entry, job, login))
 }
 
+// Save a per-user schedule for the current executable and start its worker.
 fn install(text name, text entry, list<path> args, int first, int interval) -> result<unit> {
     _install(name, entry, args, first, interval, none())
 }
 
+// Install the timer and add a desktop autostart entry with separate `login_args`.
 fn install_on_login(text name, text entry, list<path> args, int first, int interval,
                     list<path> login_args) -> result<unit> {
     _install(name, entry, args, first, interval, some(login_args))
 }
 
+// Signal readiness and run the timer loop until the job disappears.
 fn _supervise(path root) -> result<unit> {
     // The installer still holds the control lock until this handshake.
     let mut job = _required(root)?;
@@ -138,6 +167,7 @@ fn _supervise(path root) -> result<unit> {
     }
 }
 
+// Enter the long-running worker for the named schedule.
 fn serve(text name) -> result<unit> {
     let root = _location(name)?;
     lease(root, || _supervise(root))

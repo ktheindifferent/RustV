@@ -6,26 +6,32 @@ use std task;
 
 struct _Socket<T>(task.Slot<option<T>> state, task.Cancellation stop);
 
+// Store a newly opened socket in a shared slot and create its cancellation signal.
 fn _socket<T>(T value) -> _Socket<T> {
     let state: task.Slot<option<T>> = task.slot();
     task.slot_publish(state, 0, some(value));
     _Socket(state, task.cancellation())
 }
 
+// Read the currently live socket value or return no value after closure.
 fn _current<T>(_Socket<T> socket) -> option<T> {
     let item = task.slot_read(socket.state);
     let some(value) = item.value else { return none(); };
     value
 }
 
+// Remove the shared socket once and signal pending operations on the successful transition.
 fn _disconnect<T>(_Socket<T> socket) -> unit {
     if task.slot_publish(socket.state, 1, none::<T>()) {
         task.cancel(socket.stop);
     }
 }
 
+// Close the listener state and cancel pending accepts.
 fn listener_close<T>(_Socket<T> listener) -> unit { _disconnect(listener); }
+// Disconnect the shared TCP stream and signal its active operations.
 fn tcp_close<T>(_Socket<T> stream) -> unit { _disconnect(stream); }
+// Close the shared datagram state and signal pending operations.
 fn udp_close<T>(_Socket<T> socket) -> unit { _disconnect(socket); }
 
 // A closed listener must fail before polling the timeout. The host polls

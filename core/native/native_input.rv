@@ -7,6 +7,7 @@ use native;
 copy struct LineState(int size, int cursor, int limit, bool complete, bool cancelled,
     bool rejected, private int escape, private int pending, private bool cr);
 
+// Initialize a 25 to 4,120 byte buffer. Pass the same region for every key.
 fn line_init(native.Buffer storage) -> bool {
     let n = native.capacity(storage);
     if n < 25 || n > 4120 { return false; }
@@ -14,6 +15,7 @@ fn line_init(native.Buffer storage) -> bool {
     native.copy(storage,0,b"RVLINE01",0,8)
 }
 
+// Return the expected width of a multibyte UTF-8 sequence or zero for an invalid lead.
 fn _line_width(int first) -> int {
     if first >= 194 && first <= 223 { return 2; }
     if first >= 224 && first <= 239 { return 3; }
@@ -21,6 +23,7 @@ fn _line_width(int first) -> int {
     0
 }
 
+// Read the current size, byte cursor, capacity and completion flags.
 fn line_state(native.View data) -> option<LineState> {
     let n = native.length(data);
     if n < 25 || n > 4120 || !native.equal(native.slice(data,0,8),b"RVLINE01") { return none(); }
@@ -52,11 +55,13 @@ fn line_state(native.View data) -> option<LineState> {
         status == 2,status >= 3,escape,pending,cr == 1))
 }
 
+// Borrow the current UTF-8 bytes up to the committed size.
 fn line_text(native.View data) -> native.View {
     let some(state) = line_state(data) else { return native.slice(data,0,0); };
     native.slice(data,24,state.size)
 }
 
+// Persist the line length, cursor and pending decoder state in the editor buffer.
 fn _line_save(native.Buffer storage, LineState s) -> LineState {
     native.put_u32(storage,8,s.size);
     native.put_u32(storage,12,s.cursor);
@@ -70,6 +75,7 @@ fn _line_save(native.Buffer storage, LineState s) -> LineState {
     s
 }
 
+// Clear the current line and pending bytes and record the cancellation state.
 fn _line_drop(native.Buffer storage, mut LineState s, bool cancel) -> LineState {
     native.fill_u8(storage,20,4+s.size,0);
     s.size = 0;
@@ -82,6 +88,7 @@ fn _line_drop(native.Buffer storage, mut LineState s, bool cancel) -> LineState 
     s
 }
 
+// Delete a valid byte interval, move the suffix and clear the unused tail.
 fn _line_remove(native.Buffer storage, mut LineState s, int first, int end) -> LineState {
     if first >= end || end > s.size { return s; }
     native.copy(storage,24+first,native.view(storage),24+end,s.size-end);
@@ -91,6 +98,7 @@ fn _line_remove(native.Buffer storage, mut LineState s, int first, int end) -> L
     s
 }
 
+// Assemble the next UTF-8 character and insert it at the current cursor when complete.
 fn _line_insert(native.Buffer storage, mut LineState s, int c) -> LineState {
     let mut width = 1;
     if s.pending == 0 {
@@ -175,6 +183,7 @@ fn _line_key(native.Buffer storage, mut LineState s, mut int c) -> LineState {
     s
 }
 
+// Feed one input byte into the line editor.
 fn line_step(native.Buffer storage, int byte) -> option<LineState> {
     if byte > 255 { return none(); }
     let some(previous) = line_state(native.view(storage)) else { return none(); };
@@ -193,6 +202,7 @@ fn line_step(native.Buffer storage, int byte) -> option<LineState> {
     some(_line_save(storage,s))
 }
 
+// Scan a run of blanks or nonblanks up to the next word boundary.
 fn _command_end(native.View line, mut int start, bool blanks) -> int {
     while start < native.length(line) {
         let c = native.u8(line,start);
@@ -202,11 +212,13 @@ fn _command_end(native.View line, mut int start, bool blanks) -> int {
     start
 }
 
+// Borrow the first word after any leading spaces or tabs.
 fn command_word(native.View line) -> native.View {
     let first = _command_end(line,0,true);
     native.slice(line,first,_command_end(line,first,false)-first)
 }
 
+// Skip the first word and any following spaces and tabs.
 fn command_args(native.View line) -> native.View {
     let first = _command_end(line,0,true);
     let rest = _command_end(line,_command_end(line,first,false),true);

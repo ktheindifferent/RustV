@@ -5,11 +5,14 @@ use std error;
 use std bytes as buf;
 use std text as utf8;
 
+// Construct the structured invalid-size error used by the read adapter.
 host fn invalid_size(text message) -> error.Error;
+// Convert a detailed input error to its text representation.
 host fn plain(error.Error issue) -> text;
 
 const MAX_BYTES = 16777216;
 
+// Check that a request fits the supported nonzero byte range.
 fn _positive(int size) -> bool {
     size > 0 && size <= MAX_BYTES
 }
@@ -22,10 +25,12 @@ fn _retry<T>(mut fn() -> result<option<T>,error.Error> attempt) -> result<T,erro
     }
 }
 
+// Retry the reader acquisition callback while retaining structured failures.
 fn open_detailed<T>(mut fn() -> result<option<T>,error.Error> attempt) -> result<T,error.Error> {
     _retry(attempt)
 }
 
+// Open a reader with the detailed retry policy and turn a final error into text.
 fn open<T>(mut fn() -> result<option<T>,error.Error> attempt) -> result<T> {
     match open_detailed(attempt) {
         ok(reader) { ok(reader) }
@@ -33,10 +38,12 @@ fn open<T>(mut fn() -> result<option<T>,error.Error> attempt) -> result<T> {
     }
 }
 
+// Apply the shared reader opening policy to a text file.
 fn open_text_file<T>(mut fn() -> result<option<T>,error.Error> attempt) -> result<T> {
     open(attempt)
 }
 
+// Check the requested and delivered chunk sizes and retain structured read errors.
 fn read_chunk_detailed(int size, mut fn(int) -> result<bytes,error.Error> read)
     -> result<bytes,error.Error> {
     if !_positive(size) {
@@ -47,6 +54,7 @@ fn read_chunk_detailed(int size, mut fn(int) -> result<bytes,error.Error> read)
     ok(data)
 }
 
+// Run a checked chunk read and convert any detailed error to a message.
 fn read_chunk(int size, mut fn(int) -> result<bytes,error.Error> read) -> result<bytes> {
     match read_chunk_detailed(size,read) {
         ok(value) { ok(value) }
@@ -64,14 +72,17 @@ fn _block(int size, bool exact, mut fn(int,bool) -> result<bytes> receive) -> re
     ok(data)
 }
 
+// Read up to the requested byte count, allowing a short final block.
 fn read_up_to(int size, mut fn(int,bool) -> result<bytes> receive) -> result<bytes> {
     _block(size,false,receive)
 }
 
+// Require the entire requested block and report a premature end of input.
 fn read_exact(int size, mut fn(int,bool) -> result<bytes> receive) -> result<bytes> {
     _block(size,true,receive)
 }
 
+// Allow one extra probe byte where possible and reject input larger than the read budget.
 fn read_all(int limit, mut fn(int) -> result<int> receive) -> result<unit> {
     let budget = if limit == 0xffffffffffffffff { limit } else { limit + 1 };
     if receive(budget)? > limit { return err(f"input exceeds {limit} bytes"); }
@@ -86,6 +97,7 @@ fn seek(bool standard, int offset, mut fn(int) -> result<int> move_to) -> result
     move_to(offset)
 }
 
+// Convert the tail length to a representable backward seek from the end.
 fn seek_tail(int length, mut fn(i64) -> result<int> seek) -> result<int> {
     let some(distance) = to_i64(length) else {
         return err("tail length exceeds the signed seek range");
@@ -103,6 +115,7 @@ fn _distance(bool standard, int length) -> result<option<i64>> {
     ok(some(distance))
 }
 
+// Prefer a seek when available, otherwise consume bytes and verify the reported skip count.
 fn skip(option<i64> distance, int length,
         mut fn(option<i64>,int) -> result<option<int>> advance) -> result<int> {
     if is_some(distance) {
@@ -122,6 +135,7 @@ fn skip(option<i64> distance, int length,
 // transfers directly to the result after the size check.
 copy struct _Suffix(int count, int last, int prior);
 
+// Determine the payload length before a delimiter, optionally removing CR in a CRLF line ending.
 fn _content(_Suffix end, int delimiter, bool line) -> option<int> {
     if end.count == 0 { return none(); }
     if end.last != delimiter { return some(end.count); }
@@ -129,6 +143,7 @@ fn _content(_Suffix end, int delimiter, bool line) -> option<int> {
     some(end.count - 1)
 }
 
+// Return the length of the next line without its LF or CRLF ending, or no value at EOF.
 fn next_line(_Suffix end) -> option<int> {
     _content(end,10,true)
 }
@@ -150,6 +165,7 @@ fn _record(int delimiter, int limit, bool line, bool recover,
     err(f"{kind} exceeds {limit} bytes")
 }
 
+// Check the line limit and reject an oversized line after applying its ending rules.
 fn next_line_bounded(int maximum, mut fn(int) -> result<option<text>> read)
     -> result<option<text>> {
     if !_positive(maximum) { return err("line limit must be between 1 byte and 16 MiB"); }
@@ -160,6 +176,7 @@ fn next_line_bounded(int maximum, mut fn(int) -> result<option<text>> read)
     ok(row)
 }
 
+// Validate the delimiter byte and enforce the maximum record length.
 fn read_until(int delimiter, int maximum, mut fn(u8,int) -> result<option<bytes>> read)
     -> result<option<bytes>> {
     let some(byte) = to_u8(delimiter) else { return err("delimiter must fit in one byte"); };
@@ -182,14 +199,17 @@ fn _prompt(bool secret, mut fn(bool,int) -> result<int> ask) -> result<bool> {
     ok(count != 0)
 }
 
+// Request a visible line from the prompt callback.
 fn prompt_line(mut fn(bool,int) -> result<int> ask) -> result<bool> {
     _prompt(false,ask)
 }
 
+// Ask the prompt adapter to suppress input echo while reading this line.
 fn secret_line(mut fn(bool,int) -> result<int> ask) -> result<bool> {
     _prompt(true,ask)
 }
 
+// Locate the end of the content before any trailing carriage returns and line feeds.
 fn _ending(mut int count, mut fn(int) -> int at) -> int {
     while count != 0 {
         let last = at(count - 1);
@@ -235,6 +255,7 @@ fn tell(bool standard, mut fn() -> result<int> position) -> result<int> {
     position()
 }
 
+// Release an input handle while preventing closure of standard input.
 fn close(bool standard, mut fn() -> result<unit> release) -> result<unit> {
     if standard { return err("cannot close standard input"); }
     release()
@@ -246,6 +267,7 @@ fn peek_byte(int first) -> option<int> {
     if first < 256 { some(first) } else { none() }
 }
 
+// Consume one byte only when the peek operation found a value.
 fn read_byte(int first, mut fn() -> unit advance) -> option<int> {
     let byte = peek_byte(first)?;
     advance();
@@ -273,10 +295,12 @@ fn _collect_input(option<int> limit, int capacity,
     ok(())
 }
 
+// Collect standard input under the supplied byte limit and capacity.
 fn read_stdin(int limit, int capacity, mut fn(int) -> result<option<int>> receive) -> result<unit> {
     _collect_input(some(limit),capacity,receive)
 }
 
+// Collect the remaining input with no explicit byte limit.
 fn read_remaining(int capacity, mut fn(int) -> result<option<int>> receive) -> result<unit> {
     _collect_input(none(),capacity,receive)
 }

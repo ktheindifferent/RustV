@@ -7,26 +7,32 @@ copy struct Atlas(int width, int height, int count, private int end);
 copy struct Sprite(int width, int height, int left, int top, int columns, int rows,
     private int start, private int stride, private int title, private int length);
 
+// Bound sprite dimensions and total pixel count.
 fn _sprite_size(int width, int height) -> bool {
     width > 0 && height > 0 && width <= 16384 && height <= 16384 &&
         width*height <= 16777216
 }
 
+// Describe raw, tightly packed RGBA bytes. Check the same sheet dimensions as
+// `native.atlas_open` and require an exact byte count.
 fn sprite(native.View pixels, int width, int height) -> option<Sprite> {
     if !_sprite_size(width,height) || native.length(pixels) != width*height*4 { return none(); }
     some(Sprite(width,height,0,0,width,height,0,width*4,0,0))
 }
 
+// Check a sprite's geometry and ensure its pixel rows fit the supplied view.
 fn _sprite_valid(native.View pixels, Sprite s) -> bool {
     _sprite_size(s.width,s.height) && s.columns > 0 && s.rows > 0 &&
         contains_range(s.width,s.left,s.columns) && contains_range(s.height,s.top,s.rows) &&
         record_offset(native.length(pixels),s.start,s.rows-1,s.stride,s.columns*4) != none()
 }
 
+// Read a little-endian word from an atlas header or index entry.
 fn _atlas_word(native.View data, int offset) -> int {
     native.u8(data,offset) | (native.u8(data,offset+1)<<8)
 }
 
+// Validate the atlas signature, dimensions and entry count and locate the pixel boundary.
 fn _atlas_header(native.View data) -> option<Atlas> {
     let n = native.length(data);
     if n < 12 || !native.equal(native.slice(data,0,6),hex"525641540100") { return none(); }
@@ -39,11 +45,13 @@ fn _atlas_header(native.View data) -> option<Atlas> {
     some(Atlas(w,h,count,n-size))
 }
 
+// Check the header, dimensions and possible file length.
 fn atlas_storage(native.View data) -> option<int> {
     let a = _atlas_header(data)?;
     some(8*a.count)
 }
 
+// Decode a sprite record only if its fields and pixel rectangle fit the atlas.
 fn _atlas_item(native.View data, Atlas a, int at) -> option<Sprite> {
     if at < 12 || !contains_range(a.end,at,17) { return none(); }
     let n = native.u8(data,at);
@@ -61,6 +69,7 @@ fn _atlas_item(native.View data, Atlas a, int at) -> option<Sprite> {
     some(s)
 }
 
+// Borrow the frame name from the archive. A raw sprite has an empty name.
 fn sprite_name(native.View data, Sprite s) -> native.View {
     native.slice(data,s.title,s.length)
 }
@@ -80,11 +89,13 @@ fn _atlas_order(native.View a, native.View b) -> int {
     if k == n { 1 } else { 0 }
 }
 
+// Borrow the name of the atlas entry at a given position in the sorted index.
 fn _atlas_key(native.View data, native.View order, int i) -> native.View {
     let at = native.u32(order,4*i);
     native.slice(data,at+17,native.u8(data,at))
 }
 
+// Move a displaced atlas index entry down the heap during in-place sorting.
 fn _atlas_sink(native.View data, native.Buffer order, mut int i, int n) {
     let index = native.view(order);
     while i < n/2 {
@@ -128,6 +139,8 @@ fn atlas_open(native.View data, native.Buffer work) -> option<Atlas> {
     some(a)
 }
 
+// Fetch a sprite by zero-based archive position, returning `none()` for a missing position or
+// short index.
 fn atlas_frame(native.View data, Atlas a, native.View index, int i) -> option<Sprite> {
     if _atlas_header(data) != some(a) || i >= a.count || native.length(index) < 8*a.count {
         return none();
@@ -135,6 +148,7 @@ fn atlas_frame(native.View data, Atlas a, native.View index, int i) -> option<Sp
     _atlas_item(data,a,native.u32(index,4*i))
 }
 
+// Look up an exact name by binary search in the sorted half of the index.
 fn atlas_find(native.View data, Atlas a, native.View index, native.View name) -> option<Sprite> {
     if _atlas_header(data) != some(a) || native.length(index) < 8*a.count ||
         native.length(name) == 0 || native.length(name) > 128 { return none(); }
@@ -155,6 +169,7 @@ fn atlas_find(native.View data, Atlas a, native.View index, native.View name) ->
 // Sampling logical cell centers keeps drawing and hit testing in step.
 copy struct _SpriteBox(int x, int y, int right, int bottom);
 
+// Scale the visible sprite rectangle to the destination with rounded edges.
 fn _sprite_box(Sprite s, int width, int height) -> _SpriteBox {
     let x = (s.left*width+s.width/2)/s.width;
     let y = (s.top*height+s.height/2)/s.height;
@@ -163,12 +178,14 @@ fn _sprite_box(Sprite s, int width, int height) -> _SpriteBox {
     _SpriteBox(x,y,right,bottom)
 }
 
+// Map a destination pixel center back to its source RGBA byte offset.
 fn _sprite_offset(Sprite s, _SpriteBox r, int x, int y) -> int {
     let u = (2*(x-r.x)+1)*s.columns/(2*(r.right-r.x));
     let v = (2*(y-r.y)+1)*s.rows/(2*(r.bottom-r.y));
     s.start+v*s.stride+4*u
 }
 
+// Sample a logical point relative to the top left of a displayed sprite.
 fn sprite_rgba(native.View data, Sprite s, int width, int height, Point p) -> option<int> {
     if p.x >= width || p.y >= height || width > 0x7fffffff || height > 0x7fffffff ||
         !_sprite_valid(data,s) { return none(); }
@@ -177,6 +194,7 @@ fn sprite_rgba(native.View data, Sprite s, int width, int height, Point p) -> op
     read_uint(data,_sprite_offset(s,rect,p.x,p.y),4,false)
 }
 
+// Draw a scaled sprite cell into the canvas using its destination position and sampled color.
 fn _sprite_cell(native.Buffer out, Canvas c, int x, int y, int rgb, int a) {
     let dx = c.left+x*c.scale;
     let dy = c.top+y*c.scale;
@@ -198,6 +216,8 @@ fn _sprite_cell(native.Buffer out, Canvas c, int x, int y, int rgb, int a) {
     }
 }
 
+// Draw a frame into a logical rectangle starting at `at`, blending each color over the current
+// opaque framebuffer.
 fn canvas_sprite(native.Buffer out, Canvas c, Point at, int width, int height,
     native.View data, Sprite s) -> bool {
     if !_canvas_valid(c) || !_canvas_bounds(c,at.x,at.y,width,height) ||
@@ -217,6 +237,7 @@ fn canvas_sprite(native.Buffer out, Canvas c, Point at, int width, int height,
     true
 }
 
+// Count the decimal digits required for a supported grid index.
 fn _grid_digits(int index) -> int {
     if index < 10 { return 1; }
     if index < 100 { return 2; }
@@ -236,6 +257,7 @@ fn atlas_grid_size(native.View prefix, int width, int height, int columns, int r
     some(size)
 }
 
+// Write the file to `out` and return its length.
 fn atlas_grid(native.Buffer out, native.View prefix, int width, int height, int columns,
     int rows, native.View rgba) -> option<int> {
     let size = atlas_grid_size(prefix,width,height,columns,rows)?;

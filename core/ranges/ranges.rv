@@ -6,31 +6,39 @@ copy ord struct Span(int start, int end);
 copy ord struct Band(int start, int end, int count);
 struct Index(list<Span> spans, list<int> offsets);
 
+// Return a span with a given start and size, or `none` if the end would exceed the largest
+// `int`.
 fn from_length(int start, int size) -> option<Span> {
     some(Span(start, math.checked_add(start, size)?))
 }
 
+// Count the positions covered by the span. Empty spans have length zero.
 fn length(Span span) -> int {
     if span.end <= span.start { return 0; }
     span.end - span.start
 }
 
+// Check whether an individual point lies inside a span.
 fn contains(Span span, int point) -> bool {
     span.start <= point && point < span.end
 }
 
+// Check whether every position in the inner span belongs to the outer span.
 fn encloses(Span outer, Span inner) -> bool {
     inner.start >= inner.end || (outer.start <= inner.start && inner.end <= outer.end)
 }
 
+// Check for at least one shared position.
 fn overlaps(Span a, Span b) -> bool {
     a.start < a.end && b.start < b.end && a.start < b.end && b.start < a.end
 }
 
+// Check whether two nonempty spans meet exactly at an endpoint.
 fn touches(Span a, Span b) -> bool {
     a.start < a.end && b.start < b.end && (a.start == b.end || b.start == a.end)
 }
 
+// Return the common nonempty span, or `none` for disjoint or touching inputs.
 fn overlap(Span a, Span b) -> option<Span> {
     if !overlaps(a, b) { return none(); }
     let start = if a.start > b.start { a.start } else { b.start };
@@ -38,6 +46,7 @@ fn overlap(Span a, Span b) -> option<Span> {
     some(Span(start, end))
 }
 
+// Add an `i64` displacement to both endpoints.
 fn shift(Span span, i64 delta) -> option<Span> {
     let by = math.magnitude(delta);
     if delta < 0i64 {
@@ -46,6 +55,7 @@ fn shift(Span span, i64 delta) -> option<Span> {
     some(Span(math.checked_add(span.start, by)?, math.checked_add(span.end, by)?))
 }
 
+// Return the pair of spans on either side of a cut.
 fn split(Span span, int point) -> option<(Span, Span)> {
     if point < span.start || point > span.end { return none(); }
     some((Span(span.start, point), Span(point, span.end)))
@@ -71,15 +81,18 @@ fn coalesce(list<Span> spans, int gap) -> list<Span> {
     output
 }
 
+// Return the minimal list of nonempty spans in start order.
 fn normalize(list<Span> spans) -> list<Span> {
     coalesce(spans, 0)
 }
 
+// Keep positions present in either input.
 fn union(mut list<Span> left, list<Span> right) -> list<Span> {
     list_extend(left, right);
     normalize(left)
 }
 
+// Keep positions present in both inputs.
 fn intersection(list<Span> left, list<Span> right) -> list<Span> {
     let a = normalize(left);
     let b = normalize(right);
@@ -96,6 +109,7 @@ fn intersection(list<Span> left, list<Span> right) -> list<Span> {
     output
 }
 
+// Keep positions of the first input that the second input excludes.
 fn subtract(list<Span> left, list<Span> right) -> list<Span> {
     let cuts = normalize(right);
     let mut output = list<Span>();
@@ -115,14 +129,18 @@ fn subtract(list<Span> left, list<Span> right) -> list<Span> {
     output
 }
 
+// Keep positions present in exactly one input.
 fn symmetric_difference(list<Span> a, list<Span> b) -> list<Span> {
     union(subtract(a, b), subtract(b, a))
 }
 
+// Return the unoccupied parts of the given bounds in ascending order.
 fn gaps(list<Span> occupied, Span bounds) -> list<Span> {
     subtract([bounds], occupied)
 }
 
+// Return the earliest free span of exactly the requested positive length, or `none` if the size
+// is zero or no opening is large enough.
 fn first_fit(list<Span> occupied, Span bounds, int size) -> option<Span> {
     if size == 0 { return none(); }
     for slot in gaps(occupied, bounds) {
@@ -131,12 +149,14 @@ fn first_fit(list<Span> occupied, Span bounds, int size) -> option<Span> {
     none()
 }
 
+// Count distinct selected positions, excluding gaps and counting overlaps once.
 fn total(list<Span> spans) -> int {
     let mut count = 0;
     for item in normalize(spans) { count += length(item); }
     count
 }
 
+// Return the smallest single span covering the selected positions, including any gaps.
 fn bounds(list<Span> spans) -> option<Span> {
     let mut first = 0;
     let mut last = 0;
@@ -162,6 +182,8 @@ fn index(list<Span> spans) -> Index {
     Index(ordered, offsets)
 }
 
+// Return the zero-based index of the normalized span containing a point, or `none` for an
+// unselected point.
 fn locate(Index data, int point) -> option<int> {
     let mut lo = 0;
     let mut hi = list_len(data.spans);
@@ -175,11 +197,14 @@ fn locate(Index data, int point) -> option<int> {
     none()
 }
 
+// Return a selected point's zero-based offset among all selected points in ascending order.
 fn rank(Index data, int point) -> option<int> {
     let i = locate(data, point)?;
     math.checked_add(list_get(data.offsets, i)?, point - data.spans[i].start)
 }
 
+// Return the absolute position at a zero-based offset, or `none` when it falls outside the
+// selection.
 fn select(Index data, int offset) -> option<int> {
     let mut lo = 0;
     let mut hi = list_len(data.offsets);
@@ -218,6 +243,7 @@ fn coverage(list<Span> spans) -> list<Band> {
     groups
 }
 
+// Return the maximum simultaneous count, or zero for empty input.
 fn peak(list<Span> spans) -> int {
     let mut maximum = 0;
     for band in coverage(spans) {
@@ -226,6 +252,7 @@ fn peak(list<Span> spans) -> int {
     maximum
 }
 
+// Return the normalized spans covered at least the requested number of times.
 fn at_least(list<Span> spans, int count) -> list<Span> {
     let mut output = list<Span>();
     for band in coverage(spans) {
@@ -234,6 +261,7 @@ fn at_least(list<Span> spans, int count) -> list<Span> {
     normalize(output)
 }
 
+// Map each positive active count to the total length covered by exactly that many spans.
 fn histogram(list<Span> spans) -> map<int, int> {
     let mut totals = map<int, int>();
     for band in coverage(spans) {
@@ -256,6 +284,7 @@ fn schedule(list<Span> requests) -> list<Span> {
     accepted
 }
 
+// Evaluate a predicate once per item, in order.
 fn runs<T>(list<T> items, fn(T) -> bool keep) -> list<Span> {
     let mut output = list<Span>();
     let mut start = none::<int>();
@@ -271,6 +300,8 @@ fn runs<T>(list<T> items, fn(T) -> bool keep) -> list<Span> {
     output
 }
 
+// Collect selected items in input order. A nonempty span extending past the end of the list is
+// an error.
 fn gather<T>(list<T> items, list<Span> spans) -> result<list<T>> {
     let mut output = list<T>();
     for span in normalize(spans) {
@@ -280,6 +311,7 @@ fn gather<T>(list<T> items, list<Span> spans) -> result<list<T>> {
     ok(output)
 }
 
+// Collect the items left after removing a selection.
 fn remove<T>(list<T> items, list<Span> spans) -> list<T> {
     let mut output = list<T>();
     for span in gaps(spans, Span(0, list_len(items))) {

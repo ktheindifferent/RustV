@@ -7,23 +7,36 @@ use std text as utf8;
 
 struct _Status(bool link, bool directory, bool file, int mode);
 
+// Read optional directory entry metadata without following its final symbolic link.
 host fn inspect(path name) -> result<option<_Status>>;
+// Report whether the platform supplies Unix permission bits.
 host fn unix_modes() -> bool;
+// Obtain the native path of the current executable.
 host fn executable() -> result<path>;
+// Return the parent portion of a native path when one exists.
 host fn parent(path name) -> option<path>;
+// Return the final native filename component when available.
 host fn leaf(path name) -> option<path>;
+// Construct a sibling with a text prefix and suffix surrounding the native filename.
 host fn affix(path original, text prefix, path name, text suffix) -> path;
+// Check whether a string denotes one ordinary component on the host platform.
 host fn normal(text name) -> bool;
+// Join two native paths using the host's path semantics.
 host fn joined(path base, path child) -> path;
+// Render a native path for diagnostics.
 host fn shown(path name) -> text;
+// Resolve a native path while preserving the platform error classification.
 host fn resolve(path name) -> result<path,_PathIssue>;
+// Visit the child directories of the requested folder using full or local names as requested.
 host fn subdirs(path folder, bool full, mut fn(path) -> result<unit> visit) -> result<unit>;
 
+// Find the parent directory of the running executable and reject a missing parent.
 fn application_dir() -> result<path> {
     let some(dir) = parent(executable()?) else { return err("application has no parent directory"); };
     ok(dir)
 }
 
+// Check that a sibling filename affix contains no separators or NUL.
 fn _affix(text value) -> bool {
     let mut i = 0;
     loop {
@@ -34,17 +47,21 @@ fn _affix(text value) -> bool {
     }
 }
 
+// Build a sibling path by adding validated text around the original native filename.
 fn sibling(path original, text prefix, text suffix) -> result<path> {
     if !_affix(prefix) || !_affix(suffix) { return err("invalid filename affix"); }
     let some(name) = leaf(original) else { return err("expected a filename"); };
     ok(affix(original,prefix,name,suffix))
 }
 
+// Classify a directory entry without following its final link and report missing entries
+// explicitly.
 fn link_kind(path name) -> result<text> {
     let some(status) = inspect(name)? else { return ok("missing"); };
     ok(_entry_kind(status.link, status.directory, status.file))
 }
 
+// Test for an entry while keeping inspection failures distinct from absence.
 fn entry_exists(path name) -> result<bool> {
     match inspect(name) {
         ok(entry) { ok(is_some(entry)) }
@@ -52,12 +69,14 @@ fn entry_exists(path name) -> result<bool> {
     }
 }
 
+// Return only the low nine mode bits when Unix permissions are available.
 fn permissions(path name) -> result<option<int>> {
     if !unix_modes() { return ok(none()); }
     let some(status) = inspect(name)? else { return ok(none()); };
     ok(some(status.mode & 511))
 }
 
+// Validate each relative path component before joining it to the base.
 fn checked_join(path base, text relative) -> result<path> {
     let mut target = base;
     let mut start = 0;
@@ -81,6 +100,7 @@ fn checked_join(path base, text relative) -> result<path> {
     }
 }
 
+// Collect and sort the full paths of the immediate subdirectories.
 fn child_directories(path name) -> result<list<path>> {
     let mut names = list<path>();
     subdirs(name,true,|child| {
@@ -121,6 +141,7 @@ fn directory(path name) -> result<(text,text,list<text>)> {
 // key can match it. Only representable regular file names reach the result.
 enum _Listed { Folder(path, option<text>), File(text), Other }
 
+// Walk regular files with the caller's directory exclusions and return a sorted list.
 fn walk_regular(path root, list<text> skip, int depth, bool windows,
                 mut fn(option<path>) -> result<option<_Listed>> next) -> result<list<text>> {
     let mut excluded = set<text>();
@@ -162,6 +183,7 @@ fn _entry_kind(bool link, bool folder, bool regular) -> text {
     "other"
 }
 
+// Collect the path and kind of each directory entry and sort the resulting pairs.
 fn entries(mut fn() -> result<option<(path, bool, bool, bool)>> next) -> result<list<(path, text)>> {
     let mut items = list<(path, text)>();
     loop {
@@ -177,6 +199,7 @@ fn entries(mut fn() -> result<option<(path, bool, bool, bool)>> next) -> result<
 // unlink a different file, so report its original error immediately.
 struct _PathIssue(text message, bool interrupted, bool missing, bool present);
 
+// Retry interrupted path requests only when the operation permits another attempt.
 fn _attempt<T>(bool repeat, mut fn() -> result<T,_PathIssue> request) -> result<T,_PathIssue> {
     loop {
         match request() {
@@ -188,6 +211,7 @@ fn _attempt<T>(bool repeat, mut fn() -> result<T,_PathIssue> request) -> result<
     }
 }
 
+// Run a required path operation and convert the final platform issue to its message.
 fn _required<T>(bool repeat, mut fn() -> result<T,_PathIssue> request) -> result<T> {
     match _attempt(repeat,request) {
         ok(value) { ok(value) }
@@ -207,14 +231,17 @@ fn exists(mut fn() -> result<bool,_PathIssue> request) -> result<bool> {
     }
 }
 
+// Retry interrupted directory tests and preserve other failures.
 fn is_directory(mut fn() -> result<bool,_PathIssue> request) -> result<bool> {
     _required(true,request)
 }
 
+// Obtain a canonical path with retries for interrupted resolution.
 fn canonical(mut fn() -> result<path,_PathIssue> request) -> result<path> {
     _required(true,request)
 }
 
+// Request file removal once, avoiding a second deletion after an ambiguous interruption.
 fn remove_file(mut fn() -> result<unit,_PathIssue> request) -> result<unit> {
     _required(false,request)
 }

@@ -8,31 +8,42 @@ eq struct Location(text source, int line, int column);
 struct _Detail(text message, option<text> code, option<text> kind, option<i64> os,
                option<Location> location, option<error.Error> cause);
 
+// Read the current layer of a host-backed error.
 host fn detail(error.Error value) -> _Detail;
+// Store one error layer with its optional underlying cause.
 host fn store(_Detail layer, option<error.Error> original) -> error.Error;
 
+// Construct an error from a text message with no underlying cause.
 fn new(text message) -> error.Error {
     store(_Detail(message, none(), none(), none(), none(), none()), none())
 }
 
+// Attach the shared cause and optional call site to a new error layer.
 fn _context(error.Error cause, text message, option<Location> site) -> error.Error {
     store(_Detail(message, none(), none(), none(), site, some(cause)), none())
 }
 
+// Wrap an existing error with a new outer message.
 fn context(error.Error cause, text message) -> error.Error {
     _context(cause, message, none())
 }
 
+// Return the next inner error as an option. The original error created by `error.new` ends the
+// chain with `none()`.
 fn cause(error.Error error) -> option<error.Error> { detail(error).cause }
+// Return just the message on the current error.
 fn message(error.Error error) -> text { detail(error).message }
+// Read the current layer’s optional code. An empty string is still a supplied code.
 fn code(error.Error error) -> option<text> { detail(error).code }
 
+// Return a copy with the supplied code on its outer layer.
 fn with_code(error.Error error, text code) -> error.Error {
     let mut layer = detail(error);
     layer.code = some(code);
     store(layer, some(error))
 }
 
+// Build a location from a source name and one-based line and column numbers.
 fn position(text source, int line, int column) -> Location {
     Location(source, line, column)
 }
@@ -50,19 +61,23 @@ fn trace(error.Error cause, text message, (text,int,int) site) -> error.Error {
     _context(cause, message, some(here(site)))
 }
 
+// Read the optional location on this layer. A location has `source`, `line` and `column` fields.
 fn location(error.Error error) -> option<Location> { detail(error).location }
 
+// Return an error with a location attached to its outer layer.
 fn at(error.Error error, Location location) -> error.Error {
     let mut layer = detail(error);
     layer.location = some(location);
     store(layer, some(error))
 }
 
+// Follow the chain to the innermost failure. A single error returns itself.
 fn root(mut error.Error error) -> error.Error {
     while let some(next) = cause(error) { error = next; }
     error
 }
 
+// Count all layers, including the current one.
 fn depth(error.Error error) -> int {
     let mut count = 0;
     let mut current = some(error);
@@ -73,6 +88,7 @@ fn depth(error.Error error) -> int {
     count
 }
 
+// Return a list from the outermost layer to the original cause.
 fn chain(error.Error error) -> list<error.Error> {
     let mut layers = list<error.Error>();
     let mut current = some(error);
@@ -83,6 +99,7 @@ fn chain(error.Error error) -> list<error.Error> {
     layers
 }
 
+// Search from the outside in and return the first matching error, including its causes.
 fn find_code(error.Error error, text code) -> option<error.Error> {
     let mut current = some(error);
     while let some(item) = current {
@@ -93,6 +110,7 @@ fn find_code(error.Error error, text code) -> option<error.Error> {
     none()
 }
 
+// Return the first system or library failure kind in the chain.
 fn kind(error.Error error) -> option<text> {
     let mut current = some(error);
     while let some(item) = current {
@@ -103,6 +121,7 @@ fn kind(error.Error error) -> option<text> {
     none()
 }
 
+// Return the operating system's original number when available.
 fn os_code(error.Error error) -> option<i64> {
     let mut current = some(error);
     while let some(item) = current {
@@ -113,6 +132,7 @@ fn os_code(error.Error error) -> option<i64> {
     none()
 }
 
+// Walk the error chain and join its layers with the requested separator.
 fn _describe(error.Error error, text separator) -> text {
     let mut current = some(error);
     let mut out = "";
@@ -142,13 +162,19 @@ fn _describe(error.Error error, text separator) -> text {
     out
 }
 
+// Format the full chain as one string, from the outermost message to the original cause,
+// separated by a colon and space.
 fn report(error.Error error) -> text { _describe(error, ": ") }
+// Format each cause on a separate line. Both `render` and `report` include codes and locations
+// when present.
 fn render(error.Error error) -> text { _describe(error, "\n  caused by ") }
 
+// Convert `result<T>` into `result<T, error.Error>`.
 fn capture<T>(result<T> outcome) -> result<T, error.Error> {
     match outcome { ok(value) { ok(value) } err(issue) { err(new(issue)) } }
 }
 
+// Convert a text failure into a structured cause and wrap it with the supplied message.
 fn explain<T>(result<T> outcome, text message) -> result<T, error.Error> {
     match outcome {
         ok(value) { ok(value) }
@@ -156,6 +182,7 @@ fn explain<T>(result<T> outcome, text message) -> result<T, error.Error> {
     }
 }
 
+// Convert a structured failure into the same text as `error.report`.
 fn into_text<T>(result<T, error.Error> outcome) -> result<T> {
     match outcome { ok(value) { ok(value) } err(issue) { err(report(issue)) } }
 }

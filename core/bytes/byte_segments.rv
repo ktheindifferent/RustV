@@ -4,38 +4,46 @@ struct Chunks(private bytes data, private int width, private int end);
 struct Windows(private bytes data, private int width);
 struct Lines(private bytes data, private int skip, private int count, private bool keep);
 
+// Return a nonzero segment width or fail the invalid segmentation request.
 host fn segment_width(int width) -> int;
 
+// Iterate over consecutive non-overlapping blocks with a possible short block at the end.
 fn chunks(bytes data, int width) -> Chunks {
     Chunks(data, segment_width(width), length(data))
 }
 
+// Iterate over full non-overlapping blocks, omitting any trailing remainder.
 fn chunks_exact(bytes data, int width) -> Chunks {
     let step = segment_width(width);
     let size = length(data);
     Chunks(data, step, size - size % step)
 }
 
+// Iterate over every full-width byte window, advancing one byte at a time.
 fn windows(bytes data, int width) -> Windows {
     Windows(data, segment_width(width))
 }
 
+// Return the next chunk and the cursor just past it, or stop at the view's end.
 fn _next_chunk(Chunks view, int pos) -> option<(bytes, int)> {
     if pos >= view.end { return none(); }
     let stop = if view.width >= view.end - pos { view.end } else { pos + view.width };
     some((view.data[pos..stop], stop))
 }
 
+// Yield a complete overlapping window and advance its start by one byte.
 fn _next_window(Windows view, int pos) -> option<(bytes, int)> {
     let size = length(view.data);
     if pos >= size || view.width > size - pos { return none(); }
     some((view.data[pos..pos + view.width], pos + 1))
 }
 
+// Traverse a repeatable view of the first `count` lines, keeping LF and CRLF terminators.
 fn iter_first_lines(bytes data, int count) -> Lines {
     Lines(data, 0, count, true)
 }
 
+// Iterate over the inclusive one-based range without collecting a list.
 fn iter_line_range(bytes data, int first, int last) -> Lines {
     if first == 0 || last < first { return Lines(data, 0, 0, false); }
     Lines(data, first - 1, last - (first - 1), false)
@@ -64,6 +72,7 @@ fn _next_line(Lines view, mut int pos, int taken) -> option<(bytes, int)> {
     some((data[pos..], size))
 }
 
+// Collect successive line slices from a byte-lines view.
 fn _lines(Lines view) -> list<bytes> {
     let mut parts = list<bytes>();
     let mut pos = 0;
@@ -75,10 +84,12 @@ fn _lines(Lines view) -> list<bytes> {
     parts
 }
 
+// Collect up to `count` LF-delimited lines, including each original delimiter.
 fn first_lines(bytes data, int count) -> list<bytes> {
     _lines(iter_first_lines(data, count))
 }
 
+// Collect lines numbered `first` through `last`, removing LF and any preceding CR.
 fn line_range(bytes data, int first, int last) -> list<bytes> {
     _lines(iter_line_range(data, first, last))
 }

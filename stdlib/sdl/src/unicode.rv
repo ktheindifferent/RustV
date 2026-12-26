@@ -9,6 +9,7 @@ copy struct SdlRune(int code, int bytes);
 copy struct SdlFold(int first, int second, int third);
 copy struct SdlTextCursor(int at, SdlFold fold);
 
+// Write a UTF-8 scalar, substituting the replacement character for invalid input.
 export fn sdl_ucs4_to_utf8(int code, native.Buffer dst) -> int {
     if code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff) {
         return native.put_utf8(dst, 0, 0xfffd);
@@ -16,6 +17,7 @@ export fn sdl_ucs4_to_utf8(int code, native.Buffer dst) -> int {
     return native.put_utf8(dst, 0, code);
 }
 
+// Apply ASCII or Unicode folding to one code point.
 export fn sdl_case_fold(int code) -> SdlFold {
     if code >= 128 { return fold_nonascii(code); }
     if code >= 65 && code <= 90 { return SdlFold(code + 32, 0, 0); }
@@ -49,10 +51,12 @@ fn sdl_decode_utf8(native.View text, int at) -> SdlRune {
     return SdlRune(code, size);
 }
 
+// Decode the first UTF-8 sequence of a byte view.
 export fn sdl_utf8_next(native.View text) -> SdlRune {
     return sdl_decode_utf8(text, 0);
 }
 
+// Locate and decode a UTF-8 sequence from the end of the view.
 export fn sdl_utf8_back(native.View text) -> SdlRune {
     let end = native.length(text);
     if end == 0 { return SdlRune(0, 0); }
@@ -61,6 +65,7 @@ export fn sdl_utf8_back(native.View text) -> SdlRune {
     return SdlRune(sdl_decode_utf8(text, at).code, end - at);
 }
 
+// Count UTF-8 characters by advancing through decoded sequences.
 export fn sdl_utf8_length(native.View text) -> int {
     let mut at = 0;
     let mut count = 0;
@@ -94,6 +99,7 @@ fn utf8_prefix(native.View text, int bytes) -> int {
     return bytes;
 }
 
+// Decode a character from a supported byte or wide code unit sequence.
 fn text_rune(native.View text, int at, int width) -> SdlRune {
     if width == 1 { return sdl_decode_utf8(text, at); }
     if at >= native.length(text) { return SdlRune(0, 0); }
@@ -118,6 +124,7 @@ fn fold_next(native.View text, int width, SdlTextCursor c) -> SdlTextCursor {
     return SdlTextCursor(c.at + rune.bytes, sdl_case_fold(rune.code));
 }
 
+// Compare two code unit sequences with case folding.
 export fn sdl_text_case_compare(native.View left, native.View right, int width) -> i64 {
     if width != 1 && width != 2 && width != 4 { return 0i64; }
     let mut l = SdlTextCursor(0, SdlFold(0, 0, 0));
@@ -132,6 +139,7 @@ export fn sdl_text_case_compare(native.View left, native.View right, int width) 
     return 0i64;
 }
 
+// Search for a case-folded substring and return its byte position.
 export fn sdl_text_case_find(native.View text, native.View key) -> int {
     let len = native.length(text);
     let k = native.length(key);

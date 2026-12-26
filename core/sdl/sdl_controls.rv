@@ -5,9 +5,12 @@ use native;
 use std math;
 use std text;
 
+// Lend the UTF-8 bytes of a text value to the view callback.
 host fn _string_view<T>(text value, fn(native.View) -> T read) -> T;
+// Lend a read-only byte buffer to the view callback.
 host fn _byte_view<T>(bytes data, fn(native.View) -> T read) -> T;
 
+// Map a controller face button name to the SDL button index.
 fn _face(native.View name) -> i64 {
     if native.equal_ascii_case(name, b"South") { return 0i64; }
     if native.equal_ascii_case(name, b"East") { return 1i64; }
@@ -16,6 +19,7 @@ fn _face(native.View name) -> i64 {
     sdl_pad_name(name, 2)
 }
 
+// Get the label printed at a face position on a controller model.
 fn gamepad_label(text model, text button) -> result<text> {
     let kind = _string_view(model, |name| sdl_pad_name(name, 0));
     let first = text_byte_at(model, 0);
@@ -28,6 +32,7 @@ fn gamepad_label(text model, text button) -> result<text> {
     ok(labels[math.i64_bits(label) - 1])
 }
 
+// Check for a nonempty run of decimal digits.
 fn _decimal(text word, int start, int end) -> bool {
     if start >= end { return false; }
     for i in start..end {
@@ -37,6 +42,7 @@ fn _decimal(text word, int start, int end) -> bool {
     true
 }
 
+// Validate the source syntax of a gamepad mapping element.
 fn _pad_source(text element) -> bool {
     let size = text.byte_len(element);
     if size == 0 || size > 128 { return false; }
@@ -51,6 +57,7 @@ fn _pad_source(text element) -> bool {
         _decimal(element, 1, 2) && _decimal(element, 3, size)
 }
 
+// Convert one signed raw sample into a button or axis value using SDL's polling rules.
 fn gamepad_value(text control, text element, i64 raw) -> result<i64> {
     let (axis, button) = _string_view(control, |name| (sdl_pad_name(name, 1), _face(name)));
     if axis < 0i64 && button < 0i64 {
@@ -75,6 +82,8 @@ fn gamepad_value(text control, text element, i64 raw) -> result<i64> {
 
 copy struct Roll(int state, int value);
 
+// Draw a reproducible integer in the half-open range from zero to `limit` and return `value`
+// with the next `state`.
 fn roll(int state, int limit) -> result<Roll> {
     if limit == 0 || limit > 0x7fffffff {
         return err("sdl.roll requires a limit from 1 to 2147483647");
@@ -83,19 +92,26 @@ fn roll(int state, int limit) -> result<Roll> {
     ok(Roll(draw.state, draw.word))
 }
 
+// Compute a 16-bit cyclic redundancy check for the bytes.
 fn crc16(int seed, bytes data) -> int {
     _byte_view(data, |view| sdl_crc16(seed, view))
 }
 
+// Compute a 32-bit cyclic redundancy check.
 fn crc32(int seed, bytes data) -> int {
     _byte_view(data, |view| sdl_crc32(seed, view))
 }
 
+// Compute a seeded Murmur3 hash of one byte buffer.
 fn murmur3(bytes data, int seed) -> int {
     _byte_view(data, |view| sdl_murmur3(view, seed))
 }
 
+// Decode a normalized sRGB channel into linear light.
 fn srgb_to_linear(f32 value) -> f32 { sdl_srgb_to_linear(value) }
+// Encode a linear-light channel with the sRGB transfer curve for display.
 fn srgb_from_linear(f32 value) -> f32 { sdl_srgb_from_linear(value) }
+// Decode a normalized PQ signal to brightness in nits.
 fn pq_to_nits(f32 value) -> f32 { sdl_pq_to_nits(value) }
+// Convert brightness in nits to a normalized perceptual quantizer signal.
 fn pq_from_nits(f32 value) -> f32 { sdl_pq_from_nits(value) }

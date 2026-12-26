@@ -20,6 +20,7 @@ fn tile_map(lantern.Vec2 origin, int width, int height, list<lantern.Sprite> til
     ok(TileMap(layout, board, tiles))
 }
 
+// Draw a map at its origin. The layout must match the board.
 fn draw_map(lantern.Frame page, TileMap layer) -> result<unit> {
     if layer.layout.columns != layer.board.width || layer.layout.rows != layer.board.height {
         return err("draw_map needs a board that fits the layout");
@@ -27,6 +28,7 @@ fn draw_map(lantern.Frame page, TileMap layer) -> result<unit> {
     draw_tiles(page, layer.layout, layer.tiles, layer.board.cells)
 }
 
+// Look up a tile at a pixel position. An empty cell returns a tile with value zero.
 fn pick_map(TileMap layer, lantern.Vec2 point) -> option<Tile<int>> {
     if let err(_) = tile_bounds(layer.layout) { return none(); }
     let tile = pick_tile(layer.layout, layer.board, point)?;
@@ -40,6 +42,7 @@ fn pixel_grid(image picture) -> result<grid.Grid<int>> {
     grid.generate(image_width(picture), image_height(picture), |x, y| image_pixel(picture, x, y))
 }
 
+// Turn a grid of RGBA colors into an image.
 fn grid_image(grid.Grid<int> pixels) -> result<image> {
     if !grid.valid(pixels) { return err("expected a valid pixel grid"); }
     image_from_pixels(pixels.width, pixels.height, pixels.cells)
@@ -51,6 +54,8 @@ fn grid_sprite(grid.Grid<int> pixels) -> result<lantern.Sprite> {
     ok(lantern.sprite(grid_image(pixels)?))
 }
 
+// Make a sprite with one pixel per cell. Each integer in the grid is a zero-based index into a
+// list of 1 to 256 colors in `0xRRGGBBAA` form.
 fn palette_sprite(grid.Grid<int> indices, list<int> palette) -> result<lantern.Sprite> {
     if !grid.valid(indices) { return err("palette_sprite needs a valid grid"); }
     let some(data) = bytes.from_octets(indices.cells) else {
@@ -59,6 +64,7 @@ fn palette_sprite(grid.Grid<int> indices, list<int> palette) -> result<lantern.S
     lantern.indexed_sprite(data, indices.width, indices.height, sdl.index_spec(8, "msb")?, palette)
 }
 
+// Match the grid's row and column counts to a tile layout at the requested origin and cell size.
 fn tiles_for<T>(grid.Grid<T> board, lantern.Vec2 origin, int width, int height) -> result<TileGrid> {
     if !grid.valid(board) { return err("tiles_for needs a valid grid"); }
     let layout = TileGrid(origin, board.width, board.height, width, height);
@@ -66,6 +72,7 @@ fn tiles_for<T>(grid.Grid<T> board, lantern.Vec2 origin, int width, int height) 
     ok(layout)
 }
 
+// Look up a tile by its row-order index.
 fn grid_tile<T>(TileGrid layout, grid.Grid<T> board, int index) -> option<Tile<T>> {
     if layout.columns != board.width || layout.rows != board.height
         || layout.width == 0 || layout.height == 0 || !grid.valid(board) { return none(); }
@@ -77,6 +84,7 @@ fn grid_tile<T>(TileGrid layout, grid.Grid<T> board, int index) -> option<Tile<T
     some(Tile(index, cell.x, cell.y, at, middle, board.cells[index]))
 }
 
+// Resolve a screen position to a tile or return `none()` outside the board.
 fn pick_tile<T>(TileGrid layout, grid.Grid<T> board, lantern.Vec2 point) -> option<Tile<T>> {
     let cell = tile_at(layout, point)?;
     grid_tile(layout, board, tile_index(layout, cell)?)
@@ -92,6 +100,7 @@ fn tile_path(TileGrid layout, lantern.GridRoutes routes, lantern.GridPoint start
     some(points)
 }
 
+// Call a drawing function once for each tile in row order.
 fn draw_grid<T>(lantern.Frame page, TileGrid layout, grid.Grid<T> board,
                 fn(lantern.Frame, Tile<T>) -> result<unit> paint) -> result<unit> {
     // Reject a stale layout before the callback has a chance to draw.

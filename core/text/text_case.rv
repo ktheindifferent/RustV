@@ -3,6 +3,7 @@
 // come from tools/unicode_tables.py and share core/unicode/LICENSE.unicode.txt.
 use std text as raw;
 
+// Read one little-endian case table word.
 fn _case_word(int at, fn(int) -> int read) -> int {
     read(at) | (read(at + 1) << 8)
 }
@@ -24,6 +25,7 @@ fn _case_flags(int code, fn(int) -> int read) -> int {
     _case_word(page * 64 + (code & 63) * 2, |i| read(i))
 }
 
+// Test a numeric code point for Unicode alphabetic or numeric properties.
 fn is_alphanumeric(int value) -> bool {
     let data = embed_bytes("unicode_case.bin");
     (_case_flags(value, |i| byte_at(data, i)) & 1) != 0
@@ -37,6 +39,7 @@ fn _translate(int at, int code, fn(int) -> int read) -> int {
     (code + (_case_word(at, |i| read(i)) | (high << 16))) & 0x1fffff
 }
 
+// Resolve the uppercase or lowercase sequence for one scalar.
 fn _mapping(int code, int flags, bool upper, fn(int) -> int read) -> (int, int, int) {
     if code < 128 {
         if upper && (flags & 2) != 0 { return (code - 32, 0x110000, 0x110000); }
@@ -51,12 +54,14 @@ fn _mapping(int code, int flags, bool upper, fn(int) -> int read) -> (int, int, 
      _translate(at + 6, code, |i| read(i)))
 }
 
+// Look up a scalar in the embedded Unicode case data.
 fn _case_one(int code, bool upper) -> (int, int, int) {
     let data = embed_bytes("unicode_case.bin");
     let flags = _case_flags(code, |i| byte_at(data, i));
     _mapping(code, flags, upper, |i| byte_at(data, i))
 }
 
+// Apply Unicode 18.0 default uppercase mappings to the whole string.
 fn upper(text value) -> text {
     let mut out = "";
     let data = embed_bytes("unicode_case.bin");

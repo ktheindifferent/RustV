@@ -3,15 +3,18 @@
 // BC2 and BC3 store a 4x4 tile per block, including at clipped edges.
 use native;
 
+// Read a little-endian 32-bit raster field from two halves.
 fn _raster_le32(native.View data, int at) -> int {
     _read16(data, at) | (_read16(data, at + 2) << 16)
 }
 
+// Store the low and high halves of a 32-bit field in little-endian order.
 fn _raster_set32(native.Buffer out, int at, int value) {
     _little16(out, at, value);
     _little16(out, at + 2, value >> 16);
 }
 
+// Expand an RGB565 endpoint into eight-bit color components.
 fn _dds565(int color) -> int {
     let red = (color >> 11) * 255 / 31;
     let green = ((color >> 5) & 63) * 255 / 63;
@@ -19,6 +22,7 @@ fn _dds565(int color) -> int {
     (red << 24) | (green << 16) | (blue << 8)
 }
 
+// Interpolate the RGB components of two DDS endpoints.
 fn _dds_mix(int a, int b, int u, int v) -> int {
     let mut rgb = 0;
     for i in 1..4 {
@@ -29,6 +33,7 @@ fn _dds_mix(int a, int b, int u, int v) -> int {
     rgb
 }
 
+// Decode explicit or interpolated opacity for a compressed DDS texel.
 fn _dds_alpha(native.View data, int at, int kind, int i) -> int {
     if kind == 2 {
         let nibble = native.u8(data, at + i / 2) >> ((i & 1) * 4);
@@ -45,6 +50,7 @@ fn _dds_alpha(native.View data, int at, int kind, int i) -> int {
     ((6 - code) * a + (code - 1) * b) / 5
 }
 
+// Expand the compressed texture blocks into destination pixels.
 fn _dds_blocks(native.View data, native.Buffer out, int start, int w, int h,
                int kind, bool opaque) {
     let mut pos = start;
@@ -82,6 +88,7 @@ fn _dds_blocks(native.View data, native.Buffer out, int start, int w, int h,
     }
 }
 
+// Decode an uncompressed DDS surface using its row pitch.
 fn _dds_raw(native.View data, int w, int h, int start, bool blue, bool alpha) -> result<image> {
     let pitch = if (_raster_le32(data, 8) & 8) != 0 { _raster_le32(data, 20) } else { 4 * w };
     if pitch < 4 * w || start + h * pitch > native.length(data) {
@@ -102,6 +109,7 @@ fn _dds_raw(native.View data, int w, int h, int start, bool blue, bool alpha) ->
     })
 }
 
+// Check the DDS header before dispatching the texture payload.
 fn _read_dds(native.View data) -> result<image> {
     if native.length(data) < 128 || !_prefix(data, b"DDS ") ||
        _raster_le32(data, 4) != 124 || (_raster_le32(data, 8) & 0x1007) != 0x1007 ||
@@ -158,6 +166,7 @@ fn _read_dds(native.View data) -> result<image> {
     })
 }
 
+// Encode the image as a DDS surface with its header.
 fn _write_dds(image source) -> result<bytes> {
     let (w, h) = shape(source)?;
     let size = 128 + 4 * w * h;

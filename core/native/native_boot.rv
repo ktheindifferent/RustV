@@ -10,6 +10,8 @@ copy struct BootInfo(int width, int height, int pitch, int format, int framebuff
 copy struct MemoryRegion(int kind, int physical, int virtual_start, int pages, int attributes,
     private int index);
 
+// Check framebuffer dimensions, byte extent and address bounds, including the absent-display
+// marker.
 fn _display_valid(int width, int height, int pitch, int format, int address, int length) -> bool {
     if format == 255 {
         return width == 0 && height == 0 && pitch == 0 && address == 0 && length == 0;
@@ -18,6 +20,8 @@ fn _display_valid(int width, int height, int pitch, int format, int address, int
         length == pitch * height * 4 && address > 0 && length <= ~address
 }
 
+// Validate a little-endian version 1 boot header, visible display extent, payload and map
+// ranges, workspace and stack sizes.
 fn boot_info(native.View record) -> option<BootInfo> {
     let length = native.length(record);
     if length < 160 || !native.little_endian() ||
@@ -55,6 +59,7 @@ fn boot_info(native.View record) -> option<BootInfo> {
         map_size / stride, stride, version, map_at, payload_at))
 }
 
+// Borrow just the embedded resource.
 fn boot_resource(native.View record) -> native.View {
     if let some(info) = boot_info(record) {
         return native.slice(record, info.resource_offset, info.resource_size);
@@ -62,6 +67,7 @@ fn boot_resource(native.View record) -> native.View {
     native.slice(record, 0, 0)
 }
 
+// Borrow the complete descriptor array, including padding.
 fn boot_map(native.View record) -> native.View {
     if let some(info) = boot_info(record) {
         return native.slice(record, info.map_offset, native.length(record) - info.map_offset);
@@ -69,6 +75,7 @@ fn boot_map(native.View record) -> native.View {
     native.slice(record, 0, 0)
 }
 
+// Decode a firmware memory descriptor by index within the reported region count.
 fn _descriptor(native.View record, BootInfo info, int index) -> option<MemoryRegion> {
     if index >= info.region_count { return none(); }
     let at = info.map_offset + index * info.descriptor_size;
@@ -79,16 +86,20 @@ fn _descriptor(native.View record, BootInfo info, int index) -> option<MemoryReg
         pages, native.u64(record, at + 32), index))
 }
 
+// Decode the descriptor at a zero-based index using the firmware's actual stride.
 fn boot_region(native.View record, int index) -> option<MemoryRegion> {
     if let some(info) = boot_info(record) { return _descriptor(record, info, index); }
     none()
 }
 
+// Select conventional memory whose attributes allow ordinary allocation.
 fn _conventional(MemoryRegion region) -> bool {
     // Conventional memory only. Exclude runtime and special-purpose ranges.
     region.kind == 7 && region.attributes & 0x8000000000040000 == 0
 }
 
+// Validate the extents and add up conventional 4 KiB pages, excluding runtime and
+// special-purpose ranges.
 fn boot_free_pages(native.View record) -> option<int> {
     let some(info) = boot_info(record) else { return none(); };
     let mut total = 0;

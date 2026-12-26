@@ -26,14 +26,17 @@ const RX_RIGHT_HALF = 10;
 // byte. A literal or braced escape still spells a UTF-8 character.
 enum _Token { Rune(int, bool), Set(_Ranges), Check(int) }
 
+// Fetch a pattern code point with an out-of-range end sentinel.
 fn _at(list<int> chars, int at) -> int {
     if at < list_len(chars) { chars[at] } else { 0x110000 }
 }
 
+// Describe a regex parse failure at a character position.
 fn _error(int start, text why) -> text {
     "regex parse error at character " + int_text(start + 1) + "\n" + why
 }
 
+// Skip insignificant spaces and comments when extended syntax is enabled.
 fn _spacing(list<int> chars, mut int at, int flags) -> int {
     if flags & RX_SPACE == 0 { return at; }
     while at < list_len(chars) {
@@ -46,6 +49,7 @@ fn _spacing(list<int> chars, mut int at, int flags) -> int {
     at
 }
 
+// Decode one hexadecimal character or return an invalid digit sentinel.
 fn _hex(int c) -> int {
     if c >= 48 && c <= 57 { return c - 48; }
     let lower = c | 32;
@@ -53,6 +57,7 @@ fn _hex(int c) -> int {
     16
 }
 
+// Parse a hexadecimal escape and check its value and width.
 fn _hex_escape(list<int> chars, int start, int flags) -> result<(_Token, int)> {
     let kind = chars[start];
     let mut at = _spacing(chars, start + 1, flags);
@@ -83,6 +88,7 @@ fn _hex_escape(list<int> chars, int start, int flags) -> result<(_Token, int)> {
     ok((_Token::Rune(value, raw), at))
 }
 
+// Apply case and complement flags and reject incompatible text ranges.
 fn _final_set(mut _Ranges set, int flags, bool negate, int start) -> result<_Ranges> {
     let unicode = flags & RX_UNICODE != 0;
     if flags & RX_FOLD != 0 { set = _case_union(set, unicode); }
@@ -94,6 +100,7 @@ fn _final_set(mut _Ranges set, int flags, bool negate, int start) -> result<_Ran
     ok(set)
 }
 
+// Load the embedded ranges for Unicode word characters.
 fn _word_ranges() -> _Ranges {
     let data = embed_bytes("unicode_regex.bin");
     let mut out = list<(int, int)>();
@@ -105,6 +112,7 @@ fn _word_ranges() -> _Ranges {
     out
 }
 
+// Expand a shorthand character class using the active mode.
 fn _perl(int c, int flags, int start) -> result<_Ranges> {
     let kind = c | 32;
     let mut set = list<(int, int)>();
@@ -121,6 +129,7 @@ fn _perl(int c, int flags, int start) -> result<_Ranges> {
     _final_set(set, flags, c != kind, start)
 }
 
+// Parse a Unicode property name and apply its class modifiers.
 fn _property_escape(list<int> chars, int start, int flags) -> result<(_Token, int)> {
     if flags & RX_UNICODE == 0 { return err(_error(start, "Unicode not allowed here")); }
     let mut negative = chars[start] == 80;
@@ -148,6 +157,7 @@ fn _property_escape(list<int> chars, int start, int flags) -> result<(_Token, in
     ok((_Token::Set(_final_set(set, flags, negative, start)?), at + 1))
 }
 
+// Parse an optional qualifier on a word boundary escape.
 fn _boundary(list<int> chars, int start, int flags) -> result<(_Token, int)> {
     // Leave a repetition like \b{2} for the quantifier parser.
     if _at(chars, start) != 123 { return ok((_Token::Check(RX_BOUND), start)); }
@@ -170,6 +180,7 @@ fn _boundary(list<int> chars, int start, int flags) -> result<(_Token, int)> {
     ok((_Token::Check(kind), at + 1))
 }
 
+// Dispatch an escaped token and advance beyond it.
 fn _escape(list<int> chars, int start, int flags) -> result<(_Token, int)> {
     let at = start + 1;
     let c = _at(chars, at);

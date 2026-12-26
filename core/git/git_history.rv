@@ -7,23 +7,30 @@ use std text as utf8;
 const HISTORY_LIMIT = 98304;
 const QUERY_MS = 20000;
 
+// Run a Git query under the supplied output budget, argument policy and timeout.
 host fn query(path sdk, path root, list<text> argv, bool literal, int size, int delay)
     -> result<(bytes,bool)>;
+// Check that the selected revision identifies a commit in the repository.
 host fn check_commit(path root, text revision) -> result<unit>;
+// Query the installed Git version and collect the status and both output streams.
 host fn version(path sdk) -> result<(bool,bytes,bytes)>;
 
+// Cap a requested history query delay at the shared deadline.
 fn _deadline(int delay) -> int { if delay < QUERY_MS { delay } else { QUERY_MS } }
 
+// Run a history query with the common output and time limits.
 fn _run(path sdk, path root, list<text> argv, bool literal) -> result<(bytes,bool)> {
     query(sdk, root, argv, literal, HISTORY_LIMIT, QUERY_MS)
 }
 
+// Separate options from an optional path operand with the Git end-of-options marker.
 fn _path(mut list<text> argv, option<text> name) -> list<text> {
     push(argv, "--");
     if let some(file) = name { push(argv, file); }
     argv
 }
 
+// Append file operands using literal or explicitly escaped path patterns as requested.
 fn _files(mut list<text> argv, list<text> paths, bool literal) -> list<text> {
     push(argv, "--");
     for file in paths {
@@ -32,17 +39,20 @@ fn _files(mut list<text> argv, list<text> paths, bool literal) -> list<text> {
     argv
 }
 
+// List names touched by history reachable from a revision, optionally restricted to one path.
 fn history_paths(path sdk, path root, text revision, option<text> path) -> result<HistoryPaths> {
     _revision(revision, true)?;
     let argv = ["log", "--format=", "--name-only", "--no-renames", "-z", revision];
     ok(_listing(_run(sdk, root, _path(argv, path), true)?, false))
 }
 
+// Build a bounded log command with decorations, external diffs and text conversions disabled.
 fn _log(int limit) -> list<text> {
     ["log", "--no-decorate", "--no-ext-diff", "--no-textconv", "--date=iso-strict",
         "--format=%H%x09%aI%x09%an%x09%s", f"--max-count={limit}"]
 }
 
+// Return up to `limit` commits with `hash`, `date`, `author` and `subject` fields.
 fn history_commits(path sdk, path root, text revision, list<text> paths, option<text> query, int limit)
     -> result<HistoryCommits> {
     _revision(revision, false)?;
@@ -56,6 +66,8 @@ fn history_commits(path sdk, path root, text revision, list<text> paths, option<
     ok(_commits(_run(sdk, root, _files(argv, paths, false), false)?))
 }
 
+// Return names changed by a commit, comparing a root commit to an empty tree and a merge against
+// its parents.
 fn changed_paths(path sdk, path root, text revision) -> result<HistoryPaths> {
     _revision(revision, false)?;
     let argv = ["diff-tree", "--root", "--no-commit-id", "--name-only", "--no-renames",
@@ -63,6 +75,7 @@ fn changed_paths(path sdk, path root, text revision) -> result<HistoryPaths> {
     ok(_listing(_run(sdk, root, argv, true)?, false))
 }
 
+// Return detailed commit metadata and optionally a patch for exact selected files.
 fn show_commit(path sdk, path root, text revision, list<text> paths) -> result<GitText> {
     _revision(revision, false)?;
     check_commit(root, revision)?;
@@ -72,17 +85,20 @@ fn show_commit(path sdk, path root, text revision, list<text> paths) -> result<G
     ok(_output(_run(sdk, root, _files(argv, paths, false), false)?))
 }
 
+// Read a committed blob as bounded display text for a revision and relative file path.
 fn show_file(path sdk, path root, text revision, text path) -> result<GitText> {
     _revision(revision, false)?;
     ok(_output(_run(sdk, root, ["cat-file", "blob", revision + ":" + path], true)?))
 }
 
+// Return line-porcelain attribution for an inclusive, one-based line range in a committed file.
 fn blame_file(path sdk, path root, text revision, text path, int start, int end) -> result<GitText> {
     _revision(revision, false)?;
     let argv = ["blame", "--no-textconv", "--line-porcelain", f"-L{start},{end}", revision, "--", path];
     ok(_output(_run(sdk, root, argv, true)?))
 }
 
+// Find commits where the occurrence count of a literal query changed.
 fn pickaxe(path sdk, path root, text revision, text query, int limit, list<text> paths) -> result<GitText> {
     _revision(revision, true)?;
     let mut argv = _log(limit);
@@ -91,6 +107,7 @@ fn pickaxe(path sdk, path root, text revision, text query, int limit, list<text>
     ok(_output(_run(sdk, root, _files(argv, paths, false), false)?))
 }
 
+// Select a supported diff scope and construct its arguments without external conversion tools.
 fn _diff(text scope, option<text> base, option<text> head) -> result<list<text>> {
     let mut argv = ["diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-color",
                     "--src-prefix=a/", "--dst-prefix=b/"];
@@ -106,6 +123,7 @@ fn _diff(text scope, option<text> base, option<text> head) -> result<list<text>>
     ok(argv)
 }
 
+// List changed names for `working`, `staged` or `commit` scope with an optional path filter.
 fn diff_paths(path sdk, path root, text scope, option<text> base, option<text> head,
               option<text> path) -> result<HistoryPaths> {
     let mut argv = _diff(scope, base, head)?;
@@ -114,6 +132,7 @@ fn diff_paths(path sdk, path root, text scope, option<text> base, option<text> h
     ok(_listing(_run(sdk, root, _path(argv, path), true)?, false))
 }
 
+// Return a unified patch for at least one exact file in the selected diff scope.
 fn diff_patch(path sdk, path root, text scope, option<text> base, option<text> head,
               int context, list<text> paths) -> result<GitText> {
     let mut argv = _diff(scope, base, head)?;
@@ -122,12 +141,14 @@ fn diff_patch(path sdk, path root, text scope, option<text> base, option<text> h
     ok(_output(_run(sdk, root, _files(argv, paths, false), false)?))
 }
 
+// Recursively list paths in a revision’s tree with an optional literal path restriction.
 fn tree_paths(path sdk, path root, text revision, option<text> path) -> result<HistoryPaths> {
     _revision(revision, false)?;
     let argv = ["ls-tree", "-r", "--name-only", "-z", revision];
     ok(_listing(_run(sdk, root, _path(argv, path), true)?, false))
 }
 
+// Search a committed tree for a fixed string, ignoring case and skipping binary files.
 fn grep_tree(path sdk, path root, text revision, text query, list<text> paths) -> result<GrepResult> {
     _revision(revision, false)?;
     if list_len(paths) == 0 { return err("grep requires at least one file"); }
@@ -135,18 +156,22 @@ fn grep_tree(path sdk, path root, text revision, text query, list<text> paths) -
     _matches(_run(sdk, root, _files(argv, paths, true), true), revision + ":")
 }
 
+// Query the Git binary shipped under the selected SDK and return its version line.
 fn engine_version(path sdk) -> result<text> {
     let (success, output, errors) = version(sdk)?;
     if !success { return err(utf8.trim(buf.utf8_lossy(errors))); }
     ok(utf8.trim(buf.utf8_lossy(output)))
 }
 
+// Return bounded Git porcelain v2 status text including branch metadata and all untracked files.
 fn status_v2(path sdk, path root, int timeout_ms) -> result<text> {
     let argv = ["status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all"];
     let data = query(sdk, root, argv, false, 67108864, _deadline(timeout_ms))?;
     ok(_output(data).content)
 }
 
+// Read bounded, non-merge commit markers and numeric line-change records for one or more exact
+// files.
 fn numstat_history(path sdk, path root, text revision, list<text> paths, int limit) -> result<HistoryPaths> {
     _revision(revision, false)?;
     if list_len(paths) == 0 { return err("numstat requires at least one file"); }
@@ -155,12 +180,14 @@ fn numstat_history(path sdk, path root, text revision, list<text> paths, int lim
     ok(_listing(query(sdk, root, _files(argv, paths, false), false, 8 * HISTORY_LIMIT, QUERY_MS)?, false))
 }
 
+// Return newline-separated commit hashes for a path at a revision.
 fn path_commits(path sdk, path root, text revision, text path, int limit) -> result<GitText> {
     _revision(revision, false)?;
     let argv = ["log", "--format=%H", f"--max-count={limit}", revision, "--", path];
     ok(_output(query(sdk, root, argv, true, 16384, QUERY_MS)?))
 }
 
+// Return bounded display text listing a commit’s changed files with rename detection disabled.
 fn commit_files(path sdk, path root, text revision) -> result<GitText> {
     _revision(revision, false)?;
     let argv = ["show", "--no-ext-diff", "--no-textconv", "--format=", "--name-only", "--no-renames",
@@ -168,6 +195,7 @@ fn commit_files(path sdk, path root, text revision) -> result<GitText> {
     ok(_output(_run(sdk, root, argv, true)?))
 }
 
+// Return a bounded name-only diff between two explicit revisions.
 fn files_between(path sdk, path root, text base, text head) -> result<GitText> {
     _revision(base, false)?;
     _revision(head, false)?;
@@ -175,11 +203,13 @@ fn files_between(path sdk, path root, text base, text head) -> result<GitText> {
     ok(_output(_run(sdk, root, argv, true)?))
 }
 
+// List cached index paths with a millisecond deadline capped at 20 seconds.
 fn tracked_paths(path sdk, path root, int timeout_ms) -> result<HistoryPaths> {
     let argv = ["ls-files", "--cached", "-z", "--"];
     ok(_listing(query(sdk, root, argv, true, HISTORY_LIMIT, _deadline(timeout_ms))?, true))
 }
 
+// Search tracked working files for any supplied literal term without regard to case.
 fn grep_worktree(path sdk, path root, list<text> terms, list<text> paths, int timeout_ms) -> result<GrepResult> {
     if list_len(terms) == 0 || list_len(paths) == 0 { return ok(GrepResult([], false)); }
     let mut argv = ["grep", "-z", "-n", "-I", "-i", "-F"];
@@ -191,6 +221,7 @@ fn grep_worktree(path sdk, path root, list<text> terms, list<text> paths, int ti
     _matches(query(sdk, root, args, true, HISTORY_LIMIT, _deadline(timeout_ms)), "")
 }
 
+// Return an optional Git description and up to 100 tags pointing at HEAD.
 fn version_refs(path sdk, path root) -> VersionRefs {
     let description = query(sdk, root, ["describe", "--tags", "--always"], true, 4096, QUERY_MS);
     let tags = query(sdk, root, ["tag", "--points-at", "HEAD"], true, 16384, QUERY_MS);

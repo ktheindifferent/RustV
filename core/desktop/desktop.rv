@@ -5,6 +5,7 @@ use std text;
 
 struct _Display(text mode, text platform, bool recover, list<text> devices);
 
+// Require the expected device prefix followed by a nonempty decimal number.
 fn _device(text name, text prefix) -> result<unit> {
     if text.starts_with(name, prefix) {
         let number = option_unwrap_or(text.get_range(name, text.byte_len(prefix), none(), false), "");
@@ -13,6 +14,7 @@ fn _device(text name, text prefix) -> result<unit> {
     err("expected a numbered " + prefix + " device")
 }
 
+// Validate the framebuffer and optional input devices and prepare the display launch arguments.
 fn open(text framebuffer, text keyboard, text pointer) -> result<_Display> {
     if framebuffer == "" { return err("a framebuffer is required"); }
     _device(framebuffer, "/dev/fb")?;
@@ -35,11 +37,15 @@ fn open(text framebuffer, text keyboard, text pointer) -> result<_Display> {
 // The host creates and locks the owner-only directory. Only an explicit
 // resume can reclaim a directory containing inactive sockets.
 fn virtual() -> _Display { _Display("virtual", "xcb", false, []) }
+// Describe a virtual XCB display that can resume a session.
 fn resume_virtual() -> _Display { _Display("virtual", "xcb", true, []) }
+// Select the offscreen display settings for a snapshot.
 fn _offscreen() -> _Display { _Display("snapshot", "offscreen", false, []) }
 
+// Return the maximum event line size of one MiB.
 fn _event_limit() -> int { 1 << 20 }
 
+// Treat an empty input as end of events and reject lines beyond the byte budget.
 fn next(text line) -> result<option<text>> {
     if line == "" { return ok(none()); }
     if text.byte_len(line) > _event_limit() || !text.ends_with(line, "\n") {
@@ -48,6 +54,7 @@ fn next(text line) -> result<option<text>> {
     ok(some(line))
 }
 
+// Encode one display update and send it as a newline-terminated message.
 fn update(text kind, text first, text second, fn(text,text,text) -> text encode,
           mut fn(text) -> result<unit> send) -> result<unit> {
     send(encode(kind, first, second) + "\n")

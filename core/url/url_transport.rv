@@ -1,15 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Internal SDK consumers use the same URL records as url.scoped.
 
+// Compare schemes, hostnames and ports for origin equality.
 fn _url_same_origin(Value a, Value b) -> bool {
     a.scheme == b.scheme && a.hostname == b.hostname && a.port == b.port
 }
 
+// Require an HTTP host without credentials, query or fragment.
 fn _url_public(Value value) -> bool {
     (value.scheme == "http" || value.scheme == "https") && value.hostname != "" &&
     value.username == "" && value.password == "" && !is_some(value.query) && !is_some(value.fragment)
 }
 
+// Encode credentials into the authority and serialize the resulting URL.
 fn _url_credentials(mut Value origin, text username, text password) -> text {
     origin.username = _url_encode(username, _URL_USER);
     origin.password = _url_encode(password, _URL_USER);
@@ -18,6 +21,7 @@ fn _url_credentials(mut Value origin, text username, text password) -> text {
 
 struct _SocketUrl(text authority, text target, text hostname, int port, bool tls);
 
+// Validate a WebSocket URL without credentials or a fragment.
 fn _url_socket(text address) -> result<_SocketUrl> {
     let value = parse(address)?;
     if (value.scheme != "ws" && value.scheme != "wss") ||
@@ -44,10 +48,12 @@ fn _url_request(Value value) -> (text,bool,bool) {
     (value.scheme,value.hostname!="",value.username!="" || value.password!="")
 }
 
+// Return the query text with an empty fallback.
 fn _url_query(Value value) -> text {
     option_unwrap_or(value.query,"")
 }
 
+// Replace the query while retaining the other URL components.
 fn _url_queried(mut Value value, text query) -> Value {
     value.query = some(query);
     value

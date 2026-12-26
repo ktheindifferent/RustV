@@ -2,20 +2,25 @@
 // Raw JSON keeps the spelling of numbers, strings and nested containers.
 // Only object keys requested by the caller need to become Unicode text.
 host fn text_data(text input) -> bytes;
+// Report the length of the scanner's input byte buffer.
 host fn length(bytes data) -> int;
+// Extract the requested source fragment for the scanner.
 host fn fragment(bytes data, int start, int end) -> text;
 
 struct _Source(bytes data, int origin, int end, bool open, int line, int column);
 
+// Describe a bounded source span and whether later input can extend it.
 fn _range_source(bytes data, int start, int end, bool open) -> _Source {
     _Source(data, start, end, open, 1, 0)
 }
 
+// Create a complete scanner input from the text's UTF-8 representation.
 fn _source(text input) -> _Source {
     let data = text_data(input);
     _range_source(data, 0, length(data), false)
 }
 
+// Recognize the four whitespace bytes accepted by JSON.
 fn _space(int ch) -> bool {
     ch == 32 || ch == 10 || ch == 13 || ch == 9
 }
@@ -27,6 +32,7 @@ fn _peek(_Source src, int at) -> int {
     byte_at(src.data, at)
 }
 
+// Advance past whitespace without reading beyond the active source range.
 fn _skip(_Source src, mut int at) -> int {
     while at < src.end && _space(byte_at(src.data, at)) { at += 1; }
     at
@@ -44,11 +50,13 @@ fn _location(_Source src, int at) -> (int, int) {
     (line, column)
 }
 
+// Format a scan error with the line and column of its input offset.
 fn _problem(_Source src, int at, text message) -> text {
     let (line, column) = _location(src, at);
     f"{message} at line {line} column {column}"
 }
 
+// Report an unexpected byte at its consumed position.
 fn _unexpected(_Source src, int at, text message) -> text {
     _problem(src, at + 1, message)
 }
@@ -60,10 +68,12 @@ fn _short(_Source src, text what) -> text {
     _problem(src, src.end, "EOF while parsing " + what)
 }
 
+// Check whether a byte is an ASCII decimal digit.
 fn _digit(int ch) -> bool {
     ch >= 48 && ch <= 57
 }
 
+// Scan a required run of decimal digits and distinguish incomplete input from invalid syntax.
 fn _digits(_Source src, mut int at, bool decode) -> result<int> {
     if at == src.end {
         if decode || src.open { return err(_short(src, "a value")); }
@@ -75,6 +85,7 @@ fn _digits(_Source src, mut int at, bool decode) -> result<int> {
     ok(at)
 }
 
+// Locate the end of a JSON number including any sign, fraction and exponent.
 fn _number_end(_Source src, mut int at, bool decode) -> result<int> {
     if _peek(src, at) == 45 { at += 1; }
     if _peek(src, at) == 48 {
@@ -92,6 +103,7 @@ fn _number_end(_Source src, mut int at, bool decode) -> result<int> {
     ok(at)
 }
 
+// Match a literal byte by byte and report a mismatched or incomplete spelling.
 fn _literal_end(_Source src, mut int at, text literal) -> result<int> {
     let mut i = 0;
     while text_byte_at(literal, i) != 256 {
@@ -105,6 +117,7 @@ fn _literal_end(_Source src, mut int at, text literal) -> result<int> {
     ok(at)
 }
 
+// Read the four hexadecimal digits of a Unicode escape.
 fn _hex_unit(_Source src, int at) -> result<int> {
     if src.end - at < 4 { return err(_short(src, "a string")); }
     let mut unit = 0;
@@ -155,6 +168,7 @@ fn _escape_point(_Source src, int at, bool decode) -> result<(int, int)> {
     ok((0x10000 + (high - 0xd800) * 1024 + (low - 0xdc00), next + 6))
 }
 
+// Scan a quoted string and its escapes, decoding the text when requested.
 fn _quoted(_Source src, int start, bool decode) -> result<(int, text)> {
     let mut at = start + 1;
     let mut value = "";
@@ -191,6 +205,7 @@ fn _quoted(_Source src, int start, bool decode) -> result<(int, text)> {
     err(_short(src, "a string"))
 }
 
+// Read an object key, require its colon and locate the following value.
 fn _key(_Source src, int at, bool decode) -> result<(int, text)> {
     if at == src.end { return err(_short(src, "an object")); }
     if _peek(src, at) != 34 { return err(_unexpected(src, at, "key must be a string")); }
@@ -201,6 +216,7 @@ fn _key(_Source src, int at, bool decode) -> result<(int, text)> {
     ok((_skip(src, colon + 1), key))
 }
 
+// Skip one scalar JSON token after validating its syntax.
 fn _atom(_Source src, int at) -> result<int> {
     let ch = _peek(src, at);
     match ch {
@@ -216,6 +232,7 @@ fn _atom(_Source src, int at) -> result<int> {
     }
 }
 
+// Check for a comma or the expected container closing delimiter.
 fn _separator(_Source src, int at, int close) -> result<unit> {
     if at == src.end {
         return err(_short(src, if close == 93 { "a list" } else { "an object" }));
@@ -233,8 +250,10 @@ fn _separator(_Source src, int at, int close) -> result<unit> {
 enum _Expect { Item, First, Key, Colon, Separator }
 struct _Walk(list<int> closes, _Expect expect);
 
+// Begin a JSON walk with no enclosing containers and a value expected.
 fn _start_walk() -> _Walk { _Walk(list<int>(), _Expect::Item) }
 
+// Track nested delimiters and expected tokens without recursively constructing a value tree.
 fn _walk(_Source src, mut int at, _Walk walk, bool last) -> result<(int, option<_Walk>)> {
     let mut stack = walk.closes;
     let mut expect = walk.expect;
@@ -293,10 +312,12 @@ fn _walk(_Source src, mut int at, _Walk walk, bool last) -> result<(int, option<
     }
 }
 
+// Return the end offset of a single raw JSON value.
 fn _raw_end(_Source src, int at) -> result<int> {
     ok(_walk(src, at, _start_walk(), true)?.0)
 }
 
+// Reject any non-whitespace bytes following the completed value.
 fn _complete(_Source src, int end) -> result<unit> {
     let next = _skip(src, end);
     if next != src.end { return err(_unexpected(src, next, "trailing characters")); }

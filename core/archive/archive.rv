@@ -3,12 +3,16 @@
 use host;
 use std bytes as buf;
 
+// Allocate a zero-initialized byte span for record headers and padding.
 host fn zeroes(int count) -> bytes;
+// Expose the UTF-8 bytes of an archive name or link target.
 host fn text_data(text value) -> bytes;
+// Report whether archive path handling should use Windows conventions.
 host fn windows() -> bool;
 
 struct _Field(bytes short, bytes extended);
 
+// Write octal digits from right to left, preserving the field's trailing terminator.
 fn _octal(mut bytes header, int offset, int width, mut int number) -> bytes {
     let mut pos = offset + width - 1;
     while pos > offset {
@@ -19,6 +23,8 @@ fn _octal(mut bytes header, int offset, int width, mut int number) -> bytes {
     header
 }
 
+// Store the file length in octal or use the GNU binary size field when eleven digits are
+// insufficient.
 fn _size(mut bytes header, mut int size) -> bytes {
     if size < (1 << 33) { return _octal(header, 124, 12, size); }
     // A GNU binary field begins with the marker bit, most significant byte first.
@@ -30,6 +36,7 @@ fn _size(mut bytes header, mut int size) -> bytes {
     header
 }
 
+// Assemble a 512-byte tar header and checksum it with spaces in the checksum field.
 fn _header(bytes name, bytes target, int kind, int mode, int size) -> bytes {
     let mut header = zeroes(512);
     for i in 0..buf.len(name) { header[i] = byte_at(name, i); }
@@ -49,10 +56,12 @@ fn _header(bytes name, bytes target, int kind, int mode, int size) -> bytes {
     _octal(header, 148, 8, checksum)
 }
 
+// Count the zero bytes needed to reach a 512-byte record boundary.
 fn _pad(int size) -> int {
     (512 - size % 512) % 512
 }
 
+// Translate backslashes to archive separators only for Windows paths.
 fn _portable(mut bytes data, bool windows_paths) -> bytes {
     if windows_paths {
         for i in 0..buf.len(data) {
@@ -62,11 +71,14 @@ fn _portable(mut bytes data, bool windows_paths) -> bytes {
     data
 }
 
+// Recognize a Windows drive prefix formed by an ASCII letter and a colon.
 fn _drive(bytes data) -> bool {
     let letter = byte_at(data, 0) | 32;
     letter >= 97 && letter <= 122 && byte_at(data, 1) == 58
 }
 
+// Reject empty, rooted or parent-traversing member names, an initial dot component and Windows
+// drive prefixes.
 fn _relative(bytes data, bool windows_paths) -> bool {
     let size = buf.len(data);
     if size == 0 || byte_at(data, 0) == 47 || (windows_paths && _drive(data)) { return false; }
@@ -142,6 +154,8 @@ fn _short(bytes raw, int prefix) -> (bytes, bool) {
     (field[0..used], false)
 }
 
+// Choose a short archive name and retain the original spelling for a GNU long-name record when
+// needed.
 fn _member(bytes raw) -> _Field {
     let (name, extended) = _short(raw, 0);
     if !extended { return _Field(name, b""); }
@@ -159,6 +173,7 @@ fn _member(bytes raw) -> _Field {
     _Field(prefix, raw)
 }
 
+// Build the short link field, honoring Windows prefixes and keeping the full target on overflow.
 fn _link(bytes raw, bool windows_paths) -> _Field {
     let prefix = if windows_paths { _prefix(raw) } else { 0 };
     let (name, extended) = _short(raw, prefix);
@@ -166,6 +181,8 @@ fn _link(bytes raw, bool windows_paths) -> _Field {
     _Field(name, b"")
 }
 
+// Append a GNU long-name or long-link record with its NUL terminator and block padding if
+// needed.
 fn _extension(mut list<bytes> parts, int kind, bytes data) -> list<bytes> {
     let size = buf.len(data);
     if size > 0 {
@@ -176,6 +193,7 @@ fn _extension(mut list<bytes> parts, int kind, bytes data) -> list<bytes> {
     parts
 }
 
+// Decode the short name for display, stopping before any NUL padding.
 fn _label(_Field member) -> text {
     if let some(end) = buf.find_byte(member.short, 0, 0) {
         return buf.utf8_lossy(member.short[0..end]);
@@ -183,6 +201,8 @@ fn _label(_Field member) -> text {
     buf.utf8_lossy(member.short)
 }
 
+// Validate the member path and assemble extension, header and padded payload blocks for one
+// archive entry.
 fn _records(bytes spelling, option<bytes> target, bytes data, int mode, bool windows_paths)
     -> result<list<bytes>> {
     let raw = _portable(spelling, windows_paths);
@@ -219,29 +239,37 @@ fn _records(bytes spelling, option<bytes> target, bytes data, int mode, bool win
 // on validation failure and I/O failure, including through another alias.
 struct Writer(private host.Handle output);
 
+// Open a staged archive for the requested destination and file mode.
 host fn stage(path destination, int mode) -> result<host.Handle>;
+// Write the prepared blocks to the staged archive or propagate the member error.
 host fn append(host.Handle output, text name, result<list<bytes>> parts) -> result<unit>;
+// Write the final archive bytes and publish the completed file.
 host fn publish(host.Handle output, bytes end) -> result<unit>;
 
+// Open a temporary tar.zst writer beside the destination.
 fn create(path destination) -> result<Writer> {
     create_with_mode(destination, 0o600)
 }
 
+// Start a staged tar.zst archive with an explicit output permission mask.
 fn create_with_mode(path destination, int mode) -> result<Writer> {
     if mode > 0o777 { return err("invalid file mode"); }
     ok(Writer(stage(destination, mode)?))
 }
 
+// Append a regular file containing the supplied bytes.
 fn file(Writer writer, text name, bytes data, int mode) -> result<unit> {
     let parts = _records(text_data(name), none(), data, mode, windows());
     append(writer.output, name, parts)
 }
 
+// Append a symbolic link whose target is stored as text in the archive.
 fn link(Writer writer, text name, text target) -> result<unit> {
     let parts = _records(text_data(name), some(text_data(target)), b"", 0o777, windows());
     append(writer.output, name, parts)
 }
 
+// Close the tar and Zstandard streams, sync the file and replace the destination.
 fn finish(Writer writer) -> result<unit> {
     publish(writer.output, zeroes(1024))
 }

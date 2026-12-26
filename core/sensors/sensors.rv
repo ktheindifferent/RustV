@@ -12,6 +12,8 @@ eq struct Plan(list<bytes> writes, int wait_us, bytes select, int size);
 copy struct Climate(f64 celsius, f64 humidity);
 copy struct Probe(f64 celsius, int bits, f64 low, f64 high);
 
+// Calculate the 8-bit checksum with initial value `0xff` and polynomial `0x31`, most significant
+// bit first.
 fn sensirion_crc(bytes data) -> int {
     let mut state = 255;
     for i in 0..buf.len(data) {
@@ -24,10 +26,12 @@ fn sensirion_crc(bytes data) -> int {
     state
 }
 
+// Read a sensor register pair in big-endian order.
 fn _word(bytes data, int offset) -> int {
     byte_at(data, offset) * 256 + byte_at(data, offset + 1)
 }
 
+// Require two complete words and validate the CRC of each.
 fn _fields(bytes response) -> result<(int, int)> {
     if buf.len(response) != 6 { return err("expected two sensor words with CRC bytes"); }
     if sensirion_crc(response[0..2]) != byte_at(response, 2) { return err("first word CRC mismatch"); }
@@ -35,10 +39,12 @@ fn _fields(bytes response) -> result<(int, int)> {
     ok((_word(response, 0), _word(response, 3)))
 }
 
+// Clamp a percentage measurement to zero through one hundred.
 fn _percent(f64 raw) -> f64 {
     if raw < 0f64 { 0f64 } else if raw > 100f64 { 100f64 } else { raw }
 }
 
+// Get a single-shot SHT3x-DIS measurement plan without clock stretching.
 fn sht3x_request(Precision quality) -> Plan {
     // Single shot, no clock stretching. Round the maximum wait upward.
     match quality {
@@ -48,6 +54,7 @@ fn sht3x_request(Precision quality) -> Plan {
     }
 }
 
+// Request a SHT4x measurement with the heater off.
 fn sht4x_request(Precision quality) -> Plan {
     match quality {
         Precision::Low { Plan([hex"e0"], 2000, b"", 6) }
@@ -56,17 +63,22 @@ fn sht4x_request(Precision quality) -> Plan {
     }
 }
 
+// Read a big-endian temperature word and humidity word, each followed by its CRC.
 fn sht3x(bytes response) -> result<Climate> {
     let (t, h) = _fields(response)?;
     ok(Climate(175f64 * math.real(t) / 65535f64 - 45f64, 100f64 * math.real(h) / 65535f64))
 }
 
+// Convert an SHT4x measurement and clamp the calibrated relative humidity to 0 through 100
+// percent.
 fn sht4x(bytes response) -> result<Climate> {
     let (t, h) = _fields(response)?;
     let percent = _percent(125f64 * math.real(h) / 65535f64 - 6f64);
     ok(Climate(175f64 * math.real(t) / 65535f64 - 45f64, percent))
 }
 
+// Decode the two checked words returned by SHT4x command `0x89` as a single 32-bit serial
+// number, high word first.
 fn sht4x_serial(bytes response) -> result<int> {
     let (high, low) = _fields(response)?;
     ok(high * 65536 + low)
@@ -86,6 +98,8 @@ fn one_wire_crc(bytes data) -> int {
     state
 }
 
+// Pass an eight-byte ROM in wire order. Check family `0x28` and the ROM CRC before returning the
+// 48-bit serial number.
 fn ds18b20_serial(bytes rom) -> result<int> {
     if buf.len(rom) != 8 || byte_at(rom, 0) != 0x28 { return err("expected an eight-byte DS18B20 ROM"); }
     if one_wire_crc(rom) != 0 { return err("ROM CRC mismatch"); }
@@ -94,15 +108,18 @@ fn ds18b20_serial(bytes rom) -> result<int> {
     ok(serial)
 }
 
+// Return the maximum conversion time in microseconds for a resolution of 9 to 12 bits.
 fn ds18b20_wait(int bits) -> result<int> {
     if bits < 9 || bits > 12 { return err("expected 9 through 12 temperature bits"); }
     ok(93750 << (bits - 9))
 }
 
+// Interpret a raw reading as signed within its encoding range.
 fn _signed(int raw, int span) -> f64 {
     if raw >= span / 2 { -math.real(span - raw) } else { math.real(raw) }
 }
 
+// Check the scratchpad CRC, configuration and temperature range.
 fn ds18b20(bytes scratch) -> result<Probe> {
     if buf.len(scratch) != 9 { return err("expected nine scratchpad bytes"); }
     if one_wire_crc(scratch) != 0 { return err("scratchpad CRC mismatch"); }
@@ -122,6 +139,7 @@ fn ds18b20(bytes scratch) -> result<Probe> {
 eq struct Calibration(private list<f64> temp, private list<f64> pressure, private list<f64> humidity);
 eq struct Environment(f64 celsius, option<f64> pascals, option<f64> humidity);
 
+// Map a supported oversampling count to its register setting.
 fn _factor(int count) -> result<int> {
     match count {
         0 { ok(0) }
@@ -134,6 +152,7 @@ fn _factor(int count) -> result<int> {
     }
 }
 
+// Plan sensor configuration and conversion timing for the requested channels.
 fn _conversion(int temperature, int pressure, int humidity, bool bme) -> result<Plan> {
     if temperature == 0 { return err("temperature is required for compensation"); }
     let t = _factor(temperature)?;
@@ -152,18 +171,22 @@ fn _conversion(int temperature, int pressure, int humidity, bool bme) -> result<
     ok(Plan(commands, delay, hex"f7", if bme { 8 } else { 6 }))
 }
 
+// Plan a forced temperature and pressure measurement.
 fn bmp280_request(int temperature, int pressure) -> result<Plan> {
     _conversion(temperature, pressure, 0, false)
 }
 
+// Plan BME280 temperature, pressure and humidity measurements with independent oversampling.
 fn bme280_request(int temperature, int pressure, int humidity) -> result<Plan> {
     _conversion(temperature, pressure, humidity, true)
 }
 
+// Read a little-endian calibration word from a register bank.
 fn _little(bytes bank, int i) -> int {
     byte_at(bank, i) + 256 * byte_at(bank, i + 1)
 }
 
+// Decode the calibration coefficients with their specified signedness.
 fn _coefficients(bytes bank, int start, int count) -> list<f64> {
     let mut values = [math.real(_little(bank, start))];
     for i in 1..count {
@@ -172,6 +195,7 @@ fn _coefficients(bytes bank, int start, int count) -> list<f64> {
     values
 }
 
+// Detect calibration bytes that are all zero or all ones.
 fn _erased(bytes data) -> bool {
     let mut zero = true;
     let mut ones = true;
@@ -183,12 +207,15 @@ fn _erased(bytes data) -> bool {
     zero || ones
 }
 
+// Decode the 24 little-endian coefficient bytes starting at `0x88`.
 fn bmp280_calibration(bytes bank) -> result<Calibration> {
     if buf.len(bank) != 24 { return err("expected 24 calibration bytes starting at 0x88"); }
     if _erased(bank) || _little(bank, 6) == 0 { return err("missing pressure calibration"); }
     ok(Calibration(_coefficients(bank, 0, 3), _coefficients(bank, 6, 9), list<f64>()))
 }
 
+// Supply the BME280 banks in register order. Read 26 bytes from `0x88` and seven bytes from
+// `0xe1`.
 fn bme280_calibration(bytes bank, bytes humidity) -> result<Calibration> {
     if buf.len(bank) != 26 || buf.len(humidity) != 7 {
         return err("expected 26 bytes from 0x88 and seven bytes from 0xe1");
@@ -205,16 +232,19 @@ fn bme280_calibration(bytes bank, bytes humidity) -> result<Calibration> {
     ok(trim)
 }
 
+// Assemble a twenty-bit sensor reading from three consecutive registers.
 fn _adc(bytes data, int at) -> int {
     _word(data, at) * 16 + (byte_at(data, at + 2) >> 4)
 }
 
+// Compute the fine temperature term used for sensor compensation.
 fn _temperature(list<f64> c, f64 reading) -> f64 {
     let distance = reading / 16384f64 - c[0] / 1024f64;
     let curve = distance / 8f64;
     distance * c[1] + curve * curve * c[2]
 }
 
+// Compensate a pressure reading and recognize the skipped sample marker.
 fn _pressure(list<f64> c, f64 fine, int raw) -> result<option<f64>> {
     if raw == 0x80000 { return ok(none()); }
     let offset = fine / 2f64 - 64000f64;
@@ -231,6 +261,7 @@ fn _pressure(list<f64> c, f64 fine, int raw) -> result<option<f64>> {
     ok(some(value))
 }
 
+// Compensate a humidity reading or return no value for a skipped sample.
 fn _humidity(list<f64> c, f64 fine, int raw) -> option<f64> {
     if raw == 0x8000 { return none(); }
     let delta = fine - 76800f64;
@@ -241,6 +272,8 @@ fn _humidity(list<f64> c, f64 fine, int raw) -> option<f64> {
     some(_percent(h * (1f64 - c[0] * h / 524288f64)))
 }
 
+// Match the burst length to the calibration. The result includes `celsius` and optional
+// `pascals` and `humidity`.
 fn compensate(Calibration trim, bytes burst) -> result<Environment> {
     let bme = list_len(trim.humidity) != 0;
     let expected = if bme { 8 } else { 6 };

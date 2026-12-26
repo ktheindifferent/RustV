@@ -3,13 +3,21 @@
 // this slot is busy. Never reuse a slot until the driver returns it.
 use host;
 
+// List alternative output devices to try if the default cannot be opened.
 host fn alternatives() -> list<text>;
+// Try one device and audio format, reporting an unsupported configuration separately from a
+// device error.
 host fn connect(text name, int channels, int rate) -> result<option<(host.Device, int, int)>>;
+// Submit samples starting at the supplied offset to an output slot and report progress.
 host fn submit(host.Device device, int slot, list<i16> samples, int offset) -> result<int>;
+// Poll whether the device has finished playing the queued samples.
 host fn drain(host.Device device) -> result<bool>;
+// Read the device's elapsed time for output timeout accounting.
 host fn elapsed(host.Device device) -> int;
+// Yield between attempts to make progress on a busy audio device.
 host fn pause(host.Device device) -> unit;
 
+// Try supported output formats on the requested audio device.
 fn _try_output(text name, int channels, int rate) -> result<(host.Device, int, int)> {
     // Keep mono audible on both sides. Prefer a matching multichannel
     // layout when the source and device both support it.
@@ -30,6 +38,7 @@ fn _try_output(text name, int channels, int rate) -> result<(host.Device, int, i
     err("unsupported audio device format")
 }
 
+// Try the default output first, then fall back to available named devices.
 fn _output(int channels, int rate) -> result<(host.Device, int, int)> {
     match _try_output("", channels, rate) {
         ok(default_device) { ok(default_device) }
@@ -42,12 +51,14 @@ fn _output(int channels, int rate) -> result<(host.Device, int, int)> {
     }
 }
 
+// Pause between device polls unless the output wait has reached its deadline.
 fn _wait_output(host.Device device, int started) -> result<unit> {
     if elapsed(device) - started >= 30000 { return err("audio device stopped responding"); }
     pause(device);
     ok(())
 }
 
+// Write complete sample groups, retrying short writes and limiting time without progress.
 fn _write(host.Device device, int width, list<i16> samples, mut int slot) -> result<int> {
     let size = list_len(samples);
     if width == 0 || size % width != 0 { return err("incomplete audio frame"); }
@@ -69,6 +80,7 @@ fn _write(host.Device device, int width, list<i16> samples, mut int slot) -> res
     ok(slot)
 }
 
+// Wait for the output device to drain within the playback deadline.
 fn _finish(host.Device device) -> result<unit> {
     let started = elapsed(device);
     while !drain(device)? { _wait_output(device, started)?; }

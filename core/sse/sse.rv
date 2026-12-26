@@ -17,14 +17,17 @@ eq struct Decoder(private int limit, private bool start, private bool cr,
     private text committed, private option<int> delay);
 eq struct Batch(Decoder next, list<Event> events);
 
+// Check that a field contains neither carriage return nor newline.
 fn _single(text value) -> bool {
     !text_contains(value, "\r") && !text_contains(value, "\n")
 }
 
+// Require a single-line event ID without NUL and at most 8192 bytes.
 fn _id(text value) -> bool {
     _single(value) && !text_contains(value, "\0") && text.byte_len(value) <= 8192
 }
 
+// Start a decoder with an event byte limit from 1 through 1,048,576.
 fn decoder(int max_event_bytes, text last_id) -> result<Decoder> {
     if max_event_bytes < 1 || max_event_bytes > MAX_EVENT || !_id(last_id) ||
         text.byte_len(last_id) > max_event_bytes { return err("invalid SSE limit or event ID"); }
@@ -32,8 +35,10 @@ fn decoder(int max_event_bytes, text last_id) -> result<Decoder> {
         "", last_id, last_id, none()))
 }
 
+// Read the ID committed by the last blank line.
 fn last_id(Decoder state) -> text { state.committed }
 
+// Read the optional delay from a completed `retry` line.
 fn retry_ms(Decoder state) -> option<int> { state.delay }
 
 // At EOF, drop the unfinished event, including any uncommitted ID.
@@ -43,6 +48,7 @@ fn restart(Decoder state) -> Decoder {
         "", state.committed, state.committed, state.delay)
 }
 
+// Parse a nonempty decimal retry interval with overflow checks.
 fn _retry(text value) -> option<int> {
     if value == "" { return none(); }
     let mut n = 0;
@@ -74,6 +80,7 @@ fn _append(mut Decoder state, bytes fragment) -> result<Decoder> {
     ok(state)
 }
 
+// Decode one event field into a name and optional value.
 fn _field(bytes line) -> (text, text) {
     let value = buf.utf8_lossy(line);
     if let ok(pair) = text.split_once(value, ":") {
@@ -82,6 +89,7 @@ fn _field(bytes line) -> (text, text) {
     (value, "")
 }
 
+// Read up to 4 MiB and return `next` with zero or more `events`.
 fn feed(mut Decoder state, bytes chunk) -> result<Batch> {
     let size = buf.len(chunk);
     if size > MAX_READ { return err("SSE read exceeds four MiB"); }
@@ -146,6 +154,7 @@ fn feed(mut Decoder state, bytes chunk) -> result<Batch> {
     ok(Batch(state, events))
 }
 
+// Normalize line endings and split event data within the line budget.
 fn _lines(text value) -> result<list<text>> {
     let clean = text_replace(text_replace(value, "\r\n", "\n"), "\r", "\n");
     let raw = encoding.bytes(clean);
@@ -159,6 +168,8 @@ fn _lines(text value) -> result<list<text>> {
     ok(text_split(clean, "\n"))
 }
 
+// Encode a single event. Pass `none()` for the ID to inherit the previous one or `some("")` to
+// clear it.
 fn block(text kind, text data, option<text> id) -> result<bytes> {
     if !_single(kind) || text.byte_len(kind) > MAX_EVENT || text.byte_len(data) > MAX_EVENT {
         return err("invalid event type or body length");
@@ -178,6 +189,7 @@ fn block(text kind, text data, option<text> id) -> result<bytes> {
     ok(encoding.bytes(payload))
 }
 
+// Concatenate up to 16,384 complete events into at most 4 MiB of UTF-8.
 fn encode(list<Event> events) -> result<bytes> {
     if list_len(events) > MAX_BATCH { return err("too many events"); }
     let mut buffers = list<bytes>();
@@ -191,11 +203,13 @@ fn encode(list<Event> events) -> result<bytes> {
     ok(buf.join(buffers, b""))
 }
 
+// Encode a single-line comment followed by a blank line.
 fn comment(text value) -> result<bytes> {
     if !_single(value) || text.byte_len(value) > MAX_EVENT - 4 { return err("invalid SSE comment"); }
     ok(encoding.bytes(": " + value + "\n\n"))
 }
 
+// Encode a retry delay from 0 to 2,147,483,647 milliseconds.
 fn retry(int milliseconds) -> result<bytes> {
     if milliseconds > 2147483647 { return err("retry time too large"); }
     ok(encoding.bytes(f"retry: {milliseconds}\n\n"))

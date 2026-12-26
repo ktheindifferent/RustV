@@ -12,6 +12,7 @@ struct _Decoder(_Input format, _Location position, _Location start, option<int> 
                 bytes data, int at, bool final, _Phase phase, list<bytes> parts,
                 list<bytes> fields, bool ready, option<text> error);
 
+// Check the input control bytes and derive the decoder settings from the dialect.
 fn _input(Dialect dialect) -> result<_Input> {
     let delimiter = _control(dialect.delimiter)?;
     let quote = _control(dialect.quote)?;
@@ -22,15 +23,18 @@ fn _input(Dialect dialect) -> result<_Input> {
         end, dialect.record_end == none(), dialect.double_quote, dialect.flexible, dialect.headers))
 }
 
+// Initialize the record decoder at the specified position and optional expected row width.
 fn _at(_Input format, _Location position, option<int> width) -> _Decoder {
     _Decoder(format, position, position, width, b"", 0, false, _Phase::Empty,
         list<bytes>(), list<bytes>(), false, none())
 }
 
+// Start a record decoder at the first byte of line one.
 fn _decoder(_Input format) -> _Decoder {
     _at(format, _Location(0, 1, 0), none())
 }
 
+// Feed another input block, preserving a split UTF-8 signature and recording end of input.
 fn _supply(mut _Decoder state, bytes block, bool final) -> _Decoder {
     // A UTF-8 signature can be split across the first reads of a pipe.
     if state.position.offset == 0 && state.at == 0 && buf.len(state.data) > 0 {
@@ -41,6 +45,7 @@ fn _supply(mut _Decoder state, bytes block, bool final) -> _Decoder {
     state
 }
 
+// Recognize the configured record terminator and the carriage return of a CRLF ending.
 fn _terminator(int c, _Input format) -> bool {
     c == format.end || (format.crlf && c == 13)
 }
@@ -74,6 +79,7 @@ fn _unquote(mut bytes raw, _Input format) -> bytes {
     raw[0..to]
 }
 
+// Format the record number, physical line and byte offset for a decoding error.
 fn _location(_Location start) -> text {
     "record " + int_text(start.record) + " (line: " + int_text(start.line) +
         ", byte: " + int_text(start.offset) + "): "
@@ -167,24 +173,30 @@ fn _scan(mut _Decoder state) -> _Decoder {
     state
 }
 
+// Convert each raw field to text, replacing malformed UTF-8.
 fn _as_text(list<bytes> row) -> list<text> {
     let mut cells = list<text>();
     for cell in row { push(cells, buf.utf8_lossy(cell)); }
     cells
 }
 
+// Keep raw cell bytes unchanged when collecting binary rows.
 fn _as_bytes(list<bytes> row) -> list<bytes> { row }
 
+// Decode headerless text records up to the supplied limit.
 fn _parse(text input, int limit) -> result<list<list<text>>> {
     let mut spec = dialect();
     spec.headers = false;
     _rows(text_data(input), spec, limit, _as_text)
 }
 
+// Decode records as byte fields under the chosen dialect and row limit.
 fn _decode_rows(bytes data, Dialect spec, int limit) -> result<list<list<bytes>>> {
     _rows(data, spec, limit, _as_bytes)
 }
 
+// Consume complete input through the record decoder and map each retained row to the requested
+// form.
 fn _rows<T>(bytes data, Dialect spec, int limit, fn(list<bytes>) -> T convert) -> result<list<T>> {
     let mut state = _supply(_decoder(_input(spec)?), data, true);
     let mut rows = list<T>();

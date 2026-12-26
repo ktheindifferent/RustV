@@ -7,12 +7,14 @@ use native;
 copy struct TableRead(int physical, int offset, int size, private int stage);
 copy struct BootTables(int address, bool extended, int entries, int captured, int bytes, private int start);
 
+// Locate the reserved firmware table area relative to the handoff resources.
 fn _tables_at(BootInfo info) -> option<int> {
     let end = info.resource_offset + info.resource_size;
     if info.map_offset < end || info.map_offset - end < 524288 { return none(); }
     some(info.map_offset - 524288)
 }
 
+// Check that the requested firmware span lies in eligible boot memory.
 fn _table_memory(native.View record, BootInfo info, int address, int size) -> bool {
     // Before our own CR3 is active, require an identity-accessible,
     // canonical low address inside a single firmware ACPI descriptor.
@@ -38,6 +40,7 @@ fn _table_memory(native.View record, BootInfo info, int address, int size) -> bo
     found
 }
 
+// Describe the next firmware table read only if its workspace range is valid.
 fn _request(native.View record, BootInfo info, native.Buffer space, int stage,
     int address, int at, int size) -> option<TableRead> {
     if at < 64 || !contains_range(524288, at, size) || !_table_memory(record, info, address, size) {
@@ -50,12 +53,14 @@ fn _request(native.View record, BootInfo info, native.Buffer space, int stage,
     some(TableRead(address, info.map_offset - 524288 + at, size, stage))
 }
 
+// Select the APIC, MCFG, HPET and FACP tables for collection.
 fn _table_wanted(native.View table) -> bool {
     let tag = native.slice(table, 0, 4);
     native.equal(tag, b"APIC") || native.equal(tag, b"MCFG") ||
         native.equal(tag, b"HPET") || native.equal(tag, b"FACP")
 }
 
+// Load an indexed physical pointer from an RSDT or XSDT using its entry width.
 fn _table_address(native.View root, int index) -> int {
     let width = _acpi_width(root);
     let at = 36 + index * width;
@@ -151,6 +156,7 @@ fn acpi_request(native.Buffer boot) -> option<TableRead> {
     none()
 }
 
+// Return a summary of a completed snapshot. The directory count includes skipped entries.
 fn boot_tables(native.View record) -> option<BootTables> {
     let some(info) = boot_info(record) else { return none(); };
     let some(start) = _tables_at(info) else { return none(); };
@@ -177,6 +183,7 @@ fn boot_tables(native.View record) -> option<BootTables> {
     some(BootTables(pointer.address, pointer.extended, count, taken, used, start))
 }
 
+// Find the zero-based occurrence of an exact byte signature.
 fn boot_table(native.View record, native.View signature, int index) -> native.View {
     let empty = native.slice(record, 0, 0);
     let some(summary) = boot_tables(record) else { return empty; };

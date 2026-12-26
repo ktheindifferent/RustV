@@ -8,6 +8,7 @@ struct _Location(int start, int stored, int plain, int values, int codec, int da
 struct _Band(int rows, int stored, int plain, list<_Location> chunks);
 struct _Catalog(int rows, list<_Branch> fields, list<_Band> groups, list<(text,text)> properties);
 
+// Resolve and validate a column chunk's page offsets, value count and codec.
 fn _location(_T chunk, _Path expected, int stop) -> result<_Location> {
     if chunk.tag!=12 { return err("invalid Parquet column chunk"); }
     if let some(path) = _attr(chunk,1) {
@@ -38,6 +39,7 @@ fn _location(_T chunk, _Path expected, int stop) -> result<_Location> {
     ok(_Location(start,stored,plain,values,codec,data))
 }
 
+// Parse the entire footer into a checked schema, row groups and properties.
 fn _catalog(bytes footer, int stop) -> result<_Catalog> {
     let (meta,end) = _thrift(footer)?;
     if end!=buf.len(footer) { return err("trailing Parquet metadata"); }
@@ -84,6 +86,7 @@ fn _catalog(bytes footer, int stop) -> result<_Catalog> {
     ok(_Catalog(rows,fields,groups,properties))
 }
 
+// Convert the internal catalog into public column and row group summaries.
 fn _summary(_Catalog catalog) -> (int,list<Column>,list<(int,int,int)>) {
     let mut columns = list<Column>();
     for field in catalog.fields {

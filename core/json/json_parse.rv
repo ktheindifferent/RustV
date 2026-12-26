@@ -3,6 +3,7 @@
 // Each frame stores only the boundaries of its own unfinished rows.
 struct _Level(int close, int first, int names);
 
+// Finish an array or object from the accumulated entries at one parse depth.
 fn _container(_Level level, list<Value> children, list<text> names) -> Value {
     if level.close == 93 { return Value(_Node::Array(children[level.first..])); }
     let mut fields = map<text, Value>();
@@ -13,6 +14,7 @@ fn _container(_Level level, list<Value> children, list<text> names) -> Value {
     Value(_Node::Object(fields))
 }
 
+// Decode a scanned string, number, Boolean or null into its dynamic value.
 fn _leaf(_Source src, int at) -> result<(int, Value)> {
     let ch = _peek(src, at);
     if ch == 34 {
@@ -28,6 +30,7 @@ fn _leaf(_Source src, int at) -> result<(int, Value)> {
     ok((end, Value(_Node::Flag(ch == 116))))
 }
 
+// Parse a complete document with the standard dynamic JSON rules.
 fn _parse_json(_Source src) -> result<Value> {
     _document(src, false)
 }
@@ -37,6 +40,7 @@ fn _parse_json(_Source src) -> result<Value> {
 // last-name-wins semantics unchanged for all other callers.
 fn _parse_row(text source) -> result<Value> { _document(_source(source), true) }
 
+// Assemble nested JSON values iteratively, applying the selected object-key and number policy.
 fn _document(_Source src, bool row) -> result<Value> {
     let mut levels = list<_Level>();
     let mut children = list<Value>();
@@ -107,8 +111,11 @@ fn _document(_Source src, bool row) -> result<Value> {
     }
 }
 
+// Decode JSON text into a dynamic `json.Value`.
 fn parse(text text) -> result<Value> { _parse_json(_source(text)) }
 
+// Parse JSON directly from a byte buffer. Invalid UTF-8 or malformed JSON returns an error
+// without an intermediate text conversion.
 fn parse_bytes(bytes bytes) -> result<Value> {
     _parse_json(_range_source(bytes, 0, length(bytes), false))
 }

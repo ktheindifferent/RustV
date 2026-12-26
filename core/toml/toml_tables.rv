@@ -5,6 +5,7 @@ use std json;
 
 struct _Fields(list<text> order, map<text, text> changes);
 
+// Prepare ordered field edits from keys and JSON values.
 fn _fields(list<text> keys, list<json.Value> values) -> result<_Fields> {
     let mut order = list<text>();
     let mut changes = map<text, text>();
@@ -59,6 +60,7 @@ fn _anchor(Document doc, map<int, (int, text)> changes, mut int at) -> int {
     at
 }
 
+// Supply line separators before a new block or section.
 fn _start_block(Document doc, int at, bool section) -> text {
     if at == 0 || (at == 1 && doc.source[0] == 0xfeff) { return ""; }
     let eol = _line_end(doc, at);
@@ -66,11 +68,13 @@ fn _start_block(Document doc, int at, bool section) -> text {
     if section { prefix + eol } else { prefix }
 }
 
+// Return the end position of the last document row.
 fn _last_row(Document doc) -> int {
     let count = list_len(doc.rows);
     if count == 0 { list_len(doc.source) } else { doc.rows[count - 1].end }
 }
 
+// Render the requested field assignments in their saved order.
 fn _field_lines(_Fields fields, text prefix, text eol) -> text {
     let mut body = "";
     for name in fields.order {
@@ -82,6 +86,7 @@ fn _field_lines(_Fields fields, text prefix, text eol) -> text {
     body
 }
 
+// Construct and insert a table in the surrounding document.
 fn _new_table(Document doc, list<text> path, int first, int old, _Fields fields) -> result<text> {
     let mut cuts = map<int, (int, text)>();
     let mut at = _last_row(doc);
@@ -118,6 +123,7 @@ fn _new_table(Document doc, list<text> path, int first, int old, _Fields fields)
     _rewrite(doc, cuts, at, block)
 }
 
+// Plan replacements and additions for an existing table.
 fn _update_table(Document doc, int table, _Fields fields) -> result<text> {
     let mut changes = map<int, (int, text)>();
     let mut kept = set<text>();
@@ -153,6 +159,7 @@ fn _update_table(Document doc, int table, _Fields fields) -> result<text> {
     _rewrite(doc, changes, at, block)
 }
 
+// Patch a named child table using parallel lists of keys and JSON values.
 fn edit_table(text raw, mut list<text> parent, text key, list<text> keys,
               list<json.Value> values, bool replace) -> result<text> {
     if list_len(keys) != list_len(values) { return err("field names and values differ in length"); }
@@ -211,6 +218,7 @@ fn _restored_rows(Document before, int child, text parent, bool named) -> result
     ok(fields + sections)
 }
 
+// Restore a single child of a top-level table from a snapshot, retaining unrelated edits.
 fn restore_entry(text raw, text snapshot, text parent, text key) -> result<text> {
     let before = document(snapshot)?;
     let doc = document(raw)?;

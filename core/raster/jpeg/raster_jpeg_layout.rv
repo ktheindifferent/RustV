@@ -8,6 +8,7 @@ copy struct _JFrame(int start, int w, int h, int count, int mx, int my,
 copy struct _JPlane(int id, int h, int v, int q, int first, int pitch, int w, int height);
 copy struct _JScan(int start, int count, int low, int high, int ah, int al);
 
+// Read a marker code after its JPEG prefix bytes.
 fn _j_marker(native.View data, mut int pos) -> result<(int, int)> {
     if native.u8(data, pos) != 255 { return err("missing JPEG marker"); }
     while native.u8(data, pos) == 255 { pos += 1; }
@@ -16,12 +17,14 @@ fn _j_marker(native.View data, mut int pos) -> result<(int, int)> {
     ok((tag, pos + 1))
 }
 
+// Check a length-prefixed JPEG segment and locate its end.
 fn _j_end(native.View data, int at) -> result<int> {
     let size = _be16(data, at);
     if size < 2 || at + size > native.length(data) { return err("invalid JPEG segment length"); }
     ok(at + size)
 }
 
+// Identify the JPEG frame and validate its component layout.
 fn _j_layout(native.View data) -> result<_JFrame> {
     if !_prefix(data, hex"ffd8") { return err("missing JPEG start"); }
     let mut pos = 2;
@@ -68,6 +71,7 @@ fn _j_layout(native.View data) -> result<_JFrame> {
     err("missing JPEG frame")
 }
 
+// Compute a component plane's block offset and sampling geometry.
 fn _j_plane(native.View data, _JFrame frame, int index) -> _JPlane {
     let mut first = 0;
     for i in 0..index {

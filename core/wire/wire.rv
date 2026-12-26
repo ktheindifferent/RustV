@@ -15,6 +15,7 @@ eq struct Decoder(private Format kind, private int limit, private bool checksum,
     private int budget, private list<int> pending, private bool dropping);
 eq struct Batch(Decoder next, list<bytes> frames, int invalid, int oversized, int corrupt);
 
+// Resume the calculation on the next chunk, passing the previous 16-bit result.
 fn extend_crc16(int previous, bytes data) -> result<int> {
     if previous > 65535 {
         return err("expected a 16-bit checksum");
@@ -33,6 +34,8 @@ fn extend_crc16(int previous, bytes data) -> result<int> {
     ok(value)
 }
 
+// Compute CRC-16/IBM-3740 using polynomial `0x1021`, initial value `0xffff`, no reflection and
+// no final XOR.
 fn crc16(bytes data) -> int {
     let ok(check) = extend_crc16(65535, data) else {
         return 0;
@@ -40,12 +43,14 @@ fn crc16(bytes data) -> int {
     check
 }
 
+// Pack octets into bytes, falling back to an empty buffer on invalid input.
 fn _bytes(list<int> data) -> bytes {
     // Every producer uses a source byte, a bounded run length or a
     // protocol marker. No external integer list enters this conversion.
     option_unwrap_or(buf.from_octets(data), b"")
 }
 
+// Encode nonzero runs using consistent overhead byte stuffing.
 fn _cobs(bytes data) -> bytes {
     let n = buf.len(data);
     let mut out = [0];
@@ -76,6 +81,7 @@ fn _cobs(bytes data) -> bytes {
     _bytes(out)
 }
 
+// Check COBS block lengths while restoring the original zero bytes.
 fn _uncobs(bytes data) -> result<bytes> {
     let n = buf.len(data);
     if n == 0 {
@@ -105,6 +111,7 @@ fn _uncobs(bytes data) -> result<bytes> {
     ok(_bytes(out))
 }
 
+// Escape SLIP frame delimiter and escape bytes.
 fn _slip(bytes data) -> bytes {
     let mut out = list<int>();
     for i in 0..buf.len(data) {
@@ -122,6 +129,7 @@ fn _slip(bytes data) -> bytes {
     _bytes(out)
 }
 
+// Decode SLIP escapes and reject malformed escape sequences.
 fn _unslip(bytes data) -> result<bytes> {
     let mut out = list<int>();
     let mut escaped = false;
@@ -150,6 +158,7 @@ fn _unslip(bytes data) -> result<bytes> {
     ok(_bytes(out))
 }
 
+// Choose COBS or SLIP encoding for the payload.
 fn _stuff(Format kind, bytes data) -> bytes {
     if kind == Format::Cobs {
         _cobs(data)
@@ -158,6 +167,7 @@ fn _stuff(Format kind, bytes data) -> bytes {
     }
 }
 
+// Decode a stuffed payload using its configured wire format.
 fn _unstuff(Format kind, bytes data) -> result<bytes> {
     if kind == Format::Cobs {
         _uncobs(data)
@@ -166,6 +176,7 @@ fn _unstuff(Format kind, bytes data) -> result<bytes> {
     }
 }
 
+// Encode up to 65,535 payload bytes without delimiters or a checksum.
 fn stuff(Format kind, bytes data) -> result<bytes> {
     if buf.len(data) > LIMIT {
         return err("payload exceeds 65535 bytes");
@@ -173,6 +184,8 @@ fn stuff(Format kind, bytes data) -> result<bytes> {
     ok(_stuff(kind, data))
 }
 
+// Decode COBS or SLIP framing, rejecting truncated runs, invalid escapes and embedded
+// delimiters.
 fn unstuff(Format kind, bytes data) -> result<bytes> {
     if buf.len(data) > 2 * LIMIT {
         return err("encoded packet too large");
@@ -184,6 +197,7 @@ fn unstuff(Format kind, bytes data) -> result<bytes> {
     ok(plain)
 }
 
+// Encode a delimited COBS or SLIP frame with an optional CRC added before stuffing.
 fn frame(Format kind, bytes data, bool checksum) -> result<bytes> {
     if buf.len(data) > LIMIT {
         return err("payload exceeds 65535 bytes");
@@ -203,6 +217,7 @@ fn frame(Format kind, bytes data, bool checksum) -> result<bytes> {
     ok(buf.concat(hex"c0", buf.concat(encoded, hex"c0")))
 }
 
+// Create a stream decoder for a maximum payload length of 0 to 65,535 bytes.
 fn decoder(Format kind, int limit, bool checksum) -> result<Decoder> {
     if limit > LIMIT {
         return err("payload limit exceeds 65535 bytes");
@@ -212,10 +227,13 @@ fn decoder(Format kind, int limit, bool checksum) -> result<Decoder> {
     ok(Decoder(kind, limit, checksum, budget, list<int>(), false))
 }
 
+// Count buffered encoded bytes.
 fn pending(Decoder state) -> int {
     list_len(state.pending)
 }
 
+// Process up to 1 MiB of wire data, returning at most 4096 valid frames with the next decoder
+// state.
 fn feed(mut Decoder state, bytes data) -> result<Batch> {
     if buf.len(data) > 1048576 {
         return err("pass at most one MiB at a time");
@@ -275,6 +293,7 @@ fn feed(mut Decoder state, bytes data) -> result<Batch> {
     ok(Batch(state, frames, invalid, oversized, corrupt))
 }
 
+// At the end of the stream, check for an incomplete packet or an unfinished discard.
 fn finish(Decoder state) -> result<unit> {
     if state.dropping {
         return err("unterminated oversized packet");

@@ -23,10 +23,13 @@ eq struct Panel(private forms.Form data, private list<Control> items,
     private text capture, private int anchor, private int caret, private text action);
 eq struct Line(text value, int start, int left, int right, option<int> caret);
 
+// Place a named form field in a rectangle. The field supplies the type, label, hint and
+// validation rule.
 fn control(text name, layout.Rect bounds) -> Control {
     Control(name, Role::Field, "", bounds)
 }
 
+// Combine a form and one rectangle per field in schema order.
 fn fields(forms.Form data, list<layout.Rect> boxes) -> result<list<Control>> {
     let schema = forms.fields(data);
     if list_len(boxes) != list_len(schema) {
@@ -37,18 +40,22 @@ fn fields(forms.Form data, list<layout.Rect> boxes) -> result<list<Control>> {
     }])
 }
 
+// Create a named action button that leaves the draft and validation state unchanged.
 fn button(text name, text caption, layout.Rect bounds) -> Control {
     Control(name, Role::Action, caption, bounds)
 }
 
+// Create a button that submits the form before emitting its action.
 fn submit(text name, text caption, layout.Rect bounds) -> Control {
     Control(name, Role::Submit, caption, bounds)
 }
 
+// Create a button that restores saved values before emitting its action.
 fn reset(text name, text caption, layout.Rect bounds) -> Control {
     Control(name, Role::Reset, caption, bounds)
 }
 
+// Validate a panel with unique control names, nonempty bounds and one control per form field.
 fn panel(forms.Form data, list<Control> items) -> result<Panel> {
     let mut index = map<text, int>();
     let mut default_button = false;
@@ -82,13 +89,16 @@ fn panel(forms.Form data, list<Control> items) -> result<Panel> {
     ok(Panel(data, items, index, "", "", "", 0, 0, ""))
 }
 
+// Return the panel's current form for inspecting draft values and validation issues.
 fn model(Panel p) -> forms.Form {
     p.data
 }
+// Return the panel's current controls in paint order.
 fn controls(Panel p) -> list<Control> {
     p.items
 }
 
+// Map the empty control name to an absent selection.
 fn _name(text value) -> option<text> {
     if value == "" {
         none()
@@ -97,27 +107,34 @@ fn _name(text value) -> option<text> {
     }
 }
 
+// Get the keyboard target, if any.
 fn focused(Panel p) -> option<text> {
     _name(p.focus)
 }
+// Read the last active target under the pointer.
 fn hovered(Panel p) -> option<text> {
     _name(p.hover)
 }
+// Read the pressed target.
 fn captured(Panel p) -> option<text> {
     _name(p.capture)
 }
+// Read a button action immediately after `step`.
 fn action(Panel p) -> option<text> {
     _name(p.action)
 }
 
+// Check whether a control can participate given the field's enabled state.
 fn _active(Panel p, Control item) -> bool {
     item.role != Role::Field || forms.enabled(p.data, item.name)
 }
 
+// Look up a panel control through its name index.
 fn _item(Panel p, text name) -> option<Control> {
     some(p.items[map_get(p.index, name)?])
 }
 
+// Hit-test from the last painted rectangle toward the first.
 fn hit(Panel p, int x, int y) -> option<text> {
     let mut i = list_len(p.items);
     while i > 0 {
@@ -133,11 +150,13 @@ fn hit(Panel p, int x, int y) -> option<text> {
     none()
 }
 
+// Recognize the form kinds that accept text editing.
 fn _editable(forms.Kind kind) -> bool {
     kind == forms.Kind::Input || kind == forms.Kind::Memo ||
         kind == forms.Kind::Integer || kind == forms.Kind::Date
 }
 
+// Return the focused `editing.Line` for text, integer, date and memo fields.
 fn selection(Panel p) -> option<editing.Line> {
     let field = forms.field(p.data, p.focus)?;
     if !_editable(field.kind) {
@@ -149,6 +168,7 @@ fn selection(Panel p) -> option<editing.Line> {
     some(editing.select(value, p.anchor, p.caret))
 }
 
+// Change focus, touching the previous field and updating selection state.
 fn _focus(mut Panel p, text name) -> result<Panel> {
     if name == p.focus {
         return ok(p);
@@ -166,6 +186,7 @@ fn _focus(mut Panel p, text name) -> result<Panel> {
     ok(p)
 }
 
+// Set an active target by name or use `none()` to clear it.
 fn focus(mut Panel p, option<text> target) -> result<Panel> {
     p.capture = "";
     p.action = "";
@@ -179,6 +200,7 @@ fn focus(mut Panel p, option<text> target) -> result<Panel> {
     _focus(p, name)
 }
 
+// Validate a replacement form and control list.
 fn replace(Panel previous, forms.Form data, list<Control> items) -> result<Panel> {
     let mut p = panel(data, items)?;
     if let some(item) = _item(p, previous.focus) {
@@ -194,6 +216,7 @@ fn replace(Panel previous, forms.Form data, list<Control> items) -> result<Panel
     ok(p)
 }
 
+// Walk focusable controls in the requested direction.
 fn _traverse(Panel p, bool backwards) -> result<Panel> {
     let n = list_len(p.items);
     if n == 0 {
@@ -217,20 +240,24 @@ fn _traverse(Panel p, bool backwards) -> result<Panel> {
     _focus(p, "")
 }
 
+// Make a pointer event with logical coordinates, press edge, held state and release edge.
 fn pointer(int x, int y, bool pressed, bool down, bool released) -> Event {
     Event(true, true, x, y, pressed, down, released, none(), Key::Idle, false, false, "")
 }
 
+// Create a keyboard event with optional modifiers available on the returned value.
 fn key(Key code) -> Event {
     Event(false, false, 0, 0, false, false, false, none(), code, false, false, "")
 }
 
+// Make a text event for committed input.
 fn typing(text committed) -> Event {
     let mut event = key(Key::Idle);
     event.committed = committed;
     event
 }
 
+// Move a choice field to another option or a requested endpoint.
 fn _move_choice(mut Panel p, forms.Field f, bool backwards, bool extreme) -> result<Panel> {
     let current = forms.value(p.data, f.name)?;
     let n = list_len(f.choices);
@@ -274,6 +301,7 @@ fn _move_choice(mut Panel p, forms.Field f, bool backwards, bool extreme) -> res
     ok(p)
 }
 
+// Step an integer field or move it to a bound and position the caret.
 fn _number(mut Panel p, forms.Field f, bool decrease, bool extreme) -> result<Panel> {
     let mut n = f.minimum;
     if let ok(actual) = forms.number(p.data, f.name) {
@@ -314,6 +342,7 @@ fn _scale(int value, int across, int divisor) -> int {
     q
 }
 
+// Translate a pointer position on the slider into a field value.
 fn _slide(mut Panel p, Control item, forms.Field f, int x) -> result<Panel> {
     let box = item.bounds;
     let span = box.width - 1;
@@ -330,6 +359,7 @@ fn _slide(mut Panel p, Control item, forms.Field f, int x) -> result<Panel> {
     ok(p)
 }
 
+// Return the zero-based horizontal pixel of a slider thumb on the full control width.
 fn slider_position(Panel p, text name) -> result<int> {
     let f = option_ok_or(forms.field(p.data, name), "unknown slider")?;
     if f.kind != forms.Kind::Slider {
@@ -341,6 +371,7 @@ fn slider_position(Panel p, text name) -> result<int> {
     ok(_scale(n - f.minimum, span, f.maximum - f.minimum))
 }
 
+// Apply a field interaction or invoke the control's button action.
 fn _activate(mut Panel p, Control item, bool backwards) -> result<Panel> {
     if item.role == Role::Field {
         let f = option_ok_or(forms.field(p.data, item.name), "missing field")?;
@@ -371,6 +402,7 @@ fn _activate(mut Panel p, Control item, bool backwards) -> result<Panel> {
     ok(p)
 }
 
+// Update hover, capture and activation from the pointer transition.
 fn _point(mut Panel p, Event input, text hover) -> result<Panel> {
     p.hover = hover;
     if input.pressed {
@@ -410,6 +442,7 @@ fn _point(mut Panel p, Event input, text hover) -> result<Panel> {
     ok(p)
 }
 
+// Replace a memo selection with text that fits the character limit.
 fn _memo_insert(editing.Line line, text committed, int limit) -> editing.Line {
     let selected = editing.ordered(line);
     let retained = text.char_count(line.value) - (selected.caret - selected.anchor);
@@ -437,6 +470,7 @@ fn _memo_insert(editing.Line line, text committed, int limit) -> editing.Line {
     editing.Line(value, caret, caret)
 }
 
+// Move the caret between memo rows and optionally extend the selection.
 fn _vertical(editing.Line line, bool up, bool extend) -> editing.Line {
     let codes = text.codepoints(line.value);
     let count = list_len(codes);
@@ -481,6 +515,7 @@ fn _vertical(editing.Line line, bool up, bool extend) -> editing.Line {
     }, next)
 }
 
+// Apply a text editing event and store the resulting selection.
 fn _edit(mut Panel p, forms.Field field, Event input) -> result<Panel> {
     let mut line = option_ok_or(selection(p), "no selection")?;
     let code = input.key;
@@ -537,6 +572,7 @@ fn _edit(mut Panel p, forms.Field field, Event input) -> result<Panel> {
     ok(p)
 }
 
+// Activate the first submit control or advance focus.
 fn _default(Panel p) -> result<Panel> {
     for item in p.items {
         if item.role == Role::Submit {
@@ -546,6 +582,7 @@ fn _default(Panel p) -> result<Panel> {
     _traverse(p, false)
 }
 
+// Apply one input event to the panel, updating control focus, editing state and values.
 fn step(mut Panel p, Event input) -> result<Panel> {
     p.action = "";
     if input.pointer {
@@ -555,6 +592,7 @@ fn step(mut Panel p, Event input) -> result<Panel> {
     _keyboard(p, input)
 }
 
+// Dispatch keyboard navigation, editing and activation commands.
 fn _keyboard(mut Panel p, Event input) -> result<Panel> {
     let code = input.key;
     if code == Key::Escape {
@@ -629,6 +667,7 @@ fn _spans(text value, int columns) -> list<(int, int)> {
     spans
 }
 
+// Clamp a coordinate to an interval and subtract the origin.
 fn _relative(int n, int a, int b) -> int {
     if n < a {
         return 0;
@@ -639,6 +678,7 @@ fn _relative(int n, int a, int b) -> int {
     n - a
 }
 
+// Return visible text, selection intervals and a relative caret for fixed-width drawing.
 fn lines(Panel p, text name, int columns, int rows) -> result<list<Line>> {
     if columns == 0 || rows == 0 || rows > 4096 {
         return err("invalid text viewport");
@@ -699,6 +739,7 @@ fn lines(Panel p, text name, int columns, int rows) -> result<list<Line>> {
     ok(out)
 }
 
+// Map a visible column and row to the original scalar offset.
 fn line_index(list<Line> visible, int column, int row) -> option<int> {
     if list_len(visible) == 0 {
         return none();

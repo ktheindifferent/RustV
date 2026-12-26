@@ -3,20 +3,24 @@
 // Text patterns can consume only complete UTF-8 scalars.
 use std bytes as buf;
 
+// Expose the UTF-8 bytes of text for matching.
 host fn text_data(text input) -> bytes;
 
 struct Pattern(private _Program engine);
 struct BytePattern(private _Program engine);
 struct Match(text text, int start, int end);
 
+// Compile a Unicode text pattern within the requested budget.
 fn _pattern(text pattern, int limit) -> result<Pattern> {
     ok(Pattern(_compile(pattern, RX_UNICODE, limit)?))
 }
 
+// Compile a Unicode pattern for repeated searches.
 fn compile(text pattern) -> result<Pattern> {
     _pattern(pattern, 10 << 20)
 }
 
+// Combine byte-pattern options and compile under the supplied limit.
 fn _binary(text pattern, bool ignore_case, bool multiline, bool dot_all, int limit) -> result<BytePattern> {
     let mut flags = RX_BYTES | RX_UNICODE;
     if ignore_case { flags |= RX_FOLD; }
@@ -25,25 +29,31 @@ fn _binary(text pattern, bool ignore_case, bool multiline, bool dot_all, int lim
     ok(BytePattern(_compile(pattern, flags, limit)?))
 }
 
+// Compile a byte regex with flags for case-insensitive matching, line anchors and dot matching
+// newlines, in that order.
 fn compile_bytes(text pattern, bool ignore_case, bool multiline, bool dot_all) -> result<BytePattern> {
     _binary(pattern, ignore_case, multiline, dot_all, 10 << 20)
 }
 
+// Test whether any part of the input matches a compiled pattern.
 fn is_match(Pattern pattern, text text) -> bool {
     let data = text_data(text);
     is_some(_search(pattern.engine, data, buf.len(data), 0, false, true))
 }
 
+// Test whether a compiled byte pattern occurs anywhere in the buffer.
 fn matches_bytes(BytePattern pattern, bytes input) -> bool {
     is_some(_search(pattern.engine, input, buf.len(input), 0, false, true))
 }
 
+// Return the first matching substring as optional text.
 fn find(Pattern pattern, text text) -> option<text> {
     let data = text_data(text);
     let hit = _search(pattern.engine, data, buf.len(data), 0, false, false)?;
     some(buf.utf8_lossy(data[hit.start..hit.end]))
 }
 
+// Gather successive text matches up to the requested count.
 fn _collect(Pattern pattern, text text, int limit) -> list<Match> {
     let data = text_data(text);
     let size = buf.len(data);
@@ -58,10 +68,13 @@ fn _collect(Pattern pattern, text text, int limit) -> list<Match> {
     matches
 }
 
+// Collect non-overlapping matches in order. Each record exposes `text`, `start` and exclusive
+// `end` as UTF-8 byte offsets into the original text.
 fn find_all(Pattern pattern, text text) -> list<Match> {
     _collect(pattern, text, ~0)
 }
 
+// Retrieve the whole match or the participating capture group's bounds.
 fn _capture(_Hit hit, int group) -> option<(int, int)> {
     if group == 0 { return some((hit.start, hit.end)); }
     if group >= list_len(hit.slots) / 2 { return none(); }
@@ -70,6 +83,7 @@ fn _capture(_Hit hit, int group) -> option<(int, int)> {
     some((start, hit.slots[2 * group + 1]))
 }
 
+// Return the first match as a list of optional groups, including the full match at index zero.
 fn captures(Pattern pattern, text text) -> option<list<option<text>>> {
     let data = text_data(text);
     let hit = _search(pattern.engine, data, buf.len(data), 0, true, false)?;

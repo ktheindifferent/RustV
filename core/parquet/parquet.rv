@@ -11,26 +11,32 @@ copy enum _Kind { SmallText, WideText, Boolean, Integer, Record, Sequence }
 struct Field(private text name, private bool nullable, private _Kind kind,
              private list<Field> members);
 
+// Declare a UTF-8 string field with standard offsets.
 fn utf8(text name, bool nullable) -> Field {
     Field(name, nullable, _Kind::SmallText, list<Field>())
 }
 
+// Declare a UTF-8 string column with 64-bit offsets for large string buffers.
 fn large_utf8(text name, bool nullable) -> Field {
     Field(name, nullable, _Kind::WideText, list<Field>())
 }
 
+// Declare a Boolean column, populated from JSON `true` or `false` and optionally null.
 fn boolean(text name, bool nullable) -> Field {
     Field(name, nullable, _Kind::Boolean, list<Field>())
 }
 
+// Declare a signed 64-bit integer column.
 fn int64(text name, bool nullable) -> Field {
     Field(name, nullable, _Kind::Integer, list<Field>())
 }
 
+// Group named child fields into a struct column backed by a JSON object.
 fn record(text name, list<Field> children, bool nullable) -> Field {
     Field(name, nullable, _Kind::Record, children)
 }
 
+// Declare a list column with 64-bit offsets and a shared schema for every element.
 fn large_list(text name, Field item, bool nullable) -> Field {
     Field(name, nullable, _Kind::Sequence, [item])
 }
@@ -63,6 +69,7 @@ host fn parse_row(text source) -> result<json.Value>;
 enum _Cell { Empty, Flag(bool), Integer(i64), String(text), Children(list<_Cell>) }
 enum _Work { Visit(Field, option<json.Value>), Finish(int) }
 
+// Convert a JSON row to schema-checked cells using an explicit traversal stack.
 fn _row(list<Field> fields, text source) -> result<_Cell> {
     let root = parse_row(source)?;
     let mut todo = [_Work::Visit(record("$", fields, false), some(root))];
@@ -133,6 +140,7 @@ fn _row(list<Field> fields, text source) -> result<_Cell> {
 struct _Window(int offset, int count, option<int> previous, option<int> next,
                list<int> indices);
 
+// Check the selected column names and bound the row window against the available data.
 fn _window(int offset, int limit, int total, list<text> names, list<text> available)
     -> result<_Window> {
     let mut selected = set<text>();
@@ -186,8 +194,10 @@ fn _scaled(text value, int places, bool expand) -> text {
     sign + text.take_chars(digits, split) + "." + text.drop_chars(digits, split)
 }
 
+// Obtain the number spelling for a decoded floating-point value of the specified width.
 host fn number(int bits, bool single) -> text;
 
+// Format a sequence of decoded column values as one JSON result.
 fn _render(list<_Part> parts) -> result<text> {
     let mut output = list<text>();
     let mut comma = false;
@@ -261,21 +271,29 @@ struct RowGroup(int start, int rows, int compressed_bytes, int uncompressed_byte
 struct FileInfo(int rows, list<Column> columns, list<RowGroup> groups);
 struct Page(int offset, int total, list<text> rows, option<int> previous, option<int> next);
 
+// Hand the schema and rows to the host file writer.
 host fn store(path file, list<Field> fields, list<text> rows, int mode) -> result<unit>;
+// Load the file's row count, column descriptions and group metadata.
 host fn metadata(path file) -> result<(int, list<Column>, list<(int, int, int)>)>;
+// Retrieve text values for the selected columns.
 host fn strings(path file, list<text> names) -> result<list<text>>;
+// Fetch one projected page from the specified row offset and limit.
 host fn fetch(path file, int offset, int limit, list<text> names) -> result<(_Window, int, list<text>)>;
 
+// Write strict JSON rows to a staged Zstandard-compressed Parquet file with default creation
+// mode `0o600`.
 fn write(path path, list<Field> fields, list<text> rows) -> result<unit> {
     write_with_mode(path, fields, rows, 0o600)
 }
 
+// Publish a Parquet file using an explicit creation mode from `0o000` through `0o777`.
 fn write_with_mode(path path, list<Field> fields, list<text> rows, int mode) -> result<unit> {
     if mode > 0o777 { return err("invalid file mode"); }
     _schema(fields)?;
     store(path, fields, rows, mode)
 }
 
+// Read the footer and schema without decoding rows.
 fn inspect(path path) -> result<FileInfo> {
     let (rows, columns, sizes) = metadata(path)?;
     let mut groups = list<RowGroup>();
@@ -313,6 +331,8 @@ fn required_text_row(path path, list<text> names) -> result<list<text>> {
     ok(output)
 }
 
+// `read_page(file, offset, limit, columns)` reads up to `limit` rows starting at the zero-based
+// `offset`.
 fn read_page(path path, int offset, int limit, list<text> columns) -> result<Page> {
     if limit == 0 { return err("page size must be positive"); }
     let (window, total, rows) = fetch(path, offset, limit, columns)?;

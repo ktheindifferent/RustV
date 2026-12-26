@@ -23,26 +23,32 @@ fn _var(int n) -> bytes {
     option_unwrap_or(buf.from_octets(digits),b"")
 }
 
+// Zigzag-encode a nonnegative integer as a compact protocol varint.
 fn _pos(int value) -> bytes { _var(value << 1) }
 
+// Prefix UTF-8 field data with its byte count.
 fn _blob(text value) -> bytes {
     let data = encoding.bytes(value);
     buf.concat(_var(buf.len(data)),data)
 }
 
+// Encode a compact list header, using a separate count for long lists.
 fn _vector(int count, int tag) -> bytes {
     if count<15 { return _var_byte((count << 4) | tag); }
     buf.concat(_var_byte(240 | tag),_var(count))
 }
 
+// Write a single header octet, falling back to empty bytes if out of range.
 fn _var_byte(int value) -> bytes {
     option_unwrap_or(buf.from_octets([value]),b"")
 }
 
+// Combine a compact list header with already encoded items.
 fn _sequence(int tag, list<bytes> items) -> bytes {
     buf.concat(_vector(list_len(items),tag),buf.join(items,b""))
 }
 
+// Walk fields in schema order to plan leaf paths, levels and type metadata.
 fn _layout(list<Field> fields) -> result<_Layout> {
     let mut todo = list<_Build>();
     let mut n = list_len(fields);

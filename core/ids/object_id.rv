@@ -13,6 +13,8 @@ copy ord struct ObjectId(private int seconds, private int suffix);
 // All threads of a process must share the same counter.
 host fn object_state() -> task.Slot<(int, int)>;
 
+// Increment the low 24-bit ObjectId counter within a process and reseed the suffix on process
+// changes.
 fn _suffix(int process, option<(int, int)> prior) -> int {
     if let some(pair) = prior {
         let (owner, last) = pair;
@@ -25,6 +27,8 @@ fn _suffix(int process, option<(int, int)> prior) -> int {
     random.int()
 }
 
+// Create a BSON ObjectId with four bytes of Unix seconds, five random bytes shared by the
+// process and a three-byte counter.
 fn object_id() -> ObjectId {
     let slot = object_state();
     let process = env.process_id();
@@ -41,6 +45,7 @@ fn object_id() -> ObjectId {
     }
 }
 
+// Extract the original 12 bytes, including the timestamp prefix.
 fn object_bytes(ObjectId value) -> bytes {
     let mut octets = list<int>();
     for i in 0..4 { push(octets, (value.seconds >> (24 - 8 * i)) & 255); }
@@ -48,6 +53,7 @@ fn object_bytes(ObjectId value) -> bytes {
     option_unwrap_or(buf.from_octets(octets), b"")
 }
 
+// Rebuild an ObjectId from exactly 12 bytes. Any other buffer length fails.
 fn object_from_bytes(bytes bytes) -> result<ObjectId> {
     if buf.len(bytes) != 12 { return err("expected a 12-byte ObjectId"); }
     let mut seconds = 0;
@@ -57,10 +63,13 @@ fn object_from_bytes(bytes bytes) -> result<ObjectId> {
     ok(ObjectId(seconds, suffix))
 }
 
+// Convert the embedded Unix seconds to milliseconds.
 fn object_ms(ObjectId value) -> int { value.seconds * 1000 }
 
+// Format the 12-byte ObjectId as 24 lowercase hexadecimal characters.
 fn object_text(ObjectId value) -> text { encoding.hex(object_bytes(value)) }
 
+// Parse a hexadecimal ObjectId using either letter case.
 fn parse_object(text text) -> result<ObjectId> {
     let size = utf8.byte_len(text);
     let prefix = "BSON error. Kind: An ObjectId-related error occurred: ";

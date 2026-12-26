@@ -29,17 +29,20 @@ fn factor_8888(int src, int dst, int a) -> int {
     return ((high >> 8) | (high >> 32)) & 0xffffffff;
 }
 
+// Blend a four-byte source using the alpha field at the given shift.
 fn over_8888(int src, int dst, int shift) -> int {
     let a = (src >> shift) & 255;
     return factor_8888(src | (255 << shift), dst, a);
 }
 
+// Extract and blend separately positioned channels with destination fill bits.
 fn over_channels(int src, int dst, Repack op) -> int {
     let a = (src >> op.src.a) & 255;
     let color = swizzle_pixel(src, op.src, op.dst) | (255 << op.dst.a);
     return factor_8888(color, dst, a) | op.fill;
 }
 
+// Blend source color into the destination's RGB565 channels.
 fn over_565(int src, int dst, ColorShifts s) -> int {
     let a = (src >> s.a) & 255;
     let r = indexed_lane(src >> s.r, wide_byte(dst >> 11, 5), a);
@@ -48,10 +51,12 @@ fn over_565(int src, int dst, ColorShifts s) -> int {
     return ((r & 248) << 8) | ((g & 252) << 3) | (b >> 3);
 }
 
+// Fade RGB channels by a constant factor and set opaque alpha.
 fn fade_888(int src, int dst, int a) -> int {
     return factor_8888(src, dst, a) | 0xff000000;
 }
 
+// Average two packed RGB colors without carrying between channels.
 fn halfway_888(int src, int dst, int unused) -> int {
     return (((src & 0xfefefe) + (dst & 0xfefefe)) >> 1) + (src & dst & 0x010101) + 0xff000000;
 }
@@ -65,6 +70,7 @@ fn factor_16(int source, int target, int amount, int mask) -> int {
     return (v | (v >> 16)) & 65535;
 }
 
+// Blend a source with five-bit opacity into a packed sixteen-bit color.
 fn over_16(int word, int old, int mask) -> int {
     let a = word >> 27;
     if a == 0 { return old; }
@@ -77,14 +83,17 @@ fn over_16(int word, int old, int mask) -> int {
 
 copy struct Fade16(int amount, int mask);
 
+// Blend sixteen-bit colors using the configured amount and component mask.
 fn fade_16(int src, int dst, Fade16 c) -> int {
     return factor_16(src, dst, c.amount, c.mask);
 }
 
+// Average two masked sixteen-bit pixels with low-bit correction.
 fn halfway_16(int src, int dst, int mask) -> int {
     return (((src & mask) + (dst & mask)) >> 1) + (src & dst & (65535 ^ mask));
 }
 
+// Select and execute a specialized alpha blit for compatible layouts.
 fn alpha_fast(native.View src, SdlRows from, native.View sf, BlitFormat s,
               native.Buffer dst, SdlRows to, native.View df, BlitFormat d,
               bool pixel, int alpha, bool sse2) -> bool {
@@ -140,6 +149,7 @@ fn alpha_fast(native.View src, SdlRows from, native.View sf, BlitFormat s,
     return true;
 }
 
+// Validate source and destination layouts and run the alpha copy operation.
 export fn sdl_blit_alpha(native.View src, SdlRows from, native.View sf,
                          native.Buffer dst, SdlRows to, native.View df,
                          native.View colors, native.View map, SdlCopy op, bool sse2) -> bool {

@@ -20,6 +20,7 @@ eq struct Packet(Kind kind, int id, bool duplicate, bool session_present,
     option<Options> connection, option<Message> message, list<(text, int)> filters,
     list<int> codes);
 
+// Check MQTT string byte length and prohibited code points.
 fn _check_text(text value) -> result<unit> {
     if text.byte_len(value) > 65535 {
         return err("MQTT string exceeds 65535 bytes");
@@ -32,6 +33,7 @@ fn _check_text(text value) -> result<unit> {
     ok(())
 }
 
+// Validate a nonempty publication topic without subscription wildcards.
 fn _topic(text name) -> result<unit> {
     _check_text(name)?;
     if name == "" || text_contains(name, "+") || text_contains(name, "#") {
@@ -40,6 +42,7 @@ fn _topic(text name) -> result<unit> {
     ok(())
 }
 
+// Validate the topic filter's wildcard placement and return its levels.
 fn _filter(text pattern) -> result<list<text>> {
     _check_text(pattern)?;
     if pattern == "" {
@@ -55,6 +58,7 @@ fn _filter(text pattern) -> result<list<text>> {
     ok(levels)
 }
 
+// Match case-sensitive topic levels.
 fn topic_matches(text pattern, text name) -> result<bool> {
     let filter = _filter(pattern)?;
     _topic(name)?;
@@ -73,14 +77,17 @@ fn topic_matches(text pattern, text name) -> result<bool> {
     ok(list_len(filter) == list_len(levels))
 }
 
+// Convert constructed packet octets into a byte string.
 fn _octets(list<int> numbers) -> bytes {
     option_unwrap_or(buf.from_octets(numbers), b"")
 }
 
+// Encode a 16-bit field most significant byte first.
 fn _pair(int n) -> bytes {
     _octets([n >> 8, n & 255])
 }
 
+// Require a nonzero packet identifier that fits in two bytes.
 fn _check_identifier(int id) -> result<unit> {
     if id == 0 || id > 65535 {
         return err("expected a nonzero 16-bit packet identifier");
@@ -88,11 +95,13 @@ fn _check_identifier(int id) -> result<unit> {
     ok(())
 }
 
+// Validate and encode a packet identifier as two network-order bytes.
 fn _identifier(int id) -> result<bytes> {
     _check_identifier(id)?;
     ok(_pair(id))
 }
 
+// Prefix a binary field with its checked 16-bit byte length.
 fn _binary(bytes data) -> result<bytes> {
     let n = buf.len(data);
     if n > 65535 {
@@ -101,11 +110,13 @@ fn _binary(bytes data) -> result<bytes> {
     ok(buf.concat(_pair(n), data))
 }
 
+// Validate MQTT text and encode the length and UTF-8 data.
 fn _string(text value) -> result<bytes> {
     _check_text(value)?;
     _binary(encoding.bytes(value))
 }
 
+// Check the aggregate payload length and construct the fixed header and packet body.
 fn _wrap(int first, list<bytes> parts) -> result<bytes> {
     let mut length = 0;
     for part in parts {
@@ -123,10 +134,12 @@ fn _wrap(int first, list<bytes> parts) -> result<bytes> {
     ok(buf.concat(_octets(header), buf.join(parts, b"")))
 }
 
+// Select a flag mask when the associated Boolean is true.
 fn _bit(bool set, int mask) -> int {
     if set { mask } else { 0 }
 }
 
+// Encode the protocol name, level 4, flags, keepalive and supplied fields.
 fn connect(Options settings) -> result<bytes> {
     if settings.client_id == "" && !settings.clean {
         return err("a persistent session needs a client id");
@@ -160,6 +173,7 @@ fn connect(Options settings) -> result<bytes> {
     _wrap(16, parts)
 }
 
+// Encode a session-present flag and a result code from 0 to 5.
 fn connack(bool session_present, int code) -> result<bytes> {
     if code > 5 || session_present && code != 0 {
         return err("invalid connection acknowledgement");
@@ -182,6 +196,7 @@ fn _check_publication(Message value, int id, bool duplicate) -> result<unit> {
     ok(())
 }
 
+// Encode a message with its packet identifier and duplicate flag.
 fn publish(Message value, int id, bool duplicate) -> result<bytes> {
     _check_publication(value, id, duplicate)?;
     let mut parts = [_string(value.topic)?];
@@ -193,6 +208,7 @@ fn publish(Message value, int id, bool duplicate) -> result<bytes> {
     _wrap(first, parts)
 }
 
+// Encode an acknowledgement carrying only an identifier.
 fn receipt(Kind kind, int id) -> result<bytes> {
     let first = match kind {
         Kind::PubAck { 64 }
@@ -205,6 +221,7 @@ fn receipt(Kind kind, int id) -> result<bytes> {
     _wrap(first, [_identifier(id)?])
 }
 
+// Enforce the nonempty list and maximum item count for packet entries.
 fn _count(int n) -> result<unit> {
     if n == 0 || n > MAX_ITEMS {
         return err("expected 1 to 4096 entries");
@@ -212,6 +229,7 @@ fn _count(int n) -> result<unit> {
     ok(())
 }
 
+// Encode a nonzero identifier and 1 to 4,096 filter and maximum QoS pairs.
 fn subscribe(int id, list<(text, int)> filters) -> result<bytes> {
     _count(list_len(filters))?;
     let mut parts = [_identifier(id)?];
@@ -231,6 +249,7 @@ fn subscribe(int id, list<(text, int)> filters) -> result<bytes> {
     _wrap(130, parts)
 }
 
+// Encode 1 to 4,096 result codes. A code of 0, 1 or 2 grants that QoS.
 fn suback(int id, list<int> codes) -> result<bytes> {
     _count(list_len(codes))?;
     for code in codes {
@@ -241,6 +260,7 @@ fn suback(int id, list<int> codes) -> result<bytes> {
     _wrap(144, [_identifier(id)?, _octets(codes)])
 }
 
+// Encode an identifier and 1 to 4,096 filters.
 fn unsubscribe(int id, list<text> filters) -> result<bytes> {
     _count(list_len(filters))?;
     let mut parts = [_identifier(id)?];
@@ -256,10 +276,14 @@ fn unsubscribe(int id, list<text> filters) -> result<bytes> {
     _wrap(162, parts)
 }
 
+// Encode an MQTT PINGREQ control packet.
 fn ping() -> bytes { hex"c000" }
+// Encode an MQTT PINGRESP control packet.
 fn pong() -> bytes { hex"d000" }
+// Encode a graceful DISCONNECT before closing a client connection.
 fn disconnect() -> bytes { hex"e000" }
 
+// Validate fixed-header flags and select the control packet kind.
 fn _kind(int first) -> result<Kind> {
     let code = first >> 4;
     let flags = first & 15;
@@ -283,10 +307,12 @@ fn _kind(int first) -> result<Kind> {
     ok(kinds[code - 1])
 }
 
+// Read a 16-bit network-order field or report truncated input.
 fn _read_pair(bytes body, int offset) -> result<int> {
     option_ok_or(encoding.read_uint_be(body, offset, 2), "missing 16-bit MQTT field")
 }
 
+// Read a length-prefixed binary field and return the next byte offset.
 fn _read_binary(bytes body, int offset) -> result<(bytes, int)> {
     let n = _read_pair(body, offset)?;
     let end = offset + 2 + n;
@@ -296,6 +322,7 @@ fn _read_binary(bytes body, int offset) -> result<(bytes, int)> {
     ok((body[(offset + 2)..end], end))
 }
 
+// Decode and validate a length-prefixed UTF-8 string and advance the cursor.
 fn _read_string(bytes body, int offset) -> result<(text, int)> {
     let (data, next) = _read_binary(body, offset)?;
     let value = encoding.text(data)?;
@@ -303,6 +330,7 @@ fn _read_string(bytes body, int offset) -> result<(text, int)> {
     ok((value, next))
 }
 
+// Read a packet identifier and reject the reserved zero value.
 fn _read_id(bytes body, int offset) -> result<int> {
     let n = _read_pair(body, offset)?;
     if n == 0 {
@@ -311,6 +339,7 @@ fn _read_id(bytes body, int offset) -> result<int> {
     ok(n)
 }
 
+// Parse the CONNECT protocol header, options and optional credentials and will.
 fn _settings(bytes body) -> result<Options> {
     let n = buf.len(body);
     if n < 12 || body[0..7] != hex"00044d51545404" {
@@ -354,6 +383,7 @@ fn _settings(bytes body) -> result<Options> {
     ok(Options(client_id, clean, keep, username, password, will))
 }
 
+// Decode a packet according to its fixed header and validate the body for that kind.
 fn _decode(int first, bytes body) -> result<Packet> {
     let kind = _kind(first)?;
     let mut packet = Packet(kind, 0, false, false, none(), none(), list<(text, int)>(), list<int>());
@@ -425,6 +455,8 @@ eq struct Decoder(private int limit, private int first, private int length,
     private int scale, private list<int> body);
 eq struct Batch(Decoder next, list<Packet> packets);
 
+// Set a maximum remaining length up to 1 MiB. The reader checks the bound as length bytes
+// arrive.
 fn decoder(int limit) -> result<Decoder> {
     if limit > LIMIT {
         return err("MQTT remaining length limit exceeds one MiB");
@@ -432,6 +464,7 @@ fn decoder(int limit) -> result<Decoder> {
     ok(Decoder(limit, 0, 0, 1, list<int>()))
 }
 
+// Check the declared remaining length against the control packet type.
 fn _length(int first, int n) -> result<unit> {
     let code = first >> 4;
     if code >= 12 && n != 0 || code == 1 && n < 12 ||
@@ -442,6 +475,7 @@ fn _length(int first, int n) -> result<unit> {
     ok(())
 }
 
+// Feed up to 1 MiB plus five header bytes.
 fn feed(mut Decoder state, bytes input) -> result<Batch> {
     if buf.len(input) > LIMIT + 5 {
         return err("MQTT read exceeds one MiB plus header");
@@ -485,6 +519,7 @@ fn feed(mut Decoder state, bytes input) -> result<Batch> {
     ok(Batch(state, packets))
 }
 
+// Return an error if the stream ends inside a header or payload.
 fn finish(Decoder state) -> result<unit> {
     if state.first != 0 {
         return err("truncated MQTT packet");
@@ -492,6 +527,8 @@ fn finish(Decoder state) -> result<unit> {
     ok(())
 }
 
+// Decode exactly one complete packet. Reject invalid flags, nonminimal lengths, invalid UTF-8
+// strings, bad identifiers and extra bytes.
 fn parse(bytes data) -> result<Packet> {
     let batch = feed(decoder(LIMIT)?, data)?;
     finish(batch.next)?;
@@ -512,6 +549,7 @@ eq struct Client(private Options settings, private Phase status, private int nex
     private int stored, private int now, private int sent, private option<int> ping_at);
 eq struct Step(Client client, list<bytes> writes, list<Message> deliveries, int issued, int completed);
 
+// Assemble a client step and update the last-send time when it contains outgoing bytes.
 fn _step(mut Client client, list<bytes> writes) -> Step {
     if list_len(writes) > 0 {
         client.sent = client.now;
@@ -519,6 +557,7 @@ fn _step(mut Client client, list<bytes> writes) -> Step {
     Step(client, writes, list<Message>(), 0, 0)
 }
 
+// Require an online session and advance its monotonic clock.
 fn _check(mut Client client, int now) -> result<Client> {
     if now < client.now {
         return err("MQTT clock must be monotonic");
@@ -530,6 +569,7 @@ fn _check(mut Client client, int now) -> result<Client> {
     ok(client)
 }
 
+// Create a connecting client and emit CONNECT.
 fn start(Options options, int now) -> result<Step> {
     let hello = connect(options)?;
     let client = Client(options, Phase::Connecting, 1, list<_Pending>(),
@@ -537,14 +577,17 @@ fn start(Options options, int now) -> result<Step> {
     ok(_step(client, [hello]))
 }
 
+// Inspect whether the client is connecting, online or closed.
 fn phase(Client client) -> Phase {
     client.status
 }
 
+// Count outstanding outgoing requests and incoming QoS 2 publications separately.
 fn in_flight(Client client) -> (int, int) {
     (list_len(client.outgoing), map_len(client.incoming))
 }
 
+// Locate a pending outgoing exchange by packet identifier.
 fn _find(Client client, int id) -> option<int> {
     for i, item in client.outgoing {
         if item.id == id { return some(i); }
@@ -552,10 +595,12 @@ fn _find(Client client, int id) -> option<int> {
     none()
 }
 
+// Increment a packet identifier, wrapping from 65,535 to one.
 fn _next(int current) -> int {
     if current == 65535 { 1 } else { current + 1 }
 }
 
+// Find a free nonzero identifier within the client's in-flight request limit.
 fn _free(Client client) -> result<int> {
     if list_len(client.outgoing) >= 256 {
         return err("too many unacknowledged requests");
@@ -567,10 +612,13 @@ fn _free(Client client) -> result<int> {
     ok(id)
 }
 
+// Count the retained topic and payload bytes of a message.
 fn _cost(Message value) -> int {
     text.byte_len(value.topic) + buf.len(value.payload)
 }
 
+// Enforce the in-flight storage budget, queue the exchange and report the issued packet
+// identifier.
 fn _queue(mut Client state, _Pending item, bytes data) -> result<Step> {
     if let some(message) = item.message {
         state.stored += _cost(message);
@@ -585,6 +633,8 @@ fn _queue(mut Client state, _Pending item, bytes data) -> result<Step> {
     ok(result_step)
 }
 
+// Queue a publication, retaining a packet identifier for QoS 1 and 2 until the exchange
+// completes.
 fn send(Client client, Message value, int now) -> result<Step> {
     let state = _check(client, now)?;
     if value.qos == 0 {
@@ -596,6 +646,7 @@ fn send(Client client, Message value, int now) -> result<Step> {
     _queue(state, _Pending(id, expected, some(value), list<int>()), data)
 }
 
+// Queue a subscription and report the packet identifier for its pending SUBACK.
 fn watch(Client client, list<(text, int)> filters, int now) -> result<Step> {
     let state = _check(client, now)?;
     let id = _free(state)?;
@@ -605,6 +656,7 @@ fn watch(Client client, list<(text, int)> filters, int now) -> result<Step> {
     _queue(state, _Pending(id, Kind::SubAck, none(), requested), data)
 }
 
+// Queue an unsubscribe request and retain its identifier until UNSUBACK.
 fn unwatch(Client client, list<text> filters, int now) -> result<Step> {
     let state = _check(client, now)?;
     let id = _free(state)?;
@@ -612,6 +664,7 @@ fn unwatch(Client client, list<text> filters, int now) -> result<Step> {
     _queue(state, _Pending(id, Kind::UnsubAck, none(), list<int>()), data)
 }
 
+// Check keepalive even when no incoming packet arrives.
 fn advance(Client client, int now) -> result<Step> {
     let mut state = _check(client, now)?;
     let interval = state.settings.keep_alive * 1000;
@@ -628,12 +681,14 @@ fn advance(Client client, int now) -> result<Step> {
     ok(_step(state, list<bytes>()))
 }
 
+// Emit DISCONNECT and mark the client closed.
 fn stop(Client client, int now) -> result<Step> {
     let mut state = _check(client, now)?;
     state.status = Phase::Closed;
     ok(_step(state, [disconnect()]))
 }
 
+// On a new stream, send CONNECT and start a new decoder.
 fn reconnect(mut Client client, int now) -> result<Step> {
     if now < client.now {
         return err("MQTT clock must be monotonic");
@@ -657,6 +712,7 @@ fn reconnect(mut Client client, int now) -> result<Step> {
     ok(_step(client, [hello]))
 }
 
+// Validate the connection acknowledgement and schedule any required retransmissions.
 fn _welcome(mut Client state, Packet event) -> result<Step> {
     if event.kind != Kind::ConnAck || list_len(event.codes) != 1 {
         return err("expected one connection acknowledgement");
@@ -688,6 +744,7 @@ fn _welcome(mut Client state, Packet event) -> result<Step> {
     ok(_step(state, writes))
 }
 
+// Process an incoming publication according to its delivery level and duplicate status.
 fn _incoming(mut Client state, Packet event) -> result<Step> {
     let message = option_ok_or(event.message, "missing PUBLISH message")?;
     _check_publication(message, event.id, event.duplicate)?;
@@ -718,6 +775,7 @@ fn _incoming(mut Client state, Packet event) -> result<Step> {
     ok(result_step)
 }
 
+// Release a pending QoS 2 message at most once and generate its completion response.
 fn _release(mut Client state, int id) -> result<Step> {
     let mut values = list<Message>();
     if let some(message) = map_take(state.incoming, id) {
@@ -730,6 +788,7 @@ fn _release(mut Client state, int id) -> result<Step> {
     ok(result_step)
 }
 
+// Match an acknowledgement with an outstanding exchange and advance or finish it.
 fn _ack(mut Client state, Packet event) -> result<Step> {
     let i = option_ok_or(_find(state, event.id), "unknown MQTT packet identifier")?;
     let item = state.outgoing[i];
@@ -759,6 +818,7 @@ fn _ack(mut Client state, Packet event) -> result<Step> {
     ok(result_step)
 }
 
+// Process a decoded broker packet.
 fn receive(mut Client client, Packet event, int now) -> result<Step> {
     if now < client.now {
         return err("MQTT clock must be monotonic");

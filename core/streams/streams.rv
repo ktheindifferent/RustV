@@ -5,11 +5,14 @@ use std bytes as buf;
 use std io;
 
 trait Reader {
+    // Read up to the requested number of bytes and return the next reader state.
     fn read(self, int size) -> result<(bytes, Self)>;
 }
 
 trait Writer {
+    // Write a byte sequence and return the updated writer state.
     fn write(self, bytes data) -> result<Self>;
+    // Return the writer unchanged when it has no pending output.
     fn flush(self) -> result<Self> { ok(self) }
 }
 
@@ -19,6 +22,7 @@ struct Memory(bytes data, int offset);
 struct Sink(list<bytes> parts);
 
 impl Reader for Input {
+    // Read the next chunk through the shared input handle.
     fn read(self, int size) -> result<(bytes, Self)> {
         let chunk = io.read_chunk(self.handle, size)?;
         ok((chunk, self))
@@ -26,21 +30,27 @@ impl Reader for Input {
 }
 
 impl Writer for Output {
+    // Write all supplied bytes through the output handle.
     fn write(self, bytes data) -> result<Self> {
         io.write(self.handle, data)?;
         ok(self)
     }
+    // Flush pending bytes on the underlying output handle.
     fn flush(self) -> result<Self> {
         io.flush(self.handle)?;
         ok(self)
     }
 }
 
+// Open a memory cursor at offset zero.
 fn from_bytes(bytes data) -> Memory { Memory(data, 0) }
+// Create an empty in-memory writer. Keep the return value of each `write`.
 fn sink() -> Sink { Sink(list<bytes>()) }
+// Join the parts of a sink into one byte buffer.
 fn contents(Sink output) -> bytes { buf.join(output.parts, b"") }
 
 impl Reader for Memory {
+    // Consume a bounded slice and advance the memory reader's offset.
     fn read(self, int size) -> result<(bytes, Self)> {
         if size == 0 || size > 16777216 { return err("invalid read size"); }
         let end = buf.len(self.data);
@@ -53,6 +63,7 @@ impl Reader for Memory {
 }
 
 impl Writer for Sink {
+    // Retain nonempty byte chunks in the in-memory sink.
     fn write(mut self, bytes data) -> result<Self> {
         if buf.len(data) != 0 { push(self.parts, data); }
         ok(self)
@@ -67,6 +78,7 @@ fn read_chunk<R: Reader>(R source, int size) -> result<(bytes, R)> {
     ok((part, next))
 }
 
+// Return precisely the requested number of bytes and the advanced reader.
 fn read_exact<R: Reader>(mut R source, int size) -> result<(bytes, R)> {
     if size > 16777216 { return err("invalid read size"); }
     let mut left = size;
@@ -85,12 +97,14 @@ fn read_exact<R: Reader>(mut R source, int size) -> result<(bytes, R)> {
 
 struct BufferedReader<R: Reader>(R source, int capacity, bytes pending, int offset);
 
+// Read ahead by up to the given capacity for small requests.
 fn buffer_reader<R: Reader>(R source, int capacity) -> result<BufferedReader<R>> {
     if capacity == 0 || capacity > 16777216 { return err("invalid read buffer capacity"); }
     ok(BufferedReader(source, capacity, b"", 0))
 }
 
 impl<R: Reader> Reader for BufferedReader<R> {
+    // Serve a bounded read using buffered bytes and the underlying reader.
     fn read(self, int size) -> result<(bytes, Self)> {
         if size == 0 || size > 16777216 { return err("invalid read size"); }
         let cap = self.capacity;
@@ -118,12 +132,14 @@ impl<R: Reader> Reader for BufferedReader<R> {
 
 struct BufferedWriter<W: Writer>(W output, int capacity, list<bytes> parts, int count);
 
+// Accumulate small writes until they reach the given threshold, from 1 through 16,777,216 bytes.
 fn buffer_writer<W: Writer>(W output, int capacity) -> result<BufferedWriter<W>> {
     if capacity == 0 || capacity > 16777216 { return err("invalid write buffer capacity"); }
     ok(BufferedWriter(output, capacity, list<bytes>(), 0))
 }
 
 impl<W: Writer> Writer for BufferedWriter<W> {
+    // Buffer bytes up to capacity and forward overflow to the wrapped writer.
     fn write(mut self, bytes data) -> result<Self> {
         let cap = self.capacity;
         if cap == 0 || cap > 16777216 { return err("invalid write buffer capacity"); }
@@ -143,6 +159,7 @@ impl<W: Writer> Writer for BufferedWriter<W> {
         buffer_writer(self.output.write(joined)?, cap)
     }
 
+    // Drain the pending buffer before flushing the underlying writer.
     fn flush(self) -> result<Self> {
         let mut inner = self.output;
         if list_len(self.parts) != 0 { inner = inner.write(buf.join(self.parts, b""))?; }
@@ -168,6 +185,7 @@ fn pump<R: Reader, W: Writer>(mut R source, mut W output, int limit) -> result<T
     ok(Transfer(source, output, count))
 }
 
+// Copy through end of input and flush the final writer, including for empty input.
 fn transfer<R: Reader, W: Writer>(R source, W output) -> result<Transfer<R, W>> {
     let done = pump(source, output, 18446744073709551615)?;
     if done.count == 18446744073709551615 { return err("transfer exceeds byte counter"); }

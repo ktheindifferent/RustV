@@ -18,38 +18,48 @@ eq struct _Popup(layout.Rect bounds, list<Command> items, list<text> labels, int
 eq struct Desktop(private layout.Rect screen, private int row, private list<Layer> stack,
     private option<_Popup> popup, private option<Command> chosen, private option<Layer> closed);
 
+// Check that a nonempty desktop can display a complete menu row.
 fn _desktop_area(layout.Rect screen, int row) -> bool {
     layout.valid(screen) && screen.width != 0 && row != 0 && screen.height >= row
 }
 
+// Start a desktop with a root view and space for at least one popup row.
 fn desktop(View root, layout.Rect screen, int row) -> result<Desktop> {
     if !_desktop_area(screen,row) { return err("screen must fit at least one menu row"); }
     ok(Desktop(screen,row,[Layer("",_release_view(root))],none(),none(),none()))
 }
 
+// Return all layers in paint order, starting with the root.
 fn layers(Desktop d) -> list<Layer> { d.stack }
+// Return the top layer of the dialog stack. The root layer has an empty name.
 fn front(Desktop d) -> Layer { d.stack[list_len(d.stack)-1] }
+// Read the layer just closed by `ui.close_dialog` or Escape.
 fn closed(Desktop d) -> option<Layer> { d.closed }
+// Read the command accepted in the most recent update, including an accepted choice.
 fn chosen(Desktop d) -> option<Command> { d.chosen }
 
+// Clear results from the previous desktop interaction.
 fn _turn(mut Desktop d) -> Desktop {
     d.closed = none();
     d.chosen = none();
     d
 }
 
+// Replace the front layer's view while preserving its name.
 fn _front(mut Desktop d, View v) -> Desktop {
     let i = list_len(d.stack)-1;
     d.stack[i] = Layer(d.stack[i].name,v);
     d
 }
 
+// Close any menu, release pointer capture and clear transient actions.
 fn cancel(mut Desktop d) -> Desktop {
     d = _turn(d);
     d.popup = none();
     _front(d,_release_view(front(d).view))
 }
 
+// Change the screen rectangle and menu row height.
 fn desktop_resize(Desktop prev, layout.Rect screen, int row) -> result<Desktop> {
     if !_desktop_area(screen,row) { return err("screen must fit at least one menu row"); }
     let mut d = cancel(prev);
@@ -58,10 +68,12 @@ fn desktop_resize(Desktop prev, layout.Rect screen, int row) -> result<Desktop> 
     ok(d)
 }
 
+// Install a replacement view in the current layer.
 fn set_front(Desktop d, View v) -> Desktop {
     _front(cancel(d),_release_view(v))
 }
 
+// Place a named view on top.
 fn push_dialog(Desktop prev, text name, View content) -> result<Desktop> {
     if text.trim(name) == "" { return err("expected a dialog name"); }
     if list_len(prev.stack) > 16 { return err("at most 16 nested dialogs"); }
@@ -78,6 +90,7 @@ fn push_dialog(Desktop prev, text name, View content) -> result<Desktop> {
     ok(d)
 }
 
+// Close the front dialog, restoring its parent.
 fn close_dialog(Desktop prev) -> result<Desktop> {
     let count = list_len(prev.stack);
     if count == 1 { return err("the root view cannot be closed"); }
@@ -98,6 +111,7 @@ fn _enclose(option<layout.Rect> previous, layout.Rect r) -> option<layout.Rect> 
     some(layout.Rect(left,top,x-left,y-top))
 }
 
+// Find the smallest rectangle around the outer panes and fixed controls.
 fn view_bounds(View v) -> option<layout.Rect> {
     let mut bounds = none::<layout.Rect>();
     for node in v.nodes {
@@ -133,6 +147,7 @@ fn _menu_area(Desktop d, layout.Rect anchor, int width, int count) -> result<lay
     ok(layout.Rect(x,top-h,w,h))
 }
 
+// Move the active menu item and scroll it into the visible rows.
 fn _highlight(mut _Popup p, int index) -> _Popup {
     p.active = index;
     if index == ~0 { return p; }
@@ -141,6 +156,7 @@ fn _highlight(mut _Popup p, int index) -> _Popup {
     p
 }
 
+// Validate a popup and position it within the desktop.
 fn _menu_open(Desktop prev, layout.Rect anchor, int width, list<Command> items,
     option<text> selected, text field) -> result<Desktop> {
     let size = list_len(items);
@@ -165,11 +181,14 @@ fn _menu_open(Desktop prev, layout.Rect anchor, int width, list<Command> items,
     ok(d)
 }
 
+// Anchor 1 to 4,096 commands to a valid rectangle.
 fn open_menu(Desktop d, layout.Rect anchor, int width, list<Command> items,
     option<text> selected) -> result<Desktop> {
     _menu_open(d,anchor,width,items,selected,"")
 }
 
+// Focus and reveal an enabled choice field, then list its options in a menu of the requested
+// width.
 fn open_choices(Desktop d, text name, int width) -> result<Desktop> {
     let v = view_focus(front(d).view,some(name))?;
     let f = option_ok_or(forms.field(v.panel.data,name),"expected a choice field")?;
@@ -186,6 +205,7 @@ fn open_choices(Desktop d, text name, int width) -> result<Desktop> {
     _menu_open(_front(d,v),place.visible,width,items,highlight,name)
 }
 
+// Read the visible menu rows, the first row index, the total count and the menu bounds.
 fn popup(Desktop d) -> option<Menu> {
     let p = d.popup?;
     let mut rows = list<MenuRow>();
@@ -209,6 +229,7 @@ fn _seek(_Popup p, int start, bool back, text prefix) -> int {
     ~0
 }
 
+// Navigate to an eligible menu item by direction or list edge.
 fn _jump(mut _Popup p, bool back, bool edge) -> _Popup {
     let size = list_len(p.items);
     let mut start = if back { size-1 } else { 0 };
@@ -219,6 +240,7 @@ fn _jump(mut _Popup p, bool back, bool edge) -> _Popup {
     _highlight(p,_seek(p,start,back,""))
 }
 
+// Search menu labels by normalized text and reveal the match.
 fn _search(mut _Popup p, text input, int millis) -> _Popup {
     let term = text.lower(text.trim_start(input));
     if term == "" || text.char_count(term) > 256 { return p; }
@@ -241,6 +263,7 @@ fn _search(mut _Popup p, text input, int millis) -> _Popup {
     _highlight(p,index)
 }
 
+// Record an active menu choice and dismiss the popup.
 fn _choose(mut Desktop d, _Popup p) -> result<Desktop> {
     if p.active == ~0 { return ok(d); }
     let item = p.items[p.active];
@@ -256,6 +279,7 @@ fn _choose(mut Desktop d, _Popup p) -> result<Desktop> {
     ok(d)
 }
 
+// Handle input while the popup owns desktop interaction.
 fn _menu_input(mut Desktop d, mut _Popup p, Event input, int millis) -> result<Desktop> {
     let code = input.key;
     if code == Key::Escape { return ok(cancel(d)); }
@@ -325,11 +349,13 @@ fn _choice_at(View v, Event input) -> option<Control> {
     some(item)
 }
 
+// Look up the pointer target in the front view for caret calculations.
 fn desktop_target(Desktop d, Event input) -> option<Target> {
     if is_some(d.popup) { return none(); }
     view_target(front(d).view,input)
 }
 
+// Dispatch using the specified thumb inset for slider tracks, as in `ui.view_step_inset`.
 fn dispatch_inset(Desktop prev, Event input, int millis, int inset) -> result<Desktop> {
     let d = _turn(prev);
     if let some(p) = d.popup { return _menu_input(d,p,input,millis); }
@@ -343,6 +369,7 @@ fn dispatch_inset(Desktop prev, Event input, int millis, int inset) -> result<De
     ok(_front(d,view_step_inset(v,input,inset)?))
 }
 
+// Pass one event and the current time in milliseconds.
 fn dispatch(Desktop prev, Event input, int millis) -> result<Desktop> {
     dispatch_inset(prev,input,millis,0)
 }
@@ -369,6 +396,7 @@ fn _menu_shift(mut Desktop d, mut _Popup p, bool back, int count) -> Desktop {
     d
 }
 
+// Pass pointer coordinates, the horizontal and backward flags, and a distance in pixels.
 fn desktop_scroll(Desktop prev, int x, int y, bool horizontal, bool back, int pixels) -> Desktop {
     let d = _turn(prev);
     if let some(p) = d.popup {
@@ -378,6 +406,7 @@ fn desktop_scroll(Desktop prev, int x, int y, bool horizontal, bool back, int pi
     _front(d,view_scroll(front(d).view,x,y,horizontal,back,pixels))
 }
 
+// Move a menu by one visible page or send a page movement to the front view.
 fn desktop_page(Desktop prev, bool horizontal, bool back) -> Desktop {
     let d = _turn(prev);
     if let some(p) = d.popup {

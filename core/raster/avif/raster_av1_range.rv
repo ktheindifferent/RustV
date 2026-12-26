@@ -4,6 +4,7 @@
 // final entry after the cumulative probabilities is the update count.
 use native;
 
+// Initialize tile probability tables and range coder state.
 fn _av_begin(native.Buffer work, int start) {
     native.fill_u8(work, 0, native.capacity(work), 0);
     _av_defaults(work);
@@ -12,6 +13,7 @@ fn _av_begin(native.Buffer work, int start) {
     native.put_u64(work, 4832, start);
 }
 
+// Propagate a carry back through the emitted range bytes.
 fn _av_carry(native.Buffer out, int first, int pos) {
     if pos > native.capacity(out) { return; }
     let mut end = pos;
@@ -23,6 +25,7 @@ fn _av_carry(native.Buffer out, int first, int pos) {
     }
 }
 
+// Narrow the arithmetic interval and emit normalized leading bits.
 fn _av_interval(native.Buffer out, native.Buffer work, int range, int lo, int hi) {
     let table = native.view(work);
     let mut low = native.u64(table, 4800) + range - hi;
@@ -50,10 +53,12 @@ fn _av_interval(native.Buffer out, native.Buffer work, int range, int lo, int hi
     native.put_u64(work, 4816, bits);
 }
 
+// Compute the range split from a cumulative probability and symbol count.
 fn _av_cut(int range, int cdf, int remaining) -> int {
     (((range >> 8) * ((32768 - cdf) >> 6)) >> 1) + 4 * remaining
 }
 
+// Encode one binary choice by subdividing the current range.
 fn _av_binary(native.Buffer out, native.Buffer work, int prob, int bit) {
     let range = native.u64(native.view(work), 4808);
     let pivot = _av_cut(range, prob, 1);
@@ -61,6 +66,7 @@ fn _av_binary(native.Buffer out, native.Buffer work, int prob, int bit) {
     else { _av_interval(out, work, range, 0, pivot); }
 }
 
+// Write literal bits from most to least significant through the range coder.
 fn _av_literal(native.Buffer out, native.Buffer work, int value, int width) {
     let mut i = width;
     while i != 0 {
@@ -69,6 +75,7 @@ fn _av_literal(native.Buffer out, native.Buffer work, int value, int width) {
     }
 }
 
+// Encode a symbol and adapt its cumulative probability table.
 fn _av_symbol(native.Buffer out, native.Buffer work, int slot, int size, int value) {
     let table = native.view(work);
     let range = native.u64(table, 4808);

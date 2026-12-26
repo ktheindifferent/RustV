@@ -22,8 +22,11 @@ eq struct Kernel(private bytes code, private bytes constants, private bytes glob
     private int fault_setup, private int fault_report, private list<Function> functions, private bytes symbols);
 copy struct Summary(int entry, int code, int constants, int globals, int relocations);
 
+// Reserve a 4 MiB zeroed workspace, 256 KiB stack and 256 KiB memory map.
 fn defaults() -> Options { Options(4194304, 262144, 262144, false) }
 
+// Inspect the kernel entry RVA, page-padded code and constants, writable storage and count of
+// pointer fixups.
 fn summary(Kernel program) -> Summary {
     Summary(program.entry, buf.len(program.code), buf.len(program.constants),
         buf.len(program.globals), list_len(program.pointers))
@@ -32,6 +35,7 @@ fn summary(Kernel program) -> Summary {
 struct _Input(elf.Object obj, list<elf.Section> sections, int table,
     list<elf.Symbol> symbols, int entry);
 
+// Inspect a relocatable x86-64 ELF object for the requested entry.
 fn _inspect(bytes data, text entry) -> result<option<_Input>> {
     let obj = elf.parse(data)?;
     let h = elf.header(obj);
@@ -59,6 +63,7 @@ fn _inspect(bytes data, text entry) -> result<option<_Input>> {
     ok(some(_Input(obj, sections, table, symbols, found)))
 }
 
+// Select the object defining the named entry after validating its spelling.
 fn _select(bytes data, text name) -> result<_Input> {
     let label = encoding.bytes(name);
     if buf.len(label) == 0 || buf.len(label) > 255 || buf.contains(label, 0) {
@@ -92,11 +97,13 @@ fn _class(elf.Section s) -> result<int> {
     ok(2)
 }
 
+// Identify relocation kinds that require global offset table handling.
 fn _got(int kind) -> bool { kind == 9 || kind == 41 || kind == 42 }
 
 struct _Layout(list<int> bases, list<int> slots, int ro, int rw, int size,
     list<elf.Relocation> relocations);
 
+// Lay out object sections, symbol slots and relocations by protection class.
 fn _layout(_Input input, int base) -> result<_Layout> {
     let mut classes = list<int>();
     let mut bases = list<int>();
@@ -159,6 +166,7 @@ fn _external(text name) -> result<int> {
     err(f"unresolved freestanding symbol {name}")
 }
 
+// Resolve a symbol to its image address or a supported runtime stub.
 fn _resolve(_Input input, _Layout layout, int index) -> result<int> {
     let symbol = input.symbols[index];
     let i = symbol.section;
@@ -171,6 +179,7 @@ fn _resolve(_Input input, _Layout layout, int index) -> result<int> {
     ok(layout.bases[i] + symbol.value)
 }
 
+// Check relocation width and bounds and construct its patch.
 fn _relocate(_Input input, _Layout layout, elf.Relocation r, int symbol) -> result<b.Patch> {
     let address = layout.bases[r.target] + r.offset;
     let width = if r.kind == 1 || r.kind == 24 { 8 } else { 4 };
@@ -196,8 +205,10 @@ fn _relocate(_Input input, _Layout layout, elf.Relocation r, int symbol) -> resu
     b.signed(address, value, width, true)
 }
 
+// Place fault code after the optional device loader page.
 fn _fault_start(bool devices) -> int { if devices { CODE+PAGE } else { CODE } }
 
+// Resolve an optional named callback to a linked code address.
 fn _callback(_Input input, _Layout layout, int start, text name) -> result<int> {
     if name == "" { return ok(0); }
     let mut address = 0;
@@ -215,10 +226,12 @@ fn _callback(_Input input, _Layout layout, int start, text name) -> result<int> 
     ok(address)
 }
 
+// Link the kernel image without additional named hook symbols.
 fn _link(bytes object, text entry, text prepare, text collect, bool devices) -> result<Kernel> {
     _link_image(object,entry,prepare,collect,devices,"","")
 }
 
+// Select and relocate the kernel and resolve its requested callbacks.
 fn _link_image(bytes object, text entry, text prepare, text collect, bool devices,
     text install, text report) -> result<Kernel> {
     let input = _select(object, entry)?;
@@ -278,12 +291,15 @@ const PCI_SPACE = 77824;
 
 struct _Block(int start, bytes data);
 
+// Append instruction bytes to a loader block.
 fn _emit(_Block block, bytes data) -> _Block {
     _Block(block.start, buf.concat(block.data, data))
 }
 
+// Return the image address immediately after the current block.
 fn _here(_Block block) -> int { block.start + buf.len(block.data) }
 
+// Encode a relative instruction displacement from the following address.
 fn _relative(_Block block, bytes opcode, int target) -> _Block {
     let next = _here(block) + buf.len(opcode) + 4;
     // All targets are within this image, whose size is below 128 MiB.
@@ -291,8 +307,10 @@ fn _relative(_Block block, bytes opcode, int target) -> _Block {
     _emit(_emit(block, opcode), encoding.u64_le(math.i64_bits(delta))[..4])
 }
 
+// Translate a loader block into a code section patch.
 fn _part(_Block block) -> b.Patch { b.Patch(block.start - PAGE, block.data) }
 
+// Emit a debug console marker only for emulator builds.
 fn _signal(_Block block, bool emulator, int marker) -> _Block {
     if !emulator { return block; }
     // QEMU debug console only. The serial option uses a separate UART.
@@ -301,6 +319,7 @@ fn _signal(_Block block, bool emulator, int marker) -> _Block {
 
 struct _Addresses(int info, int map_at, int faults, int work, int top);
 
+// Emit the firmware entry sequence and initial boot checks.
 fn _start(Kernel program, Options options, _Addresses addresses) -> _Block {
     // EFIAPI: RCX image handle, RDX system table. Save nonvolatile
     // registers. Reserve shadow space, a fifth argument and alignment.
@@ -387,6 +406,7 @@ fn _tables_loop_start() -> _Block {
     x
 }
 
+// Generate the configuration table scan for the ACPI 2 entry.
 fn _tables() -> _Block {
     let mut x = _tables_loop_start();
     x = _emit(x, hex"48b871e86888f1e4d311493900"); // ACPI 2 low
@@ -397,6 +417,7 @@ fn _tables() -> _Block {
     x
 }
 
+// Generate the fallback check for the legacy ACPI table identifier.
 fn _legacy_table() -> _Block {
     let next = TABLES + 256;
     let mut x = _Block(TABLES + 160, hex"48b8302d9deb882dd311493900");
@@ -407,6 +428,7 @@ fn _legacy_table() -> _Block {
     _relative(x, hex"e9", next)
 }
 
+// Advance the configuration table pointer and loop while entries remain.
 fn _next_table() -> _Block {
     let mut x = _Block(TABLES + 256, hex"4983c01848ffc9");
     x = _relative(x, hex"0f85", _here(_tables_loop_start()));
@@ -501,12 +523,14 @@ fn _invoke(_Block block, int entry) -> _Block {
     _relative(x, hex"e8", entry)
 }
 
+// Append the selected stop sequence and final halt loop.
 fn _stop(_Block block, bool emulator) -> _Block {
     let mut x = block;
     if emulator { x = _emit(x, hex"e7f4"); } // QEMU exit with kernel result
     _emit(x, hex"faf4ebfd")
 }
 
+// Build the boot failure path and its emulator notification.
 fn _failure(bool emulator) -> _Block {
     let mut x = _Block(FAILURE, b"");
     if emulator { return _emit(x, hex"b046e6e9b07ee6f4faf4ebfd"); }
@@ -569,6 +593,7 @@ fn _pci(int inventory) -> _Block {
     _relative(x, hex"e9", next)
 }
 
+// Finalize PCI discovery and discard any incomplete device record.
 fn _pci_done() -> _Block {
     let mut x = _Block(PCI + 448, hex"48b85256504349303031488903"); // RVPCI001
     // Discard any partial record before returning to the loader.
@@ -576,11 +601,13 @@ fn _pci_done() -> _Block {
     _relative(x, hex"e9", PCI + 544)
 }
 
+// Clear temporary firmware handles and return from PCI discovery.
 fn _pci_return() -> _Block {
     // Clear temporary EFI handles on both success and failure.
     _Block(PCI + 544, hex"488d7b4031c0b900010000fcf348ab4883c4305d5f5ec3")
 }
 
+// Assemble the loader's fixed code blocks and requested device support.
 fn _boot(Kernel program, Options options, _Addresses addresses) -> result<bytes> {
     let mut halt = if options.emulator { hex"b021e6e9b07fe6f4faf4ebfd" } else { hex"faf4ebfd" };
     if program.fault_setup != 0 { halt = _fault_abort(addresses.faults,halt); }
@@ -644,6 +671,7 @@ fn _boot(Kernel program, Options options, _Addresses addresses) -> result<bytes>
     b.build(length, 0xcc, parts)
 }
 
+// Check size and page alignment limits and assign boot memory addresses.
 fn _addresses(Kernel program, Options options, int length) -> result<_Addresses> {
     if options.workspace > 67108864 || options.stack < 65536 || options.stack > 8388608 ||
         options.map_capacity < PAGE || options.map_capacity > 4194304 || length > 33554432 ||
@@ -662,6 +690,7 @@ fn _addresses(Kernel program, Options options, int length) -> result<_Addresses>
     ok(_Addresses(info, map_at, faults, work, top))
 }
 
+// Build an unsigned EFI application with up to 32 MiB of resource bytes.
 fn application(Kernel program, Options options, bytes resource) -> result<bytes> {
     if program.timer && (program.collect == 0 || program.serial || program.ata || program.devices) {
         return err("timer callbacks require ACPI capture and a dedicated entry");

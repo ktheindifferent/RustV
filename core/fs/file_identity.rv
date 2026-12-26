@@ -8,6 +8,7 @@ use host;
 copy struct Info(bool directory, bool regular, bool link, int volume, int low, int high, bool wide);
 struct Identity(host.Handle handle, Info info);
 
+// Check that the observed entry still has the expected file or directory kind.
 fn _kind(Info info, bool directory) -> result<Info> {
     let expected = if directory { info.directory } else { info.regular };
     if info.link || !expected {
@@ -16,17 +17,21 @@ fn _kind(Info info, bool directory) -> result<Info> {
     ok(info)
 }
 
+// Read the opened object's identity and confirm its kind before retaining the handle.
 fn identify(host.Handle handle, bool directory) -> result<Identity> {
     let info = _kind(host.information(handle)?, directory)?;
     ok(Identity(handle, info))
 }
 
+// Open an entry through the platform's identity-checking primitive.
 fn open_entry(path name) -> result<host.Handle> { host.open_entry(name) }
 
+// Open and identify the object currently bound to a path.
 fn capture(path name, bool directory) -> result<Identity> {
     identify(open_entry(name)?, directory)
 }
 
+// Compare the retained identity with the current entry after checking its kind.
 fn matches(Identity original, path name) -> result<bool> {
     let first = original.info;
     let second = _kind(observe(name)?, first.directory)?;
@@ -42,7 +47,9 @@ fn owned(Identity original, path name) -> bool {
     same
 }
 
+// Ask the host for the identity currently associated with the name.
 fn observe(path name) -> result<Info> { host.observe(name) }
+// Remove the named file or directory using the appropriate host operation.
 fn remove_entry(path name, bool directory) -> result<unit> {
     host.remove_entry(name, directory)
 }
@@ -50,6 +57,7 @@ fn remove_entry(path name, bool directory) -> result<unit> {
 struct Temporary(path name, Identity original);
 copy struct Suffix(int hi, int lo);
 
+// Reject path separators and NULs in a temporary filename fragment.
 fn _name_piece(text piece) -> bool {
     !text_contains(piece, "/") && !text_contains(piece, "\\") &&
         !text_contains(piece, ":") && !text_contains(piece, "\0")
@@ -90,6 +98,7 @@ fn anonymous(path parent, bool delete_on_close,
     ok(entry.original.handle)
 }
 
+// Reject a temporary entry whose name now refers to a different object.
 fn verify(Temporary entry) -> result<unit> {
     if !matches(entry.original, entry.name)? {
         return err("temporary entry changed");
@@ -97,6 +106,7 @@ fn verify(Temporary entry) -> result<unit> {
     ok(())
 }
 
+// Verify the temporary entry's identity before removing it.
 fn discard(Temporary entry) -> result<unit> {
     verify(entry)?;
     remove_entry(entry.name, entry.original.info.directory)
@@ -106,6 +116,8 @@ fn discard(Temporary entry) -> result<unit> {
 // the new name but leaves the original with its guard for checked cleanup.
 enum Install { Replace, Exclusive, Link }
 
+// Install a verified staged file with the requested replacement policy and recheck its identity
+// before a link fallback.
 fn publish(Temporary entry, path destination, bool replace,
            mut fn(Install, path, path) -> result<bool> install) -> result<bool> {
     verify(entry)?;

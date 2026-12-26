@@ -31,6 +31,7 @@ fn _board_code(list<lex.Token> words) -> result<_Code> {
     ok(_Code(tokens,lex.matching(tokens)?,names))
 }
 
+// Parse a board record declaration and compute the storage occupied by its fields.
 fn _record_decl(_Code src, map<text,_Literal> constants, int at, int limit)
     -> result<(_Record,int)> {
     let kind = _name(src,at+1)?;
@@ -75,6 +76,7 @@ fn _record_decl(_Code src, map<text,_Literal> constants, int at, int limit)
     ok((_Record(fields,cells),end+2))
 }
 
+// Bind a record and its field names to their respective storage slots.
 fn _bind_record(mut map<text,_Symbol> scope, text name, _Symbol var, _Record record)
     -> map<text,_Symbol> {
     put(scope,name,var);
@@ -85,6 +87,7 @@ fn _bind_record(mut map<text,_Symbol> scope, text name, _Symbol var, _Record rec
     scope
 }
 
+// Determine the persistent state type and validate the board entry point signatures.
 fn _state_type(list<_Routine> functions, _Code src) -> result<text> {
     let mut state = "";
     for f in functions {
@@ -122,6 +125,7 @@ fn _record_kind(_Context ctx, map<text,_Symbol> scope, int start, int end) -> te
     ""
 }
 
+// Emit a record value into its destination slots and track temporary storage and peak stack use.
 fn _record_value(_Context ctx, map<text,_Symbol> scope, int start, int end, text kind,
     int slot, mut int next, mut list<int> w) -> result<_Placed> {
     let src = ctx.tree.code;
@@ -189,6 +193,7 @@ fn _record_value(_Context ctx, map<text,_Symbol> scope, int start, int end, text
     ok(_Placed(w,next,peak))
 }
 
+// Parse a function header and record its signature, parameter ranges and body bounds.
 fn _header(_Code src, map<text, _Literal> constants, int start, bool host,
     map<text,_Record> records) -> result<_Routine> {
     _need(src, start, "fn")?;
@@ -246,6 +251,8 @@ fn _header(_Code src, map<text, _Literal> constants, int start, bool host,
     ok(_Routine(name, names, lengths, changes, _Signature(types, output), i, src.pair[i]))
 }
 
+// Check the source size and assemble the board module's imports, constants, records and
+// routines.
 fn _parse(Board target, text source) -> result<_Module> {
     if text.byte_len(source) > 131072 { return err("board source exceeds 128 KiB"); }
     let words = lex.tokenize(source)?;

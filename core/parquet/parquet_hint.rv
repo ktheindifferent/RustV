@@ -6,6 +6,7 @@ use std encoding;
 
 struct _Hint(bytes data, int pointer);
 
+// Represent a missing optional Arrow schema hint.
 fn _absent() -> _Hint { _Hint(b"",0) }
 
 // A vtable can follow its object when FlatBuffers reuses a prior layout.
@@ -28,24 +29,28 @@ fn _slot(_Hint table, int key, int width) -> result<int> {
     ok(at+pos)
 }
 
+// Read an inline scalar field from a hint table or use its absent-field value.
 fn _scalar(_Hint table, int key, int width, int fallback) -> result<int> {
     let at = _slot(table,key,width)?;
     if at==0 { return ok(fallback); }
     _fixed(table.data,at,width)
 }
 
+// Follow a checked forward relative offset in the embedded Arrow metadata.
 fn _target(bytes data, int pos) -> result<_Hint> {
     let rel = _fixed(data,pos,4)?;
     if rel<4 || pos+rel+4>buf.len(data) { return err("invalid Arrow offset"); }
     ok(_Hint(data,pos+rel))
 }
 
+// Resolve an optional linked table field through its relative offset.
 fn _link(_Hint table, int key) -> result<_Hint> {
     let at = _slot(table,key,4)?;
     if at==0 { return ok(_absent()); }
     _target(table.data,at)
 }
 
+// Locate and decode a length-prefixed string in the Arrow schema metadata.
 fn _hint_text(_Hint table, int key) -> result<text> {
     let dest = _link(table,key)?;
     if dest.pointer==0 { return ok(""); }
@@ -55,6 +60,7 @@ fn _hint_text(_Hint table, int key) -> result<text> {
     encoding.text(dest.data[at..at+size])
 }
 
+// Read one child field through a checked vector entry.
 fn _subfield(_Hint vector, int index) -> result<_Hint> {
     if vector.pointer==0 { return ok(_absent()); }
     let count = _fixed(vector.data,vector.pointer,4)?;
@@ -62,6 +68,7 @@ fn _subfield(_Hint vector, int index) -> result<_Hint> {
     _target(vector.data,vector.pointer+4+index*4)
 }
 
+// Derive the dictionary key type from the optional Arrow integer descriptor.
 fn _dict_key(_Hint field) -> result<text> {
     let dict = _link(field,4)?;
     if dict.pointer==0 { return ok(""); }
@@ -75,6 +82,7 @@ fn _dict_key(_Hint field) -> result<text> {
     ok(prefix+int_text(width))
 }
 
+// Decode the Base64 Arrow schema message and locate its field vector.
 fn _hints(text encoded) -> result<_Hint> {
     let data = encoding.decode64(encoded)?;
     let marker = _fixed(data,0,4)?;

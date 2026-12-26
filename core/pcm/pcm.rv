@@ -2,6 +2,7 @@
 // Interleaved, floating point PCM. All durations are in complete frames.
 use std math;
 
+// Return the number of complete frames. Zero channels or an incomplete frame returns an error.
 fn frames(list<f32> samples, int channels) -> result<int> {
     if channels == 0 { return err("PCM needs at least one channel"); }
     let count = list_len(samples);
@@ -14,6 +15,7 @@ fn frames(list<f32> samples, int channels) -> result<int> {
 // that cancel. A finite sum of f32 samples fits in the f64 range.
 struct _SampleSum(f64 high, list<f64> parts, int used);
 
+// Add a sample with TwoSum, retaining rounding tails for later additions.
 fn _sample_add(_SampleSum sum, mut f64 x) -> _SampleSum {
     let mut parts = sum.parts;
     let mut kept = 0;
@@ -150,12 +152,14 @@ fn _sample_means(list<f32> samples, int channels, int frames, bool dc) -> result
     ok(output)
 }
 
+// Take the arithmetic mean of the channels in each frame.
 fn mono(list<f32> samples, int channels) -> result<list<f32>> {
     let count = frames(samples, channels)?;
     if channels == 1 || count == 0 { return ok(samples); }
     _sample_means(samples, channels, count, false)
 }
 
+// Return the largest absolute sample magnitude.
 fn peak(list<f32> samples) -> f32 {
     let mut level = 0.0;
     for sample in samples {
@@ -175,12 +179,14 @@ fn normalize(list<f32> samples) -> list<f32> {
     return output;
 }
 
+// Subtract each channel's own mean across the whole clip.
 fn remove_dc(list<f32> samples, int channels) -> result<list<f32>> {
     let count = frames(samples, channels)?;
     if count == 0 { return ok(samples); }
     _sample_means(samples, channels, count, true)
 }
 
+// Apply a linear fade-in and fade-out. Zero disables the corresponding fade.
 fn fade(list<f32> samples, int channels, int attack, int release) -> result<list<f32>> {
     let count = frames(samples, channels)?;
     if count == 0 || (attack == 0 && release == 0) { return ok(samples); }
@@ -286,6 +292,7 @@ fn transform(list<Bin> values, bool inverse) -> result<list<Bin>> {
     return ok(bins);
 }
 
+// Transform a real mono clip into a full list of complex bins.
 fn fft(list<f32> samples) -> result<list<Bin>> {
     if list_len(samples) > 1048576 { return err("FFT exceeds 1048576 samples"); }
     let mut values = list<Bin>();
@@ -293,6 +300,7 @@ fn fft(list<f32> samples) -> result<list<Bin>> {
     return transform(values, false);
 }
 
+// Apply the inverse transform and return its real components as `f32` samples.
 fn ifft(list<Bin> bins) -> result<list<f32>> {
     let values = transform(bins, true)?;
     let mut samples = list<f32>();
@@ -318,6 +326,7 @@ fn spectrum(list<f32> samples) -> result<list<f64>> {
     return ok(levels);
 }
 
+// Find the frequency of the strongest nonzero bin, ignoring the average.
 fn dominant_frequency(list<f32> samples, int sample_rate) -> result<option<f64>> {
     if sample_rate == 0 { return err("expected a positive sample rate"); }
     let levels = spectrum(samples)?;
@@ -329,6 +338,8 @@ fn dominant_frequency(list<f32> samples, int sample_rate) -> result<option<f64>>
     return ok(some(math.real(best) * math.real(sample_rate) / math.real(list_len(samples))));
 }
 
+// Analyze complete windows of mono samples with a periodic Hann window and compensate for its
+// mean gain.
 fn spectrogram(list<f32> samples, int window, int hop) -> result<list<list<f64>>> {
     if window < 2 || window > 1048576 || (window & (window - 1)) != 0 || hop == 0 {
         return err("expected a power-of-two window from 2 to 1048576 and a positive hop");

@@ -4,6 +4,7 @@
 use native;
 use std math;
 
+// Initialize a deterministic lattice of gradients from a seed.
 fn _sv_lattice(native.Buffer table, f64 seed) -> unit {
     let initial = math.saturating_int64(math.abs64(seed));
     let mut value = if seed < 1f64 { initial % 2147483646 + 1 } else { _min(initial, 2147483646) };
@@ -29,12 +30,14 @@ fn _sv_lattice(native.Buffer table, f64 seed) -> unit {
     }
 }
 
+// Project a selected lattice gradient onto a displacement.
 fn _sv_gradient_dot(native.View table, int channel, int x, int y, f64 dx, f64 dy) -> f64 {
     let slot = native.u8(table, (native.u8(table, x & 255) + (y & 255)) & 255);
     let at = 256 + (channel * 256 + slot) * 16;
     math.from_bits64(native.u64(table, at)) * dx + math.from_bits64(native.u64(table, at + 8)) * dy
 }
 
+// Interpolate neighboring lattice contributions at a noise sample.
 fn _sv_noise(native.View table, int channel, f64 x, f64 y, int w, int h) -> f64 {
     let xi = math.floor64(x);
     let yi = math.floor64(y);
@@ -53,6 +56,7 @@ fn _sv_noise(native.View table, int channel, f64 x, f64 y, int w, int h) -> f64 
     (a + u * (b - a)) * (1f64 - v) + (c + u * (d - c)) * v
 }
 
+// Choose a whole count of cells for a repeating noise tile.
 fn _sv_repeat(f64 cells) -> int {
     if cells <= 0f64 { return 0; }
     let lo = math.floor64(cells);
@@ -61,6 +65,7 @@ fn _sv_repeat(f64 cells) -> int {
     _sv_round(hi)
 }
 
+// Generate the requested octaves of turbulence or fractal noise.
 fn _sv_turbulence(native.View data, _SvDoc doc, int item, _SvGrid grid,
                    native.Buffer out, native.Buffer work) -> result<unit> {
     let seed = _sv_filter_number(data, doc, item, b"seed", 0f64);

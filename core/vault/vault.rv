@@ -6,8 +6,10 @@ use std bytes as buf;
 
 type _Secrets = map<text, text>;
 
+// Access stored entries under the host vault directory lock.
 host fn locked<T>(path dir, fn(_Secrets) -> result<(T, option<_Secrets>)> operation) -> result<T>;
 
+// Validate the name and value of a vault entry.
 fn _check_entry(text name, text value) -> result<unit> {
     let size = utf8.byte_len(name);
     let issue = "invalid credential name or length";
@@ -18,6 +20,7 @@ fn _check_entry(text name, text value) -> result<unit> {
     ok(())
 }
 
+// Validate and merge entries and report the number of new keys.
 fn _merge(mut _Secrets store, _Secrets entries) -> result<(int, option<_Secrets>)> {
     let before = map_len(store);
     let mut changed = false;
@@ -32,33 +35,40 @@ fn _merge(mut _Secrets store, _Secrets entries) -> result<(int, option<_Secrets>
     ok((map_len(store) - before, some(store)))
 }
 
+// Insert or update a map in one transaction and return the number of newly added names.
 fn merge(path dir, map<text, text> entries) -> result<int> {
     locked(dir, |store| _merge(store, entries))
 }
 
+// Update a checked entry and request persistence only on change.
 fn _set(mut _Secrets store, text name, text value) -> result<(unit, option<_Secrets>)> {
     _check_entry(name, value)?;
     put(store, name, value);
     ok(((), some(store)))
 }
 
+// Insert or replace one name and text value in a locked vault transaction.
 fn set(path dir, text name, text value) -> result<unit> {
     locked(dir, |store| _set(store, name, value))
 }
 
+// Retrieve a named value as optional text. A missing name gives `none()`.
 fn get(path dir, text name) -> result<option<text>> {
     locked(dir, |store| ok((map_get(store, name), none())))
 }
 
+// Return the stored names in sorted order without returning their values.
 fn names(path dir) -> result<list<text>> {
     locked(dir, |store| ok((map_keys(store), none())))
 }
 
+// Remove a vault entry and skip persistence for a missing key.
 fn _delete(mut _Secrets store, text name) -> result<(bool, option<_Secrets>)> {
     if is_none(map_take(store, name)) { return ok((false, none())); }
     ok((true, some(store)))
 }
 
+// Remove one named entry and return whether it existed.
 fn delete(path dir, text name) -> result<bool> {
     locked(dir, |store| _delete(store, name))
 }
@@ -67,10 +77,13 @@ fn delete(path dir, text name) -> result<bool> {
 // provider takes it at the end. The same magic bytes are authenticated.
 fn _magic() -> bytes { b"RustV vault v1\0" }
 
+// Set the vault payload budget to eight MiB.
 fn _budget() -> int { 8 * 1024 * 1024 }
 
+// Include the file marker, nonce and tag in the sealed size limit.
 fn _sealed_limit() -> int { _budget() + buf.len(_magic()) + 28 }
 
+// Validate the vault envelope and separate the nonce and sealed payload.
 fn _split(bytes sealed) -> result<(bytes, bytes)> {
     let start = buf.len(_magic());
     let size = buf.len(sealed);
@@ -82,6 +95,7 @@ fn _split(bytes sealed) -> result<(bytes, bytes)> {
     ok((nonce, buf.concat(sealed[start + 28..size], tag)))
 }
 
+// Pack a checked nonce, authentication tag and ciphertext after the file marker.
 fn _join(bytes nonce, bytes sealed) -> result<bytes> {
     let size = buf.len(sealed);
     if buf.len(nonce) != 12 || size < 16 || size > _budget() + 16 {

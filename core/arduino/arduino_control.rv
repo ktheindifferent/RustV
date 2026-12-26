@@ -24,6 +24,7 @@ fn _bindings(_Code src, _Routine routine, mut int next) -> (map<int,int>,int) {
     (slots,next)
 }
 
+// Read a constant pattern with the required board type.
 fn _board_literal(_Context ctx, int i, text kind) -> result<int> {
     let src = ctx.tree.code;
     let word = _word(src,i);
@@ -41,6 +42,7 @@ fn _board_literal(_Context ctx, int i, text kind) -> result<int> {
     ok(value.n)
 }
 
+// Normalize a singleton or range pattern to a nonempty half-open interval.
 fn _case_span(_Context ctx, int first, int last, text kind) -> result<(int,int)> {
     let src = ctx.tree.code;
     let lo = _board_literal(ctx,first,kind)?;
@@ -78,6 +80,7 @@ fn _cover(_Code src, int at, mut list<int> seen, list<int> spans, bool guarded) 
     ok(seen)
 }
 
+// Test coverage of the finite cases that the board compiler can prove exhaustive.
 fn _all_cases(list<int> seen, text kind) -> bool {
     if kind == "int" { return false; }
     if kind != "u16" { return list_len(seen) == 1 && seen[0] == 3; }
@@ -86,6 +89,7 @@ fn _all_cases(list<int> seen, text kind) -> bool {
     true
 }
 
+// Branch past a pending failure jump if the requested status flag test succeeds.
 fn _require_flag(_Gate gate, bool set, int flag) -> _Gate {
     let mut w = gate.w;
     push(w,_branch(set,flag,2));
@@ -94,6 +98,7 @@ fn _require_flag(_Gate gate, bool set, int flag) -> _Gate {
     _Gate(_jump_to(w,0),misses,gate.scope,gate.spans)
 }
 
+// Emit a comparison against one literal or the bounds of a numeric interval.
 fn _case_number(mut _Gate gate, int lo, int end) -> _Gate {
     if lo+1 == end {
         gate.w = _compare_immediate(gate.w,lo);
@@ -110,11 +115,13 @@ fn _case_number(mut _Gate gate, int lo, int end) -> _Gate {
     gate
 }
 
+// Point every collected branch at the next instruction.
 fn _patch_cases(mut list<int> w, list<int> jumps) -> list<int> {
     for at in jumps { w = _finish(w,at); }
     w
 }
 
+// Compile pattern alternatives with their bindings, covered ranges and unmatched paths.
 fn _pattern(_Context ctx, map<text,_Symbol> scope, int start, int end, text kind, list<int> w)
     -> result<_Gate> {
     let src = ctx.tree.code;
@@ -164,6 +171,7 @@ fn _pattern(_Context ctx, map<text,_Symbol> scope, int start, int end, text kind
     ok(gate)
 }
 
+// Compile a Boolean or binding condition and track the scope visible after a match.
 fn _test_one(_Context ctx, map<text,_Symbol> scope, int start, int end, int depth, list<int> w)
     -> result<_Condition> {
     let src = ctx.tree.code;
@@ -205,6 +213,7 @@ fn _condition(_Context ctx, mut map<text,_Symbol> scope, int start, int end, int
     ok(_Condition(_Gate(w,misses,scope,list<int>()),peak))
 }
 
+// Recognize the start of a pattern that can fail to match the input.
 fn _refutable(_Context ctx, int i) -> bool {
     let src = ctx.tree.code;
     let word = _word(src,i);
@@ -214,6 +223,7 @@ fn _refutable(_Context ctx, int i) -> bool {
         _word(src,i+1) == "|" || src.tokens[i].kind != lex.Kind::Name
 }
 
+// Compile a conditional binding with a required exit on failure and retain the success bindings.
 fn _early_exit(_Context ctx, map<text,_Symbol> scope, int start, int semi, text output,
     int depth, int repeat, list<int> w, int next) -> result<(_Body,map<text,_Symbol>)> {
     let src = ctx.tree.code;
@@ -232,6 +242,7 @@ fn _early_exit(_Context ctx, map<text,_Symbol> scope, int start, int semi, text 
     ok((_Body(code,arm.next,_max(arm.stack,cond.stack),arm.breaks,false),cond.test.scope))
 }
 
+// Compile a value-producing conditional, checking that both branches yield compatible types.
 fn _if_value(_Context ctx, map<text,_Symbol> scope, int start, int end, int depth, list<int> w)
     -> result<_Expr> {
     let src = ctx.tree.code;
@@ -356,6 +367,7 @@ fn _dispatch(_Context ctx, map<text,_Symbol> scope, int start, int open, int dep
     ok(_Choice(_Body(code,next,peak,breaks,returns),kind))
 }
 
+// Compile a value-producing match expression and return the selected result type and peak stack.
 fn _match_value(_Context ctx, map<text,_Symbol> scope, int start, int end, int depth,
     list<int> w) -> result<_Expr> {
     let src = ctx.tree.code;
@@ -365,6 +377,7 @@ fn _match_value(_Context ctx, map<text,_Symbol> scope, int start, int end, int d
     ok(_Expr(choice.body.w,choice.kind,choice.body.stack))
 }
 
+// Find the end of an if chain or report an incomplete conditional.
 fn _if_end(_Code src, int start, int end) -> result<int> {
     let mut i = start;
     while i < end {
@@ -379,6 +392,7 @@ fn _if_end(_Code src, int start, int end) -> result<int> {
     err(_error(src,start,"incomplete conditional"))
 }
 
+// Compile the branches of an if chain and combine their break targets and return guarantees.
 fn _if_blocks(_Context ctx, map<text,_Symbol> scope, int start, int end, text output,
     int depth, int repeat, bool tail, mut list<int> w, mut int next) -> result<_Body> {
     let src = ctx.tree.code;

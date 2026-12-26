@@ -12,6 +12,7 @@ eq struct Token(Kind kind, text word, int start, int end, int line, int column);
 copy struct Section(int first, int end);
 eq struct Change(int start, int end, text replacement);
 
+// Classify a token from its leading character.
 fn _category(text word, int first) -> Kind {
     if letter(first) {
         return Kind::Name;
@@ -28,6 +29,7 @@ fn _category(text word, int first) -> Kind {
     Kind::Symbol
 }
 
+// Scan up to four MiB of UTF-8 text into at most 262,144 tokens.
 fn tokenize(text code) -> result<list<Token>> {
     if text.byte_len(code) > 4194304 {
         return err("source exceeds four MiB");
@@ -62,6 +64,7 @@ fn tokenize(text code) -> result<list<Token>> {
     ok(items)
 }
 
+// Return the matching closing delimiter or an empty string.
 fn _closing(text symbol) -> text {
     match symbol {
         "(" { ")" }
@@ -71,6 +74,7 @@ fn _closing(text symbol) -> text {
     }
 }
 
+// Check parentheses, brackets and braces for proper nesting.
 fn matching(list<Token> words) -> result<list<int>> {
     let mut stack = list<int>();
     let mut pairs = list<int>();
@@ -98,6 +102,7 @@ fn matching(list<Token> words) -> result<list<int>> {
     ok(pairs)
 }
 
+// Read one delimited group as a list of half-open token ranges.
 fn arguments(list<Token> words, int open) -> result<list<Section>> {
     if open >= list_len(words) || _closing(words[open].word) == "" {
         return err("expected an opening delimiter");
@@ -122,6 +127,7 @@ fn arguments(list<Token> words, int open) -> result<list<Section>> {
     ok(parts)
 }
 
+// Read an unsigned magnitude no larger than the inclusive limit.
 fn integer(text word, int limit) -> result<int> {
     if text.byte_len(word) > 256 {
         return err("integer spelling exceeds 256 bytes");
@@ -133,6 +139,7 @@ fn integer(text word, int limit) -> result<int> {
     }
 }
 
+// Decode one complete ordinary double-quoted literal.
 fn unquote(text word) -> result<text> {
     let chars = text.codepoints(word);
     let n = list_len(chars);
@@ -165,6 +172,8 @@ fn unquote(text word) -> result<text> {
     ok(value)
 }
 
+// Generate a complete double-quoted RustV literal with escapes for backslashes, quotation marks
+// and control characters.
 fn quote(text value) -> text {
     let mut out = "\"";
     for c in text.codepoints(value) {
@@ -191,10 +200,12 @@ fn quote(text value) -> text {
     out
 }
 
+// Check that an offset is at the end or a UTF-8 character boundary.
 fn _boundary(bytes raw, int at) -> bool {
     at == buf.len(raw) || at < buf.len(raw) && raw[at] & 192 != 128
 }
 
+// Apply ordered, disjoint changes. All offsets must lie on character boundaries.
 fn rewrite(text code, list<Change> edits) -> result<text> {
     let raw = encoding.bytes(code);
     let limit = 16777216;
@@ -227,10 +238,13 @@ fn rewrite(text code, list<Change> edits) -> result<text> {
     ok(out)
 }
 
+// Check the spelling of one name and reject the compiler's reserved names such as `let`, `if`
+// and a lone `_`.
 fn identifier(text name) -> bool {
     identifier_spelling(name) && !reserved_name(name)
 }
 
+// Replace complete identifier tokens across the input.
 fn rename_tokens(text code, text before, text after) -> result<text> {
     if !identifier_spelling(before) || !identifier_spelling(after) {
         return err("expected two identifier spellings");

@@ -12,6 +12,7 @@ copy struct IoApic(int id, int address, int first, private int offset);
 copy struct IrqOverride(int irq, int interrupt, int polarity, int trigger, private int offset);
 copy struct Ecam(int base, int segment, int first, int last, private int offset);
 
+// Check that the declared ACPI span fits the view and its byte sum is zero modulo 256.
 fn _acpi_sum(native.View data, int length) -> bool {
     if length > native.length(data) { return false; }
     let mut sum = 0;
@@ -19,6 +20,7 @@ fn _acpi_sum(native.View data, int length) -> bool {
     (sum & 255) == 0
 }
 
+// Check the root pointer signature and 20-byte checksum.
 fn acpi_root(native.View data) -> option<AcpiRoot> {
     if !native.little_endian() || native.length(data) < 20 ||
         !native.equal(native.slice(data, 0, 8), b"RSD PTR ") || !_acpi_sum(data, 20) {
@@ -39,6 +41,8 @@ fn acpi_root(native.View data) -> option<AcpiRoot> {
     some(AcpiRoot(version, length, legacy, false, legacy))
 }
 
+// Check an ACPI description table with a 36-byte header, a printable four-byte signature, a
+// length of at most 16 MiB and a valid checksum.
 fn acpi_header(native.View data) -> option<AcpiHeader> {
     if !native.little_endian() || native.length(data) < 36 { return none(); }
     let length = native.u32(data, 4);
@@ -50,6 +54,7 @@ fn acpi_header(native.View data) -> option<AcpiHeader> {
     some(AcpiHeader(native.u32(data, 0), length, native.u8(data, 8), native.u32(data, 24), native.u8(data, 9)))
 }
 
+// Identify the root table signature and return the width of its physical address entries.
 fn _acpi_width(native.View data) -> int {
     let name = native.slice(data, 0, 4);
     if native.equal(name, b"XSDT") { return 8; }
@@ -57,6 +62,7 @@ fn _acpi_width(native.View data) -> int {
     0
 }
 
+// Check the directory signature, header and array size.
 fn acpi_count(native.View data) -> option<int> {
     let width = _acpi_width(data);
     if width == 0 { return none(); }
@@ -66,6 +72,7 @@ fn acpi_count(native.View data) -> option<int> {
     some(length / width)
 }
 
+// Return a single nonzero physical address. An out-of-range index or a zero slot gives `none()`.
 fn acpi_address(native.View data, int index) -> option<int> {
     let some(n) = acpi_count(data) else { return none(); };
     if index >= n { return none(); }
@@ -81,6 +88,8 @@ fn acpi_address(native.View data, int index) -> option<int> {
 copy struct _Apics(ApicInfo info, option<ApicProcessor> cpu, option<IoApic> io,
     option<IrqOverride> irq);
 
+// Validate the APIC table and count the supported processor, I/O controller and interrupt
+// records.
 fn _apics(native.View data, int index) -> option<_Apics> {
     if !native.equal(native.slice(data, 0, 4), b"APIC") { return none(); }
     let some(h) = acpi_header(data) else { return none(); };
@@ -142,21 +151,26 @@ fn _apics(native.View data, int index) -> option<_Apics> {
     some(_Apics(info, cpu, io, irq))
 }
 
+// Read the local APIC address, legacy PIC flag and record counts.
 fn apic_info(native.View madt) -> option<ApicInfo> {
     let some(found) = _apics(madt, ~0) else { return none(); };
     some(found.info)
 }
 
+// Read a local APIC or x2APIC processor record in firmware order.
 fn apic_processor(native.View madt, int index) -> option<ApicProcessor> {
     let some(found) = _apics(madt, index) else { return none(); };
     found.cpu
 }
 
+// Read an I/O APIC identifier, page-aligned register address and first global system interrupt
+// number.
 fn io_apic(native.View madt, int index) -> option<IoApic> {
     let some(found) = _apics(madt, index) else { return none(); };
     found.io
 }
 
+// Read the global interrupt number and signal flags for a remapped ISA interrupt.
 fn irq_override(native.View madt, int index) -> option<IrqOverride> {
     let some(found) = _apics(madt, index) else { return none(); };
     found.irq
@@ -170,11 +184,13 @@ fn _mcfg(native.View data, int i) -> Ecam {
         native.u8(data, at + 10), native.u8(data, at + 11), at)
 }
 
+// Check the ECAM segment and bus bounds and ensure the mapped address range is representable.
 fn _ecam_valid(Ecam area) -> bool {
     area.segment <= 65535 && area.first <= area.last && area.last <= 255 &&
         area.base % 1048576 == 0 && area.base <= ~((area.last << 20) | 1048575)
 }
 
+// Check the header and 1 to 256 complete allocation records.
 fn mcfg_count(native.View mcfg) -> option<int> {
     if !native.equal(native.slice(mcfg, 0, 4), b"MCFG") { return none(); }
     let some(h) = acpi_header(mcfg) else { return none(); };
@@ -194,12 +210,15 @@ fn mcfg_count(native.View mcfg) -> option<int> {
     some(count)
 }
 
+// Return one zero-based record after validating the whole table.
 fn mcfg_region(native.View mcfg, int index) -> option<Ecam> {
     let some(count) = mcfg_count(mcfg) else { return none(); };
     if index >= count { return none(); }
     some(_mcfg(mcfg, index))
 }
 
+// Calculate the physical address for a bus in range, device 0 to 31, function 0 to 7 and byte
+// offset 0 to 4,095.
 fn ecam_address(Ecam area, int bus, int device, int function, int offset) -> option<int> {
     if !_ecam_valid(area) || bus < area.first || bus > area.last ||
         device > 31 || function > 7 || offset >= 4096 { return none(); }

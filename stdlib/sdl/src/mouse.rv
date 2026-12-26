@@ -11,14 +11,17 @@ copy struct SdlPointerState(SdlPoint2 position, SdlPoint2 last, SdlPoint2 accumu
 copy struct SdlPointerEvent(SdlPointerState state, SdlPoint2 delta, bool send);
 copy struct SdlWheel(SdlPoint2 residual, SdlPoint2 steps, SdlPoint2 amount);
 
+// Accept a captured pointer or test it against the window edges.
 export fn sdl_pointer_inside(SdlPoint2 point, SdlPoint2 size, bool captured) -> bool {
     return captured || !(point.x < 0.0 || point.y < 0.0 || point.x >= size.x || point.y >= size.y);
 }
 
+// Truncate a pointer displacement toward zero.
 fn pointer_whole(f32 x) -> f32 {
     return if x < 0.0 { math.ceil(x) } else { math.floor(x) };
 }
 
+// Keep a movement's fractional remainder including the sign of zero.
 fn pointer_residual(f32 x, f32 whole) -> f32 {
     // Like modff, keep the sign of an exact negative step, including at infinity.
     let sign = math.bits(x) & 0x80000000;
@@ -26,10 +29,12 @@ fn pointer_residual(f32 x, f32 whole) -> f32 {
     return x - whole;
 }
 
+// Add two pointer displacements component by component.
 fn pointer_add(SdlPoint2 a, SdlPoint2 b) -> SdlPoint2 {
     return SdlPoint2(a.x + b.x, a.y + b.y);
 }
 
+// Truncate both coordinates of a pointer displacement.
 fn pointer_integral(SdlPoint2 point) -> SdlPoint2 {
     return SdlPoint2(pointer_whole(point.x), pointer_whole(point.y));
 }
@@ -43,6 +48,7 @@ export fn sdl_wheel(SdlPoint2 residual, SdlPoint2 increment, bool integer) -> Sd
     return SdlWheel(rest, steps, if integer { steps } else { increment });
 }
 
+// Clamp a pointer coordinate to the supplied origin and size.
 fn pointer_limit(f32 value, f32 last, i64 start, i64 size) -> f32 {
     let low = math.narrow(math.real_i64(start));
     let end = math.narrow(math.real_i64(start + size));
@@ -56,12 +62,14 @@ fn pointer_limit(f32 value, f32 last, i64 start, i64 size) -> f32 {
     return if pos < low { low } else { pos };
 }
 
+// Apply the mouse confinement rectangle when clipping is enabled.
 fn pointer_clip(SdlPoint2 point, SdlPoint2 last, bool clip, SdlRect area) -> SdlPoint2 {
     if !clip { return point; }
     return SdlPoint2(pointer_limit(point.x, last.x, area.x, area.w),
                      pointer_limit(point.y, last.y, area.y, area.h));
 }
 
+// Resolve the motion update with accumulated fractions and clipping.
 export fn sdl_pointer_motion(SdlPointerState state, SdlPoint2 motion, f32 gain, bool relative,
                              bool integer, bool first_touch, bool clip, SdlRect area) -> SdlPointerEvent {
     let zero = SdlPoint2(0.0, 0.0);
@@ -98,6 +106,7 @@ export fn sdl_pointer_motion(SdlPointerState state, SdlPoint2 motion, f32 gain, 
     return SdlPointerEvent(next, delta, true);
 }
 
+// Reset or increase the bounded click count from time and distance thresholds.
 export fn sdl_pointer_clicks(int now, int last, int limit, int count,
                              f64 dx, f64 dy, i64 radius) -> int {
     let bound = math.real_i64(radius);

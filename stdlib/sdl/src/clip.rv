@@ -11,16 +11,20 @@ use std math;
 copy struct SdlAudioSpec(int format, int channels, int rate);
 copy struct SdlAudioPlan(bool valid, int frames, int size, int work);
 
+// Extract the sample format and channel count from an audio specification.
 fn clip_format(SdlAudioSpec spec) -> SdlChannels {
     return SdlChannels(spec.format, spec.channels);
 }
 
+// Validate the clip layout and compute its bytes per frame.
 fn clip_stride(SdlAudioSpec spec) -> int {
     if spec.channels == 0 || spec.channels > 8 || spec.rate < 8000 || spec.rate > 192000 { return 0; }
     return sample_bytes(spec.format) * spec.channels;
 }
 
+// Return the smaller of two unsigned sizes.
 fn smaller(int a, int b) -> int { return if a < b { a } else { b }; }
+// Return the larger of two unsigned sizes.
 fn larger(int a, int b) -> int { return if a > b { a } else { b }; }
 
 // Choose the chunk size so neither side needs much more than 4096
@@ -29,11 +33,13 @@ fn clip_block(SdlAudioSpec from, SdlAudioSpec to, int frames) -> int {
     return smaller(frames, smaller(4096, 4096 * to.rate / from.rate));
 }
 
+// Bound the input frames and filter padding needed by an output block.
 fn clip_window(int block, int rate) -> int {
     // Allow a full fractional frame at the start and 6 taps at each end.
     return (((block - 1) * rate + 0xffffffff) >> 32) + 13;
 }
 
+// Calculate audio destination and workspace requirements from the frame count.
 fn clip_output(int frames, SdlAudioSpec from, SdlAudioSpec to) -> SdlAudioPlan {
     if frames == 0 { return SdlAudioPlan(true, 0, 0, 0); }
     let b = clip_stride(to);
@@ -52,6 +58,7 @@ fn clip_output(int frames, SdlAudioSpec from, SdlAudioSpec to) -> SdlAudioPlan {
     return SdlAudioPlan(true, frames, frames * b, work);
 }
 
+// Extract the conversion plan for a complete audio batch.
 export fn sdl_audio_plan(int size, SdlAudioSpec from, SdlAudioSpec to) -> SdlAudioPlan {
     return sdl_audio_batch(size, from, to, 0, true).output;
 }
@@ -72,6 +79,7 @@ export fn sdl_convert_clip(native.Buffer dst, native.View src, native.Buffer wor
     return clip_range(dst, src, work, from, to, plan, 0, native.slice(src, 0, 0));
 }
 
+// Check the planned buffers and convert the selected audio range.
 fn clip_range(native.Buffer dst, native.View src, native.Buffer work,
               SdlAudioSpec from, SdlAudioSpec to, SdlAudioPlan plan,
               int origin, native.View filter) -> bool {

@@ -3,24 +3,30 @@
 // The native and browser adapters share the RustV binary64 writer with CSV.
 use std text as utf8;
 
+// Request the host decimal spelling for a floating-point value.
 host fn number_text(f64 value) -> text;
 
+// Fetch a character or return the end-of-input sentinel.
 fn _at(list<int> chars, int i) -> int {
     if i >= list_len(chars) { 0x110000 } else { chars[i] }
 }
 
+// Reconstruct text from a range of Unicode code points.
 fn _piece(list<int> chars, int start, int end) -> text {
     let mut result = "";
     for i in start..end { text_push_codepoint(result, chars[i]); }
     result
 }
 
+// Recognize one ASCII decimal digit.
 fn _digit(int c) -> bool { c >= 48 && c <= 57 }
 
+// Encode a single-line quoted value for the requested syntax.
 fn _quoted(text value, bool toml) -> text {
     _basic(value, toml, false)
 }
 
+// Escape and delimit a basic string using the chosen line mode.
 fn _basic(text value, bool toml, bool lines) -> text {
     let quote = if lines { "\"\"\"" } else { "\"" };
     let mut out = quote;
@@ -73,6 +79,7 @@ fn _digits(list<int> chars, mut int i, bool leading_zero) -> option<int> {
     some(i)
 }
 
+// Map a radix digit to its numeric value or the invalid sentinel.
 fn _radix_digit(int c) -> int {
     if _digit(c) { return c - 48; }
     if c >= 65 && c <= 70 { return c - 55; }
@@ -80,6 +87,7 @@ fn _radix_digit(int c) -> int {
     16
 }
 
+// Parse a bounded whole number in the specified base and sign.
 fn _whole(list<int> chars, int start, int end, int base, bool negative, bool unsigned) -> option<text> {
     let limit = if negative { 0x8000000000000000 } else if unsigned { 0xffffffffffffffff } else { 0x7fffffffffffffff };
     let mut number = 0;
@@ -99,6 +107,7 @@ fn _whole(list<int> chars, int start, int end, int base, bool negative, bool uns
     some(int_text(number))
 }
 
+// Validate and normalize a numeric token including base-prefixed integers.
 fn _number(list<int> chars, int start, int end, bool unsigned) -> option<text> {
     if chars[start] == 48 && start + 1 < end {
         let base = match chars[start + 1] { 120 { 16 } 111 { 8 } 98 { 2 } _ { 0 } };
@@ -128,11 +137,13 @@ fn _number(list<int> chars, int start, int end, bool unsigned) -> option<text> {
     some(digits)
 }
 
+// Require two decimal digits and combine their values.
 fn _two(list<int> chars, int start) -> option<int> {
     if !_digit(_at(chars, start)) || !_digit(_at(chars, start + 1)) { return none(); }
     some((chars[start] - 48) * 10 + chars[start + 1] - 48)
 }
 
+// Check the clock portion of a temporal token.
 fn _clock(list<int> chars, int i) -> option<unit> {
     if _two(chars, i)? > 23 || _at(chars, i + 2) != 58 || _two(chars, i + 3)? > 59 {
         return none();

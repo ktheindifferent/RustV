@@ -14,12 +14,14 @@ const _NEGATIVE = 134;
 const _WEIGHTS = 268;
 const _DIGIT = 0xffffffff;
 
+// Extract an IEEE significand and its alignment shift for summation.
 fn _mantissa(int bits) -> (int, int) {
     let fraction = bits & 0xfffffffffffff;
     let exponent = (bits >> 52) & 2047;
     if exponent == 0 { (fraction, 0) } else { (fraction | (1<<52), exponent-1) }
 }
 
+// Round the signed total to nearest with even ties and reject overflow.
 fn _finish_total(bool negative, int shift, int head, bool sticky) -> result<f64> {
     let mut quotient = head>>1;
     if head%2 == 1 && (sticky || quotient%2 == 1) { quotient += 1; }
@@ -194,18 +196,21 @@ fn _totals(list<f64> values, int width, int denominator, list<f64> weights) -> r
     ok(out)
 }
 
+// Accumulate finite values while retaining small contributions through cancellation.
 fn sum(list<f64> values) -> result<f64> {
     if list_len(values) == 0 { return ok(0f64); }
     let ok(totals) = _totals(values, list_len(values), 1, list<f64>()) else { return err("sum must be finite"); };
     ok(totals[0])
 }
 
+// Return the arithmetic mean of a nonempty finite sample.
 fn mean(list<f64> values) -> result<f64> {
     let n = list_len(values);
     if n == 0 { return err("mean needs at least one observation"); }
     ok(_totals(values, n, n, list<f64>())?[0])
 }
 
+// Give each finite observation a finite, nonnegative weight.
 fn weighted_mean(list<f64> values, list<f64> weights) -> result<f64> {
     let n = list_len(values);
     if n != list_len(weights) { return err("expected one weight per observation"); }
@@ -213,6 +218,8 @@ fn weighted_mean(list<f64> values, list<f64> weights) -> result<f64> {
     ok(_totals(values, n, 0, weights)?[0])
 }
 
+// Compute several quantiles in the order requested, preserving repeated probabilities and
+// leaving the input lists unchanged.
 fn quantiles(list<f64> values, list<f64> probabilities) -> result<list<f64>> {
     let n = list_len(values);
     if n == 0 { return err("quantiles need at least one observation"); }
@@ -237,10 +244,14 @@ fn quantiles(list<f64> values, list<f64> probabilities) -> result<list<f64>> {
     ok(results)
 }
 
+// Interpolate between neighboring sorted values at the zero-based position `probability * (count
+// - 1)`.
 fn quantile(list<f64> values, f64 probability) -> result<f64> {
     ok(quantiles(values, [probability])?[0])
 }
 
+// Measure the width between the 25th and 75th percentiles using the same interpolation as
+// `stats.quantile`.
 fn iqr(list<f64> values) -> result<f64> {
     let ends = quantiles(values, [0.25f64, 0.75f64])?;
     let width = ends[1] - ends[0];
@@ -248,11 +259,14 @@ fn iqr(list<f64> values) -> result<f64> {
     ok(width)
 }
 
+// Compute the median absolute deviation from the median without a scaling factor.
 fn mad(list<f64> values) -> result<f64> {
     let middle = quantile(values, 0.5f64)?;
     quantile([for x in values { math.abs64(x - middle) }], 0.5f64)
 }
 
+// Sort a nonempty finite sample, remove `floor(count * fraction)` observations from each end and
+// average the rest.
 fn trimmed_mean(list<f64> values, f64 fraction) -> result<f64> {
     if !math.finite64(fraction) || fraction < 0f64 || fraction >= 0.5f64 {
         return err("expected a trimming fraction in [0, 0.5)");
@@ -264,6 +278,7 @@ fn trimmed_mean(list<f64> values, f64 fraction) -> result<f64> {
     mean(data[trim..count - trim])
 }
 
+// Return one-based ranks in input order.
 fn ranks(list<f64> values) -> result<list<f64>> {
     for x in values { if !math.finite64(x) { return err("expected finite observations"); } }
     let n = list_len(values);
@@ -281,6 +296,7 @@ fn ranks(list<f64> values) -> result<list<f64>> {
     ok(out)
 }
 
+// Count finite observations in `list_len(cuts) + 1` bins using strictly increasing finite cuts.
 fn histogram(list<f64> values, list<f64> cuts) -> result<list<int>> {
     for i, cut in cuts {
         if !math.finite64(cut) || (i > 0 && cut <= cuts[i - 1]) {
@@ -302,6 +318,7 @@ fn histogram(list<f64> values, list<f64> cuts) -> result<list<int>> {
     ok(bins)
 }
 
+// Return a list of scaled offsets and a common multiplier.
 fn centered(list<f64> values) -> result<(list<f64>, f64)> {
     // Return offsets and their common multiplier. Work in original units
     // until subtraction itself would overflow, preserving close neighbours.
@@ -322,6 +339,7 @@ fn centered(list<f64> values) -> result<(list<f64>, f64)> {
     ok(([for d in offsets { d - correction }], scale))
 }
 
+// Return the sample standard deviation in the original units.
 fn sample_stddev(list<f64> values) -> result<f64> {
     let n = list_len(values);
     if n < 2 { return err("sample deviation needs at least two observations"); }
@@ -331,6 +349,7 @@ fn sample_stddev(list<f64> values) -> result<f64> {
     ok(deviation)
 }
 
+// Return the variance corrected for a sample drawn from a larger population.
 fn sample_variance(list<f64> values) -> result<f64> {
     let n = list_len(values);
     if n < 2 { return err("sample variance needs at least two observations"); }
@@ -340,6 +359,7 @@ fn sample_variance(list<f64> values) -> result<f64> {
     ok(variance)
 }
 
+// Convert each observation to its z-score using the sample standard deviation.
 fn standardize(list<f64> values) -> result<list<f64>> {
     let n = list_len(values);
     if n < 2 { return err("sample standardization needs at least two observations"); }
@@ -349,6 +369,7 @@ fn standardize(list<f64> values) -> result<list<f64>> {
     ok([for d in offsets { d / deviation }])
 }
 
+// Estimate sample covariance from two equally long lists.
 fn covariance(list<f64> x, list<f64> y) -> result<f64> {
     let n = list_len(x);
     if n != list_len(y) || n < 2 { return err("covariance needs at least two paired observations"); }
@@ -365,6 +386,7 @@ fn covariance(list<f64> x, list<f64> y) -> result<f64> {
     ok(cov)
 }
 
+// Compute Pearson's linear correlation in the range from minus one to one.
 fn correlation(list<f64> x, list<f64> y) -> result<f64> {
     let n = list_len(x);
     if n != list_len(y) || n < 2 { return err("correlation needs at least two paired observations"); }
@@ -374,10 +396,12 @@ fn correlation(list<f64> x, list<f64> y) -> result<f64> {
     ok(math.clamp64(r, -1f64, 1f64))
 }
 
+// Compute Pearson correlation on the average ranks of both series.
 fn spearman(list<f64> x, list<f64> y) -> result<f64> {
     correlation(ranks(x)?, ranks(y)?)
 }
 
+// Fit an ordinary least-squares line with an intercept.
 fn linear_fit(list<f64> x, list<f64> y) -> result<Line> {
     if list_len(x) != list_len(y) || list_len(x) < 2 {
         return err("line fit needs at least two paired observations");
@@ -398,12 +422,14 @@ fn linear_fit(list<f64> x, list<f64> y) -> result<Line> {
     ok(Line(intercept, slope, some(r2)))
 }
 
+// Evaluate `intercept + slope * x`. A non-finite result produces an error.
 fn predict(Line line, f64 x) -> result<f64> {
     let y = line.intercept + line.slope * x;
     if !math.finite64(y) { return err("prediction must be finite"); }
     ok(y)
 }
 
+// Return the root mean square error of paired observations and predictions.
 fn rmse(list<f64> observed, list<f64> predicted) -> result<f64> {
     let n = list_len(observed);
     if n == 0 || n != list_len(predicted) { return err("expected paired measurements and predictions"); }
@@ -418,11 +444,14 @@ fn rmse(list<f64> observed, list<f64> predicted) -> result<f64> {
     ok(math.sqrt64(matrix.dot(units, units)? / math.real(n)) * scale)
 }
 
+// Average every consecutive window of the given width.
 fn moving_mean(list<f64> values, int width) -> result<list<f64>> {
     if width == 0 { return err("moving mean needs a positive width"); }
     _totals(values, width, width, list<f64>())
 }
 
+// Seed the level with the first reading. Each later level gives weight `alpha` to the new
+// observation and `1 - alpha` to the previous level.
 fn smooth(list<f64> values, f64 alpha) -> result<list<f64>> {
     if !math.finite64(alpha) || alpha < 0f64 || alpha > 1f64 {
         return err("smoothing weight outside [0, 1]");
@@ -443,6 +472,7 @@ fn smooth(list<f64> values, f64 alpha) -> result<list<f64>> {
     ok(out)
 }
 
+// Return a `(minimum, maximum)` pair for each window.
 fn moving_bounds(list<f64> values, int width) -> result<list<(f64, f64)>> {
     if width == 0 { return err("moving bounds need a positive width"); }
     let mut out = list<(f64, f64)>();
@@ -482,14 +512,17 @@ fn moving_bounds(list<f64> values, int width) -> result<list<(f64, f64)>> {
     ok(out)
 }
 
+// Return the smallest value in each complete window.
 fn moving_min(list<f64> values, int width) -> result<list<f64>> {
     ok([for bounds in moving_bounds(values, width)? { bounds.0 }])
 }
 
+// Return the largest value in each complete window.
 fn moving_max(list<f64> values, int width) -> result<list<f64>> {
     ok([for bounds in moving_bounds(values, width)? { bounds.1 }])
 }
 
+// Compute quantiles per window in the requested order, preserving repeated probabilities.
 fn moving_quantiles(list<f64> values, int width, list<f64> probabilities) -> result<list<list<f64>>> {
     if width == 0 { return err("moving quantiles need a positive width"); }
     for x in values { if !math.finite64(x) { return err("expected finite observations"); } }
@@ -560,14 +593,18 @@ fn moving_quantiles(list<f64> values, int width, list<f64> probabilities) -> res
     ok(out)
 }
 
+// Return one value per window for the given probability.
 fn moving_quantile(list<f64> values, int width, f64 probability) -> result<list<f64>> {
     ok([for row in moving_quantiles(values, width, [probability])? { row[0] }])
 }
 
+// Return the middle value of each window, interpolating halfway between the middle two for an
+// even width.
 fn moving_median(list<f64> values, int width) -> result<list<f64>> {
     moving_quantile(values, width, 0.5f64)
 }
 
+// Return the difference between the 75th and 25th percentiles of each window.
 fn moving_iqr(list<f64> values, int width) -> result<list<f64>> {
     let mut out = list<f64>();
     for row in moving_quantiles(values, width, [0.25f64, 0.75f64])? {

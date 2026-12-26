@@ -5,6 +5,7 @@
 use native;
 use std math;
 
+// Write the JFIF header, coding tables and frame dimensions.
 fn _j_header(native.Buffer out, int w, int h) {
     native.copy(out, 0, hex"ffd8ffe000104a46494600010100000100010000ffdb008400080606070605080707070909080a0c", 0, 40);
     native.copy(out, 40, hex"140d0c0b0b0c1912130f141d1a1f1e1d1a1c1c20242e2720222c231c1c2837292c30313434341f27", 0, 40);
@@ -28,6 +29,7 @@ fn _j_header(native.Buffer out, int w, int h) {
     native.put_u8(out, 162, w);
 }
 
+// Derive the encoder's canonical Huffman assignments from header counts.
 fn _j_assign(native.View file, native.Buffer work, int counts, int table) {
     let mut code = 0;
     let mut pos = counts + 16;
@@ -65,6 +67,7 @@ fn _j_emit(native.Buffer out, native.Buffer work, int value, int width) {
     native.put_u8(work, 6, bits);
 }
 
+// Encode a signed coefficient using its magnitude class and extra bits.
 fn _j_value(native.Buffer out, native.Buffer work, int table, int run, i64 value) {
     let magnitude = math.i64_bits(if value < 0i64 { 0i64 - value } else { value });
     let mut width = 0;
@@ -75,6 +78,7 @@ fn _j_value(native.Buffer out, native.Buffer work, int table, int run, i64 value
     _j_emit(out, work, ((item & 65535) << width) | signed, (item >> 16) + width);
 }
 
+// Derive a transform input channel from an RGB pixel.
 fn _j_channel(native.View data, int at, int channel) -> i64 {
     let r = math.i64_from_bits(native.u8(data, at));
     let g = math.i64_from_bits(native.u8(data, at + 1));
@@ -84,6 +88,7 @@ fn _j_channel(native.View data, int at, int channel) -> i64 {
     (32768i64 * r - 27439i64 * g - 5329i64 * b + 32767i64) >> 16
 }
 
+// Compute and encode a forward transform block for one component.
 fn _j_forward(native.View data, int w, int h, int col, int row, int channel,
               native.Buffer out, native.Buffer work) {
     let state = native.view(work);
@@ -134,6 +139,7 @@ fn _j_forward(native.View data, int w, int h, int col, int row, int channel,
     if zeros > 0 { _j_value(out, work, at, 0, 0i64); }
 }
 
+// Write the JPEG headers, encoded blocks and end marker.
 fn _j_send(native.View data, int w, int h, native.Buffer out, native.Buffer work) -> result<int> {
     _j_header(out, w, h);
     let file = native.view(out);
@@ -159,6 +165,7 @@ fn _j_send(native.View data, int w, int h, native.Buffer out, native.Buffer work
     ok(end + 2)
 }
 
+// Encode JPEG with bounded retries as the output capacity grows.
 fn _write_jpeg(image source) -> result<bytes> {
     let (w, h) = shape(source)?;
     let blocks = ((w + 7) / 8) * ((h + 7) / 8);

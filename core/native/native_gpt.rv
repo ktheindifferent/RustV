@@ -15,6 +15,7 @@ fn gpt_storage(int sector, int slots, int width) -> option<int> {
     some(32+sector*2+slots*(2*width+2))
 }
 
+// Start with the sector size and total sector count.
 fn gpt_begin(native.Buffer work, int sector, int sectors) -> GptStep {
     if !_disk_sector(sector) || sectors < 4+2*(16384/sector) { return GptStep(false,0,1,0,0); }
     let needed = 32+sector*2;
@@ -27,6 +28,7 @@ fn gpt_begin(native.Buffer work, int sector, int sectors) -> GptStep {
     GptStep(false,0,0,needed,1)
 }
 
+// Calculate the workspace ranges for the two GPT copies and the partition sorting scratch area.
 fn _gpt_plan(native.View state, int size, int count) -> _GptPlan {
     let a = _gpt_header(native.slice(state,32,size),count,true);
     let b = _gpt_header(native.slice(state,32+size,size),count,false);
@@ -37,8 +39,10 @@ fn _gpt_plan(native.View state, int size, int count) -> _GptPlan {
     _GptPlan(a,b,base,second,scratch,scratch+slots*2)
 }
 
+// Return the invalid-state result for a streamed GPT read.
 fn _gpt_invalid() -> GptStep { GptStep(false,0,3,0,0) }
 
+// Inspect the current request, final state or fault from a read-only view.
 fn gpt_next(native.View state) -> GptStep {
     if native.length(state) < 32 || native.u32(state,0) != 0x50475652 { return _gpt_invalid(); }
     let phase = native.u8(state,4);
@@ -66,6 +70,7 @@ fn gpt_next(native.View state) -> GptStep {
     GptStep(false,h.table+index,0,layout.needed,phase)
 }
 
+// Validate the two partition arrays and record which consistent copies can supply the result.
 fn _gpt_finish(native.Buffer work, int size, _GptPlan plan) -> GptStep {
     let state = native.view(work);
     let order = native.region(work,plan.scratch,plan.needed-plan.scratch);
@@ -95,6 +100,7 @@ fn _gpt_finish(native.Buffer work, int size, _GptPlan plan) -> GptStep {
     GptStep(true,0,0,plan.needed,6)
 }
 
+// Accept the requested sector and advance the state.
 fn gpt_feed(native.Buffer work, int lba, native.View data) -> GptStep {
     let state = native.view(work);
     let step = gpt_next(state);
@@ -146,6 +152,7 @@ fn gpt_feed(native.Buffer work, int lba, native.View data) -> GptStep {
     _gpt_finish(work,size,plan)
 }
 
+// Return the geometry and copy status from a completed reader.
 fn gpt_disk(native.View state) -> option<GptDisk> {
     if !gpt_next(state).done { return none(); }
     let size = native.u32(state,8);

@@ -16,6 +16,7 @@ eq struct Entry(text name, text dtype, list<int> shape, int offset, int size, in
 eq struct Archive(private bytes storage, private int start, private list<Entry> items,
     private map<text, int> lookup, private map<text, text> attributes);
 
+// Return the byte width for a recognized tensor type or zero otherwise.
 fn _width(text dtype) -> int {
     if dtype == "F64" || dtype == "I64" || dtype == "U64" { return 8; }
     if dtype == "F32" || dtype == "I32" || dtype == "U32" { return 4; }
@@ -24,6 +25,7 @@ fn _width(text dtype) -> int {
     0
 }
 
+// Check the tensor name, shape and byte count against the data type.
 fn _entry(text name, text dtype, list<int> shape, int offset, int size) -> result<Entry> {
     if name == "__metadata__" || text.byte_len(name) > 4096 { return err("invalid tensor name"); }
     let width = _width(dtype);
@@ -46,10 +48,12 @@ fn _entry(text name, text dtype, list<int> shape, int offset, int size) -> resul
     ok(Entry(name, dtype, shape, offset, size, count))
 }
 
+// Look ahead one byte, returning 256 beyond the header.
 fn _peek(bytes data, int at) -> int {
     if at < buf.len(data) { data[at] } else { 256 }
 }
 
+// Advance past JSON whitespace in the header.
 fn _space(bytes data, mut int at) -> int {
     while at < buf.len(data) {
         let c = data[at];
@@ -59,11 +63,13 @@ fn _space(bytes data, mut int at) -> int {
     at
 }
 
+// Require the next delimiter and move to the following token.
 fn _expect(bytes data, int at, int byte) -> result<int> {
     if _peek(data, at) != byte { return err(f"invalid tensor header at byte {at}"); }
     ok(_space(data, at + 1))
 }
 
+// Decode four hexadecimal digits of a JSON Unicode escape.
 fn _hex4(bytes data, int at) -> result<int> {
     let mut value = 0;
     for i in at..at + 4 {
@@ -77,6 +83,7 @@ fn _hex4(bytes data, int at) -> result<int> {
     ok(value)
 }
 
+// Decode a string escape and return the next header position.
 fn _escape(bytes data, int at) -> result<(text, int)> {
     let c = _peek(data, at);
     let mut next = at + 1;
@@ -103,6 +110,7 @@ fn _escape(bytes data, int at) -> result<(text, int)> {
     ok((value, next))
 }
 
+// Parse a quoted header string with escape handling.
 fn _string(bytes data, int at, int limit) -> result<(text, int)> {
     if _peek(data, at) != 34 { return err("expected a JSON string"); }
     let mut parts = list<text>();
@@ -127,6 +135,7 @@ fn _string(bytes data, int at, int limit) -> result<(text, int)> {
     err("unterminated tensor header string")
 }
 
+// Parse a list of unsigned numbers for dimensions or data offsets.
 fn _numbers(bytes data, int at, int limit) -> result<(list<int>, int)> {
     let mut i = _expect(data, at, 91)?;
     let mut values = list<int>();
@@ -148,6 +157,7 @@ fn _numbers(bytes data, int at, int limit) -> result<(list<int>, int)> {
     ok((values, _space(data, i + 1)))
 }
 
+// Read the data type, shape and offsets of one named tensor.
 fn _fields(bytes header, int at, text name) -> result<(Entry, int)> {
     let mut i = _expect(header, at, 123)?;
     let mut dtype: option<text> = none();
@@ -179,6 +189,7 @@ fn _fields(bytes header, int at, text name) -> result<(Entry, int)> {
     ok((_entry(name, kind, dims, bounds[0], bounds[1] - bounds[0])?, next))
 }
 
+// Read bounded metadata as distinct string keys and string values.
 fn _attributes(bytes header, int at) -> result<(map<text, text>, int)> {
     let mut i = _expect(header, at, 123)?;
     let mut fields = map<text, text>();
@@ -194,6 +205,7 @@ fn _attributes(bytes header, int at) -> result<(map<text, text>, int)> {
     ok((fields, _space(header, i + 1)))
 }
 
+// Check a complete file and return a directory over its bytes.
 fn parse(bytes file) -> result<Archive> {
     let length = buf.len(file);
     let size = option_ok_or(encoding.read_uint_le(file, 0, 8), "missing tensor header size")?;
@@ -237,21 +249,28 @@ fn parse(bytes file) -> result<Archive> {
     ok(Archive(file, 8 + size, ordered, index, attrs))
 }
 
+// Return entries in payload order. Empty tensors come first at a shared offset.
 fn entries(Archive archive) -> list<Entry> { archive.items }
 
+// Read the optional text dictionary. The limits are 4,096 fields, 4,096 UTF-8 bytes per key and
+// 65,536 per value.
 fn metadata(Archive archive) -> map<text, text> { archive.attributes }
 
+// Look up a name without decoding values. An unknown name gives `none()`.
 fn stat(Archive archive, text name) -> option<Entry> {
     let some(i) = map_get(archive.lookup, name) else { return none(); };
     some(archive.items[i])
 }
 
+// Extract the original bytes, including empty tensors and floating-point bit patterns that have
+// no finite tensor representation.
 fn raw(Archive archive, text name) -> result<bytes> {
     let item = option_ok_or(stat(archive, name), "unknown tensor")?;
     let first = archive.start + item.offset;
     ok(archive.storage[first..first + item.size])
 }
 
+// Interpret a scalar bit pattern by type and convert it to double precision.
 fn _number(int bits, text dtype, int width) -> result<f64> {
     if dtype == "F64" { return ok(math.from_bits64(bits)); }
     if dtype == "F32" { return ok(math.widen(math.from_bits(bits))); }
@@ -268,6 +287,7 @@ fn _number(int bits, text dtype, int width) -> result<f64> {
     ok(math.real(bits))
 }
 
+// Materialize a bounded element range with the requested dense shape.
 fn _read(Archive archive, Entry item, list<int> shape, int first, int count) -> result<tensor.Tensor> {
     if count == 0 || count > 16777216 { return err("invalid dense tensor size"); }
     let width = _width(item.dtype);
@@ -281,11 +301,13 @@ fn _read(Archive archive, Entry item, list<int> shape, int first, int count) -> 
     tensor.create(shape, data)
 }
 
+// Convert one entry to a dense tensor of finite `f64` values.
 fn read(Archive archive, text name) -> result<tensor.Tensor> {
     let item = option_ok_or(stat(archive, name), "unknown tensor")?;
     _read(archive, item, item.shape, 0, item.count)
 }
 
+// Decode a nonempty half-open range `[start, end)` on the first axis.
 fn read_slice(Archive archive, text name, int start, int end) -> result<tensor.Tensor> {
     let item = option_ok_or(stat(archive, name), "unknown tensor")?;
     let mut dims = item.shape;
@@ -297,6 +319,8 @@ fn read_slice(Archive archive, text name, int start, int end) -> result<tensor.T
     _read(archive, item, dims, start * row, (end - start) * row)
 }
 
+// Read every entry into one map. Each entry must be convertible and the total is limited to
+// 33,554,432 elements.
 fn tensors(Archive archive) -> result<map<text, tensor.Tensor>> {
     let mut count = 0;
     for item in archive.items {
@@ -308,6 +332,7 @@ fn tensors(Archive archive) -> result<map<text, tensor.Tensor>> {
     ok(result)
 }
 
+// Quote and escape a string for the SafeTensors JSON header.
 fn _quote(text value) -> result<text> {
     let digits = b"0123456789abcdef";
     let mut out = [34];
@@ -323,6 +348,7 @@ fn _quote(text value) -> result<text> {
     option_ok_or(text.from_codepoints(out), "invalid header string")
 }
 
+// Encode the metadata map after enforcing the field limit.
 fn _meta(map<text, text> values) -> result<text> {
     if map_len(values) > 4096 { return err("too many metadata fields"); }
     let mut keys = map_keys(values);
@@ -342,6 +368,7 @@ fn _meta(map<text, text> values) -> result<text> {
     ok("\"__metadata__\":{" + text_join(parts, ",") + "}")
 }
 
+// Build a file from sources and a map of text metadata.
 fn build(list<Source> sources, map<text, text> attributes) -> result<bytes> {
     if list_len(sources) > _MAX_ENTRIES { return err("too many tensors"); }
     let mut names = set<text>();
@@ -386,6 +413,7 @@ fn build(list<Source> sources, map<text, text> attributes) -> result<bytes> {
     ok(buf.join(blocks, b""))
 }
 
+// Require a supported floating-point type and return its storage width.
 fn _float(text dtype) -> result<int> {
     if dtype != "F64" && dtype != "F32" && dtype != "F16" && dtype != "BF16" {
         return err("expected F64, F32, F16 or BF16");
@@ -411,6 +439,7 @@ fn _narrow16(int bits, int bias, int fraction) -> result<int> {
     ok(sign | (base + rounded))
 }
 
+// Convert a tensor to `F64`, `F32`, `F16` or `BF16`.
 fn source(text name, tensor.Tensor input, text dtype) -> result<Source> {
     let width = _float(dtype)?;
     let shape = tensor.shape(input);
@@ -436,6 +465,7 @@ fn source(text name, tensor.Tensor input, text dtype) -> result<Source> {
     ok(Source(name, dtype, shape, buf.join(chunks, b"")))
 }
 
+// Write a map of named tensors in one floating-point type with optional text metadata.
 fn encode(map<text, tensor.Tensor> values, text dtype, map<text, text> attributes) -> result<bytes> {
     if map_len(values) > _MAX_ENTRIES { return err("too many tensors"); }
     let width = _float(dtype)?;

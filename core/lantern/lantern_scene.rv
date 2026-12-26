@@ -5,6 +5,7 @@ use std math;
 
 eq struct Scene(text name, text next, f32 age, f32 duration, f32 elapsed, bool entered);
 
+// Create a scene at age zero.
 fn scene(text name) -> Scene {
     return Scene(name, name, 0.0, 0.0, 0.0, true);
 }
@@ -17,6 +18,7 @@ fn change_scene(Scene current, text target, f32 seconds) -> Scene {
     return Scene::{next: target, duration: seconds, elapsed: 0.0, ..current};
 }
 
+// Advance once per update with `event.dt`. Check `entered` on the returned scene.
 fn advance_scene(Scene current, f32 seconds) -> Scene {
     let mut state = current;
     state.entered = false;
@@ -43,6 +45,7 @@ fn advance_scene(Scene current, f32 seconds) -> Scene {
     return state;
 }
 
+// Get a smooth opacity from 0 to 1 and back. The result is zero outside a transition.
 fn transition_alpha(Scene current) -> f32 {
     if !(current.duration > 0.0 && math.finite(current.elapsed)) { return 0.0; }
     let t = 1.0 - math.abs(2.0 * clamp(current.elapsed / current.duration, 0.0, 1.0) - 1.0);
@@ -53,22 +56,26 @@ fn transition_alpha(Scene current) -> f32 {
 // to one must not re-run its entry logic or restart the music.
 eq struct SceneStack(Scene current, list<Scene> paused);
 
+// Start a named scene with no suspended scenes.
 fn scene_stack(text name) -> SceneStack {
     return SceneStack(scene(name), list<Scene>());
 }
 
+// Suspend the running clock and start another.
 fn push_scene(SceneStack stack, text name) -> SceneStack {
     let mut paused = stack.paused;
     push(paused, Scene::{entered: false, ..stack.current});
     return SceneStack(scene(name), paused);
 }
 
+// Resume the last paused clock with `entered` cleared.
 fn pop_scene(SceneStack stack) -> result<SceneStack> {
     let mut paused = stack.paused;
     let some(previous) = list_pop(paused) else { return err("no paused scene to resume"); };
     return ok(SceneStack(previous, paused));
 }
 
+// Advance the active clock by seconds.
 fn advance_stack(SceneStack stack, f32 seconds) -> SceneStack {
     return SceneStack(advance_scene(stack.current, seconds), stack.paused);
 }

@@ -6,16 +6,22 @@ use std io;
 
 struct Reader(private csv.Input input);
 
+// Open a CSV input with the requested dialect and path disclosure setting.
 host fn open_file(path file, csv.Dialect dialect, bool show_path) -> result<csv.Input>;
+// Attach the CSV decoder to standard input.
 host fn standard_input(csv.Dialect dialect) -> result<csv.Input>;
+// Read the next raw record and its position from the input handle.
 host fn next_fields(csv.Input input) -> result<option<(int, int, int, list<bytes>)>>;
+// Return the length of the valid UTF-8 prefix of a field.
 host fn valid_prefix(bytes field) -> int;
 
+// Open a shared byte cursor with the supplied dialect.
 fn reader(option<path> file, csv.Dialect dialect) -> result<csv.Input> {
     let some(source) = file else { return standard_input(dialect); };
     open_file(source, dialect, true)
 }
 
+// Open a file with headers disabled and the caller's row-width policy.
 fn _open(path file, bool flexible) -> result<Reader> {
     let mut format = csv.dialect();
     format.headers = false;
@@ -23,10 +29,13 @@ fn _open(path file, bool flexible) -> result<Reader> {
     ok(Reader(open_file(file, format, false)?))
 }
 
+// Open a UTF-8 CSV file with consistent field counts and no automatic header skipping.
 fn open(path path) -> result<Reader> { _open(path, false) }
 
+// Open a CSV file for text iteration with variable record widths.
 fn open_flexible(path path) -> result<Reader> { _open(path, true) }
 
+// Advance a text reader by one record.
 fn next(Reader reader) -> result<option<list<text>>> {
     let some((record, line, offset, fields)) = next_fields(reader.input)? else { return ok(none()); };
     let mut cells = list<text>();
@@ -45,9 +54,12 @@ fn next(Reader reader) -> result<option<list<text>>> {
 // Validate the dialect before opening a staged file. Finish takes the
 // writer from all aliases and publishes only after a successful flush.
 host fn start_output(csv.Dialect dialect, fn() -> result<io.Writer> acquire) -> result<csv.Output>;
+// Finish buffered CSV output and return its underlying writer.
 host fn drain_output(csv.Output output) -> result<io.Writer>;
+// Scan the data file and write its record index to the supplied output.
 host fn fill_index(path file, path index, csv.Dialect dialect, io.Writer output) -> result<unit>;
 
+// Start a dialect-aware byte writer for a staged file, or pass `none()` for standard output.
 fn writer(option<path> file, csv.Dialect dialect) -> result<csv.Output> {
     start_output(dialect, || {
         if let some(path) = file { return io.stage(path); }
@@ -55,11 +67,13 @@ fn writer(option<path> file, csv.Dialect dialect) -> result<csv.Output> {
     })
 }
 
+// Flush and close the CSV writer, publishing its staged file or flushing standard output.
 fn finish(csv.Output output) -> result<unit> {
     let sink = drain_output(output)?;
     io.commit(sink)
 }
 
+// Write a staged, persistent record index to a separate path.
 fn create_index(path file, path index, csv.Dialect dialect) -> result<unit> {
     io.with_writer(index, |out| fill_index(file, index, dialect, out))
 }

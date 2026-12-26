@@ -6,6 +6,7 @@ use native;
 copy struct BlockRange(int first, int count, int length, int sector, private int start);
 copy struct BlockPart(int input, int output, int length);
 
+// Supply the number of blocks, sector size in bytes, absolute byte offset and byte length.
 fn block_range(int blocks, int sector, int offset, int length) -> option<BlockRange> {
     if sector < 512 || sector > 65536 || (sector & (sector - 1)) != 0 { return none(); }
     let first = offset / sector;
@@ -19,6 +20,7 @@ fn block_range(int blocks, int sector, int offset, int length) -> option<BlockRa
     some(BlockRange(first, count, length, sector, start))
 }
 
+// Project one absolute logical block address (LBA) onto the requested range.
 fn block_part(BlockRange span, int lba) -> option<BlockPart> {
     // Public fields may be changed on a mutable copy. Recheck the
     // geometry before using the count as a bound for multiplication.
@@ -38,6 +40,7 @@ fn block_part(BlockRange span, int lba) -> option<BlockPart> {
     some(BlockPart(input, output, if left < room { left } else { room }))
 }
 
+// Copy that part into a buffer sized for at least the full byte range.
 fn block_copy(native.Buffer out, BlockRange span, int lba, native.View data) -> bool {
     if native.length(data) != span.sector || native.capacity(out) < span.length { return false; }
     let some(part) = block_part(span, lba) else { return false; };

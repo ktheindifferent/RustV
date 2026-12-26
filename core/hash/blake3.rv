@@ -9,14 +9,17 @@ struct Blake3(private _B3Cv key, private u32 mode, private _B3Cv chain,
 
 struct _B3Node(_B3Cv chain, _B3Block block, int count, int size, u32 flags);
 
+// Initialize a BLAKE3 stream with its key words, mode and an empty subtree stack.
 fn _b3_start(_B3Cv key, u32 mode) -> Blake3 {
     Blake3(key, mode, key, array[0u32; 16], 0, 0, list<_B3Cv>())
 }
 
+// Compress a BLAKE3 node to produce its chaining value.
 fn _b3_cv(_B3Node node) -> _B3Cv {
     _b3_low(_b3_compress(node.chain, node.block, node.count, node.size, node.flags))
 }
 
+// Form a parent node from the left and right child chaining values.
 fn _b3_parent(_B3Cv key, u32 mode, _B3Cv left, _B3Cv right) -> _B3Node {
     let block = array[
         left[0], left[1], left[2], left[3], left[4], left[5], left[6], left[7],
@@ -25,6 +28,7 @@ fn _b3_parent(_B3Cv key, u32 mode, _B3Cv left, _B3Cv right) -> _B3Node {
     _B3Node(key, block, 0, 64, mode | 4u32)
 }
 
+// Construct the last block of a chunk and set the appropriate boundary flags.
 fn _b3_leaf(_B3Cv chain, _B3Block block, int count, int used, u32 mode) -> _B3Node {
     let start = if used <= 64 { 1u32 } else { 0u32 };
     let size = if used == 0 { 0 } else { ((used - 1) & 63) + 1 };
@@ -47,6 +51,7 @@ fn _b3_push(_B3Cv key, u32 mode, list<_B3Cv> stack, _B3Cv cv, int count) -> list
     peaks
 }
 
+// Fold pending subtrees into the final leaf to obtain the root output node.
 fn _b3_root(Blake3 state) -> _B3Node {
     let mut node = _b3_leaf(state.chain, state.block, state.chunks, state.used, state.mode);
     let mut peaks = state.stack;
@@ -56,6 +61,7 @@ fn _b3_root(Blake3 state) -> _B3Node {
     node
 }
 
+// Load one full block as sixteen little-endian words.
 fn _b3_words(native.View data, int at) -> _B3Block {
     let mut words = array[0u32; 16];
     for i in 0..16 { words[i] = _b3_load(data, at + 4*i); }
@@ -79,6 +85,7 @@ fn _b3_tree(_B3Cv key, u32 mode, int first, native.View data, int at, int width)
     _b3_cv(_b3_parent(key, mode, left, right))
 }
 
+// Feed a byte view into the current chunk and combine completed subtrees in input order.
 fn _b3_feed(Blake3 state, native.View data) -> Blake3 {
     let size = native.length(data);
     let mut stack = state.stack;

@@ -5,6 +5,7 @@ use std text as utf8;
 
 struct Ip(text text, int version, bytes octets);
 
+// Parse a bare IPv4 or IPv6 literal into an optional `url.Ip`.
 fn ip(text value) -> option<Ip> {
     // The longest legal spelling has six four-digit words and a dotted tail.
     if utf8.byte_len(value) > 45 { return none(); }
@@ -25,12 +26,14 @@ fn ip(text value) -> option<Ip> {
 // endpoints describe the entire inclusive block, even for /31 and /127.
 struct Network(text text, Ip address, int prefix, Ip first, Ip last);
 
+// Compute the host-bit mask for one address octet and network prefix.
 fn _host_mask(int prefix, int i) -> int {
     if prefix <= 8*i { return 255; }
     if prefix >= 8*i + 8 { return 0; }
     (1 << (8*i + 8 - prefix)) - 1
 }
 
+// Construct a canonical IP value from its address octets.
 fn _endpoint(list<int> octets) -> option<Ip> {
     let data = buf.from_octets(octets)?;
     if list_len(octets) == 4 {
@@ -41,6 +44,7 @@ fn _endpoint(list<int> octets) -> option<Ip> {
     some(Ip(_canonical(words, true), 6, data))
 }
 
+// Parse a numeric address, a slash and a decimal prefix into an optional `url.Network`.
 fn network(text value) -> option<Network> {
     if utf8.byte_len(value) > 49 { return none(); }
     let parts = text_split(value, "/");
@@ -67,11 +71,14 @@ fn network(text value) -> option<Network> {
     some(Network(spelling, address, prefix, _endpoint(lo)?, _endpoint(hi)?))
 }
 
+// Check the prefix length against the address family and byte width.
 fn _valid_prefix(Ip address, int prefix) -> bool {
     let n = buf.len(address.octets);
     prefix <= 8*n && ((address.version == 4 && n == 4) || (address.version == 6 && n == 16))
 }
 
+// `url.contains_ip(network, address)` tests an `Ip` against all addresses in a block, including
+// both endpoints.
 fn contains_ip(Network network, Ip address) -> bool {
     if network.address.version != address.version ||
         !_valid_prefix(network.address, network.prefix) ||
@@ -83,6 +90,8 @@ fn contains_ip(Network network, Ip address) -> bool {
     true
 }
 
+// `url.contains_network(outer, inner)` returns true when the two networks have the same address
+// family and every address in `inner` belongs to `outer`.
 fn contains_network(Network outer, Network inner) -> bool {
     outer.prefix <= inner.prefix && _valid_prefix(inner.address, inner.prefix) &&
         contains_ip(outer, inner.address)
@@ -109,6 +118,7 @@ fn segment(text text) -> text {
     }
 }
 
+// Decode one layer of percent escapes, preserving literal plus signs.
 fn decode_segment(text segment) -> result<text> {
     _decode_segment(segment)
 }

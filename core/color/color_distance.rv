@@ -3,9 +3,12 @@
 use std math;
 use std text as utf8;
 
+// Square a scalar term of a color distance.
 fn _square(f64 x) -> f64 { x * x }
+// Measure a two-component vector's Euclidean length.
 fn _length(f64 x, f64 y) -> f64 { math.sqrt64(x * x + y * y) }
 
+// Select CIE76 or CIEDE2000 case-insensitively and report an unknown distance metric.
 fn _metric(text name) -> result<bool> {
     match utf8.ascii_lower(name) {
         "cie76" { ok(false) }
@@ -14,6 +17,7 @@ fn _metric(text name) -> result<bool> {
     }
 }
 
+// Compute the seventh-power chroma factor used by the CIEDE2000 corrections.
 fn _chroma_scale(f64 c) -> f64 {
     let square = c * c;
     let seventh = (c * square) * (square * square);
@@ -21,20 +25,24 @@ fn _chroma_scale(f64 c) -> f64 {
     math.sqrt64(seventh / (seventh + 6103515625f64))
 }
 
+// Return the hue angle of the chromatic axes in degrees with a defined zero for a neutral color.
 fn _direction(f64 a, f64 b) -> f64 {
     if a == 0f64 && b == 0f64 { return 0f64; }
     let h = math.atan2_64(b, a) * (180f64 / math.pi64());
     if h < 0f64 { h + 360f64 } else { h }
 }
 
+// Convert hue degrees to radians for trigonometric functions.
 fn _rad(f64 angle) -> f64 { angle * (math.pi64() / 180f64) }
 
+// Evaluate the periodic CIEDE2000 hue weighting term.
 fn _hue_weight(f64 h) -> f64 {
     1f64 - 0.17f64 * math.cos64(_rad(h - 30f64)) +
         0.24f64 * math.cos64(_rad(2f64 * h)) + 0.32f64 * math.cos64(_rad(3f64 * h + 6f64)) -
         0.20f64 * math.cos64(_rad(4f64 * h - 63f64))
 }
 
+// Measure the separation of two Lab colors using the requested distance formula.
 fn _delta(Components p, Components q, bool weighted) -> f64 {
     let dl = q.first - p.first;
     if !weighted {
@@ -69,6 +77,7 @@ fn _delta(Components p, Components q, bool weighted) -> f64 {
     math.sqrt64(light * light + chroma * chroma + hue * hue + rotation * chroma * hue)
 }
 
+// Compute the perceptual difference using `CIE76` or `CIEDE2000`.
 fn distance(Value first, Value second, text metric) -> result<f64> {
     ok(_delta(_lab(first), _lab(second), _metric(metric)?))
 }

@@ -5,11 +5,13 @@ use native;
 
 copy struct Gate(int address, int selector, int stack, int privilege, bool trap);
 
+// Validate the gate's handler address, segment and privilege settings before encoding it.
 fn _gate_valid(Gate g) -> bool {
     g.address != 0 && x64_canonical(g.address) && g.selector != 0 &&
         g.selector <= 65535 && (g.selector & 7) == 0 && g.stack <= 7 && g.privilege <= 3
 }
 
+// Replace one gate at index 0 through 255. The destination must have at least 4,096 bytes.
 fn x64_set_gate(native.Buffer table, int vector, Gate g) -> bool {
     if vector >= 256 || native.capacity(table) < 4096 || !_gate_valid(g) { return false; }
     let pos = vector * 16;
@@ -23,6 +25,7 @@ fn x64_set_gate(native.Buffer table, int vector, Gate g) -> bool {
     put_uint(table,pos+12,0,4,true)
 }
 
+// Read one present gate from a complete table.
 fn x64_gate(native.View table, int vector) -> option<Gate> {
     if vector >= 256 || native.length(table) < 4096 { return none(); }
     let pos = vector*16;
@@ -36,6 +39,8 @@ fn x64_gate(native.View table, int vector) -> option<Gate> {
     some(g)
 }
 
+// Require a nonzero canonical fault buffer whose extent stays on the same side of the address
+// hole.
 fn _fault_range(int base, int length) -> bool {
     base != 0 && length <= ~base && x64_canonical(base) && x64_canonical(base+length) &&
         (base >> 47) == ((base+length) >> 47)
@@ -86,6 +91,7 @@ copy struct Fault(int vector, int error, int rip, int cs, int flags, int rsp, in
 copy struct PageFault(int address, bool protection, bool write, bool user, bool reserved,
     bool execute, bool key, bool shadow);
 
+// Decode the saved exception frame from 24 little-endian words.
 fn x64_fault(native.View frame) -> option<Fault> {
     if native.length(frame) != 192 || _little_uint(frame,136,8) > 255 ||
         _little_uint(frame,160,8) > 65535 || _little_uint(frame,184,8) > 65535 ||
@@ -95,6 +101,7 @@ fn x64_fault(native.View frame) -> option<Fault> {
         _little_uint(frame,184,8),_little_uint(frame,0,8),_little_uint(frame,8,8)))
 }
 
+// Return a general register by its instruction encoding number.
 fn x64_register(native.View frame, int index) -> option<int> {
     if index >= 16 || x64_fault(frame) == none() { return none(); }
     if index == 4 { return some(_little_uint(frame,176,8)); }
@@ -102,6 +109,7 @@ fn x64_register(native.View frame, int index) -> option<int> {
     some(_little_uint(frame,first+8*index,8))
 }
 
+// Decode a page fault from vector 14. Other vectors yield `none`.
 fn x64_page_fault(Fault event) -> option<PageFault> {
     if event.vector != 14 { return none(); }
     let v = event.error;
@@ -109,6 +117,7 @@ fn x64_page_fault(Fault event) -> option<PageFault> {
         (v & 16) != 0,(v & 32) != 0,(v & 64) != 0))
 }
 
+// Map an exception vector to a readable fault label, including a fallback for reserved vectors.
 fn _fault_kind(int vector) -> native.View {
     if vector == 0 { return b"Divide error"; }
     if vector == 1 { return b"Debug"; }
@@ -138,6 +147,7 @@ fn _fault_kind(int vector) -> native.View {
     b"Reserved vector"
 }
 
+// Append a labeled, fixed-width hexadecimal machine word to a bounded fault report.
 fn _fault_word(native.Buffer out, mut Writer w, native.View key, int value) -> Writer {
     w = write_bytes(out,w,key);
     write_number(out,w,value,16,16)
@@ -230,6 +240,7 @@ fn x64_fault_map(native.Buffer space, native.View boot, int ro, int rw, int reco
 copy struct Symbol(int address, int size, int offset, int line,
     private int name_at, private int name_size, private int file_size);
 
+// Check the characters of a proposed symbol name in its table span.
 fn _symbol_chars(native.View table, int at, int width) -> bool {
     for i in 0..width {
         let c = native.u8(table,at+i);
@@ -239,6 +250,8 @@ fn _symbol_chars(native.View table, int at, int width) -> bool {
     true
 }
 
+// Look up a code address using the recorded load base and the function ranges in the supplied
+// record.
 fn boot_symbol(native.View record, int address) -> option<Symbol> {
     let some(info) = boot_info(record) else { return none(); };
     if address < info.image_base || address-info.image_base >= info.image_size ||
@@ -278,6 +291,7 @@ fn boot_symbol(native.View record, int address) -> option<Symbol> {
     none()
 }
 
+// Borrow the display name of the matching function from the same boot record.
 fn symbol_name(native.View record, Symbol symbol) -> native.View {
     if symbol.offset > ~symbol.address || boot_symbol(record,symbol.address+symbol.offset) != some(symbol) {
         return native.slice(record,0,0);
@@ -285,6 +299,8 @@ fn symbol_name(native.View record, Symbol symbol) -> native.View {
     native.slice(record,symbol.name_at,symbol.name_size)
 }
 
+// Borrow the source basename. A location without source information has an empty file view and
+// line zero.
 fn symbol_file(native.View record, Symbol symbol) -> native.View {
     if symbol.offset > ~symbol.address || boot_symbol(record,symbol.address+symbol.offset) != some(symbol) {
         return native.slice(record,0,0);

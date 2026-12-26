@@ -6,12 +6,18 @@ use std bytes as buf;
 use std math;
 use std random;
 
+// Request one mandatory eight-byte entropy sample from the host.
 host fn required_word() -> array<u8, 8>;
+// Request an eight-byte entropy sample with failure reporting.
 host fn word() -> result<array<u8, 8>>;
+// Ask the host for the requested number of random bytes.
 host fn fill(int size) -> result<bytes>;
+// Register a shared seeded stream with the host.
 host fn start(array<u8, 32> key) -> random.Generator;
+// Draw a bounded sample under the host's stream lock.
 host fn sample_stream(random.Generator generator, int upper) -> result<int>;
 
+// Combine eight octets into a little-endian integer.
 fn _value(array<u8, 8> bits) -> int {
     let mut value = 0;
     for i in 0..8 {
@@ -20,8 +26,10 @@ fn _value(array<u8, 8> bits) -> int {
     value
 }
 
+// Draw a full-width unsigned 64-bit value from the operating system.
 fn int() -> int { _value(required_word()) }
 
+// Draw a uniform integer from `minimum` inclusive to `maximum` exclusive.
 fn int_between(int minimum, int maximum) -> result<int> {
     if minimum >= maximum { return err("random integer range must be non-empty"); }
     let width = maximum - minimum;
@@ -33,12 +41,14 @@ fn int_between(int minimum, int maximum) -> result<int> {
     }
 }
 
+// Request up to 16 MiB of random bytes from the operating system.
 fn bytes(int count) -> result<bytes> {
     if count > 16777216 { return err("random byte request exceeds 16 MiB"); }
     if count == 0 { return ok(b""); }
     fill(count)
 }
 
+// Create a shared HC-128 generator. A supplied seed initializes a reproducible sequence.
 fn hc128(option<int> seed) -> result<random.Generator> {
     let source = if let some(n) = seed {
         let ok(encoded) = binary.pack_uint(n, 8, true) else { return err("could not encode random seed"); };
@@ -51,6 +61,7 @@ fn hc128(option<int> seed) -> result<random.Generator> {
     ok(start(key))
 }
 
+// Advance a generator and return an integer from zero up to the exclusive upper bound.
 fn below(random.Generator generator, int upper) -> result<int> {
     if upper == 0 { return err("random bound must be positive"); }
     sample_stream(generator, upper)

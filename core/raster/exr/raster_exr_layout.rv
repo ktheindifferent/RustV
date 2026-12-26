@@ -9,10 +9,13 @@ copy struct _ExLayout(_ExWindow area, _ExWindow display, _ExChannels channels, _
                       int method, bool multipart, int part, int offsets, int first);
 copy struct _ExBlock(int x, int y, int w, int h, int start, int size);
 
+// Round a positive-step division upward for partial blocks.
 fn _ex_div(int size, int step) -> int { (size + step - 1) / step }
 
+// Halve a level dimension with the chosen rounding, keeping one pixel.
 fn _ex_next(int side, int rounding) -> int { _max(1, (side + rounding) / 2) }
 
+// Count tiles across the requested set of resolution levels.
 fn _ex_levels(int w, int h, int tw, int th, int mode, int rounding) -> int {
     let mut width = w;
     let mut height = h;
@@ -42,6 +45,7 @@ fn _ex_levels(int w, int h, int tw, int th, int mode, int rounding) -> int {
     count
 }
 
+// Determine the chunk grid for a scanline or tiled part.
 fn _ex_grid(native.View data, _ExPart p, _ExWindow area, bool tiled) -> result<_ExGrid> {
     if p.method > 9 { return err("unsupported OpenEXR compression"); }
     if tiled != (p.tiles != 0) { return err("missing or unexpected OpenEXR tiles"); }
@@ -60,6 +64,7 @@ fn _ex_grid(native.View data, _ExPart p, _ExWindow area, bool tiled) -> result<_
     ok(_ExGrid(true, tw, th, _ex_div(area.w, tw), _ex_div(area.h, th), total))
 }
 
+// Check the OpenEXR signature, parts and selected image layout.
 fn _ex_layout(native.View data) -> result<_ExLayout> {
     let size = native.length(data);
     if size < 9 || !_prefix(data, hex"762f3101") { return err("invalid OpenEXR signature"); }
@@ -107,6 +112,7 @@ fn _ex_layout(native.View data) -> result<_ExLayout> {
     err("OpenEXR has no flat RGB or luminance image")
 }
 
+// Resolve a chunk entry to a bounded image region and file range.
 fn _ex_block(native.View data, _ExLayout layout, int col, int row) -> result<_ExBlock> {
     let g = layout.grid;
     let index = row * g.cols + col;

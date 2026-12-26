@@ -7,9 +7,11 @@ use std math;
 
 eq struct PixelSpec(text format, text space);
 
+// Lend the source and destination format names to the conversion callback.
 host fn _names<T>(text from, text input, text to, text output,
                   fn(native.View, native.View, native.View, native.View) -> T call) -> T;
 
+// Resolve the pixel layout and color interpretation from its specification.
 fn _pixels(PixelSpec spec) -> result<(int, int)> {
     let video = _string_view(spec.format, |name| sdl_video_format(name));
     if video != 0 {
@@ -26,12 +28,14 @@ fn _pixels(PixelSpec spec) -> result<(int, int)> {
     ok((format, transfer))
 }
 
+// Describe the order of the channels and how to interpret their brightness.
 fn pixel_spec(text format, text space) -> result<PixelSpec> {
     let spec = PixelSpec(format, space);
     _pixels(spec)?;
     ok(spec)
 }
 
+// Get the exact number of bytes in a tightly packed image.
 fn pixel_bytes(int width, int height, PixelSpec spec) -> result<int> {
     _sized(width, height)?;
     _pixels(spec)?;
@@ -41,6 +45,7 @@ fn pixel_bytes(int width, int height, PixelSpec spec) -> result<int> {
     ok(count)
 }
 
+// Find the minimum distance in bytes between rows.
 fn pixel_pitch(int width, PixelSpec spec) -> result<int> {
     pixel_bytes(width, 1, spec)?;
     ok(_string_view(spec.format, |name| sdl_row_bytes(name, width)))
@@ -58,6 +63,7 @@ fn _patch_rect(Rect area, int width, int height) -> result<SdlRect> {
                math.i64_from_bits(area.width), math.i64_from_bits(area.height)))
 }
 
+// Create or patch a pixel frame after checking storage and row pitch.
 fn _update(option<bytes> data, int width, int height, PixelSpec spec,
            Rect area, bytes patch, int pitch) -> result<bytes> {
     let size = pixel_bytes(width, height, spec)?;
@@ -87,15 +93,18 @@ fn _update(option<bytes> data, int width, int height, PixelSpec spec,
     })
 }
 
+// Copy active pixels to a tightly packed buffer.
 fn pack_rows(bytes data, int width, int height, int pitch, PixelSpec spec) -> result<bytes> {
     _update(none(), width, height, spec, rect(0.0, 0.0, width, height), data, pitch)
 }
 
+// Replace a rectangle in a tightly packed image.
 fn update_pixels(bytes data, int width, int height, PixelSpec spec,
                  Rect area, bytes patch, int pitch) -> result<bytes> {
     _update(some(data), width, height, spec, area, patch, pitch)
 }
 
+// Check a frame's byte count against its dimensions and pixel layout.
 fn _check_pixels(native.View data, int w, int h, PixelSpec from) -> result<unit> {
     let expected = pixel_bytes(w, h, from)?;
     if native.length(data) != expected {
@@ -104,6 +113,7 @@ fn _check_pixels(native.View data, int w, int h, PixelSpec from) -> result<unit>
     ok(())
 }
 
+// Convert between the resolved SDL frame descriptions.
 fn _frame(native.View src, native.Buffer dst, native.Buffer work, int w, int h,
           native.View from, native.View input, native.View to, native.View output) -> result<unit> {
     if !sdl_convert_frame(src, dst, w, h, from, input, to, output, work, true) {
@@ -112,6 +122,7 @@ fn _frame(native.View src, native.Buffer dst, native.Buffer work, int w, int h,
     ok(())
 }
 
+// Validate the source and allocate storage for the converted frame.
 fn _convert(native.View src, int w, int h, PixelSpec from, PixelSpec to) -> result<bytes> {
     _check_pixels(src, w, h, from)?;
     let count = pixel_bytes(w, h, to)?;
@@ -121,6 +132,7 @@ fn _convert(native.View src, int w, int h, PixelSpec from, PixelSpec to) -> resu
     })
 }
 
+// Convert rows directly from one pixel specification to another.
 fn convert_pixels(bytes data, int width, int height, PixelSpec from, PixelSpec to) -> result<bytes> {
     if _pixels(from)? == _pixels(to)? && pixel_bytes(width, height, from)? == _byte_count(data) {
         return ok(data);
@@ -128,6 +140,7 @@ fn convert_pixels(bytes data, int width, int height, PixelSpec from, PixelSpec t
     _byte_view(data, |src| _convert(src, width, height, from, to))
 }
 
+// Write an sRGB image as raw bytes in the requested format and space.
 fn encode_pixels(image source, PixelSpec to) -> result<bytes> {
     let from = PixelSpec("rgba32", "srgb");
     _rgba(source, |src, w, h| {
@@ -139,6 +152,7 @@ fn encode_pixels(image source, PixelSpec to) -> result<bytes> {
     })
 }
 
+// Read a raw buffer into a fresh 8-bit sRGB image.
 fn decode_pixels(bytes data, int width, int height, PixelSpec from) -> result<image> {
     let to = PixelSpec("rgba32", "srgb");
     if _pixels(from)? == _pixels(to)? {
@@ -155,6 +169,7 @@ fn decode_pixels(bytes data, int width, int height, PixelSpec from) -> result<im
     })
 }
 
+// Initialize a packed RGB descriptor from its format identifier and masks.
 fn _packed_format(text format) -> result<bytes> {
     let id = _string_view(format, |name| sdl_rgb_format(name));
     if id == 0 || (id & 255) > 4 { return err(f"unknown SDL packed pixel format '{format}'"); }
@@ -164,11 +179,13 @@ fn _packed_format(text format) -> result<bytes> {
     })
 }
 
+// Convert a 32-bit RGBA value into a named packed format such as `rgb565` or `argb8888`.
 fn pack(text format, int rgba) -> result<int> {
     if rgba > 0xffffffff { return err("expected an RGBA color in 0xRRGGBBAA form"); }
     ok(_byte_view(_packed_format(format)?, |layout| sdl_pack(layout, rgba, true)))
 }
 
+// Decode a pixel into `0xRRGGBBAA` using the same format as the encoder.
 fn unpack(text format, int pixel) -> result<int> {
     _byte_view(_packed_format(format)?, |layout| {
         if pixel >= (1 << native.u8(layout, 4)) {

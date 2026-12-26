@@ -6,12 +6,14 @@ use native;
 
 copy struct _AvGrid(int cols, int rows, int xbits, int ybits, int width, int height);
 
+// Count doublings needed for a unit to cover a requested extent.
 fn _av_log(int unit, int value) -> int {
     let mut bits = 0;
     while (unit << bits) < value { bits += 1; }
     bits
 }
 
+// Plan the tile grid in units of 64-pixel superblocks.
 fn _av_grid(int w, int h) -> _AvGrid {
     let sx = (w + 63) / 64;
     let sy = (h + 63) / 64;
@@ -22,6 +24,7 @@ fn _av_grid(int w, int h) -> _AvGrid {
     _AvGrid((sx + tw - 1) / tw, (sy + th - 1) / th, xb, yb, tw * 64, th * 64)
 }
 
+// Select an AV1 sequence level for the image dimensions.
 fn _av_level(int w, int h) -> int {
     let widths = array[2048,2816,4352,5504,6144,8192,8192,16384];
     let heights = array[1152,1584,2448,3096,3456,4352,4352,8704];
@@ -33,6 +36,7 @@ fn _av_level(int w, int h) -> int {
     31
 }
 
+// Write a fixed-width header field and advance the bit position.
 fn _av_bits(native.Buffer out, int bit, int value, int width) -> int {
     for i in 0..width {
         let offset = bit + i;
@@ -44,6 +48,7 @@ fn _av_bits(native.Buffer out, int bit, int value, int width) -> int {
     bit + width
 }
 
+// Emit the sequence header for a color or alpha stream.
 fn _av_sequence(native.Buffer out, int at, int w, int h, bool alpha) -> int {
     native.put_u8(out, at, 10);
     let xbits = _max(1, _av_log(1, w));
@@ -73,6 +78,7 @@ fn _av_sequence(native.Buffer out, int at, int w, int h, bool alpha) -> int {
     end
 }
 
+// Write the uniform tile spacing flags for one axis.
 fn _av_spacing(native.Buffer out, int bit, int start, int chosen, int limit) -> int {
     let mut pos = bit;
     for i in start..chosen { pos = _av_bits(out, pos, 1, 1); }
@@ -80,6 +86,7 @@ fn _av_spacing(native.Buffer out, int bit, int start, int chosen, int limit) -> 
     pos
 }
 
+// Encode the still frame header and locate the tile data.
 fn _av_frame_header(native.Buffer out, int at, int w, int h, _AvGrid grid, bool alpha) -> int {
     let cols = (w + 63) / 64;
     let rows = (h + 63) / 64;

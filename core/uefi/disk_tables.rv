@@ -5,10 +5,12 @@ copy struct _MbrSlot(bool valid, int kind, int first, int sectors, bool active);
 copy struct _GptLayout(int error, int first, int last, int table, int blocks, int slots, int width,
     int size, int crc);
 
+// Require a power-of-two logical sector size from 512 to 4096 bytes.
 fn _disk_sector(int size) -> bool {
     size >= 512 && size <= 4096 && (size & (size-1)) == 0
 }
 
+// Read an MBR partition slot and validate its range and active flag.
 fn _disk_slot(int count, int i, fn(int,int) -> int load_uint) -> _MbrSlot {
     let offset = 446 + i*16;
     let kind = load_uint(offset+4,1);
@@ -21,15 +23,18 @@ fn _disk_slot(int count, int i, fn(int,int) -> int load_uint) -> _MbrSlot {
     _MbrSlot(valid,kind,first,size,status == 128)
 }
 
+// Check GPT entry count, width and aggregate table storage.
 fn _gpt_dimensions(int slots, int width) -> bool {
     slots != 0 && slots <= 4096 && width >= 128 && width <= 4096 &&
         (width & (width-1)) == 0 && slots * width <= 4194304
 }
 
+// Produce a failed GPT layout with no usable offsets.
 fn _gpt_bad(int code) -> _GptLayout {
     _GptLayout(code,0,0,0,0,0,0,0,0)
 }
 
+// Validate GPT geometry and extract the partition table bounds and checksum.
 fn _gpt_layout(int size, int count, bool primary, fn(int,int) -> int load_uint) -> _GptLayout {
     if !_disk_sector(size) || count < 4 + 2 * (16384/size) { return _gpt_bad(1); }
     let here = if primary { 1 } else { count-1 };

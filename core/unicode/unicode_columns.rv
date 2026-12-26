@@ -5,6 +5,7 @@ use std text;
 
 copy struct _Cluster(int end, int columns, bool newline);
 
+// Measure the next grapheme and record its extent and line break information.
 fn _cluster(text.View value, int start) -> _Cluster {
     let mut cursor = _start();
     let mut cell = _empty_display();
@@ -19,6 +20,7 @@ fn _cluster(text.View value, int start) -> _Cluster {
     _Cluster(pos, cell.width, cell.last == 10 || cell.last == 13)
 }
 
+// Find a whole-grapheme prefix within the given display column budget.
 fn _prefix(text.View value, int columns) -> (int, int) {
     let size = text.view_len(value);
     let mut used = 0;
@@ -32,6 +34,8 @@ fn _prefix(text.View value, int columns) -> (int, int) {
     (pos, used)
 }
 
+// Return the longest prefix that fits in the requested display columns together with the
+// remainder.
 fn split_columns(text.View value, int columns) -> (text.View, text.View) {
     let (end, _) = _prefix(value, columns);
     let left = option_unwrap_or(text.subview(value, 0, end), value);
@@ -39,12 +43,14 @@ fn split_columns(text.View value, int columns) -> (text.View, text.View) {
     (left, right)
 }
 
+// Take the longest prefix that fits the given width without splitting a cluster.
 fn truncate(text value, int columns) -> text {
     let input = text.view(value);
     let (end, _) = _prefix(input, columns);
     _piece(input, 0, end)
 }
 
+// Return the original when it fits. Otherwise reserve space for a marker and shorten the prefix.
 fn ellipsize(text value, int columns, text marker) -> text {
     if width(value) <= columns { return value; }
     let suffix = text.view(marker);
@@ -52,6 +58,7 @@ fn ellipsize(text value, int columns, text marker) -> text {
     truncate(value, columns - used) + _piece(suffix, 0, end)
 }
 
+// Add spaces to reach a minimum width.
 fn pad(text value, int columns, text alignment) -> result<text> {
     let used = width(value);
     let mut space = 0;
@@ -65,6 +72,7 @@ fn pad(text value, int columns, text alignment) -> result<text> {
     ok(text.repeat(" ", left) + value + text.repeat(" ", space - left))
 }
 
+// Start a new line before the next cluster would exceed the width.
 fn wrap(text value, int columns) -> result<list<text>> {
     if columns == 0 { return err("line width must be positive"); }
     let input = text.view(value);

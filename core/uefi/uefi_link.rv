@@ -8,11 +8,13 @@ fn link(bytes object, text entry) -> result<Kernel> {
     _link(object, entry, "", "", false)
 }
 
+// Link an entry function and a distinct, trusted setup function from one object.
 fn link_paged(bytes object, text entry, text prepare) -> result<Kernel> {
     if prepare == "" || prepare == entry { return err("expected a separate page setup function"); }
     _link(object, entry, prepare, "", false)
 }
 
+// Link distinct, trusted entry and collector functions from the same object.
 fn link_acpi(bytes object, text entry, text collect, text prepare) -> result<Kernel> {
     if collect == "" || collect == entry || collect == prepare || prepare == entry {
         return err("expected distinct entry, table collection and optional page setup functions");
@@ -29,15 +31,19 @@ fn link_io(bytes object, text entry, text collect, text prepare) -> result<Kerne
     _link(object,entry,prepare,collect,true)
 }
 
+// Link the device entry, a required ACPI collector and an optional page setup name, then select
+// the serial and ATA ports with two booleans.
 fn link_events(bytes object, text entry, text collect, text prepare, bool serial, bool ata) -> result<Kernel> {
     _link_devices(object,entry,collect,prepare,serial,ata,false)
 }
 
+// Link a timed entry with a polling keyboard and optional serial and disk support.
 fn link_keyboard(bytes object, text entry, text collect, text prepare, bool serial, bool ata)
     -> result<Kernel> {
     _link_devices(object,entry,collect,prepare,serial,ata,true)
 }
 
+// Link a timed entry with a keyboard, a PS/2 mouse and optional COM1 and primary ATA support.
 fn link_mouse(bytes object, text entry, text collect, text prepare, bool serial, bool ata)
     -> result<Kernel> {
     let mut program = link_keyboard(object,entry,collect,prepare,serial,ata)?;
@@ -49,6 +55,8 @@ fn link_mouse(bytes object, text entry, text collect, text prepare, bool serial,
 // and PS/2 devices share the existing combined event ABI.
 copy struct Devices(bool serial, bool ata, bool timer, bool keyboard, bool mouse);
 
+// Supply the object or archive, entry, ACPI collector, page setup, descriptor builder, fault
+// reporter and device options.
 fn link_faults(bytes object, text entry, text collect, text prepare, text install,
     text report, Devices devices) -> result<Kernel> {
     let keys = devices.keyboard || devices.mouse;
@@ -100,6 +108,7 @@ fn with_ata(mut Kernel program) -> Kernel {
 // A raw ELF name never supplies a file path or terminal controls.
 eq struct Function(int offset, int size, text name);
 
+// Check a bounded diagnostic label and exclude special path components.
 fn _safe_label(bytes name, int limit) -> bool {
     let n = buf.len(name);
     if n == 0 || n > limit || name == b"." || name == b".." { return false; }
@@ -111,6 +120,7 @@ fn _safe_label(bytes name, int limit) -> bool {
     true
 }
 
+// Recover a displayable function name from a supported symbol spelling.
 fn _function_name(text symbol) -> option<text> {
     let raw = encoding.bytes(symbol);
     if buf.len(raw) > 256 { return none(); }
@@ -160,6 +170,7 @@ fn _function_name(text symbol) -> option<text> {
     none()
 }
 
+// Build ordered linked function ranges from defined code symbols.
 fn _functions(_Input input, _Layout layout) -> list<Function> {
     let mut keys = list<(int,int,text)>();
     for item in input.symbols {
@@ -184,8 +195,11 @@ fn _functions(_Input input, _Layout layout) -> list<Function> {
     result
 }
 
+// Return the sorted, nonoverlapping function ranges that have a nonzero size, fit in linked
+// executable bytes and have a supported name.
 fn functions(Kernel program) -> list<Function> { program.functions }
 
+// Find a function by image offset with binary search.
 fn function_at(Kernel program, int offset) -> option<Function> {
     let mut lo = 0;
     let mut hi = list_len(program.functions);

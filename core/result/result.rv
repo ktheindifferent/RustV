@@ -4,16 +4,20 @@ fn zip<T, U, E>(result<T, E> left, result<U, E> right) -> result<(T, U), E> {
     ok((left?, right?))
 }
 
+// Call the combining function once when both inputs succeed.
 fn zip_with<T, U, V, E>(result<T, E> left, result<U, E> right, fn(T, U) -> V combine) -> result<V, E> {
     ok(combine(left?, right?))
 }
 
+// Turn `list<result<T, E>>` into `result<list<T>, E>`, preserving order.
 fn collect<T, E>(list<result<T, E>> items) -> result<list<T>, E> {
     let mut values = list<T>();
     for item in items { push(values, item?); }
     ok(values)
 }
 
+// Return `(list<T>, list<E>)` with every success in the first list and every error in the
+// second.
 fn partition<T, E>(list<result<T, E>> items) -> (list<T>, list<E>) {
     let mut values = list<T>();
     let mut errors = list<E>();
@@ -26,10 +30,12 @@ fn partition<T, E>(list<result<T, E>> items) -> (list<T>, list<E>) {
     (values, errors)
 }
 
+// Transform a success and wrap the value in `ok`.
 fn map<T, U, E>(result<T, E> value, fn(T) -> U transform) -> result<U, E> {
     ok(transform(value?))
 }
 
+// Transform the error in `err(error)`. A success passes through unchanged.
 fn map_err<T, E, F>(result<T, E> value, fn(E) -> F transform) -> result<T, F> {
     match value {
         ok(item) { ok(item) }
@@ -37,10 +43,12 @@ fn map_err<T, E, F>(result<T, E> value, fn(E) -> F transform) -> result<T, F> {
     }
 }
 
+// Pass a success to a second fallible function.
 fn and_then<T, U, E>(result<T, E> value, fn(T) -> result<U, E> next) -> result<U, E> {
     next(value?)
 }
 
+// Pass an error to a recovery function that returns another result.
 fn or_else<T, E, F>(result<T, E> value, fn(E) -> result<T, F> recover) -> result<T, F> {
     match value {
         ok(item) { ok(item) }
@@ -48,6 +56,7 @@ fn or_else<T, E, F>(result<T, E> value, fn(E) -> result<T, F> recover) -> result
     }
 }
 
+// Extract the successful value or compute a replacement from the error.
 fn unwrap_or_else<T, E>(result<T, E> value, fn(E) -> T recover) -> T {
     match value {
         ok(item) { item }
@@ -55,28 +64,34 @@ fn unwrap_or_else<T, E>(result<T, E> value, fn(E) -> T recover) -> T {
     }
 }
 
+// Return true for a success that passes the test.
 fn is_ok_and<T, E>(result<T, E> value, fn(T) -> bool test) -> bool {
     if let ok(item) = value { return test(item); }
     false
 }
 
+// Return true for an error that passes the test.
 fn is_err_and<T, E>(result<T, E> value, fn(E) -> bool test) -> bool {
     if let err(problem) = value { return test(problem); }
     false
 }
 
+// Keep the success as an option. A failure becomes `none()`, discarding the error.
 fn ok<T, E>(result<T, E> value) -> option<T> {
     if let ok(item) = value { return some(item); }
     none()
 }
 
+// Keep the error as an option. A success becomes `none()`, discarding its value.
 fn err<T, E>(result<T, E> value) -> option<E> {
     if let err(problem) = value { return some(problem); }
     none()
 }
 
+// Remove one layer from `result<result<T, E>, E>`.
 fn flatten<T, E>(result<result<T, E>, E> value) -> result<T, E> { value? }
 
+// Move an option outside a result.
 fn transpose<T, E>(result<option<T>, E> value) -> option<result<T, E>> {
     match value {
         ok(item) { some(ok(item?)) }
@@ -84,6 +99,7 @@ fn transpose<T, E>(result<option<T>, E> value) -> option<result<T, E>> {
     }
 }
 
+// Call the matching callback and return its value.
 fn fold<T, E, U>(result<T, E> value, fn(T) -> U success, fn(E) -> U failure) -> U {
     match value {
         ok(item) { success(item) }
@@ -91,11 +107,13 @@ fn fold<T, E, U>(result<T, E> value, fn(T) -> U success, fn(E) -> U failure) -> 
     }
 }
 
+// Transform a success or return the fallback on failure.
 fn map_or<T, E, U>(result<T, E> value, U fallback, fn(T) -> U transform) -> U {
     if let ok(item) = value { return transform(item); }
     fallback
 }
 
+// Transform a success with the first callback or a failure with the second.
 fn map_both<T, E, U, F>(result<T, E> value, fn(T) -> U success, fn(E) -> F failure) -> result<U, F> {
     match value {
         ok(item) { ok(success(item)) }
@@ -103,40 +121,48 @@ fn map_both<T, E, U, F>(result<T, E> value, fn(T) -> U success, fn(E) -> F failu
     }
 }
 
+// Run a callback on success and return the original result.
 fn inspect<T, E>(result<T, E> value, fn(T) -> unit visit) -> result<T, E> {
     if let ok(item) = value { visit(item); }
     value
 }
 
+// Run a callback on failure and return the original result.
 fn inspect_err<T, E>(result<T, E> value, fn(E) -> unit visit) -> result<T, E> {
     if let err(problem) = value { visit(problem); }
     value
 }
 
+// Test the success payload for equality with the expected value.
 fn contains<T: eq, E>(result<T, E> value, T expected) -> bool {
     if let ok(item) = value { return item == expected; }
     false
 }
 
+// Test the error payload for equality with the expected error.
 fn contains_err<T, E: eq>(result<T, E> value, E expected) -> bool {
     if let err(problem) = value { return problem == expected; }
     false
 }
 
+// Keep a success that passes a predicate.
 fn ensure<T, E>(result<T, E> value, fn(T) -> bool test, fn(T) -> E explain) -> result<T, E> {
     let item = value?;
     if !test(item) { return err(explain(item)); }
     ok(item)
 }
 
+// Combine two successes with a fallible callback.
 fn try_zip_with<A, B, C, E>(result<A, E> left, result<B, E> right, fn(A, B) -> result<C, E> combine) -> result<C, E> {
     combine(left?, right?)
 }
 
+// Return a triple of all three successes or the first error from left to right.
 fn zip3<A, B, C, E>(result<A, E> first, result<B, E> second, result<C, E> third) -> result<(A, B, C), E> {
     ok((first?, second?, third?))
 }
 
+// Split a successful pair into two results. A failure gives both results the same error.
 fn unzip<T, U, E>(result<(T, U), E> pair) -> (result<T, E>, result<U, E>) {
     match pair {
         ok((a, b)) { (ok(a), ok(b)) }
@@ -159,6 +185,7 @@ fn collect_all<T, E>(list<result<T, E>> items) -> result<list<T>, list<E>> {
     ok(values)
 }
 
+// Run a fallible callback on every item. Return all successes if none failed.
 fn validate<T, U, E>(list<T> items, fn(T) -> result<U, E> check) -> result<list<U>, list<(int, E)>> {
     let mut values = list<U>();
     let mut failures = list<(int, E)>();
@@ -172,6 +199,7 @@ fn validate<T, U, E>(list<T> items, fn(T) -> result<U, E> check) -> result<list<
     ok(values)
 }
 
+// Separate successes and failures while keeping each payload's original zero-based index.
 fn partition_indexed<T, E>(list<result<T, E>> items) -> (list<(int, T)>, list<(int, E)>) {
     let mut values = list<(int, T)>();
     let mut failures = list<(int, E)>();
@@ -184,6 +212,7 @@ fn partition_indexed<T, E>(list<result<T, E>> items) -> (list<(int, T)>, list<(i
     (values, failures)
 }
 
+// Return the earliest success or a list of all errors.
 fn first_ok<T, E>(list<result<T, E>> attempts) -> result<T, list<E>> {
     let mut failures = list<E>();
     for attempt in attempts {

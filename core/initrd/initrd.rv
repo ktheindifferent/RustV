@@ -9,10 +9,13 @@ eq struct Entry(text name, bool directory, int permissions, int modified, int si
     int uid, int gid, bool checked, private int offset);
 eq struct Archive(private bytes data, private list<Entry> items, private map<text, int> index);
 
+// Make a regular file with permissions 0644 and time zero.
 fn file(text name, bytes data) -> Source { Source(name, false, 420, 0, data) }
 
+// Make a directory with permissions 0755 and time zero.
 fn directory(text name) -> Source { Source(name, true, 493, 0, b"") }
 
+// Validate the initrd file list and sort it by entry name for deterministic output.
 fn _sources(list<Source> inputs) -> result<list<Source>> {
     if list_len(inputs) > 1024 { return err("at most 1024 boot entries"); }
     let mut index = map<text, bool>();
@@ -53,6 +56,7 @@ fn _sources(list<Source> inputs) -> result<list<Source>> {
     ok(sorted_by(out, |item| item.name))
 }
 
+// Write one CPIO header, name and payload with the required four-byte padding.
 fn _entry(b.Writer output, Source source, int inode, bool checksum) -> result<b.Writer> {
     let name = encoding.bytes(source.name);
     let size = buf.len(source.data);
@@ -74,6 +78,7 @@ fn _entry(b.Writer output, Source source, int inode, bool checksum) -> result<b.
     b.pad(writer, 4, 0)
 }
 
+// Create an uncompressed cpio archive with up to 1,024 entries including generated parents.
 fn build(list<Source> inputs, bool checksum) -> result<bytes> {
     let ordered = _sources(inputs)?;
     let mut output = b.writer(33554432)?;
@@ -84,6 +89,7 @@ fn build(list<Source> inputs, bool checksum) -> result<bytes> {
     ok(b.finish(b.pad(output, 512, 0)?))
 }
 
+// Validate and index one bounded archive in memory.
 fn parse(bytes data) -> result<Archive> {
     let size = buf.len(data);
     let count = option_ok_or(_cpio_count(size, |i| data[i],
@@ -103,13 +109,16 @@ fn parse(bytes data) -> result<Archive> {
     ok(Archive(data, items, index))
 }
 
+// Return the metadata in archive order. Names have the normalized spelling used for lookup.
 fn entries(Archive archive) -> list<Entry> { archive.items }
 
+// Look up a file or directory by exact normalized name.
 fn stat(Archive archive, text name) -> option<Entry> {
     let some(i) = map_get(archive.index, name) else { return none(); };
     some(archive.items[i])
 }
 
+// Read a byte range by offset and count. An empty range at the end is allowed.
 fn read_range(Archive archive, text name, int offset, int count) -> result<bytes> {
     let item = option_ok_or(stat(archive, name), "boot file not found")?;
     if item.directory { return err("cannot read a directory"); }
@@ -118,6 +127,7 @@ fn read_range(Archive archive, text name, int offset, int count) -> result<bytes
     ok(archive.data[at..at + count])
 }
 
+// Read a regular file, including an empty one.
 fn read(Archive archive, text name) -> result<bytes> {
     let item = option_ok_or(stat(archive, name), "boot file not found")?;
     read_range(archive, name, 0, item.size)

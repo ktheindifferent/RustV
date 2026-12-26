@@ -32,6 +32,7 @@ fn _link_devices(bytes object, text entry, text collect, text prepare, bool seri
     ok(program)
 }
 
+// Initialize event state and prepare the clock discovery callback.
 fn _event_init(bool fair) -> _Block {
     let mut x = _Block(_io_start(),hex"4881eca01400004c8d6424404531ed");
     x = _emit(x,hex"4c89e731c0b980000000f348ab"); // zero the sector pair
@@ -40,6 +41,7 @@ fn _event_init(bool fair) -> _Block {
     _relative(_emit(x,hex"31db49c7c7ffffffff"),hex"e9",_io_callback())
 }
 
+// Validate event clock configuration and select the startup path.
 fn _event_setup() -> _Block {
     let mut x = _Block(EVENT_SETUP,hex"4889c148c1e9204883f901");
     x = _relative(x,hex"0f85",EVENT_ERROR);
@@ -51,6 +53,7 @@ fn _event_setup() -> _Block {
     _relative(_emit(x,hex"b9ffffffff"),hex"e9",EVENT_BEGIN)
 }
 
+// Begin reporting startup and device events with timer sampling.
 fn _event_begin(bool emulator, bool disk, bool keys, bool mouse, int port) -> _Block {
     let mut x = _signal(_Block(EVENT_BEGIN,hex"898c248c140000"),emulator,84); // T
     if keys { x = _signal(x,emulator,66); } // B
@@ -67,6 +70,7 @@ fn _event_begin(bool emulator, bool disk, bool keys, bool mouse, int port) -> _B
     _relative(_emit(x,hex"4531ff31db"),hex"e9",EVENT_SAMPLE)
 }
 
+// Invoke the event handler and dispatch the returned action.
 fn _event_call(int entry, bool serial, bool disk) -> _Block {
     let mut x = _io_invoke(_Block(_io_callback(),b""),entry,true);
     x = _relative(_emit(x,hex"4983ffff"),hex"0f84",EVENT_SETUP);
@@ -112,6 +116,7 @@ fn _event_keys(int resume, bool serial) -> _Block {
     _relative(x,hex"e9",EVENT_SAMPLE)
 }
 
+// Build the bounded wait loop for the configured input sources.
 fn _event_wait(bool serial, bool keys, bool mouse) -> list<b.Patch> {
     let mut parts = list<b.Patch>();
     let mut x = _Block(EVENT_WAIT,hex"be00000001"); // 2^24 attempts
@@ -135,6 +140,7 @@ fn _event_wait(bool serial, bool keys, bool mouse) -> list<b.Patch> {
     parts
 }
 
+// Select the event dispatch code and device patches from the mode mask.
 fn _event_parts(int entry, bool emulator, int shift, int mode) -> result<list<b.Patch>> {
     let serial = (mode & 1) != 0;
     let disk = (mode & 2) != 0;
@@ -180,10 +186,12 @@ const AUX_SEND = 0x2700;
 const AUX_EXTEND = 0x2780;
 const AUX_START = 0x27c0;
 
+// Append a controller operation after a readiness check.
 fn _aux_command(_Block x, bytes instruction) -> _Block {
     _emit(_relative(x,hex"e8",AUX_READY),instruction)
 }
 
+// Emit a bounded wait for the controller to accept input.
 fn _aux_ready() -> _Block {
     let mut x = _Block(AUX_READY,hex"b900000100"); // bounded input buffer wait
     let read = _here(x);
@@ -192,6 +200,7 @@ fn _aux_ready() -> _Block {
     _emit(_relative(x,hex"e9",EVENT_ERROR),hex"c3")
 }
 
+// Drain leftover controller bytes during auxiliary port setup.
 fn _aux_flush() -> _Block {
     // Both ports are inhibited. Discard firmware bytes without
     // treating a delayed scan code as a controller configuration.
@@ -214,6 +223,7 @@ fn _aux_read(bool device) -> _Block {
     _emit(_relative(x,hex"0f85",EVENT_ERROR),hex"e460c3")
 }
 
+// Generate an auxiliary device send with bounded resend handling.
 fn _aux_send() -> _Block {
     // DL is the payload, ESI counts attempts. Only RESEND may retry.
     let mut x = _Block(AUX_SEND,hex"be03000000");
@@ -226,10 +236,12 @@ fn _aux_send() -> _Block {
     _relative(x,hex"e9",EVENT_ERROR)
 }
 
+// Load a command byte and call the auxiliary transfer routine.
 fn _aux_write(_Block x, bytes word) -> _Block {
     _relative(_emit(_emit(x,hex"b2"),word),hex"e8",AUX_SEND)
 }
 
+// Emit the sample-rate sequence and query the mouse protocol identifier.
 fn _aux_probe(_Block x, bytes second) -> _Block {
     // Sample rates 200,100,80 request ID 3. Then 200,200,80 request ID 4.
     let mut y = x;
@@ -239,6 +251,7 @@ fn _aux_probe(_Block x, bytes second) -> _Block {
     _relative(y,hex"e8",AUX_REPLY)
 }
 
+// Verify that a second controller port exists before device writes.
 fn _aux_open() -> _Block {
     // Inhibit both ports, then verify that toggling the second clock
     // changes bit 5. A single-port controller might send D4 data to
@@ -264,6 +277,7 @@ fn _aux_open() -> _Block {
     _relative(x,hex"e9",AUX_START)
 }
 
+// Validate the mouse packet type and enable reporting.
 fn _aux_start() -> _Block {
     // AL is the final device ID. Only 0, 3 and 4 have known packet
     // formats. Leave the existing translation and interrupt bits alone.
@@ -276,6 +290,7 @@ fn _aux_start() -> _Block {
     _emit(x,hex"89f8c3")
 }
 
+// Assemble the auxiliary device discovery and initialization routines.
 fn _aux_parts() -> list<b.Patch> {
     let extended = _aux_probe(_Block(AUX_EXTEND,b""),hex"c8");
     return [_part(_aux_open()),_part(_aux_ready()),_part(_aux_flush()),
@@ -283,6 +298,7 @@ fn _aux_parts() -> list<b.Patch> {
         _part(_relative(extended,hex"e9",AUX_START)),_part(_aux_start())];
 }
 
+// Consume an auxiliary byte and report it only when mouse input is enabled.
 fn _event_aux(bool mouse, int resume) -> _Block {
     if !mouse { return _relative(_Block(EVENT_AUX,hex"e460"),hex"e9",resume); }
     // Merge timeout and parity with bit 17 and the stored device ID.

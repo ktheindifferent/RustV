@@ -6,16 +6,19 @@ use native;
 
 copy struct FrameStats(int base, int pages, int free, int used, private int cursor);
 
+// Return the required byte count for one through 67,108,864 pages.
 fn frame_bytes(int pages) -> option<int> {
     if pages == 0 || pages > 67108864 { return none(); }
     some(48 + (pages + 3) / 4)
 }
 
+// Check the frame allocator's metadata capacity, page alignment and physical extent.
 fn _frame_extent(int size, int base, int pages) -> bool {
     let some(needed) = frame_bytes(pages) else { return false; };
     needed <= size && base % 4096 == 0 && pages - 1 <= (~base >> 12)
 }
 
+// Check the pool header and report the base address and counts in pages.
 fn frame_stats(native.View data) -> option<FrameStats> {
     if !native.equal(native.slice(data, 0, 8), b"RVFRAME1") { return none(); }
     let base = native.u64(data, 8);
@@ -28,10 +31,12 @@ fn frame_stats(native.View data) -> option<FrameStats> {
     some(FrameStats(base, pages, free, used, cursor))
 }
 
+// Extract the two-bit allocation state of one page from the frame map.
 fn _frame_get(native.View data, int index) -> int {
     (native.u8(data, 48 + index / 4) >> (index % 4 * 2)) & 3
 }
 
+// Replace one page's two-bit state without altering the other pages in the byte.
 fn _frame_set(native.Buffer data, int index, int status) {
     let at = 48 + index / 4;
     let shift = index % 4 * 2;
@@ -39,6 +44,7 @@ fn _frame_set(native.Buffer data, int index, int status) {
     native.put_u8(data, at, (previous & ~(3 << shift)) | (status << shift));
 }
 
+// Fill a contiguous page interval with a single allocation state.
 fn _frame_fill(native.Buffer data, int start, int count, int status) {
     let end = start + count;
     let mut i = start;
@@ -57,6 +63,7 @@ fn _frame_fill(native.Buffer data, int start, int count, int status) {
     }
 }
 
+// Store frame allocator metadata and its format marker.
 fn _frame_header(native.Buffer data, int base, int pages, int free) -> bool {
     native.put_u64(data, 8, base);
     native.put_u64(data, 16, pages);
@@ -76,6 +83,7 @@ fn frame_init(native.Buffer data, int base, int pages) -> bool {
     _frame_header(data, base, pages, pages - first)
 }
 
+// Intersect a page range with the allocator's managed interval.
 fn _frame_intersection(int first, int pages, int start, int count) -> (int, int) {
     let low = if first < start { start } else { first };
     let high = if first + pages < start + count { first + pages } else { start + count };
@@ -83,6 +91,7 @@ fn _frame_intersection(int first, int pages, int start, int count) -> (int, int)
     (low - first, high - low)
 }
 
+// Mark every managed page touched by a reserved byte range as unavailable.
 fn _frame_exclude(native.Buffer data, int first, int pages, int address, int length) {
     if length == 0 { return; }
     let start = address >> 12;
@@ -91,6 +100,7 @@ fn _frame_exclude(native.Buffer data, int first, int pages, int address, int len
     _frame_fill(data, offset, count, 0);
 }
 
+// Import a window from a boot record kept separate from the pool.
 fn frame_from_boot(native.Buffer data, int base, int pages, native.View record) -> bool {
     if !_frame_extent(native.capacity(data), base, pages) { return false; }
     // Invalidate the previous pool until the entire import succeeds.
@@ -124,6 +134,7 @@ fn frame_from_boot(native.Buffer data, int base, int pages, native.View record) 
     _frame_header(data, base, pages, free)
 }
 
+// Translate an aligned physical address and nonempty page count to a checked frame index.
 fn _frame_index(FrameStats info, int address, int pages) -> option<int> {
     if pages == 0 || address % 4096 != 0 || address < info.base { return none(); }
     let index = (address - info.base) >> 12;
@@ -131,12 +142,14 @@ fn _frame_index(FrameStats info, int address, int pages) -> option<int> {
     some(index)
 }
 
+// Inspect a page-aligned address inside the pool.
 fn frame_state(native.View data, int address) -> option<int> {
     let some(info) = frame_stats(data) else { return none(); };
     let some(index) = _frame_index(info, address, 1) else { return none(); };
     some(_frame_get(data, index))
 }
 
+// Take a nonempty run of free pages permanently out of the pool.
 fn frame_reserve(native.Buffer data, int address, int pages) -> bool {
     let view = native.view(data);
     let some(info) = frame_stats(view) else { return false; };
@@ -167,6 +180,7 @@ fn _frame_search(native.View data, FrameStats info, int begin, int end,
     none()
 }
 
+// Allocate a contiguous run with next-fit search and wraparound.
 fn frame_alloc(native.Buffer data, int pages, int alignment) -> option<int> {
     let view = native.view(data);
     let some(info) = frame_stats(view) else { return none(); };
@@ -185,6 +199,7 @@ fn frame_alloc(native.Buffer data, int pages, int alignment) -> option<int> {
     some(info.base + (start << 12))
 }
 
+// Release a whole allocation by its starting address and original page count.
 fn frame_free(native.Buffer data, int address, int pages) -> bool {
     let view = native.view(data);
     let some(info) = frame_stats(view) else { return false; };

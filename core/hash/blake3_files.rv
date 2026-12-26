@@ -6,8 +6,10 @@ use native;
 struct _B3Job(_B3Cv key, u32 mode, int first);
 struct _B3Branch(_B3Cv cv);
 
+// Return the number of input bytes assigned to one parallel file batch.
 fn _b3_batch() -> int { 64 * 1024 }
 
+// Compute how many bytes precede the next aligned batch boundary in this stream.
 fn _b3_prefix(Blake3 state) -> int {
     let size = _b3_batch();
     (size - ((state.chunks % (size / 1024)) * 1024 + state.used) % size) % size
@@ -23,14 +25,17 @@ fn _b3_begin(Blake3 state) -> Blake3 {
     Blake3(state.key, state.mode, state.key, array[0u32; 16], chunks, 0, stack)
 }
 
+// Describe a batch job at the correct chunk offset after all pending jobs.
 fn _b3_job(Blake3 state, int pending) -> _B3Job {
     _B3Job(state.key, state.mode, state.chunks + pending * (_b3_batch() / 1024))
 }
 
+// Compute the subtree for one independent file batch.
 fn _b3_worker(_B3Job job, native.View data) -> _B3Branch {
     _B3Branch(_b3_tree(job.key, job.mode, job.first, data, 0, _b3_batch() / 1024))
 }
 
+// Merge a completed batch into the stream's stack and advance the chunk count.
 fn _b3_join(Blake3 state, _B3Branch branch) -> Blake3 {
     let width = _b3_batch() / 1024;
     let chunks = state.chunks + width;

@@ -4,6 +4,7 @@
 use std json;
 use std text as utf8;
 
+// Choose a bare spelling when allowed or quote the supplied text.
 fn _spelling(text value, bool key) -> text {
     let mut bare = key && value != "";
     let mut safe = true;
@@ -35,6 +36,7 @@ fn _spelling(text value, bool key) -> text {
     _quoted(value, true)
 }
 
+// Normalize special floating values and decimal notation for TOML.
 fn _float_text(text digits) -> text {
     if digits == "NaN" { return "nan"; }
     if digits == "inf" || digits == "-inf" || text_contains(digits, ".") { return digits; }
@@ -45,6 +47,7 @@ fn _float_text(text digits) -> text {
 // belongs to the element that follows it, so absent fields leave no comma.
 enum _Part { Write(_Record), Append(text) }
 
+// Serialize nested record values using an explicit work stack.
 fn _record_inline(_Record value, bool pretty) -> result<text> {
     let mut out = "";
     let mut work = [_Part::Write(value)];
@@ -94,10 +97,12 @@ fn _record_inline(_Record value, bool pretty) -> result<text> {
     ok(out)
 }
 
+// Check whether the record represents an absent value.
 fn _absent(_Record value) -> bool {
     match value { _Record::Absent { true } _ { false } }
 }
 
+// Recognize a nonempty list consisting entirely of table records.
 fn _rows(list<_Record> items) -> bool {
     if list_len(items) == 0 { return false; }
     for item in items {
@@ -110,6 +115,7 @@ fn _rows(list<_Record> items) -> bool {
 // after it in the record. Only omit an implicit parent with child headers.
 struct _Block(text path, bool row, list<(text, _Record)> fields);
 
+// Serialize a root table and its nested sections in the requested style.
 fn _write(_Record value, bool pretty) -> result<text> {
     let fields = match value {
         _Record::Table(entries) { entries }
@@ -159,10 +165,12 @@ fn _write(_Record value, bool pretty) -> result<text> {
     ok(out)
 }
 
+// Serialize a compatible record or table as TOML text.
 fn encode<T: json>(T value) -> result<text> {
     _write(serialized(value)?, false)
 }
 
+// Serialize a value using the TOML encoder’s expanded formatting for readability.
 fn encode_pretty<T: json>(T value) -> result<text> {
     _write(serialized(value)?, true)
 }

@@ -4,10 +4,12 @@ use std bytes as buf;
 
 struct _Stream(_Decoder reader, option<list<bytes>> first, bool replay, option<text> pending);
 
+// Start a stream with validated input controls and no cached record.
 fn _stream(Dialect spec) -> result<_Stream> {
     ok(_Stream(_decoder(_input(spec)?), none(), false, none()))
 }
 
+// Advance the reader through header handling, cached records and any input refills.
 fn _advance(mut _Stream stream, bool header, mut fn() -> result<bytes> fill) -> _Stream {
     if header && stream.first != none() { return stream; }
     if stream.replay {
@@ -43,11 +45,13 @@ fn _advance(mut _Stream stream, bool header, mut fn() -> result<bytes> fill) -> 
     stream
 }
 
+// Reset the decoder at an indexed record and byte offset.
 fn _seek(_Stream stream, int offset, int record) -> _Stream {
     let where = _Location(offset, 1, record);
     _Stream(_at(stream.reader.format, where, stream.reader.width), stream.first, false, none())
 }
 
+// Charge a row's payload length and fixed per-field overhead to the batch budget.
 fn _cost(list<bytes> row, int per_field) -> int {
     let mut size = list_len(row) * per_field;
     for field in row { size += buf.len(field); }
@@ -68,6 +72,7 @@ fn headers(mut _Stream stream, mut fn() -> result<bytes> fill)
     (stream, ok(names))
 }
 
+// Return one row or a pending stream error along with the next reader state.
 fn read(mut _Stream stream, mut fn() -> result<bytes> fill)
     -> (_Stream, result<option<list<bytes>>>) {
     if let some(problem) = stream.pending {
@@ -83,6 +88,7 @@ fn read(mut _Stream stream, mut fn() -> result<bytes> fill)
     (stream, ok(row))
 }
 
+// Gather a bounded batch of rows and preserve the continuation for the next read.
 fn read_many(mut _Stream stream, int limit, mut fn() -> result<bytes> fill)
     -> (_Stream, result<list<list<bytes>>>) {
     if limit == 0 || limit > 65536 {
@@ -147,6 +153,7 @@ fn read_record(mut _Stream stream, option<_Layout> cached, fn() -> _Schema schem
     (next, some(plan), decoded)
 }
 
+// Fetch a bounded list of indexed rows in the order requested.
 fn lookup(list<int> positions, mut fn(int) -> result<option<list<bytes>>> read)
     -> result<list<list<bytes>>> {
     if list_len(positions) > 4096 { return err("CSV lookup exceeds 4096 rows"); }
@@ -163,6 +170,7 @@ fn lookup(list<int> positions, mut fn(int) -> result<option<list<bytes>>> read)
     ok(rows)
 }
 
+// Consume up to the requested number of records and report the number skipped.
 fn skip(mut _Stream stream, int limit, mut fn() -> result<bytes> fill)
     -> (_Stream, result<int>) {
     let mut count = 0;

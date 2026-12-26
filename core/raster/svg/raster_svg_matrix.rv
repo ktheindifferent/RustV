@@ -6,21 +6,28 @@ use std math;
 copy struct _SvPoint(f64 x, f64 y);
 copy struct _SvMat(f64 a, f64 b, f64 c, f64 d, f64 e, f64 f);
 
+// Construct an axis-aligned scaling and translation matrix.
 fn _sv_axis(f64 x, f64 y, f64 sx, f64 sy) -> _SvMat { _SvMat(sx, 0f64, 0f64, sy, x, y) }
+// Construct a translation without scaling.
 fn _sv_shift(f64 x, f64 y) -> _SvMat { _sv_axis(x, y, 1f64, 1f64) }
+// Return the identity affine transformation.
 fn _sv_identity() -> _SvMat { _sv_shift(0f64, 0f64) }
+// Compute the determinant of the matrix's linear part.
 fn _sv_det(_SvMat m) -> f64 { m.a * m.d - m.b * m.c }
 
+// Transform a point with the full affine matrix.
 fn _sv_map(_SvMat m, _SvPoint p) -> _SvPoint {
     _SvPoint(m.a * p.x + m.c * p.y + m.e, m.b * p.x + m.d * p.y + m.f)
 }
 
+// Compose the left and right affine transformations.
 fn _sv_mul(_SvMat l, _SvMat r) -> _SvMat {
     _SvMat(l.a * r.a + l.c * r.b, l.b * r.a + l.d * r.b,
            l.a * r.c + l.c * r.d, l.b * r.c + l.d * r.d,
            l.a * r.e + l.c * r.f + l.e, l.b * r.e + l.d * r.f + l.f)
 }
 
+// Invert an affine transformation, using identity for a zero determinant.
 fn _sv_inverse(_SvMat m) -> _SvMat {
     let det = _sv_det(m);
     if det == 0f64 { return _sv_identity(); }
@@ -28,12 +35,14 @@ fn _sv_inverse(_SvMat m) -> _SvMat {
            (m.c * m.f - m.d * m.e) / det, (m.b * m.e - m.a * m.f) / det)
 }
 
+// Bound matrix magnitude and reject near-singular transformations.
 fn _sv_valid(_SvMat m) -> bool {
     let magnitude = math.abs64(m.a) + math.abs64(m.b) + math.abs64(m.c) + math.abs64(m.d) +
                     math.abs64(m.e) + math.abs64(m.f);
     magnitude <= 1e18f64 && math.abs64(_sv_det(m)) > 1e-30f64
 }
 
+// Parse and compose the operations in a transform attribute.
 fn _sv_transform(native.View data, _SvSpan s) -> _SvMat {
     let mut at = _sv_skip(data, s.at, s.end);
     let mut matrix = _sv_identity();
@@ -78,6 +87,7 @@ fn _sv_transform(native.View data, _SvSpan s) -> _SvMat {
     matrix
 }
 
+// Fit a view box to a viewport according to aspect ratio and alignment.
 fn _sv_fit(native.View data, _SvSpan aspect, _SvBox v, _SvBox target) -> _SvMat {
     if v.w <= 0f64 || v.h <= 0f64 { return _sv_shift(target.x, target.y); }
     let mut label = _sv_word(data, aspect.at, aspect.end);

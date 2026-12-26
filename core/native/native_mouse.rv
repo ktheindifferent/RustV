@@ -7,6 +7,7 @@ copy struct Pointer(int x, int y, int buttons);
 copy struct MouseEvent(Pointer before, Pointer after, int pressed, int released,
     int wheel_up, int wheel_down, bool lost_x, bool lost_y, bool cancelled);
 
+// Convert a physical screen point to a logical pixel inside a canvas or a nested region.
 fn canvas_pick(Canvas c, Point pixel) -> option<Point> {
     if !_canvas_valid(c) || pixel.x < c.left || pixel.y < c.top { return none(); }
     let x = (pixel.x-c.left)/c.scale;
@@ -15,8 +16,10 @@ fn canvas_pick(Canvas c, Point pixel) -> option<Point> {
     some(Point(x,y))
 }
 
+// Recognize the supported standard, wheel and additional-button PS/2 mouse IDs.
 fn _mouse_kind(int id) -> bool { id == 0 || id == 3 || id == 4 }
 
+// Start at `(width/2,height/2)` with all buttons up.
 fn mouse_init(native.Buffer state, int id, int width, int height) -> bool {
     if native.capacity(state) < 32 || !_mouse_kind(id) || width == 0 || height == 0 ||
         width > 0xffffffff || height > 0xffffffff { return false; }
@@ -30,6 +33,8 @@ fn mouse_init(native.Buffer state, int id, int width, int height) -> bool {
     native.copy(state,0,b"RVPTR1",0,6)
 }
 
+// Read the last complete position and held buttons, including while waiting for the rest of a
+// packet.
 fn mouse_pointer(native.View state) -> option<Pointer> {
     if native.length(state) < 32 || !native.equal(native.slice(state,0,6),b"RVPTR1") {
         return none();
@@ -46,6 +51,7 @@ fn mouse_pointer(native.View state) -> option<Pointer> {
     some(Pointer(x,y,held))
 }
 
+// Reposition the pointer without altering held buttons or pending bytes.
 fn mouse_place(native.Buffer state, Point point) -> bool {
     let data = native.view(state);
     if mouse_pointer(data) == none() || point.x >= native.u32(data,8) || point.y >= native.u32(data,12) {
@@ -74,6 +80,7 @@ fn _mouse_axis(int at, int extent, int low, bool negative, bool vertical) -> int
     at+amount
 }
 
+// Assemble one PS/2 mouse byte, returning an event only when the packet is complete and valid.
 fn mouse_step(native.Buffer state, int byte) -> option<MouseEvent> {
     if byte > 255 { return none(); }
     let data = native.view(state);

@@ -2,13 +2,16 @@
 // The host owns the buffer. Byte access and slicing are language operations.
 use std math;
 
+// Read the length of the backing byte sequence.
 host fn length(bytes data) -> int;
 
 // The host supplies a contiguous allocation and a bulk copy. The RustV
 // plan computes the exact size before filling it in source order.
 host fn allocate(int size) -> bytes;
+// Copy the supplied bytes into the target at the given byte offset.
 host fn copy_bytes(bytes target, int at, bytes data) -> bytes;
 
+// Convert a list of unsigned integers into a contiguous buffer.
 fn from_octets(list<int> values) -> option<bytes> {
     let mut out = allocate(list_len(values));
     for i, value in values {
@@ -18,6 +21,7 @@ fn from_octets(list<int> values) -> option<bytes> {
     some(out)
 }
 
+// Concatenate a list of buffers with the given separator between adjacent parts.
 fn join(list<bytes> parts, bytes separator) -> bytes {
     if list_len(parts) == 0 { return b""; }
     if list_len(parts) == 1 { return parts[0]; }
@@ -37,22 +41,27 @@ fn join(list<bytes> parts, bytes separator) -> bytes {
     out
 }
 
+// Append the bytes of `b` to those of `a` in a new buffer.
 fn concat(bytes a, bytes b) -> bytes { join([a, b], b"") }
 
+// Return the number of octets in the buffer.
 fn len(bytes value) -> int {
     length(value)
 }
 
+// Read the byte at a zero-based index as an optional integer.
 fn get(bytes value, int index) -> option<int> {
     let n = byte_at(value, index);
     if n == 256 { return none(); }
     some(n)
 }
 
+// Read a byte as an integer from 0 through 255.
 fn index(bytes value, int index) -> int {
     value[index]
 }
 
+// Select a checked byte range with an optional end.
 fn get_range(bytes data, int start, option<int> end, bool inclusive) -> option<bytes> {
     let size = length(data);
     let mut stop = size;
@@ -64,8 +73,10 @@ fn get_range(bytes data, int start, option<int> end, bool inclusive) -> option<b
     some(data[start..stop])
 }
 
+// Unwrap a byte range or fail with the out-of-bounds diagnostic.
 host fn checked_range(option<bytes> range) -> bytes;
 
+// Read a byte slice with the same end rules as `bytes.get_range`.
 fn index_range(bytes data, int start, option<int> end, bool inclusive) -> bytes {
     checked_range(get_range(data, start, end, inclusive))
 }
@@ -89,9 +100,12 @@ fn _valid(bytes value, bool plain) -> bool {
     true
 }
 
+// Require valid UTF-8 and reject byte values 0 through 8, 14 through 31 and 127.
 fn plain_utf8(bytes value) -> bool { _valid(value, true) }
+// Test the entire buffer for valid UTF-8.
 fn valid_utf8(bytes value) -> bool { _valid(value, false) }
 
+// Decode UTF-8 and substitute the Unicode replacement character for malformed sequences.
 fn utf8_lossy(bytes value) -> text {
     let size = length(value);
     let mut pos = 0;
@@ -110,6 +124,7 @@ fn utf8_lossy(bytes value) -> text {
     out
 }
 
+// Find the first byte from the start offset that passes the equality or inequality test.
 fn _locate(bytes data, int start, int byte, bool equal) -> option<int> {
     let size = length(data);
     if byte > 255 || start >= size { return none(); }
@@ -130,18 +145,22 @@ fn _locate(bytes data, int start, int byte, bool equal) -> option<int> {
     none()
 }
 
+// Find the first matching byte at or after `start`.
 fn find_byte(bytes data, int start, int byte) -> option<int> {
     _locate(data, start, byte, true)
 }
 
+// Find the first byte at or after `start` that differs from the requested octet.
 fn find_not(bytes data, int start, int byte) -> option<int> {
     _locate(data, start, byte, false)
 }
 
+// Check for an exact byte value anywhere in a buffer.
 fn contains(bytes value, int byte) -> bool {
     is_some(find_byte(value, 0, byte))
 }
 
+// Return the zero-based offset of the first occurrence of the entire needle.
 fn find(bytes value, bytes needle) -> option<int> {
     let size = length(value);
     let width = length(needle);
@@ -151,6 +170,7 @@ fn find(bytes value, bytes needle) -> option<int> {
           |i| _word(i, |j| byte_at(value, j)), |i| byte_at(needle, i))
 }
 
+// Find the last occurrence, including overlaps.
 fn rfind(bytes value, bytes needle) -> option<int> {
     let size = length(value);
     let width = length(needle);
@@ -164,16 +184,19 @@ fn rfind(bytes value, bytes needle) -> option<int> {
 
 eq struct SplitPair(bytes first, bytes second);
 
+// Return `some(bytes.SplitPair)` with the buffers before and after the first separator.
 fn split_once(bytes value, bytes separator) -> option<SplitPair> {
     let at = find(value, separator)?;
     some(SplitPair(value[0..at], value[at + length(separator)..]))
 }
 
+// Split at the final separator. Fields stay in source order.
 fn rsplit_once(bytes value, bytes separator) -> option<SplitPair> {
     let at = rfind(value, separator)?;
     some(SplitPair(value[0..at], value[at + length(separator)..]))
 }
 
+// Check whether the entire candidate byte sequence matches at the given offset.
 fn _matches(bytes value, int start, bytes part) -> bool {
     for i in 0..length(part) {
         let at = start + i;
@@ -182,35 +205,42 @@ fn _matches(bytes value, int start, bytes part) -> bool {
     true
 }
 
+// Test for the exact prefix bytes, including arbitrary binary values.
 fn starts_with(bytes value, bytes prefix) -> bool {
     length(prefix) <= length(value) && _matches(value, 0, prefix)
 }
 
+// Test for an exact suffix at the end of a buffer.
 fn ends_with(bytes value, bytes suffix) -> bool {
     let n = length(value);
     let m = length(suffix);
     m <= n && _matches(value, n - m, suffix)
 }
 
+// Remove one matching prefix and return the remaining bytes.
 fn strip_prefix(bytes value, bytes prefix) -> option<bytes> {
     if length(prefix) == 0 { return some(value); }
     if !starts_with(value, prefix) { return none(); }
     some(value[length(prefix)..])
 }
 
+// Remove one matching suffix.
 fn strip_suffix(bytes value, bytes suffix) -> option<bytes> {
     if length(suffix) == 0 { return some(value); }
     if !ends_with(value, suffix) { return none(); }
     some(value[0..length(value) - length(suffix)])
 }
 
+// Enforce the nonzero width required by overlapping byte windows.
 host fn check_width(int width) -> unit;
 
+// Search for the exact needle in overlapping windows of the specified width.
 fn contains_window(bytes value, int width, bytes needle) -> bool {
     check_width(width);
     width == length(needle) && is_some(find(value, needle))
 }
 
+// Use a byte membership table to test whether all or any input bytes belong to the set.
 fn _in_set(bytes value, bytes set, bool all) -> bool {
     let mut member = array[false; 256];
     for i in 0..length(set) { member[byte_at(set, i)] = true; }
@@ -220,14 +250,18 @@ fn _in_set(bytes value, bytes set, bool all) -> bool {
     all
 }
 
+// Test whether the input and the supplied set have any byte in common.
 fn contains_any(bytes value, bytes set) -> bool { _in_set(value, set, false) }
+// Check that every input byte occurs in the allowed set.
 fn all_in_set(bytes value, bytes set) -> bool { _in_set(value, set, true) }
 
+// Test an optional byte against a set of allowed bytes.
 fn option_in_set(option<int> value, bytes set) -> bool {
     let some(byte) = value else { return false; };
     contains(set, byte)
 }
 
+// Count byte frequencies in a list of 256 integers.
 fn histogram(bytes value) -> list<int> {
     let mut counts = array[0; 256];
     for i in 0..length(value) { counts[byte_at(value, i)] += 1; }

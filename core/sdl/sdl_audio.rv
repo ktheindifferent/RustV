@@ -8,10 +8,13 @@ use std math;
 eq struct AudioSpec(text format, int channels, int rate);
 eq struct Wave(AudioSpec spec, int frames, text encoding, int bits, bytes samples);
 
+// Allocate result and workspace bytes for an SDL rendering callback.
 host fn _render(int size, int work,
                 fn(native.Buffer, native.Buffer) -> result<unit> fill) -> result<bytes>;
+// Copy the diagnostic view into a text value.
 host fn _message(native.View data) -> text;
 
+// Translate an audio format name into its SDL sample identifier.
 fn _sample_format(text format) -> result<int> {
     match format {
         "u8" { ok(0x0008) }
@@ -26,6 +29,7 @@ fn _sample_format(text format) -> result<int> {
     }
 }
 
+// Validate rate and channel count and construct the SDL audio layout.
 fn _audio_layout(AudioSpec spec) -> result<SdlAudioSpec> {
     let id = _sample_format(spec.format)?;
     if spec.channels < 1 || spec.channels > 8 {
@@ -37,16 +41,19 @@ fn _audio_layout(AudioSpec spec) -> result<SdlAudioSpec> {
     ok(SdlAudioSpec(id, spec.channels, spec.rate))
 }
 
+// Validate a raw audio layout and return its `format`, `channels` and `rate`.
 fn audio_spec(text format, int channels, int rate) -> result<AudioSpec> {
     let spec = AudioSpec(format, channels, rate);
     _audio_layout(spec)?;
     ok(spec)
 }
 
+// Measure sample data through a borrowed byte view.
 fn _byte_count(bytes data) -> int {
     _byte_view(data, |view| native.length(view))
 }
 
+// Check audio storage against the configured MiB budget.
 fn _audio_limit(int size, int mib) -> result<unit> {
     if size > mib * 1024 * 1024 {
         return err(f"SDL audio input and output are limited to {mib} MiB each");
@@ -54,17 +61,21 @@ fn _audio_limit(int size, int mib) -> result<unit> {
     ok(())
 }
 
+// Require a conversion plan with complete interleaved frames.
 fn _audio_plan(SdlAudioPlan plan) -> result<SdlAudioPlan> {
     if !plan.valid { return err("SDL audio requires complete interleaved sample frames"); }
     ok(plan)
 }
 
+// Delegate frame counting to the shared sample layout implementation.
 fn _count_frames(bytes data, AudioSpec spec) -> result<int> {
     sample_count.audio_frames(data, spec)
 }
 
+// Convert a WAV decoder status into a readable message.
 fn _wave_error(int code) -> text { _message(sdl_wave_message(code)) }
 
+// Decode a bounded WAV buffer using the public reader's hint policy.
 fn _decode_wave(native.View file, int mib) -> result<Wave> {
     _audio_limit(native.length(file), mib)?;
     // Use SDL's default hints for public reads. Packaged Lantern assets
@@ -98,10 +109,12 @@ fn _decode_wave(native.View file, int mib) -> result<Wave> {
     ok(Wave(spec, info.frames, encoding, info.bits, samples))
 }
 
+// Borrow the file bytes for a bounded WAV decode.
 fn load_wav(bytes data, int mib) -> result<Wave> {
     _byte_view(data, |file| _decode_wave(file, mib))
 }
 
+// Verify PCM data and render the header and samples of a WAV file.
 fn _encode_wave(native.View pcm, AudioSpec spec, int mib) -> result<bytes> {
     _audio_limit(native.length(pcm), mib)?;
     let layout = _audio_layout(spec)?;
@@ -114,10 +127,12 @@ fn _encode_wave(native.View pcm, AudioSpec spec, int mib) -> result<bytes> {
     })
 }
 
+// Borrow the sample buffer to encode the requested WAV format.
 fn save_wav(bytes samples, AudioSpec spec, int mib) -> result<bytes> {
     _byte_view(samples, |pcm| _encode_wave(pcm, spec, mib))
 }
 
+// Plan and render a conversion between validated audio layouts.
 fn convert_audio(bytes data, AudioSpec input, AudioSpec output, int mib) -> result<bytes> {
     let from = _audio_layout(input)?;
     let to = _audio_layout(output)?;
@@ -132,6 +147,7 @@ fn convert_audio(bytes data, AudioSpec input, AudioSpec output, int mib) -> resu
     }))
 }
 
+// Add the source samples to a copy of the base at a gain from zero through one.
 fn mix(bytes base, bytes source, text format, f32 volume) -> result<bytes> {
     let id = _sample_format(format)?;
     if !(volume >= 0.0f32 && volume <= 1.0f32) {

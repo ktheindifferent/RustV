@@ -16,14 +16,17 @@ export fn zstd_decode_space() -> int { 10240 + zstd_block_size() }
 
 copy struct ZstdStep(int error, int need, int skip, int history, int written, bool boundary);
 
+// Report a decoder failure with no new data or history request.
 fn _fail(int code) -> ZstdStep { ZstdStep(code, 0, 0, 0, 0, false) }
 
+// Store the next decoder phase and input length and describe the I/O required by the caller.
 fn _request(native.Buffer work, int phase, int need, int skip, int history, int written) -> ZstdStep {
     native.put_u8(work, 0, phase);
     native.put_u32(work, 44, need);
     ZstdStep(0, need, skip, history, written, phase == 0)
 }
 
+// Check the decode workspace and request the initial frame prefix.
 export fn zstd_begin(native.Buffer work) -> ZstdStep {
     if native.capacity(work) < zstd_decode_space() { return _fail(8); }
     native.put_u8(work, 0, 0);
@@ -31,17 +34,20 @@ export fn zstd_begin(native.Buffer work) -> ZstdStep {
     ZstdStep(0, 4, 0, 0, 0, false)
 }
 
+// Read the dictionary identifier width from the frame descriptor.
 fn _dict_width(int tag) -> int {
     let field = tag & 3;
     if field == 3 { 4 } else { field }
 }
 
+// Compute the content size field width from the descriptor and single-segment flag.
 fn _size_width(int tag) -> int {
     let field = tag >> 6;
     if field > 0 { return 1 << field; }
     if (tag & 32) != 0 { 1 } else { 0 }
 }
 
+// Parse the frame descriptor fields and check the requested window against the decoder limit.
 fn _frame(native.View data, native.Buffer work, int log) -> ZstdStep {
     let tag = native.u8(native.view(work), 1);
     let single = (tag & 32) != 0;
@@ -70,10 +76,12 @@ fn _frame(native.View data, native.Buffer work, int log) -> ZstdStep {
     _request(work, 3, 3, 0, 0, 0)
 }
 
+// Limit block size to the smaller of the frame window and the Zstandard block maximum.
 fn _maximum(int window) -> int {
     if window < zstd_block_size() { window } else { zstd_block_size() }
 }
 
+// Interpret the block tag and request the bytes needed for its encoding.
 fn _block_header(native.View data, native.Buffer work) -> ZstdStep {
     let state = native.view(work);
     let header = _little(data, 0, 3);
@@ -98,6 +106,7 @@ fn _block_header(native.View data, native.Buffer work) -> ZstdStep {
     _request(work, 4, stored, 0, keep, 0)
 }
 
+// Save decoded bytes into circular history for later distance references.
 fn _save(native.View data, int total, native.Buffer history) -> bool {
     let size = native.length(data);
     let stored = native.capacity(history);
@@ -109,6 +118,7 @@ fn _save(native.View data, int total, native.Buffer history) -> bool {
     native.copy(history, 0, data, first, size - first)
 }
 
+// Decode a block and account for its output, history and optional checksum.
 fn _block(native.View data, native.Buffer work, native.Buffer history,
           native.Buffer output, bool contiguous) -> ZstdStep {
     let state = native.view(work);
@@ -145,6 +155,7 @@ fn _block(native.View data, native.Buffer work, native.Buffer history,
     _request(work, 0, 4, 0, 0, size)
 }
 
+// Validate buffers and dispatch the supplied bytes to the current phase of frame decoding.
 fn _frame_step(native.View data, native.Buffer work, native.Buffer history,
             native.Buffer output, int max_log, bool contiguous) -> ZstdStep {
     let state = native.view(work);
@@ -175,6 +186,7 @@ fn _frame_step(native.View data, native.Buffer work, native.Buffer history,
     _fail(2)
 }
 
+// Advance the streaming decoder using the caller's history and output buffers.
 export fn zstd_next(native.View data, native.Buffer work, native.Buffer history,
                     native.Buffer output, int max_log) -> ZstdStep {
     _frame_step(data, work, history, output, max_log, false)

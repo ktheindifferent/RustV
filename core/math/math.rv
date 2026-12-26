@@ -35,15 +35,20 @@ fn bits(f32 value) -> int {
     option_unwrap_or(to_int(bit_cast::<u32>(value)),0)
 }
 
+// Interpret the low 32 bits of an integer as an `f32`.
 fn from_bits(int bits) -> f32 {
     let word = option_unwrap_or(to_u32(bits & 0xffffffff),0u32);
     bit_cast::<f32>(word)
 }
 
+// Read all 64 bits of a double as an unsigned integer, preserving sign and exponent bits.
 fn bits64(f64 value) -> int { bit_cast::<int>(value) }
+// Reconstruct an `f64` from its 64-bit IEEE 754 representation.
 fn from_bits64(int bits) -> f64 { bit_cast::<f64>(bits) }
 
+// Reinterpret a signed integer’s two’s-complement bits as an unsigned `int`.
 fn i64_bits(i64 value) -> int { bit_cast::<int>(value) }
+// Reinterpret an unsigned integer as a signed `i64`.
 fn i64_from_bits(int bits) -> i64 { bit_cast::<i64>(bits) }
 
 // Sum pairs, nibbles and then bytes. No addition can carry from one
@@ -58,10 +63,12 @@ fn _ones(int value) -> int {
     word & 255
 }
 
+// Count the set bits and return an `int`.
 fn count_ones<T: integer>(T value) -> int {
     _ones(_word_bits(value, _bit_width(value)))
 }
 
+// Count consecutive zero bits starting at the most significant end.
 fn leading_zeros<T: integer>(T value) -> int {
     let width = _bit_width(value);
     if value == (value & ~value) { return width; }
@@ -75,6 +82,7 @@ fn leading_zeros<T: integer>(T value) -> int {
     width - _ones(word)
 }
 
+// Count consecutive zero bits starting at the least significant end.
 fn trailing_zeros<T: integer>(T value) -> int {
     let width = _bit_width(value);
     let word = _word_bits(value, width);
@@ -95,6 +103,7 @@ fn _exchange<T: integer>(T value, int width, int step) -> T {
     ((value >> step) & mask) | ((value & mask) << step)
 }
 
+// Reverse all eight bytes of an `int` or `i64`, preserving its type.
 fn swap_bytes64<T: integer>(T bits) -> T {
     let width = _bit_width(bits);
     if width == 8 { return bits; }
@@ -105,6 +114,7 @@ fn swap_bytes64<T: integer>(T bits) -> T {
     _exchange(halves, width, 32)
 }
 
+// Reverse the order of all input bits and preserve the input type.
 fn reverse_bits<T: integer>(T value) -> T {
     let width = _bit_width(value);
     let pairs = _exchange(value, width, 1);
@@ -112,12 +122,17 @@ fn reverse_bits<T: integer>(T value) -> T {
     swap_bytes64(_exchange(fours, width, 4))
 }
 
+// Convert an overflowing arithmetic result to an option, omitting the wrapped result on
+// overflow.
 fn _checked<T: integer>((T, bool) pair) -> option<T> {
     if pair.1 { none() } else { some(pair.0) }
 }
 
+// Return the sum of two integers if it fits their type.
 fn checked_add<T: integer>(T a, T b) -> option<T> { _checked(raw.overflowing_add(a, b)) }
+// Return `a - b` if representable in the operand type, otherwise `none()`.
 fn checked_sub<T: integer>(T a, T b) -> option<T> { _checked(raw.overflowing_sub(a, b)) }
+// Multiply two integers and return `none()` if the product falls outside their type's range.
 fn checked_mul<T: integer>(T a, T b) -> option<T> { _checked(raw.overflowing_mul(a, b)) }
 // Split off the low bit. The two high parts plus carry fit at the
 // original width, including when a signed right shift extends the sign.
@@ -137,6 +152,7 @@ fn wrapping_sub<T: integer>(T a, T b) -> T {
     (high << 1) | ((a ^ b) & one)
 }
 
+// Return the wrapping sum and a flag that is true if the exact sum was out of range.
 fn overflowing_add<T: integer>(T a, T b) -> (T, bool) {
     let zero = a & ~a;
     let sum = wrapping_add(a, b);
@@ -145,6 +161,7 @@ fn overflowing_add<T: integer>(T a, T b) -> (T, bool) {
     (sum, overflow)
 }
 
+// Return the wrapping difference and an overflow flag.
 fn overflowing_sub<T: integer>(T a, T b) -> (T, bool) {
     let zero = a & ~a;
     let diff = wrapping_sub(a, b);
@@ -152,6 +169,7 @@ fn overflowing_sub<T: integer>(T a, T b) -> (T, bool) {
     (diff, overflow)
 }
 
+// Keep the low bits of the product at the operand width.
 fn wrapping_mul<T: integer>(T a, T b) -> T {
     let zero = a & ~a;
     let one = ~(~zero << 1);
@@ -173,6 +191,7 @@ fn wrapping_mul<T: integer>(T a, T b) -> T {
     (low & mask) | (high << half)
 }
 
+// Return the wrapping product and a flag that is true if the exact product was out of range.
 fn overflowing_mul<T: integer>(T a, T b) -> (T, bool) {
     let zero = a & ~a;
     if b == zero { return (zero, false); }
@@ -183,6 +202,7 @@ fn overflowing_mul<T: integer>(T a, T b) -> (T, bool) {
     (product, product / b != a)
 }
 
+// Keep an exact integer result or select the requested lower or upper type bound on overflow.
 fn _saturate<T: integer>((T, bool) pair, bool low, int width) -> T {
     if !pair.1 { return pair.0; }
     let zero = pair.0 & ~pair.0;
@@ -191,15 +211,18 @@ fn _saturate<T: integer>((T, bool) pair, bool low, int width) -> T {
     if low { least } else { ~least }
 }
 
+// Add two integers and clamp an overflowing sum to the nearest limit of their type.
 fn saturating_add<T: integer>(T a, T b) -> T {
     let zero = a & ~a;
     _saturate(raw.overflowing_add(a, b), a < zero, _bit_width(zero))
 }
 
+// Subtract `b` from `a` and clamp the difference.
 fn saturating_sub<T: integer>(T a, T b) -> T {
     _saturate(raw.overflowing_sub(a, b), a < b, _bit_width(a))
 }
 
+// Multiply two integers and clamp an overflowing product to the nearest limit of their type.
 fn saturating_mul<T: integer>(T a, T b) -> T {
     let zero = a & ~a;
     _saturate(raw.overflowing_mul(a, b), (a ^ b) < zero, _bit_width(zero))
@@ -214,14 +237,17 @@ fn _divides<T: integer>(T a, T b) -> bool {
     return (a << 1) != zero;
 }
 
+// Divide two integers of the same type and return the truncated quotient if valid.
 fn checked_div<T: integer>(T a, T b) -> option<T> {
     if _divides(a, b) { some(a / b) } else { none() }
 }
 
+// Return the remainder paired with `checked_div`.
 fn checked_rem<T: integer>(T a, T b) -> option<T> {
     if _divides(a, b) { some(a % b) } else { none() }
 }
 
+// Return the integer quotient that gives a nonnegative remainder.
 fn checked_div_euclid<T: integer>(T a, T b) -> option<T> {
     if !_divides(a, b) { return none(); }
     let zero = a & ~a;
@@ -231,6 +257,7 @@ fn checked_div_euclid<T: integer>(T a, T b) -> option<T> {
     some(if b < zero { q + one } else { q - one })
 }
 
+// Return a remainder in the range from zero up to, but excluding, the magnitude of the divisor.
 fn checked_rem_euclid<T: integer>(T a, T b) -> option<T> {
     if !_divides(a, b) { return none(); }
     let zero = a & ~a;
@@ -240,6 +267,7 @@ fn checked_rem_euclid<T: integer>(T a, T b) -> option<T> {
     some(if b < zero { r - b } else { r + b })
 }
 
+// Return the absolute distance as an unsigned `int`.
 fn abs_diff<T: integer>(T a, T b) -> int {
     let (high, low) = if a >= b { (a, b) } else { (b, a) };
     let zero = a & ~a;
@@ -249,16 +277,22 @@ fn abs_diff<T: integer>(T a, T b) -> int {
     option_unwrap_or(to_int(high - low), 0)
 }
 
+// Shift left, filling low bits with zero. A count at least as large as the input width returns
+// `none()`.
 fn checked_shl<T: integer>(T value, int count) -> option<T> {
     if count < _bit_width(value) { some(value << count) } else { none() }
 }
 
+// Shift right with sign extension for signed inputs, returning `none()` for a count beyond the
+// last bit.
 fn checked_shr<T: integer>(T value, int count) -> option<T> {
     if count < _bit_width(value) { some(value >> count) } else { none() }
 }
 
+// Count the zero bits across the full width of the input type.
 fn count_zeros<T: integer>(T value) -> int { raw.count_ones(~value) }
 
+// Move bits left, bringing bits that leave the high end back at the low end.
 fn rotate_left<T: integer>(T value, int count) -> T {
     let zero = value & ~value;
     let width = _bit_width(zero);
@@ -269,24 +303,35 @@ fn rotate_left<T: integer>(T value, int count) -> T {
     (value << n) | ((value >> (width - n)) & mask)
 }
 
+// Move bits right, wrapping the low bits around to the high end.
 fn rotate_right<T: integer>(T value, int count) -> T {
     let width = _bit_width(value);
     raw.rotate_left(value, width - count % width)
 }
 
+// Add two signed 64-bit integers. A sum outside the signed range yields `none()`.
 fn add_i64(i64 a, i64 b) -> option<i64> { raw.checked_add(a, b) }
+// Subtract the signed value `b` from `a`. The result is absent on signed overflow in either
+// direction.
 fn sub_i64(i64 a, i64 b) -> option<i64> { raw.checked_sub(a, b) }
+// Multiply two signed integers, returning `none()` when the product does not fit in an `i64`.
 fn mul_i64(i64 a, i64 b) -> option<i64> { raw.checked_mul(a, b) }
+// Divide signed integers with truncation toward zero.
 fn div_i64(i64 a, i64 b) -> option<i64> { raw.checked_div(a, b) }
+// Return the signed remainder after truncating division.
 fn rem_i64(i64 a, i64 b) -> option<i64> { raw.checked_rem(a, b) }
+// Return the signed quotient paired with a nonnegative remainder.
 fn div_euclid_i64(i64 a, i64 b) -> option<i64> { raw.checked_div_euclid(a, b) }
+// Return a remainder in the range from zero up to, but excluding, the magnitude of the divisor.
 fn rem_euclid_i64(i64 a, i64 b) -> option<i64> { raw.checked_rem_euclid(a, b) }
 
+// Return the absolute size of a signed integer as an unsigned `int`.
 fn magnitude(i64 value) -> int {
     let word = raw.i64_bits(value);
     if value < 0i64 { (~word) + 1 } else { word }
 }
 
+// Find the greatest multiple of a positive step less than or equal to the input.
 fn floor_multiple_i64(i64 value, i64 step) -> option<i64> {
     if step <= 0i64 { return none(); }
     if let some(offset) = raw.checked_rem_euclid(value, step) {
@@ -295,10 +340,13 @@ fn floor_multiple_i64(i64 value, i64 step) -> option<i64> {
     none()
 }
 
+// Reverse the two bytes of the low 16 bits, returning an unsigned value with all higher bits
+// clear.
 fn swap_bytes16(int bits) -> int {
     ((bits & 255) << 8) | ((bits >> 8) & 255)
 }
 
+// Reverse the four bytes of the low 32 bits. The upper half of the input is discarded.
 fn swap_bytes32(int bits) -> int {
     (swap_bytes16(bits) << 16) | swap_bytes16(bits >> 16)
 }
@@ -326,6 +374,7 @@ fn mul_high(int x, int y) -> int {
     a * c + (middle >> 32) + carry
 }
 
+// Calculate `value * multiplier / divisor` with a full-width product and round down.
 fn mul_div(int value, int multiplier, int divisor) -> option<int> {
     if divisor == 0 { return none(); }
     let mut high = mul_high(value, multiplier);
@@ -347,6 +396,7 @@ fn mul_div(int value, int multiplier, int divisor) -> option<int> {
     some(low)
 }
 
+// Return the square root of `x * x + y * y` rounded down.
 fn hypot_int(int x, int y) -> option<int> {
     let (low, carry) = raw.overflowing_add(raw.wrapping_mul(x, x), raw.wrapping_mul(y, y));
     let (sum, overflow) = raw.overflowing_add(mul_high(x, x), mul_high(y, y));
@@ -372,14 +422,22 @@ fn hypot_int(int x, int y) -> option<int> {
 // Interpret the sign and exponent directly so signed zeros, infinities
 // and NaN payloads survive all bitwise operations.
 fn abs(f32 value) -> f32 { raw.from_bits(raw.bits(value) & 0x7fffffff) }
+// Return the absolute value of a double.
 fn abs64(f64 value) -> f64 { raw.from_bits64(raw.bits64(value) & 0x7fffffffffffffff) }
+// Test whether an `f32` is a finite number. Both infinities and NaN return false.
 fn finite(f32 value) -> bool { (raw.bits(value) & 0x7f800000) != 0x7f800000 }
+// Test whether a double-precision number is finite.
 fn finite64(f64 value) -> bool { (raw.bits64(value) & 0x7ff0000000000000) != 0x7ff0000000000000 }
+// Return true for any `f32` NaN, regardless of its sign or payload bits.
 fn is_nan(f32 value) -> bool { (raw.bits(value) & 0x7fffffff) > 0x7f800000 }
+// Return true for any `f64` NaN.
 fn is_nan64(f64 value) -> bool { (raw.bits64(value) & 0x7fffffffffffffff) > 0x7ff0000000000000 }
+// Return true for positive or negative `f32` infinity.
 fn is_infinite(f32 value) -> bool { (raw.bits(value) & 0x7fffffff) == 0x7f800000 }
+// Return true for either sign of `f64` infinity.
 fn is_infinite64(f64 value) -> bool { (raw.bits64(value) & 0x7fffffffffffffff) == 0x7ff0000000000000 }
 
+// Return 1.0 or −1.0 according to the sign bit of a non-NaN value.
 fn signum(f32 value) -> f32 {
     if raw.is_nan(value) { return raw.from_bits(0x7fc00000); }
     raw.from_bits((raw.bits(value) & 0x80000000) | 0x3f800000)
@@ -388,8 +446,11 @@ fn signum(f32 value) -> f32 {
 // A single NaN loses to the other input. Equal values keep the second
 // operand so mixed signed zeros have the same result on every target.
 fn min(f32 a, f32 b) -> f32 { if a < b || raw.is_nan(b) { a } else { b } }
+// Select the larger of two `f32` values. If just one argument is NaN the other value wins.
 fn max(f32 a, f32 b) -> f32 { if a > b || raw.is_nan(b) { a } else { b } }
+// Return the smaller double. If exactly one argument is NaN, return the other argument.
 fn min64(f64 a, f64 b) -> f64 { if a < b || raw.is_nan64(b) { a } else { b } }
+// Return the larger double. If exactly one argument is NaN, return the other argument.
 fn max64(f64 a, f64 b) -> f64 { if a > b || raw.is_nan64(b) { a } else { b } }
 
 // Clear only the fractional bits of a finite value. Incrementing the
@@ -409,6 +470,8 @@ fn _integral(int bits, int sign, int fraction, int bias, bool nearest, bool up) 
     _whole_bits(bits, magnitude, bias + fraction - exponent, nearest, outward)
 }
 
+// Clear fractional significand bits and adjust the retained unit according to the rounding
+// policy.
 fn _whole_bits(int bits, int magnitude, int shift, bool nearest, bool outward) -> int {
     let unit_bit = 1 << shift;
     let mask = unit_bit - 1;
@@ -419,21 +482,28 @@ fn _whole_bits(int bits, int magnitude, int shift, bool nearest, bool outward) -
     if increment { whole + unit_bit } else { whole }
 }
 
+// Return the greatest integral `f32` less than or equal to the input.
 fn floor(f32 value) -> f32 {
     raw.from_bits(_integral(raw.bits(value), 0x80000000, 23, 127, false, false))
 }
+// Return the least integral `f32` greater than or equal to the input.
 fn ceil(f32 value) -> f32 {
     raw.from_bits(_integral(raw.bits(value), 0x80000000, 23, 127, false, true))
 }
+// Return the nearest integer as an `f32`, breaking exact ties away from zero.
 fn round(f32 value) -> f32 {
     raw.from_bits(_integral(raw.bits(value), 0x80000000, 23, 127, true, false))
 }
+// Round a finite value down to an integral `f64`.
 fn floor64(f64 value) -> f64 {
     raw.from_bits64(_integral(raw.bits64(value), 0x8000000000000000, 52, 1023, false, false))
 }
+// Round a finite value up to an integral `f64`.
 fn ceil64(f64 value) -> f64 {
     raw.from_bits64(_integral(raw.bits64(value), 0x8000000000000000, 52, 1023, false, true))
 }
+// Round an `f64` to the nearest integer in double precision, taking halfway cases away from
+// zero.
 fn round64(f64 value) -> f64 {
     raw.from_bits64(_integral(raw.bits64(value), 0x8000000000000000, 52, 1023, true, false))
 }
@@ -444,10 +514,12 @@ fn _order(int word, int sign) -> int {
     if word < sign { word | sign } else { (sign | (sign - 1)) ^ word }
 }
 
+// Compare two `f32` values in IEEE total order.
 fn total_less(f32 a, f32 b) -> bool {
     _order(raw.bits(a), 0x80000000) < _order(raw.bits(b), 0x80000000)
 }
 
+// Compare two double-precision values in total order, including NaNs and signed zeroes.
 fn total_less64(f64 a, f64 b) -> bool {
     _order(raw.bits64(a), 0x8000000000000000) < _order(raw.bits64(b), 0x8000000000000000)
 }
@@ -470,6 +542,7 @@ fn half_bits(f32 value) -> int {
     sign | ((mantissa + halfway - 1 + ((mantissa >> shift) & 1)) >> shift)
 }
 
+// Decode binary16 to `f32`.
 fn from_half_bits(int bits) -> f32 {
     let sign = (bits & 0x8000) << 16;
     let fraction = bits & 0x3ff;
@@ -483,12 +556,14 @@ fn from_half_bits(int bits) -> f32 {
     raw.from_bits(sign | (expanded << 23) | (fraction << 13))
 }
 
+// Round an `f32` to bfloat16 using nearest, ties to even.
 fn bfloat_bits(f32 value) -> int {
     let bits = raw.bits(value);
     if (bits & 0x7fffffff) > 0x7f800000 { return ((bits >> 16) & 0x8000) | 0x7fc0; }
     (bits + 0x7fff + ((bits >> 16) & 1)) >> 16
 }
 
+// Decode bfloat16 by placing the low 16 bits into the upper half of a single-precision word.
 fn from_bfloat_bits(int bits) -> f32 { raw.from_bits((bits & 0xffff) << 16) }
 
 // Division by a power of two with round-to-nearest, ties-to-even.
@@ -512,8 +587,11 @@ fn _binary32(int value) -> int {
     ((leading+126) << 23) + field
 }
 
+// Convert an unsigned integer to `f32`. All integers through 2²⁴ are represented exactly, while
+// larger values can round.
 fn from_int(int value) -> f32 { raw.from_bits(_binary32(value)) }
 
+// Convert a signed integer to `f32`, preserving its sign and rounding as needed.
 fn from_i64(i64 value) -> f32 {
     let sign = if value < 0i64 { 0x80000000 } else { 0 };
     raw.from_bits(sign | _binary32(magnitude(value)))
@@ -529,6 +607,7 @@ fn real(int value) -> f64 {
     high * 4294967296f64 + low
 }
 
+// Convert a signed integer to `f64`, rounding large magnitudes to a representable value.
 fn real_i64(i64 value) -> f64 {
     let number = real(magnitude(value));
     if value < 0i64 { -number } else { number }
@@ -547,11 +626,14 @@ fn _whole_magnitude(int bits, int fraction, int bias) -> int {
     digits << (places-fraction)
 }
 
+// Convert a floating-point bit pattern to an unsigned integer with defined saturation and NaN
+// handling.
 fn _to_unsigned(int bits, int fraction, int bias, int infinity) -> int {
     if bits > infinity { return 0; }
     _whole_magnitude(bits, fraction, bias)
 }
 
+// Apply the sign to the integral magnitude and clamp the result to the signed range.
 fn _to_signed(int bits, int fraction, int bias, int infinity, int sign) -> i64 {
     let positive = bits & (sign-1);
     if positive > infinity { return 0i64; }
@@ -564,18 +646,22 @@ fn _to_signed(int bits, int fraction, int bias, int infinity, int sign) -> i64 {
     if bits & sign != 0 { 0i64-whole } else { whole }
 }
 
+// Convert `f32` to unsigned `int` by truncating toward zero and clamping to the range.
 fn saturating_int(f32 value) -> int {
     _to_unsigned(raw.bits(value), 23, 127, 0x7f800000)
 }
 
+// Convert an `f64` directly to an unsigned `int`.
 fn saturating_int64(f64 value) -> int {
     _to_unsigned(raw.bits64(value), 52, 1023, 0x7ff0000000000000)
 }
 
+// Convert `f32` to `i64` by truncating toward zero.
 fn saturating_i64(f32 value) -> i64 {
     _to_signed(raw.bits(value), 23, 127, 0x7f800000, 0x80000000)
 }
 
+// Drop the fractional part toward zero and return a signed integer.
 fn trunc_i64(f64 value) -> i64 {
     _to_signed(raw.bits64(value), 52, 1023, 0x7ff0000000000000, 0x8000000000000000)
 }
@@ -602,6 +688,8 @@ fn widen(f32 value) -> f64 {
     raw.from_bits64(sign | ((874+top) << 52) | fraction)
 }
 
+// Convert a double to single precision. The value can round, underflow to zero or overflow to
+// infinity.
 fn narrow(f64 value) -> f32 {
     let bits = raw.bits64(value);
     let sign = (bits >> 32) & 0x80000000;
@@ -621,11 +709,13 @@ fn narrow(f64 value) -> f32 {
     raw.from_bits(sign | (((exponent-897) << 23) + _nearest(digits, 29)))
 }
 
+// Compute a nonnegative floating-point remainder for finite inputs and a nonzero divisor.
 fn rem_euclid(f32 value, f32 divisor) -> f32 {
     let remainder = value % divisor;
     if remainder < 0f32 { remainder + abs(divisor) } else { remainder }
 }
 
+// Return the Euclidean remainder of two double-precision numbers.
 fn rem_euclid64(f64 value, f64 divisor) -> f64 {
     let remainder = value % divisor;
     if remainder < 0f64 { remainder + abs64(divisor) } else { remainder }
@@ -640,8 +730,10 @@ fn truncate_u64(f64 value) -> option<int> {
     none()
 }
 
+// Round a finite, nonnegative `f64` down to an unsigned integer.
 fn floor_int(f64 value) -> option<int> { raw.truncate_u64(value) }
 
+// Convert an integral, nonnegative double below 2⁶⁴ to an unsigned integer.
 fn integer(f64 value) -> option<int> {
     if let some(number) = raw.truncate_u64(value) {
         if raw.real(number) == value { return some(number); }
@@ -651,8 +743,13 @@ fn integer(f64 value) -> option<int> {
 
 // One multiplication by the nearest factor at each precision.
 fn pi() -> f32 { raw.from_bits(0x40490fdb) }
+// Return the closest `f64` to π. One revolution spans `2.0f64 * math.pi64()` radians.
 fn pi64() -> f64 { raw.from_bits64(0x400921fb54442d18) }
+// Convert degrees to radians using single precision.
 fn radians(f32 degrees) -> f32 { degrees * 0.017453292f32 }
+// Convert an angle in degrees to radians for the trigonometric functions.
 fn radians64(f64 degrees) -> f64 { degrees * 0.017453292519943295f64 }
+// Convert radians to degrees.
 fn degrees(f32 radians) -> f32 { radians * 57.29578f32 }
+// Convert radians to degrees without normalizing the number of revolutions.
 fn degrees64(f64 radians) -> f64 { radians * 57.29577951308232f64 }

@@ -4,11 +4,13 @@
 use native;
 use std math;
 
+// Fetch one sample from a plane stored in eight-by-eight blocks.
 fn _j_point(native.View samples, _JPlane plane, int x, int y) -> int {
     let block = plane.first + (y / 8) * plane.pitch + x / 8;
     native.u8(samples, 64 * block + (y & 7) * 8 + (x & 7))
 }
 
+// Compute sample neighbors and interpolation weights along one axis.
 fn _j_axis(int i, int scale, int full, int extent) -> (int, int, int) {
     if scale == full { return (i, i, 0); }
     let center = (i * 2 + 1) * scale;
@@ -18,6 +20,7 @@ fn _j_axis(int i, int scale, int full, int extent) -> (int, int, int) {
     (first, first + 1, (center - full) % (2 * full))
 }
 
+// Interpolate a component at the requested full-resolution pixel.
 fn _j_sample(native.View samples, _JFrame f, _JPlane p, int x, int y) -> int {
     if p.h == f.mx && p.v == f.my { return _j_point(samples, p, x, y); }
     // Very narrow subsampled rows have no interior chroma sample.
@@ -39,6 +42,7 @@ fn _j_sample(native.View samples, _JFrame f, _JPlane p, int x, int y) -> int {
     (a * (dy - v) + b * v + bias) / (dx * dy)
 }
 
+// Convert luminance and chrominance samples to clamped RGB channels.
 fn _j_rgb(int luma, int blue, int red) -> (int, int, int) {
     let y = math.i64_from_bits(luma);
     let cb = math.i64_from_bits(blue) - 128i64;
@@ -49,6 +53,7 @@ fn _j_rgb(int luma, int blue, int red) -> (int, int, int) {
     (_j_byte(r), _j_byte(g), _j_byte(b))
 }
 
+// Compose decoded JPEG component planes into opaque pixels.
 fn _j_paint(native.View data, native.View samples, _JFrame f, native.Buffer out,
             int adobe, bool direct) {
     let a = _j_plane(data, f, 0);

@@ -4,27 +4,34 @@
 use std cli;
 use std text as utf8;
 
+// Construct the CLI diagnostic with its message, status and selected output stream.
 host fn diagnostic(text message, int status, bool stderr) -> cli.Diagnostic;
 
 struct Matches(private map<text, text> aliases, private map<text, int> counts,
                private map<text, list<text>> entries, private set<text> repeated);
 
+// Resolve an option alias or keep the supplied spelling when no alias exists.
 fn _resolve(map<text, text> aliases, text key) -> text {
     option_unwrap_or(map_get(aliases, key), key)
 }
 
+// Read the stored occurrence count or zero for an absent key.
 fn _count(map<text, int> counts, text key) -> int {
     option_unwrap_or(map_get(counts, key), 0)
 }
 
+// Read the number of occurrences of a repeated switch or command.
 fn count(Matches args, text key) -> int { _count(args.counts, _resolve(args.aliases, key)) }
 
+// Test whether a flag, command or matched value is active.
 fn flag(Matches args, text key) -> bool { count(args, key) != 0 }
 
+// Collect the text values of a repeated argument in order.
 fn values(Matches args, text key) -> list<text> {
     option_unwrap_or(map_get(args.entries, _resolve(args.aliases, key)), list<text>())
 }
 
+// Return one plain argument as optional text, including any declared default.
 fn value(Matches args, text key) -> option<text> {
     let name = _resolve(args.aliases, key);
     if set_contains(args.repeated, name) { return none(); }
@@ -32,6 +39,7 @@ fn value(Matches args, text key) -> option<text> {
     list_get(items, 0)
 }
 
+// Parse a single matched value or default as an unsigned integer.
 fn number(Matches args, text key) -> result<option<int>> {
     let some(raw) = value(args, key) else { return ok(none()); };
     let some(n) = utf8.parse_u64(raw)
@@ -43,10 +51,12 @@ struct _Flag(bool takes, option<text> fallback);
 struct _Spec(map<text, _Flag> flags, map<text, text> aliases, set<text> described,
              set<text> repeated, set<text> commands);
 
+// Read a half-open byte range of a usage line or return empty text on an invalid boundary.
 fn _between(text line, int first, int end) -> text {
     option_unwrap_or(utf8.get_range(line, first, some(end), false), "")
 }
 
+// Return the suffix at the requested byte position when it starts at a text boundary.
 fn _tail(text line, int first) -> text {
     option_unwrap_or(utf8.get_range(line, first, none(), false), "")
 }
@@ -79,6 +89,7 @@ fn _capital(int cp, bool bracketed) -> bool {
         utf8.lower(ch) != ch && utf8.upper(ch) == ch
 }
 
+// Test whether the spelling is an uppercase operand name under the chosen naming rules.
 fn _uppercase(text name, bool bracketed) -> bool {
     if name == "" { return false; }
     for cp in utf8.codepoints(name) {
@@ -87,11 +98,13 @@ fn _uppercase(text name, bool bracketed) -> bool {
     true
 }
 
+// Distinguish uppercase or angle-bracketed operands from literal usage words.
 fn _argument(text token) -> bool {
     if !utf8.starts_with(token, "<") { return _uppercase(token, false); }
     utf8.byte_len(token) > 2 && utf8.find(token, ">") == some(utf8.byte_len(token) - 1)
 }
 
+// Canonicalize an angle-bracketed uppercase operand to the spelling used in captures.
 fn _positional(text token) -> text {
     if utf8.starts_with(token, "<") {
         let inner = _between(token, 1, utf8.byte_len(token) - 1);
@@ -161,6 +174,7 @@ fn _describe(mut _Spec spec, text line) -> result<(_Spec, text)> {
     ok((spec, name))
 }
 
+// Parse described options, aliases and default values into the command specification.
 fn _descriptions(list<text> lines) -> result<_Spec> {
     let mut spec = _Spec(map<text, _Flag>(), map<text, text>(), set<text>(), set<text>(), set<text>());
     let mut last = "";
@@ -236,6 +250,7 @@ fn _document(text doc) -> result<(_Spec, text, list<text>)> {
     ok((spec, usage, lines))
 }
 
+// Separate grouping, alternative and repetition markers before splitting the usage pattern.
 fn _tokens(mut text pattern) -> list<text> {
     for mark in ["...", "[", "]", "(", ")", "|"] {
         pattern = text_replace(pattern, mark, " " + mark + " ");
@@ -276,6 +291,7 @@ struct _Part(_Pattern pattern, bool many);
 struct _Group(list<_Part> items, bool optional, bool choices);
 struct _Frame(text close, list<_Part> sequence, list<_Part> alternatives);
 
+// Collect the active pattern frame into groups, respecting alternatives.
 fn _group(mut _Frame frame, int base) -> list<_Group> {
     let mut groups = list<_Group>();
     if list_len(frame.alternatives) != 0 {
@@ -288,6 +304,7 @@ fn _group(mut _Frame frame, int base) -> list<_Group> {
     groups
 }
 
+// Find and validate a flag's argument in its suffix or the next usage token.
 fn _flag_arg(text name, list<text> tokens, int index, text suffix) -> result<int> {
     let mut arg = suffix;
     let mut next = index;
@@ -302,6 +319,7 @@ fn _flag_arg(text name, list<text> tokens, int index, text suffix) -> result<int
     ok(next)
 }
 
+// Parse a long option and its possible operand into a usage part.
 fn _long(mut _Spec spec, list<text> tokens, int i) -> result<(_Spec, int, list<_Part>)> {
     let token = tokens[i];
     let mut next = i + 1;
@@ -323,6 +341,7 @@ fn _long(mut _Spec spec, list<text> tokens, int i) -> result<(_Spec, int, list<_
     ok((spec, next, [_Part(_Pattern::Flag(name), set_contains(spec.repeated, name))]))
 }
 
+// Expand a short option cluster into usage parts, accounting for an attached operand.
 fn _short(mut _Spec spec, list<text> tokens, int i) -> result<(_Spec, int, list<_Part>)> {
     let mut next = i + 1;
     let mut parts = list<_Part>();
@@ -341,6 +360,7 @@ fn _short(mut _Spec spec, list<text> tokens, int i) -> result<(_Spec, int, list<
     ok((spec, next, parts))
 }
 
+// Classify one usage token and advance past the consumed switch, operand or literal.
 fn _word(mut _Spec spec, list<text> tokens, int i) -> result<(_Spec, int, list<_Part>)> {
     let token = tokens[i];
     if token != "-" && token != "--" && utf8.starts_with(token, "-") {
@@ -357,6 +377,7 @@ fn _word(mut _Spec spec, list<text> tokens, int i) -> result<(_Spec, int, list<_
 // [options] expands to the declared flags absent from this usage line.
 // Later lines can change the returned value shape but never this expansion.
 struct _Usage(list<_Group> groups, set<text> extra, set<text> extra_repeated);
+// Compile one usage line into grouped alternatives with repetition metadata.
 fn _pattern(mut _Spec spec, text line) -> result<(_Spec, _Usage)> {
     let tokens = _tokens(line);
     let mut frame = _Frame("", list<_Part>(), list<_Part>());
@@ -441,6 +462,7 @@ fn _tag(_Usage pattern) -> set<text> {
     repeated
 }
 
+// Combine the document's option descriptions and compiled usage patterns into a grammar.
 fn _grammar(text doc) -> result<(_Spec, text, list<_Usage>)> {
     let (initial, usage, lines) = _document(doc)?;
     let mut spec = initial;
@@ -484,6 +506,7 @@ fn _distance(list<int> a, list<int> b) -> int {
     row[width - left]
 }
 
+// Build an unknown flag diagnostic and include a hint when one is available.
 fn _unknown(_Spec spec, text key) -> text {
     let message = "Unknown flag: '" + key + "'";
     if !utf8.starts_with(key, "--") { return message; }
@@ -510,6 +533,7 @@ fn _unknown(_Spec spec, text key) -> text {
 struct _Input(list<text> words, map<text, int> flags, map<text, list<text>> entries);
 struct _Given(text name, option<text> arg);
 
+// Check that an argument spelling contains no whitespace.
 fn _one_word(text value) -> bool {
     for c in utf8.codepoints(value) {
         if utf8.is_whitespace(c) { return false; }
@@ -517,6 +541,7 @@ fn _one_word(text value) -> bool {
     true
 }
 
+// Separate option values and positional words according to the command grammar.
 fn _argv(_Spec spec, list<text> args, bool options_first) -> result<_Input> {
     let mut input = _Input(list<text>(), map<text, int>(), map<text, list<text>>());
     let mut ended = false;
@@ -588,6 +613,7 @@ ord struct _Position(int at, list<int> remaining, list<int> allowed);
 struct _Span(text name, int begin, int end, bool operand, int previous);
 struct _State(_Position cursor, int link);
 
+// Advance the occurrence cursor for a required or optional flag during matching.
 fn _use_flag(_Env env, mut _State state, text key, bool required, bool many) -> option<_State> {
     let some(slot) = map_get(env.slots, key) else {
         if required { return none(); }
@@ -609,11 +635,13 @@ fn _use_flag(_Env env, mut _State state, text key, bool required, bool many) -> 
 // input and flag limits have identical continuations. Captures are links
 // into one append-only list, so alternatives share their common prefix.
 struct _Batch(list<_State> states, set<_Position> seen);
+// Start a search batch with no candidate states or visited positions.
 fn _empty() -> _Batch { _Batch(list<_State>(), set<_Position>()) }
 
 struct _Series(_Group group, int child, list<_State> inputs, int index);
 enum _Job { Visit(_Part, _State, bool), Resume(_Series), Repeat(_Part, int) }
 
+// Search grouped usage alternatives and repetitions for a complete set of argument captures.
 fn _search(_Env env, _State start, list<_Group> groups) -> option<list<_Span>> {
     let root = _Part(_Pattern::Group(list_len(groups) - 1), false);
     let mut trace = list<_Span>();
@@ -733,6 +761,7 @@ fn _search(_Env env, _State start, list<_Group> groups) -> option<list<_Span>> {
     none()
 }
 
+// Require that every positional word and flag occurrence has been consumed.
 fn _complete(_Position cursor, int word_count) -> bool {
     if cursor.at != word_count { return false; }
     for i in 0..list_len(cursor.remaining) {
@@ -741,6 +770,7 @@ fn _complete(_Position cursor, int word_count) -> bool {
     true
 }
 
+// Merge flags, defaults and captured operands into the public matches record.
 fn _fill(_Spec spec, _Input input, mut list<_Span> captures) -> Matches {
     let mut found = Matches(spec.aliases, input.flags, input.entries, spec.repeated);
     while let some(span) = list_pop(captures) {
@@ -763,6 +793,7 @@ fn _fill(_Spec spec, _Input input, mut list<_Span> captures) -> Matches {
     found
 }
 
+// Index flag counts and try the compiled patterns until one consumes the whole command line.
 fn _match(_Spec spec, _Input input, list<_Usage> patterns) -> option<Matches> {
     let mut slots = map<text, int>();
     let mut totals = list<int>();
@@ -782,6 +813,7 @@ fn _match(_Spec spec, _Input input, list<_Usage> patterns) -> option<Matches> {
     none()
 }
 
+// Interpret a usage string against text arguments excluding the executable name.
 fn parse(text usage, list<text> args, bool options_first, option<text> version) -> result<Matches, cli.Diagnostic> {
     let (spec, message, patterns) = match _grammar(usage) {
         ok(grammar) { grammar }

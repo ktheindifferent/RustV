@@ -4,16 +4,19 @@
 use native;
 use std math;
 
+// Lend a floating-point workspace to the resampling callback.
 host fn scratch(int count, fn(native.F32Buffer) -> unit apply);
 
 copy struct _Window(int start, int count, int at);
 
+// Evaluate normalized sinc with its limiting value at zero.
 fn _sinc(f32 x) -> f32 {
     if x == 0.0 { return 1.0; }
     let angle = 3.141592653589793 * x;
     math.sin(angle) / angle
 }
 
+// Evaluate the selected resampling kernel at a given distance.
 fn _kernel(int method, f32 distance) -> f32 {
     let a = math.abs(distance);
     if method == 1 { return math.max(0.0, 1.0 - a); }
@@ -32,6 +35,7 @@ fn _kernel(int method, f32 distance) -> f32 {
     _sinc(a) * _sinc(a / 3.0)
 }
 
+// Determine contributing source samples and compute their filter weights.
 fn _weights(native.F32Buffer temp, int at, int method, int pixel, int size, int output) -> _Window {
     let step = math.from_int(size) / math.from_int(output);
     let scale = math.max(1.0, step);
@@ -52,10 +56,12 @@ fn _weights(native.F32Buffer temp, int at, int method, int pixel, int size, int 
     _Window(start, end - start, at)
 }
 
+// Round a floating color sample and clamp it to eight bits.
 fn _color_byte(f32 value) -> int {
     _min(255, math.saturating_int(math.round(value)))
 }
 
+// Combine source rows vertically into a temporary floating-point row.
 fn _row(native.View data, int w, _Window vertical, native.F32Buffer temp) {
     let weights = native.f32_view(temp);
     for x in 0..w {
@@ -78,6 +84,7 @@ fn _row(native.View data, int w, _Window vertical, native.F32Buffer temp) {
     }
 }
 
+// Filter the intermediate row horizontally into a packed pixel.
 fn _resample(native.F32View row, _Window horizontal) -> int {
     let mut r = 0.0;
     let mut g = 0.0;
@@ -94,6 +101,7 @@ fn _resample(native.F32View row, _Window horizontal) -> int {
     _word((_color_byte(r) << 24) | (_color_byte(g) << 16) | (_color_byte(b) << 8) | _color_byte(a))
 }
 
+// Copy the nearest source sample into each destination position.
 fn _nearest(native.View data, native.Buffer out, int w, int h, int width, int height) {
     let dx = math.from_int(w) / math.from_int(width);
     let dy = math.from_int(h) / math.from_int(height);
@@ -106,6 +114,8 @@ fn _nearest(native.View data, native.Buffer out, int w, int h, int width, int he
     }
 }
 
+// Produce exact dimensions using `nearest`, `triangle`, `catmull-rom`, `gaussian` or `lanczos3`
+// filtering.
 fn resize(image source, int width, int height, text filter) -> result<image> {
     dimensions(width, height)?;
     let method = match filter {
@@ -147,6 +157,7 @@ fn resize(image source, int width, int height, text filter) -> result<image> {
     })
 }
 
+// Clip a thumbnail sampling interval while retaining at least one sample.
 fn _interval(int index, f32 step, int size) -> (int, int) {
     let point = math.from_int(index) * step;
     let start = _min(size - 1, math.saturating_int(math.ceil(point)));

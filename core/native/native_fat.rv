@@ -9,6 +9,7 @@ copy struct FatEntry(int cluster, int size, int attributes, bool directory, bool
     int next, int name_size, int alias_size, bool long_name,
     private int record, private int start, private int check);
 
+// Read the boot parameters and check the layout and table copies in a complete FAT image.
 fn _fat_layout(native.View data, bool mirror) -> option<_FatBpb> {
     let b = _fat_bpb(native.length(data), |at, width| _little_uint(data,at,width));
     if b.error != 0 { return none(); }
@@ -23,10 +24,12 @@ fn _fat_layout(native.View data, bool mirror) -> option<_FatBpb> {
     some(b)
 }
 
+// Decode the allocation table link for the selected cluster.
 fn _fat_follow(native.View data, _FatBpb b, int cluster) -> int {
     _fat_link(b.bits,b.table,cluster,|pos, n| _little_uint(data,pos,n))
 }
 
+// Translate a data cluster number to the start of its byte range.
 fn _fat_address(_FatBpb b, int cluster) -> int {
     b.start + (cluster - 2) * b.per_cluster * b.sector
 }
@@ -66,6 +69,8 @@ fn _fat_chain_size(native.View data, _FatBpb b, int first, bool directory, int s
     none()
 }
 
+// Check the BIOS parameter block, table capacity, reserved entries, active or mirrored FAT and
+// root chain.
 fn fat_mount(native.View data) -> option<FatVolume> {
     let some(b) = _fat_layout(data,true) else { return none(); };
     if _fat_chain_size(data,b,b.first,true,0) == none() { return none(); }
@@ -75,16 +80,19 @@ fn fat_mount(native.View data) -> option<FatVolume> {
         b.first,b.roots,serial,_little_uint(data,28,4),b.table))
 }
 
+// Describe the root directory using the decoded volume geometry.
 fn _fat_root(_FatBpb b) -> FatEntry {
     FatEntry(b.first,0,16,true,false,0,0,0,false,0,0,0)
 }
 
+// Read the low cluster bits and incorporate the FAT32 high bits when present.
 fn _fat_cluster(native.View data, _FatBpb b, int at) -> int {
     let low = _little_uint(data,at + 26,2);
     if b.bits != 32 { return low; }
     low | ((_little_uint(data,at + 20,2) & 4095) << 16)
 }
 
+// Recheck a saved entry against the directory record in the current volume view.
 fn _fat_recheck(native.View data, _FatBpb b, FatEntry entry) -> bool {
     if entry.done { return false; }
     if entry.record == 0 { return entry == _fat_root(b); }
@@ -97,6 +105,7 @@ fn _fat_recheck(native.View data, _FatBpb b, FatEntry entry) -> bool {
         entry.check == _fat_checksum(|i| native.u8(data,at + i))
 }
 
+// Require a regular file and a valid byte interval before locating its cluster data.
 fn _fat_data_layout(native.View data, FatEntry file, int offset, int size) -> option<_FatBpb> {
     if file.directory || offset > file.size || size > file.size - offset { return none(); }
     let some(b) = _fat_layout(data,false) else { return none(); };
@@ -106,12 +115,14 @@ fn _fat_data_layout(native.View data, FatEntry file, int offset, int size) -> op
     some(b)
 }
 
+// Follow the requested number of cluster links from a checked starting point.
 fn _fat_skip(native.View data, _FatBpb b, int first, int n) -> int {
     let mut cluster = first;
     for _ in 0..n { cluster = _fat_follow(data,b,cluster); }
     cluster
 }
 
+// Borrow the contiguous run beginning at a byte offset in a file.
 fn fat_span(native.View data, FatEntry file, int offset) -> native.View {
     let some(b) = _fat_data_layout(data,file,offset,1) else { return b""; };
     let width = b.sector * b.per_cluster;
@@ -127,6 +138,7 @@ fn fat_span(native.View data, FatEntry file, int offset) -> native.View {
     native.slice(data,_fat_address(b,first) + offset % width,length)
 }
 
+// Fill the whole destination starting at a byte offset, following fragments as needed.
 fn fat_read(native.View data, FatEntry file, int offset, native.Buffer output) -> bool {
     let size = native.capacity(output);
     let some(b) = _fat_data_layout(data,file,offset,size) else { return false; };
@@ -151,16 +163,21 @@ fn fat_read(native.View data, FatEntry file, int offset, native.Buffer output) -
 // alias needs 33 bytes plus its separating dot. Keep both available.
 fn fat_name_bytes() -> int { 800 }
 
+// Borrow the displayed UTF-8 name from the scratch view used by the most recent successful
+// lookup or enumeration.
 fn fat_name(native.View scratch, FatEntry entry) -> native.View {
     if entry.done || entry.name_size > 765 || native.length(scratch) < fat_name_bytes() { return b""; }
     native.slice(scratch,0,entry.name_size)
 }
 
+// Borrow the short name and extension from the directory lookup's scratch buffer without a
+// terminating NUL.
 fn fat_alias(native.View scratch, FatEntry entry) -> native.View {
     if entry.done || entry.alias_size > 34 || native.length(scratch) < fat_name_bytes() { return b""; }
     native.slice(scratch,766,entry.alias_size)
 }
 
+// Decode the short alias into the name workspace with the directory entry's case flags.
 fn _fat_alias(native.View data, int at, native.Buffer scratch) -> int {
     let flags = native.u8(data,at + 12);
     let mut pos = 766;
@@ -222,6 +239,7 @@ fn _fat_long(native.View data, array<int,20> pieces, int count, native.Buffer sc
     pos
 }
 
+// Build a directory entry from the short record and any validated long-name fragments.
 fn _fat_record(native.View data, _FatBpb b, int at, int start, int next,
     array<int,20> pieces, int count, int check, native.Buffer scratch) -> option<FatEntry> {
     let attr = native.u8(data,at + 11);
@@ -247,6 +265,7 @@ fn _fat_record(native.View data, _FatBpb b, int at, int start, int next,
 
 copy struct _FatPrefix(int count, int pending, int check);
 
+// Validate the sequence and checksum of a VFAT fragment and add it to the pending name.
 fn _fat_piece(native.View data, int at, mut int count, mut int pending, mut int check) -> _FatPrefix {
     let code = native.u8(data,at);
     let seq = code & 63;
@@ -263,6 +282,7 @@ fn _fat_piece(native.View data, int at, mut int count, mut int pending, mut int 
     _FatPrefix(count+1,pending-1,check)
 }
 
+// Distinguish usable directory records from skipped or malformed special entries.
 fn _fat_regular(native.View data, int at) -> option<bool> {
     let attr = native.u8(data,at+11);
     if (attr & 8) != 0 {
@@ -327,6 +347,7 @@ fn _fat_scan(native.View data, _FatBpb b, int first, int capacity, int cursor,
     some(found)
 }
 
+// Pass an opened directory, cursor zero and the scratch buffer.
 fn fat_next(native.View data, FatEntry folder, int cursor, native.Buffer scratch) -> option<FatEntry> {
     if !folder.directory { return none(); }
     let some(b) = _fat_layout(data,false) else { return none(); };
@@ -335,6 +356,7 @@ fn fat_next(native.View data, FatEntry folder, int cursor, native.Buffer scratch
     _fat_scan(data,b,folder.cluster,size,cursor,b"",scratch)
 }
 
+// Check a path component's byte length, encoding and allowed characters.
 fn _fat_component(native.View name) -> bool {
     let n = native.length(name);
     if n == 0 || n > 765 || native.u8(name,n-1) == 46 || native.u8(name,n-1) == 32 { return false; }
@@ -350,6 +372,7 @@ fn _fat_component(native.View name) -> bool {
     true
 }
 
+// Resolve a UTF-8 path and validate the selected allocation chain.
 fn fat_open(native.View data, native.View path, native.Buffer scratch) -> option<FatEntry> {
     let n = native.length(path);
     if n > 16384 || native.capacity(scratch) < fat_name_bytes() { return none(); }

@@ -18,8 +18,10 @@ fn _project(mut int index, list<int> out, list<int> dims) -> int {
     pos
 }
 
+// Allocate a zero-filled vector of gradient components.
 fn _zeros(int count) -> list<f64> { [for _ in 0..count { 0f64 }] }
 
+// Accumulate binary operation gradients back into both broadcast shapes.
 fn _binary(_Op op, tensor.Tensor x, tensor.Tensor y, tensor.Tensor z,
     tensor.Tensor upstream) -> result<list<tensor.Tensor>> {
     let sx = tensor.shape(x);
@@ -49,6 +51,7 @@ fn _binary(_Op op, tensor.Tensor x, tensor.Tensor y, tensor.Tensor z,
     ok([tensor.create(sx, dx)?, tensor.create(sy, dy)?])
 }
 
+// Compute gradients for the two operands of a matrix product.
 fn _matmul(tensor.Tensor x, tensor.Tensor y, tensor.Tensor upstream) -> result<list<tensor.Tensor>> {
     let sx = tensor.shape(x);
     let sy = tensor.shape(y);
@@ -82,6 +85,7 @@ fn _matmul(tensor.Tensor x, tensor.Tensor y, tensor.Tensor upstream) -> result<l
     ok([tensor.create(sx, dx)?, tensor.create(sy, dy)?])
 }
 
+// Apply a unary derivative to each input and its upstream gradient.
 fn _unary(_Op op, tensor.Tensor x, tensor.Tensor y, tensor.Tensor upstream) -> result<tensor.Tensor> {
     let inputs = tensor.data(x);
     let outputs = tensor.data(y);
@@ -101,12 +105,14 @@ fn _unary(_Op op, tensor.Tensor x, tensor.Tensor y, tensor.Tensor upstream) -> r
     tensor.create(tensor.shape(x), data)
 }
 
+// Count the elements following one axis of a shape.
 fn _inner(list<int> dims, int axis) -> int {
     let mut size = 1;
     for i in axis + 1..list_len(dims) { size *= dims[i]; }
     size
 }
 
+// Scatter gathered gradients back into the original tensor shape.
 fn _gather(list<int> dims, list<int> args, tensor.Tensor upstream) -> result<tensor.Tensor> {
     let axis = args[0];
     let n = list_len(args) - 1;
@@ -125,6 +131,7 @@ fn _gather(list<int> dims, list<int> args, tensor.Tensor upstream) -> result<ten
     tensor.create(dims, out)
 }
 
+// Broadcast a reduction gradient and divide by the width for a mean.
 fn _reduce(list<int> dims, int axis, bool average, tensor.Tensor upstream) -> result<tensor.Tensor> {
     let width = dims[axis];
     let mut singleton = dims;
@@ -135,6 +142,7 @@ fn _reduce(list<int> dims, int axis, bool average, tensor.Tensor upstream) -> re
     tensor.map_values(expanded, |v| v / k)
 }
 
+// Propagate gradients through softmax or log-softmax along one axis.
 fn _softmax(tensor.Tensor y, int axis, bool log_prob, tensor.Tensor upstream) -> result<tensor.Tensor> {
     let dims = tensor.shape(y);
     let inner = _inner(dims, axis);
@@ -157,6 +165,7 @@ fn _softmax(tensor.Tensor y, int axis, bool log_prob, tensor.Tensor upstream) ->
     tensor.create(dims, grad)
 }
 
+// Backpropagate through normalization using the original stabilizing epsilon.
 fn _norm(tensor.Tensor x, tensor.Tensor y, f64 epsilon, tensor.Tensor upstream) -> result<tensor.Tensor> {
     let dims = tensor.shape(x);
     let width = dims[list_len(dims) - 1];
@@ -204,6 +213,7 @@ fn _tap_range(int origin, int count, int step, int padding, int length) -> (int,
     if first < last { (first,last) } else { (0,0) }
 }
 
+// Accumulate input and filter gradients for either convolution direction.
 fn _conv(tensor.Tensor x, tensor.Tensor filters, tensor.Conv2d p,
     tensor.Tensor upstream, bool transpose) -> result<list<tensor.Tensor>> {
     let high = if transpose { upstream } else { x };
@@ -256,6 +266,7 @@ fn _conv(tensor.Tensor x, tensor.Tensor filters, tensor.Conv2d p,
     ok([tensor.create(tensor.shape(x),dx)?,tensor.create(filter,dw)?])
 }
 
+// Route pooled gradients back to the contributing input samples.
 fn _pool(tensor.Tensor x, int window, int stride, tensor.Tensor upstream,
     bool average) -> result<tensor.Tensor> {
     let dims = tensor.shape(x);
@@ -351,6 +362,7 @@ fn _attention(list<tensor.Tensor> args, bool causal, tensor.Tensor upstream) -> 
     ok([tensor.create(sq, dq)?, tensor.create(sk, dk)?, tensor.create(sv, dv)?])
 }
 
+// Compute the two input gradients of a scalar objective.
 fn _objective(_Op op, tensor.Tensor x, tensor.Tensor y, tensor.Tensor upstream) -> result<list<tensor.Tensor>> {
     let dims = tensor.shape(x);
     let a = tensor.data(x);
@@ -397,6 +409,7 @@ fn _embedding(tensor.Tensor table, tensor.Tensor ids, tensor.Tensor upstream) ->
     tensor.create(dims, out)
 }
 
+// Propagate sparse class loss back to its logits.
 fn _sparse(tensor.Tensor logits, tensor.Tensor labels, tensor.Tensor upstream) -> result<tensor.Tensor> {
     let dims = tensor.shape(logits);
     let last = list_len(dims) - 1;
@@ -410,6 +423,7 @@ fn _sparse(tensor.Tensor logits, tensor.Tensor labels, tensor.Tensor upstream) -
     tensor.create(dims, dx)
 }
 
+// Dispatch the graph node's reverse operation with its upstream derivative.
 fn _pull(_Node node, list<tensor.Tensor> args, tensor.Tensor out,
     tensor.Tensor upstream, option<int> seed) -> result<list<tensor.Tensor>> {
     let x = args[0];

@@ -21,16 +21,19 @@ copy struct _FatCursor(int kind, int next, int job, int start, int end, int dept
         int first, int size, int length, int saved, int emitted, int page,
         int mirror, int prefix, int names, int pending, int sum, int slot, int items);
 
+// Return the required capacity for the logical sector size and UTF-8 path length.
 fn fat_stream_bytes(int sector, int path_bytes) -> option<int> {
     if !_disk_sector(sector) || path_bytes == 0 || path_bytes > 16384 { return none(); }
     some(2496+sector+path_bytes)
 }
 
+// Return the required workspace size given a logical sector size and a UTF-8 path length.
 fn fat_list_bytes(int sector, int path_bytes) -> option<int> {
     let n = fat_stream_bytes(sector,if path_bytes == 0 { 1 } else { path_bytes })?;
     some(n+sector)
 }
 
+// Read and validate the streamed volume parameters saved in the workspace.
 fn _fs_source(native.View state) -> option<_FatSource> {
     if native.length(state) < 256 || native.u32(state,0) != 0x31534652 { return none(); }
     let base = native.u64(state,8);
@@ -57,6 +60,7 @@ fn _fs_cursor(native.View state) -> _FatCursor {
         native.u32(state,136), native.u32(state,140))
 }
 
+// Save cursor offsets, cluster progress and traversal state for the next sector callback.
 fn _fs_store(native.Buffer work, _FatCursor c) {
     native.put_u32(work,40,c.kind);
     native.put_u32(work,44,c.next);
@@ -85,24 +89,29 @@ fn _fs_store(native.Buffer work, _FatCursor c) {
     native.put_u32(work,140,c.items);
 }
 
+// Return a failed stream step with no pending request or output bytes.
 fn _fs_fault(int code) -> FatStep { FatStep(0,0,0,0,false,code,false,0) }
 
+// Put a stream cursor into its terminal failure state with the supplied code.
 fn _fs_failed(mut _FatCursor c, int code) -> _FatCursor {
     c.kind = 6;
     c.next = code;
     c
 }
 
+// Borrow the saved lookup path beyond the sector cache.
 fn _fs_path(native.View state, _FatSource source) -> native.View {
     native.slice(state,2496+source.sector,source.path)
 }
 
+// Find the end of the current path component.
 fn _fs_end(native.View path, int start) -> int {
     let mut end = start;
     while end < native.length(path) && native.u8(path,end) != 47 { end += 1; }
     end
 }
 
+// Translate the cursor state into an error, completion, directory entry or sector request.
 fn _fs_ready(_FatSource src, _FatCursor c) -> FatStep {
     if c.kind == 6 && c.next >= 3 && c.next <= 7 { return _fs_fault(c.next); }
     if c.kind == 5 { return FatStep(0,0,0,0,true,0,false,src.sector); }
@@ -118,21 +127,28 @@ fn _fs_ready(_FatSource src, _FatCursor c) -> FatStep {
     FatStep(src.base+c.next,0,0,0,false,0,false,src.sector)
 }
 
+// Read the outstanding sector request, pending directory entry, terminal fault or completion
+// from an unchanged buffer.
 fn fat_stream_next(native.View state) -> FatStep {
     let some(src) = _fs_source(state) else { return _fs_fault(3); };
     _fs_ready(src,_fs_cursor(state))
 }
 
+// Start a read with caller storage, first LBA, sector count, sector size, path, byte offset and
+// byte count.
 fn fat_stream_begin(native.Buffer work, int base, int blocks, int sector, native.View path,
     int offset, int count) -> FatStep {
     _fs_begin(work,base,blocks,sector,path,offset,count,false)
 }
 
+// Begin a listing in the given storage, supplying the first LBA, sector count, logical sector
+// size and path.
 fn fat_list_begin(native.Buffer work, int base, int blocks, int sector, native.View path) -> FatStep {
     let name = if native.length(path) == 0 { b"/" } else { path };
     _fs_begin(work,base,blocks,sector,name,0,0,true)
 }
 
+// Validate the path and workspace and prepare the initial boot-sector request.
 fn _fs_begin(native.Buffer work, int base, int blocks, int sector, native.View path,
     int offset, int count, bool listing) -> FatStep {
     let n = native.length(path);
@@ -171,11 +187,13 @@ fn _fs_begin(native.Buffer work, int base, int blocks, int sector, native.View p
     FatStep(base,0,0,0,false,0,false,sector)
 }
 
+// Reconstruct the volume geometry from the saved boot sector.
 fn _fs_geometry(native.View state, _FatSource src) -> _FatBpb {
     let boot = native.slice(state,512,512);
     _fat_geometry(src.blocks*src.sector,|at,n| _little_uint(boot,at,n))
 }
 
+// Return file metadata and the selected byte range once the entire read succeeds.
 fn fat_stream_file(native.View state) -> option<FatFile> {
     let src = _fs_source(state)?;
     let c = _fs_cursor(state);
@@ -187,6 +205,8 @@ fn fat_stream_file(native.View state) -> option<FatFile> {
         src.offset,c.length,src.base))
 }
 
+// When a successful feed reports a nonzero `length`, borrow the indicated bytes from that same
+// input sector.
 fn fat_stream_chunk(native.View sector, FatStep step) -> native.View {
     if step.fault != 0 || native.length(sector) != step.sector { return native.slice(sector,0,0); }
     native.slice(sector,step.input,step.length)
@@ -207,16 +227,19 @@ fn fat_list_item(native.View state) -> option<FatItem> {
         long_name == 1,name,alias,native.u32(state,136)))
 }
 
+// Borrow the displayed UTF-8 name from the workspace until the next advance.
 fn fat_list_name(native.View state) -> native.View {
     let some(item) = fat_list_item(state) else { return native.slice(state,0,0); };
     native.slice(state,1696,item.name_size)
 }
 
+// Borrow the short alias decoded from CP437 as UTF-8.
 fn fat_list_alias(native.View state) -> native.View {
     let some(item) = fat_list_item(state) else { return native.slice(state,0,0); };
     native.slice(state,1696+766,item.alias_size)
 }
 
+// Record a listing result and the resume position while enforcing the entry count limit.
 fn _fs_offer(native.Buffer work, mut _FatCursor c, FatEntry item, int next) -> _FatCursor {
     if c.items >= 65536 { return _fs_failed(c,5); }
     native.put_u32(work,144,item.cluster);
@@ -243,6 +266,7 @@ fn _fs_fetch(_FatBpb b, mut _FatCursor c, int page) -> _FatCursor {
     c
 }
 
+// Locate the next allocation table sector for the active mirror and cursor.
 fn _fs_table(native.Buffer work, _FatBpb b, mut _FatCursor c, native.View data) -> _FatCursor {
     let base = b.table/b.sector+c.mirror*b.blocks;
     if c.mirror >= b.copies || c.next < base || c.next-base >= b.blocks { return _fs_failed(c,3); }
@@ -271,6 +295,7 @@ fn _fs_table(native.Buffer work, _FatBpb b, mut _FatCursor c, native.View data) 
 
 copy struct _FatLink(bool ready, int value, int prefix);
 
+// Decode a cached FAT link, retaining a partial FAT12 entry across a sector boundary.
 fn _fs_link(native.View cache, _FatBpb b, _FatCursor c) -> _FatLink {
     let offset = c.cluster*b.bits/8;
     let page = offset/b.sector;
@@ -344,6 +369,7 @@ fn _fs_directory(native.Buffer work, _FatSource src, _FatBpb b, mut _FatCursor c
     c
 }
 
+// Save the directory cluster in the ancestor stack and initialize traversal at the new level.
 fn _fs_descend(native.Buffer work, mut _FatCursor c, int first) -> _FatCursor {
     native.put_u32(work,256+4*c.depth,first);
     c.job = 1;
@@ -369,6 +395,8 @@ fn _fs_list(native.Buffer work, mut _FatCursor c, int first) -> _FatCursor {
     c
 }
 
+// Resolve the selected component and reject missing paths, repeated ancestors and excessive
+// descent.
 fn _fs_select(native.Buffer work, _FatSource src, mut _FatCursor c) -> _FatCursor {
     if c.mark == 0 { return _fs_failed(c,6); }
     let dir = ((c.mark-1) & 16) != 0;
@@ -496,6 +524,7 @@ fn _fs_pump(native.Buffer work, _FatSource src, _FatBpb b, mut _FatCursor c) -> 
     c
 }
 
+// Supply exactly the requested LBA and one whole logical sector.
 fn fat_stream_feed(native.Buffer work, int lba, native.View sector) -> FatStep {
     let state = native.view(work);
     let some(src) = _fs_source(state) else { return _fs_fault(3); };
@@ -540,6 +569,8 @@ fn fat_stream_feed(native.Buffer work, int lba, native.View sector) -> FatStep {
     next
 }
 
+// Consume one directory entry and return the next listing step. Check for faults and end of
+// directory before reading it.
 fn fat_list_advance(native.Buffer work) -> FatStep {
     let state = native.view(work);
     let some(src) = _fs_source(state) else { return _fs_fault(3); };

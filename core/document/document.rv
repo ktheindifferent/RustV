@@ -6,6 +6,7 @@ use std text;
 
 struct _Conversion(text file, list<text> args, int timeout);
 
+// Compare the leading input bytes with the entire expected signature.
 fn _prefix(bytes data, list<int> signature) -> bool {
     if buf.len(data) < list_len(signature) { return false; }
     for i, value in signature {
@@ -14,6 +15,7 @@ fn _prefix(bytes data, list<int> signature) -> bool {
     true
 }
 
+// Recognize the ZIP local header and empty directory signatures.
 fn _zip(bytes data) -> bool {
     _prefix(data, [80,75,3,4]) || _prefix(data, [80,75,5,6])
 }
@@ -33,6 +35,7 @@ fn _fiction_tag(bytes data, int start, int step, int lane, int end) -> bool {
     true
 }
 
+// Look for a FictionBook tag in the first 16 KiB in single-byte or two-byte encodings.
 fn _fiction(bytes data) -> bool {
     let size = buf.len(data);
     let end = if size < 16384 { size } else { 16384 };
@@ -44,6 +47,7 @@ fn _fiction(bytes data) -> bool {
     false
 }
 
+// Check the input signature for the selected document extension.
 fn _signature(text suffix, bytes data) -> bool {
     let size = buf.len(data);
     match suffix {
@@ -68,6 +72,7 @@ fn _signature(text suffix, bytes data) -> bool {
     }
 }
 
+// Validate the input and plan a bounded conversion with the selected converter and timeout.
 fn _conversion(text extension, bytes data, int timeout) -> result<_Conversion> {
     if buf.len(data) > 64 << 20 { return err("document exceeds the 64 MiB input limit"); }
     let suffix = text.ascii_lower(extension);
@@ -86,14 +91,17 @@ fn _conversion(text extension, bytes data, int timeout) -> result<_Conversion> {
     ok(_Conversion(file, args, if timeout < 120000 { timeout } else { 120000 }))
 }
 
+// Limit the extracted text to 32 MiB.
 fn _output_limit() -> int { 32 << 20 }
 
+// Run a validated conversion with the caller's timeout and enforce the output byte limit.
 fn extract_for(text extension, bytes data, int timeout, mut fn(_Conversion) -> result<text> run) -> result<text> {
     let value = run(_conversion(extension, data, timeout)?)?;
     if text.byte_len(value) > _output_limit() { return err("document exceeds the output limit"); }
     ok(value)
 }
 
+// Use the default two-minute timeout for document extraction.
 fn extract(text extension, bytes data, mut fn(_Conversion) -> result<text> run) -> result<text> {
     extract_for(extension, data, 120000, run)
 }
@@ -106,6 +114,7 @@ fn _converters(mut fn(text) -> bool present) -> option<list<(text,bool)>> {
           ("ebook", present("ebook-convert"))])
 }
 
+// Report which converter commands the host can provide.
 fn capabilities(mut fn(text) -> bool present) -> text {
     let some(tools) = _converters(present) else { return "unavailable (requires bwrap and prlimit)"; };
     let mut status = list<text>();
@@ -116,6 +125,7 @@ fn capabilities(mut fn(text) -> bool present) -> text {
     text_join(status, ", ")
 }
 
+// Combine available converters with the host inventory to identify the conversion profile.
 fn profile(mut fn(text) -> bool present, mut fn() -> result<text> inventory) -> result<text> {
     let some(tools) = _converters(present) else { return ok("none"); };
     let mut fields = list<text>();

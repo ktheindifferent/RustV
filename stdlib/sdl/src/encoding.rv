@@ -12,10 +12,12 @@ use std math;
 // Status is the magnitude of the SDL_ICONV error, or zero for success.
 copy struct SdlConversion(int source, int target, int consumed, int written, int total, int status);
 
+// Resolve an automatic encoding identifier to host byte order.
 fn encoding_host(int automatic) -> int {
     return automatic + (if native.little_endian() { 2 } else { 1 });
 }
 
+// Examine complete units for byte-order markers in automatic encodings.
 fn encoding_order(int format, native.View src) -> int {
     if format != 4 && format != 7 { return format; }
     // Preserve SDL 3.4.14's selection for both byte patterns. It searches
@@ -62,11 +64,13 @@ fn encoding_utf8(native.View src, int at) -> SdlRune {
     return SdlRune(value, size);
 }
 
+// Check whether the specified encoding requires swapped host words.
 fn encoding_swap(int format) -> bool {
     let big = format == 5 || format == 8 || format == 10 || format == 12;
     return big == native.little_endian();
 }
 
+// Decode the next scalar and its consumed byte count.
 fn encoding_read(int format, native.View src, int at) -> SdlRune {
     if format == 1 { return SdlRune(native.u8(src, at) & 127, 1); }
     if format == 2 { return SdlRune(native.u8(src, at), 1); }
@@ -90,6 +94,7 @@ fn encoding_read(int format, native.View src, int at) -> SdlRune {
     return SdlRune(0x10000 + ((a - 0xd800) << 10) + (b - 0xdc00), 4);
 }
 
+// Store a sixteen-bit code unit with optional byte reversal.
 fn encoding_half(native.Buffer dst, int at, int word, bool swap) {
     native.put_u16(dst, at, if swap { math.swap_bytes16(word) } else { word });
 }
@@ -138,6 +143,7 @@ fn encoding_write(int format, native.Buffer dst, int at, int value) -> int {
     return 4;
 }
 
+// Convert between supported byte encodings and report progress and status.
 export fn sdl_convert_bytes(int from, int to, native.View src, native.Buffer dst) -> SdlConversion {
     if from < 1 || from > 13 || to < 1 || to > 13 { return SdlConversion(from, to, 0, 0, 0, 1); }
     if native.capacity(dst) == 0 { return SdlConversion(from, to, 0, 0, 0, 2); }

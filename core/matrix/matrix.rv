@@ -7,6 +7,7 @@ use std seq;
 eq struct Matrix(int rows, int columns, list<f64> data);
 eq struct LU(Matrix combined, list<int> permutation, bool odd);
 
+// Check for positive dimensions, the exact number of entries and finite values.
 fn valid(Matrix a) -> bool {
     let size = list_len(a.data);
     if a.rows == 0 || a.columns == 0 || size / a.columns != a.rows || size % a.columns != 0 {
@@ -16,6 +17,7 @@ fn valid(Matrix a) -> bool {
     true
 }
 
+// Check that the input is rectangular, nonempty and finite.
 fn from_rows(list<list<f64>> values) -> result<Matrix> {
     let some(first) = list_first(values) else { return err("matrix needs at least one row"); };
     let width = list_len(first);
@@ -29,18 +31,21 @@ fn from_rows(list<list<f64>> values) -> result<Matrix> {
     ok(Matrix(list_len(values), width, seq.flatten(values)))
 }
 
+// Create a matrix filled with zeros. Both dimensions must be positive.
 fn zeros(int rows, int columns) -> result<Matrix> {
     if rows == 0 || columns == 0 { return err("matrix dimensions must be positive"); }
     if columns > ~0 / rows { return err("matrix dimensions overflow"); }
     ok(Matrix(rows, columns, seq.generate(rows * columns, |_| 0f64)?))
 }
 
+// Create a square matrix with ones on the diagonal and zeros elsewhere.
 fn identity(int size) -> result<Matrix> {
     let mut a = zeros(size, size)?;
     for i in 0..size { a.data[i * size + i] = 1f64; }
     ok(a)
 }
 
+// Build a square matrix from a nonempty list of diagonal entries.
 fn diagonal(list<f64> values) -> result<Matrix> {
     let size = list_len(values);
     let mut a = zeros(size, size)?;
@@ -51,11 +56,14 @@ fn diagonal(list<f64> values) -> result<Matrix> {
     ok(a)
 }
 
+// Return a list of rows, in order.
 fn rows(Matrix a) -> result<list<list<f64>>> {
     if !valid(a) { return err("expected a finite rectangular matrix"); }
     seq.chunks(a.data, a.columns)
 }
 
+// Read a single entry in constant time. Return `none()` for an invalid shape, an out-of-bounds
+// index or a nonfinite entry at that position.
 fn get(Matrix a, int row, int column) -> option<f64> {
     if row >= a.rows || column >= a.columns { return none(); }
     // Check the shape in constant time even for a raw Matrix constructor.
@@ -65,17 +73,20 @@ fn get(Matrix a, int row, int column) -> option<f64> {
     if math.finite64(x) { some(x) } else { none() }
 }
 
+// Return one row as a list. Invalid matrices and out-of-range indexes give `none()`.
 fn row(Matrix a, int index) -> option<list<f64>> {
     if index >= a.rows || !valid(a) { return none(); }
     let first = index * a.columns;
     some(a.data[first..first + a.columns])
 }
 
+// Return one column from top to bottom. Invalid matrices and out-of-range indexes give `none()`.
 fn column(Matrix a, int index) -> option<list<f64>> {
     if index >= a.columns || !valid(a) { return none(); }
     some([for i in 0..a.rows { a.data[i * a.columns + index] }])
 }
 
+// Swap the row and column axes.
 fn transpose(Matrix a) -> result<Matrix> {
     if !valid(a) { return err("expected a finite rectangular matrix"); }
     let mut cells = list<f64>();
@@ -121,6 +132,7 @@ fn _scaled_norm(list<f64> values) -> result<(f64, f64)> {
     ok((length, unit))
 }
 
+// Compute the Euclidean length using scaled coordinates and successive hypotenuses.
 fn norm(list<f64> values) -> result<f64> {
     let (length, unit) = _scaled_norm(values)?;
     let size = length * unit;
@@ -128,12 +140,14 @@ fn norm(list<f64> values) -> result<f64> {
     ok(size)
 }
 
+// Return a unit vector in the same direction.
 fn normalize(list<f64> values) -> result<list<f64>> {
     let (length, unit) = _scaled_norm(values)?;
     if length == 0f64 { return err("cannot normalize a zero vector"); }
     ok([for x in values { (x / unit) / length }])
 }
 
+// Return a matrix whose entry at row `i` and column `j` is `left[i] * right[j]`.
 fn outer(list<f64> left, list<f64> right) -> result<Matrix> {
     let mut out = zeros(list_len(left), list_len(right))?;
     for i, x in left {
@@ -143,6 +157,7 @@ fn outer(list<f64> left, list<f64> right) -> result<Matrix> {
     ok(out)
 }
 
+// Add corresponding entries of two matrices of the same shape.
 fn add(Matrix a, Matrix b) -> result<Matrix> {
     if a.rows != b.rows || a.columns != b.columns { return err("matrix shapes must agree"); }
     if !valid(a) || !valid(b) { return err("expected finite rectangular matrices"); }
@@ -152,6 +167,7 @@ fn add(Matrix a, Matrix b) -> result<Matrix> {
     ok(out)
 }
 
+// Multiply all entries by the supplied factor.
 fn scale(Matrix a, f64 factor) -> result<Matrix> {
     if !valid(a) { return err("expected a finite rectangular matrix"); }
     let out = Matrix(a.rows, a.columns, [for x in a.data { x * factor }]);
@@ -159,10 +175,13 @@ fn scale(Matrix a, f64 factor) -> result<Matrix> {
     ok(out)
 }
 
+// Subtract each entry on the right from the corresponding entry on the left.
 fn subtract(Matrix a, Matrix b) -> result<Matrix> {
     add(a, scale(b, -1f64)?)
 }
 
+// Multiply the matrix by a column vector. The length of the input must match the number of
+// columns.
 fn transform(Matrix a, list<f64> vector) -> result<list<f64>> {
     if a.columns != list_len(vector) { return err("vector length must match the matrix columns"); }
     let mut result = list<f64>();
@@ -170,6 +189,8 @@ fn transform(Matrix a, list<f64> vector) -> result<list<f64>> {
     ok(result)
 }
 
+// Compute a matrix product. The number of columns on the left must equal the number of rows on
+// the right.
 fn multiply(Matrix a, Matrix b) -> result<Matrix> {
     if a.columns != b.rows { return err("matrix inner dimensions must agree"); }
     let left = rows(a)?;
@@ -181,6 +202,7 @@ fn multiply(Matrix a, Matrix b) -> result<Matrix> {
     ok(out)
 }
 
+// Raise a square matrix to a nonnegative integer power by repeated squaring.
 fn power(Matrix a, int exponent) -> result<Matrix> {
     if a.rows != a.columns || !valid(a) { return err("matrix power needs a finite square matrix"); }
     let mut out = identity(a.rows)?;
@@ -235,6 +257,7 @@ fn lu(Matrix a) -> result<option<LU>> {
     ok(some(LU(Matrix(n, n, data), order, odd)))
 }
 
+// Apply the permutation, then solve the lower and upper triangular systems.
 fn solve_lu(LU factors, list<f64> target) -> result<list<f64>> {
     let a = factors.combined;
     let n = a.rows;
@@ -264,11 +287,13 @@ fn solve_lu(LU factors, list<f64> target) -> result<list<f64>> {
     ok(solution)
 }
 
+// Solve `A x = b` for a square matrix and a matching vector.
 fn solve(Matrix a, list<f64> target) -> result<list<f64>> {
     let some(factors) = lu(a)? else { return err("singular matrix"); };
     solve_lu(factors, target)
 }
 
+// Solve once per identity column using a single factorization.
 fn inverse(Matrix a) -> result<Matrix> {
     let some(factors) = lu(a)? else { return err("singular matrix"); };
     let mut output = zeros(a.rows, a.rows)?;
@@ -282,6 +307,7 @@ fn inverse(Matrix a) -> result<Matrix> {
     ok(output)
 }
 
+// Return the signed product of the pivots, or zero if factorization encountered a zero pivot.
 fn determinant(Matrix a) -> result<f64> {
     let some(factors) = lu(a)? else { return ok(0f64); };
     let mut product = if factors.odd { -1f64 } else { 1f64 };
@@ -347,6 +373,7 @@ fn least_squares(Matrix a, list<f64> target) -> result<list<f64>> {
     ok(output)
 }
 
+// Solve a least-squares system with Givens rotations and the requested right-hand-side scaling.
 fn _fit(Matrix a, list<f64> target, f64 right_scale) -> result<list<f64>> {
     let n = a.columns;
     let mut data = a.data;

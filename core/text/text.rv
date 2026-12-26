@@ -2,6 +2,7 @@
 // Scalar iteration is borrowed on all compiled targets.
 use std text as raw;
 
+// Map a decimal or alphabetic digit to its value or return 36.
 fn _digit(int c) -> int {
     if c >= 48 && c <= 57 { return c - 48; }
     if c >= 65 && c <= 90 { return c - 55; }
@@ -9,6 +10,7 @@ fn _digit(int c) -> int {
     36
 }
 
+// Test whether every byte is an ASCII digit or a letter A through F in either case.
 fn ascii_hex(text value) -> bool {
     for c in raw.iter_codepoints(value) {
         if _digit(c) >= 16 { return false; }
@@ -16,6 +18,7 @@ fn ascii_hex(text value) -> bool {
     true
 }
 
+// Return true if every byte is an ASCII decimal digit.
 fn ascii_digits(text value) -> bool {
     for c in raw.iter_codepoints(value) {
         if c < 48 || c > 57 { return false; }
@@ -23,6 +26,7 @@ fn ascii_digits(text value) -> bool {
     true
 }
 
+// Parse an unsigned integer in a base from 2 through 36.
 fn parse_radix(text value, int radix) -> option<int> {
     if radix < 2 || radix > 36 { return none(); }
     let threshold = ~0 / radix;
@@ -46,8 +50,11 @@ fn parse_radix(text value, int radix) -> option<int> {
     if found { some(number) } else { none() }
 }
 
+// Parse a decimal unsigned integer, allowing a leading plus and leading zeroes.
 fn parse_u64(text value) -> option<int> { raw.parse_radix(value, 10) }
 
+// Format an unsigned integer in base 2 through 36, padding with leading zeroes up to the minimum
+// width.
 fn radix(mut int value, int base, int width, bool upper) -> result<text> {
     if base < 2 || base > 36 || width > 4096 {
         return err("expected a base from 2 to 36 and a width up to 4096");
@@ -70,8 +77,10 @@ fn radix(mut int value, int base, int width, bool upper) -> result<text> {
     ok(out)
 }
 
+// Recognize C0 and C1 control characters and DEL.
 fn _control(int c) -> bool { c < 32 || (c >= 127 && c < 160) }
 
+// Test whether any Unicode control character appears in the value.
 fn has_control(text value) -> bool {
     for c in raw.iter_codepoints(value) {
         if _control(c) { return true; }
@@ -105,6 +114,7 @@ fn is_whitespace(int value) -> bool {
     }
 }
 
+// Count Unicode scalar values that are not whitespace.
 fn nonspace_count(text value) -> int {
     let mut count = 0;
     for c in raw.iter_codepoints(value) {
@@ -113,6 +123,8 @@ fn nonspace_count(text value) -> int {
     count
 }
 
+// Count Unicode letters and numbers, using the same predicate as `text.alphanumeric` without
+// constructing the filtered string.
 fn alnum_count(text value) -> int {
     let mut count = 0;
     for c in raw.iter_codepoints(value) {
@@ -121,6 +133,8 @@ fn alnum_count(text value) -> int {
     count
 }
 
+// Check for a nonempty name containing only Unicode letters and numbers, hyphen, underscore or
+// period.
 fn portable_name(text value) -> bool {
     if value == "" || value == "." || value == ".." { return false; }
     for c in raw.iter_codepoints(value) {
@@ -129,6 +143,7 @@ fn portable_name(text value) -> bool {
     true
 }
 
+// Keep only Unicode letters and numbers in their original order.
 fn alphanumeric(text value) -> text {
     let mut out = "";
     for c in raw.iter_codepoints(value) {
@@ -137,6 +152,7 @@ fn alphanumeric(text value) -> text {
     out
 }
 
+// Return the numeric value of a single Unicode scalar.
 fn codepoint(text value) -> option<int> {
     let mut result: option<int> = none();
     for c in raw.iter_codepoints(value) {
@@ -146,17 +162,21 @@ fn codepoint(text value) -> option<int> {
     result
 }
 
+// Create text containing one Unicode scalar.
 fn from_codepoint(int value) -> option<text> {
     let mut out = "";
     if text_push_codepoint(out, value) { some(out) } else { none() }
 }
 
+// `text.codepoints("a雪")` returns `[97, 38634]`.
 fn codepoints(text value) -> list<int> {
     let mut points = list<int>();
     for c in raw.iter_codepoints(value) { push(points, c); }
     points
 }
 
+// Convert a `list<int>` to `option<text>`. One invalid scalar makes the whole conversion return
+// `none()`.
 fn from_codepoints(list<int> values) -> option<text> {
     let mut out = "";
     for c in values {
@@ -165,6 +185,8 @@ fn from_codepoints(list<int> values) -> option<text> {
     some(out)
 }
 
+// Escape ampersands, angle brackets and both quote characters for HTML text and quoted
+// attributes.
 fn escape_html(text value) -> text {
     let mut found = false;
     for c in raw.iter_codepoints(value) {
@@ -197,6 +219,7 @@ fn _width(int c) -> int {
     4
 }
 
+// Convert a UTF-8 byte offset to an optional scalar position.
 fn char_index(text value, int byte) -> option<int> {
     if byte > raw.byte_len(value) { return none(); }
     let mut index = 0;
@@ -210,6 +233,7 @@ fn char_index(text value, int byte) -> option<int> {
     if pos == byte { some(index) } else { none() }
 }
 
+// Change ASCII letters A through Z to lowercase and leave all other characters unchanged.
 fn ascii_lower(text value) -> text {
     let mut out = "";
     for c in raw.iter_codepoints(value) {
@@ -218,6 +242,7 @@ fn ascii_lower(text value) -> text {
     out
 }
 
+// Test whether the text contains any of the supplied Unicode code points.
 fn contains_any(text value, list<int> codepoints) -> bool {
     let n = list_len(codepoints);
     if n == 0 { return false; }
@@ -314,10 +339,12 @@ fn wrap(text value, int width) -> result<list<text>> {
     ok(output)
 }
 
+// Collect lines into a list, stripping LF and CRLF terminators.
 fn lines(text source) -> list<text> {
     [for line in raw.iter_lines(source) { line }]
 }
 
+// Split on Unicode whitespace or any supplied delimiter character.
 fn split_delimiters(text value, text delimiters) -> list<text> {
     let mut extra = set<int>();
     for c in raw.iter_codepoints(delimiters) { set_insert(extra, c); }
@@ -396,6 +423,7 @@ fn _span(text value, int first, int last) -> text {
     value[first..last]
 }
 
+// Trim whitespace on the requested ends while preserving byte boundaries.
 fn _trim(text value, bool left, bool right) -> text {
     let mut leading = left;
     let mut first = 0;
@@ -415,10 +443,14 @@ fn _trim(text value, bool left, bool right) -> text {
     _span(value, first, last)
 }
 
+// Remove Unicode whitespace from both ends.
 fn trim(text value) -> text { _trim(value, true, true) }
+// Remove leading Unicode whitespace and keep the rest of the text, including trailing spaces.
 fn trim_start(text value) -> text { _trim(value, true, false) }
+// Remove trailing Unicode whitespace while preserving indentation at the beginning of the value.
 fn trim_end(text value) -> text { _trim(value, false, true) }
 
+// Trim both ends until reaching an ASCII letter, digit or a character listed in `extra`.
 fn trim_ascii_identifier(text value, text extra) -> text {
     let mut keep = set<int>();
     for c in raw.iter_codepoints(extra) { set_insert(keep, c); }
@@ -436,12 +468,14 @@ fn trim_ascii_identifier(text value, text extra) -> text {
     _span(value, first, last)
 }
 
+// Remove every trailing forward slash. A string containing only slashes becomes empty.
 fn trim_end_slashes(text value) -> text {
     let mut end = raw.byte_len(value);
     while end > 0 && text_byte_at(value, end - 1) == 47 { end -= 1; }
     _span(value, 0, end)
 }
 
+// Drop the last period and everything after it.
 fn strip_extension(text value) -> text {
     let mut pos = raw.byte_len(value);
     while pos > 0 {
@@ -451,18 +485,21 @@ fn strip_extension(text value) -> text {
     value
 }
 
+// Remove one matching prefix and return the rest as optional text.
 fn strip_prefix(text value, text prefix) -> option<text> {
     if !raw.starts_with(value, prefix) { return none(); }
     let end = raw.byte_len(value);
     some(_span(value, raw.byte_len(prefix), end))
 }
 
+// Remove one matching suffix and return the prefix left behind.
 fn strip_suffix(text value, text suffix) -> option<text> {
     if !raw.ends_with(value, suffix) { return none(); }
     let end = raw.byte_len(value) - raw.byte_len(suffix);
     some(_span(value, 0, end))
 }
 
+// Strip the prefix first and then the suffix from what remains.
 fn strip_edges(text value, text prefix, text suffix) -> result<text> {
     let first = raw.byte_len(prefix);
     let size = raw.byte_len(value);
@@ -473,6 +510,8 @@ fn strip_edges(text value, text prefix, text suffix) -> result<text> {
     ok(_span(value, first, size - raw.byte_len(suffix)))
 }
 
+// Count Unicode scalar values. A composed character and a letter followed by a combining mark
+// can look identical yet produce different counts.
 fn char_count(text value) -> int {
     let mut count = 0;
     for _ in raw.iter_codepoints(value) { count += 1; }
@@ -499,10 +538,12 @@ fn _advance(int size, mut int at, int count, fn(int) -> int read) -> option<int>
     some(at)
 }
 
+// Translate a scalar position into an optional UTF-8 byte offset.
 fn char_offset(text value, int index) -> option<int> {
     _advance(raw.byte_len(value), 0, index, |i| text_byte_at(value, i))
 }
 
+// Read one scalar as a text value. The end position and any larger index yield `none()`.
 fn char_at(text value, int index) -> option<text> {
     let size = raw.byte_len(value);
     let start = _advance(size, 0, index, |i| text_byte_at(value, i))?;
@@ -511,6 +552,7 @@ fn char_at(text value, int index) -> option<text> {
     some(value[start..end])
 }
 
+// Translate a valid character range into start and end byte offsets.
 fn _range(int size, int start, int end, fn(int) -> int read) -> option<(int, int)> {
     if end < start || end > size { return none(); }
     let first = _advance(size, 0, start, |i| read(i))?;
@@ -518,34 +560,42 @@ fn _range(int size, int start, int end, fn(int) -> int read) -> option<(int, int
     some((first, last))
 }
 
+// Copy the scalars from `start` up to but excluding `end`.
 fn slice_chars(text value, int start, int end) -> option<text> {
     let bounds = _range(raw.byte_len(value), start, end, |i| text_byte_at(value, i))?;
     some(_span(value, bounds.0, bounds.1))
 }
 
+// Replace a half-open range of Unicode scalars and return `none()` for an invalid range.
 fn replace_chars(text value, int start, int end, text replacement) -> option<text> {
     let bounds = _range(raw.byte_len(value), start, end, |i| text_byte_at(value, i))?;
     if bounds.0 == 0 && bounds.1 == raw.byte_len(value) { return some(replacement); }
     some(text_join([value[..bounds.0], replacement, value[bounds.1..]], ""))
 }
 
+// Split before the scalar at `index`. The two pieces retain all characters.
 fn split_at_char(text value, int index) -> option<SplitPair> {
     let at = _advance(raw.byte_len(value), 0, index, |i| text_byte_at(value, i))?;
     some(SplitPair(value[..at], value[at..]))
 }
 
+// Keep at most `count` scalars from the beginning.
 fn take_chars(text value, int count) -> text {
     let size = raw.byte_len(value);
     let some(end) = _advance(size, 0, count, |i| text_byte_at(value, i)) else { return value; };
     _span(value, 0, end)
 }
 
+// Skip the first `count` scalars. A count at least as large as the input's scalar count returns
+// empty text.
 fn drop_chars(text value, int count) -> text {
     let size = raw.byte_len(value);
     let some(start) = _advance(size, 0, count, |i| text_byte_at(value, i)) else { return ""; };
     _span(value, start, size)
 }
 
+// Keep labels that already fit. Otherwise reserve room for `marker` and append it after a
+// shortened prefix.
 fn ellipsize(text value, int width, text marker) -> text {
     let size = raw.byte_len(value);
     let some(end) = _advance(size, 0, width, |i| text_byte_at(value, i)) else { return value; };
@@ -558,6 +608,7 @@ fn ellipsize(text value, int width, text marker) -> text {
     value[..cut] + marker
 }
 
+// Keep the longest prefix that fits the requested byte budget.
 fn truncate_utf8(text value, int bytes) -> text {
     if bytes >= raw.byte_len(value) { return value; }
     let mut end = bytes;
@@ -598,16 +649,19 @@ fn _position(int size, int width, bool reverse, fn(int) -> int read,
     _scan(plan, size, |i| read(i), |i| _word(i, |j| read(j)), |i| letter(i))
 }
 
+// Return the UTF-8 byte offset of the first exact occurrence.
 fn find(text value, text needle) -> option<int> {
     _position(raw.byte_len(value), raw.byte_len(needle), false,
               |i| text_byte_at(value, i), |i| text_byte_at(needle, i))
 }
 
+// Return the byte offset of the last exact occurrence.
 fn rfind(text value, text needle) -> option<int> {
     _position(raw.byte_len(value), raw.byte_len(needle), true,
               |i| text_byte_at(value, i), |i| text_byte_at(needle, i))
 }
 
+// Return the part before the first separator, or the entire value if absent.
 fn first_segment(text value, text separator) -> text {
     let at = _position(raw.byte_len(value), raw.byte_len(separator), false,
                        |i| text_byte_at(value, i), |i| text_byte_at(separator, i));
@@ -615,6 +669,7 @@ fn first_segment(text value, text separator) -> text {
     value
 }
 
+// Return the part after the final separator. A missing separator preserves the original value.
 fn last_segment(text value, text separator) -> text {
     let end = raw.byte_len(value);
     let width = raw.byte_len(separator);
@@ -623,6 +678,7 @@ fn last_segment(text value, text separator) -> text {
     value
 }
 
+// Split on the first exact separator and return a two-element list.
 fn split_once(text value, text separator) -> result<list<text>> {
     let width = raw.byte_len(separator);
     let some(at) = _position(raw.byte_len(value), width, false, |i| text_byte_at(value, i),
@@ -634,6 +690,7 @@ fn split_once(text value, text separator) -> result<list<text>> {
 
 eq struct SplitPair(text first, text second);
 
+// Split on the last exact separator.
 fn rsplit_once(text value, text separator) -> option<SplitPair> {
     let width = raw.byte_len(separator);
     let at = _position(raw.byte_len(value), width, true, |i| text_byte_at(value, i),

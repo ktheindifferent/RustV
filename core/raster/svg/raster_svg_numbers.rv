@@ -7,17 +7,23 @@ use std math;
 copy struct _SvNumber(f64 value, int next);
 copy struct _SvBox(f64 x, f64 y, f64 w, f64 h);
 
+// Clamp a numeric component to the unit interval.
 fn _sv_unit(f64 value) -> f64 { math.max64(0f64, math.min64(1f64, value)) }
+// Round a nonnegative value with saturating integer conversion.
 fn _sv_round(f64 value) -> int { math.saturating_int64(value + 0.5f64) }
+// Compute the Euclidean length of two components.
 fn _sv_norm(f64 x, f64 y) -> f64 { math.sqrt64(x * x + y * y) }
+// Compute the normalized viewport diagonal for relative lengths.
 fn _sv_diag(_SvBox bounds) -> f64 { _sv_norm(bounds.w, bounds.h) / math.sqrt64(2f64) }
 
+// Advance over optional comma and surrounding whitespace.
 fn _sv_comma(native.View data, int start, int end) -> int {
     let pos = _sv_skip(data, start, end);
     if pos < end && native.u8(data, pos) == 44 { return _sv_skip(data, pos + 1, end); }
     pos
 }
 
+// Read an SVG number, retaining its start on invalid input.
 fn _sv_number(native.View data, int start, int end) -> _SvNumber {
     let bad = _SvNumber(0f64, start);
     let mut at = _sv_comma(data, start, end);
@@ -66,6 +72,7 @@ fn _sv_number(native.View data, int start, int end) -> _SvNumber {
     _SvNumber(value, at)
 }
 
+// Resolve a length or percentage in the supplied reference span.
 fn _sv_size(native.View data, _SvSpan input, f64 relative, f64 fallback) -> f64 {
     let s = _sv_trim(data, input);
     let number = _sv_number(data, s.at, s.end);
@@ -84,10 +91,12 @@ fn _sv_size(native.View data, _SvSpan input, f64 relative, f64 fallback) -> f64 
     fallback
 }
 
+// Read an element's length attribute with a fallback.
 fn _sv_length(native.View data, _SvDoc doc, int item, native.View key, f64 relative, f64 fallback) -> f64 {
     _sv_size(data, _sv_attr(data, doc, item, key), relative, fallback)
 }
 
+// Parse a four-number viewport box from an element.
 fn _sv_viewbox(native.View data, _SvDoc doc, int item) -> _SvBox {
     let s = _sv_attr(data, doc, item, b"viewBox");
     let mut pos = s.at;

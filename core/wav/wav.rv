@@ -4,15 +4,20 @@
 use host;
 use std math;
 
+// Allocate zero-initialized bytes for WAV processing.
 host fn zeroes(int size) -> bytes;
+// Open the requested audio path for reading.
 host fn source(path name) -> result<host.Reader>;
+// Read the requested byte count from an audio file.
 host fn read(host.Reader file, int size) -> result<bytes>;
+// Advance over an unneeded region of an audio file.
 host fn skip(host.Reader file, int size) -> result<unit>;
 
 copy struct Info(int channels, int rate, int frames, int bits);
 copy struct _Format(int channels, int rate, int width, int bits, bool floating);
 copy struct _Header(Info info, int width, bool floating);
 
+// Round and saturate a sample to the unsigned bit pattern of signed PCM16.
 fn _sample(f32 value) -> int {
     let scaled = math.saturating_i64(math.round(value * 32768.0));
     if scaled < -32768i64 { return 32768; }
@@ -20,6 +25,7 @@ fn _sample(f32 value) -> int {
     option_unwrap_or(to_int(scaled & 65535i64), 0)
 }
 
+// Produce a complete 16-bit PCM WAV buffer.
 fn encode_pcm16(int rate, int channels, list<f32> samples) -> result<bytes> {
     if channels > 65535 { return err("invalid channel count"); }
     if rate > 0xffffffff { return err("invalid sample rate"); }
@@ -69,14 +75,17 @@ fn encode_pcm16(int rate, int channels, list<f32> samples) -> result<bytes> {
     ok(file)
 }
 
+// Read a little-endian integer of the requested byte width.
 fn _le(bytes data, int at, int width) -> int {
     let mut n = 0;
     for i in 0..width { n |= byte_at(data, at + i) << (8 * i); }
     n
 }
 
+// Prefix a malformed WAVE file diagnostic with its format.
 fn _invalid(text reason) -> text { "Ill-formed WAVE file: " + reason }
 
+// Check the format chunk and resolve sample representation and layout.
 fn _format(host.Reader file, int size) -> result<_Format> {
     if size < 16 { return err(_invalid("invalid fmt chunk size")); }
     let basic = read(file, 16)?;
@@ -132,6 +141,7 @@ fn _format(host.Reader file, int size) -> result<_Format> {
     ok(_Format(channels, rate, width, bits, floating))
 }
 
+// Scan RIFF chunks for the WAVE format and sample data.
 fn _header(host.Reader file) -> result<_Header> {
     if read(file, 4)? != b"RIFF" { return err(_invalid("no RIFF tag found")); }
     // Files produced by some stream writers have a placeholder RIFF size.
@@ -164,11 +174,14 @@ fn _header(host.Reader file) -> result<_Header> {
     }
 }
 
+// Read the WAV header and return `channels`, `rate` in Hz, `frames` per channel and `bits` per
+// sample.
 fn info(path path) -> result<Info> {
     let header = _header(source(path)?)?;
     ok(header.info)
 }
 
+// Decode interleaved signed 16-bit PCM samples into floats by dividing each by 32768.
 fn read_pcm16(path path) -> result<list<f32>> {
     let file = source(path)?;
     let header = _header(file)?;
@@ -199,6 +212,7 @@ fn read_pcm16(path path) -> result<list<f32>> {
 // source spans all blocks so the output device can resample continuously.
 struct _Playback(host.Reader file, _Header header, int remaining);
 
+// Open a WAV source and prepare a validated playback stream.
 fn _playback(path name) -> result<_Playback> {
     let file = source(name)?;
     let header = _header(file)?;
@@ -214,10 +228,12 @@ fn _playback(path name) -> result<_Playback> {
     ok(_Playback(file, header, spec.frames * spec.channels))
 }
 
+// Interpret the low sixteen bits as a signed sample.
 fn _signed(int word) -> i16 {
     option_unwrap_or(to_i16(math.i64_from_bits(word << 48) >> 48), 0i16)
 }
 
+// Decode a bounded block from the remaining audio samples.
 fn _block(_Playback stream) -> result<list<i16>> {
     let count = if stream.remaining > 4096 { 4096 } else { stream.remaining };
     let spec = stream.header;

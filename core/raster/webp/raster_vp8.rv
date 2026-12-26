@@ -7,10 +7,12 @@ use std math;
 copy struct _VpHeader(int parts, int skip, bool segments, bool simple,
                       int sharpness, int level, i64 reference, i64 intra);
 
+// Borrow the range reader state for a VP8 partition.
 fn _vp_cursor(native.Buffer work, int index) -> native.Buffer {
     native.region(work, 3400 + index * 24, 24)
 }
 
+// Set up a VP8 range reader over the indicated input bytes.
 fn _vp_open(native.View data, native.Buffer cursor, int first, int end) {
     native.put_u64(cursor, 0, first * 8 + 8);
     native.put_u64(cursor, 8, end * 8);
@@ -49,29 +51,34 @@ fn _vp_bit(native.View data, native.Buffer cursor, int probability) -> int {
     bit
 }
 
+// Check whether the range reader is within its permitted lookahead.
 fn _vp_valid(native.Buffer cursor) -> bool {
     let read = native.view(cursor);
     native.u64(read, 0) <= native.u64(read, 8) + 8
 }
 
+// Accumulate an unsigned literal from equiprobable bits.
 fn _vp_unsigned(native.View data, native.Buffer cursor, int width) -> int {
     let mut result = 0;
     for i in 0..width { result = result * 2 + _vp_bit(data, cursor, 128); }
     result
 }
 
+// Read an optional signed adjustment from the range stream.
 fn _vp_delta(native.View data, native.Buffer cursor, int width) -> i64 {
     if _vp_bit(data, cursor, 128) == 0 { return 0i64; }
     let value = math.i64_from_bits(_vp_unsigned(data, cursor, width));
     if _vp_bit(data, cursor, 128) == 0 { value } else { 0i64 - value }
 }
 
+// Clamp a signed value to the specified unsigned range.
 fn _vp_clip(i64 value, int limit) -> int {
     if value < 0i64 { return 0; }
     let n = math.i64_bits(value);
     if n > limit { limit } else { n }
 }
 
+// Parse VP8 segmentation flags and per-segment overrides.
 fn _vp_segments(native.View data, native.Buffer work, native.Buffer cursor) -> (bool, bool) {
     if _vp_bit(data, cursor, 128) == 0 { return (false, false); }
     let map = _vp_bit(data, cursor, 128) == 1;
@@ -91,6 +98,7 @@ fn _vp_segments(native.View data, native.Buffer work, native.Buffer cursor) -> (
     (map, absolute)
 }
 
+// Decode the loop filter adjustments for reference and prediction modes.
 fn _vp_filters(native.View data, native.Buffer cursor) -> (i64, i64) {
     let mut reference = 0i64;
     let mut intra = 0i64;
@@ -106,14 +114,17 @@ fn _vp_filters(native.View data, native.Buffer cursor) -> (i64, i64) {
     (reference, intra)
 }
 
+// Look up the DC quantizer after clipping the adjusted index.
 fn _vp_qdc(native.View table, int base, i64 delta) -> int {
     native.u8(table, 3012 + _vp_clip(math.i64_from_bits(base) + delta, 127))
 }
 
+// Look up the AC quantizer after clipping the adjusted index.
 fn _vp_qac(native.View table, int base, i64 delta) -> int {
     _read16(table, 3140 + 2 * _vp_clip(math.i64_from_bits(base) + delta, 127))
 }
 
+// Derive plane quantizers and filter settings for each segment.
 fn _vp_quant(native.View data, native.Buffer work, native.Buffer cursor, bool absolute, int level) {
     let table = native.view(work);
     let base = math.i64_from_bits(_vp_unsigned(data, cursor, 7));
@@ -143,6 +154,7 @@ fn _vp_quant(native.View data, native.Buffer work, native.Buffer cursor, bool ab
     }
 }
 
+// Parse the frame coding parameters and partition boundaries.
 fn _vp_header(native.View data, native.Buffer work) -> result<_VpHeader> {
     let size = native.length(data);
     let tag = _wp_u24(data, 0);

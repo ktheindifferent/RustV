@@ -12,6 +12,8 @@ fn is_cuid1(text text) -> bool {
     true
 }
 
+// Accept 2 through 32 ASCII characters. The first must be a lowercase letter and the rest must
+// be lowercase letters or digits.
 fn is_cuid2(text text) -> bool {
     let size = utf8.byte_len(text);
     if size < 2 || size > 32 { return false; }
@@ -23,6 +25,7 @@ fn is_cuid2(text text) -> bool {
     true
 }
 
+// Render an unsigned number in base 36 with optional minimum width.
 fn _base36(mut int number, int width) -> text {
     let mut out = "";
     loop {
@@ -35,12 +38,14 @@ fn _base36(mut int number, int width) -> text {
     }
 }
 
+// Derive the legacy CUID machine component from the host spelling and process identifier.
 fn _machine(text host, int process) -> text {
     let mut value = utf8.byte_len(host) + 36;
     for c in utf8.iter_codepoints(host) { value += c; }
     _base36(value % 1296, 2) + _base36(process % 1296, 2)
 }
 
+// Combine the timestamp, counter, machine component and random fields of a version one CUID.
 fn _format_cuid1(int now, int count, text machine, int left, int right) -> text {
     "c" + _base36(now, 0) + _base36(count, 4) + machine + _base36(left, 4) + _base36(right, 4)
 }
@@ -71,6 +76,7 @@ fn _prefix36(bytes digest, int width) -> text {
     utf8.take_chars(out, width)
 }
 
+// Encode an integer in a big-endian field of the requested width.
 fn _big_endian(int value, int width) -> bytes {
     let mut parts = list<int>();
     for i in 0..width {
@@ -80,11 +86,13 @@ fn _big_endian(int value, int width) -> bytes {
     option_unwrap_or(buf.from_octets(parts), b"")
 }
 
+// Derive the CUID fingerprint from the process and machine identity inputs.
 fn _fingerprint(bytes noise, int process, int thread) -> text {
     let identity = buf.concat(_big_endian(process, 16), _big_endian(thread, 16));
     _prefix36(_sha3_512(buf.concat(noise, identity)), 32)
 }
 
+// Build the newer CUID from its leading letter and the encoded digest of the generation inputs.
 fn _format_cuid2(int now, text entropy, int count, text machine, int letter) -> text {
     let first = buf.concat(_big_endian(now, 16), encoding.bytes(entropy));
     let last = buf.concat(_big_endian(count, 8), encoding.bytes(machine));

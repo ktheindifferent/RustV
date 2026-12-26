@@ -8,6 +8,7 @@ eq struct Terrain(private grid.Grid<int> board, private bool diagonal, private i
 eq struct Field(private int width, private int height, private list<int> costs, private list<int> links);
 eq struct Route(int cost, list<grid.Cell> cells);
 
+// Validate and snapshot a nonempty board of at most 1,048,576 cells.
 fn terrain(grid.Grid<int> board, bool diagonal) -> result<Terrain> {
     if !grid.valid(board) || list_len(board.cells) > 1_048_576 {
         return err("navigation needs a rectangular grid of at most 1048576 cells");
@@ -28,15 +29,18 @@ fn terrain(grid.Grid<int> board, bool diagonal) -> result<Terrain> {
     }))
 }
 
+// Check bounds and passability at a center.
 fn walkable(Terrain area, grid.Cell at) -> bool {
     at.x < area.board.width && at.y < area.board.height &&
         area.board.cells[at.y * area.board.width + at.x] != 0
 }
 
+// Convert a row-major navigation index to a grid coordinate.
 fn _point(int width, int i) -> grid.Cell {
     grid.Cell(i % width, i / width)
 }
 
+// Assign straight and diagonal step costs and disallow diagonal moves through blocked corners.
 fn _edge(Terrain area, grid.Cell a, grid.Cell b) -> int {
     if a.x == b.x || a.y == b.y {
         return 10;
@@ -48,6 +52,7 @@ fn _edge(Terrain area, grid.Cell a, grid.Cell b) -> int {
     14
 }
 
+// Check each step of a nonempty path and sum entry costs.
 fn cost(Terrain area, list<grid.Cell> cells) -> result<int> {
     let some(first) = list_first(cells) else {
         return err("empty route");
@@ -96,6 +101,7 @@ fn _before(list<int> scores, int a, int b) -> bool {
     scores[a] < scores[b] || (scores[a] == scores[b] && a < b)
 }
 
+// Compute distances and links from the supplied navigation roots over the passable cells.
 fn _search(Terrain area, list<grid.Cell> roots, option<grid.Cell> stop,
     bool reverse, int limit) -> result<Field> {
     if list_len(roots) == 0 {
@@ -199,10 +205,13 @@ fn _search(Terrain area, list<grid.Cell> roots, option<grid.Cell> stop,
     ok(Field(w, h, distances, links))
 }
 
+// Compute the minimum forward cost and next cell toward any listed goal from every reachable
+// cell.
 fn field(Terrain area, list<grid.Cell> goals) -> result<Field> {
     _search(area, goals, none(), true, ~0)
 }
 
+// Look up the remaining cost in constant time.
 fn distance(Field field, grid.Cell from) -> option<int> {
     if from.x >= field.width || from.y >= field.height {
         return none();
@@ -215,6 +224,8 @@ fn distance(Field field, grid.Cell from) -> option<int> {
     }
 }
 
+// Look up the next cell in constant time. Return `none()` when already at a goal or when there
+// is no route.
 fn next_step(Field field, grid.Cell from) -> option<grid.Cell> {
     let price = distance(field, from)?;
     if price == 0 {
@@ -223,6 +234,8 @@ fn next_step(Field field, grid.Cell from) -> option<grid.Cell> {
     some(_point(field.width, field.links[from.y * field.width + from.x]))
 }
 
+// Follow next steps to a goal. The optional result includes the starting cell, the chosen goal
+// and the total cost.
 fn route(Field field, grid.Cell from) -> option<Route> {
     let price = distance(field, from)?;
     let mut path = [from];
@@ -234,6 +247,7 @@ fn route(Field field, grid.Cell from) -> option<Route> {
     some(Route(price, path))
 }
 
+// Find a minimum-cost route including both endpoints.
 fn astar(Terrain area, grid.Cell from, grid.Cell to) -> result<option<Route>> {
     if !walkable(area, from) {
         return err("navigation origin is blocked or out of range");
@@ -242,6 +256,8 @@ fn astar(Terrain area, grid.Cell from, grid.Cell to) -> result<option<Route>> {
     ok(route(search, from))
 }
 
+// Return cells in row-major order whose cheapest trip from a passable start costs at most the
+// budget.
 fn reachable(Terrain area, grid.Cell from, int budget) -> result<list<grid.Cell>> {
     let search = _search(area, [from], none(), false, budget)?;
     let mut cells = list<grid.Cell>();
@@ -299,6 +315,7 @@ fn _hit(Terrain area, grid.Cell from, grid.Cell to) -> option<grid.Cell> {
     none()
 }
 
+// Return the first wall touched, or `none()` if clear.
 fn first_wall(Terrain area, grid.Cell from, grid.Cell to) -> result<option<grid.Cell>> {
     if !walkable(area, from) || to.x >= area.board.width || to.y >= area.board.height {
         return err("invalid sight line");
@@ -306,10 +323,13 @@ fn first_wall(Terrain area, grid.Cell from, grid.Cell to) -> result<option<grid.
     ok(_hit(area, from, to))
 }
 
+// Check that both endpoints are passable and the ray touches no walls.
 fn line_clear(Terrain area, grid.Cell from, grid.Cell to) -> bool {
     walkable(area, from) && walkable(area, to) && is_none(_hit(area, from, to))
 }
 
+// Make a Boolean grid of cells in a circular radius from a passable origin, including the first
+// visible wall along each ray.
 fn visible(Terrain area, grid.Cell origin, int radius) -> result<grid.Grid<bool>> {
     if radius > 256 || !walkable(area, origin) {
         return err("invalid origin or sight radius above 256");
@@ -413,6 +433,7 @@ fn _expand(list<bool> blocked, int lines, int width, int radius, bool columns) -
     out
 }
 
+// Block centers whose square footprint would overlap a wall or the exterior.
 fn clearance(Terrain area, int radius) -> Terrain {
     if radius == 0 {
         return area;

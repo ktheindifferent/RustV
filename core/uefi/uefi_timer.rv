@@ -11,6 +11,7 @@ const TIMER_WAIT = 0x1ba0;
 const TIMER_ERROR = 0x1be0;
 const TIMER_STOP = 0x1bf0;
 
+// Return the timer adapter's entry address.
 fn _timer_start() -> int { TIMER }
 
 // Rebuild the three stack arguments across every call. The private
@@ -19,6 +20,7 @@ fn _timer_invoke(_Block x, int entry) -> _Block {
     _invoke(_emit(x,hex"488904244c8964240848c744241040000000"),entry)
 }
 
+// Prepare the timer discovery call and private clock storage.
 fn _timer_init(int entry) -> _Block {
     let mut x = _Block(TIMER,hex"4883ec604c8d642420"); // R12 = 64 bytes of state
     x = _timer_invoke(_emit(x,hex"48c7c0ffffffff"),entry); // signal ~0 opens the device
@@ -27,6 +29,7 @@ fn _timer_init(int entry) -> _Block {
     _relative(x,hex"e9",TIMER_SETUP)
 }
 
+// Check the ACPI timer port and set up counter sampling.
 fn _timer_setup() -> _Block {
     let mut x = _Block(TIMER_SETUP,hex"440fb7e84585ed"); // R13D = I/O port
     x = _relative(x,hex"0f84",TIMER_ERROR);
@@ -39,6 +42,7 @@ fn _timer_setup() -> _Block {
     _relative(x,hex"e9",TIMER_SETUP+64)
 }
 
+// Invoke the timer callback and prepare its next wait.
 fn _timer_call(int entry) -> _Block {
     let mut x = _timer_invoke(_Block(TIMER_CALL,hex"89c3"),entry); // EBX = last sample
     x = _emit(x,hex"4883f87f"); // statuses 0..127 terminate normally
@@ -62,6 +66,7 @@ fn _timer_wait() -> _Block {
     _relative(x,hex"e9",TIMER_ERROR)
 }
 
+// Assemble the polling timer, callback and failure path patches.
 fn _timer_parts(int entry, bool emulator) -> list<b.Patch> {
     let start = _relative(_signal(_Block(TIMER_SETUP+64,b""),emulator,84),hex"e9",TIMER_READ);
     let read = _relative(_Block(TIMER_READ,hex"4489eaed4421f8"),hex"e9",TIMER_CALL);

@@ -7,18 +7,25 @@ use std bytes as buf;
 eq struct Quantized(private int rows, private int columns, private int bits, private int group,
     private bytes codes, private Tensor scales);
 
+// Return `[rows, columns]` in the original matrix order.
 fn quantized_shape(Quantized matrix) -> list<int> { [matrix.rows, matrix.columns] }
+// Return 4 or 8, the width of a single code.
 fn quantized_bits(Quantized matrix) -> int { matrix.bits }
+// Return the maximum number of adjacent columns sharing one scale in a row.
 fn quantized_group(Quantized matrix) -> int { matrix.group }
+// Return the packed row bytes, storing one or two codes per byte according to the bit width.
 fn quantized_codes(Quantized matrix) -> bytes { matrix.codes }
+// Get a positive scale tensor of shape `[rows, groups]`.
 fn quantized_scales(Quantized matrix) -> Tensor { matrix.scales }
 
+// Validate quantization width and group size and count the groups.
 fn _qgroups(int bits, int width, int group) -> result<int> {
     if bits != 4 && bits != 8 { return err("expected 4 or 8 bits per weight"); }
     if group == 0 || group > 16777216 { return err("quantization group outside 1..16777216"); }
     ok((width - 1) / group + 1)
 }
 
+// Compute packed bytes per matrix row including an odd trailing nibble.
 fn _qstride(int columns, int bits) -> int {
     if bits == 4 { (columns + 1) / 2 } else { columns }
 }
@@ -53,6 +60,7 @@ fn from_quantized(bytes codes, Tensor scales, int columns, int bits, int group) 
     ok(Quantized(rows, columns, bits, group, codes, scales))
 }
 
+// Pack a rank-two tensor in row order.
 fn quantize(Tensor matrix, int bits, int group) -> result<Quantized> {
     if rank(matrix) != 2 { return err("quantization requires a matrix"); }
     let rows = matrix.dims[0];
@@ -104,12 +112,14 @@ fn quantize(Tensor matrix, int bits, int group) -> result<Quantized> {
     ok(Quantized(rows, columns, bits, group, buf.join(chunks, b""), Tensor([rows,groups], scales)))
 }
 
+// Extract a quantized code and apply its scale.
 fn _qnumber(int octet, int column, int bits, f64 scale) -> f64 {
     let code = if bits == 4 { (octet >> (4 * (column % 2))) & 15 } else { octet };
     let base = 1 << bits;
     if code < base / 2 { math.real(code) * scale } else { -math.real(base - code) * scale }
 }
 
+// Decode one matrix row using its packed values and group scales.
 fn _qrow(Quantized matrix, int row) -> list<f64> {
     let width = matrix.columns;
     let groups = matrix.scales.dims[1];
@@ -128,6 +138,8 @@ fn _qrow(Quantized matrix, int row) -> list<f64> {
     out
 }
 
+// Decode selected rows only. A nonempty list of valid indices produces a matrix in the requested
+// order.
 fn quantized_rows(Quantized matrix, list<int> rows) -> result<Tensor> {
     let dims = [list_len(rows), matrix.columns];
     _size(dims)?;
@@ -141,6 +153,7 @@ fn quantized_rows(Quantized matrix, list<int> rows) -> result<Tensor> {
     ok(Tensor(dims, out))
 }
 
+// Expand the whole matrix into a dense tensor using each signed level times its scale.
 fn dequantize(Quantized matrix) -> Tensor {
     let mut out = list<f64>();
     for row in 0..matrix.rows {

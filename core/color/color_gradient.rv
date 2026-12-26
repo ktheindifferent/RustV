@@ -4,6 +4,7 @@ use std text as utf8;
 
 struct Gradient(private list<Value> colors, private _Space space);
 
+// Resolve a supported gradient interpolation space by name.
 fn _mixer(text space) -> result<_Space> {
     // Interpolate RGB channels before rounding to display bytes.
     let model = match utf8.ascii_lower(space) {
@@ -18,6 +19,7 @@ fn _mixer(text space) -> result<_Space> {
     ok(model)
 }
 
+// Interpolate a scalar component between the two endpoints.
 fn _lerp(f64 a, f64 b, f64 t) -> f64 { a + t * (b - a) }
 
 // A neutral endpoint takes the other endpoint's hue. Follow the shorter
@@ -31,6 +33,7 @@ fn _arc(f64 left, f64 right, f64 strength, f64 other, f64 threshold, f64 t) -> f
     _wrap(_lerp(a, b, t), 360f64)
 }
 
+// Interpolate color components in the selected space and blend alpha separately.
 fn _mix(Value left, Value right, f64 t, _Space model) -> Value {
     let a = _components(left, model);
     let b = _components(right, model);
@@ -45,16 +48,20 @@ fn _mix(Value left, Value right, f64 t, _Space model) -> Value {
     _make(model, first, _lerp(a.second, b.second, t), third, _lerp(a.alpha, b.alpha, t))
 }
 
+// Interpolate two colors in RGB, HSL, Lab, LCh, OkLab or OkLCh.
 fn mix(Value first, Value second, f64 amount, text space) -> result<Value> {
     if !math.finite64(amount) { return err("expected a finite amount"); }
     ok(_mix(first, second, _unit(amount), _mixer(space)?))
 }
 
+// Build a reusable gradient with evenly spaced stops in a supported interpolation space.
 fn gradient(list<Value> colors, text space) -> result<Gradient> {
     if list_len(colors) < 2 { return err("expected at least two gradient stops"); }
     ok(Gradient(colors, _mixer(space)?))
 }
 
+// Evaluate a gradient at a finite position, clamping to the first or last stop outside zero
+// through one.
 fn sample(Gradient gradient, f64 position) -> result<Value> {
     if !math.finite64(position) { return err("expected a finite gradient position"); }
     let t = _unit(position);

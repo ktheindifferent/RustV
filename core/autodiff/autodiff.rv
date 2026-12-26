@@ -21,6 +21,7 @@ eq struct Gradients(private Trace trace, private map<text, tensor.Tensor> slopes
 eq struct Adam(private map<text, tensor.Tensor> weights, private map<text, tensor.Tensor> first,
     private map<text, tensor.Tensor> second, private int steps);
 
+// Register a named graph node and record its operation, inputs, options and position.
 fn _add(mut Graph plan, text name, _Op op, list<text> sources, list<int> args, f64 scalar) -> result<Graph> {
     let index = list_len(plan.nodes);
     if index >= 4096 || list_len(sources) > 256 { return err("gradient graph limit exceeded"); }
@@ -35,6 +36,7 @@ fn _add(mut Graph plan, text name, _Op op, list<text> sources, list<int> args, f
     ok(plan)
 }
 
+// Build a graph from one or more unique nonempty input names of at most 255 UTF-8 bytes each.
 fn graph(list<text> inputs) -> result<Graph> {
     if list_len(inputs) == 0 { return err("a graph needs inputs"); }
     let mut plan = Graph(list<_Node>(), map<text, _Op>());
@@ -44,54 +46,67 @@ fn graph(list<text> inputs) -> result<Graph> {
     ok(plan)
 }
 
+// Add a broadcast sum to the graph and reduce its backward gradient along the repeated axes.
 fn add(Graph plan, text name, text left, text right) -> result<Graph> {
     _add(plan, name, _Op::Add, [left, right], list<int>(), 0f64)
 }
 
+// Subtract the right input from the left with broadcasting.
 fn subtract(Graph plan, text name, text left, text right) -> result<Graph> {
     _add(plan, name, _Op::Subtract, [left, right], list<int>(), 0f64)
 }
 
+// Multiply element by element, broadcasting trailing dimensions as needed.
 fn multiply(Graph plan, text name, text left, text right) -> result<Graph> {
     _add(plan, name, _Op::Multiply, [left, right], list<int>(), 0f64)
 }
 
+// Divide the left input by the right with broadcasting.
 fn divide(Graph plan, text name, text left, text right) -> result<Graph> {
     _add(plan, name, _Op::Divide, [left, right], list<int>(), 0f64)
 }
 
+// Multiply the final two axes as matrices and broadcast leading dimensions.
 fn matmul(Graph plan, text name, text left, text right) -> result<Graph> {
     _add(plan, name, _Op::Matmul, [left, right], list<int>(), 0f64)
 }
 
+// Add a positive-part node with derivative zero at the origin.
 fn relu(Graph plan, text name, text input) -> result<Graph> {
     _add(plan, name, _Op::Relu, [input], list<int>(), 0f64)
 }
 
+// Apply the logistic function using separate branches for negative and nonnegative inputs.
 fn sigmoid(Graph plan, text name, text input) -> result<Graph> {
     _add(plan, name, _Op::Sigmoid, [input], list<int>(), 0f64)
 }
 
+// Add a hyperbolic tangent node with derivative one minus the squared output.
 fn tanh(Graph plan, text name, text input) -> result<Graph> {
     _add(plan, name, _Op::Tanh, [input], list<int>(), 0f64)
 }
 
+// Raise the natural base to each input. An overflow returns an error.
 fn exp(Graph plan, text name, text input) -> result<Graph> {
     _add(plan, name, _Op::Exp, [input], list<int>(), 0f64)
 }
 
+// Add a natural logarithm node whose input must be positive.
 fn log(Graph plan, text name, text input) -> result<Graph> {
     _add(plan, name, _Op::Log, [input], list<int>(), 0f64)
 }
 
+// Take the square root element by element. At zero the derivative is singular.
 fn square_root(Graph plan, text name, text input) -> result<Graph> {
     _add(plan, name, _Op::Sqrt, [input], list<int>(), 0f64)
 }
 
+// Pass the value through and stop differentiation on this edge.
 fn detach(Graph plan, text name, text input) -> result<Graph> {
     _add(plan, name, _Op::Detach, [input], list<int>(), 0f64)
 }
 
+// Add an element-count preserving reshape with at most one inferred dimension marked by zero.
 fn reshape(Graph plan, text name, text input, list<int> shape) -> result<Graph> {
     if list_len(shape) > 32 { return err("tensor rank exceeds 32"); }
     let mut inferred = false;
@@ -108,6 +123,7 @@ fn reshape(Graph plan, text name, text input, list<int> shape) -> result<Graph> 
     _add(plan, name, _Op::Reshape, [input], shape, 0f64)
 }
 
+// Reorder every axis exactly once and apply the inverse order to the gradient.
 fn permute(Graph plan, text name, text input, list<int> axes) -> result<Graph> {
     if list_len(axes) > 32 || set_len(set_from(axes)) != list_len(axes) {
         return err("invalid tensor permutation");
@@ -118,6 +134,7 @@ fn permute(Graph plan, text name, text input, list<int> axes) -> result<Graph> {
     _add(plan, name, _Op::Permute, [input], axes, 0f64)
 }
 
+// Select indices along one axis, preserving order and repetitions.
 fn gather(Graph plan, text name, text input, int axis, list<int> indices) -> result<Graph> {
     if axis >= 32 || list_len(indices) == 0 || list_len(indices) > 16777216 {
         return err("invalid gather request");
@@ -127,36 +144,46 @@ fn gather(Graph plan, text name, text input, int axis, list<int> indices) -> res
     _add(plan, name, _Op::Gather, [input], args, 0f64)
 }
 
+// Join one through 256 sources along one axis.
 fn concat(Graph plan, text name, list<text> sources, int axis) -> result<Graph> {
     if list_len(sources) == 0 || axis >= 32 { return err("invalid concat request"); }
     _add(plan, name, _Op::Concat, sources, [axis], 0f64)
 }
 
+// Sum along one zero-based axis, removing that axis.
 fn sum(Graph plan, text name, text input, int axis) -> result<Graph> {
     _add(plan, name, _Op::Sum, [input], [axis], 0f64)
 }
 
+// Average over an axis, removing it. The reverse pass divides the gradient by the original axis
+// length.
 fn mean(Graph plan, text name, text input, int axis) -> result<Graph> {
     _add(plan, name, _Op::Mean, [input], [axis], 0f64)
 }
 
+// Convert scores to probabilities on one axis.
 fn softmax(Graph plan, text name, text input, int axis) -> result<Graph> {
     _add(plan, name, _Op::Softmax, [input], [axis], 0f64)
 }
 
+// Compute log probabilities directly on an axis.
 fn log_softmax(Graph plan, text name, text input, int axis) -> result<Graph> {
     _add(plan, name, _Op::LogSoftmax, [input], [axis], 0f64)
 }
 
+// Normalize each row of the final axis using the population variance and a positive finite
+// epsilon.
 fn layer_norm(Graph plan, text name, text input, f64 epsilon) -> result<Graph> {
     if !math.finite64(epsilon) || epsilon <= 0f64 { return err("invalid layer norm epsilon"); }
     _add(plan, name, _Op::LayerNorm, [input], list<int>(), epsilon)
 }
 
+// Reconstruct the convolution settings from a node's stored integer arguments.
 fn _conv_spec(list<int> args) -> tensor.Conv2d {
     tensor.Conv2d(args[0],args[1],args[2],args[3],args[4],args[5],args[6],args[7],args[8])
 }
 
+// Validate spatial parameters and add a forward or transposed convolution to the graph.
 fn _spatial(Graph plan, text name, text input, text filters, tensor.Conv2d p,
     bool transpose, int extra_y, int extra_x) -> result<Graph> {
     if p.groups == 0 || p.dilation_y == 0 || p.dilation_x == 0 ||
@@ -170,45 +197,57 @@ fn _spatial(Graph plan, text name, text input, text filters, tensor.Conv2d p,
     _add(plan,name,op,[input,filters],options,0f64)
 }
 
+// Cross-correlate channels-last images `[batch, height, width, channels]` with filters `[height,
+// width, input channels, output channels]`.
 fn conv2d(Graph plan, text name, text input, text filters, int stride, int padding) -> result<Graph> {
     let p = tensor.Conv2d(stride,stride,1,1,padding,padding,padding,padding,1);
     conv2d_with(plan,name,input,filters,p)
 }
 
+// Add a grouped or dilated convolution with independent strides and borders.
 fn conv2d_with(Graph plan, text name, text input, text filters,
     tensor.Conv2d settings) -> result<Graph> {
     _spatial(plan,name,input,filters,settings,false,0,0)
 }
 
+// Add a transposed convolution to the graph with the forward filter layout and independent
+// height and width adjustments.
 fn conv_transpose2d(Graph plan, text name, text input, text filters,
     tensor.Conv2d settings, int extra_y, int extra_x) -> result<Graph> {
     _spatial(plan,name,input,filters,settings,true,extra_y,extra_x)
 }
 
+// Average complete square windows.
 fn avg_pool2d(Graph plan, text name, text input, int window, int stride) -> result<Graph> {
     if window == 0 || stride == 0 { return err("invalid pooling options"); }
     _add(plan,name,_Op::AveragePool,[input],[window,stride],0f64)
 }
 
+// Rearrange channels into spatial tiles.
 fn pixel_shuffle(Graph plan, text name, text input, int factor) -> result<Graph> {
     if factor == 0 || factor > 16_777_216/factor { return err("invalid pixel shuffle factor"); }
     _add(plan,name,_Op::Shuffle,[input],[factor],0f64)
 }
 
+// Group nonoverlapping square tiles into channels.
 fn pixel_unshuffle(Graph plan, text name, text input, int factor) -> result<Graph> {
     if factor == 0 || factor > 16_777_216/factor { return err("invalid pixel unshuffle factor"); }
     _add(plan,name,_Op::Unshuffle,[input],[factor],0f64)
 }
 
+// Slide a square window with a positive stride.
 fn max_pool2d(Graph plan, text name, text input, int window, int stride) -> result<Graph> {
     if window == 0 || stride == 0 { return err("invalid pooling options"); }
     _add(plan, name, _Op::Pool, [input], [window, stride], 0f64)
 }
 
+// Compute scaled dot-product attention over the last two dimensions.
 fn attention(Graph plan, text name, text query, text key, text value, bool causal) -> result<Graph> {
     _add(plan, name, _Op::Attention, [query, key, value], [if causal { 1 } else { 0 }], 0f64)
 }
 
+// During training, omit each element with probability `p` in `[0, 1)` and scale the retained
+// elements by `1 / (1 - p)`.
 fn dropout(Graph plan, text name, text input, f64 probability) -> result<Graph> {
     if !math.finite64(probability) || probability < 0f64 || probability >= 1f64 {
         return err("dropout requires a probability in [0, 1)");
@@ -216,22 +255,28 @@ fn dropout(Graph plan, text name, text input, f64 probability) -> result<Graph> 
     _add(plan, name, _Op::Dropout, [input], list<int>(), probability)
 }
 
+// Add a row lookup with the table and ID tensor as named inputs.
 fn embedding(Graph plan, text name, text table, text ids) -> result<Graph> {
     _add(plan, name, _Op::Embedding, [table, ids], list<int>(), 0f64)
 }
 
+// Add a scalar mean loss from raw class scores and a tensor of class indices.
 fn sparse_cross_entropy(Graph plan, text name, text logits, text labels) -> result<Graph> {
     _add(plan, name, _Op::Sparse, [logits, labels], list<int>(), 0f64)
 }
 
+// Add a cross-entropy loss for raw class scores and matching target probabilities on the last
+// axis.
 fn cross_entropy(Graph plan, text name, text logits, text targets) -> result<Graph> {
     _add(plan, name, _Op::CrossEntropy, [logits, targets], list<int>(), 0f64)
 }
 
+// Return the mean squared difference over every element of two identically shaped tensors.
 fn mean_squared_error(Graph plan, text name, text prediction, text targets) -> result<Graph> {
     _add(plan, name, _Op::Squared, [prediction, targets], list<int>(), 0f64)
 }
 
+// Evaluate the logistic function using the sign of the input to avoid exponential overflow.
 fn _sigmoid(f64 value) -> f64 {
     if value < 0f64 {
         let e = math.exp64(value);
@@ -240,12 +285,14 @@ fn _sigmoid(f64 value) -> f64 {
     1f64 / (1f64 + math.exp64(-value))
 }
 
+// Compute the hyperbolic tangent from the magnitude and restore the input sign.
 fn _tanh(f64 value) -> f64 {
     let z = math.exp_m1_64(-2f64 * math.abs64(value));
     let magnitude = -z / (2f64 + z);
     if value < 0f64 { -magnitude } else { magnitude }
 }
 
+// Apply a seeded dropout mask or pass the input through when no seed is supplied.
 fn _mask(_Node step, tensor.Tensor input, option<int> seed) -> result<tensor.Tensor> {
     let some(key) = seed else { return ok(input); };
     if step.scalar == 0f64 { return ok(input); }
@@ -260,6 +307,7 @@ fn _mask(_Node step, tensor.Tensor input, option<int> seed) -> result<tensor.Ten
     tensor.create(tensor.shape(input), data)
 }
 
+// Validate matching tensor shapes and reduce the chosen loss to a scalar.
 fn _loss(_Op op, tensor.Tensor x, tensor.Tensor y) -> result<tensor.Tensor> {
     let dims = tensor.shape(x);
     if dims != tensor.shape(y) { return err("target shape mismatch"); }
@@ -291,6 +339,7 @@ fn _loss(_Op op, tensor.Tensor x, tensor.Tensor y) -> result<tensor.Tensor> {
     tensor.filled(list<int>(), total)
 }
 
+// Evaluate one operation from its input tensors, parameters and optional training seed.
 fn _apply(_Node step, list<tensor.Tensor> args, option<int> seed) -> result<tensor.Tensor> {
     let x = args[0];
     let opts = step.args;
@@ -345,6 +394,7 @@ fn _apply(_Node step, list<tensor.Tensor> args, option<int> seed) -> result<tens
     }
 }
 
+// Collect a node's input tensors in source order, reporting any missing value.
 fn _args(_Node step, map<text, tensor.Tensor> values) -> result<list<tensor.Tensor>> {
     let mut items = list<tensor.Tensor>();
     for source in step.sources {
@@ -354,6 +404,7 @@ fn _args(_Node step, map<text, tensor.Tensor> values) -> result<list<tensor.Tens
     ok(items)
 }
 
+// Execute the graph to the requested target and retain the trace needed for differentiation.
 fn _run(Graph plan, map<text, tensor.Tensor> inputs, text target, option<int> seed) -> result<Trace> {
     if !is_some(map_get(plan.names, target)) { return err(f"unknown graph output {target}"); }
     for name in map_keys(inputs) {
@@ -389,20 +440,25 @@ fn _run(Graph plan, map<text, tensor.Tensor> inputs, text target, option<int> se
     ok(Trace(visited, saved, value, seed))
 }
 
+// Evaluate only the dependencies of the requested target.
 fn run(Graph plan, map<text, tensor.Tensor> inputs, text target) -> result<Trace> {
     _run(plan, inputs, target, none())
 }
 
+// Record a training pass for the requested target.
 fn train(Graph plan, map<text, tensor.Tensor> inputs, text target, int seed) -> result<Trace> {
     _run(plan, inputs, target, some(seed))
 }
 
+// Read the requested result from a trace.
 fn output(Trace trace) -> tensor.Tensor { trace.output }
 
+// Look up a recorded input or intermediate by name.
 fn value(Trace trace, text name) -> result<tensor.Tensor> {
     option_ok_or(map_get(trace.saved, name), f"value {name} was not recorded")
 }
 
+// Compute a vector-Jacobian product.
 fn backward(Trace trace, tensor.Tensor upstream) -> result<Gradients> {
     if tensor.shape(upstream) != tensor.shape(trace.output) { return err("upstream shape mismatch"); }
     let last = list_len(trace.nodes) - 1;
@@ -433,17 +489,21 @@ fn backward(Trace trace, tensor.Tensor upstream) -> result<Gradients> {
     ok(Gradients(trace, slopes))
 }
 
+// Start backpropagation from a scalar with upstream weight one.
 fn gradients(Trace trace) -> result<Gradients> {
     if tensor.rank(trace.output) != 0 { return err("a non-scalar result requires an upstream tensor"); }
     backward(trace, tensor.filled(list<int>(), 1f64)?)
 }
 
+// Read the accumulated derivative for a recorded name.
 fn gradient(Gradients derivatives, text name) -> result<tensor.Tensor> {
     if let some(slope) = map_get(derivatives.slopes, name) { return ok(slope); }
     // A recorded value reached only through detach has zero derivative.
     tensor.filled(tensor.shape(value(derivatives.trace, name)?), 0f64)
 }
 
+// Check the parameter set and limit the total number of elements before allocating optimizer
+// state.
 fn _weights(map<text, tensor.Tensor> weights) -> result<unit> {
     if map_len(weights) == 0 || map_len(weights) > 4096 { return err("expected 1 to 4096 parameters"); }
     let mut count = 0;
@@ -455,6 +515,8 @@ fn _weights(map<text, tensor.Tensor> weights) -> result<unit> {
     ok(())
 }
 
+// Start an optimizer with 1 to 4,096 named parameters and up to 16,777,216 parameter elements in
+// total.
 fn adam(map<text, tensor.Tensor> weights) -> result<Adam> {
     _weights(weights)?;
     let mut zeros = map<text, tensor.Tensor>();
@@ -462,8 +524,10 @@ fn adam(map<text, tensor.Tensor> weights) -> result<Adam> {
     ok(Adam(weights, zeros, zeros, 0))
 }
 
+// Read the optimizer's current parameter map for use in the graph.
 fn parameters(Adam state) -> map<text, tensor.Tensor> { state.weights }
 
+// Read the number of completed steps. The exact counter limit is 9,007,199,254,740,991.
 fn updates(Adam state) -> int { state.steps }
 
 // A clipped global L2 norm, scaled by its largest term before squaring.
@@ -484,6 +548,7 @@ fn _scale(list<text> names, Gradients derivatives, f64 clip) -> result<f64> {
     ok(math.min64(1f64, clip / peak / math.sqrt64(total)))
 }
 
+// Apply one Adam update with bias correction, decay factors 0.9 and 0.999 and epsilon `1e-8`.
 fn step(mut Adam state, Gradients derivatives, f64 rate, f64 clip) -> result<Adam> {
     if !math.finite64(rate) || rate <= 0f64 || !math.finite64(clip) || clip < 0f64 {
         return err("expected positive learning rate and nonnegative gradient limit");
@@ -535,6 +600,7 @@ fn checkpoint(Adam state) -> result<map<text, tensor.Tensor>> {
     ok(saved)
 }
 
+// Restore the weights, moments and step counter together.
 fn resume(map<text, tensor.Tensor> saved) -> result<Adam> {
     let counter = option_ok_or(map_get(saved, "adam/step"), "missing optimizer step")?;
     if tensor.rank(counter) != 0 { return err("expected scalar optimizer step"); }

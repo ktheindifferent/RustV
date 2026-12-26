@@ -15,10 +15,12 @@ fn open<T>(result<T> value, fn() -> text display) -> result<T> {
 // username, password, query or fragment to the other.
 struct _Remote(text scheme, text host, option<int> port, bool root, bool clean);
 
+// Compare scheme, host and port to determine whether two remote origins match.
 fn _same_origin(_Remote a, _Remote b) -> bool {
     a.scheme == b.scheme && a.host == b.host && a.port == b.port
 }
 
+// Require a clean HTTP or HTTPS remote and consistent origin and root handling by the transport.
 fn _checked_remote(_Remote address, fn() -> option<_Remote> transport) -> bool {
     if !address.clean || address.host == "" ||
         (address.scheme != "http" && address.scheme != "https") { return false; }
@@ -26,6 +28,7 @@ fn _checked_remote(_Remote address, fn() -> option<_Remote> transport) -> bool {
     wire.clean && _same_origin(address,wire) && (!address.root || wire.root)
 }
 
+// Reject missing remote addresses before validating anonymous HTTP transport.
 fn _public_http(option<_Remote> parsed, fn() -> option<_Remote> transport) -> bool {
     let some(address) = parsed else { return false; };
     _checked_remote(address,transport)
@@ -38,6 +41,7 @@ fn _permits(_Remote origin, option<_Remote> parsed, fn() -> option<_Remote> tran
     _same_origin(origin,address) && _checked_remote(address,transport)
 }
 
+// Validate the origin and transport constraints before accepting HTTPS credentials.
 fn https_credentials(option<_Remote> parsed, fn() -> option<_Remote> transport,
                      text username, text password) -> result<unit> {
     let some(origin) = parsed else { return err("invalid Git credential origin"); };
@@ -48,11 +52,13 @@ fn https_credentials(option<_Remote> parsed, fn() -> option<_Remote> transport,
     ok(())
 }
 
+// Reject a transport that is unsuitable for an anonymous HTTP transfer.
 fn _anonymous(bool allowed) -> result<unit> {
     if !allowed { return err("expected an anonymous HTTP(S) remote"); }
     ok(())
 }
 
+// Require an authorized remote before using origin-bound credentials.
 fn _authorized(bool allowed) -> result<unit> {
     if !allowed { return err("remote differs from the authorized Git credential origin"); }
     ok(())
@@ -65,6 +71,7 @@ fn clone_public(text address, bool allowed) -> result<bool> {
     ok(utf8.starts_with(utf8.ascii_lower(address),"https://"))
 }
 
+// Require the authorized HTTPS origin and return the restricted clone policy.
 fn clone_https(bool allowed) -> result<bool> {
     _authorized(allowed)?;
     ok(false)
@@ -83,6 +90,7 @@ fn clone(mut fn() -> result<unit> stage, mut fn() -> result<unit> publish) -> re
 eq enum _Transport { Certificate, Network, Request, Other }
 struct _Failure(_Transport kind, text detail, text report);
 
+// Identify certificate errors before considering a retry or a fallback.
 fn _certificate(_Transport kind, text reason) -> bool {
     if kind == _Transport::Certificate { return true; }
     for word in ["certificate","hostname does not match","peer verification failed",
@@ -92,6 +100,7 @@ fn _certificate(_Transport kind, text reason) -> bool {
     false
 }
 
+// Recognize transient transfer failures by transport category and diagnostic.
 fn _retryable(_Transport kind, text reason) -> bool {
     if kind == _Transport::Network { return true; }
     if kind != _Transport::Request { return false; }
@@ -103,6 +112,8 @@ fn _retryable(_Transport kind, text reason) -> bool {
     false
 }
 
+// Run the built-in transfer with bounded retries and consult the fallback policy only for
+// eligible failures.
 fn _transfer(text operation, text checkout, bool exporting, bool quiet,
              mut fn() -> option<_Failure> builtin, mut fn(int,text) -> unit wait,
              mut fn() -> result<unit> fallback) -> result<unit> {
@@ -138,12 +149,14 @@ fn _transfer(text operation, text checkout, bool exporting, bool quiet,
     }
 }
 
+// Apply transfer retries and fallback rules to a clone operation.
 fn clone_external(text checkout, bool exporting, bool quiet,
                   mut fn() -> option<_Failure> builtin, mut fn(int,text) -> unit wait,
                   mut fn() -> result<unit> fallback) -> result<unit> {
     _transfer("clone",checkout,exporting,quiet,builtin,wait,fallback)
 }
 
+// Apply transfer retries and fallback rules to a fetch operation.
 fn fetch_external(text checkout, bool exporting, bool quiet,
                   mut fn() -> option<_Failure> builtin, mut fn(int,text) -> unit wait,
                   mut fn() -> result<unit> fallback) -> result<unit> {
@@ -175,6 +188,7 @@ fn fetch_update_public(option<_Remote> parsed, fn() -> option<_Remote> transport
     _anonymous(_public_http(parsed,transport))
 }
 
+// Recheck the current transport against the credential origin before fetching an update.
 fn fetch_update_https(_Remote origin, option<_Remote> parsed,
                       fn() -> option<_Remote> transport) -> result<unit> {
     _authorized(_permits(origin,parsed,transport))
@@ -188,6 +202,7 @@ fn update_public(text status, fn() -> bool pinned) -> result<option<text>> {
     update(status)
 }
 
+// For a behind checkout, require the pinned origin before applying the status-based update.
 fn update_https(text status, fn() -> bool pinned) -> result<option<text>> {
     if status == "behind" { _authorized(pinned())?; }
     update(status)

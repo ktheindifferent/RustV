@@ -5,6 +5,7 @@
 
 struct _Read(int at, option<text> issue, bool located, list<(option<text>, int)> events);
 
+// Combine a typed read report with source locations and check for trailing input on success.
 fn _typed_result(_Source input, _Read report) -> result<unit> {
     if let some(detail) = report.issue {
         if report.located { return err(_diagnostic("$", report.events, detail, 0, 0)); }
@@ -17,11 +18,13 @@ fn _typed_result(_Source input, _Read report) -> result<unit> {
     }
 }
 
+// Bind one typed JSON value from text and verify the whole document.
 fn decode(text input, mut fn(_Source, int) -> _Read bind) -> result<unit> {
     let src = _source(input);
     _typed_result(src, bind(src, _skip(src, 0)))
 }
 
+// Decode a typed value from the complete input byte span.
 fn decode_bytes(bytes data, mut fn(_Source, int) -> _Read bind) -> result<unit> {
     _typed_range(data, 0, length(data), bind)
 }
@@ -43,6 +46,7 @@ fn _typed_open(_Source src, int at, int depth, int close) -> result<int> {
     ok(_skip(src, at + 1))
 }
 
+// Advance to the next typed container item and report whether the closing delimiter was reached.
 fn _typed_next(_Source src, int at, int close, bool first) -> result<(int, bool)> {
     let start = if first { at } else { _advance(src, at, close)? };
     if start == src.end {
@@ -68,11 +72,13 @@ fn _typed_close(_Source src, int at, int close) -> result<int> {
     err(_unexpected(src, end, "trailing characters"))
 }
 
+// Require and decode a quoted object key at the typed reader cursor.
 fn _typed_key(_Source src, int at) -> result<(int, text)> {
     if _peek(src, at) != 34 { return err(_unexpected(src, at, "key must be a string")); }
     _quoted(src, at, true)
 }
 
+// Require the colon after a typed object key and return the next non-whitespace offset.
 fn _typed_colon(_Source src, int end) -> result<int> {
     let colon = _skip(src, end);
     if colon == src.end { return err(_short(src, "an object")); }
@@ -80,14 +86,17 @@ fn _typed_colon(_Source src, int end) -> result<int> {
     ok(_skip(src, colon + 1))
 }
 
+// Inspect the leading byte that determines the typed decoder's next value kind.
 fn _typed_kind(_Source src, int at) -> int {
     _peek(src, at)
 }
 
+// Read a typed scalar through the shared leaf parser.
 fn _typed_item(_Source src, int at) -> result<(int, Value)> {
     _leaf(src, at)
 }
 
+// Skip a typed value using its validated raw end offset.
 fn _typed_ignore(_Source src, int at) -> result<int> {
     _raw_end(src, at)
 }
@@ -105,6 +114,7 @@ fn _typed_variant(_Source src, int at, bool object) -> result<unit> {
     ok(())
 }
 
+// Require the closing brace of an externally tagged enum value.
 fn _typed_variant_end(_Source src, int at) -> result<int> {
     let end = _skip(src,at);
     if _peek(src,end) == 125 { return ok(end + 1); }
@@ -117,6 +127,7 @@ fn _typed_variant_end(_Source src, int at) -> result<int> {
 // expanded escapes and has no surrounding input to inspect.
 struct _KeyNumber(Value value, int end, option<text> trailing);
 
+// Parse an object key as a numeric value and preserve any trailing input diagnostic.
 fn _key_number(_Source src, int first, int end, bool quoted) -> result<_KeyNumber> {
     let ch = _peek(src,first);
     let invalid = "invalid value: expected key to be a number in quotes";
@@ -135,6 +146,7 @@ fn _key_number(_Source src, int first, int end, bool quoted) -> result<_KeyNumbe
     ok(_KeyNumber(value,stop,none()))
 }
 
+// Recognize the Boolean literals in a typed object key.
 fn _key_flag(_Source src, int first) -> result<option<bool>> {
     let ch = _peek(src,first);
     if ch == 116 { _literal_end(src,first,"true\"")?; return ok(some(true)); }
@@ -153,10 +165,12 @@ fn _typed_tree(text path, _Read report) -> result<unit> {
     ok(())
 }
 
+// Bind a dynamic JSON tree and report conversion errors from the root path.
 fn from_value(Value value, mut fn(Value) -> _Read bind) -> result<unit> {
     _typed_tree("$", bind(value))
 }
 
+// Locate the pointer target and bind it with diagnostics relative to its actual location.
 fn decode_at(Value value, text pointer, mut fn(Value) -> _Read bind) -> result<unit> {
     let (selected, path, _) = _locate(value, pointer, false)?;
     _typed_tree(path, bind(selected))
@@ -169,6 +183,7 @@ fn _tree_key_number(text name) -> result<_KeyNumber> {
     _key_number(src,0,src.end,false)
 }
 
+// Recognize the exact true and false spellings in an already decoded object key.
 fn _tree_key_flag(text name) -> option<bool> {
     if name == "true" { return some(true); }
     if name == "false" { return some(false); }

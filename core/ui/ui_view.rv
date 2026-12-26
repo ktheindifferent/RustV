@@ -19,12 +19,15 @@ copy struct _Grab(int pane, bool horizontal, int pointer, int offset, bool thumb
 eq struct View(private Panel panel, private list<Pane> panes, private map<text, int> names,
     private list<_Node> nodes, private list<int> owners, private option<_Grab> drag);
 
+// Choose the smaller of two layout distances.
 fn _less(int a, int b) -> int { if a < b { a } else { b } }
 
+// Represent a fully hidden region with empty screen bounds.
 fn _empty_surface() -> _Surface {
     _Surface(layout.Rect(0, 0, 0, 0), 0, 0)
 }
 
+// Clip a local rectangle and retain its hidden leading offsets.
 fn _clip(_Surface parent, layout.Rect box) -> _Surface {
     let s = parent.screen;
     let local = layout.Rect(parent.left, parent.top, s.width, s.height);
@@ -33,11 +36,13 @@ fn _clip(_Surface parent, layout.Rect box) -> _Surface {
     _Surface(visible, r.x - box.x, r.y - box.y)
 }
 
+// Project an item through its owning pane or directly onto the screen.
 fn _project(View v, int owner, layout.Rect box) -> _Surface {
     if owner == ~0 { return _Surface(box, 0, 0); }
     _clip(v.nodes[owner].content, box)
 }
 
+// Recompute pane surfaces after a change to the view.
 fn _refresh(mut View v) -> View {
     for i in 0..list_len(v.nodes) {
         let mut node = v.nodes[i];
@@ -88,6 +93,7 @@ fn _node(View v, Pane pane) -> result<_Node> {
     ok(_Node(parent, depth, r, layout.Rect(0, 0, width, height), limit, _empty_surface(), _empty_surface()))
 }
 
+// Validate the pane hierarchy and assign panel controls to their owners.
 fn _configure(mut Panel p, list<Pane> panes) -> result<View> {
     if list_len(panes) > 128 { return err("at most 128 panes"); }
     p.action = "";
@@ -121,17 +127,21 @@ fn _configure(mut Panel p, list<Pane> panes) -> result<View> {
     ok(_refresh(v))
 }
 
+// Put a panel into up to 128 panes, at most 16 levels deep.
 fn view(Panel p, list<Pane> panes) -> result<View> {
     ok(_reveal(_configure(p, panes)?))
 }
 
+// Get the current panel for `ui.model`, `ui.selection`, `ui.action` and the other panel queries.
 fn view_panel(View v) -> Panel { v.panel }
 
+// Look up a pane's content window, scrolling limits and clipped screen rectangle by name.
 fn viewport(View v, text pane) -> option<Viewport> {
     let node = v.nodes[map_get(v.names, pane)?];
     some(Viewport(node.window, node.limit, node.content.screen))
 }
 
+// Return visible control geometry with its clipping offsets.
 fn _placement(View v, int i) -> option<Placement> {
     let item = v.panel.items[i];
     let area = _project(v, v.owners[i], item.bounds);
@@ -139,6 +149,7 @@ fn _placement(View v, int i) -> option<Placement> {
     some(Placement(item, area.screen, area.left, area.top))
 }
 
+// Read visible controls in paint order.
 fn placements(View v) -> list<Placement> {
     let mut out = list<Placement>();
     for i in 0..list_len(v.panel.items) {
@@ -147,6 +158,7 @@ fn placements(View v) -> list<Placement> {
     out
 }
 
+// Find the top control under a screen point after clipping.
 fn view_hit(View v, int x, int y) -> option<text> {
     let mut i = list_len(v.panel.items);
     while i > 0 {
@@ -161,6 +173,7 @@ fn view_hit(View v, int x, int y) -> option<text> {
     none()
 }
 
+// Set a pane's scroll offsets within its travel limits.
 fn _move(mut View v, int i, int x, int y) -> View {
     let mut node = v.nodes[i];
     node.window = layout.Rect(_less(x, node.limit.width), _less(y, node.limit.height),
@@ -169,6 +182,7 @@ fn _move(mut View v, int i, int x, int y) -> View {
     v
 }
 
+// Clear active dragging, hover, capture and pending control action.
 fn _release_view(mut View v) -> View {
     v.drag = none();
     v.panel.hover = "";
@@ -177,11 +191,13 @@ fn _release_view(mut View v) -> View {
     v
 }
 
+// Set both offsets in one pane.
 fn view_move(View v, text pane, int x, int y) -> result<View> {
     let i = option_ok_or(map_get(v.names, pane), "unknown pane")?;
     ok(_refresh(_move(_release_view(v), i, x, y)))
 }
 
+// Choose the scroll offset that reveals the requested interval.
 fn _show(int offset, int span, int start, int length) -> int {
     if start < offset || length > span { return start; }
     if start + length > offset + span { return start + length - span; }
@@ -207,12 +223,15 @@ fn _reveal(mut View v) -> View {
     _refresh(v)
 }
 
+// Focus an enabled control and scroll each containing pane enough to reveal it.
 fn view_focus(mut View v, option<text> target) -> result<View> {
     v = _release_view(v);
     v.panel = focus(v.panel, target)?;
     ok(_reveal(v))
 }
 
+// Update the form, controls and panes. Preserve focus and clamp the text selection as in
+// `ui.replace`.
 fn view_replace(View previous, forms.Form data, list<Control> items, list<Pane> panes) -> result<View> {
     let mut v = _configure(replace(previous.panel, data, items)?, panes)?;
     for i, pane in panes {
@@ -226,6 +245,7 @@ fn view_replace(View previous, forms.Form data, list<Control> items, list<Pane> 
 
 copy struct _Axis(int span, int limit, int offset, int grip, int travel, int start);
 
+// Compute scroll track, thumb and travel metrics for a pane axis.
 fn _axis(_Node node, bool horizontal) -> _Axis {
     let span = if horizontal { node.window.width } else { node.window.height };
     let limit = if horizontal { node.limit.width } else { node.limit.height };
@@ -237,6 +257,7 @@ fn _axis(_Node node, bool horizontal) -> _Axis {
     _Axis(span, limit, offset, size, travel, _scale(offset, travel, limit))
 }
 
+// Resolve the geometry and drag state of a scrollbar.
 fn _bar(View v, int i, bool horizontal) -> option<Scrollbar> {
     let node = v.nodes[i];
     let a = _axis(node, horizontal);
@@ -255,6 +276,7 @@ fn _bar(View v, int i, bool horizontal) -> option<Scrollbar> {
         if knob.width == 0 { none() } else { some(knob) }, dragging))
 }
 
+// Get visible tracks and optional thumbs in screen coordinates.
 fn scrollbars(View v) -> list<Scrollbar> {
     let mut out = list<Scrollbar>();
     for i in 0..list_len(v.nodes) {
@@ -265,10 +287,12 @@ fn scrollbars(View v) -> list<Scrollbar> {
     out
 }
 
+// Return true while holding a control, thumb or scrollbar track.
 fn view_captured(View v) -> bool {
     is_some(v.drag) || v.panel.capture != ""
 }
 
+// Search panes from the front for a pointer hit.
 fn _pane_at(View v, int x, int y) -> int {
     let mut i = list_len(v.nodes);
     while i > 0 {
@@ -278,21 +302,25 @@ fn _pane_at(View v, int x, int y) -> int {
     ~0
 }
 
+// Scroll one axis while keeping the other axis unchanged.
 fn _along(View v, int i, bool horizontal, int offset) -> View {
     let w = v.nodes[i].window;
     if horizontal { return _move(v, i, offset, w.y); }
     _move(v, i, w.x, offset)
 }
 
+// Shift a scroll offset without passing the permitted bounds.
 fn _shift(int value, int maximum, bool back, int pixels) -> int {
     if back { return math.saturating_sub(value, pixels); }
     value + _less(pixels, maximum - value)
 }
 
+// Return the absolute distance between two unsigned positions.
 fn _distance(int a, int b) -> int {
     if a > b { a - b } else { b - a }
 }
 
+// Refresh the panel's hover name from the view hit test.
 fn _over(mut View v, int x, int y) -> View {
     v.panel.hover = option_unwrap_or(view_hit(v, x, y), "");
     v
@@ -317,6 +345,7 @@ fn view_scroll(mut View v, int x, int y, bool horizontal, bool back, mut int pix
     _over(_refresh(v), x, y)
 }
 
+// Page by one usable width or height in the focused pane.
 fn view_page(mut View v, bool horizontal, bool back) -> View {
     v.panel.action = "";
     if view_captured(v) { return v; }
@@ -343,6 +372,7 @@ fn view_page(mut View v, bool horizontal, bool back) -> View {
     v
 }
 
+// Handle a scrollbar press and initiate paging or dragging.
 fn _press_bar(mut View v, Event input) -> option<View> {
     let i = _pane_at(v, input.x, input.y);
     if i == ~0 { return none(); }
@@ -386,11 +416,13 @@ fn _drag_bar(mut View v, _Grab d, Event input) -> View {
     v
 }
 
+// Convert a screen coordinate to a bounded control-local offset.
 fn _local(int point, int origin, int clipped, int extent) -> int {
     if point <= origin { return math.saturating_sub(clipped, origin - point); }
     clipped + _less(point - origin, extent - 1 - clipped)
 }
 
+// Resolve the pressed or captured item and its local pointer coordinates.
 fn _target(View v, Event input, text hover) -> option<Target> {
     let name = if input.pressed { hover } else { v.panel.capture };
     let box = _placement(v, map_get(v.panel.index, name)?)?;
@@ -399,16 +431,20 @@ fn _target(View v, Event input, text hover) -> option<Target> {
     some(Target(box.item, x, y))
 }
 
+// Return an empty hover name when the pointer is outside the view.
 fn _view_hover(View v, Event input) -> text {
     if !input.inside { return ""; }
     option_unwrap_or(view_hit(v, input.x, input.y), "")
 }
 
+// Resolve a press or captured pointer sample to the control and zero-based pixel coordinates
+// inside it.
 fn view_target(View v, Event input) -> option<Target> {
     if !input.pointer || is_some(v.drag) { return none(); }
     _target(v, input, _view_hover(v, input))
 }
 
+// Process one view event with each slider's endpoints inset by the requested number of pixels.
 fn view_step_inset(mut View v, mut Event input, int inset) -> result<View> {
     v.panel.action = "";
     if let some(d) = v.drag { return ok(_drag_bar(v, d, input)); }
@@ -447,6 +483,7 @@ fn view_step_inset(mut View v, mut Event input, int inset) -> result<View> {
     ok(v)
 }
 
+// Process a screen-space pointer or keyboard event.
 fn view_step(View v, Event input) -> result<View> {
     view_step_inset(v, input, 0)
 }

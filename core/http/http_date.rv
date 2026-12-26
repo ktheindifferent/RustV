@@ -10,6 +10,7 @@ fn _digits(text value, int start, int count) -> option<int> {
     some(number)
 }
 
+// Convert an HTTP date's abbreviated month to its one-based number.
 fn _month(text value) -> option<int> {
     let months = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
     for i in 0..12 {
@@ -18,11 +19,13 @@ fn _month(text value) -> option<int> {
     none()
 }
 
+// Parse a decimal date field only if it has the exact required length.
 fn _date_field(text value, int count) -> option<int> {
     if text_byte_at(value, count) != 256 { return none(); }
     _digits(value, 0, count)
 }
 
+// Check the date, clock and weekday and convert the valid HTTP timestamp to Unix seconds.
 fn _time(int year, int month, int day, text clock, text weekday, int style) -> option<int> {
     if year < 1970 || text_byte_at(clock, 2) != 58 || text_byte_at(clock, 5) != 58 ||
        text_byte_at(clock, 8) != 256 { return none(); }
@@ -40,6 +43,7 @@ fn _time(int year, int month, int day, text clock, text weekday, int style) -> o
     some(days * 86400 + hour * 3600 + minute * 60 + second)
 }
 
+// Parse an obsolete dashed RFC 850 date with its two-digit year.
 fn _rfc850(text weekday, text stamp, text clock, int latest) -> option<int> {
     let date = text_split(stamp, "-");
     if list_len(date) != 3 { return none(); }
@@ -49,6 +53,7 @@ fn _rfc850(text weekday, text stamp, text clock, int latest) -> option<int> {
     _time(year, _month(date[1])?, _date_field(date[0], 2)?, clock, weekday, 1)
 }
 
+// Select a supported HTTP date grammar and reject malformed or overlong timestamps.
 fn _parse_date(text value, int latest, bool legacy) -> option<int> {
     // Bound work before splitting an untrusted header into words.
     if text_byte_at(value, 33) != 256 { return none(); }

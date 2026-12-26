@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std source as lexer;
+use std text;
+
+eq struct Declaration(text name, int line, bool documented);
+
+// A tracked native bridge declaration is part of the source contract too.
+// Check the SDL mirror here. Its upstream repo owns edits to those files.
+fn library_source(text file) -> bool {
+    text.ends_with(file, ".rv") &&
+        (text.starts_with(file, "core/") || text.starts_with(file, "native/lantern/") ||
+         text.starts_with(file, "stdlib/sdl/src/"))
+}
+
+// An SPDX header, file attribution or blank separator cannot describe a
+// function. Quality and accuracy still need review alongside the code.
+fn meaning(text row) -> bool {
+    let some(body) = text.strip_prefix(text.trim(row), "//") else { return false; };
+    let note = text.trim(body);
+    note != "" && !text.starts_with(note, "SPDX-") && !text.starts_with(note, "Copyright") &&
+        !text.starts_with(note, "Original SDL copyright") && !text.starts_with(note, "See ../LICENSE") &&
+        text.alnum_count(note) > 0
+}
+
+// A name follows a declaration's fn token. A callback type starts with
+// fn( instead. Use the compiler scanner to ignore strings and comments.
+fn declarations(text code) -> result<list<Declaration>> {
+    let tokens = lexer.tokenize(code)?;
+    let lines = text.lines(code);
+    let mut found = list<Declaration>();
+    for i in 0..list_len(tokens) {
+        if tokens[i].word != "fn" || i + 1 >= list_len(tokens) ||
+           tokens[i + 1].kind != lexer.Kind::Name { continue; }
+        let mut start = i;
+        while start > 0 && list_contains(["pub", "export", "host"], tokens[start - 1].word) {
+            start -= 1;
+        }
+        let line = tokens[start].line;
+        // Two declarations on the same line cannot share the same preceding note.
+        let first = start == 0 || tokens[start - 1].line < line;
+        let described = first && line > 1 && line - 2 < list_len(lines) && meaning(lines[line - 2]);
+        push(found, Declaration(tokens[i + 1].word, line, described));
+    }
+    ok(found)
+}

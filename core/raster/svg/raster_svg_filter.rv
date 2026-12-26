@@ -10,6 +10,7 @@ copy struct _SvPass(int item, _SvOp op, _SvSpan label, int source, int other,
                     bool linear, int flood, int light);
 copy struct _SvArea(int x, int y, int w, int h);
 
+// Map an SVG filter primitive name to its rendering operation.
 fn _sv_op(native.View data, _SvSpan name) -> _SvOp {
     if _sv_eq(data, name, b"feOffset") { return _SvOp::Offset; }
     if _sv_eq(data, name, b"feGaussianBlur") { return _SvOp::Blur; }
@@ -31,6 +32,7 @@ fn _sv_op(native.View data, _SvSpan name) -> _SvOp {
     _SvOp::Unknown
 }
 
+// Resolve a filter input name against built-in sources and earlier results.
 fn _sv_input(native.View data, list<_SvPass> passes, int count, _SvSpan label) -> int {
     if _sv_eq(data, label, b"SourceGraphic") { return 0; }
     if _sv_eq(data, label, b"SourceAlpha") { return 1; }
@@ -44,6 +46,7 @@ fn _sv_input(native.View data, list<_SvPass> passes, int count, _SvSpan label) -
     if count == 0 { 0 } else { count + 1 }
 }
 
+// Collect filter primitives and their computed styles in evaluation order.
 fn _sv_passes(native.View data, _SvDoc doc, int item, _SvBox viewport,
               native.Buffer work) -> result<list<_SvPass>> {
     let parent = _sv_style(data, doc, item, _sv_initial(), viewport, work)?;
@@ -71,6 +74,7 @@ fn _sv_passes(native.View data, _SvDoc doc, int item, _SvBox viewport,
     ok(passes)
 }
 
+// Transform a filter rectangle and clip its pixel extent.
 fn _sv_rect_area(_SvBox region, _SvMat axes, _SvArea limit) -> _SvArea {
     let extent = _sv_bounds(_sv_rect(region, 0f64, 0f64, 1f64), axes);
     let left = _max(limit.x, math.saturating_int64(extent.x));
@@ -81,6 +85,7 @@ fn _sv_rect_area(_SvBox region, _SvMat axes, _SvArea limit) -> _SvArea {
     _SvArea(left, top, right - left, bottom - top)
 }
 
+// Resolve the filter region in bounding-box or user-space units.
 fn _sv_filter_region(native.View data, _SvDoc doc, list<int> chain, _SvFrame frame,
                      _SvBox bounds) -> _SvBox {
     let local = !_sv_eq(data, _sv_inherited(data, doc, chain, b"filterUnits"), b"userSpaceOnUse");
@@ -97,6 +102,7 @@ fn _sv_filter_region(native.View data, _SvDoc doc, list<int> chain, _SvFrame fra
     _SvBox(x, y, width, height)
 }
 
+// Determine a primitive's subregion from its position and size attributes.
 fn _sv_subregion(native.View data, _SvDoc doc, int item, _SvBox region,
                  _SvBox viewport, _SvMat axes, _SvArea limit) -> _SvArea {
     let x = _sv_length(data, doc, item, b"x", viewport.w, region.x);
@@ -107,6 +113,7 @@ fn _sv_subregion(native.View data, _SvDoc doc, int item, _SvBox region,
     _SvArea(area.x - limit.x, area.y - limit.y, area.w, area.h)
 }
 
+// Clear filter output lying outside the permitted rectangle.
 fn _sv_filter_clip(native.Buffer out, _SvGrid grid, _SvArea area) -> unit {
     if area.w == grid.w && area.h == grid.h { return; }
     for y in 0..grid.h {
@@ -120,6 +127,7 @@ fn _sv_filter_clip(native.Buffer out, _SvGrid grid, _SvArea area) -> unit {
     }
 }
 
+// Execute the referenced filter chain within its region and work budget.
 fn _sv_filter(native.View data, _SvDoc doc, int item, _SvFrame frame, _SvBox bounds,
               _SvTarget target, native.Buffer pixels, native.Buffer work, int layers) -> result<unit> {
     if !_sv_eq(data, _sv_local(data, doc.nodes[item].name), b"filter") { return ok(()); }

@@ -7,11 +7,13 @@ use std math;
 copy struct _SvGrid(int x, int y, int w, int h, f64 sx, f64 sy, _SvMat axes);
 copy struct _SvPixel(f64 r, f64 g, f64 b, f64 a);
 
+// Read an indexed packed component, returning zero for an invalid index.
 fn _sv_component(int rgba, int slot) -> int {
     if slot >= 4 { return 0; }
     (rgba >> ((3 - slot) * 8)) & 255
 }
 
+// Unpack premultiplied color into normalized straight RGB and alpha.
 fn _sv_pixel(int color) -> _SvPixel {
     let alpha = math.real(color & 255);
     if alpha == 0f64 { return _SvPixel(0f64, 0f64, 0f64, 0f64); }
@@ -19,11 +21,13 @@ fn _sv_pixel(int color) -> _SvPixel {
              math.real((color >> 8) & 255) / alpha, alpha / 255f64)
 }
 
+// Quantize and premultiply normalized filter components.
 fn _sv_pack(_SvPixel p) -> int {
     _sv_premultiply((_sv_channel(p.r) << 24) | (_sv_channel(p.g) << 16) |
                     (_sv_channel(p.b) << 8) | _sv_channel(p.a))
 }
 
+// Populate both directions of the sRGB and linear conversion table.
 fn _sv_lut(native.Buffer gamma) -> unit {
     for i in 0..256 {
         let x = math.real(i) / 255f64;
@@ -36,6 +40,7 @@ fn _sv_lut(native.Buffer gamma) -> unit {
     }
 }
 
+// Copy filter pixels with optional color-space conversion.
 fn _sv_filter_copy(native.View src, native.Buffer dst, native.View gamma,
                    bool convert, bool linear) -> unit {
     if !convert { native.copy(dst, 0, src, 0, native.capacity(dst)); return; }
@@ -52,10 +57,12 @@ fn _sv_filter_copy(native.View src, native.Buffer dst, native.View gamma,
     }
 }
 
+// Resolve a numeric filter attribute with a fallback.
 fn _sv_filter_number(native.View data, _SvDoc doc, int id, native.View name, f64 fallback) -> f64 {
     _sv_length(data, doc, id, name, 1f64, fallback)
 }
 
+// Read a pair of numeric parameters with single-value handling.
 fn _sv_pair(native.View data, _SvSpan s, f64 fallback) -> _SvPoint {
     let x = _sv_number(data, s.at, s.end);
     if x.next == s.at { return _SvPoint(fallback, fallback); }
@@ -63,6 +70,7 @@ fn _sv_pair(native.View data, _SvSpan s, f64 fallback) -> _SvPoint {
     _SvPoint(x.value, if y.next == x.next { x.value } else { y.value })
 }
 
+// Collect numeric values from a filter attribute.
 fn _sv_values(native.View data, _SvSpan s, int limit) -> list<f64> {
     let mut values = list<f64>();
     let mut at = s.at;

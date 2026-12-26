@@ -9,21 +9,25 @@ copy struct Modifiers(bool shift, bool control, bool alt, bool meta,
 copy struct KeyEvent(int code, bool pressed, bool repeat, Modifiers modifiers,
     option<int> ascii);
 
+// Initialize the first 40 bytes. Return false without writing to a smaller buffer.
 fn keyboard_init(native.Buffer state) -> bool {
     if native.capacity(state) < 40 { return false; }
     native.fill_u8(state,6,34,0);
     native.copy(state,0,b"RVKEY1",0,6)
 }
 
+// Check keyboard storage, the state marker and decoder bounds.
 fn _key_valid(native.View state) -> bool {
     native.length(state) >= 40 && native.equal(native.slice(state,0,6),b"RVKEY1") &&
         native.u8(state,6) < 8 && native.u8(state,7) <= 6
 }
 
+// Test the bit tracking a currently held physical key.
 fn _held(native.View state, int key) -> bool {
     (native.u8(state,8+key/8) & (1 << (key%8))) != 0
 }
 
+// Test the physical key by code, even when it has no character.
 fn key_held(native.View state, int code) -> bool {
     code > 0 && code < 255 && _key_valid(state) && _held(state,code)
 }
@@ -35,6 +39,7 @@ fn key_release_all(native.Buffer state) -> bool {
     native.fill_u8(state,7,33,0)
 }
 
+// Combine held modifier keys with the keyboard's lock state.
 fn _key_modifiers(native.View state, int locks) -> Modifiers {
     Modifiers(_held(state,0x2a) || _held(state,0x36),
         _held(state,0x1d) || _held(state,0x9d),
@@ -43,6 +48,7 @@ fn _key_modifiers(native.View state, int locks) -> Modifiers {
         (locks & 1)!=0,(locks & 2)!=0,(locks & 4)!=0)
 }
 
+// Read both sides of Shift, Ctrl, Alt and Meta as combined flags.
 fn key_modifiers(native.View state) -> option<Modifiers> {
     if !_key_valid(state) { return none(); }
     some(_key_modifiers(state,native.u8(state,6)))
@@ -103,6 +109,8 @@ fn _key_char(int code, Modifiers m) -> option<int> {
     some(c)
 }
 
+// Consume one keyboard scan byte and report a decoded key transition with updated modifier state
+// when complete.
 fn key_step(native.Buffer storage, int byte) -> option<KeyEvent> {
     let state = native.view(storage);
     if byte>255 || !_key_valid(state) { return none(); }

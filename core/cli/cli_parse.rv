@@ -10,6 +10,7 @@ struct _Context(Command spec, text bin, text route, text title, list<Argument> p
 struct _State(map<text, _Value> entries, list<Argument> order, set<text> removed,
               int position, int next, bool trailing, option<Argument> pending, list<path> values);
 
+// Index positional arguments, switch spellings and subcommands for one command.
 fn _context(Command spec, text bin, text title) -> _Context {
     let mut positionals = list<Argument>();
     let mut switches = map<text, Argument>();
@@ -29,8 +30,10 @@ fn _context(Command spec, text bin, text title) -> _Context {
     _Context(spec, bin, bin, option_unwrap_or(spec.display_name, title), positionals, switches, children)
 }
 
+// Open the root parsing context with the program name as its title and invocation.
 fn _begin(Command spec) -> _Context { _context(spec, spec.name, spec.name) }
 
+// Extend the command route and title and inherit the parent's help width settings.
 fn _sub(_Context parent, mut Command child) -> _Context {
     child.width = parent.spec.width;
     if parent.spec.fixed_width != none() { child.fixed_width = parent.spec.fixed_width; }
@@ -39,26 +42,32 @@ fn _sub(_Context parent, mut Command child) -> _Context {
     ctx
 }
 
+// Start a fresh argument accumulator at the specified command-line index.
 fn _state(int next) -> _State {
     _State(map<text, _Value>(), list<Argument>(), set<text>(), 0, next, false, none(), list<path>())
 }
 
+// Allocate an empty typed value and record whether the user supplied it.
 fn _empty_value(bool supplied) -> _Value {
     _Value(supplied, 0, list<text>(), list<int>(), list<path>())
 }
 
+// Tell whether a switch consumes a value in addition to its own spelling.
 fn _takes(Argument arg) -> bool { arg.kind != _Kind::Count && arg.kind != _Kind::Flag }
 
+// Choose the short-only or long switch spelling for diagnostics.
 fn _switch_label(Argument arg) -> text {
     if arg.short_only { return "-" + arg.short; }
     "--" + arg.name
 }
 
+// Render a value placeholder using its custom label or argument name.
 fn _operand_label(Argument arg) -> text {
     let name = if arg.label == "" { arg.name } else { arg.label };
     "<" + name + ">"
 }
 
+// Build an argument label including its operand and repetition marker when applicable.
 fn _argument_label(Argument arg) -> text {
     let suffix = if arg.kind == _Kind::Count || arg.positional && arg.repeat { "..." } else { "" };
     if arg.positional {
@@ -70,6 +79,7 @@ fn _argument_label(Argument arg) -> text {
     label
 }
 
+// Resolve an allowed value or alias to its canonical spelling and diagnose an unknown choice.
 fn _canonical(Argument arg, text value) -> result<text, Diagnostic> {
     if list_len(arg.choices) == 0 { return ok(value); }
     let key = _choice_key(arg, value);
@@ -86,6 +96,7 @@ fn _canonical(Argument arg, text value) -> result<text, Diagnostic> {
     err(_bad_value(arg, value, ""))
 }
 
+// Parse a numeric option and enforce its configured range and nonzero requirement.
 fn _number_value(Argument arg, text value) -> result<int, Diagnostic> {
     let number = match parse_int(value) {
         ok(n) { n }
@@ -102,10 +113,13 @@ fn _number_value(Argument arg, text value) -> result<int, Diagnostic> {
     ok(number)
 }
 
+// Test whether either argument declares that it overrides the other.
 fn _overlaps(Argument left, Argument right) -> bool {
     list_contains(left.overrides, right.name) || list_contains(right.overrides, left.name)
 }
 
+// Validate and accumulate a parsed value, accounting for repetitions, overrides and occurrence
+// order.
 fn _save(_Context ctx, mut _State state, Argument arg, path raw, bool supplied) -> result<_State, Diagnostic> {
     let mut entry = _empty_value(supplied);
     let mut track = supplied;
@@ -159,15 +173,19 @@ fn _flush(_Context ctx, mut _State state) -> result<_State, Diagnostic> {
     ok(state)
 }
 
+// Check whether an entry was supplied explicitly on the command line.
 fn _supplied(_State state, text name) -> bool {
     if let some(value) = map_get(state.entries, name) { return value.supplied; }
     false
 }
 
+// Test whether either argument lists the other as a conflict.
 fn _clashes(Argument left, Argument right) -> bool {
     list_contains(left.conflicts, right.name) || list_contains(right.conflicts, left.name)
 }
 
+// Determine if a missing argument is still mandatory after dependencies, overrides and
+// exemptions.
 fn _required(Argument arg, _State state) -> bool {
     if _supplied(state, arg.name) { return false; }
     // A live switch still needs its dependency, even when another switch
@@ -185,6 +203,7 @@ fn _required(Argument arg, _State state) -> bool {
     needed
 }
 
+// Flush pending arguments, enforce relationships and assemble the final matches.
 fn _finish(_Context ctx, mut _State state, list<(text, Matches)> children) -> result<Matches, Diagnostic> {
     state = _flush(ctx, state)?;
     for arg in state.order {
@@ -243,29 +262,37 @@ fn _finish(_Context ctx, mut _State state, list<(text, Matches)> children) -> re
 // or Unicode switch. Display a lossy spelling only for the scan. Preserve
 // the original argument when storing a path or diagnosing malformed text.
 host fn display_raw(path value) -> text;
+// Strip a known prefix without converting the remaining native argument to text.
 host fn native_tail(path value, text prefix) -> path;
 
+// Prefer the original argument text and use the raw path display for unrepresentable names.
 fn _spelling(path raw) -> text {
     if let ok(value) = path_text(raw) { return value; }
     display_raw(raw)
 }
 
+// Separate the switch name from any attached value while preserving raw path data.
 fn _attached(path raw, text prefix) -> path {
     let ok(value) = path_text(raw) else { return native_tail(raw, prefix); };
     path(option_unwrap_or(utf8.get_range(value, utf8.byte_len(prefix), none(), false), ""))
 }
 
+// Turn one Unicode scalar into its single-dash switch spelling.
 fn _short(int cp) -> text { "-" + option_unwrap_or(utf8.from_codepoint(cp), "") }
 
+// Recognize built-in help and the version switch when a version is available.
 fn _builtin(_Context ctx, text key) -> bool {
     key == "--help" || key == "-h" ||
         (key == "--version" || key == "-V") && ctx.spec.version != ""
 }
 
+// Check an exact spelling against the command's switches and built-ins.
 fn _known(_Context ctx, text key) -> bool {
     map_contains(ctx.switches, key) || _builtin(ctx, key)
 }
 
+// Decide whether the next word is positional given trailing mode and allowed dash-prefixed
+// values.
 fn _as_operand(_Context ctx, _State state, text word) -> bool {
     if state.trailing || word == "-" || !utf8.starts_with(word, "-") { return true; }
     if state.position >= list_len(ctx.positionals) || !ctx.positionals[state.position].hyphen { return false; }
@@ -277,6 +304,7 @@ fn _as_operand(_Context ctx, _State state, text word) -> bool {
     false
 }
 
+// Take the next argument as an option value or diagnose an absent operand.
 fn _take_value(_Context ctx, _State state, Argument arg, list<path> argv, int index)
     -> result<path, Diagnostic> {
     if index >= list_len(argv) { return err(_missing_value(arg)); }
@@ -313,6 +341,7 @@ fn _take_value(_Context ctx, _State state, Argument arg, list<path> argv, int in
     err(_missing_value(arg))
 }
 
+// Parse a long switch or a short cluster and consume any attached or following values.
 fn _switches(_Context ctx, mut _State state, list<path> argv, text word)
     -> result<_State, Diagnostic> {
     let long = utf8.starts_with(word, "--");
@@ -372,6 +401,7 @@ fn _switches(_Context ctx, mut _State state, list<path> argv, text word)
     ok(state)
 }
 
+// Walk the requested subcommand path before rendering its full help.
 fn _help_command(mut _Context ctx, list<path> argv, int start) -> Diagnostic {
     for index in start..list_len(argv) {
         let name = _spelling(argv[index]);
@@ -392,6 +422,7 @@ fn _help_command(mut _Context ctx, list<path> argv, int start) -> Diagnostic {
     _help(ctx, true, false)
 }
 
+// Parse nested commands and combine completed child matches with the saved parent states.
 fn _parse(Command spec, list<path> argv) -> result<Matches, Diagnostic> {
     let mut parents = list<(_Context, _State)>();
     let mut collecting = false;

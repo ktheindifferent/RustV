@@ -7,6 +7,7 @@ use std math;
 copy struct Conv2d(int stride_y, int stride_x, int dilation_y, int dilation_x,
     int top, int bottom, int left, int right, int groups);
 
+// Check convolution parameters and calculate one output dimension.
 fn _axis_extent(int input, int taps, int stride, int dilation, int before, int after,
     bool transpose, int extra) -> result<int> {
     if stride == 0 || dilation == 0 || extra >= stride ||
@@ -37,6 +38,7 @@ fn _taps(int origin, int count, int step, int padding, int length) -> (int,int) 
     if first < last { (first,last) } else { (0,0) }
 }
 
+// Apply a spatial convolution with the selected direction and padding.
 fn _convolution(Tensor x, Tensor filters, Conv2d p, bool transpose,
     int extra_y, int extra_x) -> result<Tensor> {
     if rank(x) != 4 || rank(filters) != 4 {
@@ -98,27 +100,35 @@ fn _convolution(Tensor x, Tensor filters, Conv2d p, bool transpose,
     _checked(dims,values)
 }
 
+// Cross-correlate `[batch,height,width,channels]` with filters shaped `[height,width,input
+// channels,output channels]`.
 fn conv2d(Tensor x, Tensor filters, int stride, int padding) -> result<Tensor> {
     conv2d_with(x,filters,Conv2d(stride,stride,1,1,padding,padding,padding,padding,1))
 }
 
+// Cross-correlate an NHWC image with a filter bank `[height,width,channels per group,outputs]`.
 fn conv2d_with(Tensor x, Tensor filters, Conv2d settings) -> result<Tensor> {
     _convolution(x,filters,settings,false,0,0)
 }
 
+// Apply the transpose of the forward convolution, summing overlapping contributions with the
+// original filter layout.
 fn conv_transpose2d(Tensor x, Tensor filters, Conv2d settings, int extra_y,
     int extra_x) -> result<Tensor> {
     _convolution(x,filters,settings,true,extra_y,extra_x)
 }
 
+// Average each channel over a square window with positive side length and stride.
 fn avg_pool2d(Tensor x, int window, int stride) -> result<Tensor> {
     _pool2d(x,window,stride,true)
 }
 
+// Take each channel’s maximum independently over square windows.
 fn max_pool2d(Tensor x, int window, int stride) -> result<Tensor> {
     _pool2d(x,window,stride,false)
 }
 
+// Reduce two-dimensional windows in a rank-four input tensor.
 fn _pool2d(Tensor x, int window, int stride, bool average) -> result<Tensor> {
     if rank(x) != 4 || window == 0 || stride == 0 || window > x.dims[1] || window > x.dims[2] {
         return err("pooling needs NHWC data and a valid window");
@@ -165,6 +175,8 @@ fn pixel_shuffle(Tensor x, int factor) -> result<Tensor> {
     reshape(permute(tiles,[0,1,4,2,5,3])?,[d[0],d[1]*factor,d[2]*factor,c])
 }
 
+// Move spatial blocks back into channels, requiring both spatial dimensions to be divisible by
+// the factor.
 fn pixel_unshuffle(Tensor x, int factor) -> result<Tensor> {
     if rank(x) != 4 || factor == 0 || x.dims[1]%factor != 0 || x.dims[2]%factor != 0 {
         return err("pixel unshuffle needs NHWC height and width divisible by the factor");

@@ -8,15 +8,18 @@ use std time;
 // The host keeps one handle. RustV owns the state and resets it after a fork.
 host fn clock_state() -> task.Slot<_Clock>;
 
+// Generate a 48-bit random node identifier with the multicast bit set.
 fn _node_number() -> int {
     // The multicast bit distinguishes a random node from a hardware address.
     (random.int() & 0xffffffffffff) | 0x010000000000
 }
 
+// Generate six random node bytes with the multicast bit set in the first byte.
 fn random_node() -> bytes {
     option_unwrap_or(buf.from_octets(_octets(_node_number(), 6)), b"")
 }
 
+// Update the process-aware UUID time state in the shared slot and retry on a conflicting change.
 fn _clock(bool unix) -> _Clock {
     let slot = clock_state();
     let process = env.process_id();
@@ -38,6 +41,7 @@ fn _clock(bool unix) -> _Clock {
     }
 }
 
+// Pack the Gregorian timestamp, sequence and node using the selected UUID time ordering.
 fn _gregorian(_Clock state, int node, bool sorted) -> Value {
     let ticks = state.ticks;
     let high = if sorted {
@@ -48,6 +52,7 @@ fn _gregorian(_Clock state, int node, bool sorted) -> Value {
     Value(high, (1 << 63) | (state.sequence << 48) | node)
 }
 
+// Require a six-byte node and combine it with the clock in the selected UUID layout.
 fn _with_node(bytes node, bool sorted) -> result<Value> {
     if buf.len(node) != 6 { return err("expected a six-byte node"); }
     let mut number = 0;
@@ -55,24 +60,31 @@ fn _with_node(bytes node, bool sorted) -> result<Value> {
     ok(_gregorian(_clock(false), number, sorted))
 }
 
+// Generate a current-time version 1 UUID using the process’s shared random node.
 fn v1() -> Value {
     let state = _clock(false);
     _gregorian(state, state.node, false)
 }
 
+// Generate a current-time version 1 UUID using the supplied node.
 fn v1_with_node(bytes node) -> result<Value> { _with_node(node, false) }
 
+// Generate a fresh random version 4 UUID.
 fn v4() -> Value {
     Value((random.int() & 0xffffffffffff0fff) | 0x4000, (random.int() & 0x3fffffffffffffff) | (1 << 63))
 }
 
+// Generate a version 6 UUID using a reordered Gregorian timestamp and the same process node as
+// `uuid.v1`.
 fn v6() -> Value {
     let state = _clock(false);
     _gregorian(state, state.node, true)
 }
 
+// Generate a current-time version 6 UUID with a caller-supplied six-byte node.
 fn v6_with_node(bytes node) -> result<Value> { _with_node(node, true) }
 
+// Generate a version 7 UUID with a leading Unix millisecond timestamp.
 fn v7() -> Value {
     let state = _clock(true);
     let high = (state.ms << 16) | 0x7000 | (state.counter >> 30);

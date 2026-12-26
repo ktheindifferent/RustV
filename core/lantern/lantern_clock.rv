@@ -10,16 +10,20 @@ copy enum DayPhase { Dawn, Day, Dusk, Night }
 copy struct DayCycleSample(int day_index, f32 hour, f32 day_fraction,
                            DayPhase phase, f32 daylight, f32 night, f32 twilight);
 
+// Start with a 1,440-second day beginning at hour 8, sunrise at 6, sunset at 18 and 1.5 hours of
+// twilight per transition.
 fn clock_defaults() -> WorldClockConfig {
     return WorldClockConfig(1440.0, 8.0, 6.0, 18.0, 1.5);
 }
 
+// Wrap a single-precision hour into one day. This returns zero for non-finite input.
 fn clock_hour(f32 value) -> f32 {
     if !math.finite(value) { return 0.0; }
     let last = math.from_bits(math.bits(24.0) - 1);
     return math.min(math.rem_euclid(value, 24.0), last);
 }
 
+// Start on day zero, wrap the starting hour and limit twilight so dawn and dusk cannot overlap.
 fn world_clock(WorldClockConfig input) -> WorldClock {
     let fallback = clock_defaults();
     let mut c = input;
@@ -40,6 +44,7 @@ fn world_clock(WorldClockConfig input) -> WorldClock {
     return WorldClock(c, 0, math.widen(c.start_hour));
 }
 
+// Replace both the day and double-precision hour.
 fn clock_position(WorldClock clock, int day, f64 hour) -> WorldClock {
     if !math.finite64(hour) { return clock; }
     let wrapped = math.rem_euclid64(hour, 24.0f64);
@@ -47,6 +52,7 @@ fn clock_position(WorldClock clock, int day, f64 hour) -> WorldClock {
     return WorldClock(clock.config, day, if wrapped >= 24.0f64 { last } else { wrapped });
 }
 
+// Return the next clock after a real-time step in seconds.
 fn clock_advance(WorldClock clock, f32 seconds) -> WorldClock {
     let period = clock.config.real_seconds_per_day;
     if !math.finite(seconds) || seconds <= 0.0 || !math.finite(period) || period < 0.001 {
@@ -63,6 +69,7 @@ fn clock_advance(WorldClock clock, f32 seconds) -> WorldClock {
     return WorldClock(clock.config, day, h);
 }
 
+// Set the day and hour from a finite nonnegative day count.
 fn clock_restore(WorldClock clock, f64 elapsed_days) -> WorldClock {
     if !math.finite64(elapsed_days) || elapsed_days < 0.0f64 { return clock; }
     let day = option_unwrap_or(math.floor_int(elapsed_days), ~0);
@@ -70,6 +77,7 @@ fn clock_restore(WorldClock clock, f64 elapsed_days) -> WorldClock {
     return WorldClock(clock.config, day, fraction * 24.0f64);
 }
 
+// Convert the calendar and hour into one double-precision day count.
 fn clock_elapsed(WorldClock clock) -> f64 {
     let day = math.real(clock.day_index);
     let elapsed = day + clock.hour / 24.0f64;
@@ -79,6 +87,7 @@ fn clock_elapsed(WorldClock clock) -> f64 {
     return elapsed;
 }
 
+// Sample the current phase and lighting without advancing time.
 fn day_cycle(WorldClock clock) -> DayCycleSample {
     let hour = math.min(math.narrow(clock.hour), math.from_bits(math.bits(24.0) - 1));
     let c = clock.config;

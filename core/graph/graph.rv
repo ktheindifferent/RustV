@@ -3,6 +3,7 @@
 struct Graph<K: ord>(map<K, set<K>> links);
 struct Routes<K: ord>(K start, list<K> order, map<K, K> previous, map<K, int> distances);
 
+// Build a graph from a list of source and target pairs.
 fn directed<K: ord>(list<(K, K)> links) -> Graph<K> {
     let mut index = map<K, set<K>>();
     for (source, target) in links {
@@ -14,6 +15,7 @@ fn directed<K: ord>(list<(K, K)> links) -> Graph<K> {
     Graph(index)
 }
 
+// Connect each pair in both directions.
 fn undirected<K: ord>(list<(K, K)> links) -> Graph<K> {
     let mut both = list<(K, K)>();
     for (a, b) in links {
@@ -32,6 +34,7 @@ fn nodes<K: ord>(Graph<K> graph) -> list<K> {
     set_values(found)
 }
 
+// List directed pairs ordered by source, then target.
 fn edges<K: ord>(Graph<K> graph) -> list<(K, K)> {
     let mut pairs = list<(K, K)>();
     for source, group in graph.links {
@@ -40,10 +43,12 @@ fn edges<K: ord>(Graph<K> graph) -> list<(K, K)> {
     pairs
 }
 
+// List outgoing neighbors in key order.
 fn neighbors<K: ord>(Graph<K> graph, K source) -> list<K> {
     set_values(option_unwrap_or(map_get(graph.links, source), set<K>()))
 }
 
+// Test for a node, including a destination without outgoing edges.
 fn has_node<K: ord>(Graph<K> graph, K node) -> bool {
     if map_contains(graph.links, node) { return true; }
     for group in map_iter_values(graph.links) {
@@ -52,16 +57,19 @@ fn has_node<K: ord>(Graph<K> graph, K node) -> bool {
     false
 }
 
+// Test for the exact directed pair. A missing endpoint gives `false`.
 fn has_edge<K: ord>(Graph<K> graph, K source, K target) -> bool {
     let some(group) = map_get(graph.links, source) else { return false; };
     set_contains(group, target)
 }
 
+// Add an isolated node or keep the existing node and its edges.
 fn add_node<K: ord>(mut Graph<K> graph, K node) -> Graph<K> {
     if !map_contains(graph.links, node) { put(graph.links, node, set<K>()); }
     graph
 }
 
+// Add the directed edge, creating either endpoint if needed.
 fn connect<K: ord>(mut Graph<K> graph, K source, K target) -> Graph<K> {
     let mut group = option_unwrap_or(map_take(graph.links, source), set<K>());
     set_insert(group, target);
@@ -69,6 +77,7 @@ fn connect<K: ord>(mut Graph<K> graph, K source, K target) -> Graph<K> {
     add_node(graph, target)
 }
 
+// Remove a directed edge while keeping its endpoints.
 fn disconnect<K: ord>(mut Graph<K> graph, K source, K target) -> Graph<K> {
     let some(items) = map_take(graph.links, source) else { return graph; };
     let mut group = items;
@@ -78,6 +87,7 @@ fn disconnect<K: ord>(mut Graph<K> graph, K source, K target) -> Graph<K> {
     graph
 }
 
+// Delete the node and all edges that enter or leave it.
 fn remove_node<K: ord>(Graph<K> graph, K node) -> Graph<K> {
     let mut remaining = map<K, set<K>>();
     for key in nodes(graph) {
@@ -89,6 +99,7 @@ fn remove_node<K: ord>(Graph<K> graph, K node) -> Graph<K> {
     Graph(remaining)
 }
 
+// Reverse all edges and keep every node, including isolated ones.
 fn transpose<K: ord>(Graph<K> graph) -> Graph<K> {
     let mut index = map<K, set<K>>();
     for source, group in graph.links {
@@ -127,10 +138,12 @@ fn routes<K: ord>(Graph<K> graph, K start) -> Routes<K> {
     Routes(start, order, previous, distances)
 }
 
+// Look up the minimum number of edges. The start has distance zero.
 fn distance<K: ord>(Routes<K> search, K target) -> option<int> {
     map_get(search.distances, target)
 }
 
+// Reconstruct a shortest path, including both endpoints, from a saved search.
 fn path<K: ord>(Routes<K> search, K target) -> option<list<K>> {
     let mut steps = distance(search, target)?;
     if steps > map_len(search.previous) { return none(); }
@@ -146,10 +159,13 @@ fn path<K: ord>(Routes<K> search, K target) -> option<list<K>> {
     some(result)
 }
 
+// Find one path without keeping the search. A trip from an existing node to itself contains that
+// node alone.
 fn shortest_path<K: ord>(Graph<K> graph, K start, K target) -> option<list<K>> {
     path(routes(graph, start), target)
 }
 
+// Visit each reachable node once, following smaller outgoing keys first.
 fn depth_first<K: ord>(Graph<K> graph, K start) -> list<K> {
     let mut order = list<K>();
     if !has_node(graph, start) { return order; }
@@ -244,6 +260,7 @@ fn strong_components<K: ord>(Graph<K> graph) -> list<list<K>> {
     groups
 }
 
+// Map every node to the number of edges that end there, including zero counts.
 fn in_degrees<K: ord>(Graph<K> graph) -> map<K, int> {
     let mut incoming = map<K, int>();
     for node in nodes(graph) { put(incoming, node, 0); }
@@ -256,6 +273,7 @@ fn in_degrees<K: ord>(Graph<K> graph) -> map<K, int> {
     incoming
 }
 
+// Map every node to the number of edges that start there, including zero counts.
 fn out_degrees<K: ord>(Graph<K> graph) -> map<K, int> {
     let mut counts = map<K, int>();
     for node in nodes(graph) { put(counts, node, 0); }
@@ -263,16 +281,20 @@ fn out_degrees<K: ord>(Graph<K> graph) -> map<K, int> {
     counts
 }
 
+// Count distinct nodes, including isolated keys and targets absent from the adjacency map.
 fn node_count<K: ord>(Graph<K> graph) -> int {
     list_len(nodes(graph))
 }
 
+// Count directed edges. Each undirected connection contributes two, except a self-loop
+// contributes one.
 fn edge_count<K: ord>(Graph<K> graph) -> int {
     let mut count = 0;
     for group in map_iter_values(graph.links) { count += set_len(group); }
     count
 }
 
+// List nodes with no incoming edges in key order.
 fn sources<K: ord>(Graph<K> graph) -> list<K> {
     let mut found = list<K>();
     for node, count in in_degrees(graph) {
@@ -281,6 +303,7 @@ fn sources<K: ord>(Graph<K> graph) -> list<K> {
     found
 }
 
+// List nodes with no outgoing edges in key order.
 fn sinks<K: ord>(Graph<K> graph) -> list<K> {
     let mut found = list<K>();
     for node, count in out_degrees(graph) {
@@ -289,6 +312,7 @@ fn sinks<K: ord>(Graph<K> graph) -> list<K> {
     found
 }
 
+// List nodes with neither incoming nor outgoing edges in key order.
 fn isolated<K: ord>(Graph<K> graph) -> list<K> {
     let mut found = list<K>();
     let incoming = in_degrees(graph);
@@ -298,6 +322,7 @@ fn isolated<K: ord>(Graph<K> graph) -> list<K> {
     found
 }
 
+// List direct inputs of a key in ascending order.
 fn predecessors<K: ord>(Graph<K> graph, K target) -> list<K> {
     let mut found = list<K>();
     for key, group in graph.links {
@@ -306,6 +331,7 @@ fn predecessors<K: ord>(Graph<K> graph, K target) -> list<K> {
     found
 }
 
+// Keep the requested nodes that exist and every edge with both endpoints in that selection.
 fn induced<K: ord>(Graph<K> graph, list<K> keys) -> Graph<K> {
     let mut index = map<K, set<K>>();
     let requested = set_from(keys);
@@ -317,6 +343,7 @@ fn induced<K: ord>(Graph<K> graph, list<K> keys) -> Graph<K> {
     Graph(index)
 }
 
+// Keep all nodes and edges from either graph.
 fn union<K: ord>(Graph<K> left, Graph<K> right) -> Graph<K> {
     let mut index = left.links;
     for key, group in right.links {
@@ -326,6 +353,7 @@ fn union<K: ord>(Graph<K> left, Graph<K> right) -> Graph<K> {
     Graph(index)
 }
 
+// Keep the nodes and edges common to both graphs.
 fn intersection<K: ord>(Graph<K> left, Graph<K> right) -> Graph<K> {
     let mut index = map<K, set<K>>();
     let shared = set_intersection(set_from(nodes(left)), set_from(nodes(right)));
@@ -353,6 +381,7 @@ fn layers<K: ord>(Routes<K> search) -> list<list<K>> {
     groups
 }
 
+// List nodes in discovery order through an inclusive distance limit.
 fn within<K: ord>(Routes<K> search, int limit) -> list<K> {
     let mut found = list<K>();
     for node in search.order {
@@ -387,6 +416,7 @@ fn distances_from<K: ord>(Graph<K> graph, list<K> starts) -> map<K, int> {
     distances
 }
 
+// Check whether a path exists. A node can reach itself with zero edges if it exists.
 fn reachable<K: ord>(Graph<K> graph, K start, K target) -> bool {
     if start == target { return has_node(graph, start); }
     let mut seen = set_from([start]);
@@ -446,6 +476,7 @@ fn cycle<K: ord>(Graph<K> graph) -> option<list<K>> {
     none()
 }
 
+// Return true when the directed graph has no cycle.
 fn is_acyclic<K: ord>(Graph<K> graph) -> bool {
     is_none(cycle(graph))
 }

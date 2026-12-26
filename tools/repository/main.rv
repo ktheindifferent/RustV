@@ -4,8 +4,8 @@ use std fs;
 use std process;
 use std text;
 
-// Report every missing or empty guide in one invocation. Read only named,
-// tracked documentation files and decline symbolic links and special files.
+// Report missing guides and undocumented declarations together. Read regular
+// working files using the repository-relative names from the Git index.
 fn main() -> result<unit> {
     let files = process.capture_command(path("git"), ["ls-files", "--cached", "-z"])?;
     if !files.success { return err("Run this check in a Git checkout of RustV."); }
@@ -38,7 +38,34 @@ fn main() -> result<unit> {
             push(issues, "Expected one link in docs/api/README.md · " + missing);
         }
     }
+    let mut count = 0;
+    let mut sources = 0;
+    for file in names {
+        if !library_source(file) { continue; }
+        sources += 1;
+        let ok(raw) = fs.read_regular_bounded(path(file), 4194304) else {
+            push(issues, "Unreadable library source · " + file);
+            continue;
+        };
+        let ok(code) = encoding.text(raw) else {
+            push(issues, "Invalid UTF-8 · " + file);
+            continue;
+        };
+        match declarations(code) {
+            err(why) { push(issues, file + " · " + why); }
+            ok(entries) {
+                for entry in entries {
+                    count += 1;
+                    if !entry.documented {
+                        push(issues, f"{file}:{entry.line} · Add a comment above {entry.name}.");
+                    }
+                }
+            }
+        }
+    }
+    if count == 0 { push(issues, "No library declarations found."); }
     if list_len(issues) > 0 { return err(text_join(issues, "\n")); }
+    print(f"Checked source comments on {count} declarations in {sources} library files.");
     print(f"Checked {list_len(expected)} directory guides and the API index.");
     ok(())
 }

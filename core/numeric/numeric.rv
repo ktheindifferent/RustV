@@ -4,22 +4,31 @@ use std math;
 // Complex values use rectangular coordinates. Angles are radians.
 copy struct Complex(f64 real, f64 imag);
 
+// Construct a value with real part `radius * cos(angle)` and imaginary part `radius *
+// sin(angle)`.
 fn polar(f64 radius, f64 angle) -> Complex {
     Complex(radius * math.cos64(angle), radius * math.sin64(angle))
 }
 
+// Keep the real component and negate the imaginary component.
 fn conjugate(Complex z) -> Complex { Complex(z.real, -z.imag) }
+// Measure the distance from zero using a scaled hypotenuse calculation.
 fn magnitude(Complex z) -> f64 { math.hypot64(z.real, z.imag) }
+// Get the angle from the positive real axis in the range from negative pi to pi, using the signs
+// of both components.
 fn phase(Complex z) -> f64 { math.atan2_64(z.imag, z.real) }
 
+// Add the two real parts and the two imaginary parts.
 fn complex_add(Complex a, Complex b) -> Complex {
     Complex(a.real + b.real, a.imag + b.imag)
 }
 
+// Subtract the second argument from the first, component by component.
 fn complex_sub(Complex a, Complex b) -> Complex {
     Complex(a.real - b.real, a.imag - b.imag)
 }
 
+// Multiply two complex numbers using the square of the imaginary unit equal to negative one.
 fn complex_mul(Complex a, Complex b) -> Complex {
     Complex(a.real * b.real - a.imag * b.imag, a.real * b.imag + a.imag * b.real)
 }
@@ -47,6 +56,7 @@ fn complex_div(Complex a, Complex b) -> option<Complex> {
     some(Complex(real, imag))
 }
 
+// Raise a value to a nonnegative integer power using repeated squaring.
 fn complex_pow(mut Complex z, mut int power) -> Complex {
     let mut value = Complex(1f64, 0f64);
     while power != 0 {
@@ -57,6 +67,7 @@ fn complex_pow(mut Complex z, mut int power) -> Complex {
     value
 }
 
+// Compute the exponential of a complex number.
 fn complex_exp(Complex z) -> Complex { polar(math.exp64(z.real), z.imag) }
 
 // Compute the larger component from the scaled magnitude. Recover the
@@ -76,6 +87,7 @@ fn complex_sqrt(Complex z) -> Complex {
 // Store the constant term first. The zero polynomial has no coefficients.
 eq struct Polynomial(list<f64> coefficients);
 
+// Build a polynomial from coefficients in ascending powers of x.
 fn polynomial(mut list<f64> values) -> Polynomial {
     let mut n = list_len(values);
     while n != 0 && values[n - 1] == 0f64 { n -= 1; }
@@ -83,6 +95,7 @@ fn polynomial(mut list<f64> values) -> Polynomial {
     Polynomial(values)
 }
 
+// Return the highest power with a nonzero coefficient.
 fn degree(Polynomial p) -> option<int> {
     let mut n = list_len(p.coefficients);
     while n != 0 && p.coefficients[n - 1] == 0f64 { n -= 1; }
@@ -90,6 +103,7 @@ fn degree(Polynomial p) -> option<int> {
     some(n - 1)
 }
 
+// Evaluate a polynomial at a real point in a single pass using Horner's rule.
 fn evaluate(Polynomial p, f64 x) -> f64 {
     let mut y = 0f64;
     let mut i = list_len(p.coefficients);
@@ -100,6 +114,7 @@ fn evaluate(Polynomial p, f64 x) -> f64 {
     y
 }
 
+// Evaluate a polynomial with real coefficients at a complex point.
 fn evaluate_complex(Polynomial p, Complex z) -> Complex {
     let mut value = Complex(0f64, 0f64);
     let mut i = list_len(p.coefficients);
@@ -111,6 +126,7 @@ fn evaluate_complex(Polynomial p, Complex z) -> Complex {
     value
 }
 
+// Add coefficients of matching powers.
 fn poly_add(mut Polynomial a, Polynomial b) -> Polynomial {
     for i, value in b.coefficients {
         if i < list_len(a.coefficients) { a.coefficients[i] += value; }
@@ -119,6 +135,7 @@ fn poly_add(mut Polynomial a, Polynomial b) -> Polynomial {
     polynomial(a.coefficients)
 }
 
+// Subtract the second polynomial from the first.
 fn poly_sub(mut Polynomial a, Polynomial b) -> Polynomial {
     for i, value in b.coefficients {
         if i < list_len(a.coefficients) { a.coefficients[i] -= value; }
@@ -127,6 +144,7 @@ fn poly_sub(mut Polynomial a, Polynomial b) -> Polynomial {
     polynomial(a.coefficients)
 }
 
+// Convolve the two coefficient lists.
 fn poly_mul(Polynomial a, Polynomial b) -> Polynomial {
     let n = list_len(a.coefficients);
     let m = list_len(b.coefficients);
@@ -139,6 +157,7 @@ fn poly_mul(Polynomial a, Polynomial b) -> Polynomial {
     polynomial(out)
 }
 
+// Return the quotient and remainder of polynomial long division.
 fn poly_divide(Polynomial a, Polynomial b) -> option<(Polynomial, Polynomial)> {
     let last = degree(b)?;
     for x in b.coefficients { if !math.finite64(x) { return none(); } }
@@ -162,17 +181,20 @@ fn poly_divide(Polynomial a, Polynomial b) -> option<(Polynomial, Polynomial)> {
     some((polynomial(quotient), polynomial(rest)))
 }
 
+// Differentiate term by term. The derivative of a constant is the zero polynomial.
 fn derivative(Polynomial p) -> Polynomial {
     let n = list_len(p.coefficients);
     polynomial([for i in 1..n { p.coefficients[i] * math.real(i) }])
 }
 
+// Integrate term by term, using the second argument as the new constant term.
 fn antiderivative(Polynomial p, f64 constant) -> Polynomial {
     let mut out = [constant];
     for i, x in p.coefficients { push(out, x / math.real(i + 1)); }
     polynomial(out)
 }
 
+// Compute the signed definite integral using an antiderivative.
 fn area(Polynomial p, f64 a, f64 b) -> f64 {
     let integral = antiderivative(p, 0f64);
     evaluate(integral, b) - evaluate(integral, a)
@@ -271,6 +293,7 @@ fn trapezoid(mut fn(f64) -> f64 sample, f64 lower, f64 upper, int panels) -> res
     ok(total)
 }
 
+// Apply the composite Simpson rule with a positive even panel count.
 fn simpson(mut fn(f64) -> f64 sample, f64 lower, f64 upper, int panels) -> result<f64> {
     if panels == 0 || panels % 2 != 0 { return err("Simpson needs a positive even panel count"); }
     let span = upper - lower;

@@ -4,91 +4,112 @@ fn zip<T, U>(option<T> left, option<U> right) -> option<(T, U)> {
     some((left?, right?))
 }
 
+// Split `some((a, b))` into `(some(a), some(b))`.
 fn unzip<T, U>(option<(T, U)> pair) -> (option<T>, option<U>) {
     let some((first, second)) = pair else { return (none(), none()); };
     (some(first), some(second))
 }
 
+// Turn `list<option<T>>` into `option<list<T>>`.
 fn collect<T>(list<option<T>> items) -> option<list<T>> {
     let mut values = list<T>();
     for item in items { push(values, item?); }
     some(values)
 }
 
+// Turn `some(x)` into `some(transform(x))`. A `none()` passes through.
 fn map<T, U>(option<T> value, fn(T) -> U transform) -> option<U> {
     some(transform(value?))
 }
 
+// Pass a present value to a function returning another option.
 fn and_then<T, U>(option<T> value, fn(T) -> option<U> next) -> option<U> {
     next(value?)
 }
 
+// Keep a present value when the test returns true.
 fn filter<T>(option<T> value, fn(T) -> bool keep) -> option<T> {
     if keep(value?) { value } else { none() }
 }
 
+// Combine two present values in left-to-right order.
 fn zip_with<T, U, V>(option<T> left, option<U> right, fn(T, U) -> V combine) -> option<V> {
     some(combine(left?, right?))
 }
 
+// Return true when there is a value and it passes the test.
 fn is_some_and<T>(option<T> value, fn(T) -> bool test) -> bool {
     if let some(item) = value { return test(item); }
     false
 }
 
+// Return true for a missing value. Otherwise return the test result.
 fn is_none_or<T>(option<T> value, fn(T) -> bool test) -> bool {
     if let some(item) = value { return test(item); }
     true
 }
 
+// Keep a present option.
 fn or_else<T>(option<T> value, fn() -> option<T> fallback) -> option<T> {
     if is_some(value) { return value; }
     fallback()
 }
 
+// Return the contained value.
 fn unwrap_or_else<T>(option<T> value, fn() -> T fallback) -> T {
     if let some(item) = value { return item; }
     fallback()
 }
 
+// Turn `some(x)` into `ok(x)`.
 fn ok_or_else<T, E>(option<T> value, fn() -> E failure) -> result<T, E> {
     if let some(item) = value { return ok(item); }
     err(failure())
 }
 
+// Remove one layer from `option<option<T>>`. The inner value survives only if both layers are
+// present.
 fn flatten<T>(option<option<T>> value) -> option<T> { value? }
 
+// Move a result outside an option.
 fn transpose<T, E>(option<result<T, E>> value) -> result<option<T>, E> {
     if let some(item) = value { return ok(some(item?)); }
     ok(none())
 }
 
+// Return the result of the zero-argument callback for absence or the one-argument callback for
+// presence.
 fn fold<T, U>(option<T> value, fn() -> U absent, fn(T) -> U present) -> U {
     if let some(item) = value { return present(item); }
     absent()
 }
 
+// Transform a present value or return the supplied fallback.
 fn map_or<T, U>(option<T> value, U fallback, fn(T) -> U transform) -> U {
     if let some(item) = value { return transform(item); }
     fallback
 }
 
+// Visit a present value once and return the original option.
 fn inspect<T>(option<T> value, fn(T) -> unit visit) -> option<T> {
     if let some(item) = value { visit(item); }
     value
 }
 
+// Return true when the option contains a value equal to the second argument.
 fn contains<T: eq>(option<T> value, T expected) -> bool {
     if let some(item) = value { return item == expected; }
     false
 }
 
+// Return the only present input. Return `none()` if both or neither are present.
 fn xor<T>(option<T> left, option<T> right) -> option<T> {
     if is_none(left) { return right; }
     if is_none(right) { return left; }
     none()
 }
 
+// Return the only present input or combine both in left-to-right order.
 fn merge_with<T>(option<T> left, option<T> right, fn(T, T) -> T combine) -> option<T> {
     if let some(a) = left {
         if let some(b) = right { return some(combine(a, b)); }
@@ -97,20 +118,24 @@ fn merge_with<T>(option<T> left, option<T> right, fn(T, T) -> T combine) -> opti
     right
 }
 
+// Return a triple when all three inputs are present.
 fn zip3<A, B, C>(option<A> first, option<B> second, option<C> third) -> option<(A, B, C)> {
     some((first?, second?, third?))
 }
 
+// Split a present triple into three options. An absent triple returns three absent values.
 fn unzip3<A, B, C>(option<(A, B, C)> triple) -> (option<A>, option<B>, option<C>) {
     if let some((a, b, c)) = triple { return (some(a), some(b), some(c)); }
     (none(), none(), none())
 }
 
+// Transform a present value with a fallible function.
 fn try_map<T, U, E>(option<T> value, fn(T) -> result<U, E> transform) -> result<option<U>, E> {
     if let some(item) = value { return ok(some(transform(item)?)); }
     ok(none())
 }
 
+// Keep a value when the fallible predicate returns true.
 fn try_filter<T, E>(option<T> value, fn(T) -> result<bool, E> test) -> result<option<T>, E> {
     if let some(item) = value {
         if !test(item)? { return ok(none()); }
@@ -118,6 +143,7 @@ fn try_filter<T, E>(option<T> value, fn(T) -> result<bool, E> test) -> result<op
     ok(value)
 }
 
+// Call the fallible combiner only if both inputs are present.
 fn try_zip_with<A, B, C, E>(option<A> left, option<B> right, fn(A, B) -> result<C, E> combine) -> result<option<C>, E> {
     if let some(a) = left {
         if let some(b) = right { return ok(some(combine(a, b)?)); }
@@ -125,17 +151,20 @@ fn try_zip_with<A, B, C, E>(option<A> left, option<B> right, fn(A, B) -> result<
     ok(none())
 }
 
+// Return the first present value, or `none()` when the input is empty or entirely absent.
 fn first_some<T>(list<option<T>> values) -> option<T> {
     for value in values { if is_some(value) { return value; } }
     none()
 }
 
+// Collect every present payload in its original order.
 fn compact<T>(list<option<T>> values) -> list<T> {
     let mut output = list<T>();
     for let some(item) in values { push(output, item); }
     output
 }
 
+// Return the index and payload of every present entry as a list of pairs.
 fn indexed<T>(list<option<T>> values) -> list<(int, T)> {
     let mut output = list<(int, T)>();
     for index, value in values {
@@ -144,6 +173,7 @@ fn indexed<T>(list<option<T>> values) -> list<(int, T)> {
     output
 }
 
+// Return the indices of absent entries in ascending order.
 fn missing<T>(list<option<T>> values) -> list<int> {
     let mut output = list<int>();
     for index, value in values { if is_none(value) { push(output, index); } }

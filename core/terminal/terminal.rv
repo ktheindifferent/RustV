@@ -4,6 +4,7 @@ use std env;
 use std io;
 use std text as utf8;
 
+// Parse a hexadecimal color into a terminal true-color sequence.
 fn _hex_color(text name) -> option<text> {
     // Preserve the legacy two-byte channel parser's optional plus sign.
     // Reject malformed non-ASCII input before slicing into any character.
@@ -21,6 +22,7 @@ fn _hex_color(text name) -> option<text> {
     some(f"\x1b[38;2;{red};{green};{blue}m")
 }
 
+// Look up a color name and return its ANSI foreground escape sequence.
 fn foreground(text name) -> option<text> {
     if utf8.byte_len(name) == 7 && text_byte_at(name, 0) == 35 { return _hex_color(name); }
     let code = match name {
@@ -45,6 +47,7 @@ fn foreground(text name) -> option<text> {
     some(f"\x1b[{code}m")
 }
 
+// Return the escape sequence that restores the terminal’s default foreground.
 fn reset_foreground() -> text { "\x1b[39m" }
 
 // The numeric API has always used three decimal positions per channel.
@@ -57,11 +60,13 @@ fn rgb(int red, int green, int blue) -> result<text> {
 
 struct Colors(bool basic, bool palette, bool truecolor);
 
+// Check whether a named environment option exists and differs from zero.
 fn _enabled(text name) -> bool {
     if let some(value) = env.get(name) { return value != "0"; }
     false
 }
 
+// Detect supported continuous integration environments for terminal color.
 fn _ci() -> bool {
     let label = option_unwrap_or(env.get("CI"), "");
     if label == "1" || label == "true" || label == "woodpecker" { return true; }
@@ -83,6 +88,7 @@ fn _ci() -> bool {
     false
 }
 
+// Interpret explicit color overrides as a terminal capability level.
 fn _forced() -> int {
     if let some(value) = env.get("FORCE_COLOR") {
         if value == "false" { return 0; }
@@ -93,6 +99,7 @@ fn _forced() -> int {
     0
 }
 
+// Resolve color capability from overrides, attachment and environment.
 fn _level(bool attached) -> int {
     let forced = _forced();
     if forced != 0 { return forced; }
@@ -111,17 +118,23 @@ fn _level(bool attached) -> int {
     0
 }
 
+// Translate the chosen color level into individual capability flags.
 fn _colors(bool attached) -> Colors {
     let level = _level(attached);
     Colors(level > 0, level >= 2, level >= 3)
 }
 
+// Inspect standard output and return the `basic`, `palette` (256 colors) and `truecolor`
+// capability flags.
 fn stdout_colors() -> Colors { _colors(io.stdout_terminal()) }
+// Inspect color support for standard error independently of stdout.
 fn stderr_colors() -> Colors { _colors(io.stderr_terminal()) }
 
 struct Size(int columns, int rows);
+// Ask the host for the dimensions of the selected terminal stream.
 host fn dimensions(int stream) -> option<(int, int)>;
 
+// Read the terminal dimensions in character cells as `columns` and `rows`.
 fn size() -> option<Size> {
     // Prefer stdout, then stderr and finally stdin. A newly attached
     // terminal may still report a zero dimension. Try the next stream.

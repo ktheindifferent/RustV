@@ -6,7 +6,9 @@ use std bytes as buf;
 use std math;
 use std text as utf8;
 
+// Expose a text field as bytes for statistical processing.
 host fn text_data(text value) -> bytes;
+// Compute the median of the collected floating-point samples.
 host fn sample_median(list<f64> samples) -> result<f64>;
 
 const _EMPTY = 0;
@@ -24,6 +26,7 @@ struct Column(text kind, int count, int missing, option<int> min_length, option<
               option<f64> variance, option<f64> stddev, option<f64> median, option<bytes> mode,
               option<int> distinct);
 
+// Initialize a column cell without observations or frequencies.
 fn _empty_cell() -> _Cell {
     _Cell(_EMPTY, 0, none(), none(), none(), none(), _zero_sum(), empty_moments(),
           list<f64>(), map<bytes, int>())
@@ -50,6 +53,7 @@ fn _trim_field(bytes field) -> bytes {
     field[start..stop]
 }
 
+// Classify an input field and update the cell's tracked statistics.
 fn _observe(mut _Cell cell, bytes input, _Options spec) -> _Cell {
     let field = if spec.trim { _trim_field(input) } else { input };
     let size = buf.len(field);
@@ -94,6 +98,7 @@ fn _observe(mut _Cell cell, bytes input, _Options spec) -> _Cell {
     cell
 }
 
+// Combine partial cells and their optional frequency data.
 fn _combine_cells(mut _Cell a, _Cell b) -> _Cell {
     if b.kind > a.kind { a.kind = b.kind; }
     a.missing += b.missing;
@@ -115,6 +120,7 @@ fn _combine_cells(mut _Cell a, _Cell b) -> _Cell {
     a
 }
 
+// Convert accumulated field statistics into a column summary.
 fn _column(_Cell cell, _Options spec) -> result<Column> {
     let mut kind = "empty";
     let mut count = 0;

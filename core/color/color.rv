@@ -6,22 +6,30 @@ use std math;
 copy struct Value(private f64 h, private f64 s, private f64 l, private f64 a);
 copy struct _Channels(f64 r, f64 g, f64 b);
 
+// Clamp one normalized component to the closed unit interval.
 fn _unit(f64 x) -> f64 {
     math.max64(0f64, math.min64(1f64, x))
 }
 
+// Wrap a signed component into one period starting at zero.
 fn _wrap(f64 x, f64 period) -> f64 {
     (x % period + period) % period
 }
 
+// Normalize hue, saturation, lightness and alpha while preserving an explicit hue of 360
+// degrees.
 fn _hsl(f64 hue, f64 saturation, f64 lightness, f64 alpha) -> Value {
     let h = if hue == 360f64 { hue } else { _wrap(hue, 360f64) };
     Value(h, _unit(saturation), _unit(lightness), _unit(alpha))
 }
 
+// Cap an unsigned channel at the largest byte value.
 fn _byte(int x) -> int { if x > 255 { 255 } else { x } }
+// Scale a normalized channel to a byte and round to the nearest level with saturation.
 fn _rounded(f64 x) -> int { _byte(math.saturating_int64(math.round64(x * 255f64))) }
 
+// Convert red, green and blue byte intensities to hue, saturation and lightness and retain
+// alpha.
 fn _rgb(int r, int g, int b, f64 alpha) -> Value {
     let red = math.real(r);
     let green = math.real(g);
@@ -43,19 +51,25 @@ fn _rgb(int r, int g, int b, f64 alpha) -> Value {
     _hsl(hue * 60f64, saturation, light, alpha)
 }
 
+// Create an opaque color from unsigned red, green and blue channels.
 fn rgb(int red, int green, int blue) -> Value {
     _rgb(_byte(red), _byte(green), _byte(blue), 1f64)
 }
 
+// Construct a neutral gray at a chosen lightness between zero and one, from black to white.
 fn gray(f64 lightness) -> Value { _hsl(0f64, 0f64, lightness, 1f64) }
 
+// Extract the low three packed RGB bytes and attach the supplied opacity.
 fn _unpack(int word, f64 alpha) -> Value {
     _rgb((word >> 16) & 255, (word >> 8) & 255, word & 255, alpha)
 }
 
+// Read the low 24 bits of an integer in `0xRRGGBB` order and set the color to opaque.
 fn from_rgb(int rgb) -> Value { _unpack(rgb, 1f64) }
+// Read the low 32 bits in `0xRRGGBBAA` order. The least significant byte is alpha.
 fn from_rgba(int rgba) -> Value { _unpack(rgba >> 8, math.real(rgba & 255) / 255f64) }
 
+// Resolve the hue sector and return normalized RGB channels.
 fn _channels(Value value) -> _Channels {
     let sector = value.h / 60f64;
     let width = (1f64 - math.abs64(2f64 * value.l - 1f64)) * value.s;
@@ -70,17 +84,21 @@ fn _channels(Value value) -> _Channels {
     _Channels(hi, lo, mid)
 }
 
+// Convert the RGB channels to an integer in `0xRRGGBB` order, discarding alpha.
 fn packed(Value value) -> int {
     let c = _channels(value);
     (_rounded(c.r) << 16) | (_rounded(c.g) << 8) | _rounded(c.b)
 }
 
+// Pack all four channels as `0xRRGGBBAA` for image pixels.
 fn packed_rgba(Value value) -> int { (packed(value) << 8) | _rounded(value.a) }
 
+// Compare exact opacity and the packed color representation.
 fn _equal(Value first, Value second) -> bool {
     first.a == second.a && packed(first) == packed(second)
 }
 
+// Format a value as lowercase hexadecimal with a leading hash.
 fn hex(Value value) -> text {
     let word = packed(value);
     if value.a == 1f64 { return f"#{word:06x}"; }
@@ -88,6 +106,7 @@ fn hex(Value value) -> text {
     f"#{word:06x}{alpha:02x}"
 }
 
+// Rotate hue by a number of degrees around the color wheel.
 fn rotate(Value value, f64 degrees) -> Value {
     if !math.finite64(degrees) { return value; }
     // Keep the original hue even when the rotation is too large for
@@ -96,51 +115,63 @@ fn rotate(Value value, f64 degrees) -> Value {
     _hsl(value.h + delta, value.s, value.l, value.a)
 }
 
+// Return the hue opposite the supplied color, equivalent to a 180-degree rotation.
 fn complement(Value value) -> Value { rotate(value, 180f64) }
 
+// Increase HSL lightness by the supplied fractional amount.
 fn lighten(Value value, f64 amount) -> Value {
     _hsl(value.h, value.s, value.l + amount, value.a)
 }
 
+// Decrease HSL lightness by a fractional amount.
 fn darken(Value value, f64 amount) -> Value { lighten(value, -amount) }
 
+// Increase HSL saturation by a fractional amount.
 fn saturate(Value value, f64 amount) -> Value {
     _hsl(value.h, value.s + amount, value.l, value.a)
 }
 
+// Reduce HSL saturation by a fractional amount.
 fn desaturate(Value value, f64 amount) -> Value { saturate(value, -amount) }
 
+// Estimate brightness using weighted RGB channels.
 fn brightness(Value value) -> f64 {
     let c = _channels(value);
     (299f64 * c.r + 587f64 * c.g + 114f64 * c.b) / 1000f64
 }
 
+// Decode an sRGB channel to linear intensity using the caller's transfer cutoff.
 fn _linear(f64 x, f64 cutoff) -> f64 {
     if x <= cutoff { return x / 12.92f64; }
     math.pow64((x + 0.055f64) / 1.055f64, 2.4f64)
 }
 
+// Compute relative luminance from the RGB channels.
 fn luminance(Value value) -> f64 {
     let c = _channels(value);
     0.2126f64 * _linear(c.r, 0.03928f64) + 0.7152f64 * _linear(c.g, 0.03928f64) +
         0.0722f64 * _linear(c.b, 0.03928f64)
 }
 
+// Compute a relative-luminance contrast ratio for two colors.
 fn contrast(Value first, Value second) -> f64 {
     let a = luminance(first);
     let b = luminance(second);
     (math.max64(a, b) + 0.05f64) / (math.min64(a, b) + 0.05f64)
 }
 
+// Choose a black or white foreground for a background color.
 fn text_color(Value background) -> Value {
     if luminance(background) > 0.179f64 { gray(0f64) } else { gray(1f64) }
 }
 
+// Composite one foreground channel over the background and normalize by the combined opacity.
 fn _over(f64 back, f64 behind, f64 front, f64 above, f64 alpha) -> int {
     let blend = math.real(_rounded(front)) * above + math.real(_rounded(back)) * behind * (1f64 - above);
     _byte(math.saturating_int64(blend / alpha))
 }
 
+// Place the second color over the first, accounting for alpha.
 fn composite(Value backdrop, Value source) -> Value {
     let back = _channels(backdrop);
     let front = _channels(source);

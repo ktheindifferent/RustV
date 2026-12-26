@@ -9,6 +9,7 @@ copy struct PmTimer(int port, int bits, int frequency, private bool extended);
 copy struct Tick(bool first, bool ready, int now, int deadline, int late, int count, private int sequence);
 copy struct Alarm(private bool stop, private int value);
 
+// Start an unsigned 2–32 bit counter at a known count and an origin in nanoseconds.
 fn clock_start(int bits, int frequency, int count, int origin) -> option<Clock> {
     if bits < 2 || bits > 32 || frequency == 0 || frequency > 1000000000 || count >= (1 << bits) {
         return none();
@@ -16,11 +17,14 @@ fn clock_start(int bits, int frequency, int count, int origin) -> option<Clock> 
     some(Clock(bits,frequency,count,origin,0))
 }
 
+// Validate timer width, frequency and counter value.
 fn _clock_valid(Clock c) -> bool {
     c.bits >= 2 && c.bits <= 32 && c.frequency != 0 && c.frequency <= 1000000000 &&
         c.fraction < c.frequency && c.count < (1 << c.bits)
 }
 
+// Extend a reading modulo the counter width. The floor of the total elapsed time since the
+// origin is added to the origin.
 fn clock_sample(Clock c, int count) -> option<Clock> {
     if !_clock_valid(c) { return none(); }
     let cycle = 1 << c.bits;
@@ -77,7 +81,9 @@ fn pm_timer(native.View table) -> option<PmTimer> {
     some(PmTimer(port,bits,3579545,extended))
 }
 
+// Request a callback at or after this absolute nanosecond deadline.
 fn wake_at(int deadline) -> Alarm { Alarm(false,deadline) }
+// Request termination with status 0 through 127.
 fn timer_stop(int status) -> Alarm { Alarm(true,status) }
 
 // The timer trampoline owns these 64 bytes across calls. No caller
@@ -92,6 +98,7 @@ fn timer_open(native.Buffer state, native.View table) -> option<int> {
     some((1 << 32) | (source.bits << 16) | source.port)
 }
 
+// Recover a checked clock from the saved timer record.
 fn _timer_clock(native.View state) -> option<Clock> {
     if native.length(state) < 64 || !native.equal(native.slice(state,0,8),b"RVTIME01") { return none(); }
     let bits = native.u64(state,8);
@@ -101,6 +108,7 @@ fn _timer_clock(native.View state) -> option<Clock> {
     some(c)
 }
 
+// Accept a masked counter reading and produce one event.
 fn timer_sample(native.Buffer state, int count) -> option<Tick> {
     let data = native.view(state);
     let some(c) = _timer_clock(data) else { return none(); };
@@ -119,6 +127,7 @@ fn timer_sample(native.Buffer state, int count) -> option<Tick> {
     some(Tick(seq == 0,now >= deadline,now,deadline,late,count,seq+1))
 }
 
+// Validate the event against the same handoff record and apply its alarm.
 fn timer_control(native.Buffer state, Tick event, Alarm reply) -> option<int> {
     let data = native.view(state);
     let some(c) = _timer_clock(data) else { return none(); };

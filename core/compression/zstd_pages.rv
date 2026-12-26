@@ -5,6 +5,7 @@ use native;
 
 copy struct ZstdSize(bool valid, bool known, int size);
 
+// Inspect a frame header and distinguish invalid, unspecified and known content sizes.
 export fn zstd_content_size(native.View data) -> ZstdSize {
     let invalid = ZstdSize(false, false, 0);
     if native.length(data) < 5 { return invalid; }
@@ -21,6 +22,8 @@ export fn zstd_content_size(native.View data) -> ZstdSize {
     ZstdSize(true, width != 0, if width == 2 { n + 256 } else { n })
 }
 
+// Bound the encoded size of a page including its block headers, returning zero for oversized
+// inputs.
 export fn zstd_page_bound(int size) -> int {
     // Parquet page lengths are signed 32-bit fields. Allow a complete
     // raw block at every step, the frame header and three scratch bytes.
@@ -29,6 +32,7 @@ export fn zstd_page_bound(int size) -> int {
     size + 3 * blocks + 13
 }
 
+// Write the frame magic, descriptor and known page size.
 fn _page_header(native.Buffer output, int size) -> int {
     _put(output, 0, 0xfd2fb528, 4);
     if size < 256 {
@@ -47,6 +51,7 @@ fn _page_header(native.Buffer output, int size) -> int {
     10
 }
 
+// Encode one page as a complete Zstandard frame within the provided output space.
 export fn zstd_pack_page(native.View input, native.Buffer output, native.Buffer work,
                          int level) -> int {
     let size = native.length(input);

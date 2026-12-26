@@ -20,19 +20,23 @@ eq struct Header(text id, int sector_size, int sectors, int first, int last,
 eq struct Drive(private bytes data, private Header info, private list<Partition> entries);
 eq struct _Copy(text id, int first, int last, int slots, int width, bytes table, list<Partition> entries);
 
+// Read a little-endian disk field, using zero when the requested bytes are absent.
 fn _read(bytes data, int at, int width) -> int {
     option_unwrap_or(encoding.read_uint_le(data, at, width), 0)
 }
 
+// Construct a patch for the specified low bytes of a little-endian integer.
 fn _field(int at, int n, int width) -> b.Patch {
     b.Patch(at, encoding.u64_le(n)[..width])
 }
 
+// Check sector size and count against the maximum image byte budget.
 fn _geometry(int sector_size, int count) -> bool {
     _disk_sector(sector_size) &&
         count != 0 && count <= MAX_IMAGE / sector_size
 }
 
+// Require a whole number of sectors and return the image's sector count.
 fn _size(bytes data, int sector_size) -> result<int> {
     if !_geometry(sector_size, 1) || buf.len(data) % sector_size != 0 ||
         !_geometry(sector_size, buf.len(data) / sector_size) {
@@ -41,6 +45,7 @@ fn _size(bytes data, int sector_size) -> result<int> {
     ok(buf.len(data) / sector_size)
 }
 
+// Read whole sectors from a nonempty image up to 128 MiB.
 fn sectors(bytes data, int sector_size, int start, int count) -> result<bytes> {
     let n = _size(data, sector_size)?;
     if start > n || count > n - start { return err("sector range outside image"); }
@@ -54,6 +59,7 @@ fn _swap(bytes data) -> bytes {
         data[12], data[13], data[14], data[15]]), b"")
 }
 
+// Convert a GUID in hyphenated 8-4-4-4-12 hexadecimal form to 16 bytes in EFI field order.
 fn encode_guid(text id) -> result<bytes> {
     if text.byte_len(id) != 36 { return err("expected a 36-byte GUID"); }
     let data = encoding.bytes(id);
@@ -65,6 +71,7 @@ fn encode_guid(text id) -> result<bytes> {
     ok(_swap(raw))
 }
 
+// Read exactly 16 bytes in EFI field order and return a lowercase hyphenated GUID.
 fn decode_guid(bytes data) -> result<text> {
     if buf.len(data) != 16 { return err("expected a 16-byte GUID"); }
     let raw = _swap(data);
@@ -72,8 +79,10 @@ fn decode_guid(bytes data) -> result<text> {
         encoding.hex(raw[6..8]) + "-" + encoding.hex(raw[8..10]) + "-" + encoding.hex(raw[10..]))
 }
 
+// Return the EFI System Partition type identifier.
 fn efi_type() -> text { SYSTEM_ID }
 
+// Read up to four nonoverlapping primary MBR entries and check statuses and extents.
 fn mbr(bytes data, int sector_size) -> result<list<Legacy>> {
     let count = _size(data, sector_size)?;
     if _read(data, 510, 2) != 0xaa55 { return err("missing MBR signature"); }
@@ -94,6 +103,7 @@ fn mbr(bytes data, int sector_size) -> result<list<Legacy>> {
     ok(result_entries)
 }
 
+// Check the protective MBR for the expected single inactive partition.
 fn _protective(bytes data, int sector_size, int count) -> bool {
     if let ok(entries) = mbr(data, sector_size) {
         return list_len(entries) == 1 && entries[0].kind == 238 && entries[0].start == 1 &&
@@ -102,12 +112,14 @@ fn _protective(bytes data, int sector_size, int count) -> bool {
     false
 }
 
+// Decode the partition name up to its UTF-16 terminator and reject malformed text.
 fn _name(bytes data) -> result<text> {
     let mut end = 0;
     while end < buf.len(data) && _read(data, end, 2) != 0 { end += 2; }
     option_ok_or(encoding.decode_utf16(data[..end], true, 108), "invalid UTF-16LE partition name")
 }
 
+// Encode a partition label within the GPT name field's byte and code unit limits.
 fn _encoded_name(text name) -> result<bytes> {
     if text.byte_len(name) > 108 { return err("partition name exceeds 36 UTF-16 units"); }
     let units = unicode.utf16(name);
@@ -122,6 +134,7 @@ fn _encoded_name(text name) -> result<bytes> {
     option_ok_or(buf.from_octets(raw), "invalid partition name")
 }
 
+// Check partition identifiers, usable bounds and nonoverlapping sector ranges.
 fn _ranges(list<Partition> parts, int first, int last) -> result<unit> {
     let mut ids = set<text>();
     let mut end = first;
@@ -139,6 +152,7 @@ fn _ranges(list<Partition> parts, int first, int last) -> result<unit> {
     ok(())
 }
 
+// Read occupied GPT table slots and validate the resulting partition ranges.
 fn _read_table(bytes raw, int slots, int width, int first, int last) -> result<list<Partition>> {
     let mut entries = list<Partition>();
     let unused = b"\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
@@ -157,6 +171,7 @@ fn _read_table(bytes raw, int slots, int width, int first, int last) -> result<l
     ok(entries)
 }
 
+// Parse and verify the primary or backup GPT header and its associated entry array.
 fn _parse_copy(bytes data, int block, int count, bool primary) -> result<_Copy> {
     let here = if primary { 1 } else { count - 1 };
     let head = sectors(data, block, here, 1)?;
@@ -183,6 +198,8 @@ fn _parse_copy(bytes data, int block, int count, bool primary) -> result<_Copy> 
     ok(_Copy(id, first, last, slots, width, raw, entries))
 }
 
+// Validate both GPT 1.0 headers, their sector bounds, table checksums, partition spans,
+// identifiers and UTF-16 names.
 fn parse(bytes data, int sector_size) -> result<Drive> {
     let n = _size(data, sector_size)?;
     if n < 4 + 2 * (TABLE_BYTES / sector_size) { return err("image is too small for GPT"); }
@@ -210,10 +227,13 @@ fn parse(bytes data, int sector_size) -> result<Drive> {
     ok(Drive(data, info, table.entries))
 }
 
+// Return the layout and status of the primary GPT, backup GPT and protective MBR.
 fn header(Drive image) -> Header { image.info }
 
+// List occupied entries in slot order. Empty slots are skipped.
 fn partitions(Drive image) -> list<Partition> { image.entries }
 
+// Read the complete partition in the numbered slot, including unused space.
 fn content(Drive image, int slot) -> result<bytes> {
     for part in image.entries {
         if part.slot == slot {
@@ -223,6 +243,7 @@ fn content(Drive image, int slot) -> result<bytes> {
     err("partition slot is empty or out of range")
 }
 
+// Assemble a GPT header and patch its checksum after the remaining fields are set.
 fn _gpt_header(int block, int here, int other, int first, int last, bytes id,
     int table_at, int checksum) -> result<bytes> {
     let h = b.build(92, 0, [
@@ -234,6 +255,7 @@ fn _gpt_header(int block, int here, int other, int first, int last, bytes id,
     b.build(block, 0, [b.Patch(0, b.patch(h, [_field(16, _crc(h), 4)])?)])
 }
 
+// Build the protective master boot record with its partition entry and boot signature.
 fn _mbr(int block, int count) -> result<bytes> {
     // Conventional CHS 0/0/2 at LBA 1. Saturate the ending CHS field.
     b.build(block, 0, [
@@ -242,6 +264,7 @@ fn _mbr(int block, int count) -> result<bytes> {
     ])
 }
 
+// Write a protective MBR, two GPTs with matching CRC-32 checksums and the supplied volumes.
 fn build(int sector_size, int count, text id, list<Volume> volumes) -> result<bytes> {
     if !_geometry(sector_size, count) || count < 4 + 2 * (TABLE_BYTES / sector_size) ||
         list_len(volumes) > 128 { return err("invalid GPT image dimensions"); }

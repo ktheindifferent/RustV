@@ -6,6 +6,7 @@ use native;
 copy struct _Gif(int w, int h, int x, int y, int width, int height, bool interlaced,
                  int palette, int colors, int transparent, int bits, int start);
 
+// Skip a terminated sequence of GIF data sub-blocks.
 fn _gif_skip(native.View data, mut int pos) -> result<int> {
     while pos < native.length(data) {
         let n = native.u8(data, pos);
@@ -16,6 +17,7 @@ fn _gif_skip(native.View data, mut int pos) -> result<int> {
     err("truncated GIF sub-blocks")
 }
 
+// Parse the GIF screen, extensions and first image descriptor.
 fn _gif_layout(native.View data) -> result<_Gif> {
     if native.length(data) < 13 || (!_prefix(data, b"GIF87a") && !_prefix(data, b"GIF89a")) {
         return err("invalid GIF header");
@@ -62,6 +64,7 @@ fn _gif_layout(native.View data) -> result<_Gif> {
             transparent, bits, pos + 1))
 }
 
+// Map an interlaced scanline to its destination row.
 fn _gif_row(mut int line, int height) -> int {
     let a = (height + 7) / 8;
     if line < a { return line * 8; }
@@ -74,6 +77,7 @@ fn _gif_row(mut int line, int height) -> int {
     (line - c) * 2 + 1
 }
 
+// Resolve a palette entry while honoring the transparent color index.
 fn _gif_sample(native.View data, native.Buffer out, _Gif t, int at, int color) -> bool {
     if color == t.transparent { return true; }
     if color >= t.colors { return false; }
@@ -139,6 +143,7 @@ fn _gif_codes(native.View data, native.Buffer out, native.Buffer work, _Gif t) -
     }
 }
 
+// Decode GIF image data onto the logical screen.
 fn _read_gif(native.View data) -> result<image> {
     let info = _gif_layout(data)?;
     canvas(info.w, info.h, |out| {

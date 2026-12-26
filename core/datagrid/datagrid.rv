@@ -17,6 +17,8 @@ eq struct Grid(private list<Column> fields, private list<layout.Rect> boxes, pri
     private bool focus, private option<Cell> hover, private option<Cell> action,
     private option<int> pressed, private bool drag, private option<int> grab, private int origin);
 
+// Supply a valid rectangle, a common height for headers and body rows, 1 to 256 columns and a
+// row count.
 fn create(layout.Rect bounds, int height, list<Column> fields, int count) -> result<Grid> {
     if !layout.valid(bounds) || bounds.width < 17 || height < 2 || height > bounds.height / 2 {
         return err("grid needs a heading, a row and a scrollbar");
@@ -31,19 +33,33 @@ fn create(layout.Rect bounds, int height, list<Column> fields, int count) -> res
         none(), none(), none(), false, none(), none(), none(), false, none(), 0))
 }
 
+// Return the column descriptions in display order.
 fn columns(Grid g) -> list<Column> { g.fields }
+// Return the header rectangles, one per column.
 fn headers(Grid g) -> list<layout.Rect> { g.boxes }
+// Check whether keyboard commands apply to this grid.
 fn focused(Grid g) -> bool { g.focus }
+// Read the data cell beneath the latest pointer sample.
 fn hovered(Grid g) -> option<Cell> { g.hover }
+// Return the moving end of the selection.
 fn active(Grid g) -> option<Cell> { g.cursor }
+// Read the Enter or Space action for this step.
 fn opened(Grid g) -> option<Cell> { g.action }
+// Read the current sort request. When using a row index, derive every new permutation from the
+// same source order to keep ties predictable.
 fn sorting(Grid g) -> option<Sort> { g.sorting }
+// Check for a heading press, range drag or captured scrollbar thumb.
 fn captured(Grid g) -> bool { g.drag || is_some(g.pressed) || is_some(g.grab) }
 
+// Pick the smaller of two grid bounds.
 fn _min(int a, int b) -> int { if a < b { a } else { b } }
+// Pick the larger of two grid bounds.
 fn _max(int a, int b) -> int { if a > b { a } else { b } }
+// Return the last scroll origin, clamping to zero when all rows fit.
 fn _last(Grid g) -> int { math.saturating_sub(g.count, g.capacity) }
 
+// Read the selected rectangle. The end positions are exclusive even when the user drags left or
+// up.
 fn selected(Grid g) -> option<Region> {
     let a = g.anchor?;
     let b = g.cursor?;
@@ -51,6 +67,7 @@ fn selected(Grid g) -> option<Region> {
         _min(a.column, b.column), _max(a.column, b.column) + 1))
 }
 
+// Check whether a selection contains the given cell.
 fn includes(Region area, Cell cell) -> bool {
     cell.row >= area.first_row && cell.row < area.end_row &&
         cell.column >= area.first_column && cell.column < area.end_column
@@ -65,6 +82,7 @@ fn _scale(int value, int span, int total) -> int {
     if rest >= total - total / 2 { q + 1 } else { q }
 }
 
+// Return the visible interval `first..end`, dimensions and scrollbar geometry.
 fn window(Grid g) -> Window {
     let box = g.bounds;
     let track = layout.Rect(box.x + (box.width - 16), box.y + g.height, 16, g.capacity * g.height);
@@ -80,6 +98,7 @@ fn window(Grid g) -> Window {
         g.first + _min(g.count - g.first, g.capacity), track, thumb)
 }
 
+// Return the pixel rectangle for a visible data cell.
 fn bounds(Grid g, Cell cell) -> option<layout.Rect> {
     if cell.row >= g.count || cell.row < g.first || cell.row - g.first >= g.capacity ||
         cell.column >= list_len(g.fields) { return none(); }
@@ -87,6 +106,7 @@ fn bounds(Grid g, Cell cell) -> option<layout.Rect> {
     some(layout.Rect(head.x, head.y + (cell.row - g.first + 1) * g.height, head.width, head.height))
 }
 
+// Return the displayed cell at this point.
 fn hit(Grid g, int x, int y) -> option<Cell> {
     if !layout.contains(g.bounds, x, y) { return none(); }
     let row = (y - g.bounds.y) / g.height;
@@ -95,6 +115,7 @@ fn hit(Grid g, int x, int y) -> option<Cell> {
     some(Cell(g.first + (row - 1), column))
 }
 
+// Release pointer capture and clear pressed, drag and hover state.
 fn _cancel(mut Grid g) -> Grid {
     g.pressed = none();
     g.drag = false;
@@ -105,11 +126,14 @@ fn _cancel(mut Grid g) -> Grid {
     g
 }
 
+// Set keyboard focus and release any pointer capture.
 fn focus(mut Grid g, bool enabled) -> Grid {
     g.focus = enabled;
     _cancel(g)
 }
 
+// Move the selection to a cell, keeping the anchor when extending and scrolling the cursor into
+// view.
 fn _choose(mut Grid g, Cell cell, bool extend) -> Grid {
     if !extend || is_none(g.anchor) { g.anchor = some(cell); }
     g.cursor = some(cell);
@@ -121,17 +145,20 @@ fn _choose(mut Grid g, Cell cell, bool extend) -> Grid {
     g
 }
 
+// Select a cell and reveal it. Pass true to extend from the previous anchor.
 fn select(Grid g, Cell cell, bool extend) -> result<Grid> {
     if cell.row >= g.count || cell.column >= list_len(g.fields) { return err("cell outside grid"); }
     ok(_choose(_cancel(g), cell, extend))
 }
 
+// Drop the selection and cancel capture. Keep keyboard focus, sort order and scroll position.
 fn clear(mut Grid g) -> Grid {
     g.anchor = none();
     g.cursor = none();
     _cancel(g)
 }
 
+// Recompute the geometry and clamp the viewport after a size or count change.
 fn resize(mut Grid g, layout.Rect area, int height, int count) -> result<Grid> {
     let fresh = create(area, height, g.fields, count)?;
     g.bounds = area;
@@ -146,15 +173,18 @@ fn resize(mut Grid g, layout.Rect area, int height, int count) -> result<Grid> {
     ok(_cancel(g))
 }
 
+// Move a given row to the top where possible.
 fn offset(mut Grid g, int first) -> Grid {
     g.first = _min(_last(g), first);
     _cancel(g)
 }
 
+// Move the viewport by a row count, down for true and up for false.
 fn scroll(Grid g, bool down, int rows) -> Grid {
     offset(g, if down { math.saturating_add(g.first, rows) } else { math.saturating_sub(g.first, rows) })
 }
 
+// Request an order explicitly. Reject unknown or unsortable columns.
 fn sort(mut Grid g, option<Sort> order) -> result<Grid> {
     if let some(key) = order {
         if key.column >= list_len(g.fields) || !g.fields[key.column].sortable {
@@ -175,8 +205,10 @@ fn order<T: ord>(list<T> keys, bool descending) -> list<int> {
     [for (_, index) in pairs { if descending { ~index } else { index } }]
 }
 
+// Start keyboard navigation from the cursor or the first visible row.
 fn _start(Grid g) -> Cell { option_unwrap_or(g.cursor, Cell(g.first, 0)) }
 
+// Move the selection and viewport by one screen of complete rows.
 fn page(Grid g, bool forward, bool extend) -> Grid {
     if g.count == 0 { return _cancel(g); }
     let from = _start(g);
@@ -186,6 +218,7 @@ fn page(Grid g, bool forward, bool extend) -> Grid {
     _choose(scroll(g, forward, g.capacity), Cell(row, from.column), extend)
 }
 
+// Apply grid navigation keys and update the selection according to the Shift modifier.
 fn _keyboard(mut Grid g, ui.Event e) -> Grid {
     let key = e.key;
     if key == ui.Key::Escape { return clear(g); }
@@ -237,6 +270,8 @@ fn _keyboard(mut Grid g, ui.Event e) -> Grid {
     _choose(g, cell, e.shift)
 }
 
+// Cycle a column through ascending, descending and unsorted and reset the viewport and
+// selection.
 fn _heading(mut Grid g, int column) -> Grid {
     let mut next = some(Sort(column, false));
     if let some(by) = g.sorting {
@@ -249,6 +284,7 @@ fn _heading(mut Grid g, int column) -> Grid {
     clear(g)
 }
 
+// Map the dragged thumb position to a bounded first row.
 fn _move_thumb(mut Grid g, Window view, int grab, int y) -> Grid {
     let travel = view.track.height - view.thumb.height;
     let distance = math.saturating_sub(y, view.track.y + grab);
@@ -259,6 +295,7 @@ fn _move_thumb(mut Grid g, Window view, int grab, int y) -> Grid {
     g
 }
 
+// Process one input event, updating the table's focus, selection and drag state.
 fn step(mut Grid g, ui.Event e) -> Grid {
     g.action = none();
     if e.pointer {

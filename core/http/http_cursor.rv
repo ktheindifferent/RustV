@@ -3,6 +3,8 @@
 // consumer can return a result without another suspension.
 eq enum _ChunkStep { Inspect, Pull }
 
+// Choose a positive chunk size from the cursor, pulling once if empty and reporting whether the
+// available data is exhausted.
 fn read_chunk(int maximum, mut fn(_ChunkStep) -> result<int> available) -> result<option<(int,bool)>> {
     // A zero count must fail even if another reader is holding the lock.
     if maximum == 0 { return err("chunk size must be positive"); }
@@ -31,12 +33,14 @@ fn read_bytes(mut fn(bool) -> result<option<bytes>> receive) -> result<bytes> {
     _whole_body(receive)
 }
 
+// Collect the remaining text through the shared whole-body reader.
 fn read_text(mut fn(bool) -> result<option<text>> receive) -> result<text> {
     _whole_body(receive)
 }
 
 eq enum _Release { Wake, Discard(text) }
 
+// Wake any blocked reader before discarding the closed response.
 fn close(mut fn(_Release) -> unit release) -> unit {
     // The reader that holds the lock may itself be waiting for the peer.
     release(_Release::Wake);

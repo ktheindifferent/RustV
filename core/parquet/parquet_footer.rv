@@ -6,6 +6,7 @@ use std bytes as buf;
 // See https://github.com/apache/parquet-format/blob/master/src/main/thrift/parquet.thrift
 struct _Chunk(bytes header, bytes metadata, int plain, int stored);
 
+// Construct a column chunk and its metadata after validating page sizes.
 fn _chunk(_Leaf leaf, int offset, int count, int raw, int compressed) -> result<_Chunk> {
     _page_sizes(count,raw,compressed)?;
     // One V1 data page per column chunk, PLAIN values and RLE levels.
@@ -21,15 +22,18 @@ fn _chunk(_Leaf leaf, int offset, int count, int raw, int compressed) -> result<
     ok(_Chunk(header,metadata,plain,stored))
 }
 
+// Encode column metadata and byte and row totals for one row group.
 fn _row_group(list<bytes> columns, int plain, int rows, int stored) -> bytes {
     buf.join([hex"19",_sequence(12,columns),hex"16",_pos(plain),hex"16",_pos(rows),
         hex"36",_pos(stored),hex"00"],b"")
 }
 
+// Serialize one key and value pair into the compact footer representation.
 fn _entry(text key, text value) -> bytes {
     buf.join([hex"18",_blob(key),hex"18",_blob(value),hex"00"],b"")
 }
 
+// Build the Parquet footer with its schema, row groups, metadata, length and trailing magic.
 fn _footer(_Layout layout, int rows, list<bytes> groups, list<(text,text)> entries) -> result<bytes> {
     let mut extra = [_entry("ARROW:schema",layout.arrow)];
     for (key,value) in entries {

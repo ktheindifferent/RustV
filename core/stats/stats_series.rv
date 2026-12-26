@@ -12,6 +12,7 @@ copy struct Series(private int count, private f64 minimum, private f64 maximum,
 copy struct Summary(int count, f64 minimum, f64 maximum,
                     f64 mean, f64 variance, f64 stddev);
 
+// Create an empty running series.
 fn series() -> Series {
     Series(0, 0f64, 0f64, 0f64, 0f64, 0f64, false)
 }
@@ -30,10 +31,12 @@ fn _center(Series s) -> (f64, f64) {
 // most the total count. Reserve 64 exponent bits only after overflow.
 const _SCALE = 4294967296f64;
 
+// Express variance in the reduced scale used during merging.
 fn _reduced(Series s) -> f64 {
     if s.scaled { s.variance } else { s.variance / (_SCALE * _SCALE) }
 }
 
+// Restore the original variance scale and check for overflow.
 fn _checked(mut Series s) -> result<Series> {
     if s.scaled {
         s.variance *= _SCALE * _SCALE;
@@ -43,6 +46,7 @@ fn _checked(mut Series s) -> result<Series> {
     ok(s)
 }
 
+// Combine series statistics with checked counts and scaled variance.
 fn _merge(mut Series a, Series b) -> result<Series> {
     if a.count == 0 { return ok(b); }
     if b.count == 0 { return ok(a); }
@@ -83,25 +87,31 @@ fn _merge(mut Series a, Series b) -> result<Series> {
     ok(Series(count, minimum, maximum, total, correction, variance, scaled))
 }
 
+// Reject nonfinite input and merge one observation into the series.
 fn _partial(Series s, f64 value) -> result<Series> {
     if !math.finite64(value) { return err("expected a finite observation"); }
     _merge(s, Series(1, value, value, value, 0f64, 0f64, false))
 }
 
+// Return an updated series containing one additional finite observation.
 fn add(Series series, f64 value) -> result<Series> {
     _checked(_partial(series, value)?)
 }
 
+// Merge counts, ranges and running moments into a new series.
 fn combine(Series first, Series second) -> result<Series> {
     _checked(_merge(first, second)?)
 }
 
+// Return a snapshot of the running population statistics.
 fn summary(Series series) -> option<Summary> {
     if series.count == 0 { return none(); }
     let (high, low) = _center(series);
     some(Summary(series.count, series.minimum, series.maximum, high + low, series.variance, math.sqrt64(series.variance)))
 }
 
+// Compute count, minimum, maximum, mean, population variance and standard deviation for a
+// nonempty list.
 fn summarize(list<f64> values) -> result<Summary> {
     let mut s = series();
     for x in values { s = _partial(s, x)?; }
@@ -116,6 +126,7 @@ fn _key(f64 value) -> int {
     else { 0xffffffffffffffff ^ bits }
 }
 
+// Recover a floating-point observation from its sortable integer key.
 fn _reading(int key) -> f64 {
     if key < 0x8000000000000000 { math.from_bits64(0xffffffffffffffff ^ key) }
     else { math.from_bits64(0x8000000000000000 ^ key) }
@@ -129,6 +140,7 @@ fn _midpoint(int left, int right) -> f64 {
     if math.finite64(sum) { sum / 2f64 } else { a / 2f64 + b / 2f64 }
 }
 
+// Return the middle value or the average of the two central values for an even count.
 fn median(list<f64> values) -> result<f64> {
     let n = list_len(values);
     if n == 0 { return err("expected at least one observation"); }
@@ -201,6 +213,8 @@ fn median(list<f64> values) -> result<f64> {
     ok(_reading(low))
 }
 
+// Return one summary per window. Each snapshot has a count, minimum, maximum, mean, population
+// variance and standard deviation.
 fn moving_summary(list<f64> values, int width) -> result<list<Summary>> {
     if width == 0 { return err("moving summary needs a positive width"); }
     let mut out = list<Summary>();
@@ -237,10 +251,12 @@ fn moving_summary(list<f64> values, int width) -> result<list<Summary>> {
     ok(out)
 }
 
+// Return the population variance of each window.
 fn moving_variance(list<f64> values, int width) -> result<list<f64>> {
     ok([for s in moving_summary(values, width)? { s.variance }])
 }
 
+// Return the square roots of the moving population variances.
 fn moving_stddev(list<f64> values, int width) -> result<list<f64>> {
     ok([for s in moving_summary(values, width)? { s.stddev }])
 }

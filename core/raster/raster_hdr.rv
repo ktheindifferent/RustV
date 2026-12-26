@@ -7,6 +7,7 @@ use std text as utf8;
 copy struct _Hdr(int w, int h, int start, bool vertical, bool left, bool up);
 copy struct _Axis(bool vertical, bool positive, int length, int end);
 
+// Parse an axis direction and length from the HDR resolution line.
 fn _axis(native.View data, int start, int end) -> result<_Axis> {
     let at = _skip_blanks(data, start, end);
     let sign = native.u8(data, at);
@@ -17,6 +18,7 @@ fn _axis(native.View data, int start, int end) -> result<_Axis> {
     ok(_Axis(axis == 89, sign == 43, size.value, size.end))
 }
 
+// Read the Radiance header and establish image orientation.
 fn _hdr_layout(native.View data) -> result<_Hdr> {
     let end = _line_end(data, 0);
     let id = native.slice(data, 0, end);
@@ -52,6 +54,7 @@ fn _hdr_layout(native.View data) -> result<_Hdr> {
     ok(_Hdr(x.length, y.length, start, a.vertical, !x.positive, y.positive))
 }
 
+// Translate a file-order HDR pixel index into an output byte offset.
 fn _hdr_index(_Hdr t, int line, int index) -> int {
     let u = if t.vertical { index } else { line };
     let v = if t.vertical { line } else { index };
@@ -60,6 +63,7 @@ fn _hdr_index(_Hdr t, int line, int index) -> int {
     4 * (y * t.w + x)
 }
 
+// Expand legacy RGBE pixels and repeated pixel markers.
 fn _hdr_old(native.View data, mut int pos, native.Buffer out, _Hdr t,
             int line, int length) -> result<int> {
     let mut index = 0;
@@ -87,6 +91,7 @@ fn _hdr_old(native.View data, mut int pos, native.Buffer out, _Hdr t,
     ok(pos)
 }
 
+// Decode a Radiance scanline, checking its encoded width.
 fn _hdr_row(native.View data, mut int pos, native.Buffer out, _Hdr t,
             int line, int length) -> result<int> {
     if length < 8 || native.u8(data, pos) != 2 || native.u8(data, pos + 1) != 2 ||
@@ -126,6 +131,7 @@ fn _hdr_sample(int color, int exponent) -> int {
     if shade > 255 { 255 } else { shade }
 }
 
+// Parse the HDR layout and convert the scanlines to display pixels.
 fn _read_hdr(native.View data) -> result<image> {
     let layout = _hdr_layout(data)?;
     let count = if layout.vertical { layout.h } else { layout.w };
@@ -148,6 +154,7 @@ fn _read_hdr(native.View data) -> result<image> {
     })
 }
 
+// Pack RGB bytes with a shared exponent.
 fn _hdr_pack(native.View data, int at) -> int {
     let r = native.u8(data, at);
     let g = native.u8(data, at + 1);
@@ -168,6 +175,7 @@ fn _hdr_pack(native.View data, int at) -> int {
     (red << 24) | (green << 16) | (blue << 8) | exponent
 }
 
+// Count equal consecutive values in one HDR component row.
 fn _hdr_run(native.View row, int pos, int end) -> int {
     let color = native.u8(row, pos);
     let mut n = 1;
@@ -200,6 +208,7 @@ fn _hdr_component(native.View row, int start, int width, native.Buffer out, mut 
     at
 }
 
+// Encode RGBE scanlines and the Radiance header.
 fn _write_hdr(image source) -> result<bytes> {
     let (w, h) = shape(source)?;
     let label = f"#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y {h} +X {w}\n";

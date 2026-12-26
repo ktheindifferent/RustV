@@ -23,3 +23,37 @@ fn test_module_links() {
     test.expect(unlisted_modules(files, links + links) == ["docs/api/route.md", "docs/api/routes.md"], "duplicates");
     test.expect(list_len(unlisted_modules(files, links + "[route](route.md)")) == 0, "all indexed");
 }
+
+// Check attributes, callback parameter types, strings and line accounting.
+fn test_source_comments() -> result<unit> {
+    let code = "fn bare() {}\r\n// Bytes to add.\r\npub fn add(fn(int) -> int map) {}\r\n" +
+        "// fn hidden() {}\n\nhost fn read() -> text;\n// Print text.\n" +
+        "export\nfn render() { print(\"fn fake() {}\"); }\n" +
+        "// SPDX-License-Identifier: GPL-3.0-only\nfn last() {}";
+    test.equal(declarations(code)?, [
+        Declaration("bare", 1, false), Declaration("add", 3, true),
+        Declaration("read", 6, false), Declaration("render", 8, true),
+        Declaration("last", 11, false)
+    ]);
+    test.expect(!meaning(" //   ") && !meaning("// ---- ") && !meaning("// Copyright 2025"), "empty labels");
+    test.expect(meaning("    // Read one entry."), "indented method documentation");
+    test.expect(is_err(declarations("fn broken() { let v = \"")), "unterminated string");
+    test.expect(library_source("core/time/clock_read.rv") && library_source("native/lantern/table.rv") &&
+        library_source("stdlib/sdl/src/color.rv"), "included sources");
+    test.expect(!library_source("tests/contracts/stdlib/time.rv") &&
+        !library_source("core/time/README.md") && !library_source("stdlib/lantern/source.rv"), "separate trees");
+    ok(())
+}
+
+// A method declaration needs its own note, distinct from the container
+// introduction and from other declarations on the same line.
+fn test_method_comments() -> result<unit> {
+    let code = "// Example sink.\ntrait Sink {\n    // Write one byte.\n" +
+        "    fn put(self, u8 byte) -> unit; fn reset(self) -> unit;\n" +
+        "    fn flush(self) { }\n}\n// See ../LICENSE.txt.\nfn granted() {}\n";
+    test.equal(declarations(code)?, [
+        Declaration("put", 4, true), Declaration("reset", 4, false),
+        Declaration("flush", 5, false), Declaration("granted", 8, false)
+    ]);
+    ok(())
+}

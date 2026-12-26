@@ -3,17 +3,20 @@
 // the bytes actually transferred, including short writes and trailers.
 copy struct _Limits(int compressed, int decoded, int buffer);
 
+// Assemble compressed and decoded snapshot limits with a bounded transfer size.
 fn _limits(int compressed, int decoded) -> _Limits {
     let size = if decoded > 65536 { 65536 } else if decoded == 0 { 1 } else { decoded };
     _Limits(compressed, decoded, size)
 }
 
+// Deduct bytes from the selected snapshot budget or report which limit was exceeded.
 fn _charge(int left, int count, bool reading) -> result<int> {
     if count <= left { return ok(left - count); }
     if reading { return err("decoded JSON snapshot exceeds its size limit"); }
     err("JSON snapshot exceeds its size limit")
 }
 
+// Allow a probe for excess input without overflowing a remaining byte count.
 fn _read_size(int left, int requested) -> int {
     // Probe once for EOF when the last permitted byte has been read.
     if requested == 0 { return 0; }
@@ -21,6 +24,7 @@ fn _read_size(int left, int requested) -> int {
     if left < requested { left } else { requested }
 }
 
+// Check the source kind and compressed size before invoking the bounded snapshot decoder.
 fn read_zstd(bool regular, int length, int max_bytes, int max_decoded,
              mut fn(_Limits, int) -> result<unit> read) -> result<unit> {
     if !regular || length > max_bytes {
@@ -30,6 +34,7 @@ fn read_zstd(bool regular, int length, int max_bytes, int max_decoded,
     read(_limits(max_bytes, max_decoded), 27)
 }
 
+// Enforce both snapshot size limits and synchronize the completed compressed output.
 fn store_zstd(int max_bytes, int max_decoded, mut fn(_Limits, int) -> result<unit> write,
               fn() -> result<unit> sync) -> result<unit> {
     // Every complete JSON document and every compressed frame need at

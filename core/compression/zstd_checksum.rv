@@ -11,14 +11,19 @@ const PRIME3 = 0x165667b19e3779f9;
 const PRIME4 = 0x85ebca77c2b2ae63;
 const PRIME5 = 0x27d4eb2f165667c5;
 
+// Add checksum words modulo the machine word range.
 fn _add(int a, int b) -> int { math.overflowing_add(a, b).0 }
+// Multiply checksum words while retaining only their low 64 bits.
 fn _mul(int a, int b) -> int { math.overflowing_mul(a, b).0 }
+// Rotate a 64-bit checksum word left.
 fn _rol(int word, int n) -> int { (word << n) | (word >> (64 - n)) }
 
+// Fold one input word into a checksum lane using the required rotation and multipliers.
 fn _mix(int lane, int word) -> int {
     _mul(_rol(_add(lane, _mul(word, PRIME2)), 31), PRIME1)
 }
 
+// Initialize the four lanes of a new frame checksum in the decoder workspace.
 fn _check_begin(native.Buffer work) {
     native.put_u64(work, 48, _add(PRIME1, PRIME2));
     native.put_u64(work, 56, PRIME2);
@@ -26,6 +31,7 @@ fn _check_begin(native.Buffer work) {
     native.put_u64(work, 72, math.overflowing_sub(0, PRIME1).0);
 }
 
+// Feed one stripe of four little-endian words through the four checksum lanes.
 fn _stripe(native.Buffer work, native.View data, int start) {
     for i in 0..4 {
         let at = 48 + 8 * i;
@@ -34,6 +40,7 @@ fn _stripe(native.Buffer work, native.View data, int start) {
     }
 }
 
+// Update the frame checksum and retain a partial stripe for the next block.
 fn _check_block(native.Buffer work, native.View data, int previous) {
     let mut at = 0;
     let stored = previous & 31;
@@ -54,6 +61,7 @@ fn _check_block(native.Buffer work, native.View data, int previous) {
     native.copy(work, 80, data, at, size - at);
 }
 
+// Merge the checksum lanes and remaining bytes and return the low 32 bits for the frame trailer.
 fn _checksum(native.View state, int total) -> int {
     let mut sum = PRIME5;
     if total >= 32 {

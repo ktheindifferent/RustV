@@ -3,6 +3,7 @@
 // offsets grow monotonically, including both arms of a conditional.
 use std text;
 
+// Locate the next top-level token, skipping paired delimiters and their contents.
 fn _find(_Code src, int start, int end, text symbol) -> int {
     let mut i = start;
     while i < end && _word(src, i) != symbol {
@@ -11,6 +12,7 @@ fn _find(_Code src, int start, int end, text symbol) -> int {
     i
 }
 
+// Translate a supported compound assignment to the corresponding binary operator.
 fn _assignment(text op) -> text {
     match op {
         "+=" { "+" }
@@ -22,6 +24,8 @@ fn _assignment(text op) -> text {
     }
 }
 
+// Compile a scoped block and collect its storage, peak stack, pending breaks and return
+// information.
 fn _block(_Context ctx, mut map<text, _Symbol> scope, int open, text output,
     int depth, int repeat, bool tail, mut list<int> w, mut int next) -> result<_Body> {
     let src = ctx.tree.code;
@@ -246,12 +250,14 @@ fn _optional(text kind) -> text {
     }
 }
 
+// Save a local value, including the extra presence byte for an option.
 fn _save_local(mut list<int> w, int slot, text kind) -> list<int> {
     w = _store_value(w, slot);
     if _optional(kind) != "" { w = _store(w, slot + 2, 20); }
     w
 }
 
+// Resolve a local array name and reject scalar or missing bindings.
 fn _array_symbol(_Code src, map<text, _Symbol> scope, int at) -> result<_Symbol> {
     let name = _word(src, at);
     if let some(s) = map_get(scope, name) {
@@ -260,6 +266,7 @@ fn _array_symbol(_Code src, map<text, _Symbol> scope, int at) -> result<_Symbol>
     err(_error(src, at, f"expected a local array, found {name}"))
 }
 
+// Check array and option built-ins and emit their value and status handling.
 fn _builtin(_Context ctx, map<text, _Symbol> scope, int at, int end, int depth,
     mut list<int> w) -> result<_Expr> {
     let src = ctx.tree.code;
@@ -299,6 +306,7 @@ fn _builtin(_Context ctx, map<text, _Symbol> scope, int at, int end, int depth,
     ok(_Expr(_take_default(fallback.w), kind, _max(input.stack, 3 + fallback.stack)))
 }
 
+// Compile an indexed access and compute its checked element address.
 fn _element_address(_Context ctx, map<text, _Symbol> scope, int at, int depth,
     mut list<int> w) -> result<_Expr> {
     let src = ctx.tree.code;
@@ -320,6 +328,8 @@ fn _element_address(_Context ctx, map<text, _Symbol> scope, int at, int depth,
 
 struct _Init(list<int> w, text kind, int count, int stack);
 
+// Initialize array elements within the board's memory limits and record the common type and
+// length.
 fn _array_init(_Context ctx, map<text, _Symbol> scope, int at, int end, int slot,
     mut list<int> w) -> result<_Init> {
     let src = ctx.tree.code;
@@ -370,6 +380,8 @@ fn _array_init(_Context ctx, map<text, _Symbol> scope, int at, int end, int slot
     ok(_Init(w, kind, list_len(values), peak))
 }
 
+// Compile an array assignment while preserving the destination across evaluation of the right
+// side.
 fn _array_write(_Context ctx, map<text, _Symbol> scope, int at, int semi,
     mut list<int> w) -> result<_Expr> {
     let src = ctx.tree.code;
@@ -396,6 +408,7 @@ fn _array_write(_Context ctx, map<text, _Symbol> scope, int at, int semi,
     ok(_Expr(_put_z(w), "unit", _max(place.stack, saved + value.stack)))
 }
 
+// Bind an iteration variable to its slot, leaving a discarded name out of scope.
 fn _loop_name(_Context ctx, mut map<text, _Symbol> scope, int at, text kind,
     int slot) -> result<map<text, _Symbol>> {
     let src = ctx.tree.code;
@@ -408,6 +421,7 @@ fn _loop_name(_Context ctx, mut map<text, _Symbol> scope, int at, text kind,
     ok(scope)
 }
 
+// Compile the loop's iteration variables, body and back edge and resolve pending exits.
 fn _for_block(_Context ctx, mut map<text, _Symbol> scope, int at, int body,
     text output, int depth, mut list<int> w, mut int next) -> result<_Body> {
     let src = ctx.tree.code;
@@ -468,6 +482,8 @@ fn _for_block(_Context ctx, mut map<text, _Symbol> scope, int at, int body,
     ok(_Body(w, branch.next, _max(peak, branch.stack), list<int>(), false))
 }
 
+// Resolve a supported imported board module operation and type-check its arguments before
+// emission.
 fn _board_call(_Context ctx, map<text, _Symbol> scope, int start, int end, int depth,
     list<int> w) -> result<_Expr> {
     let src = ctx.tree.code;

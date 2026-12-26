@@ -7,18 +7,25 @@ use local slot_list;
 type _Slots = map<text, text>;
 type _Saves = map<text, _Slots>;
 
+// Access application slots under a host lock and commit any replacement.
 host fn locked<T>(text app, fn(_Slots) -> result<(T, option<_Slots>)> operation) -> result<T>;
+// Report whether the host offers disk-backed application storage.
 host fn disk_host() -> bool;
+// Test for the presence of a named environment setting.
 host fn assigned(text name) -> bool;
+// Report whether session storage persists across operations.
 host fn session_backed() -> bool;
 
+// Use disk storage on capable hosts outside preview, recording and replay.
 fn _use_disk() -> bool {
     disk_host() && !assigned("RUSTV_LANTERN_PREVIEW_FILE") &&
         !assigned("RUSTV_LANTERN_RECORD") && !assigned("RUSTV_LANTERN_REPLAY")
 }
 
+// Check which storage mode the program started with.
 fn persistent() -> bool { _use_disk() || session_backed() }
 
+// Check an application or slot name against the storage naming rules.
 fn _name(text input) -> result<unit> {
     let issue = "storage names need 1 to 64 lowercase ASCII letters, digits, dots, dashes or underscores, starting with a letter or digit";
     let size = utf8.byte_len(input);
@@ -31,11 +38,13 @@ fn _name(text input) -> result<unit> {
     ok(())
 }
 
+// Reject stored text larger than 32,768 UTF-8 bytes.
 fn _value_size(text value) -> result<unit> {
     if utf8.byte_len(value) > 32768 { return err("storage value exceeds 32 KiB"); }
     ok(())
 }
 
+// Enforce application, slot and data limits across the saved state.
 fn _budget(_Saves saves) -> result<unit> {
     if map_len(saves) > 16 { return err("a session can use up to 16 storage namespaces"); }
     let mut total = 0;
@@ -55,6 +64,7 @@ fn _budget(_Saves saves) -> result<unit> {
     ok(())
 }
 
+// Apply a slot operation and validate any replacement application state.
 fn _update<T>(text app, mut _Saves saves, fn(_Slots) -> result<(T, option<_Slots>)> operation)
         -> result<(T, option<_Saves>)> {
     let slots = option_unwrap_or(map_get(saves, app), map<text, text>());
@@ -66,20 +76,26 @@ fn _update<T>(text app, mut _Saves saves, fn(_Slots) -> result<(T, option<_Slots
     ok((value, some(saves)))
 }
 
+// Read a value by namespace and key. Check the outer `result` for invalid names, damaged data or
+// file access errors.
 fn load(text app, text key) -> result<option<text>> {
     _name(key)?;
     _name(app)?;
     locked(app, |slots| ok((map_get(slots, key), none())))
 }
 
+// Return the available slot keys for an application.
 fn _list_slots(text app) -> result<list<text>> { slot_list.keys(app) }
 
+// Prepare a replacement only when a stored value changes.
 fn _change(mut _Slots slots, text key, text value) -> option<_Slots> {
     if map_get(slots, key) == some(value) { return none(); }
     put(slots, key, value);
     some(slots)
 }
 
+// Create or replace a value. Namespaces and keys use 1 through 64 lowercase ASCII letters,
+// digits, dots, dashes or underscores.
 fn save(text app, text key, text value) -> result<unit> {
     _name(key)?;
     _value_size(value)?;
@@ -87,17 +103,20 @@ fn save(text app, text key, text value) -> result<unit> {
     locked(app, |slots| ok(((), _change(slots, key, value))))
 }
 
+// Remove an existing slot and indicate whether storage needs updating.
 fn _remove(mut _Slots slots, text key) -> result<(bool, option<_Slots>)> {
     if is_none(map_take(slots, key)) { return ok((false, none())); }
     ok((true, some(slots)))
 }
 
+// Delete a storage slot and return whether it was present.
 fn remove(text app, text key) -> result<bool> {
     _name(key)?;
     _name(app)?;
     locked(app, |slots| _remove(slots, key))
 }
 
+// Keep the larger of the submitted `int` and the saved score.
 fn best(text app, text key, int score) -> result<int> {
     _name(key)?;
     _name(app)?;
@@ -114,11 +133,13 @@ fn best(text app, text key, int score) -> result<int> {
 // value could lose integer precision or change the spelling of a number.
 struct Save(int version, text data);
 
+// Parse the save format version as an integer.
 fn _version(text input) -> result<int> {
     let ok(value) = parse_int(input) else { return err("expected an unsigned save version"); };
     ok(value)
 }
 
+// Read a version and payload from named or positional save fields.
 fn _read_save(text input) -> result<Save> {
     let src = _source(input);
     // Previous record readers also accepted positional fields.
@@ -147,6 +168,7 @@ fn _read_save(text input) -> result<Save> {
             option_ok_or(data, "missing field `data`")?))
 }
 
+// Decode a versioned save and reject a newer unsupported version.
 fn _envelope(text input, int supported) -> result<Save> {
     match _read_save(input) {
         err(issue) { err("invalid versioned save: " + issue) }
@@ -160,11 +182,13 @@ fn _envelope(text input, int supported) -> result<Save> {
     }
 }
 
+// Read a versioned save. A missing slot returns `ok(none())`.
 fn load_versioned(text app, text key, int supported) -> result<option<Save>> {
     let some(input) = load(app, key)? else { return ok(none()); };
     ok(some(_envelope(input, supported)?))
 }
 
+// Extract one complete JSON value without surrounding whitespace.
 fn _save_payload(text data) -> result<text> {
     let src = _source(data);
     let start = _skip(src, 0);
@@ -173,6 +197,7 @@ fn _save_payload(text data) -> result<text> {
     ok(fragment(src.data, start, end))
 }
 
+// Store one JSON value with its schema version.
 fn save_versioned(text app, text key, int version, text data) -> result<unit> {
     _name(key)?;
     _value_size(data)?;
@@ -206,6 +231,7 @@ fn _read_slots(_Source src, int start) -> result<(int, _Slots)> {
     ok((at + 1, slots))
 }
 
+// Read a single namespace or a session map of application saves.
 fn _read_saves(text input, option<text> namespace) -> result<_Saves> {
     let src = _source(input);
     let mut saves = map<text, _Slots>();
@@ -226,6 +252,7 @@ fn _read_saves(text input, option<text> namespace) -> result<_Saves> {
     ok(saves)
 }
 
+// Decode saved data and validate the aggregate storage budget.
 fn _restore(text input, option<text> namespace) -> result<_Saves> {
     let ok(saves) = _read_saves(input, namespace) else {
         let app = option_unwrap_or(namespace, "session");

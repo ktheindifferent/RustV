@@ -4,8 +4,10 @@
 // to raw bytes. No dictionary or prior input is needed by the encoder.
 use native;
 
+// Return the 128 KiB maximum uncompressed block length.
 export fn zstd_block_size() -> int { 131072 }
 
+// Emit the streaming frame header when at least six output bytes are available.
 export fn zstd_header(native.Buffer output) -> int {
     if native.capacity(output) < 6 { return 0; }
     _put(output, 0, 0xfd2fb528, 4);
@@ -31,12 +33,14 @@ fn _inverse(native.Buffer map, native.Buffer table, native.Buffer counts, int ki
     }
 }
 
+// Return the encoder workspace size for coding tables, match lookup and sequences.
 export fn zstd_encode_space() -> int {
     // Three inverse tables (36*64, 29*32, 53*64) with alignment slack,
     // 65536 hash buckets and up to one 12-byte entry per four input bytes.
     26624 + 262144 + 32768 * 12
 }
 
+// Check and initialize the reusable encoding workspace.
 export fn zstd_encode_init(native.Buffer space) -> bool {
     if native.capacity(space) < zstd_encode_space() { return false; }
     let table = native.region(space, 26624, 260);
@@ -47,6 +51,7 @@ export fn zstd_encode_init(native.Buffer space) -> bool {
     true
 }
 
+// Map a literal run length to the corresponding sequence code.
 fn _literal_code(int length) -> int {
     if length < 16 { return length; }
     if length < 24 { return 16 + ((length - 16) >> 1); }
@@ -56,6 +61,7 @@ fn _literal_code(int length) -> int {
     19 + _log(length)
 }
 
+// Map a match length to its sequence code after accounting for the minimum match.
 fn _match_code(int length) -> int {
     if length < 35 { return length - 3; }
     if length < 43 { return 32 + ((length - 35) >> 1); }
@@ -66,6 +72,7 @@ fn _match_code(int length) -> int {
     36 + _log(length - 3)
 }
 
+// Append the requested low bits to the bitstream and advance the bit position.
 fn _emit(native.Buffer output, int pos, int value, int bits) -> int {
     if bits == 0 { return pos; }
     let at = pos >> 3;
@@ -78,10 +85,12 @@ fn _emit(native.Buffer output, int pos, int value, int bits) -> int {
     return pos + bits;
 }
 
+// Emit the bits specified by a precomputed entropy state transition.
 fn _transition(native.Buffer output, int pos, int row) -> int {
     _emit(output, pos, row >> 16, (row >> 8) & 255)
 }
 
+// Write the sequence count, coding modes and encoded sequences within the block budget.
 fn _sequences(native.Buffer output, int at, native.View space, int count, int bound) -> int {
     let mut start = at;
     if count < 128 {
@@ -132,6 +141,7 @@ fn _sequences(native.Buffer output, int at, native.View space, int count, int bo
     (pos + 7) >> 3
 }
 
+// Map a four-byte input word to a match table bucket.
 fn _bucket(int word) -> int {
     ((word * 2654435761) >> 16) & 65535
 }
@@ -202,6 +212,8 @@ fn _coded(native.View input, native.Buffer output, native.Buffer space, int leve
     _sequences(output, 3 + head + raw, native.view(space), count, size + 3)
 }
 
+// Encode one bounded block with the requested final-block flag, falling back to raw data when
+// needed.
 export fn zstd_encode_block(native.View input, native.Buffer output, native.Buffer space,
                             int level, bool last) -> int {
     let size = native.length(input);

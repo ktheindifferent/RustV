@@ -5,9 +5,12 @@ use std math;
 use std bytes as buf;
 use std encoding;
 
+// Read wall-clock seconds and the subsecond nanoseconds from the host.
 host fn wall_clock() -> result<(int,int)>;
+// Read the host's elapsed seconds and nanosecond remainder.
 host fn elapsed_clock() -> (int,int);
 
+// Convert a wall-clock reading to milliseconds and reject overflow.
 fn _wall_ms(result<(int,int)> reading) -> result<int> {
     let (seconds,nanos) = reading?;
     let part = nanos/1000000;
@@ -15,10 +18,12 @@ fn _wall_ms(result<(int,int)> reading) -> result<int> {
     ok(seconds*1000 + part)
 }
 
+// Read whole milliseconds since the Unix epoch.
 fn unix_ms() -> result<int> {
     _wall_ms(wall_clock())
 }
 
+// Convert elapsed time to milliseconds, keeping the low word on overflow.
 fn _elapsed_ms(int seconds, int nanos) -> int {
     let part = nanos/1000000;
     if seconds <= (0xffffffffffffffff - part)/1000 { return seconds*1000 + part; }
@@ -26,6 +31,7 @@ fn _elapsed_ms(int seconds, int nanos) -> int {
     math.wrapping_add(math.wrapping_mul(seconds,1000),part)
 }
 
+// Return whole milliseconds since this process first called the monotonic clock.
 fn monotonic_ms() -> int {
     let (seconds,nanos) = elapsed_clock();
     _elapsed_ms(seconds,nanos)
@@ -41,6 +47,7 @@ fn _wall_nanos(result<(int,int)> reading) -> bytes {
     buf.concat(encoding.u64_le(first),encoding.u64_le(high >> 32))
 }
 
+// Encode the current Unix nanosecond count as 16 little-endian bytes.
 fn unix_nanos_le() -> bytes {
     _wall_nanos(wall_clock())
 }

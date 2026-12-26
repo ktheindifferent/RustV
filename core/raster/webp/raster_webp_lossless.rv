@@ -3,6 +3,7 @@
 // The color cache hash and the red/green group index use this layout.
 use native;
 
+// Convert a lossless distance code to a backward pixel distance.
 fn _wl_plane(int code, int width) -> int {
     if code > 120 { return code - 120; }
     // High nibble is the row distance, low nibble is 8 minus dx.
@@ -29,6 +30,7 @@ fn _wl_plane(int code, int width) -> int {
     if base > back { base - back } else { 1 }
 }
 
+// Decode a length or distance and advance past its extra bits.
 fn _wl_extra(native.View data, int pos, int code) -> (int, int) {
     if code <= 3 { return (code + 1, pos); }
     let width = (code >> 1) - 1;
@@ -37,6 +39,7 @@ fn _wl_extra(native.View data, int pos, int code) -> (int, int) {
     (base + 1 + (bits & ((1 << width) - 1)), pos + width)
 }
 
+// Insert a pixel into the optional color cache.
 fn _wl_cache(native.Buffer cache, int bits, int color) {
     if bits != 0 {
         let hash = (color * 0x1e35a7bd) & 0xffffffff;
@@ -44,6 +47,7 @@ fn _wl_cache(native.Buffer cache, int bits, int color) {
     }
 }
 
+// Look up the prefix group for a position from the metadata grid.
 fn _wl_group_id(native.View map, int width, int bits, int index) -> int {
     if bits == 0 { return 0; }
     let stride = (width + (1 << bits) - 1) >> bits;
@@ -51,6 +55,7 @@ fn _wl_group_id(native.View map, int width, int bits, int index) -> int {
     (native.u32(map, 4 * block) >> 8) & 65535
 }
 
+// Decode pixels from literals, cache references and backward copies.
 fn _wl_pixels(native.View data, mut int pos, int width, int height, native.Buffer out,
               native.View map, int meta, native.View tables, native.Buffer cache,
               int bits) -> result<int> {
@@ -104,6 +109,7 @@ fn _wl_pixels(native.View data, mut int pos, int width, int height, native.Buffe
     ok(pos)
 }
 
+// Allocate the prefix groups and decode the associated image data.
 fn _wl_tables(native.View data, int start, int w, int h, native.Buffer out,
               int bits, native.View map, int meta) -> result<int> {
     let mut groups = 1;
@@ -125,6 +131,7 @@ fn _wl_tables(native.View data, int start, int w, int h, native.Buffer out,
     })
 }
 
+// Read and validate the optional color cache width.
 fn _wl_cache_bits(native.View data, int pos) -> result<(int, int)> {
     let header = _peek(data, pos);
     if (header & 1) == 0 { return ok((0, pos + 1)); }
@@ -133,13 +140,16 @@ fn _wl_cache_bits(native.View data, int pos) -> result<(int, int)> {
     ok((bits, pos + 5))
 }
 
+// Decode a supporting image without a separate group map.
 fn _wl_aux(native.View data, int start, int w, int h, native.Buffer out) -> result<int> {
     let (bits, pos) = _wl_cache_bits(data, start)?;
     _wl_tables(data, pos, w, h, out, bits, b"", 0)
 }
 
+// Round a dimension up to a count of power-of-two blocks.
 fn _wl_grid(int side, int bits) -> int { (side + (1 << bits) - 1) >> bits }
 
+// Decode the main lossless stream with its optional prefix group map.
 fn _wl_main(native.View data, int start, int w, int h, native.Buffer out) -> result<int> {
     let (bits, pos) = _wl_cache_bits(data, start)?;
     let header = _peek(data, pos);

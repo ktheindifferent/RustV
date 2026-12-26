@@ -4,6 +4,7 @@
 use std task;
 use std iter;
 
+// Apply a fallible transform from the task pool and return an iterator of results.
 fn try_map<T: send, U: send>(task.Pool pool, iter.Iter<T> source, iter.Mapper<T, result<U>> transform) -> iter.Iter<result<U>> {
     iter.Iter(|| {
         let (batch, rest) = iter.split_at(source, task.pool_size(pool));
@@ -24,10 +25,12 @@ fn try_map<T: send, U: send>(task.Pool pool, iter.Iter<T> source, iter.Mapper<T,
     })
 }
 
+// Transform a batch in parallel and yield successful values in input order.
 fn map<T: send, U: send>(task.Pool pool, iter.Iter<T> source, iter.Mapper<T, U> transform) -> iter.Iter<result<U>> {
     try_map(pool, source, |value| ok(transform(value)))
 }
 
+// Apply a function returning `option<U>` and yield only the values wrapped in `some`.
 fn filter_map<T: send, U: send>(task.Pool pool, iter.Iter<T> source, iter.Mapper<T, option<U>> choose) -> iter.Iter<result<U>> {
     let results = map(pool, source, choose);
     iter.filter_map(results, |row| {
@@ -39,12 +42,14 @@ fn filter_map<T: send, U: send>(task.Pool pool, iter.Iter<T> source, iter.Mapper
     })
 }
 
+// Keep each item whose predicate returns true.
 fn filter<T: send>(task.Pool pool, iter.Iter<T> source, iter.Mapper<T, bool> keep) -> iter.Iter<result<T>> {
     filter_map(pool, source, |value| {
         if keep(value) { some(value) } else { none() }
     })
 }
 
+// Visit one batch at a time without collecting the full stream.
 fn try_for_each<T: send>(task.Pool pool, iter.Iter<T> source, iter.Mapper<T, result<unit>> visit) -> result<unit> {
     let mut cursor = try_map(pool, source, visit);
     while let some((status, next)) = iter.next(cursor) {

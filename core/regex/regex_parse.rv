@@ -11,10 +11,12 @@ struct _Node(_Expr expr, int height, bool nullable, int cost);
 struct _Tree(list<_Node> nodes, int root, int groups, map<text, int> names);
 struct _Frame(int start, int flags, int slot, list<int> arms, list<int> items, bool repeatable);
 
+// Initialize a group frame with its flags and capture slot.
 fn _frame(int start, int flags, int slot) -> _Frame {
     _Frame(start, flags, slot, list<int>(), list<int>(), false)
 }
 
+// Represent a class as a single literal when its ranges permit.
 fn _class_node(_Ranges set, bool unicode, int height) -> _Node {
     if list_len(set) == 1 && set[0].0 == set[0].1 && (unicode || set[0].0 < 128) {
         return _Node(_Expr::Rune(set[0].0), height, false, 32);
@@ -22,6 +24,7 @@ fn _class_node(_Ranges set, bool unicode, int height) -> _Node {
     _Node(_Expr::Class(set, unicode), height, false, 32 + 16 * list_len(set))
 }
 
+// Parse one basic pattern expression and its ending position.
 fn _atom(list<int> chars, int start, int flags, int limit) -> result<(_Node, int)> {
     let c = chars[start];
     let unicode = flags & RX_UNICODE != 0;
@@ -58,6 +61,7 @@ fn _atom(list<int> chars, int start, int flags, int limit) -> result<(_Node, int
     ok((node, end))
 }
 
+// Assemble indexed children and derive the sequence's matching properties.
 fn _sequence(list<_Node> nodes, list<int> indices, bool choice) -> _Node {
     if list_len(indices) == 0 { return _Node(_Expr::Empty, 0, true, 0); }
     if list_len(indices) == 1 { return nodes[indices[0]]; }
@@ -87,12 +91,14 @@ fn _repeat(list<_Node> nodes, int child, _Count count) -> _Node {
           node.height + 1, count.least == 0 || node.nullable, cost)
 }
 
+// Enforce syntax tree height and program size limits.
 fn _check_node(_Node node, int start, int limit) -> result<unit> {
     if node.height > 250 { return err(_error(start, "nesting limit exceeded")); }
     if node.cost > limit { return err(_error(start, "compiled pattern too large")); }
     ok(())
 }
 
+// Parse a bounded pattern into an expression tree and capture metadata.
 fn _parse(text pattern, int flags, int limit) -> result<_Tree> {
     if utf8.byte_len(pattern) > limit { return err("regex pattern too large"); }
     let chars = utf8.codepoints(pattern);

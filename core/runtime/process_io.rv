@@ -2,10 +2,12 @@
 // These decisions run while the worker owns the child or pipe.
 use std bytes as buf;
 
+// Reserve one extra byte to detect oversized output without overflowing.
 fn _budget(int maximum) -> int {
     if maximum == 0xffffffffffffffff { maximum } else { maximum + 1 }
 }
 
+// Reject unreadable output or a count beyond the requested limit.
 fn _within_limit(int maximum, option<int> count) -> result<unit> {
     if let some(size) = count {
         if size <= maximum { return ok(()); }
@@ -13,20 +15,24 @@ fn _within_limit(int maximum, option<int> count) -> result<unit> {
     err("command output exceeds limit or cannot be read")
 }
 
+// Report an unsuccessful command before returning its captured output.
 fn _checked(bool success, text status, result<text> output) -> result<text> {
     if !success { return err("command failed (" + status + ")"); }
     output
 }
 
+// Return a status description only when the inherited command failed.
 fn run_inherited(bool success, text status) -> result<option<text>> {
     if success { return ok(none()); }
     ok(some(status))
 }
 
+// Map a missing process exit code to one.
 fn finish(option<int> status) -> result<int> {
     ok(option_unwrap_or(status, 1))
 }
 
+// Bound a pipe line to 65,536 bytes including its delimiter.
 fn _line_limit() -> int { 65536 }
 
 // The limit includes the delimiter. Even an unterminated final record
@@ -51,20 +57,24 @@ fn next_line(bytes data, mut fn() -> result<unit> discard) -> result<option<text
     ok(some(line))
 }
 
+// Append a newline and send the complete pipe record.
 fn pipe_write(text line, mut fn(text) -> result<unit> send) -> result<unit> {
     send(line + "\n")
 }
 
+// Interpret an empty pipe read as the end of the stream.
 fn pipe_read(text line) -> result<option<text>> {
     if line == "" { return ok(none()); }
     ok(some(line))
 }
 
+// Close the input side before waiting for the child.
 fn pipe_wait(mut fn() -> unit close, mut fn() -> result<bool> wait) -> result<bool> {
     close();
     wait()
 }
 
+// Rotate a log only when a nonzero threshold has been exceeded.
 fn _rotate(int maximum, int size) -> bool { maximum != 0 && size > maximum }
 
 // The host connects each Shared descriptor to the same destination.
@@ -72,14 +82,17 @@ fn _rotate(int maximum, int size) -> bool { maximum != 0 && size > maximum }
 eq enum _Redirect { Closed, Inherited, Piped, Shared }
 struct _Launch(path program, list<path> arguments, _Redirect input, _Redirect output, _Redirect errors);
 
+// Prepare a child launch with closed input and shared output streams.
 fn start_program(path program, list<path> arguments) -> _Launch {
     _Launch(program, arguments, _Redirect::Closed, _Redirect::Shared, _Redirect::Shared)
 }
 
+// Resolve the current executable and prepare a standard child launch.
 fn start_self(result<path> program, list<path> arguments) -> result<_Launch> {
     ok(start_program(program?, arguments))
 }
 
+// Prepare the current executable with piped input and output and inherited errors.
 fn pipe_self(result<path> program, list<path> arguments) -> result<_Launch> {
     ok(_Launch(program?, arguments, _Redirect::Piped, _Redirect::Piped, _Redirect::Inherited))
 }
@@ -87,6 +100,7 @@ fn pipe_self(result<path> program, list<path> arguments) -> result<_Launch> {
 // The host holds the private log directory lock through both callbacks.
 eq enum _LogEntry { Absent, Regular(int), Other }
 
+// Check the log entry and rotate when required before launching.
 fn background_self(_LogEntry entry, int rotate_bytes,
                    mut fn() -> result<unit> rotate, mut fn() -> result<int> launch) -> result<int> {
     match entry {

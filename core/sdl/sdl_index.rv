@@ -6,6 +6,7 @@ use std math;
 
 eq struct IndexSpec(int bits, text order);
 
+// Resolve index packing order and bit depth to a bitmap layout.
 fn _bitmap(IndexSpec spec) -> result<SdlBitmap> {
     if spec.order != "msb" && spec.order != "lsb" {
         return err("use msb or lsb for the bit order");
@@ -17,17 +18,20 @@ fn _bitmap(IndexSpec spec) -> result<SdlBitmap> {
     ok(bitmap)
 }
 
+// Choose 1, 2, 4 or 8 bits per pixel and an order of `"msb"` or `"lsb"`.
 fn index_spec(int bits, text order) -> result<IndexSpec> {
     let spec = IndexSpec(bits, order);
     _bitmap(spec)?;
     ok(spec)
 }
 
+// Count the bytes in the tile. A row of five two-bit pixels needs two bytes.
 fn index_bytes(int width, int height, IndexSpec spec) -> result<int> {
     _sized(width, height)?;
     ok(sdl_index_bytes(width, height, _bitmap(spec)?))
 }
 
+// Validate and pack the supplied color palette into RGBA bytes.
 fn _palette(list<int> colors) -> result<bytes> {
     let count = list_len(colors);
     if count == 0 || count > 256 { return err("an SDL palette needs 1 to 256 RGBA colors"); }
@@ -42,11 +46,13 @@ fn _palette(list<int> colors) -> result<bytes> {
     })
 }
 
+// Return the zero-based index of the closest RGBA color in a palette of 1 through 256 entries.
 fn closest(list<int> palette, int rgba) -> result<int> {
     if rgba > 0xffffffff { return err("expected an RGBA color in 0xRRGGBBAA form"); }
     ok(_byte_view(_palette(palette)?, |colors| sdl_find_color(colors, rgba)))
 }
 
+// Check that the palette fits the selected index layout.
 fn _palette_layout(IndexSpec spec, native.View colors) -> result<SdlBitmap> {
     let bitmap = _bitmap(spec)?;
     if native.length(colors) / 4 > (1 << spec.bits) {
@@ -55,6 +61,7 @@ fn _palette_layout(IndexSpec spec, native.View colors) -> result<SdlBitmap> {
     ok(bitmap)
 }
 
+// Allocate the required storage and pack the image's indices.
 fn _pack_indices(native.View src, int width, int height, IndexSpec spec) -> result<bytes> {
     let length = index_bytes(width, height, spec)?;
     if native.length(src) != width * height { return err("supply one palette index per pixel"); }
@@ -67,10 +74,12 @@ fn _pack_indices(native.View src, int width, int height, IndexSpec spec) -> resu
     })
 }
 
+// Pack one byte per pixel into the selected bit depth.
 fn pack_indices(bytes indices, int width, int height, IndexSpec spec) -> result<bytes> {
     _byte_view(indices, |src| _pack_indices(src, width, height, spec))
 }
 
+// Check the exact byte length of a packed index image.
 fn _check_packed(native.View data, int width, int height, IndexSpec spec) -> result<unit> {
     let expected = index_bytes(width, height, spec)?;
     if native.length(data) != expected {
@@ -79,6 +88,7 @@ fn _check_packed(native.View data, int width, int height, IndexSpec spec) -> res
     ok(())
 }
 
+// Expand the packed rows to one byte per index, ignoring row padding.
 fn unpack_indices(bytes data, int width, int height, IndexSpec spec) -> result<bytes> {
     _byte_view(data, |src| {
         _check_packed(src, width, height, spec)?;
@@ -92,6 +102,7 @@ fn unpack_indices(bytes data, int width, int height, IndexSpec spec) -> result<b
     })
 }
 
+// Validate complete RGBA colors and the packed index storage.
 fn _expansion(native.View data, int width, int height, IndexSpec spec,
               native.View colors) -> result<SdlBitmap> {
     if native.length(colors) == 0 || native.length(colors) % 4 != 0 {
@@ -101,6 +112,7 @@ fn _expansion(native.View data, int width, int height, IndexSpec spec,
     _palette_layout(spec, colors)
 }
 
+// Expand palette indices into the supplied output plane.
 fn _expand_into(native.View data, int width, int height, SdlBitmap bitmap,
                 native.View colors, native.Buffer dst) -> result<unit> {
     if !sdl_expand_indices(data, width, height, bitmap, colors, dst) {
@@ -109,6 +121,7 @@ fn _expand_into(native.View data, int width, int height, SdlBitmap bitmap,
     ok(())
 }
 
+// Borrow packed image bytes and draw the expanded palette image.
 fn _expand_image(bytes data, int width, int height, IndexSpec spec, native.View colors) -> result<image> {
     _byte_view(data, |src| {
         let bitmap = _expansion(src, width, height, spec, colors)?;
@@ -116,6 +129,7 @@ fn _expand_image(bytes data, int width, int height, IndexSpec spec, native.View 
     })
 }
 
+// Replace each index with its `0xRRGGBBAA` color.
 fn indexed_image(bytes data, int width, int height, IndexSpec spec, list<int> palette) -> result<image> {
     _byte_view(_palette(palette)?, |colors| _expand_image(data, width, height, spec, colors))
 }
@@ -138,12 +152,14 @@ fn _encode_indices(native.View src, int w, int h, IndexSpec spec, native.View co
     })
 }
 
+// Pick each pixel’s closest color by squared RGBA distance.
 fn encode_indexed(image source, IndexSpec spec, list<int> palette) -> result<bytes> {
     _byte_view(_palette(palette)?, |colors| _rgba(source, |src, w, h| {
         _encode_indices(src, w, h, spec, colors)
     }))
 }
 
+// Replace every pixel with its nearest RGBA palette entry.
 fn quantize(image source, list<int> palette) -> result<image> {
     _byte_view(_palette(palette)?, |colors| _rgba(source, |src, w, h| {
         let spec = IndexSpec(8, "msb");

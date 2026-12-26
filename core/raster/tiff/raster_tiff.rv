@@ -3,6 +3,7 @@
 // The interleaved and planar paths both undo prediction at sample depth.
 use native;
 
+// Expand TIFF PackBits runs without exceeding the output buffer.
 fn _t_packbits(native.View src, native.Buffer out) -> result<unit> {
     let length = native.capacity(out);
     let mut pos = 0;
@@ -27,6 +28,7 @@ fn _t_packbits(native.View src, native.Buffer out) -> result<unit> {
     ok(())
 }
 
+// Map a source pixel to its oriented TIFF destination.
 fn _t_pixel(_TSpec t, int x, int y) -> int {
     let tag = t.orientation;
     let flip_x = tag == 2 || tag == 3 || tag == 7 || tag == 8;
@@ -36,6 +38,7 @@ fn _t_pixel(_TSpec t, int x, int y) -> int {
     if tag <= 4 { 4 * (v * t.w + u) } else { 4 * (u * t.h + v) }
 }
 
+// Extract one TIFF sample at the declared bit depth.
 fn _t_sample(native.View data, int origin, int index, int bits, bool be) -> int {
     if bits == 8 { return native.u8(data, origin + index); }
     if bits == 16 { return _t16(data, origin + index * 2, be); }
@@ -44,6 +47,7 @@ fn _t_sample(native.View data, int origin, int index, int bits, bool be) -> int 
     (byte >> (8 - bits - (first & 7))) & ((1 << bits) - 1)
 }
 
+// Scatter decoded strips or tiles across their destination planes.
 fn _t_scatter(native.View data, _TSpec t, _TGrid g, native.Buffer out,
               native.View raw, int block, int height, int stride) {
     let per_plane = g.columns * g.rows;
@@ -82,6 +86,7 @@ fn _t_scatter(native.View data, _TSpec t, _TGrid g, native.Buffer out,
     }
 }
 
+// Finish color conversion and undo associated alpha where required.
 fn _t_finish(native.Buffer out, _TSpec t) {
     if t.color != 5 && !t.associated { return; }
     let data = native.view(out);
@@ -123,6 +128,7 @@ fn _t_jpeg(native.View data, _TSpec t, native.View src) -> result<image> {
     payload(file, |jpeg| { _read_jpeg(jpeg, t.color == 2) })
 }
 
+// Decode a JPEG-compressed TIFF block into the destination.
 fn _t_photo(native.View data, _TSpec t, _TGrid g, native.Buffer out,
             native.View src, int block, int height) -> result<unit> {
     let part = _t_jpeg(data, t, src)?;
@@ -145,6 +151,7 @@ fn _t_photo(native.View data, _TSpec t, _TGrid g, native.Buffer out,
     })
 }
 
+// Visit the declared TIFF blocks and dispatch their compression methods.
 fn _t_blocks(native.View data, _TSpec t, _TGrid g, native.Buffer out,
              native.Buffer work, native.Buffer table, int stride) -> result<int> {
     for block in 0..g.offsets.count {
@@ -178,6 +185,7 @@ fn _t_blocks(native.View data, _TSpec t, _TGrid g, native.Buffer out,
     ok(0)
 }
 
+// Read the TIFF directory, grid and pixels into an oriented image.
 fn _read_tiff(native.View data) -> result<image> {
     let dir = _t_directory(data)?;
     let t = _t_spec(data, dir)?;

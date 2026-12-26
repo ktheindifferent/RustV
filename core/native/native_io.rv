@@ -22,18 +22,23 @@ fn io_event(native.View pair, int task, int report) -> option<IoEvent> {
     some(IoEvent(none(),some(event),event.drive,none(),none(),task))
 }
 
+// Borrow the 512-byte identification or data sector for a successful disk callback.
 fn io_data(native.View pair, IoEvent event) -> native.View {
     if let some(disk) = event.disk { return ata_data(pair,disk); }
     native.slice(pair,0,0)
 }
 
+// Use a `native.SerialReply` to transmit a message and wait for a byte, request another callback
+// for more output or stop.
 fn io_serial(SerialReply reply) -> IoReply { IoReply(reply,none(),none()) }
 
+// Transmit the writer's bytes, then request one absolute LBA.
 fn io_read(Writer output, int lba) -> IoReply { IoReply(serial_wait(output),some(lba),none()) }
 
 // Stop or wait with optional output, even when a timed kernel has no
 // console. In that mode only an empty writer is accepted.
 fn io_wait(Writer output) -> IoReply { io_serial(serial_wait(output)) }
+// Drain the output and stop with status 0 to 127.
 fn io_exit(Writer output, int status) -> IoReply { io_serial(serial_exit(output,status)) }
 
 // The absolute deadline applies through a disk read or serial flush.
@@ -55,6 +60,8 @@ fn _io_command(IoEvent event, IoReply reply) -> option<(int,int)> {
     some((control | (130 << 16),command))
 }
 
+// Validate an untimed reply using the current event and a separate writable eight-byte command
+// slot.
 fn io_control(native.Buffer slot, IoEvent event, IoReply reply) -> option<int> {
     if native.capacity(slot) != 8 || reply.deadline != none() { return none(); }
     let (control,command) = _io_command(event,reply)?;
@@ -105,12 +112,14 @@ fn poll_control(native.Buffer tail, Tick tick, IoEvent event, IoReply reply, boo
 // Reading the device is separate from interpreting its byte stream.
 copy struct KeySample(int data, bool timeout, bool parity);
 
+// Check the signature, declared size and checksum of the FADT.
 fn keyboard_present(native.View table) -> bool {
     let some(h) = acpi_header(table) else { return false; };
     native.equal(native.slice(table,0,4),b"FACP") && h.revision>=3 && h.length>=116 &&
         (native.u16(table,109) & 2)!=0 && (native.u32(table,112) & (1 << 20))==0
 }
 
+// Decode scheduled events and keyboard input into a task and report.
 fn poll_keyboard(native.View pair, int task, int report, bool serial, bool ata) -> option<IoEvent> {
     if native.length(pair)!=1024 { return none(); }
     if task==0 && report>=0x10000 {
@@ -128,6 +137,7 @@ fn poll_keyboard(native.View pair, int task, int report, bool serial, bool ata) 
     poll_event(pair,task,report,serial,ata)
 }
 
+// Advance the keyboard decoder by one event.
 fn read_key(native.Buffer keys, IoEvent event) -> option<KeyEvent> {
     let sample = event.keyboard?;
     if sample.timeout || sample.parity {
@@ -141,6 +151,7 @@ fn read_key(native.Buffer keys, IoEvent event) -> option<KeyEvent> {
 // before the first callback. Keep disk task reports in their own space.
 copy struct MouseSample(int id, int data, bool timeout, bool parity);
 
+// Decode scheduled events, keyboard input and second-port mouse reports.
 fn poll_mouse(native.View pair, int task, int report, bool serial, bool ata) -> option<IoEvent> {
     if task != 0 || report < 0x20000 { return poll_keyboard(pair,task,report,serial,ata); }
     if native.length(pair) != 1024 || report > 0x2c4ff || (report & 0x3800) != 0 { return none(); }

@@ -5,16 +5,22 @@ use std text as utf8;
 // The host lends an input slice for one synchronous decode. Compressed
 // drawings share the bounded single-member gzip reader with the SDK.
 host fn payload(bytes data, fn(native.View) -> result<image> read) -> result<image>;
+// Ask the host to decode image bytes in the named format.
 host fn unpack(native.View data, text name) -> result<image>;
+// Ask the host to encode an image in the named format.
 host fn compress(image source, text name) -> result<bytes>;
+// Allocate an image and expose writable pixels to the drawing callback.
 host fn canvas(int width, int height, fn(native.Buffer) -> result<unit> draw) -> result<image>;
+// Provide source pixels and a bounded output buffer to an encoder.
 host fn encode_pixels(image source, int capacity,
                       fn(native.View, native.Buffer) -> result<int> write) -> result<bytes>;
+// Check a byte signature after verifying that the input is long enough.
 fn _prefix(native.View data, native.View prefix) -> bool {
     let size = native.length(prefix);
     size <= native.length(data) && native.equal(native.slice(data, 0, size), prefix)
 }
 
+// Identify an image format by inspecting the file signature.
 fn _detect(native.View data) -> result<text> {
     if _prefix(data, hex"89504e470d0a1a0a") { return ok("png"); }
     if _prefix(data, b"qoif") { return ok("qoi"); }
@@ -39,6 +45,7 @@ fn _detect(native.View data) -> result<text> {
     err("The image format could not be determined")
 }
 
+// Render a plain or gzip-compressed vector image with a bounded input size.
 fn _vector(native.View data) -> result<image> {
     let compressed = _prefix(data, hex"1f8b");
     let limit = 8 * 1024 * 1024;
@@ -46,6 +53,7 @@ fn _vector(native.View data) -> result<image> {
     _sv_read(data, compressed, limit)
 }
 
+// Select a decoder for the requested image format.
 fn _read_format(native.View data, text name) -> result<image> {
     if name == "svg" || name == "svgz" { return _vector(data); }
     if name == "png" || name == "apng" { return _read_png(data); }
@@ -65,23 +73,28 @@ fn _read_format(native.View data, text name) -> result<image> {
     unpack(data, name)
 }
 
+// Detect the image type and dispatch its decoder.
 fn _decode(native.View data) -> result<image> {
     _read_format(data, _detect(data)?)
 }
 
+// Detect a bitmap format from its header and decode a still RGBA image.
 fn decode(bytes data) -> result<image> {
     payload(data, |input| { _decode(input) })
 }
 
+// Decode with an explicit extension such as `tga` or `png` without a leading dot.
 fn decode_as(bytes data, text format) -> result<image> {
     let name = utf8.ascii_lower(format);
     payload(data, |input| { _read_format(input, name) })
 }
 
+// Render SVG or gzip-compressed SVGZ to RGBA at its intrinsic size.
 fn decode_svg(bytes data) -> result<image> {
     payload(data, |input| { _vector(input) })
 }
 
+// Encode the image in the named format, matching format names without regard to ASCII case.
 fn encode(image source, text format) -> result<bytes> {
     let name = utf8.ascii_lower(format);
     if name == "png" || name == "apng" || name == "ico" {

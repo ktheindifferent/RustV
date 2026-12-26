@@ -7,6 +7,7 @@ use std tensor;
 eq struct Gates(text weight_ih, text weight_hh, text bias_ih, text bias_hh);
 eq struct Carry(tensor.Tensor hidden, option<tensor.Tensor> cell);
 
+// Add a recurrent scan and its named state outputs to the graph.
 fn _scan(Graph plan, text name, text input, text initial, option<text> cell, Gates gates,
     option<text> lengths, bool reverse) -> result<Graph> {
     if name == "" { return err("missing sequence name"); }
@@ -24,11 +25,13 @@ fn _scan(Graph plan, text name, text input, text initial, option<text> cell, Gat
     _add(next,name,_Op::ReadState,[states],[parts,0],0f64)
 }
 
+// Add a gated recurrent unit. The GRU parameter order is reset, update, then candidate.
 fn gru(Graph plan, text name, text input, text hidden, Gates gates, option<text> lengths,
     bool reverse) -> result<Graph> {
     _scan(plan,name,input,hidden,none(),gates,lengths,reverse)
 }
 
+// Add a long short-term memory layer with the same input shapes, lengths and reverse option.
 fn lstm(Graph plan, text name, text input, text hidden, text cell, Gates gates,
     option<text> lengths, bool reverse) -> result<Graph> {
     _scan(plan,name,input,hidden,some(cell),gates,lengths,reverse)
@@ -55,6 +58,7 @@ eq struct _Cell(bool lstm, bool reverse, int batch, int steps, int inputs, int u
     list<int> lengths, list<f64> x, list<f64> h, list<f64> c, list<f64> wx, list<f64> wh,
     list<f64> bx, list<f64> bh);
 
+// Validate recurrent input, state and gate dimensions and build a cell.
 fn _cell(_Node node, list<tensor.Tensor> args) -> result<_Cell> {
     let lstm = node.op == _Op::Lstm;
     let dims = tensor.shape(args[0]);
@@ -178,6 +182,7 @@ fn _state_view(tensor.Tensor packed, int parts, int component) -> result<tensor.
     tensor.create(shape,out)
 }
 
+// Map the selected state gradient back to the packed recurrent tensor.
 fn _state_pull(tensor.Tensor packed, int parts, int component, tensor.Tensor upstream)
     -> result<tensor.Tensor> {
     let dims = tensor.shape(packed);

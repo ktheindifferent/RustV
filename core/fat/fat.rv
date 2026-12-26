@@ -21,10 +21,12 @@ eq struct Entry(text name, text alias, bool directory, int attributes, int clust
 eq struct Source(text name, bool directory, bytes data);
 eq struct Report(int files, int directories, int bytes_used, int allocated, int free, int bad, int lost);
 
+// Read a little-endian FAT field at the requested offset, defaulting to zero on a missing field.
 fn _read(bytes data, int at, int width) -> int {
     option_unwrap_or(encoding.read_uint_le(data, at, width), 0)
 }
 
+// Describe a buffer patch for a fixed-width little-endian field.
 fn _field(int at, int n, int width) -> b.Patch {
     b.Patch(at, encoding.u64_le(n)[..width])
 }
@@ -43,14 +45,17 @@ fn _oem(bytes raw) -> text {
     out
 }
 
+// Read the cluster link in the volume's FAT12, FAT16 or FAT32 allocation table.
 fn _link(Volume v, int cluster) -> int {
     _fat_link(v.layout.bits, v.table, cluster, |at, width| _read(v.data, at, width))
 }
 
+// Check that a cluster number belongs to the addressable data range of this volume.
 fn _valid_cluster(Geometry g, int i) -> bool {
     _fat_valid(g.bits, g.clusters, i)
 }
 
+// Check the boot sector, volume bounds, cluster geometry, reserved entries and table capacity.
 fn parse(bytes data) -> result<Volume> {
     if buf.len(data) > MAX_VOLUME { return err("invalid FAT boot sector"); }
     let header = _fat_bpb(buf.len(data), |at, width| _read(data, at, width));
@@ -89,8 +94,10 @@ fn parse(bytes data) -> result<Volume> {
     ok(Volume(data, g, header.table, header.root, header.start))
 }
 
+// Return the BIOS parameter block settings. The hidden sector count is metadata.
 fn geometry(Volume v) -> Geometry { v.layout }
 
+// Walk the chain to its end marker, rejecting invalid links and cycles.
 fn _chain(Volume v, int first, int limit) -> result<list<int>> {
     let g = v.layout;
     let mask = _fat_mask(g.bits);
@@ -110,6 +117,7 @@ fn _chain(Volume v, int first, int limit) -> result<list<int>> {
     ok(chain_out)
 }
 
+// Follow a real cluster number, starting at two.
 fn chain(Volume v, int first) -> result<list<int>> {
     _chain(v, first, v.layout.clusters)
 }
@@ -140,6 +148,7 @@ fn _read_chain(Volume v, list<int> clusters, int offset, int count) -> bytes {
     buf.join(chunks, b"")
 }
 
+// Reject empty, relative or otherwise invalid FAT path components.
 fn _component(text name) -> bool {
     if name == "" || name == "." || name == ".." || text.byte_len(name) > 1020 ||
         text.ends_with(name, " ") || text.ends_with(name, ".") || unicode.utf16_len(name) > 255 {
@@ -151,6 +160,7 @@ fn _component(text name) -> bool {
     true
 }
 
+// Split a volume path into checked components and treat the empty path and slash as root.
 fn _components(text name) -> result<list<text>> {
     if name == "" || name == "/" { return ok(list<text>()); }
     if text.byte_len(name) > 16384 { return err("FAT path is too long"); }
@@ -162,8 +172,10 @@ fn _components(text name) -> result<list<text>> {
     ok(items)
 }
 
+// Compute the VFAT long-name checksum from its associated short alias.
 fn _checksum(bytes alias) -> int { _fat_checksum(|i| alias[i]) }
 
+// Decode the OEM name and extension, restoring the escaped initial byte and applying case flags.
 fn _short(bytes raw, int flags) -> result<text> {
     let mut stem = raw[..8];
     if raw[0] == 5 { stem[0] = 229; }
@@ -177,6 +189,7 @@ fn _short(bytes raw, int flags) -> result<text> {
     ok(name)
 }
 
+// Reassemble the UTF-16 long-name fragments and check the terminator, padding and decoded name.
 fn _long_name(list<bytes> pieces) -> option<text> {
     let n = list_len(pieces);
     let data = buf.join([for i in 0..n { pieces[n - 1 - i] }], b"");
@@ -266,10 +279,12 @@ fn _records(Volume v, bytes data) -> result<list<Entry>> {
     ok(entries)
 }
 
+// Represent the volume root as a directory entry using the layout's root cluster.
 fn _root(Volume v) -> Entry {
     Entry("", "", true, 16, v.layout.root_cluster, 0)
 }
 
+// Resolve the data clusters of a file or directory and check their capacity against its length.
 fn _clusters(Volume v, Entry entry) -> result<list<int>> {
     let width = v.layout.cluster_size;
     if entry.directory {
@@ -283,6 +298,7 @@ fn _clusters(Volume v, Entry entry) -> result<list<int>> {
     ok(slots)
 }
 
+// Read directory entries from the fixed root area or a sequence of data clusters.
 fn _directory(Volume v, list<int> clusters) -> result<list<Entry>> {
     if list_len(clusters) == 0 {
         return _records(v, v.data[v.root..v.root + v.layout.root_entries * 32]);
@@ -291,6 +307,7 @@ fn _directory(Volume v, list<int> clusters) -> result<list<Entry>> {
     _records(v, data)
 }
 
+// Resolve a path by long name or short alias.
 fn stat(Volume v, text name) -> result<Entry> {
     let mut current = _root(v);
     let mut seen = set<int>();
@@ -311,12 +328,14 @@ fn stat(Volume v, text name) -> result<Entry> {
     ok(current)
 }
 
+// List immediate children in on-disk order.
 fn list_dir(Volume v, text name) -> result<list<Entry>> {
     let dir = stat(v, name)?;
     if !dir.directory { return err("expected a FAT directory"); }
     _directory(v, _clusters(v, dir)?)
 }
 
+// Read a range in bytes, including across noncontiguous clusters.
 fn read_range(Volume v, text name, int offset, int count) -> result<bytes> {
     let entry = stat(v, name)?;
     if entry.directory || offset > entry.size || count > entry.size - offset {
@@ -325,6 +344,7 @@ fn read_range(Volume v, text name, int offset, int count) -> result<bytes> {
     ok(_read_chain(v, _clusters(v, entry)?, offset, count))
 }
 
+// Read a complete file after checking the length of its allocation chain.
 fn read(Volume v, text name) -> result<bytes> {
     let entry = stat(v, name)?;
     if entry.directory { return err("expected a FAT file"); }
@@ -377,6 +397,7 @@ fn check(Volume v) -> result<Report> {
 struct _Node(text name, int parent, bool directory, bytes data, bytes alias, bytes prefix,
     int first, int count, int slots, list<int> children);
 
+// Select a consistent volume layout for the requested FAT width and sector geometry.
 fn _shape(int bits, int sectors, int hidden, int serial, text label) -> result<Geometry> {
     if (bits != 12 && bits != 16 && bits != 32) || sectors < 40 ||
         sectors > MAX_VOLUME / 512 || hidden > 0xffffffff - sectors || serial > 0xffffffff {
@@ -408,11 +429,13 @@ fn _shape(int bits, int sectors, int hidden, int serial, text label) -> result<G
     err("volume cannot fit the selected FAT width")
 }
 
+// Test one byte against the uppercase short-name character set.
 fn _legal(int n) -> bool {
     (n >= 65 && n <= 90) || (n >= 48 && n <= 57) ||
         buf.contains(b"!#$%&'()-@^_{}~", n) || n == 96
 }
 
+// Validate the volume label and pad it to the eleven-byte FAT field.
 fn _label(text name) -> result<bytes> {
     let raw = encoding.bytes(name);
     if buf.len(raw) == 0 || buf.len(raw) > 11 || raw[0] == 32 || raw[buf.len(raw) - 1] == 32 {
@@ -424,6 +447,7 @@ fn _label(text name) -> result<bytes> {
     b.build(11, 32, [b.Patch(0, raw)])
 }
 
+// Convert a legal ASCII base and extension to the fixed-width 8.3 alias when possible.
 fn _ascii_alias(text name) -> option<bytes> {
     let parts = text_split(name, ".");
     if list_len(parts) > 2 { return none(); }
@@ -436,6 +460,7 @@ fn _ascii_alias(text name) -> option<bytes> {
     none()
 }
 
+// Produce a bounded short-name fragment from a longer name.
 fn _simple(text part, int limit) -> text {
     let mut out = "";
     for n in text.iter_codepoints(part) {
@@ -446,6 +471,7 @@ fn _simple(text part, int limit) -> text {
     out
 }
 
+// Select a usable short alias, trying numbered variants when the simple spelling is unavailable.
 fn _alias(int parent, text upper, int serial, set<text> used) -> result<bytes> {
     if let some(valid) = _ascii_alias(upper) { return ok(valid); }
     let parts = text_split(upper, ".");
@@ -470,6 +496,7 @@ fn _alias(int parent, text upper, int serial, set<text> used) -> result<bytes> {
     err("out of FAT short names")
 }
 
+// Build the VFAT records preceding a short entry only when its alias cannot reproduce the name.
 fn _prefix(text name, bytes alias) -> result<bytes> {
     if name == _short(alias, 0)? { return ok(b""); }
     let mut units = [for unit in unicode.utf16(name) { option_unwrap_or(to_int(unit), 0) }];
@@ -572,6 +599,7 @@ fn _tree(Geometry g, list<Source> sources) -> result<list<_Node>> {
     ok(nodes)
 }
 
+// Encode a 32-byte short directory entry with attributes, cluster number and file length.
 fn _record(bytes name, int flags, int first, int size) -> result<bytes> {
     // Use 1980-01-01, the first date representable in a DOS directory.
     b.build(32, 0, [b.Patch(0, name), _field(11, flags, 1), _field(16, 33, 2),
@@ -579,6 +607,7 @@ fn _record(bytes name, int flags, int first, int size) -> result<bytes> {
         _field(26, first & 0xffff, 2), _field(28, size, 4)])
 }
 
+// Serialize a directory node's records, including any required long-name prefixes.
 fn _directory_bytes(list<_Node> nodes, int index, bytes label) -> result<bytes> {
     let node = nodes[index];
     let mut entries = list<bytes>();
@@ -598,6 +627,7 @@ fn _directory_bytes(list<_Node> nodes, int index, bytes label) -> result<bytes> 
     ok(buf.join(entries, b""))
 }
 
+// Pack the volume's cluster links and reserved entries into the chosen FAT width.
 fn _table(Geometry g, list<_Node> nodes, int media) -> result<bytes> {
     let mut data = b.fill(g.fat_sectors * 512, 0)?;
     let marker = _fat_mask(g.bits);
@@ -628,6 +658,7 @@ fn _table(Geometry g, list<_Node> nodes, int media) -> result<bytes> {
     ok(data)
 }
 
+// Write a 512-byte boot sector describing the volume geometry and media.
 fn _boot(Geometry g, int media, bytes label) -> result<bytes> {
     let floppy = media == 0xf0;
     let mut parameters = [
@@ -659,12 +690,14 @@ fn _boot(Geometry g, int media, bytes label) -> result<bytes> {
     b.build(512, 0, parameters)
 }
 
+// Record free clusters and the next available cluster in a FAT32 information sector.
 fn _fsinfo(Geometry g, int used) -> result<bytes> {
     let next = if used == g.clusters { 0xffffffff } else { 2 + used };
     b.build(512, 0, [_field(0, 0x41615252, 4), _field(484, 0x61417272, 4),
         _field(488, g.clusters - used, 4), _field(492, next, 4), _field(508, 0xaa550000, 4)])
 }
 
+// Create a volume with 512-byte sectors.
 fn build(int bits, int sectors, int hidden, int serial, text label, list<Source> sources) -> result<bytes> {
     let title = if label == "" { "NO NAME" } else { text.upper(label) };
     let name = _label(title)?;

@@ -15,6 +15,7 @@ fn lerp(f32 start_value, f32 end_value, f32 amount) -> f32 {
     return math.narrow((1.0f64 - t) * math.widen(start_value) + t * math.widen(end_value));
 }
 
+// Return the fraction of the distance from start to end, limited to 0 through 1.
 fn progress(f32 start, f32 end, f32 value) -> f32 {
     if start == end { return if value < start { 0.0 } else { 1.0 }; }
     let a = math.widen(start);
@@ -22,40 +23,48 @@ fn progress(f32 start, f32 end, f32 value) -> f32 {
     return clamp(math.narrow((math.widen(value) - a) / (b - a)), 0.0, 1.0);
 }
 
+// Convert a measurement from one interval to another.
 fn remap(f32 value, f32 low, f32 high, f32 start, f32 end) -> f32 {
     return lerp(start, end, progress(low, high, value));
 }
 
+// Wrap phase into the interval from zero up to one.
 fn repeat(f32 phase) -> f32 {
     let fraction = math.rem_euclid(phase, 1.0);
     // Negative values extremely close to zero can round up to one.
     return if fraction >= 1.0 { 0.0 } else { fraction };
 }
 
+// Alternate forward and backward trips.
 fn ping_pong(f32 phase) -> f32 {
     return 1.0 - math.abs(math.rem_euclid(phase, 2.0) - 1.0);
 }
 
+// Ease in and out with a cubic curve.
 fn smooth(f32 amount) -> f32 {
     let t = clamp(amount, 0.0, 1.0);
     return t * t * (3.0 - 2.0 * t);
 }
 
+// Ease in and out with a quintic curve.
 fn smoother(f32 amount) -> f32 {
     let t = math.widen(clamp(amount, 0.0, 1.0));
     return math.narrow(t * t * t * (t * (6.0f64 * t - 15.0f64) + 10.0f64));
 }
 
+// Start still and accelerate along a cubic curve.
 fn ease_in(f32 amount) -> f32 {
     let t = clamp(amount, 0.0, 1.0);
     return t * t * t;
 }
 
+// Start quickly and slow to a stop along a cubic curve.
 fn ease_out(f32 amount) -> f32 {
     let t = 1.0 - clamp(amount, 0.0, 1.0);
     return 1.0 - t * t * t;
 }
 
+// Pass a little beyond the destination before settling at one.
 fn back_out(f32 amount) -> f32 {
     let t = clamp(amount, 0.0, 1.0) - 1.0;
     return 1.0 + t * t * (2.5 * t + 1.5);
@@ -87,6 +96,7 @@ fn cubic(f32 start, f32 control_a, f32 control_b, f32 end, f32 amount) -> f32 {
     return lerp(lerp(a, b, t), lerp(b, c, t), t);
 }
 
+// Interpolate linearly between neighboring entries in an evenly spaced list.
 fn keyframes(list<f32> values, f32 amount) -> option<f32> {
     let count = list_len(values);
     if count == 0 || !math.finite(amount) { return none(); }
@@ -99,12 +109,14 @@ fn keyframes(list<f32> values, f32 amount) -> option<f32> {
     return some(lerp(values[index], values[index + 1], t));
 }
 
+// Move by at most the supplied step, stopping at the target.
 fn approach(f32 value, f32 target, f32 step) -> f32 {
     if step <= 0.0 { return value; }
     if value < target { return math.min(value + step, target); }
     return math.max(value - step, target);
 }
 
+// Halve the remaining distance once per half-life.
 fn follow(f32 value, f32 target, f32 half_life, f32 dt) -> f32 {
     if dt <= 0.0 { return value; }
     if half_life <= 0.0 { return target; }

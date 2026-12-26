@@ -11,6 +11,7 @@ copy struct HeapStats(int base, int size, int blocks, int used, int peak, int av
 copy struct _HeapPlan(HeapStats stats, option<Allocation> found, int lower, int upper,
     int chosen, int extent, int offset);
 
+// Mark a heap span free by recording its size and clearing the allocation field.
 fn _heap_mark_free(native.Buffer data, int start, int end) {
     native.put_u64(data, start, end - start);
     native.put_u64(data, start + 8, 0);
@@ -28,10 +29,12 @@ fn heap_init(native.Buffer data, int base) -> bool {
     native.copy(data, 0, b"RVHEAP01", 0, 8)
 }
 
+// Accept only nonzero power-of-two heap alignments.
 fn _heap_alignment(int n) -> bool {
     n != 0 && (n & (n - 1)) == 0
 }
 
+// Find an aligned payload after the heap record header and check it fits the span.
 fn _heap_fit(int base, int start, int end, int size, int alignment) -> option<int> {
     let at = start + 40;
     let remainder = (base + at) & (alignment - 1);
@@ -105,21 +108,26 @@ fn _heap_plan(native.View data, int target, int need, int alignment) -> option<_
     some(_HeapPlan(stats, found, lower, upper, chosen, extent, offset))
 }
 
+// Walk the block chain, check its bounds and sizes, and report current use, peak use and
+// remaining space.
 fn heap_stats(native.View data) -> option<HeapStats> {
     let some(plan) = _heap_plan(data, 0, 0, 1) else { return none(); };
     some(plan.stats)
 }
 
+// Get the currently live allocation starting at an exact address.
 fn heap_lookup(native.View data, int address) -> option<Allocation> {
     let some(plan) = _heap_plan(data, address, 0, 1) else { return none(); };
     plan.found
 }
 
+// Borrow exactly the live payload for writing.
 fn heap_region(native.Buffer data, Allocation block) -> native.Buffer {
     if heap_lookup(native.view(data), block.address) != some(block) { return native.region(data, 0, 0); }
     native.region(data, block.offset, block.size)
 }
 
+// Borrow the initialized bytes for reading.
 fn heap_view(native.View data, Allocation block) -> native.View {
     if heap_lookup(data, block.address) != some(block) { return native.slice(data, 0, 0); }
     native.slice(data, block.offset, block.size)
@@ -152,6 +160,7 @@ fn _heap_place(native.Buffer data, HeapStats stats, int start, int end, int offs
     Allocation(stats.base + offset, offset, size, alignment, ticket)
 }
 
+// Request a positive number of zeroed bytes with a power-of-two alignment.
 fn heap_alloc(native.Buffer data, int size, int alignment) -> option<Allocation> {
     if size == 0 || !_heap_alignment(alignment) { return none(); }
     let some(plan) = _heap_plan(native.view(data), 0, size, alignment) else { return none(); };
@@ -161,6 +170,7 @@ fn heap_alloc(native.Buffer data, int size, int alignment) -> option<Allocation>
         size, alignment, 0))
 }
 
+// Return a live allocation to the same heap and merge neighboring free spans.
 fn heap_free(native.Buffer data, Allocation block) -> bool {
     let some(plan) = _heap_plan(native.view(data), block.address, 0, 1) else { return false; };
     if plan.found != some(block) { return false; }

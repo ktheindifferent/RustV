@@ -16,16 +16,21 @@ copy struct Projection(layout.Rect window, layout.Size source, layout.Rect scree
 // Limit the lengths independently of absolute screen coordinates.
 fn _canvas_size(int n) -> bool { n > 0 && n <= 1048576 }
 
+// Check a canvas rectangle and both dimension limits.
 fn _canvas_bounds(layout.Rect r) -> bool {
     layout.valid(r) && _canvas_size(r.width) && _canvas_size(r.height)
 }
 
+// Scale an extent by a rational factor and round upward.
 fn _ceil_ratio(int x, int n, int d) -> int { (x*n+d-1)/d }
 
+// Center a shorter projection and anchor a larger one at the origin.
 fn _canvas_axis(int origin, int length, int span) -> int {
     if span < length { origin+(length-span)/2 } else { origin }
 }
 
+// Read the window, source, scale, full scaled extent, visible screen rectangle, offsets in
+// scaled pixels and drag state.
 fn projection(Canvas c) -> Projection {
     let w = _ceil_ratio(c.source.width,c.numerator,c.denominator);
     let h = _ceil_ratio(c.source.height,c.numerator,c.denominator);
@@ -35,6 +40,7 @@ fn projection(Canvas c) -> Projection {
     Projection(r,c.source,screen,layout.Size(w,h),c.x,c.y,c.numerator,c.denominator,is_some(c.grab))
 }
 
+// Set horizontal and vertical offsets in scaled pixels.
 fn canvas_move(mut Canvas c, int left, int top) -> Canvas {
     let p = projection(c);
     c.x = _less(left,p.extent.width-p.screen.width);
@@ -43,6 +49,8 @@ fn canvas_move(mut Canvas c, int left, int top) -> Canvas {
     c
 }
 
+// Start at the top left of a scaled image. Pass the screen window, source size, numerator and
+// denominator.
 fn canvas(layout.Rect window, layout.Size source, int numerator, int denominator) -> result<Canvas> {
     if !_canvas_bounds(window) || !_canvas_size(source.width) || !_canvas_size(source.height) ||
         !_canvas_size(numerator) || !_canvas_size(denominator) {
@@ -51,6 +59,7 @@ fn canvas(layout.Rect window, layout.Size source, int numerator, int denominator
     ok(Canvas(window,source,numerator,denominator,0,0,none()))
 }
 
+// Choose the largest uniform scale showing the whole source.
 fn fit_canvas(layout.Rect window, layout.Size source) -> result<Canvas> {
     let _ = canvas(window,source,1,1)?;
     if window.width*source.height < window.height*source.width {
@@ -59,18 +68,21 @@ fn fit_canvas(layout.Rect window, layout.Size source) -> result<Canvas> {
     canvas(window,source,window.height,source.height)
 }
 
+// Map a screen coordinate to a source column and row.
 fn canvas_hit(Canvas c, int x, int y) -> option<(int,int)> {
     let s = projection(c).screen;
     if !layout.contains(s,x,y) { return none(); }
     some(((x-s.x+c.x)*c.denominator/c.numerator,(y-s.y+c.y)*c.denominator/c.numerator))
 }
 
+// Project an edge, remove the skipped prefix and limit it to the visible span.
 fn _project_edge(int at, int n, int d, int skip, int origin, int span) -> int {
     let edge = _ceil_ratio(at,n,d);
     if edge <= skip { return origin; }
     origin+_less(edge-skip,span)
 }
 
+// Map a source rectangle to its visible screen pixels.
 fn canvas_box(Canvas c, layout.Rect source) -> option<layout.Rect> {
     let cell = layout.intersect(source,layout.Rect(0,0,c.source.width,c.source.height))?;
     let s = projection(c).screen;
@@ -82,6 +94,7 @@ fn canvas_box(Canvas c, layout.Rect source) -> option<layout.Rect> {
     some(layout.Rect(left,top,right-left,bottom-top))
 }
 
+// Bring a source pixel to the center, limited by the edges.
 fn canvas_center(Canvas c, int column, int row) -> result<Canvas> {
     if column >= c.source.width || row >= c.source.height { return err("pixel outside the canvas"); }
     let x = ((2*column+1)*c.numerator)/(2*c.denominator);
@@ -101,6 +114,8 @@ fn _zoom_point(Canvas old, Canvas next, int point) -> int {
     _less(scaled,end-1)
 }
 
+// Set a new scale around a screen position. The same source pixel stays under the pointer when
+// visible at the new scale and within the scroll limits.
 fn canvas_zoom(Canvas c, int x, int y, int numerator, int denominator) -> result<Canvas> {
     let next = canvas(c.window,c.source,numerator,denominator)?;
     let s = projection(c).screen;
@@ -112,6 +127,8 @@ fn canvas_zoom(Canvas c, int x, int y, int numerator, int denominator) -> result
     ok(canvas_move(next,math.saturating_sub(a,cx-c.window.x),math.saturating_sub(b,cy-c.window.y)))
 }
 
+// Change the window while keeping the same scale and centering the previous view as far as the
+// edges allow.
 fn canvas_resize(Canvas c, layout.Rect window) -> result<Canvas> {
     let next = canvas(window,c.source,c.numerator,c.denominator)?;
     let old = projection(c).screen;
@@ -120,6 +137,7 @@ fn canvas_resize(Canvas c, layout.Rect window) -> result<Canvas> {
     ok(canvas_move(next,x,y))
 }
 
+// Drag from the visible image, including past the window edge.
 fn canvas_step(mut Canvas c, Event input) -> Canvas {
     let p = projection(c);
     let wide = p.extent.width-p.screen.width;
@@ -162,27 +180,33 @@ copy struct Split(private layout.Rect bounds, private bool across, private int t
     private option<_SplitPress> grab);
 copy struct Panes(layout.Rect first, layout.Rect divider, layout.Rect second, bool dragging);
 
+// Return the rectangle's extent along the split direction.
 fn _run(layout.Rect bounds, bool across) -> int {
     if across { bounds.width } else { bounds.height }
 }
 
+// Check that the divider and both minimum panes fit the available space.
 fn _split_valid(layout.Rect bounds, bool across, int thickness, int before, int after) -> bool {
     let span = _run(bounds,across);
     _canvas_bounds(bounds) && thickness > 0 && thickness < span &&
         before <= span-thickness && after <= span-thickness-before
 }
 
+// Return the span available to the two panes after removing the divider.
 fn _split_size(Split s) -> int { _run(s.bounds,s.across)-s.thickness }
 
+// Clamp the divider position to preserve both minimum sizes.
 fn _split_pin(Split s, int pixels) -> int {
     if pixels < s.before { return s.before; }
     _less(pixels,_split_size(s)-s.after)
 }
 
+// Convert the desired split ratio into a legal pixel offset.
 fn _split_at(Split s) -> int {
     _split_pin(s,(s.desired*_split_size(s)+s.total/2)/s.total)
 }
 
+// Set the first pane size in pixels, respecting both minimums.
 fn split_move(mut Split s, int position) -> Split {
     s.desired = _split_pin(s,position);
     s.total = _split_size(s);
@@ -190,6 +214,8 @@ fn split_move(mut Split s, int position) -> Split {
     s
 }
 
+// Supply bounds, direction, divider thickness, two minimum pane sizes and the desired first pane
+// size.
 fn split(layout.Rect bounds, bool across, int thickness, int first_min, int second_min,
     int position) -> result<Split> {
     if !_split_valid(bounds,across,thickness,first_min,second_min) {
@@ -199,6 +225,7 @@ fn split(layout.Rect bounds, bool across, int thickness, int first_min, int seco
     ok(split_move(s,position))
 }
 
+// Apply the last chosen proportion to the available space after subtracting the divider.
 fn split_resize(mut Split s, layout.Rect bounds) -> result<Split> {
     if !_split_valid(bounds,s.across,s.thickness,s.before,s.after) {
         return err("new split bounds do not fit both panes");
@@ -208,6 +235,7 @@ fn split_resize(mut Split s, layout.Rect bounds) -> result<Split> {
     ok(s)
 }
 
+// Read the two panes, divider and drag state.
 fn split_parts(Split s) -> Panes {
     let b = s.bounds;
     let a = _split_at(s);
@@ -220,6 +248,7 @@ fn split_parts(Split s) -> Panes {
         layout.Rect(b.x,b.y+c,b.width,b.height-c),is_some(s.grab))
 }
 
+// Start a drag on the divider and track the pointer until release.
 fn split_step(mut Split s, Event input) -> Split {
     if input.key == Key::Escape {
         if let some(g) = s.grab {

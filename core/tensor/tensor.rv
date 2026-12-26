@@ -5,6 +5,7 @@ use std math;
 
 eq struct Tensor(private list<int> dims, private list<f64> values);
 
+// Bound tensor rank and check the product of the extents.
 fn _size(list<int> dims) -> result<int> {
     if list_len(dims) > 32 {
         return err("tensor rank exceeds 32");
@@ -22,6 +23,7 @@ fn _size(list<int> dims) -> result<int> {
     ok(n)
 }
 
+// Reject nonfinite tensor values before constructing the result.
 fn _checked(list<int> dims, list<f64> values) -> result<Tensor> {
     for x in values {
         if !math.finite64(x) {
@@ -31,6 +33,7 @@ fn _checked(list<int> dims, list<f64> values) -> result<Tensor> {
     ok(Tensor(dims, values))
 }
 
+// Build from a shape and an exact number of flat values.
 fn create(list<int> dims, list<f64> values) -> result<Tensor> {
     if _size(dims)? != list_len(values) {
         return err("tensor shape does not match data");
@@ -38,6 +41,7 @@ fn create(list<int> dims, list<f64> values) -> result<Tensor> {
     _checked(dims, values)
 }
 
+// Repeat one finite number throughout the requested shape.
 fn filled(list<int> dims, f64 value) -> result<Tensor> {
     let n = _size(dims)?;
     if !math.finite64(value) {
@@ -48,6 +52,7 @@ fn filled(list<int> dims, f64 value) -> result<Tensor> {
     }]))
 }
 
+// Construct a rank-two tensor from nonempty rows of equal length.
 fn from_rows(list<list<f64>> rows) -> result<Tensor> {
     let some(first) = list_first(rows) else {
         return err("missing tensor rows");
@@ -65,19 +70,24 @@ fn from_rows(list<list<f64>> rows) -> result<Tensor> {
     _checked(dims, values)
 }
 
+// Return the ordered list of dimensions.
 fn shape(Tensor x) -> list<int> {
     x.dims
 }
+// Return a flat snapshot for a file, a chart or a matrix.
 fn data(Tensor x) -> list<f64> {
     x.values
 }
+// Return the number of dimensions.
 fn rank(Tensor x) -> int {
     list_len(x.dims)
 }
+// Return the number of stored elements.
 fn size(Tensor x) -> int {
     list_len(x.values)
 }
 
+// Resolve coordinates to a flat offset if rank and bounds agree.
 fn _index(Tensor x, list<int> indices) -> option<int> {
     if rank(x) != list_len(indices) {
         return none();
@@ -92,10 +102,12 @@ fn _index(Tensor x, list<int> indices) -> option<int> {
     some(flat)
 }
 
+// Read an element by its coordinates. Wrong rank and out-of-range indices return `none()`.
 fn at(Tensor x, list<int> indices) -> option<f64> {
     some(x.values[_index(x, indices)?])
 }
 
+// Replace a single element. An invalid index or a nonfinite value returns an error.
 fn with_value(mut Tensor x, list<int> indices, f64 value) -> result<Tensor> {
     let i = option_ok_or(_index(x, indices), "tensor index outside shape")?;
     if !math.finite64(value) {
@@ -105,6 +117,7 @@ fn with_value(mut Tensor x, list<int> indices, f64 value) -> result<Tensor> {
     ok(x)
 }
 
+// Give the same values a new shape with the same element count.
 fn reshape(Tensor x, list<int> dims) -> result<Tensor> {
     if _size(dims)? != size(x) {
         return err("reshape changes tensor size");
@@ -112,6 +125,7 @@ fn reshape(Tensor x, list<int> dims) -> result<Tensor> {
     ok(Tensor(dims, x.values))
 }
 
+// Build row-major strides for the supplied shape.
 fn _strides(list<int> dims) -> list<int> {
     let mut strides = list<int>();
     let mut stride = 1;
@@ -135,6 +149,7 @@ fn _offset(mut int position, list<int> dims, list<int> strides) -> int {
     offset
 }
 
+// Specify the source axis for each output axis, using each exactly once.
 fn permute(Tensor x, list<int> axes) -> result<Tensor> {
     if list_len(axes) != rank(x) {
         return err("permutation needs every axis");
@@ -160,6 +175,7 @@ fn permute(Tensor x, list<int> axes) -> result<Tensor> {
     ok(Tensor(dims, values))
 }
 
+// Multiply the dimensions following the selected tensor axis.
 fn _inner(list<int> dims, int axis) -> int {
     let mut n = 1;
     for i in axis + 1..list_len(dims) {
@@ -168,6 +184,7 @@ fn _inner(list<int> dims, int axis) -> int {
     n
 }
 
+// Select a nonempty list of indices along one axis, preserving order and duplicates.
 fn gather(Tensor x, int axis, list<int> indices) -> result<Tensor> {
     if axis >= rank(x) {
         return err("invalid gather axis");
@@ -192,6 +209,7 @@ fn gather(Tensor x, int axis, list<int> indices) -> result<Tensor> {
     ok(Tensor(dims, values))
 }
 
+// Take the nonempty interval from `start` up to, and excluding, `end` along one axis.
 fn slice(Tensor x, int axis, int start, int end) -> result<Tensor> {
     if axis >= rank(x) || start >= end || end > x.dims[axis] {
         return err("invalid tensor slice");
@@ -208,6 +226,7 @@ fn slice(Tensor x, int axis, int start, int end) -> result<Tensor> {
     ok(Tensor(dims, values))
 }
 
+// Join one or more tensors on the chosen axis.
 fn concat(list<Tensor> parts, int axis) -> result<Tensor> {
     let some(first) = list_first(parts) else {
         return err("concat needs tensors");
@@ -240,6 +259,7 @@ fn concat(list<Tensor> parts, int axis) -> result<Tensor> {
     ok(Tensor(dims, values))
 }
 
+// Pad a lower-rank shape on the left with singleton dimensions.
 fn _aligned(list<int> dims, int n) -> list<int> {
     let mut out = [for _ in list_len(dims)..n {
         1
@@ -248,6 +268,7 @@ fn _aligned(list<int> dims, int n) -> list<int> {
     out
 }
 
+// Find the common broadcast shape or reject incompatible extents.
 fn _common(list<int> a, list<int> b) -> result<list<int>> {
     let n = if list_len(a) > list_len(b) {
         list_len(a)
@@ -267,6 +288,7 @@ fn _common(list<int> a, list<int> b) -> result<list<int>> {
     ok(dims)
 }
 
+// Use zero strides on axes repeated by broadcasting.
 fn _broadcast_strides(list<int> source, int n) -> list<int> {
     let dims = _aligned(source, n);
     let mut strides = _strides(dims);
@@ -278,6 +300,7 @@ fn _broadcast_strides(list<int> source, int n) -> list<int> {
     strides
 }
 
+// Expand singleton axes into the requested shape.
 fn broadcast(Tensor x, list<int> dims) -> result<Tensor> {
     let n = _size(dims)?;
     if _common(x.dims, dims)? != dims {
@@ -298,6 +321,7 @@ copy enum _Op {
     Add, Subtract, Multiply, Divide
 }
 
+// Apply an elementwise binary operation across aligned source strides.
 fn _binary(Tensor a, Tensor b, _Op op) -> result<Tensor> {
     let dims = _common(a.dims, b.dims)?;
     let n = _size(dims)?;
@@ -339,19 +363,24 @@ fn _binary(Tensor a, Tensor b, _Op op) -> result<Tensor> {
     ok(Tensor(dims, out))
 }
 
+// Add corresponding values after broadcasting.
 fn add(Tensor a, Tensor b) -> result<Tensor> {
     _binary(a, b, _Op::Add)
 }
+// Subtract the second tensor from the first after broadcasting.
 fn subtract(Tensor a, Tensor b) -> result<Tensor> {
     _binary(a, b, _Op::Subtract)
 }
+// Multiply element by element after broadcasting.
 fn multiply(Tensor a, Tensor b) -> result<Tensor> {
     _binary(a, b, _Op::Multiply)
 }
+// Divide element by element after broadcasting.
 fn divide(Tensor a, Tensor b) -> result<Tensor> {
     _binary(a, b, _Op::Divide)
 }
 
+// Apply a scalar function in storage order.
 fn map_values(Tensor x, fn(f64) -> f64 transform) -> result<Tensor> {
     let mut values = list<f64>();
     for v in x.values {
@@ -368,6 +397,7 @@ copy enum _Reduction {
     Sum, Mean, Max
 }
 
+// Reduce a selected axis and remove it from the output shape.
 fn _reduce(Tensor x, int axis, _Reduction method) -> result<Tensor> {
     if axis >= rank(x) {
         return err("invalid reduction axis");
@@ -413,16 +443,20 @@ fn _reduce(Tensor x, int axis, _Reduction method) -> result<Tensor> {
     _checked(dims, values)
 }
 
+// Sum with a rounding correction, removing the chosen axis.
 fn sum(Tensor x, int axis) -> result<Tensor> {
     _reduce(x, axis, _Reduction::Sum)
 }
+// Average the values along an axis, removing it.
 fn mean(Tensor x, int axis) -> result<Tensor> {
     _reduce(x, axis, _Reduction::Mean)
 }
+// Take the largest value along the chosen axis and remove that axis.
 fn maximum(Tensor x, int axis) -> result<Tensor> {
     _reduce(x, axis, _Reduction::Max)
 }
 
+// Return the first index of the largest value along the chosen axis.
 fn argmax(Tensor x, int axis) -> result<list<int>> {
     if axis >= rank(x) {
         return err("invalid argmax axis");
@@ -443,6 +477,7 @@ fn argmax(Tensor x, int axis) -> result<list<int>> {
     ok(indices)
 }
 
+// Compute softmax or log-softmax along a validated axis.
 fn _probabilities(Tensor x, int axis, bool logarithm) -> result<Tensor> {
     if axis >= rank(x) {
         return err("invalid softmax axis");
@@ -476,9 +511,12 @@ fn _probabilities(Tensor x, int axis, bool logarithm) -> result<Tensor> {
     _checked(x.dims, out)
 }
 
+// Normalize exponentials on one axis after subtracting its maximum.
 fn softmax(Tensor x, int axis) -> result<Tensor> {
     _probabilities(x, axis, false)
 }
+// Compute natural log probabilities directly from centered scores and the log of the exponential
+// sum.
 fn log_softmax(Tensor x, int axis) -> result<Tensor> {
     _probabilities(x, axis, true)
 }
@@ -520,6 +558,7 @@ fn layer_norm(Tensor x, f64 epsilon) -> result<Tensor> {
     _checked(x.dims, values)
 }
 
+// Multiply the final two axes as matrices.
 fn matmul(Tensor a, Tensor b) -> result<Tensor> {
     if rank(a) < 2 || rank(b) < 2 {
         return err("matmul needs rank two or higher");
@@ -634,12 +673,14 @@ fn indices(list<int> dims, list<int> ids) -> result<Tensor> {
     ok(Tensor(dims, values))
 }
 
+// Require an integral class index within the vocabulary.
 fn _class(f64 value, int width) -> result<int> {
     let some(index) = math.integer(value) else { return err("expected a nonnegative integer class"); };
     if index >= width { return err("class outside vocabulary"); }
     ok(index)
 }
 
+// Look up rows in a `[vocabulary, width]` table.
 fn embedding(Tensor table, Tensor ids) -> result<Tensor> {
     if rank(table) != 2 { return err("embedding table must have two axes"); }
     let mut dims = ids.dims;
@@ -684,6 +725,7 @@ fn _worse(f64 a, int i, f64 b, int j) -> bool {
     a < b || (a == b && i > j)
 }
 
+// Maintain a heap of the leading k indices for a row.
 fn _top(list<f64> values, int start, int width, int k) -> list<int> {
     let mut heap = list<int>();
     for i in 0..k {
@@ -725,6 +767,7 @@ fn _top(list<f64> values, int start, int width, int k) -> list<int> {
     heap
 }
 
+// Return the top `k` class indices of each final-axis row in descending score order.
 fn top_k(Tensor x, int k) -> result<list<int>> {
     let some(width) = list_last(x.dims) else { return err("missing classes"); };
     if k == 0 || k > width { return err("invalid class count"); }

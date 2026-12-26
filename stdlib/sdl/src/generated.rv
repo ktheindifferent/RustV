@@ -14,6 +14,7 @@ fn generated_target(int format) -> bool {
            format == 0x16362004 || format == 0x16762004;
 }
 
+// Choose a specialized blit mode from source, destination and operation flags.
 export fn sdl_generated_mode(int src, int dst, int flags) -> int {
     if !generated_target(dst) || flags & 1024 != 0 ||
        (!generated_target(src) && src != 0x16462004 && src != 0x16862004) { return 0; }
@@ -29,10 +30,12 @@ export fn sdl_generated_mode(int src, int dst, int flags) -> int {
 // or AARRGGBB for the rest of the operation, regardless of host byte order.
 copy struct GeneratedPlan(bool direct, bool low, Exchange exchange, int mask, int tint, int blend);
 
+// Recognize packed layouts with the blue channel in the alternate position.
 fn generated_blue(int format) -> bool {
     return format == 0x16561804 || format == 0x16762004 || format == 0x16862004;
 }
 
+// Derive channel rotation, masking and blend choices for the copy.
 fn generated_plan(int source, int target, SdlCopy op, int mode) -> GeneratedPlan {
     let low = source == 0x16462004 || source == 0x16862004;
     let alpha = source == 0x16161804 || source == 0x16561804;
@@ -45,6 +48,7 @@ fn generated_plan(int source, int target, SdlCopy op, int mode) -> GeneratedPlan
     return GeneratedPlan(mode == 1 && source == target, low, exchange, mask, tint, op.flags & 0x3f0);
 }
 
+// Reorder and modulate the source color for the selected plan.
 fn generated_color(int src, GeneratedPlan op) -> int {
     let rotate = if op.low { (src >> 8) | ((src & 255) << 24) } else { src };
     let word = exchange_rgb(rotate, op.exchange);
@@ -56,11 +60,13 @@ fn generated_color(int src, GeneratedPlan op) -> int {
     return (a << 24) | (x << 16) | (y << 8) | z;
 }
 
+// Copy a compatible pixel directly or apply the planned channel conversion.
 fn generated_copy(int src, GeneratedPlan op) -> int {
     if op.direct { return src; }
     return generated_color(src, op) & op.mask;
 }
 
+// Compute a single specialized blend lane.
 fn generated_lane(int src, int dst, int a, int blend) -> int {
     let s = src & 255;
     let d = dst & 255;
@@ -79,6 +85,7 @@ fn generated_lane(int src, int dst, int a, int blend) -> int {
     return if value > 255 { 255 } else { value };
 }
 
+// Blend a converted source color into the destination's packed channels.
 fn generated_mix(int src, int dst, GeneratedPlan op) -> int {
     let color = generated_color(src, op);
     let a = color >> 24;

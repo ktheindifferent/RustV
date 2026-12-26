@@ -7,11 +7,13 @@ copy enum _Style { Always, Necessary, Never, NonNumeric }
 copy struct _Output(int delimiter, int quote, int escape, bool double_quote, _Style style,
                     int end, bool crlf, bool has_escape);
 
+// Check that a dialect control fits in a single byte.
 fn _control(int value) -> result<int> {
     if value > 255 { return err("CSV control byte " + int_text(value) + " exceeds 255"); }
     ok(value)
 }
 
+// Resolve quoting, escaping and line ending settings for the output encoder.
 fn _output(Dialect spec) -> result<_Output> {
     let style = match spec.quote_style {
         "necessary" { _Style::Necessary }
@@ -29,6 +31,7 @@ fn _output(Dialect spec) -> result<_Output> {
         spec.crlf && spec.record_end == none(), is_some(spec.escape)))
 }
 
+// Record the first row width and reject later mismatches unless the dialect permits them.
 fn _width(option<int> first, int count, bool flexible, text where) -> result<option<int>> {
     if let some(expected) = first {
         if !flexible && expected != count {
@@ -40,6 +43,7 @@ fn _width(option<int> first, int count, bool flexible, text where) -> result<opt
     ok(some(count))
 }
 
+// Check whether a byte needs quoting or escaping under this dialect.
 fn _special(int c, _Output format) -> bool {
     if c == format.delimiter || c == format.quote || c == format.end { return true; }
     if !format.double_quote && c == format.escape { return true; }
@@ -50,13 +54,16 @@ fn _special(int c, _Output format) -> bool {
 // exact-size line. In memory, short lines share the same allocation.
 struct _Lines(list<bytes> blocks, bytes data, int used);
 
+// Initialize the block list and partial buffer for encoded rows.
 fn _lines() -> _Lines { _Lines([], b"", 0) }
 
+// Return the occupied prefix of the final output block.
 fn _filled(_Lines lines) -> bytes {
     if lines.used == buf.len(lines.data) { return lines.data; }
     lines.data[..lines.used]
 }
 
+// Join completed output blocks with the used part of the final block.
 fn _finish_lines(mut _Lines lines) -> bytes {
     let tail = _filled(lines);
     if list_len(lines.blocks) == 0 { return tail; }
@@ -64,6 +71,7 @@ fn _finish_lines(mut _Lines lines) -> bytes {
     buf.join(lines.blocks, b"")
 }
 
+// Encode one row into a fresh line buffer.
 fn _line(list<bytes> row, _Output format) -> bytes {
     let out = _put_line(_lines(), row, format, false);
     out.data
@@ -160,15 +168,18 @@ fn _integer(int bits, bool signed) -> text {
 
 copy struct _Encoder(_Output format, bool flexible, bool headers, option<int> width);
 
+// Start an output encoder with validated controls and no established row width.
 fn _encoder(Dialect spec) -> result<_Encoder> {
     ok(_Encoder(_output(spec)?, spec.flexible, spec.headers, none()))
 }
 
+// Check the row width and return the updated encoder and encoded bytes together.
 fn _append(mut _Encoder writer, list<bytes> row) -> result<(_Encoder, bytes)> {
     writer.width = _width(writer.width, list_len(row), writer.flexible, "")?;
     ok((writer, _line(row, writer.format)))
 }
 
+// Encode record field names as UTF-8 header cells.
 fn _labels(list<text> names) -> list<bytes> {
     let mut fields = list<bytes>();
     for name in names { push(fields, text_data(name)); }
@@ -182,6 +193,7 @@ fn _check_layout(option<bool> same) -> result<unit> {
     ok(())
 }
 
+// Send a validated encoded row and return the new encoder state on success.
 fn _send(_Encoder writer, list<bytes> row,
          mut fn(bytes) -> result<unit> send) -> result<_Encoder> {
     let (next, line) = _append(writer, row)?;
@@ -189,12 +201,14 @@ fn _send(_Encoder writer, list<bytes> row,
     ok(next)
 }
 
+// Check the record layout before emitting a single row.
 fn write(_Encoder writer, option<bool> same, list<bytes> row,
          mut fn(bytes) -> result<unit> send) -> result<_Encoder> {
     _check_layout(same)?;
     _send(writer, row, send)
 }
 
+// Validate the layout once and stream the requested rows through the encoder in order.
 fn write_many(mut _Encoder writer, option<bool> same, int count,
               fn(int) -> list<bytes> row, mut fn(bytes) -> result<unit> send) -> result<_Encoder> {
     _check_layout(same)?;
@@ -202,6 +216,7 @@ fn write_many(mut _Encoder writer, option<bool> same, int count,
     ok(writer)
 }
 
+// Emit a typed record, including the header on the first write when the dialect requests it.
 fn write_record(mut _Encoder writer, option<bool> same, fn() -> list<text> names,
                 fn() -> list<bytes> fields, mut fn(bytes) -> result<unit> send) -> result<_Encoder> {
     _check_layout(same)?;
@@ -211,8 +226,10 @@ fn write_record(mut _Encoder writer, option<bool> same, fn() -> list<text> names
     _send(writer, fields(), send)
 }
 
+// Convert the completed CSV byte stream to text or report invalid encoding.
 host fn encoded_text(bytes output) -> result<text>;
 
+// Encode typed rows with the default dialect and convert the result to text.
 fn encode(list<text> names, int count, fn(int) -> list<bytes> fields) -> result<text> {
     encoded_text(encode_with(names, count, fields, dialect())?)
 }

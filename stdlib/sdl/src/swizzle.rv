@@ -11,6 +11,7 @@ use native;
 // 8888 swizzle path. 24-to-XRGB copies can leave the high byte intact.
 copy struct ColorShifts(int r, int g, int b, int a, bool alpha);
 
+// Read the color lane shifts and alpha mask from a format descriptor.
 fn color_shifts(native.View details) -> ColorShifts {
     let alpha = native.u32(details, 20) != 0;
     let g = native.u8(details, 29);
@@ -18,6 +19,7 @@ fn color_shifts(native.View details) -> ColorShifts {
     return ColorShifts(native.u8(details, 28), g, native.u8(details, 30), slot, alpha);
 }
 
+// Move packed color bytes from source to destination channel positions.
 fn swizzle_pixel(int word, ColorShifts s, ColorShifts d) -> int {
     return (((word >> s.r) & 255) << d.r) |
            (((word >> s.g) & 255) << d.g) |
@@ -31,12 +33,14 @@ fn swizzle_pixel(int word, ColorShifts s, ColorShifts d) -> int {
 copy struct Exchange(int lanes, int keep, int fill);
 copy struct Repack(ColorShifts src, ColorShifts dst, int fill);
 
+// Exchange red and blue fields and set the destination fill bits.
 fn exchange_rgb(int word, Exchange c) -> int {
     let change = ((word >> 16) ^ word) & c.lanes;
     let pixel = word ^ change ^ (change << 16);
     return (pixel & c.keep) | c.fill;
 }
 
+// Expand RGB565 into the requested destination channels.
 fn expand_rgb(int word, Repack c) -> int {
     let r = wide_byte(word >> 11, 5);
     let g = wide_byte((word >> 5) & 63, 6);
@@ -44,10 +48,12 @@ fn expand_rgb(int word, Repack c) -> int {
     return c.fill | (r << c.dst.r) | (g << c.dst.g) | (b << c.dst.b);
 }
 
+// Reorder and extend a packed RGB pixel with fill bits.
 fn extend_rgb(int word, Repack c) -> int {
     return swizzle_pixel(word, c.src, c.dst) | c.fill;
 }
 
+// Reduce selected source channels to a packed RGB565 word.
 fn reduce_rgb(int word, ColorShifts s) -> int {
     let r = (word >> s.r) & 248;
     let g = (word >> s.g) & 252;

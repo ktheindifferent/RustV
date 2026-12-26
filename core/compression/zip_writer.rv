@@ -4,16 +4,21 @@
 use host;
 use std bytes as buf;
 
+// Encode a text member name for the ZIP header.
 host fn zip_name(text name) -> bytes;
+// Compress an individual file payload for use in a ZIP entry.
 host fn compress_file(bytes data) -> result<bytes>;
+// Compute the member data checksum stored in its ZIP header.
 host fn check_file(bytes data) -> int;
 
 struct ZipFile(bytes name, bytes data);
 
+// Construct an archive entry from a text name and its original bytes.
 fn entry(text name, bytes data) -> ZipFile {
     ZipFile(zip_name(name), data)
 }
 
+// Check whether a byte name is usable as a relative ZIP member path.
 fn valid_name(bytes name) -> bool {
     let size = buf.len(name);
     if size == 0 || size > 65535 { return false; }
@@ -45,6 +50,7 @@ fn check_directory(int count, int available) -> result<unit> {
     ok(())
 }
 
+// Check entry counts, names and the aggregate input budget before producing archive data.
 fn _check_inputs(list<ZipFile> entries, mut int available) -> result<unit> {
     check_directory(list_len(entries), available)?;
     let mut names = set<bytes>();
@@ -60,6 +66,7 @@ fn _check_inputs(list<ZipFile> entries, mut int available) -> result<unit> {
     ok(())
 }
 
+// Deduct the next write from the remaining output budget without allowing underflow.
 fn _room(int remaining, int count) -> result<int> {
     if count > remaining { return err("ZIP output exceeds byte limit"); }
     ok(remaining - count)
@@ -106,6 +113,7 @@ fn _zip_parts(list<ZipFile> entries, int limit, bytes comment, int suffix) -> re
     ok(parts)
 }
 
+// Assemble the local entries and central directory into one bounded ZIP archive.
 fn create(list<ZipFile> entries, int limit) -> result<bytes> {
     ok(buf.join(_zip_parts(entries, limit, b"", 0)?, b""))
 }

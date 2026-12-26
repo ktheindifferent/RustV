@@ -4,13 +4,16 @@
 // leave intervening whitespace and comments for the next real token.
 fn _digit(int c) -> bool { c >= 48 && c <= 57 }
 
+// Test whether a byte is an ASCII letter.
 fn _alpha(int c) -> bool { (c >= 65 && c <= 90) || (c >= 97 && c <= 122) }
 
+// Fetch a source byte with zero as the end sentinel.
 fn _byte(bytes source, int length, int at) -> int {
     if at >= length { return 0; }
     byte_at(source, at)
 }
 
+// Check a literal sequence without reading past the source.
 fn _matches(bytes source, int length, int at, text word, int size) -> bool {
     if at + size > length { return false; }
     for i in 0..size {
@@ -19,6 +22,7 @@ fn _matches(bytes source, int length, int at, text word, int size) -> bool {
     true
 }
 
+// Recognize a UTF-8 line separator or paragraph separator.
 fn _line_separator(bytes source, int length, int i) -> bool {
     if i + 2 >= length || byte_at(source, i) != 226 || byte_at(source, i+1) != 128 {
         return false;
@@ -27,6 +31,7 @@ fn _line_separator(bytes source, int length, int i) -> bool {
     last == 168 || last == 169
 }
 
+// Scan script template content up to a substitution or delimiter.
 fn _template(bytes data, bytes source, int length, _Point pos) -> option<_Token> {
     let mut end = pos;
     while end.at < length {
@@ -42,6 +47,7 @@ fn _template(bytes data, bytes source, int length, _Point pos) -> option<_Token>
     none()
 }
 
+// Read JSX text until a markup or expression boundary.
 fn _jsx(bytes data, bytes source, int length, _Point pos) -> option<_Token> {
     let mut end = pos;
     let mut body = false;
@@ -60,6 +66,7 @@ fn _jsx(bytes data, bytes source, int length, _Point pos) -> option<_Token> {
     _external(data, 7, pos, end, 0)
 }
 
+// Recognize a conditional question mark in its script context.
 fn _question(bytes data, bytes source, int length, _Point start, bool typed) -> option<_Token> {
     let mut i = start.at + 1;
     let next = _byte(source, length, i);
@@ -73,6 +80,7 @@ fn _question(bytes data, bytes source, int length, _Point start, bool typed) -> 
     _external(data, 2, start, _Point(start.at + 1, start.row), 0)
 }
 
+// Recognize a script's HTML-style line comment.
 fn _html_comment(bytes data, bytes source, int length, _Point start) -> option<_Token> {
     if !_matches(source, length, start.at, "<!--", 4) &&
        !_matches(source, length, start.at, "-->", 3) { return none(); }
@@ -106,6 +114,7 @@ fn _insertion(bytes source, int length, int i, int flags, bool typed) -> bool {
     true
 }
 
+// Dispatch script-specific tokens according to the parser's active flags.
 fn _script(bytes data, bytes source, int length, int flags, _Point pos, bool typed) -> option<_Token> {
     if (flags & 2) != 0 {
         if (flags & 1) != 0 { return none(); }

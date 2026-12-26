@@ -19,40 +19,59 @@ eq struct World(private Point gravity, private int hz, private f64 fraction, pri
     private list<Body> items, private map<int, int> index, private list<Joint> links,
     private list<Contact> contacts, private list<Event> changes);
 
+// Construct a vector with both components zero.
 fn _zero() -> Point { Point(0f64, 0f64) }
+// Add corresponding coordinates of two vectors.
 fn _add(Point a, Point b) -> Point { Point(a.x + b.x, a.y + b.y) }
+// Subtract the second vector from the first.
 fn _sub(Point a, Point b) -> Point { Point(a.x - b.x, a.y - b.y) }
+// Scale both coordinates by the same factor.
 fn _mul(Point v, f64 s) -> Point { Point(v.x * s, v.y * s) }
+// Compute the planar dot product.
 fn _dot(Point a, Point b) -> f64 { a.x * b.x + a.y * b.y }
+// Compute squared length without taking a square root.
 fn _sq(Point v) -> f64 { _dot(v, v) }
+// Return the signed scalar cross product in two dimensions.
 fn _cross(Point a, Point b) -> f64 { a.x * b.y - a.y * b.x }
+// Rotate a vector by a positive quarter turn.
 fn _perp(Point v) -> Point { Point(-v.y, v.x) }
+// Select a unit sign, resolving zero to positive.
 fn _sign(f64 n) -> f64 { if n < 0f64 { -1f64 } else { 1f64 } }
+// Build the unit axis for an angle in radians.
 fn _axis(f64 angle) -> Point { Point(math.cos64(angle), math.sin64(angle)) }
+// Transform local coordinates into the supplied orthonormal basis.
 fn _basis(Point axis, Point local) -> Point { _add(_mul(axis, local.x), _mul(_perp(axis), local.y)) }
+// Resolve a vector along an axis and its perpendicular.
 fn _project(Point axis, Point v) -> Point { Point(_dot(axis, v), _cross(axis, v)) }
+// Move a point by a scaled direction vector.
 fn _shift(Point v, Point direction, f64 d) -> Point { _add(v, _mul(direction, d)) }
 
+// Rotate a local attachment by the body angle and add its center.
 fn to_world(Body item, Point local) -> Point {
     _add(item.position, _basis(_axis(item.angle), local))
 }
 
+// Subtract the center and apply the inverse rotation.
 fn to_local(Body item, Point point) -> Point {
     _project(_axis(item.angle), _sub(point, item.position))
 }
 
+// Read world velocity at a point. A rotating body’s rim can move even when its center is still.
 fn velocity_at(Body item, Point point) -> Point {
     _shift(item.velocity, _perp(_sub(point, item.position)), item.spin)
 }
 
+// Check that a finite scalar falls within the inclusive limits.
 fn _in(f64 value, f64 lo, f64 hi) -> bool {
     math.finite64(value) && value >= lo && value <= hi
 }
 
+// Check both coordinates against the finite simulation range.
 fn _bounded(Point v) -> bool {
     _in(v.x, -1e7f64, 1e7f64) && _in(v.y, -1e7f64, 1e7f64)
 }
 
+// Check a body's geometry, motion and material parameters.
 fn _valid(Body item) -> result<unit> {
     let dynamic = item.motion == Motion::Dynamic;
     if !_bounded(item.position) || !_bounded(item.velocity) || !_in(item.angle, -1e7f64, 1e7f64) ||
@@ -72,6 +91,7 @@ fn _valid(Body item) -> result<unit> {
     ok(())
 }
 
+// Construct a validated body, treating zero mass as static.
 fn _new(int id, Shape shape, Point position, Point half, f64 mass) -> result<Body> {
     let kind = if mass == 0f64 { Motion::Static } else { Motion::Dynamic };
     let item = Body(id, shape, position, half, 0f64, _zero(), 0f64, kind, mass, false,
@@ -80,34 +100,46 @@ fn _new(int id, Shape shape, Point position, Point half, f64 mass) -> result<Bod
     ok(item)
 }
 
+// Make a disc from an integer ID, center, radius and mass.
 fn disc(int id, Point center, f64 radius, f64 mass) -> result<Body> {
     _new(id, Shape::Disc, center, Point(radius, radius), mass)
 }
 
+// Make a box from an ID, center, full width, full height and mass.
 fn block(int id, Point center, f64 width, f64 height, f64 mass) -> result<Body> {
     _new(id, Shape::Box, center, Point(width * 0.5f64, height * 0.5f64), mass)
 }
 
+// Start with a gravity vector and 10 through 240 ticks per second.
 fn world(Point gravity, int hz) -> result<World> {
     if !_bounded(gravity) || hz < 10 || hz > 240 { return err("invalid gravity or simulation rate"); }
     ok(World(gravity, hz, 0f64, 0, list<Body>(), map<int, int>(), list<Joint>(),
         list<Contact>(), list<Event>()))
 }
 
+// Read all bodies in ID order.
 fn bodies(World w) -> list<Body> { w.items }
+// Find a body by ID, returning `none()` if it is absent.
 fn body(World w, int id) -> option<Body> { some(w.items[map_get(w.index, id)?]) }
+// List active joints in increasing ID order.
 fn joints(World w) -> list<Joint> { w.links }
+// Read contacts from the last subdivision in ascending ID-pair order.
 fn contacts(World w) -> list<Contact> { w.contacts }
+// Read begin and end events in simulation order since the start of the most recent `advance`.
 fn events(World w) -> list<Event> { w.changes }
+// Count completed simulation ticks. All subdivisions of the same tick share its number.
 fn ticks(World w) -> int { w.tick }
+// Read the unconsumed fraction of the next tick, between zero inclusive and one exclusive.
 fn alpha(World w) -> f64 { w.fraction }
 
+// Rebuild the body's ID-to-slot mapping for the world.
 fn _index(mut World w) -> World {
     w.index = map<int, int>();
     for i, item in w.items { put(w.index, item.id, i); }
     w
 }
 
+// Check and add a new body.
 fn insert(mut World w, Body item) -> result<World> {
     if list_len(w.items) >= 4096 { return err("too many bodies"); }
     if is_some(map_get(w.index, item.id)) { return err(f"duplicate body {item.id}"); }
@@ -126,6 +158,7 @@ fn insert(mut World w, Body item) -> result<World> {
     ok(w)
 }
 
+// Replace an existing body with the same ID.
 fn update(mut World w, Body item) -> result<World> {
     let i = option_ok_or(map_get(w.index, item.id), "unknown body")?;
     _valid(item)?;
@@ -133,6 +166,7 @@ fn update(mut World w, Body item) -> result<World> {
     ok(w)
 }
 
+// Delete one body, its attached joints and its active contacts.
 fn remove(mut World w, int id) -> result<World> {
     let i = option_ok_or(map_get(w.index, id), "unknown body")?;
     list_remove(w.items, i);
@@ -147,6 +181,7 @@ fn remove(mut World w, int id) -> result<World> {
     ok(_index(w))
 }
 
+// Attach a joint to two existing bodies.
 fn connect(mut World w, Joint link) -> result<World> {
     if list_len(w.links) >= 4096 || link.a == link.b ||
         !is_some(map_get(w.index, link.a)) || !is_some(map_get(w.index, link.b)) ||
@@ -161,6 +196,7 @@ fn connect(mut World w, Joint link) -> result<World> {
     ok(w)
 }
 
+// Delete a joint without changing either body’s motion.
 fn disconnect(mut World w, int id) -> result<World> {
     for i, link in w.links {
         if link.id == id {
@@ -171,22 +207,26 @@ fn disconnect(mut World w, int id) -> result<World> {
     err("unknown joint")
 }
 
+// Compute inverse mass, returning zero for bodies outside dynamic control.
 fn _inv(Body item) -> f64 {
     if item.motion == Motion::Dynamic { 1f64 / item.mass } else { 0f64 }
 }
 
+// Compute inverse moment of inertia, respecting rotation locks.
 fn _inertia(Body item) -> f64 {
     if item.lock_rotation || item.motion != Motion::Dynamic { return 0f64; }
     if item.shape == Shape::Disc { return 2f64 / (item.mass * item.half.x * item.half.x); }
     3f64 / (item.mass * _sq(item.half))
 }
 
+// Apply an impulse at a lever arm to linear and angular velocity.
 fn _impulse(mut Body item, Point change, Point arm) -> Body {
     item.velocity = _shift(item.velocity, change, _inv(item));
     item.spin += _inertia(item) * _cross(arm, change);
     item
 }
 
+// Apply an instantaneous change of momentum to a dynamic body at a world-space point.
 fn impulse(World w, int id, Point change, Point at) -> result<World> {
     let item = option_ok_or(body(w, id), "unknown body")?;
     if item.motion != Motion::Dynamic || !_bounded(change) || !_bounded(at) {
@@ -195,6 +235,7 @@ fn impulse(World w, int id, Point change, Point at) -> result<World> {
     update(w, _impulse(item, change, _sub(at, item.position)))
 }
 
+// Get the four rotated vertices of a box in perimeter order.
 fn corners(Body item) -> result<list<Point>> {
     _valid(item)?;
     if item.shape != Shape::Box { return err("a disc has no corners"); }
@@ -206,6 +247,7 @@ fn corners(Body item) -> result<list<Point>> {
     ok([_sub(top, dx), _add(top, dx), _add(bottom, dx), _sub(bottom, dx)])
 }
 
+// Check two body shapes directly, independent of layer and mask settings.
 fn contact(Body a, Body b) -> result<option<Contact>> {
     _valid(a)?;
     _valid(b)?;
@@ -213,6 +255,7 @@ fn contact(Body a, Body b) -> result<option<Contact>> {
     ok(some(_report(a, b, p)))
 }
 
+// Sweep a point (zero radius) or a disc along the closed segment against the current poses.
 fn cast(World w, Point start, Point end, f64 radius, int layers, option<int> skip) -> result<option<Hit>> {
     if !_bounded(start) || !_bounded(end) || !_in(radius, 0f64, 1e5f64) { return err("invalid cast"); }
     let mut nearest = none::<Hit>();
@@ -230,6 +273,7 @@ fn cast(World w, Point start, Point end, f64 radius, int layers, option<int> ski
     ok(nearest)
 }
 
+// Read matching IDs in increasing order for a point or a disc overlap.
 fn query(World w, Point center, f64 radius, int layers) -> result<list<int>> {
     if !_bounded(center) || !_in(radius, 0f64, 1e5f64) { return err("invalid overlap query"); }
     let mut ids = list<int>();
@@ -241,6 +285,7 @@ fn query(World w, Point center, f64 radius, int layers) -> result<list<int>> {
     ok(ids)
 }
 
+// Simulate a finite interval of 0 to 0.25 seconds and replace the list of contact events.
 fn advance(mut World w, f64 seconds) -> result<World> {
     if !_in(seconds,0f64,0.25f64) { return err("advance needs zero to 0.25 seconds"); }
     w.changes = list<Event>();

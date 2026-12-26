@@ -10,8 +10,10 @@ fn _word(int pixel) -> int {
 // The host lends a private RGBA buffer. A failed edit leaves the caller's
 // original image intact, including any aliases used as overlay layers.
 host fn edit(image source, fn(native.Buffer, int, int) -> result<unit> apply) -> result<image>;
+// Provide a read-only view and dimensions for the inspection callback.
 host fn inspect(image source, fn(native.View, int, int) -> result<unit> apply) -> result<unit>;
 
+// Transform each packed pixel and return the edited image.
 fn _map(image source, fn(int) -> int transform) -> result<image> {
     edit(source, |pixels, width, height| {
         let input = native.view(pixels);
@@ -30,10 +32,13 @@ fn _luma(int pixel) -> int {
         722 * ((pixel >> 8) & 255) + 5000) / 10000
 }
 
+// Replace the three color channels with the rounded sum of 21.26% red, 71.52% green and 7.22%
+// blue.
 fn grayscale(image source) -> result<image> {
     _map(source, |pixel| { _luma(pixel) * 0x01010100 | (pixel & 255) })
 }
 
+// Turn a pixel white if its grayscale value reaches `cutoff`, black otherwise.
 fn threshold(image source, int cutoff) -> result<image> {
     if cutoff > 255 { return err("expected a cutoff from 0 to 255"); }
     _map(source, |pixel| {
@@ -42,16 +47,20 @@ fn threshold(image source, int cutoff) -> result<image> {
     })
 }
 
+// Replace each red, green and blue byte with its complement while keeping alpha unchanged.
 fn invert(image source) -> result<image> {
     _map(source, |pixel| { pixel ^ 0xffffff00 })
 }
 
+// Modulate one pixel component by the corresponding tint component.
 fn _scale(int pixel, int color, int shift) -> int {
     let value = (pixel >> shift) & 255;
     let factor = (color >> shift) & 255;
     ((value * factor + 127) / 255) << shift
 }
 
+// Multiply each channel by the corresponding byte of a `0xRRGGBBAA` color, dividing by 255 and
+// rounding.
 fn tint(image source, int color) -> result<image> {
     if color > 0xffffffff { return err("expected an RGBA color in 0xRRGGBBAA order"); }
     _map(source, |pixel| {
@@ -74,6 +83,7 @@ fn _span(i64 offset, int extent, int limit) -> (int, int, int) {
     (start, 0, if limit - start < extent { limit - start } else { extent })
 }
 
+// Blend one channel with the supplied foreground and background weights.
 fn _blend(int front, int back, int top, int bottom, int shift) -> int {
     let a = (front >> shift) & 255;
     let b = (back >> shift) & 255;
@@ -81,6 +91,7 @@ fn _blend(int front, int back, int top, int bottom, int shift) -> int {
     ((a * top + b * bottom + total / 2) / total) << shift
 }
 
+// Composite a foreground pixel over a background using their alpha values.
 fn _over(int front, int back) -> int {
     let opacity = front & 255;
     if opacity == 0 { return back; }
@@ -91,6 +102,7 @@ fn _over(int front, int back) -> int {
         _blend(front, back, top, bottom, 8) | ((top + bottom + 127) / 255)
 }
 
+// Draw `layer` over `base` with its top left at `(x, y)`.
 fn overlay(image base, image layer, i64 x, i64 y) -> result<image> {
     edit(base, |out, width, height| {
         inspect(layer, |pixels, w, h| {
@@ -112,32 +124,41 @@ fn overlay(image base, image layer, i64 x, i64 y) -> result<image> {
     })
 }
 
+// Check whether a pair of dimensions is supported by the host image store.
 host fn dimensions(int width, int height) -> result<unit>;
+// Look up an image's width and height.
 host fn shape(image source) -> result<(int, int)>;
+// Allocate a resized image and run its drawing callback over both buffers.
 host fn rebuild(image source, int width, int height,
                 fn(native.View, native.Buffer, int, int) -> unit draw) -> result<image>;
 
+// Choose the smaller unsigned value.
 fn _min(int a, int b) -> int { if a < b { a } else { b } }
+// Choose the larger unsigned value.
 fn _max(int a, int b) -> int { if a > b { a } else { b } }
 
 // Accumulate premultiplied channels without dividing. Even when an entire
 // 64-megapixel image forms a single block, each total fits in 42 bits.
 copy struct _Sum(int red, int green, int blue, int alpha);
 
+// Read a pixel into an alpha-weighted accumulator.
 fn _sample(native.View data, int index) -> _Sum {
     let p = _word(native.u32(data, index * 4));
     let a = p & 255;
     _Sum((p >> 24) * a, ((p >> 16) & 255) * a, ((p >> 8) & 255) * a, a)
 }
 
+// Combine the channel sums of two sample sets.
 fn _add(_Sum x, _Sum y) -> _Sum {
     _Sum(x.red + y.red, x.green + y.green, x.blue + y.blue, x.alpha + y.alpha)
 }
 
+// Subtract outgoing samples from a moving channel sum.
 fn _remove(_Sum x, _Sum y) -> _Sum {
     _Sum(x.red - y.red, x.green - y.green, x.blue - y.blue, x.alpha - y.alpha)
 }
 
+// Restore straight color and average opacity from weighted channel sums.
 fn _average(_Sum total, int count) -> int {
     let weight = total.alpha;
     let a = (weight + count / 2) / count;
@@ -148,6 +169,7 @@ fn _average(_Sum total, int count) -> int {
     _word((r << 24) | (g << 16) | (b << 8) | a)
 }
 
+// Divide the image into square blocks starting at the top left.
 fn pixelate(image source, int block) -> result<image> {
     if block == 0 { return err("expected a positive pixel block size"); }
     if block == 1 {
@@ -181,6 +203,7 @@ fn pixelate(image source, int block) -> result<image> {
     })
 }
 
+// Count the in-bounds positions covered by a symmetric radius.
 fn _coverage(int pos, int radius, int size) -> int {
     1 + _min(pos, radius) + _min(size - 1 - pos, radius)
 }
@@ -219,6 +242,7 @@ fn blur(image source, int radius) -> result<image> {
     })
 }
 
+// Copy a rectangle starting at the zero-based upper-left pixel `x`, `y`.
 fn crop(image source, int x, int y, int width, int height) -> result<image> {
     dimensions(width, height)?;
     let (w, h) = shape(source)?;
@@ -243,6 +267,7 @@ fn _swap(native.Buffer data, int a, int b) {
     native.put_u32(data, b * 4, first);
 }
 
+// Reflect an image left to right when `horizontal` is true, or top to bottom when false.
 fn flip(image source, bool horizontal) -> result<image> {
     edit(source, |data, w, h| {
         if horizontal {
@@ -262,6 +287,7 @@ fn flip(image source, bool horizontal) -> result<image> {
     })
 }
 
+// Rotate clockwise through a whole number of quarter turns.
 fn rotate(image source, int degrees) -> result<image> {
     let turn = degrees % 360;
     if turn == 0 { return ok(source); }

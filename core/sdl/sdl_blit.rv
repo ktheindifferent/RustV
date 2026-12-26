@@ -4,11 +4,14 @@
 use native;
 use std math;
 
+// Supply the planned image regions to the tile painting callback.
 host fn _tiles(image canvas, image source, StampPlan plan,
                fn(native.View, native.Buffer) -> result<unit> draw) -> result<image>;
 
+// Translate a public rectangle into stamp planning coordinates.
 fn _request(Rect r) -> StampRect { StampRect(r.x, r.y, r.width, r.height) }
 
+// Build a bounded stamp plan and translate its status into a result.
 fn _stamp(int sw, int sh, int w, int h, Rect crop, Rect target,
           int tint, native.View mode) -> result<StampPlan> {
     let plan = stamp_plan(sw, sh, w, h, _request(crop), _request(target), tint, mode, _draw_limit());
@@ -23,10 +26,12 @@ fn _stamp(int sw, int sh, int w, int h, Rect crop, Rect target,
     }
 }
 
+// Describe tightly packed RGBA rows for a stamp rectangle.
 fn _tile_rows(SdlRect r) -> SdlRows {
     SdlRows(_plane(math.i64_bits(r.w), math.i64_bits(r.h)), false)
 }
 
+// Apply the planned sprite copy to the selected source and destination rows.
 fn _paint_stamp(StampPlan plan, native.View src, native.Buffer dst) -> result<unit> {
     let from = _tile_rows(plan.crop);
     let to = _tile_rows(plan.visible);
@@ -43,6 +48,7 @@ fn _paint_stamp(StampPlan plan, native.View src, native.Buffer dst) -> result<un
     ok(())
 }
 
+// Copy a box from a sprite sheet into a box on the canvas.
 fn blit_region(image canvas, image source, Rect crop, Rect target, int tint, text mode) -> result<image> {
     let (sw, sh) = _shape(source)?;
     let (w, h) = _shape(canvas)?;
@@ -51,6 +57,7 @@ fn blit_region(image canvas, image source, Rect crop, Rect target, int tint, tex
     _tiles(canvas, source, plan, |src, dst| _paint_stamp(plan, src, dst))
 }
 
+// Scale an entire source image into the target box using nearest-neighbor sampling.
 fn blit(image canvas, image source, Rect target, int tint, text mode) -> result<image> {
     let (sw, sh) = _shape(source)?;
     blit_region(canvas, source, rect(0.0, 0.0, sw, sh), target, tint, mode)

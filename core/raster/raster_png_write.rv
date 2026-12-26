@@ -8,6 +8,7 @@ fn _score(int value, int prediction) -> int {
     _min(delta, 256 - delta)
 }
 
+// Estimate row filter cost on sampled pixels and choose a filter.
 fn _choose_filter(native.View data, int start, int stride) -> int {
     let step = 4 * _max(1, stride / 256);
     let mut scores = array[0; 5];
@@ -32,6 +33,7 @@ fn _choose_filter(native.View data, int start, int stride) -> int {
     best
 }
 
+// Prefix rows with their selected filter and write residual bytes.
 fn _filter_rows(native.View data, native.Buffer raw, int width, int height) {
     let stride = width * 4;
     for y in 0..height {
@@ -54,10 +56,12 @@ fn _filter_rows(native.View data, native.Buffer raw, int width, int height) {
     }
 }
 
+// Write a big-endian 32-bit word at an output offset.
 fn _put32(native.Buffer out, int pos, int word) {
     native.put_u32(out, pos, _word(word));
 }
 
+// Complete a PNG chunk with its length and checksum.
 fn _chunk_end(native.Buffer out, int start, int length) -> int {
     _put32(out, start, length);
     let check = native.crc32(native.slice(native.view(out), start + 4, 4 + length));
@@ -65,6 +69,7 @@ fn _chunk_end(native.Buffer out, int start, int length) -> int {
     start + 12 + length
 }
 
+// Encode filtered RGBA scanlines and assemble the PNG chunks.
 fn _write_png(image source, bool icon) -> result<bytes> {
     let (width, height) = shape(source)?;
     if icon && (width > 256 || height > 256) { return err("icon exceeds 256 pixels per side"); }

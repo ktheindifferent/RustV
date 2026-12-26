@@ -13,12 +13,14 @@ use std math;
 // Its two factors map destination pixel centers back into the input.
 copy struct SdlRotation(SdlRect bounds, f64 cosine, f64 sine, i64 quarter);
 
+// Return the exact quarter-turn index or negative one for other angles.
 export fn sdl_quadrant(f64 angle) -> i64 {
     let turns = angle / 90.0f64;
     let n = math.trunc_i64(turns);
     return if math.real_i64(n) == turns { n & 3i64 } else { -1i64 };
 }
 
+// Plan rotated bounds and trigonometric factors for the requested angle.
 export fn sdl_rotation(int width, int height, f64 angle, SdlPoint2 center) -> SdlRotation {
     if width == 0 || height == 0 || width > 2147483647 || height > 2147483647 ||
        !math.finite64(angle) || !(math.abs(center.x) <= 2147483647.0 && math.abs(center.y) <= 2147483647.0) {
@@ -65,6 +67,7 @@ export fn sdl_rotation(int width, int height, f64 angle, SdlPoint2 center) -> Sd
     return SdlRotation(SdlRect(left, top, w, h), cosine, sine, turn);
 }
 
+// Copy an exact quarter-turn rotation using axis swaps and reversals.
 fn rotate_quarter(native.View src, SdlPlane from, native.Buffer dst, SdlPlane to,
                   int bytes, i64 turn, bool flip_x, bool flip_y) -> bool {
     let transpose = turn & 1i64 != 0i64;
@@ -105,10 +108,12 @@ fn turn_pair(int a, int b, int t) -> int {
     return (mixed & 255) | ((mixed >> 16) & 0xff0000);
 }
 
+// Interpolate the packed channel pairs of two color samples.
 fn turn_lerp(int a, int b, int t) -> int {
     return turn_pair(a, b, t) | (turn_pair(a >> 8, b >> 8, t) << 8);
 }
 
+// Interpolate four neighboring pixels with optional axis flips.
 fn turn_sample(native.View src, int offset, int pitch, int u, int v, bool flip_x, bool flip_y) -> int {
     let x = if flip_x { 65536 - u } else { u };
     let y = if flip_y { 65536 - v } else { v };
@@ -125,6 +130,7 @@ fn turn_fixed(f64 value) -> i64 {
     return math.trunc_i64(value);
 }
 
+// Validate the pixel planes and rotate through the selected sampling path.
 export fn sdl_rotate(native.View src, SdlPlane from, native.Buffer dst, SdlPlane to, int bytes,
                      SdlRotation rotation, SdlPoint2 center, bool flip_x, bool flip_y, bool smooth) -> bool {
     if bytes != 1 && bytes != 4 { return false; }

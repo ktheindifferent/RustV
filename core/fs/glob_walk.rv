@@ -2,9 +2,13 @@
 // Filesystem globs use Unicode scalars. Keep the host path alongside its
 // directory bit so even a non-text directory can lead to a matching file.
 ord struct Entry(path name, bool directory);
+// Join a literal leaf to a directory while honoring the explicit-dot policy.
 host fn joined(path folder, text leaf, bool keep_dot) -> path;
+// Inspect the candidate's existence and directory status.
 host fn status(path name) -> (bool, bool);
+// Read the immediate entries of a native directory.
 host fn children(path folder) -> result<list<Entry>>;
+// Decode the last path component to scalar values when possible.
 host fn basename(path name) -> option<list<int>>;
 
 enum Rule { Literal(int), One, Star, Class(bool, list<(int, int)>) }
@@ -12,14 +16,17 @@ struct Component(list<int> source, list<Rule> rules, bool recursive);
 enum Work { Expand(Entry, int), Consider(Entry, int), Failure(text) }
 struct Walk(list<Component> parts, bool folders, bool folded, list<Work> stack);
 
+// Accept slash and, on Windows, backslash as glob component boundaries.
 fn _separator(int code, bool windows) -> bool {
     code == 47 || (windows && code == 92)
 }
 
+// Include the pattern position in a glob syntax diagnostic.
 fn _problem(int index, text reason) -> text {
     f"Pattern syntax error near position {index}: {reason}"
 }
 
+// Locate the end of a bracket expression or report a malformed range.
 fn _end(list<int> codes, int start) -> result<int> {
     // The first ] in a class, including right after !, is a literal.
     let mut end = start + 2;
@@ -31,6 +38,7 @@ fn _end(list<int> codes, int start) -> result<int> {
     err(_problem(start, "invalid range pattern"))
 }
 
+// Check bracket expressions and restrict recursive wildcards to complete path components.
 fn _validate(list<int> pattern, bool windows) -> result<unit> {
     // Validate the entire pattern before splitting. Most error positions
     // include the root and all earlier components, even on Windows.
@@ -54,6 +62,7 @@ fn _validate(list<int> pattern, bool windows) -> result<unit> {
     ok(())
 }
 
+// Compile a component to matching rules, recognizing the recursive form separately.
 fn _component(list<int> codes) -> result<Component> {
     let mut rules = list<Rule>();
     if codes == [42, 42] { return ok(Component(codes, rules, true)); }
@@ -101,10 +110,12 @@ fn _lower(int code) -> int {
     if code >= 65 && code <= 90 { code + 32 } else { code }
 }
 
+// Compare two pattern scalars with optional case folding.
 fn _same(int a, int b, bool folded) -> bool {
     a == b || (folded && _lower(a) == _lower(b))
 }
 
+// Check whether a scalar falls in a bracket range under the configured case rules.
 fn _in_span(int low, int high, int value, bool folded) -> bool {
     if low <= value && value <= high { return true; }
     if !folded { return false; }
@@ -114,6 +125,7 @@ fn _in_span(int low, int high, int value, bool folded) -> bool {
     a >= 97 && b <= 122 && a <= c && c <= b
 }
 
+// Match one scalar against a literal, single-character wildcard or bracket class.
 fn _accepts(Rule rule, int value, bool folded) -> bool {
     match rule {
         Rule::One { true }
@@ -128,6 +140,7 @@ fn _accepts(Rule rule, int value, bool folded) -> bool {
     }
 }
 
+// Test a component's rules against one filename and account for wildcard spans.
 fn _matches(Component part, list<int> name, bool folded) -> bool {
     let n = list_len(part.rules);
     if n == 0 {
@@ -166,6 +179,7 @@ fn _matches(Component part, list<int> name, bool folded) -> bool {
     false
 }
 
+// Validate the pattern, compile components and initialize pending traversal work.
 fn prepare(list<int> pattern, bool windows, path root, int skip, bool supported) -> result<Walk> {
     _validate(pattern, windows)?;
     let n = list_len(pattern);
@@ -189,6 +203,7 @@ fn prepare(list<int> pattern, bool windows, path root, int skip, bool supported)
     ok(Walk(parts, folders, false, stack))
 }
 
+// Construct a literal child name and inspect the resulting entry.
 fn _literal(Entry parent, list<int> codes) -> option<Entry> {
     let mut leaf = "";
     for code in codes { text_push_codepoint(leaf, code); }
@@ -200,6 +215,7 @@ fn _literal(Entry parent, list<int> codes) -> option<Entry> {
     some(Entry(name, directory))
 }
 
+// Read and sort directory entries before scheduling them for traversal.
 fn _ordered(path folder) -> result<list<Entry>> {
     // Sort while this is still the only reference to the directory.
     let mut entries = children(folder)?;

@@ -8,12 +8,14 @@ struct Partition<T>(list<T> matched, list<T> rest);
 // returned list unique so the first append uses the reserved allocation.
 host fn reserve<T>(int count) -> option<list<T>>;
 
+// Build a list by calling a function with each index from zero up to the exclusive count.
 fn generate<T>(int count, fn(int) -> T make) -> result<list<T>> {
     let mut items = option_ok_or(reserve::<T>(count), "seq.generate cannot allocate the requested list")?;
     for i in 0..count { push(items, make(i)); }
     ok(items)
 }
 
+// Read a repeating list at a zero-based index.
 fn cycle_at<T>(list<T> items, int index) -> option<T> {
     let n = list_len(items);
     if n == 0 { return none(); }
@@ -35,16 +37,20 @@ fn _bound<T: ord>(list<T> items, T value, bool after_equal) -> int {
     lo
 }
 
+// Return the first index whose value is at least the target.
 fn lower_bound<T: ord>(list<T> items, T value) -> int { _bound(items, value, false) }
 
+// Return the first index whose value is strictly greater than the target, or the list length.
 fn upper_bound<T: ord>(list<T> items, T value) -> int { _bound(items, value, true) }
 
+// Return the first matching index as `some(index)`, or `none()` if the value is absent.
 fn binary_search<T: ord>(list<T> items, T value) -> option<int> {
     let i = lower_bound(items, value);
     if i < list_len(items) && items[i] == value { return some(i); }
     none()
 }
 
+// Return the length of a prefix that passes the test.
 fn partition_point<T>(list<T> items, fn(T) -> bool test) -> int {
     let mut lo = 0;
     let mut hi = list_len(items);
@@ -55,6 +61,7 @@ fn partition_point<T>(list<T> items, fn(T) -> bool test) -> int {
     lo
 }
 
+// Merge two ordered sequences using their parallel lists of sort keys.
 fn _merge<T, K: ord>(list<T> left, list<T> right, list<K> a, list<K> b) -> list<T> {
     let m = list_len(left);
     let n = list_len(right);
@@ -77,10 +84,12 @@ fn _merge<T, K: ord>(list<T> left, list<T> right, list<K> a, list<K> b) -> list<
     out
 }
 
+// Combine two ascending lists in linear time. Each item stays in the result, including repeats.
 fn merge<T: ord>(list<T> left, list<T> right) -> list<T> {
     _merge(left, right, left, right)
 }
 
+// Merge two lists in ascending key order. Both inputs must already use that order.
 fn merge_by<T, K: ord>(list<T> left, list<T> right, fn(T) -> K key) -> list<T> {
     // Finish every key on the left before starting on the right, including
     // when one side is empty. A tie takes the earlier input.
@@ -89,6 +98,7 @@ fn merge_by<T, K: ord>(list<T> left, list<T> right, fn(T) -> K key) -> list<T> {
     _merge(left, right, a, b)
 }
 
+// Move the start of a list by a signed distance.
 fn rotated<T>(list<T> items, i64 distance) -> list<T> {
     let n = list_len(items);
     if n < 2 { return items; }
@@ -101,6 +111,7 @@ fn rotated<T>(list<T> items, i64 distance) -> list<T> {
     out
 }
 
+// Keep positions 0, step, twice the step and so on.
 fn step_by<T>(list<T> items, int step) -> result<list<T>> {
     if step == 0 { return err("seq.step_by needs a positive step"); }
     let n = list_len(items);
@@ -109,6 +120,7 @@ fn step_by<T>(list<T> items, int step) -> result<list<T>> {
     ok([for i in 0..=(n - 1) / step { items[i * step] }])
 }
 
+// Alternate items, starting with the left list.
 fn interleave<T>(list<T> left, list<T> right) -> list<T> {
     let m = list_len(left);
     let n = list_len(right);
@@ -123,6 +135,7 @@ fn interleave<T>(list<T> left, list<T> right) -> list<T> {
     out
 }
 
+// Insert one copy of the separator between each pair of neighbors.
 fn intersperse<T>(list<T> items, T separator) -> list<T> {
     if list_len(items) < 2 { return items; }
     let mut out = list<T>();
@@ -133,57 +146,70 @@ fn intersperse<T>(list<T> items, T separator) -> list<T> {
     out
 }
 
+// Transform each item with a one-argument callback and collect the results in input order.
 fn map<T, U>(list<T> items, fn(T) -> U transform) -> list<U> {
     [for item in items { transform(item) }]
 }
 
+// Transform every item using its index and value.
 fn map_indexed<T, U>(list<T> items, fn(int, T) -> U transform) -> list<U> {
     [for i, item in items { transform(i, item) }]
 }
 
+// Transform selected items using their original indices.
 fn filter_map_indexed<T, U>(list<T> items, fn(int, T) -> option<U> choose) -> list<U> {
     [for i, item in items if let some(value) = choose(i, item) { value }]
 }
 
+// Apply a fallible transform until it returns an error.
 fn try_map<T, U, E>(list<T> items, fn(T) -> result<U, E> transform) -> result<list<U>, E> {
     ok([for item in items { transform(item)? }])
 }
 
+// Pass the zero-based index and item to a callback returning `result<U, E>`.
 fn try_map_indexed<T, U, E>(list<T> items, fn(int, T) -> result<U, E> transform) -> result<list<U>, E> {
     ok([for i, item in items { transform(i, item)? }])
 }
 
+// Run a callback returning `result<unit, E>` on each item in turn.
 fn try_for_each<T, E>(list<T> items, fn(T) -> result<unit, E> visit) -> result<unit, E> {
     for item in items { visit(item)?; }
     ok(())
 }
 
+// Keep each original item whose test gives `ok(true)`.
 fn try_filter<T, E>(list<T> items, fn(T) -> result<bool, E> keep) -> result<list<T>, E> {
     ok([for item in items if keep(item)? { item }])
 }
 
+// Collect the values from successful `some` results.
 fn try_filter_map<T, U, E>(list<T> items, fn(T) -> result<option<U>, E> choose) -> result<list<U>, E> {
     ok([for item in items if let some(value) = choose(item)? { value }])
 }
 
+// Pass the original index and item to a callback returning `result<option<U>, E>`.
 fn try_filter_map_indexed<T, U, E>(list<T> items, fn(int, T) -> result<option<U>, E> choose) -> result<list<U>, E> {
     ok([for i, item in items if let some(value) = choose(i, item)? { value }])
 }
 
+// Keep the original elements for which the predicate returns true.
 fn filter<T>(list<T> items, fn(T) -> bool keep) -> list<T> {
     [for item in items if keep(item) { item }]
 }
 
+// Call a function returning an option, collect the values inside `some` and skip `none`.
 fn filter_map<T, U>(list<T> items, fn(T) -> option<U> choose) -> list<U> {
     [for item in items if let some(value) = choose(item) { value }]
 }
 
+// Concatenate a list of lists into one list.
 fn flatten<T>(list<list<T>> groups) -> list<T> {
     let mut values = list<T>();
     for group in groups { list_extend(values, group); }
     values
 }
 
+// Split a list into consecutive groups of at most `width` items.
 fn chunks<T>(list<T> items, int width) -> result<list<list<T>>> {
     if width == 0 { return err("seq.chunks needs a positive width"); }
     let n = list_len(items);
@@ -197,6 +223,7 @@ fn chunks<T>(list<T> items, int width) -> result<list<list<T>>> {
     ok(rows)
 }
 
+// Return overlapping lists of exactly the given width.
 fn windows<T>(list<T> items, int width) -> result<list<list<T>>> {
     if width == 0 { return err("seq.windows needs a positive width"); }
     let n = list_len(items);
@@ -204,6 +231,8 @@ fn windows<T>(list<T> items, int width) -> result<list<list<T>>> {
     ok([for i in 0..=n - width { items[i..i + width] }])
 }
 
+// Start a new group whenever the key changes. Equal keys separated by a different key start
+// distinct groups.
 fn chunk_by<T, K: eq>(list<T> items, fn(T) -> K key) -> list<list<T>> {
     let mut rows = list<list<T>>();
     let mut start = 0;
@@ -222,25 +251,30 @@ fn chunk_by<T, K: eq>(list<T> items, fn(T) -> K key) -> list<list<T>> {
     rows
 }
 
+// Expand each element to a list and concatenate the results in order.
 fn flat_map<T, U>(list<T> items, fn(T) -> list<U> expand) -> list<U> {
     let mut values = list<U>();
     for item in items { list_extend(values, expand(item)); }
     values
 }
 
+// Combine consecutive items in their original order.
 fn pairwise<T, U>(list<T> items, fn(T, T) -> U combine) -> list<U> {
     [for i in 1..list_len(items) { combine(items[i - 1], items[i]) }]
 }
 
+// Pair each value with its zero-based `int` position.
 fn enumerate<T>(list<T> items) -> list<(int, T)> {
     [for i, item in items { (i, item) }]
 }
 
+// Return the pair at each shared position. If either input is empty, the output is empty.
 fn zip<T, U>(list<T> left, list<U> right) -> list<(T, U)> {
     let n = if list_len(left) < list_len(right) { list_len(left) } else { list_len(right) };
     [for i in 0..n { (left[i], right[i]) }]
 }
 
+// Return `ok` with all pairs for inputs of equal length.
 fn zip_exact<T, U>(list<T> left, list<U> right) -> result<list<(T, U)>> {
     let a = list_len(left);
     let b = list_len(right);
@@ -248,6 +282,8 @@ fn zip_exact<T, U>(list<T> left, list<U> right) -> result<list<(T, U)>> {
     ok(zip(left, right))
 }
 
+// Return a tuple of two lists. Each field keeps its own element type, including when the input
+// list is empty.
 fn unzip<T, U>(list<(T, U)> pairs) -> (list<T>, list<U>) {
     let mut left = list<T>();
     let mut right = list<U>();
@@ -258,22 +294,26 @@ fn unzip<T, U>(list<(T, U)> pairs) -> (list<T>, list<U>) {
     (left, right)
 }
 
+// Combine pairs at the same index using a two-argument function.
 fn zip_with<T, U, V>(list<T> left, list<U> right, fn(T, U) -> V combine) -> list<V> {
     let n = if list_len(left) < list_len(right) { list_len(left) } else { list_len(right) };
     [for i in 0..n { combine(left[i], right[i]) }]
 }
 
+// Pair items at the same position until both lists end.
 fn zip_longest<T, U, V>(list<T> left, list<U> right, fn(option<T>, option<U>) -> V combine) -> list<V> {
     let n = if list_len(left) > list_len(right) { list_len(left) } else { list_len(right) };
     [for i in 0..n { combine(list_get(left, i), list_get(right, i)) }]
 }
 
+// Reduce a list from left to right, starting from `initial`.
 fn fold<T, A>(list<T> items, A initial, fn(A, T) -> A step) -> A {
     let mut state = initial;
     for item in items { state = step(state, item); }
     state
 }
 
+// Take the first item as the initial value and combine the remaining items from left to right.
 fn reduce<T>(list<T> items, fn(T, T) -> T step) -> option<T> {
     let mut state = list_first(items)?;
     for i in 1..list_len(items) { state = step(state, items[i]); }
@@ -295,10 +335,14 @@ fn _extreme<T, K: ord>(list<T> items, fn(T) -> K key, bool largest) -> option<T>
     some(best)
 }
 
+// Return the first item with the smallest ordered key, or `none()` for an empty list.
 fn min_by<T, K: ord>(list<T> items, fn(T) -> K key) -> option<T> { _extreme(items, key, false) }
 
+// Return the first item with the largest ordered key, or `none()` for an empty list.
 fn max_by<T, K: ord>(list<T> items, fn(T) -> K key) -> option<T> { _extreme(items, key, true) }
 
+// Collect the accumulator after each step. The initial value supplies the first callback’s
+// starting state and does not appear on its own.
 fn scan<T, A>(list<T> items, A initial, fn(A, T) -> A step) -> list<A> {
     let mut state = initial;
     let mut states = list<A>();
@@ -309,12 +353,14 @@ fn scan<T, A>(list<T> items, A initial, fn(A, T) -> A step) -> list<A> {
     states
 }
 
+// Accumulate fallible steps, returning the first error immediately.
 fn try_fold<T, A, E>(list<T> items, A initial, fn(A, T) -> result<A, E> step) -> result<A, E> {
     let mut state = initial;
     for item in items { state = step(state, item)?; }
     ok(state)
 }
 
+// Return the first element satisfying the predicate, wrapped in `some`.
 fn find<T>(list<T> items, fn(T) -> bool test) -> option<T> {
     for item in items {
         if test(item) { return some(item); }
@@ -322,6 +368,7 @@ fn find<T>(list<T> items, fn(T) -> bool test) -> option<T> {
     none()
 }
 
+// Stop on the first `ok(true)` and return `ok(some(item))`.
 fn try_find<T, E>(list<T> items, fn(T) -> result<bool, E> test) -> result<option<T>, E> {
     for item in items {
         if test(item)? { return ok(some(item)); }
@@ -329,6 +376,7 @@ fn try_find<T, E>(list<T> items, fn(T) -> result<bool, E> test) -> result<option
     ok(none())
 }
 
+// Stop at the first `ok(some(value))` or `err(reason)` and return it unchanged.
 fn try_find_map<T, U, E>(list<T> items, fn(T) -> result<option<U>, E> choose) -> result<option<U>, E> {
     for item in items {
         if let some(value) = choose(item)? { return ok(some(value)); }
@@ -336,6 +384,7 @@ fn try_find_map<T, U, E>(list<T> items, fn(T) -> result<option<U>, E> choose) ->
     ok(none())
 }
 
+// Apply a callback until it produces `some(value)`.
 fn find_map<T, U>(list<T> items, fn(T) -> option<U> choose) -> option<U> {
     for item in items {
         if let some(value) = choose(item) { return some(value); }
@@ -343,6 +392,7 @@ fn find_map<T, U>(list<T> items, fn(T) -> option<U> choose) -> option<U> {
     none()
 }
 
+// Count the leading items satisfying the predicate.
 fn _prefix<T>(list<T> items, fn(T) -> bool test) -> int {
     for i, item in items {
         if !test(item) { return i; }
@@ -350,14 +400,18 @@ fn _prefix<T>(list<T> items, fn(T) -> bool test) -> int {
     list_len(items)
 }
 
+// Collect the longest prefix that passes the test.
 fn take_while<T>(list<T> items, fn(T) -> bool test) -> list<T> {
     items[.._prefix(items, test)]
 }
 
+// Skip the matching prefix. Keep the first failing item and everything after it without further
+// tests.
 fn drop_while<T>(list<T> items, fn(T) -> bool test) -> list<T> {
     items[_prefix(items, test)..]
 }
 
+// Return the zero-based index of the first matching element.
 fn position<T>(list<T> items, fn(T) -> bool test) -> option<int> {
     for i, item in items {
         if test(item) { return some(i); }
@@ -365,6 +419,8 @@ fn position<T>(list<T> items, fn(T) -> bool test) -> option<int> {
     none()
 }
 
+// Visit items from right to left. Return the first matching item's original zero-based position
+// and stop, or `none()` if no item matches.
 fn rposition<T>(list<T> items, fn(T) -> bool test) -> option<int> {
     let mut i = list_len(items);
     while i > 0 {
@@ -374,8 +430,10 @@ fn rposition<T>(list<T> items, fn(T) -> bool test) -> option<int> {
     none()
 }
 
+// Return true on the first passing test. An empty list returns false.
 fn any<T>(list<T> items, fn(T) -> bool test) -> bool { is_some(position(items, test)) }
 
+// Return false on the first failed test. An empty list returns true.
 fn all<T>(list<T> items, fn(T) -> bool test) -> bool {
     for item in items {
         if !test(item) { return false; }
@@ -383,16 +441,19 @@ fn all<T>(list<T> items, fn(T) -> bool test) -> bool {
     true
 }
 
+// Keep the first occurrence of each distinct value, including across nonadjacent repeats.
 fn unique<T: ord>(list<T> items) -> list<T> {
     let mut seen = set<T>();
     [for item in items if set_insert(seen, item) { item }]
 }
 
+// Keep the first original item for each distinct callback key.
 fn unique_by<T, K: ord>(list<T> items, fn(T) -> K key) -> list<T> {
     let mut seen = set<K>();
     [for item in items if set_insert(seen, key(item)) { item }]
 }
 
+// Build an ordered map from each callback key to its matching items.
 fn group_by<T, K: ord>(list<T> items, fn(T) -> K key) -> map<K, list<T>> {
     let mut groups = map<K, list<T>>();
     for item in items {
@@ -406,6 +467,7 @@ fn group_by<T, K: ord>(list<T> items, fn(T) -> K key) -> map<K, list<T>> {
     groups
 }
 
+// Build an ordered map from callback keys to occurrence counts.
 fn count_by<T, K: ord>(list<T> items, fn(T) -> K key) -> map<K, int> {
     let mut counts = map<K, int>();
     for item in items {
@@ -416,6 +478,7 @@ fn count_by<T, K: ord>(list<T> items, fn(T) -> K key) -> map<K, int> {
     counts
 }
 
+// Call the predicate once per item from left to right.
 fn partition<T>(list<T> items, fn(T) -> bool test) -> Partition<T> {
     let mut matched = list<T>();
     let mut rest = list<T>();

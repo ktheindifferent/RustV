@@ -3,11 +3,13 @@
 // packing of canonical codes. A one-symbol WebP tree consumes no bits.
 use native;
 
+// Retrieve the next symbol in code-length transmission order.
 fn _wl_order(int index) -> int {
     let order = array[17, 18, 0, 1, 2, 3, 4, 5, 16, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
     order[index]
 }
 
+// Build and validate a prefix decode table from symbol lengths.
 fn _wl_table(native.Buffer table, native.View sizes) -> result<unit> {
     let mut count = 0;
     let mut last = 0;
@@ -28,12 +30,14 @@ fn _wl_table(native.Buffer table, native.View sizes) -> result<unit> {
     ok(())
 }
 
+// Read a prefix symbol with a shortcut for a one-symbol alphabet.
 fn _wl_value(native.View data, int pos, native.View table) -> int {
     let single = native.u32(table, 0);
     if single > 0 { return (single - 1) << 4; }
     _symbol(native.slice(table, 4, native.length(table) - 4), _peek(data, pos))
 }
 
+// Expand compressed code lengths into individual symbol widths.
 fn _wl_lengths(native.View data, mut int pos, native.Buffer sizes, native.Buffer work) -> result<int> {
     let lengths = native.region(work, 0, 19);
     let tree = native.region(work, 20, 1200);
@@ -80,6 +84,7 @@ fn _wl_lengths(native.View data, mut int pos, native.Buffer sizes, native.Buffer
     ok(pos)
 }
 
+// Parse a simple or full prefix code for the indicated alphabet.
 fn _wl_prefix(native.View data, mut int pos, native.Buffer table,
               native.Buffer scratch, int alphabet) -> result<int> {
     let sizes = native.region(scratch, 1220, alphabet);
@@ -106,12 +111,15 @@ fn _wl_prefix(native.View data, mut int pos, native.Buffer table,
     ok(pos)
 }
 
+// Compute the alphabet size for a channel, distance or cache code.
 fn _wl_channel(int channel, int cache) -> int {
     if channel == 0 { 280 + cache } else if channel == 4 { 40 } else { 256 }
 }
 
+// Compute storage for a complete prefix group including cache entries.
 fn _wl_group(int cache) -> int { 7956 + 2 * cache }
 
+// Populate all channel tables for each prefix group.
 fn _wl_setup(native.View data, mut int pos, int cache, int groups,
              native.Buffer tables, native.Buffer scratch) -> result<int> {
     let mut at = 0;

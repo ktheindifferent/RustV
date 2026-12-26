@@ -30,15 +30,18 @@ export fn sdl_wave_hints(native.View riff, native.View truncation, native.View f
     return policy;
 }
 
+// Read an unsigned little-endian halfword from WAVE data.
 fn wave16(native.View data, int at) -> int {
     return native.u8(data, at) | (native.u8(data, at + 1) << 8);
 }
 
+// Read an unsigned little-endian word from WAVE data.
 fn wave32(native.View data, int at) -> int {
     let value = native.u32(data, at);
     return if native.little_endian() { value } else { math.swap_bytes32(value) };
 }
 
+// End the chunk scan and record its failure status.
 fn wave_fail(mut SdlWaveScan scan, int code) -> SdlWaveScan {
     scan.error = code;
     scan.phase = 0;
@@ -56,6 +59,7 @@ export fn sdl_wave_begin(int start, int total, int limit, int policy) -> SdlWave
     return scan;
 }
 
+// Check required WAVE chunks before finishing the scan.
 fn wave_finish(mut SdlWaveScan scan) -> SdlWaveScan {
     if scan.fmt == 0 { return wave_fail(scan, 7); }
     if scan.data == 0 { return wave_fail(scan, 8); }
@@ -71,6 +75,7 @@ fn wave_finish(mut SdlWaveScan scan) -> SdlWaveScan {
     return scan;
 }
 
+// Select the next scanning phase using the chunk policy and available data.
 fn wave_next(mut SdlWaveScan scan) -> SdlWaveScan {
     if (scan.policy & 12) == 12 {
         if scan.tail > scan.stop && (scan.phase == 3 || scan.phase == 4) { return wave_fail(scan, 6); }
@@ -91,6 +96,7 @@ fn wave_next(mut SdlWaveScan scan) -> SdlWaveScan {
     return scan;
 }
 
+// Initialize container boundaries and start the WAVE chunk search.
 fn wave_start(mut SdlWaveScan scan, int begin, int span) -> SdlWaveScan {
     let mode = scan.policy & 3;
     if begin > 0x7ffffffffffffffb { return wave_fail(scan, 1); }
@@ -185,6 +191,7 @@ export fn sdl_wave_step(mut SdlWaveScan scan, native.View bytes) -> SdlWaveScan 
     return wave_next(scan);
 }
 
+// Select the available part of a requested source range.
 fn wave_part(native.View source, int start, int size) -> native.View {
     let total = native.length(source);
     if start >= total { return b""; }
@@ -192,6 +199,7 @@ fn wave_part(native.View source, int start, int size) -> native.View {
     return native.slice(source, start, count);
 }
 
+// Drive the incremental chunk scanner over a complete file view.
 fn wave_scan(native.View file, int policy, int limit) -> SdlWaveScan {
     let mut scan = sdl_wave_begin(0, native.length(file), limit, policy);
     while scan.want != 0 {

@@ -5,9 +5,12 @@ use std json;
 use std math;
 use std text as utf8;
 
+// Encode a text value as a quoted JSON string.
 host fn quoted_json(text value) -> text;
+// Produce the JSON number spelling for the supplied floating-point bits.
 host fn number_text(int bits, bool single) -> text;
 
+// Order record fields through a map before writing the JSON object.
 fn _ordered(list<(text, _Record)> fields) -> list<(text, _Record)> {
     let mut ordered = map<text, _Record>();
     for pair in fields {
@@ -27,6 +30,7 @@ enum _Frame {
     Object(list<(text, _Record)>, int)
 }
 
+// Emit the record tree with an explicit stack for array and object contents.
 fn _json_output(_Record value, bool pretty, bool sorted) -> text {
     let mut out = "";
     let mut stack = [_Frame::Item(value)];
@@ -98,18 +102,23 @@ fn _json_output(_Record value, bool pretty, bool sorted) -> text {
     out
 }
 
+// Serialize a typed value directly as compact JSON.
 fn encode_record<T: json>(T value) -> result<text> {
     ok(_json_output(serialized(value)?, false, false))
 }
 
+// Serialize a record directly as indented JSON, preserving field order.
 fn encode_record_pretty<T: json>(T value) -> result<text> {
     ok(_json_output(serialized(value)?, true, false))
 }
 
+// Convert a serializable value to JSON and pretty-print it with sorted object keys and two-space
+// indentation.
 fn encode_pretty<T: json>(T value) -> result<text> {
     ok(_json_output(serialized(value)?, true, true))
 }
 
+// Write each list item as compact JSON followed by a newline.
 fn encode_lines<T: json>(list<T> values) -> result<text> {
     let mut out = "";
     for i, item in values {
@@ -127,14 +136,22 @@ fn encode_lines<T: json>(list<T> values) -> result<text> {
 // Record fields preserve declaration order until a dynamic object is made.
 // Import just the node constructors from the separate scanner runtime.
 host fn null_node() -> json.Value;
+// Construct a dynamic Boolean node.
 host fn flag_node(bool bit) -> json.Value;
+// Store a nonnegative integer as an unsigned JSON node.
 host fn unsigned_node(int n) -> json.Value;
+// Store a negative integer in the signed JSON representation.
 host fn negative_node(i64 n) -> json.Value;
+// Construct a JSON number node from a checked finite double.
 host fn real_node(f64 n) -> json.Value;
+// Store a text value in a dynamic JSON node.
 host fn text_node(text s) -> json.Value;
+// Assemble a JSON array from the prepared child nodes.
 host fn array_node(list<json.Value> items) -> json.Value;
+// Assemble a JSON object from its field map.
 host fn object_node(map<text, json.Value> fields) -> json.Value;
 
+// Build a numeric node for finite values and a null node otherwise.
 fn _real_node(f64 n) -> json.Value {
     if math.finite64(n) { real_node(n) } else { null_node() }
 }
@@ -201,6 +218,7 @@ fn _dynamic_value(_Record root) -> json.Value {
     done[0]
 }
 
+// Convert a value with the `json` bound to a dynamic JSON tree.
 fn value<T: json>(T value) -> result<json.Value> {
     ok(_dynamic_value(serialized(value)?))
 }

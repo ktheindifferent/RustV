@@ -3,10 +3,14 @@
 // from that owner closes every copy, including on cancellation or failure.
 use std error;
 
+// Construct an output error with the operation, category and diagnostic text.
 host fn problem(text operation, text kind, text message) -> error.Error;
+// Render the target path for output diagnostics.
 host fn shown(path name) -> text;
+// Render a structured write failure as a text message.
 host fn plain(error.Error issue) -> text;
 
+// Pass a successful output value through or render its structured failure as text.
 fn _plain<T>(result<T,error.Error> value) -> result<T> {
     match value {
         ok(item) { ok(item) }
@@ -31,6 +35,7 @@ fn stage_detailed<T>(path target, result<option<(bool,int)>,error.Error> previou
     create(0o600,permissions)
 }
 
+// Open a staged writer and convert any detailed failure to a message.
 fn stage<T>(path target, result<option<(bool,int)>,error.Error> previous,
             mut fn(int,option<int>) -> result<T,error.Error> create) -> result<T> {
     _plain(stage_detailed(target,previous,create))
@@ -60,27 +65,32 @@ fn _finish(bool staged, bool cancellable, mut fn() -> bool stopped,
     ok(true)
 }
 
+// Complete a staged write without cancellation and preserve structured publication errors.
 fn commit_detailed(bool staged, mut fn(_Step) -> result<unit,error.Error> perform)
     -> result<unit,error.Error> {
     _finish(staged,false,|| { false },perform)?;
     ok(())
 }
 
+// Commit a staged writer using the text-error interface.
 fn commit(bool staged, mut fn(_Step) -> result<unit,error.Error> perform) -> result<unit> {
     _plain(commit_detailed(staged,perform))
 }
 
+// Take and release any live staged output, treating an already absent stage as discarded.
 fn discard(bool staged, mut fn(_Step) -> result<unit,error.Error> perform) -> result<unit> {
     if staged { return _plain(perform(_Step::Take)); }
     ok(())
 }
 
+// Finish a staged write with cancellation checks and detailed errors.
 fn commit_until_detailed(bool staged, mut fn() -> bool stopped,
                          mut fn(_Step) -> result<unit,error.Error> perform)
     -> result<bool,error.Error> {
     _finish(staged,true,stopped,perform)
 }
 
+// Report the cancellable commit outcome with text errors.
 fn commit_until(bool staged, mut fn() -> bool stopped,
                 mut fn(_Step) -> result<unit,error.Error> perform) -> result<bool> {
     _plain(commit_until_detailed(staged,stopped,perform))
@@ -90,6 +100,8 @@ fn commit_until(bool staged, mut fn() -> bool stopped,
 // None represents an interrupted operation, never an empty write.
 enum _Send { Part(int, int), Flush }
 
+// Send successive spans until all requested bytes have been accepted, handling interrupted and
+// short writes.
 fn write(int size, mut fn(_Send) -> result<option<int>> send) -> result<unit> {
     let mut at = 0;
     while at < size {
@@ -101,17 +113,20 @@ fn write(int size, mut fn(_Send) -> result<option<int>> send) -> result<unit> {
     ok(())
 }
 
+// Retry an interrupted flush until the writer reports completion or an error.
 fn flush(mut fn(_Send) -> result<option<int>> send) -> result<unit> {
     loop {
         if is_some(send(_Send::Flush)?) { return ok(()); }
     }
 }
 
+// Send the full byte sequence and flush the writer.
 fn write_bytes(int size, mut fn(_Send) -> result<option<int>> send) -> result<unit> {
     write(size, |part| send(part))?;
     flush(send)
 }
 
+// Send the encoded text bytes through the same complete write and flush path.
 fn write_text(int size, mut fn(_Send) -> result<option<int>> send) -> result<unit> {
     // The byte count is for the original UTF-8 buffer. A short write may
     // stop inside a code point and must resume at exactly that offset.

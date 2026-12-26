@@ -12,14 +12,17 @@ copy enum Align {
 copy struct Scroll(int offset, int maximum, int first, int end, int clipped);
 copy struct Row(int index, Rect bounds, int clipped);
 
+// Check that both exclusive edges fit in `int`.
 fn valid(Rect box) -> bool {
     box.width <= ~0 - box.x && box.height <= ~0 - box.y
 }
 
+// Test a position against both half-open axes of a valid rectangle.
 fn contains(Rect box, int x, int y) -> bool {
     valid(box) && x >= box.x && y >= box.y && x - box.x < box.width && y - box.y < box.height
 }
 
+// Search in reverse paint order, returning the last matching index or `none()`.
 fn hit(list<Rect> boxes, int x, int y) -> option<int> {
     let mut i = list_len(boxes);
     while i > 0 {
@@ -31,6 +34,7 @@ fn hit(list<Rect> boxes, int x, int y) -> option<int> {
     none()
 }
 
+// Find the common rectangle of two valid inputs.
 fn intersect(Rect a, Rect b) -> option<Rect> {
     if !valid(a) || !valid(b) {
         return none();
@@ -61,6 +65,7 @@ fn intersect(Rect a, Rect b) -> option<Rect> {
     some(Rect(x, y, right - x, bottom - y))
 }
 
+// Remove the given left, top, right and bottom margins.
 fn inset(Rect box, int left, int top, int right, int bottom) -> result<Rect> {
     if !valid(box) || left > box.width || top > box.height ||
         right > box.width - left || bottom > box.height - top {
@@ -69,6 +74,7 @@ fn inset(Rect box, int left, int top, int right, int bottom) -> result<Rect> {
     ok(Rect(box.x + left, box.y + top, box.width - left - right, box.height - top - bottom))
 }
 
+// Translate start, center or end alignment into an offset within the spare space.
 fn _offset(int spare, Align edge) -> int {
     match edge {
         Align::Start {
@@ -83,6 +89,7 @@ fn _offset(int spare, Align edge) -> int {
     }
 }
 
+// Place a given size at the start, center or end of each axis.
 fn place(Rect box, Size size, Align across, Align down) -> result<Rect> {
     if !valid(box) || size.width > box.width || size.height > box.height {
         return err("item does not fit");
@@ -91,6 +98,7 @@ fn place(Rect box, Size size, Align across, Align down) -> result<Rect> {
         size.width, size.height))
 }
 
+// Center an image inside the box.
 fn fit(Rect box, Size natural) -> result<Rect> {
     if !valid(box) || natural.width == 0 || natural.height == 0 {
         return err("invalid aspect ratio");
@@ -107,14 +115,17 @@ fn fit(Rect box, Size natural) -> result<Rect> {
     place(box, Size(w, box.height), Align::Center, Align::Center)
 }
 
+// Create a track with equal minimum and maximum and no share of additional space.
 fn fixed(int pixels) -> Track {
     Track(pixels, pixels, 0)
 }
 
+// Create a track with a minimum in pixels, no upper bound and the given weight.
 fn flex(int minimum, int weight) -> Track {
     Track(minimum, ~0, weight)
 }
 
+// Reserve gaps and minima, then split the remainder in proportion to weights.
 fn sizes(int extent, list<Track> tracks, int gap) -> result<list<int>> {
     let n = list_len(tracks);
     if n == 0 {
@@ -175,6 +186,7 @@ fn sizes(int extent, list<Track> tracks, int gap) -> result<list<int>> {
     ok(values)
 }
 
+// Divide a checked rectangle into horizontal or vertical tracks with the requested gaps.
 fn _divide(Rect box, list<Track> tracks, int gap, bool vertical) -> result<list<Rect>> {
     if !valid(box) {
         return err("rectangle overflow");
@@ -201,14 +213,17 @@ fn _divide(Rect box, list<Track> tracks, int gap, bool vertical) -> result<list<
     ok(out)
 }
 
+// Arrange full-height rectangles horizontally from the left.
 fn columns(Rect box, list<Track> tracks, int gap) -> result<list<Rect>> {
     _divide(box, tracks, gap, false)
 }
 
+// Stack full-width rectangles vertically from the top, with a gap only between tracks.
 fn rows(Rect box, list<Track> tracks, int gap) -> result<list<Rect>> {
     _divide(box, tracks, gap, true)
 }
 
+// Divide both dimensions and return a flat list of cells in row-major order.
 fn grid(Rect box, list<Track> across, list<Track> down, int column_gap, int row_gap) -> result<list<Rect>> {
     if list_len(across) > 4096 || list_len(down) > 4096 ||
         list_len(across) * list_len(down) > 1048576 {
@@ -225,6 +240,7 @@ fn grid(Rect box, list<Track> across, list<Track> down, int column_gap, int row_
     ok(items)
 }
 
+// Pack items from left to right.
 fn wrap(Rect box, list<Size> items, int column_gap, int row_gap) -> result<list<Rect>> {
     if !valid(box) {
         return err("rectangle overflow");
@@ -262,6 +278,8 @@ fn wrap(Rect box, list<Size> items, int column_gap, int row_gap) -> result<list<
     ok(out)
 }
 
+// Clamp the requested offset. Return a half-open range of row indices and a pixel offset inside
+// the first row.
 fn scroll(int height, int count, int stride, int requested) -> result<Scroll> {
     if stride == 0 {
         return err("row height must be positive");
@@ -290,6 +308,7 @@ fn scroll(int height, int count, int stride, int requested) -> result<Scroll> {
     ok(Scroll(offset, maximum, first, end, offset % stride))
 }
 
+// Scroll just far enough to bring a given row fully into view.
 fn reveal(int height, int count, int stride, int offset, int index) -> result<Scroll> {
     if index >= count {
         return err("row outside list");
@@ -306,6 +325,8 @@ fn reveal(int height, int count, int stride, int offset, int index) -> result<Sc
     scroll(height, count, stride, at)
 }
 
+// Return clipped bounds and the source index of each visible row, with a maximum of 1,048,576
+// visible rows.
 fn visible_rows(Rect viewport, int count, int stride, int offset) -> result<list<Row>> {
     if !valid(viewport) {
         return err("rectangle overflow");
@@ -334,6 +355,8 @@ fn visible_rows(Rect viewport, int count, int stride, int offset) -> result<list
     ok(out)
 }
 
+// Find a row in constant time. Invalid geometry, an outside point and blank space after the last
+// row have no index.
 fn row_at(Rect viewport, int count, int stride, int offset, int x, int y) -> option<int> {
     if !contains(viewport, x, y) {
         return none();

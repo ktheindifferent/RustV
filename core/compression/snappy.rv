@@ -5,6 +5,7 @@ use native;
 
 copy struct SnappySize(bool valid, int size, int prefix);
 
+// Read the Snappy uncompressed length and prefix size from a bounded variable-length integer.
 export fn snappy_size(native.View data) -> SnappySize {
     let mut size = 0;
     for i in 0..5 {
@@ -17,6 +18,7 @@ export fn snappy_size(native.View data) -> SnappySize {
     SnappySize(false, 0, 0)
 }
 
+// Assemble a little-endian word from the requested number of bytes.
 fn _word(native.View data, int at, int count) -> int {
     let mut value = 0;
     for i in 0..count {
@@ -25,6 +27,7 @@ fn _word(native.View data, int at, int count) -> int {
     value
 }
 
+// Expand a Snappy copy from the decoded prefix, including runs that overlap their source.
 fn _repeat(native.Buffer output, int at, int distance, int length) {
     let source = at - distance;
     if distance == 1 {
@@ -89,8 +92,10 @@ export fn snappy_bound(int size) -> int {
     if size > 0xffffffff { 0 } else { size + 10 }
 }
 
+// Return the workspace size in bytes for the Snappy match table.
 export fn snappy_space() -> int { 16384 * 4 }
 
+// Encode the uncompressed length as a variable-length Snappy header.
 fn _header(native.Buffer output, mut int size) -> int {
     let mut pos = 0;
     while size >= 128 {
@@ -102,6 +107,7 @@ fn _header(native.Buffer output, mut int size) -> int {
     pos + 1
 }
 
+// Write the literal length tag and input bytes, skipping an empty span.
 fn _literal(native.Buffer output, mut int at, native.View data, int start, int length) -> int {
     if length == 0 { return at; }
     let last = length - 1;
@@ -119,6 +125,7 @@ fn _literal(native.Buffer output, mut int at, native.View data, int start, int l
     at + length
 }
 
+// Split a match into Snappy copy tags with at most 64 bytes per tag.
 fn _copy(native.Buffer output, mut int at, int distance, mut int length) -> int {
     while length > 0 {
         let n = if length > 64 { 64 } else { length };
@@ -137,6 +144,8 @@ fn _copy(native.Buffer output, mut int at, int distance, mut int length) -> int 
     at
 }
 
+// Compress a block using the supplied match table and fall back to a literal representation when
+// needed.
 export fn snappy_pack(native.View data, native.Buffer output, native.Buffer work) -> int {
     let size = native.length(data);
     let bound = snappy_bound(size);

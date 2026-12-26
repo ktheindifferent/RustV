@@ -11,23 +11,32 @@ copy struct _Options(bool summarize, bool zeros, bool median, bool counts,
 struct Table(private list<int> columns, private _Options options, private host.Handle data);
 struct Frequency(bytes value, int count);
 
+// Allocate the host storage for one cell per selected column.
 host fn allocate(int length) -> host.Handle;
+// Snapshot the table data into an independent host handle.
 host fn snapshot_data(host.Handle data) -> result<host.Handle>;
+// Find the shortest row width when input rows are present.
 host fn narrowest(Rows rows) -> option<int>;
+// Update the tracked column cells with a batch of rows.
 host fn update_cells(Table table, Rows rows) -> result<unit>;
+// Merge the source cells into a copied table.
 host fn append_cells(host.Handle copy, host.Handle source) -> result<unit>;
+// Read the frequency counts for a single storage slot.
 host fn frequencies(host.Handle data, int slot) -> result<_Counts>;
 
+// Allocate a bounded table for the selected column indices and options.
 fn _new(list<int> columns, _Options options) -> result<Table> {
     let length = list_len(columns);
     if length > 65536 { return err("at most 65536 columns may be tracked"); }
     ok(Table(columns, options, allocate(length)))
 }
 
+// Start a shared table for up to 65,536 zero-based column selections.
 fn table(list<int> columns, bool zeros, bool median, bool counts) -> result<Table> {
     _new(columns, _Options(true, zeros, median, counts, false, false))
 }
 
+// Create frequency-only tables for selected input columns.
 fn histograms(list<int> columns, bool trim, bool skip_empty) -> result<Table> {
     _new(columns, _Options(false, false, false, true, trim, skip_empty))
 }
@@ -37,8 +46,10 @@ fn histograms(list<int> columns, bool trim, bool skip_empty) -> result<Table> {
 // arithmetic if a real field or a floating partial column is encountered.
 copy struct _Sum(int high, int low, option<f64> real);
 
+// Initialize an exact two-word integer sum.
 fn _zero_sum() -> _Sum { _Sum(0, 0, none()) }
 
+// Compute the unsigned magnitude of a signed two-word sum.
 fn _magnitude(_Sum value) -> (int, int) {
     if value.high < 0x8000000000000000 { return (value.high, value.low); }
     let low = math.wrapping_add(~value.low, 1);
@@ -46,6 +57,7 @@ fn _magnitude(_Sum value) -> (int, int) {
     (high, low)
 }
 
+// Return the floating total or convert the signed integer accumulator.
 fn _as_real(_Sum value) -> f64 {
     if let some(real) = value.real { return real; }
     let (high, low) = _magnitude(value);
@@ -69,6 +81,7 @@ fn _as_real(_Sum value) -> f64 {
     if negative { -result } else { result }
 }
 
+// Combine accumulators, promoting to floating point when needed.
 fn _merge_sum(_Sum a, _Sum b) -> _Sum {
     if is_some(a.real) || is_some(b.real) {
         return _Sum(0, 0, some(_as_real(a) + _as_real(b)));
@@ -79,15 +92,18 @@ fn _merge_sum(_Sum a, _Sum b) -> _Sum {
     _Sum(math.wrapping_add(high, carry), low, none())
 }
 
+// Sign-extend a 64-bit observation into the integer sum.
 fn _add_integer(_Sum sum, i64 value) -> _Sum {
     let high = if value < 0i64 { 0xffffffffffffffff } else { 0 };
     _merge_sum(sum, _Sum(high, math.i64_bits(value), none()))
 }
 
+// Accumulate a floating observation using the real-valued total.
 fn _add_real(_Sum sum, f64 value) -> _Sum {
     _Sum(0, 0, some(_as_real(sum) + value))
 }
 
+// Render a signed two-word integer sum as decimal text.
 fn _integer_text(_Sum value) -> text {
     let (hi, lo) = _magnitude(value);
     let mut high = hi;
@@ -106,10 +122,12 @@ fn _integer_text(_Sum value) -> text {
     sign + int_text(low) + tail
 }
 
+// Add row counts with overflow detection.
 fn _row_total(int prior, int added) -> result<int> {
     option_ok_or(math.checked_add(prior, added), "too many rows")
 }
 
+// Add a batch of byte rows to a table in place.
 fn accumulate(Table table, Rows rows) -> result<unit> {
     // Validate the entire batch before updating even the first cell.
     if list_len(table.columns) > 0 {
@@ -122,6 +140,7 @@ fn accumulate(Table table, Rows rows) -> result<unit> {
     update_cells(table, rows)
 }
 
+// Combine snapshots into a fresh table.
 fn merge(list<Table> tables) -> result<Table> {
     if list_len(tables) == 0 { return err("no tables to merge"); }
     let first = tables[0];
@@ -137,6 +156,7 @@ fn merge(list<Table> tables) -> result<Table> {
     ok(Table(first.columns, first.options, data))
 }
 
+// Find a unique most frequent value occurring more than once.
 fn _mode(_Counts counts) -> option<bytes> {
     let mut best: option<bytes> = none();
     let mut top = 1;
@@ -175,6 +195,7 @@ fn _rank(_Counts entries, bool ascending, int limit) -> list<Frequency> {
     [for key, count in best { Frequency(key.1, count) }]
 }
 
+// List byte values and their counts for a selected slot.
 fn ranked(Table table, int slot, bool ascending, int limit) -> result<list<Frequency>> {
     if !table.options.counts { return err("frequency tracking was disabled"); }
     if slot >= list_len(table.columns) { return err("invalid column slot"); }

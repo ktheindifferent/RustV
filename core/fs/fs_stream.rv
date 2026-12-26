@@ -5,11 +5,16 @@ use std io;
 use std task;
 use std bytes;
 
+// Start the background line producer on the supplied reader.
 host fn start_lines(io.Reader input, int limit, task.Sender<result<text>> sender);
+// Start the background byte producer on the supplied reader.
 host fn start_chunks(io.Reader input, int limit, task.Sender<result<bytes>> sender);
+// Check whether the stream's receiving end has closed.
 host fn closed<T>(task.Sender<T> sender) -> bool;
+// Read a bounded line or return no value at end of file.
 host fn line(io.Reader input, int limit) -> result<option<text>>;
 
+// Require a stream limit between one byte and 16 MiB.
 fn _valid(int size) -> result<unit> {
     if size == 0 || size > 16777216 {
         return err("stream size must be between 1 byte and 16 MiB");
@@ -17,6 +22,7 @@ fn _valid(int size) -> result<unit> {
     ok(())
 }
 
+// Read UTF-8 lines with a byte limit per line and a positive queue capacity.
 fn lines(path path, int max_bytes, int capacity) -> result<task.Receiver<result<text>>> {
     _valid(max_bytes)?;
     let queue: task.Channel<result<text>> = task.channel_of(capacity)?;
@@ -25,6 +31,7 @@ fn lines(path path, int max_bytes, int capacity) -> result<task.Receiver<result<
     ok(queue.receiver)
 }
 
+// Read blocks of the requested byte size into a queue with the specified capacity.
 fn chunks(path path, int size, int capacity) -> result<task.Receiver<result<bytes>>> {
     _valid(size)?;
     let queue: task.Channel<result<bytes>> = task.channel_of(capacity)?;
@@ -33,6 +40,8 @@ fn chunks(path path, int size, int capacity) -> result<task.Receiver<result<byte
     ok(queue.receiver)
 }
 
+// Forward values until end of input or receiver closure, reporting the first read failure before
+// stopping.
 fn _produce<T: send>(task.Sender<result<T>> sender, fn() -> result<option<T>> read) {
     while !closed(sender) {
         match read() {
@@ -48,10 +57,12 @@ fn _produce<T: send>(task.Sender<result<T>> sender, fn() -> result<option<T>> re
     }
 }
 
+// Stream bounded text lines through the task channel.
 fn _lines(io.Reader input, int limit, task.Sender<result<text>> sender) {
     _produce(sender,|| line(input,limit))
 }
 
+// Read bounded byte chunks and translate an empty read to end of stream.
 fn _chunks(io.Reader input, int limit, task.Sender<result<bytes>> sender) {
     _produce(sender,|| {
         let part = io.read_up_to(input,limit)?;

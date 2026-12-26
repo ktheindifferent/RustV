@@ -5,6 +5,7 @@ use host;
 use std bytes as buf;
 use std encoding;
 
+// Expand the compressed payload to its declared size or report a decoding failure.
 host fn expand_file(bytes data, int size) -> result<bytes>;
 
 struct _Directory(int count, int start, int end);
@@ -17,14 +18,17 @@ fn _le16(bytes data, int at) -> int {
     byte_at(data, at) | (byte_at(data, at + 1) << 8)
 }
 
+// Combine two little-endian halves into a 32-bit ZIP field.
 fn _le32(bytes data, int at) -> int {
     _le16(data, at) | (_le16(data, at + 2) << 16)
 }
 
+// Combine two little-endian words into a 64-bit ZIP field.
 fn _le64(bytes data, int at) -> int {
     _le32(data, at) | (_le32(data, at + 4) << 32)
 }
 
+// Search backward for the directory end record and verify the trailing comment.
 fn _end_record(bytes data, option<bytes> comment) -> result<int> {
     let n = buf.len(data);
     if n < 22 { return err("missing ZIP directory"); }
@@ -41,6 +45,7 @@ fn _end_record(bytes data, option<bytes> comment) -> result<int> {
     }
 }
 
+// Read and bound the central directory using the end records and entry limit.
 fn _directory(bytes data, option<bytes> comment, int limit) -> result<_Directory> {
     let at = _end_record(data, comment)?;
     if _le32(data, at + 4) != 0 || _le16(data, at + 8) != _le16(data, at + 10) {
@@ -143,6 +148,8 @@ fn _descriptor(bytes data, int at, int end, _Member file, bool wide) -> result<i
     err("invalid ZIP data descriptor")
 }
 
+// Check a local header against its directory entry and locate the stored payload and next
+// record.
 fn _local(bytes data, _Member file, int end) -> result<(_Body, int)> {
     let at = file.sizes.offset;
     if at > end || end - at < 30 || _le32(data, at) != 0x04034b50 {
@@ -173,6 +180,7 @@ fn _local(bytes data, _Member file, int end) -> result<(_Body, int)> {
     ok((_Body(file, start, stop), next))
 }
 
+// Read one central directory entry and validate the bounds of its variable-length fields.
 fn _member(bytes data, int at, int end, int max_name) -> result<(_Member, int)> {
     if end - at < 46 || _le32(data, at) != 0x02014b50 {
         return err("invalid ZIP directory entry");
@@ -257,6 +265,7 @@ fn unpack(bytes data, int files, mut int available, int max_name,
     ok(output)
 }
 
+// Read an in-memory ZIP subject to the file count and byte budgets.
 fn read(bytes data, int files, int limit) -> result<list<ZipFile>> {
     if buf.len(data) > limit { return err("ZIP archive exceeds byte limit"); }
     unpack(data, files, limit, 65535, true, none())

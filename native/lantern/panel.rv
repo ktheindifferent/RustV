@@ -12,6 +12,7 @@ use std math;
 copy struct PanelStyle(int surface, int ink, int muted, int border, int hover,
     int accent, int on_accent, int warning, int selection);
 
+// Return a light or dark panel palette. Pass true for a dark background.
 fn panel_style(bool dark) -> PanelStyle {
     if dark {
         return PanelStyle(0x1e3040, 0xeff6f9, 0xaac1ca, 0x405568, 0x2c4456,
@@ -21,6 +22,7 @@ fn panel_style(bool dark) -> PanelStyle {
         0x126455, 0xffffff, 0xb33827, 0xb6e6de)
 }
 
+// Translate Lantern key presses and shortcuts into panel commands.
 fn _panel_key(lantern.Input e, bool shortcut) -> ui.Key {
     if shortcut && lantern.pressed(e, "A") {
         return ui.Key::All;
@@ -47,6 +49,7 @@ fn _panel_key(lantern.Input e, bool shortcut) -> ui.Key {
     ui.Key::Idle
 }
 
+// Validate field bounds and derive text columns, rows and vertical origin.
 fn _panel_geometry(layout.Rect box, bool memo) -> result<(int, int, int)> {
     if !layout.valid(box) || box.width < 56 || box.height < 54 ||
         box.width > 8192 || box.height > 8192 || box.x + box.width > 16384 ||
@@ -63,6 +66,7 @@ fn _panel_geometry(layout.Rect box, bool memo) -> result<(int, int, int)> {
     ok((columns, rows, y))
 }
 
+// Resolve press or capture coordinates into a panel editing target.
 fn _panel_point(ui.Panel previous, mut ui.Event input) -> result<ui.Event> {
     let mut target = ui.captured(previous);
     if input.pressed {
@@ -108,6 +112,7 @@ fn _panel_point(ui.Panel previous, mut ui.Event input) -> result<ui.Event> {
     ok(input)
 }
 
+// Translate the frame's pointer, keys and committed text into a UI event.
 fn _panel_event(lantern.Input e) -> ui.Event {
     // A fast click can finish at a different position from this frame's
     // final pointer sample. Test the release at the recorded click.
@@ -143,6 +148,7 @@ fn ui_event(lantern.Input input) -> ui.Event {
     _panel_event(input)
 }
 
+// Handle clipboard shortcuts for the active selection before dispatch.
 fn _panel_commands(ui.Panel previous, lantern.Input e) -> result<ui.Event> {
     let mut event = _panel_event(e);
     if event.word && (lantern.pressed(e, "C") || lantern.pressed(e, "X")) {
@@ -156,6 +162,7 @@ fn _panel_commands(ui.Panel previous, lantern.Input e) -> result<ui.Event> {
     ok(event)
 }
 
+// Convert one frame of pointer, keyboard, committed text and clipboard input into a UI step.
 fn panel_input(ui.Panel previous, lantern.Input e) -> result<ui.Panel> {
     let mut event = _panel_commands(previous, e)?;
     if e.left_pressed || e.left || e.left_released {
@@ -164,6 +171,7 @@ fn panel_input(ui.Panel previous, lantern.Input e) -> result<ui.Panel> {
     ui.step(previous, event)
 }
 
+// Limit visible characters and replace control codes with spaces.
 fn _panel_clean(text value, int columns) -> text {
     let line = text.take_chars(value, columns);
     let mut out = "";
@@ -178,6 +186,7 @@ fn _panel_clean(text value, int columns) -> text {
     out
 }
 
+// Draw cleaned panel text with the portable typeface.
 fn _panel_text(lantern.Frame page, f32 x, f32 y, text value, int color, int width, bool centered) -> result<unit> {
     let shown = _panel_clean(value, width / 7);
     if shown == "" {
@@ -191,6 +200,7 @@ fn _panel_text(lantern.Frame page, f32 x, f32 y, text value, int color, int widt
     lantern.label(page, x + math.from_int(dx), y, shown, color, lantern.typeface("comfortable", 1))
 }
 
+// Paint a button and fit its caption to the control bounds.
 fn _panel_button(lantern.Frame page, ui.Control item, ui.Panel p, PanelStyle style, f32 x, f32 y) -> result<unit> {
     let r = item.bounds;
     if !layout.valid(r) || r.width < 24 || r.height < 22 ||
@@ -237,6 +247,7 @@ fn _panel_button(lantern.Frame page, ui.Control item, ui.Panel p, PanelStyle sty
     _panel_text(page, x + 4.0, top, item.caption, ink, r.width - 8, true)
 }
 
+// Draw editable rows with selection and caret information.
 fn _panel_edit(lantern.Frame page, ui.Panel p, ui.Control item, forms.Field f, PanelStyle style, int ink, f32 left, f32 origin) -> result<unit> {
     let (cols, rows, top) = _panel_geometry(item.bounds, f.kind == forms.Kind::Memo)?;
     let x = left + 9.0;
@@ -253,6 +264,7 @@ fn _panel_edit(lantern.Frame page, ui.Panel p, ui.Control item, forms.Field f, P
     ok(())
 }
 
+// Draw a form field using its kind, current value and panel state.
 fn _panel_field(lantern.Frame page, ui.Panel p, ui.Control item, forms.Field f, PanelStyle style, f32 x, f32 top) -> result<unit> {
     let data = ui.model(p);
     let name = item.name;
@@ -376,6 +388,7 @@ fn _panel_field(lantern.Frame page, ui.Panel p, ui.Control item, forms.Field f, 
     ok(())
 }
 
+// Choose the field or button painter for one panel control.
 fn _panel_paint(lantern.Frame page, ui.Panel p, ui.Control item, PanelStyle style, f32 x, f32 y) -> result<unit> {
     if let some(field) = forms.field(ui.model(p), item.name) {
         return _panel_field(page, p, item, field, style, x, y);
@@ -383,6 +396,7 @@ fn _panel_paint(lantern.Frame page, ui.Panel p, ui.Control item, PanelStyle styl
     _panel_button(page, item, p, style, x, y)
 }
 
+// Draw every control in order with the built-in comfortable face.
 fn draw_panel(lantern.Frame page, ui.Panel p, PanelStyle style) -> result<unit> {
     for item in ui.controls(p) {
         _panel_paint(page, p, item, style, math.from_int(item.bounds.x), math.from_int(item.bounds.y))?;

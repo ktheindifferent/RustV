@@ -2,13 +2,17 @@
 // The last element of each stack is the next value to visit.
 eq struct Timeline<T>(list<T> past, T current, list<T> future, int limit);
 
+// Start with a current value and room for up to `limit` earlier states.
 fn start<T>(T value, int limit) -> Timeline<T> {
     Timeline(list<T>(), value, list<T>(), limit)
 }
 
+// Return whether an earlier value is available.
 fn can_undo<T>(Timeline<T> line) -> bool { list_len(line.past) > 0 }
+// Return whether a later value is available on this branch.
 fn can_redo<T>(Timeline<T> line) -> bool { list_len(line.future) > 0 }
 
+// Discard both stacks while keeping the current value and the limit.
 fn clear<T>(Timeline<T> line) -> Timeline<T> {
     start(line.current, line.limit)
 }
@@ -25,19 +29,23 @@ fn record<T>(Timeline<T> line, T value) -> Timeline<T> {
     Timeline(past, value, list<T>(), line.limit)
 }
 
+// Record a different value. An equal value leaves both stacks untouched.
 fn record_if_changed<T: eq>(Timeline<T> line, T value) -> Timeline<T> {
     if value == line.current { line } else { record(line, value) }
 }
 
+// Call the supplied function once and record its return value as one edit.
 fn edit<T>(Timeline<T> line, fn(T) -> T change) -> Timeline<T> {
     record(line, change(line.current))
 }
 
+// Record the callback's successful value or return its error.
 fn try_edit<T, E>(Timeline<T> line, fn(T) -> result<T, E> change) -> result<Timeline<T>, E> {
     let value = change(line.current)?;
     ok(record(line, value))
 }
 
+// Step back one value and keep the outgoing value for redo.
 fn undo<T>(Timeline<T> line) -> Timeline<T> {
     let mut past = line.past;
     let some(value) = list_pop(past) else { return line; };
@@ -46,6 +54,7 @@ fn undo<T>(Timeline<T> line) -> Timeline<T> {
     Timeline(past, value, future, line.limit)
 }
 
+// Step forward one value. At the end, return the history unchanged.
 fn redo<T>(Timeline<T> line) -> Timeline<T> {
     let mut future = line.future;
     let some(value) = list_pop(future) else { return line; };

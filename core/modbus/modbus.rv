@@ -10,10 +10,14 @@ eq struct Bank(list<int> coils, list<int> discrete, list<int> holding, list<int>
 eq struct Change(Bank next, bytes response);
 eq struct Frame(option<int> transaction, int unit_id, bytes pdu);
 
+// Convert the assembled protocol octets to bytes.
 fn _bytes(list<int> data) -> bytes { option_unwrap_or(buf.from_octets(data),b"") }
+// Read a big-endian Modbus register from two checked input bytes.
 fn _word(bytes data, int i) -> int { (data[i]<<8) | data[i+1] }
+// Identify the coil and discrete input tables that store single bits.
 fn _bits(Table source) -> bool { source == Table::Coils || source == Table::Discrete }
 
+// Select the read function code for the chosen Modbus table.
 fn _read_code(Table source) -> int {
     match source {
         Table::Coils { 1 }
@@ -23,6 +27,7 @@ fn _read_code(Table source) -> int {
     }
 }
 
+// Map a supported function code to its data table.
 fn _table(int code) -> Table {
     match code {
         1 | 5 | 15 { Table::Coils }
@@ -32,12 +37,14 @@ fn _table(int code) -> Table {
     }
 }
 
+// Check the operation count and 16-bit address span and report the matching exception code.
 fn _span(int first, int count, int maximum) -> result<unit,int> {
     if count == 0 || count > maximum { return err(3); }
     if first > 65535 || count > 65536-first { return err(2); }
     ok(())
 }
 
+// Validate each value against the single-bit or 16-bit register range.
 fn _valid(list<int> values, bool bits) -> bool {
     let maximum = if bits { 1 } else { 65535 };
     for n in values { if n > maximum { return false; } }
@@ -69,6 +76,7 @@ fn _check(Query q) -> result<unit,int> {
     ok(())
 }
 
+// Check a request and turn protocol exception codes into request validation errors.
 fn _checked(Query q) -> result<Query> {
     if let err(code) = _check(q) {
         if code == 2 { return err("Modbus address range exceeds 65535"); }
@@ -77,32 +85,41 @@ fn _checked(Query q) -> result<Query> {
     ok(q)
 }
 
+// Read 1 to 2,000 coils or discrete inputs, or 1 to 125 holding or input registers.
 fn read(Table source, int first, int count) -> result<Query> {
     _checked(Query(_read_code(source),source,first,count,first,list<int>()))
 }
 
+// Set a coil to 0 or 1 with function 5, or set one holding register with function 6.
 fn write_one(Table target, int address, int value) -> result<Query> {
     let code = if target == Table::Coils { 5 } else { 6 };
     _checked(Query(code,target,address,1,address,[value]))
 }
 
+// Set 1 to 1,968 coils with function 15 or 1 to 123 holding registers with function 16.
 fn write_many(Table target, int first, list<int> values) -> result<Query> {
     let code = if target == Table::Coils { 15 } else { 16 };
     _checked(Query(code,target,first,list_len(values),first,values))
 }
 
+// With function 22, keep the bits selected by the first mask and take the remaining bits from
+// the second.
 fn mask(int address, int keep, int replace) -> result<Query> {
     _checked(Query(22,Table::Holding,address,1,address,[keep,replace]))
 }
 
+// With function 23, write 1 to 121 holding registers at the target and read 1 to 125 starting at
+// the first address.
 fn read_write(int first, int count, int target, list<int> values) -> result<Query> {
     _checked(Query(23,Table::Holding,first,count,target,values))
 }
 
+// Compute the number of packed bytes for the requested bits or registers.
 fn _size(int count, bool bits) -> int {
     if bits { (count+7)/8 } else { count*2 }
 }
 
+// Prefix the byte count and pack coils or big-endian register values into the payload.
 fn _pack(mut list<int> data, list<int> values, bool bits) -> bytes {
     push(data,_size(list_len(values),bits));
     if bits {
@@ -120,6 +137,7 @@ fn _pack(mut list<int> data, list<int> values, bool bits) -> bytes {
     _bytes(data)
 }
 
+// Require the expected byte count and unpack the requested bit or register values.
 fn _unpack(bytes raw, int start, int count, bool bits) -> result<list<int>,int> {
     let size = _size(count,bits);
     if size > 250 || buf.len(raw) != start+1+size || raw[start] != size { return err(3); }
@@ -132,6 +150,7 @@ fn _unpack(bytes raw, int start, int count, bool bits) -> result<list<int>,int> 
     ok(values)
 }
 
+// Encode a query as a PDU.
 fn request(Query q) -> result<bytes> {
     let _ = _checked(q)?;
     let mut data = [q.code,q.first>>8,q.first&255];
@@ -152,6 +171,7 @@ fn request(Query q) -> result<bytes> {
     ok(_pack(data,q.values,_bits(q.table)))
 }
 
+// Decode a request PDU. The error is an integer exception code.
 fn parse_request(bytes data) -> result<Query,int> {
     let size = buf.len(data);
     if size == 0 || size > 253 { return err(3); }
@@ -186,6 +206,8 @@ fn parse_request(bytes data) -> result<Query,int> {
     ok(query)
 }
 
+// Set the high bit of a function from 1 through 127 and append a nonzero one-byte exception
+// number.
 fn exception(int function, int number) -> result<bytes> {
     if function == 0 || function >= 128 || number == 0 || number > 255 {
         return err("invalid Modbus exception");
@@ -193,6 +215,7 @@ fn exception(int function, int number) -> result<bytes> {
     ok(_bytes([function|128,number]))
 }
 
+// Supply one value per requested bit or register, or an empty list for a write acknowledgement.
 fn reply(Query q, list<int> data) -> result<bytes> {
     let raw = request(q)?;
     if q.code <= 4 || q.code == 23 {
@@ -205,6 +228,7 @@ fn reply(Query q, list<int> data) -> result<bytes> {
     ok(raw)
 }
 
+// Validate the response against the original query.
 fn parse_reply(Query q, bytes data) -> result<Reply> {
     let _ = _checked(q)?;
     if buf.len(data) < 2 || buf.len(data) > 253 { return err("invalid Modbus response length"); }
@@ -234,10 +258,12 @@ fn _source(Bank state, Table source) -> list<int> {
     }
 }
 
+// Return an exception response with the original device state unchanged.
 fn _fault(Bank state, int code, int number) -> result<Change> {
     ok(Change(state,exception(code,number)?))
 }
 
+// Simulate one request against a bank.
 fn apply(mut Bank state, bytes pdu) -> result<Change> {
     if buf.len(pdu) == 0 || buf.len(pdu) > 253 || pdu[0] == 0 || pdu[0] > 127 {
         return err("expected a Modbus request PDU");
@@ -282,16 +308,19 @@ fn update_crc(u16 previous, u16 octet) -> u16 {
     value
 }
 
+// Compute the Modbus CRC of a byte string.
 fn crc16(bytes data) -> int {
     let mut value = 65535u16;
     for i in 0..buf.len(data) { value = update_crc(value,option_unwrap_or(to_u16(data[i]),0u16)); }
     option_unwrap_or(to_int(value),0)
 }
 
+// Require a bounded, nonempty protocol data unit and a nonzero function number.
 fn _pdu(bytes data) -> bool {
     buf.len(data) >= 1 && buf.len(data) <= 253 && (data[0]&127) != 0
 }
 
+// Wrap a PDU in an RTU frame of up to 256 bytes.
 fn rtu(int unit_id, bytes pdu) -> result<bytes> {
     if unit_id > 247 || !_pdu(pdu) { return err("invalid RTU unit or PDU"); }
     let raw = buf.concat(_bytes([unit_id]),pdu);
@@ -299,6 +328,7 @@ fn rtu(int unit_id, bytes pdu) -> result<bytes> {
     ok(buf.concat(raw,_bytes([check&255,check>>8])))
 }
 
+// Check the length, unit, checksum and function of one complete frame.
 fn parse_rtu(bytes raw) -> result<Frame> {
     let size = buf.len(raw);
     if size < 4 || size > 256 || raw[0] > 247 { return err("invalid RTU frame length or unit"); }
@@ -319,6 +349,7 @@ fn tcp(int transaction, int unit_id, bytes pdu) -> result<bytes> {
     ok(buf.concat(head,pdu))
 }
 
+// Check the Modbus TCP header and return the total frame length.
 fn _tcp_size(bytes data, int first) -> result<int> {
     let count = _word(data,first+4);
     if _word(data,first+2) != 0 || count < 2 || count > 254 {
@@ -327,6 +358,8 @@ fn _tcp_size(bytes data, int first) -> result<int> {
     ok(6+count)
 }
 
+// Decode one complete TCP frame. Reject nonzero protocol identifiers, impossible lengths,
+// missing functions and trailing bytes.
 fn parse_tcp(bytes data) -> result<Frame> {
     if buf.len(data) < 8 || _tcp_size(data,0)? != buf.len(data) { return err("expected one TCP frame"); }
     let pdu = data[7..];
@@ -337,8 +370,10 @@ fn parse_tcp(bytes data) -> result<Frame> {
 eq struct Decoder(private bytes pending);
 eq struct Batch(Decoder next, list<Frame> frames);
 
+// Start an empty TCP decoder.
 fn decoder() -> Decoder { Decoder(b"") }
 
+// Consume up to 1 MiB and return at most 4,096 frames per call.
 fn feed(Decoder state, bytes block) -> result<Batch> {
     if buf.len(block) > 1048576 { return err("Modbus TCP block exceeds one MiB"); }
     let data = buf.concat(state.pending,block);
@@ -354,11 +389,14 @@ fn feed(Decoder state, bytes block) -> result<Batch> {
     ok(Batch(Decoder(data[at..]),frames))
 }
 
+// Check that no partial frame remains at the end of the stream.
 fn finish(Decoder state) -> result<unit> {
     if buf.len(state.pending) != 0 { return err("truncated Modbus TCP frame"); }
     ok(())
 }
 
+// Match the transport, transaction number and unit, then check the reply against the original
+// request.
 fn confirm(Frame sent, Frame received) -> result<Reply> {
     if sent.transaction != received.transaction || sent.unit_id != received.unit_id {
         return err("Modbus transaction or unit mismatch");
@@ -375,6 +413,7 @@ eq struct Serial(private int gap, private int quiet, private int elapsed,
     private bytes data, private bool bad);
 eq struct SerialStep(Serial next, option<Frame> frame, bool discarded);
 
+// Initialize an RTU receiver for a positive baud rate.
 fn serial(int baud) -> result<Serial> {
     if baud == 0 { return err("expected a positive baud rate"); }
     // At up to 19200 baud use 11 bits per character. Round the maximum
@@ -384,6 +423,7 @@ fn serial(int baud) -> result<Serial> {
     ok(Serial(gap,quiet,0,b"",false))
 }
 
+// Report the preceding idle interval and one contiguous block.
 fn receive(mut Serial state, int idle_us, bytes block) -> SerialStep {
     let mut frame = none::<Frame>();
     let mut discarded = false;

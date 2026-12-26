@@ -14,16 +14,19 @@ eq struct TraceReader(private wire.Decoder decoder, private option<Observation> 
 eq struct TraceBatch(TraceReader next, list<Observation> readings, int invalid, int oversized,
     int corrupt, int duplicates);
 
+// Check the sample widths, ADC ranges and power-of-two sampling interval before packing.
 fn _trace_valid(SamplePair s) -> bool {
     s.sequence <= 65535 && s.millis <= 65535 && s.a <= 1023 && s.b <= 1023 &&
         s.micros <= 65535 && s.interval >= 4 && s.interval <= 128 &&
         (s.interval & (s.interval-1)) == 0
 }
 
+// Read a little-endian 16-bit value from a validated trace payload.
 fn _trace_word(bytes data, int offset) -> int {
     data[offset] | (data[offset+1] << 8)
 }
 
+// Decode a 12-byte payload after framing and checksum verification.
 fn trace_payload(bytes data) -> result<SamplePair> {
     if buf.len(data) != 12 { return err("expected a 12-byte trace payload"); }
     let flags = _trace_word(data,10);
@@ -34,6 +37,7 @@ fn trace_payload(bytes data) -> result<SamplePair> {
     ok(s)
 }
 
+// Encode six little-endian words, append the big-endian CRC-16 and escape the result with SLIP.
 fn trace_frame(SamplePair s) -> result<bytes> {
     if !_trace_valid(s) { return err("invalid trace reading"); }
     let mut flags = s.interval;
@@ -52,6 +56,7 @@ fn trace_frame(SamplePair s) -> result<bytes> {
     ok(framed[1..])
 }
 
+// Start a SLIP decoder and clear the previous reading.
 fn trace_reader() -> result<TraceReader> {
     ok(TraceReader(wire.decoder(wire.Format::Slip,12,true)?,none()))
 }
@@ -72,6 +77,7 @@ fn _observe(option<Observation> old, SamplePair s) -> Observation {
     Observation(s,split,time,some(step-1))
 }
 
+// Read a chunk and keep the returned `next` reader.
 fn trace_read(mut TraceReader state, bytes data) -> result<TraceBatch> {
     let batch = wire.feed(state.decoder,data)?;
     state.decoder = batch.next;
@@ -94,6 +100,7 @@ fn trace_read(mut TraceReader state, bytes data) -> result<TraceBatch> {
     ok(TraceBatch(state,seen,invalid,batch.oversized,batch.corrupt,repeated))
 }
 
+// At end of stream, check that no partial or oversized packet is pending.
 fn trace_finish(TraceReader state) -> result<unit> { wire.finish(state.decoder) }
 
 // Use small chunks so a dense recording stays within wire.feed's
@@ -119,6 +126,7 @@ fn trace_decode(bytes data) -> result<list<Observation>> {
     ok(readings)
 }
 
+// Extract A0 with `0` or A1 with `1`. Each reading becomes an `f64` in raw ADC units.
 fn trace_channel(list<Observation> readings, int channel) -> result<list<f64>> {
     if channel > 1 { return err("expected ADC channel 0 or 1"); }
     let mut values = list<f64>();
@@ -126,6 +134,7 @@ fn trace_channel(list<Observation> readings, int channel) -> result<list<f64>> {
     ok(values)
 }
 
+// Get the indices where a new run starts, excluding index zero.
 fn trace_breaks(list<Observation> readings) -> list<int> {
     let mut splits = list<int>();
     for i in 1..list_len(readings) {
@@ -143,12 +152,14 @@ fn _trace_message(bytes data) -> text {
     f"RVADC1 {buf.len(data)} {check} " + body + "."
 }
 
+// Encode a capture of up to 49,152 bytes with an RVADC1 length, checksum and Base64 payload.
 fn trace_export(bytes data) -> result<text> {
     if buf.len(data) > 49152 { return err("expected a trace of at most 49152 bytes"); }
     let _ = trace_decode(data)?;
     ok(_trace_message(data))
 }
 
+// Decode a capture of up to 66,000 bytes after checking its framing, checksum and packet data.
 fn trace_import(text message) -> result<list<Observation>> {
     if text.byte_len(message) > 66000 { return err("trace text exceeds 66000 bytes"); }
     let source = text_replace(text_replace(message,"\r",""),"\n","");

@@ -9,10 +9,12 @@ copy struct Timer(private int period, private int previous, private int remainde
     private bool repeat, private bool active);
 copy struct Poll(Timer timer, int count, option<int> remaining);
 
+// Subtract the low 32 bits of the previous tick from the low 32 bits of the new tick modulo 2³².
 fn elapsed(int previous, int now) -> int {
     ((now & MASK) + 0x100000000 - (previous & MASK)) & MASK
 }
 
+// Measure elapsed ticks and reject intervals outside the unambiguous half of the counter range.
 fn _interval(int previous, int now) -> result<int> {
     let delta = elapsed(previous, now);
     if delta >= HALF {
@@ -21,6 +23,7 @@ fn _interval(int previous, int now) -> result<int> {
     ok(delta)
 }
 
+// Start a periodic timer when the last argument is true, or a one-shot when false.
 fn timer(int now, int interval, bool repeat) -> result<Timer> {
     if interval == 0 || interval >= HALF {
         return err("expected a positive interval below 2^31 ticks");
@@ -28,6 +31,7 @@ fn timer(int now, int interval, bool repeat) -> result<Timer> {
     ok(Timer(interval, now & MASK, 0, repeat, true))
 }
 
+// Reset the phase of an existing timer at the supplied tick, including a finished one-shot.
 fn restart(mut Timer state, int now) -> Timer {
     state.previous = now & MASK;
     state.remainder = 0;
@@ -35,6 +39,8 @@ fn restart(mut Timer state, int now) -> Timer {
     state
 }
 
+// Return a `Poll` with the new timer, number of expirations since the last call and time
+// remaining to the next deadline.
 fn poll(mut Timer state, int now) -> result<Poll> {
     if !state.active {
         return ok(Poll(state, 0, none()));
@@ -55,6 +61,8 @@ copy struct Button(private bool low, private bool candidate, private bool stable
     private int debounce, private int previous, private int quiet, private int held);
 copy struct Press(Button button, bool down, bool pressed, bool released, int duration);
 
+// Initialize the debouncer from the current tick, electrical high level, active-low flag and
+// required stable duration below 2³¹ ticks.
 fn button(int now, bool high, bool active_low, int debounce) -> result<Button> {
     if debounce >= HALF {
         return err("debounce interval must be below 2^31 ticks");
@@ -63,10 +71,13 @@ fn button(int now, bool high, bool active_low, int debounce) -> result<Button> {
     ok(Button(active_low, down, down, debounce, now & MASK, 0, 0))
 }
 
+// Saturate a reading at the largest 32-bit counter value.
 fn _saturate(int value) -> int {
     if value > MASK { MASK } else { value }
 }
 
+// Supply the next tick and electrical level. The accepted press and release flags last one
+// sample.
 fn sample(mut Button state, int now, bool high) -> result<Press> {
     let dt = _interval(state.previous, now)?;
     state.previous = now & MASK;
@@ -107,6 +118,7 @@ fn _phase(bool a, bool b) -> int {
     }
 }
 
+// Initialize the two lines and choose 1, 2 or 4 transitions per output step.
 fn encoder(bool a, bool b, int edges) -> result<Encoder> {
     if edges != 1 && edges != 2 && edges != 4 {
         return err("expected 1, 2 or 4 transitions per step");
@@ -114,6 +126,7 @@ fn encoder(bool a, bool b, int edges) -> result<Encoder> {
     ok(Encoder(_phase(a, b), edges, edges))
 }
 
+// Count `00 → 01 → 11 → 10 → 00` as a forward cycle.
 fn rotate(mut Encoder state, bool a, bool b) -> Rotation {
     let next = _phase(a, b);
     let change = (next + 4 - state.phase) % 4;
@@ -138,6 +151,7 @@ fn rotate(mut Encoder state, bool a, bool b) -> Rotation {
     Rotation(state, direction, false)
 }
 
+// Return true at or above the upper threshold and false at or below the lower one.
 fn hysteresis(bool active, int reading, int low, int high) -> result<bool> {
     if low >= high {
         return err("lower threshold must be below upper threshold");
@@ -151,6 +165,7 @@ fn hysteresis(bool active, int reading, int low, int high) -> result<bool> {
     ok(active)
 }
 
+// Compute an absolute difference without unsigned underflow.
 fn _gap(int a, int b) -> int {
     if a < b { b - a } else { a - b }
 }
@@ -175,6 +190,7 @@ fn scale(int reading, int from, int through, int start, int end) -> result<int> 
     ok(start - distance)
 }
 
+// Build a maximum reading for a bit width from one through 32.
 fn _limit(int bits) -> result<int> {
     if bits == 0 || bits > 32 {
         return err("expected 1 to 32 bits");
@@ -182,6 +198,7 @@ fn _limit(int bits) -> result<int> {
     ok((1 << bits) - 1)
 }
 
+// Convert a raw ADC code of 1 to 32 bits to microvolts using a positive 32-bit reference.
 fn voltage(int raw, int bits, int reference_uv) -> result<int> {
     let top = _limit(bits)?;
     if raw > top || reference_uv == 0 {
@@ -190,6 +207,7 @@ fn voltage(int raw, int bits, int reference_uv) -> result<int> {
     scale(raw, 0, top, 0, reference_uv)
 }
 
+// Convert a duty cycle of 0 to 10,000 basis points to a register value of 1 to 32 bits.
 fn pwm(int basis_points, int bits) -> result<int> {
     if basis_points > 10000 {
         return err("duty cycle must be within 0 to 10000 basis points");
@@ -199,6 +217,8 @@ fn pwm(int basis_points, int bits) -> result<int> {
 
 eq struct Calibration(private list<(int, int)> points);
 
+// Create a piecewise linear calibration curve with 2 to 4,096 pairs of 32-bit readings and
+// output values.
 fn calibration(list<(int, int)> points) -> result<Calibration> {
     if list_len(points) < 2 || list_len(points) > 4096 {
         return err("expected 2 to 4096 calibration points");
@@ -213,6 +233,7 @@ fn calibration(list<(int, int)> points) -> result<Calibration> {
     ok(Calibration(points))
 }
 
+// Find the surrounding readings with binary search and interpolate.
 fn convert(Calibration curve, int raw) -> int {
     let mut lo = 0;
     let mut hi = list_len(curve.points) - 1;
@@ -237,6 +258,7 @@ fn convert(Calibration curve, int raw) -> int {
 eq struct Filter(private int capacity, private list<int> samples, private int cursor, private int sum);
 copy struct Summary(int count, int minimum, int maximum, int mean, int median);
 
+// Create an empty rolling window with room for 1 to 4,096 samples.
 fn window(int capacity) -> result<Filter> {
     if capacity == 0 || capacity > 4096 {
         return err("window size must be between 1 and 4096");
@@ -244,6 +266,7 @@ fn window(int capacity) -> result<Filter> {
     ok(Filter(capacity, list<int>(), 0, 0))
 }
 
+// Add an unsigned 32-bit reading.
 fn observe(mut Filter state, int value) -> result<Filter> {
     if value > MASK {
         return err("expected an unsigned 32-bit reading");
@@ -259,6 +282,7 @@ fn observe(mut Filter state, int value) -> result<Filter> {
     ok(state)
 }
 
+// Return the rounded mean in constant time or `none()` for an empty window.
 fn average(Filter state) -> option<int> {
     let n = list_len(state.samples);
     if n == 0 {
@@ -267,6 +291,7 @@ fn average(Filter state) -> option<int> {
     some((state.sum + n / 2) / n)
 }
 
+// Return sample count, minimum, maximum, mean and median, or `none()` before the first sample.
 fn summarize(Filter state) -> option<Summary> {
     let some(mean) = average(state) else {
         return none();

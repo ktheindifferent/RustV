@@ -21,6 +21,7 @@ export fn sdl_from_half(int value) -> f32 {
     return math.from_bits(sign | (biased << 23) | (fraction << 13));
 }
 
+// Convert a single-precision sample to its binary16 representation.
 export fn sdl_to_half(f32 value) -> int {
     let bits = math.bits(value);
     let sign = (bits >> 16) & 0x8000;
@@ -46,6 +47,7 @@ copy struct SdlLight(int transfer, f32 white);
 copy struct SdlTone(int method, f32 scale, f32 source, f32 target);
 copy struct BlitColor(f32 r, f32 g, f32 b, f32 a);
 
+// Apply the source transfer function to obtain linear light.
 fn blit_to_linear(f32 v, SdlLight light) -> f32 {
     return match light.transfer {
         8 { v / light.white }
@@ -55,6 +57,7 @@ fn blit_to_linear(f32 v, SdlLight light) -> f32 {
     };
 }
 
+// Encode a linear component in the destination transfer function.
 fn blit_from_linear(f32 v, SdlLight light) -> f32 {
     return match light.transfer {
         8 { v * light.white }
@@ -64,6 +67,7 @@ fn blit_from_linear(f32 v, SdlLight light) -> f32 {
     };
 }
 
+// Read a channel from the selected wide pixel representation.
 fn blit_channel(native.View pixels, int pos, int kind) -> f32 {
     return match kind {
         8 { math.from_int(native.u16(pixels, pos)) / 65535.0 }
@@ -73,16 +77,19 @@ fn blit_channel(native.View pixels, int pos, int kind) -> f32 {
     };
 }
 
+// Round a normalized sample to its bounded integer scale.
 fn blit_round(f32 unit, f32 peak) -> int {
     return math.saturating_int(math.round(clamp(unit, 0.0, 1.0) * peak));
 }
 
+// Write a channel in the target wide pixel representation.
 fn blit_set_channel(native.Buffer pixels, int pos, int kind, f32 value) {
     if kind == 8 { native.put_u16(pixels, pos, blit_round(value, 65535.0)); }
     else if kind == 10 { native.put_u16(pixels, pos, sdl_to_half(value)); }
     else if kind == 11 { native.put_f32(pixels, pos, value); }
 }
 
+// Load a multi-component pixel using its array element type and order.
 fn blit_array(native.View data, int pos, BlitFormat f) -> BlitColor {
     let kind = (f.id >> 24) & 15;
     let order = (f.id >> 20) & 15;
@@ -100,6 +107,7 @@ fn blit_array(native.View data, int pos, BlitFormat f) -> BlitColor {
     };
 }
 
+// Store a floating color in a channel array with the requested ordering.
 fn blit_set_array(native.Buffer data, int pos, BlitFormat f, BlitColor color) {
     let kind = (f.id >> 24) & 15;
     let order = (f.id >> 20) & 15;
@@ -116,10 +124,12 @@ fn blit_set_array(native.Buffer data, int pos, BlitFormat f, BlitColor color) {
     if f.bytes == step * 4 { blit_set_channel(data, pos + 3 * step, kind, v.a); }
 }
 
+// Normalize a masked integer channel by its maximum.
 fn blit_ratio(int channel, int mask) -> f32 {
     return math.from_int(channel & mask) / math.from_int(mask);
 }
 
+// Read a pixel into floating-point RGBA components.
 fn blit_sample(native.View data, int pos, native.View fmt, BlitFormat f,
                native.View palette) -> BlitColor {
     if f.bytes > 4 { return blit_array(data, pos, f); }
@@ -136,6 +146,7 @@ fn blit_sample(native.View data, int pos, native.View fmt, BlitFormat f,
                      blit_ratio(rgba >> 8, 255), blit_ratio(rgba, 255));
 }
 
+// Read a linear-light sample with an optional transfer lookup table.
 fn blit_linear(native.View data, int pos, native.View fmt, BlitFormat f, native.View palette,
                SdlLight light, native.View curve) -> BlitColor {
     if native.length(curve) == 1024 && f.bytes <= 4 && !f.ten && light.transfer == 13 {
@@ -148,6 +159,7 @@ fn blit_linear(native.View data, int pos, native.View fmt, BlitFormat f, native.
                      blit_to_linear(c.b, light), c.a);
 }
 
+// Convert a working color to the destination space and store the pixel.
 fn blit_save(native.Buffer data, int pos, native.View fmt, BlitFormat f, native.View palette,
              SdlLight light, BlitColor color, native.Buffer cache) {
     // SDL always compares palette entries in sRGB.
@@ -191,6 +203,7 @@ fn blit_tone(BlitColor src, SdlTone tone, native.View to_wide, native.View to_ds
     return BlitColor(out.red, out.green, out.blue, src.a);
 }
 
+// Precompute the factors needed by the selected tone mapping method.
 fn blit_prepare_tone(SdlTone tone) -> SdlTone {
     if tone.method != 2 { return tone; }
     return SdlTone(2, 1.0, tone.target / (tone.source * tone.source), 1.0 / tone.target);
@@ -211,6 +224,7 @@ fn blit_light_channel(f32 input, f32 dst, f32 a, int modulate, bool tint, int mo
     };
 }
 
+// Apply tint and blend options to working color components.
 fn blit_light_blend(BlitColor src, BlitColor dst, SdlCopy op, int mode) -> BlitColor {
     let tint = op.flags & 1 != 0;
     let a = if op.flags & 2 == 0 { src.a } else { src.a * math.from_int(op.tint & 255) / 255.0 };
@@ -221,6 +235,7 @@ fn blit_light_blend(BlitColor src, BlitColor dst, SdlCopy op, int mode) -> BlitC
     return BlitColor(r, g, b, alpha);
 }
 
+// Check component width and storage for supported blit formats.
 fn blit_valid_format(BlitFormat f) -> bool {
     if f.bytes <= 4 { return f.bytes > 0; }
     let kind = (f.id >> 24) & 15;
@@ -230,6 +245,7 @@ fn blit_valid_format(BlitFormat f) -> bool {
     return f.bytes == count * (if kind == 11 { 4 } else { 2 });
 }
 
+// Convert and blend surfaces through floating-point color samples.
 export fn sdl_blit_float(native.View src, SdlRows from, native.View sf, native.View palette,
                          native.Buffer dst, SdlRows to, native.View df, native.View colors,
                          SdlCopy op, native.Buffer cache, SdlLight input, SdlLight output,

@@ -20,27 +20,32 @@ eq struct Decoder(private bytes marker, private int remaining, private int parts
     private Part current, private int count, private int size);
 eq struct Batch(Decoder next, list<Piece> pieces);
 
+// Recognize an ASCII letter or decimal digit in a MIME token.
 fn _alnum(int c) -> bool {
     c >= 48 && c <= 57 || c >= 65 && c <= 90 || c >= 97 && c <= 122
 }
 
+// Test whether a byte is permitted in a MIME token.
 fn _token(int c) -> bool {
     _alnum(c) || c == 33 || c >= 35 && c <= 39 || c == 42 || c == 43 ||
         c == 45 || c == 46 || c >= 94 && c <= 96 || c == 124 || c == 126
 }
 
+// Skip spaces and horizontal tabs between MIME parameters.
 fn _space(bytes data, int at) -> int {
     let mut i = at;
     while i < buf.len(data) && (data[i] == 32 || data[i] == 9) { i += 1; }
     i
 }
 
+// Scan to the first byte outside a MIME token.
 fn _word(bytes data, int at) -> int {
     let mut i = at;
     while i < buf.len(data) && _token(data[i]) { i += 1; }
     i
 }
 
+// Reject disallowed control bytes in multipart metadata.
 fn _clean(bytes data, bool tab) -> bool {
     for i in 0..buf.len(data) {
         let c = data[i];
@@ -49,6 +54,7 @@ fn _clean(bytes data, bool tab) -> bool {
     true
 }
 
+// Read a token or quoted MIME parameter and handle escaped characters.
 fn _parameter(bytes data, int at) -> result<(text, int)> {
     let n = buf.len(data);
     if at == n { return err("missing MIME parameter value"); }
@@ -75,6 +81,7 @@ fn _parameter(bytes data, int at) -> result<(text, int)> {
     err("unterminated MIME parameter")
 }
 
+// Parse the main value and its parameters within the MIME header budget.
 fn _parameters(text value, bool media) -> result<(text, map<text, text>)> {
     if text.byte_len(value) > MAX_HEAD { return err("MIME header too large"); }
     let data = encoding.bytes(value);
@@ -109,6 +116,7 @@ fn _parameters(text value, bool media) -> result<(text, map<text, text>)> {
     ok((name, fields))
 }
 
+// Check the boundary's length and permitted characters before using it as a delimiter.
 fn _boundary(text token) -> result<unit> {
     let n = text.byte_len(token);
     if n == 0 || n > 70 { return err("expected a 1 to 70 byte multipart boundary"); }
@@ -123,6 +131,7 @@ fn _boundary(text token) -> result<unit> {
     ok(())
 }
 
+// Extract the required, case-sensitive boundary from a `multipart/form-data` Content-Type.
 fn boundary(text content_type) -> result<text> {
     let (kind, params) = _parameters(content_type, true)?;
     if kind != "multipart/form-data" { return err("expected multipart/form-data"); }
@@ -134,6 +143,7 @@ fn boundary(text content_type) -> result<text> {
     ok(name)
 }
 
+// Validate part metadata and its consistency with the supplied content.
 fn _metadata(Part part) -> result<unit> {
     if text.byte_len(part.name) > 4096 || !_clean(encoding.bytes(part.name), false) {
         return err("invalid form control name");
@@ -155,6 +165,7 @@ fn _metadata(Part part) -> result<unit> {
     ok(())
 }
 
+// Parse the part's disposition and media type and check the resulting metadata.
 fn _headers(bytes data) -> result<Part> {
     let mut disposition = none::<text>();
     let mut kind = none::<text>();
@@ -197,18 +208,22 @@ fn _headers(bytes data) -> result<Part> {
     ok(part)
 }
 
+// Make a UTF-8 text field without a filename or an explicit Content-Type.
 fn field(text name, text value) -> Part {
     Part(name, none(), "", encoding.bytes(value))
 }
 
+// Build a file part from its field name, display name, media type and original bytes.
 fn file(text name, text filename, text content_type, bytes data) -> Part {
     Part(name, some(filename), content_type, data)
 }
 
+// Surround a parameter with quotes and escape embedded quotes and backslashes.
 fn _quote(text value) -> text {
     "\"" + text_replace(text_replace(value, "\\", "\\\\"), "\"", "\\\"") + "\""
 }
 
+// Encode up to 256 parts into a message of at most 64 MiB.
 fn encode(text token, list<Part> parts) -> result<Message> {
     _boundary(token)?;
     if list_len(parts) > MAX_PARTS { return err("too many multipart parts"); }
@@ -239,6 +254,7 @@ fn encode(text token, list<Part> parts) -> result<Message> {
     ok(Message("multipart/form-data; boundary=" + _quote(token), buf.join(body, b"")))
 }
 
+// Start a parser for the supplied Content-Type.
 fn decoder(text content_type, int max_bytes, int max_parts, int max_part_bytes) -> result<Decoder> {
     if max_bytes > MAX_BYTES || max_bytes == 0 || max_parts == 0 || max_parts > MAX_PARTS ||
         max_part_bytes > MAX_BYTES { return err("invalid multipart limits"); }
@@ -253,6 +269,7 @@ fn decoder(text content_type, int max_bytes, int max_parts, int max_part_bytes) 
 copy enum _End { Pending, More, Close }
 copy struct _Edge(int start, int next, _End kind);
 
+// Locate the next delimiter and distinguish a final boundary from an incomplete fragment.
 fn _edge(bytes data, int at, bytes marker, bool eof) -> result<_Edge> {
     let n = buf.len(data);
     let width = buf.len(marker);
@@ -284,6 +301,7 @@ fn _edge(bytes data, int at, bytes marker, bool eof) -> result<_Edge> {
     ok(_Edge(n, n, _End::Pending))
 }
 
+// Find the end of the part headers without exceeding the metadata byte budget.
 fn _head_end(bytes data, int first, int prior) -> result<option<int>> {
     let n = buf.len(data);
     let mut i = if first == 0 && prior > 3 { prior - 3 } else { first };
@@ -297,6 +315,7 @@ fn _head_end(bytes data, int first, int prior) -> result<option<int>> {
     ok(none())
 }
 
+// Feed bytes with `false` for more input or `true` for the final read.
 fn feed(mut Decoder state, bytes chunk, bool eof) -> result<Batch> {
     if state.phase == _Phase::Done { return err("multipart decoder is finished"); }
     if buf.len(chunk) > state.remaining { return err("multipart byte limit exceeded"); }
@@ -351,16 +370,19 @@ fn feed(mut Decoder state, bytes chunk, bool eof) -> result<Batch> {
     ok(Batch(state, parts))
 }
 
+// Read a complete body using a part count limit and a byte limit for each part.
 fn parse(text content_type, bytes body, int max_parts, int max_part_bytes) -> result<list<Part>> {
     let state = decoder(content_type, MAX_BYTES, max_parts, max_part_bytes)?;
     let batch = feed(state, body, true)?;
     ok([for piece in batch.pieces { piece.part }])
 }
 
+// Return matching files in form order.
 fn files(list<Part> parts, text name) -> list<Part> {
     [for part in parts if part.name == name && is_some(part.filename) { part }]
 }
 
+// Check the field's declared character set before decoding its value as UTF-8.
 fn _value(Part part) -> result<text> {
     if part.content_type != "" {
         let (_, params) = _parameters(part.content_type, true)?;
@@ -370,6 +392,7 @@ fn _value(Part part) -> result<text> {
     encoding.text(part.data)
 }
 
+// Pass the text entries to `forms.bind` and reject files under names reserved for model fields.
 fn bind(forms.Form model, list<Part> parts) -> result<forms.Form> {
     let mut pairs = list<(text, text)>();
     for part in parts {
@@ -393,6 +416,7 @@ fn values(list<Part> parts, text name) -> result<list<text>> {
     ok(out)
 }
 
+// Read a single matching text field. Return `none()` when absent and an error for a duplicate.
 fn value(list<Part> parts, text name) -> result<option<text>> {
     let items = values(parts, name)?;
     if list_len(items) > 1 { return err("duplicate form field"); }

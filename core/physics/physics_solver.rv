@@ -7,6 +7,7 @@ copy struct _Pair(int a, int b, _Patch patch);
 copy struct _Row(int a, int b, Point ra, Point rb, Point axis, f64 weight, f64 target,
     f64 softness, int pair, f64 friction, f64 tangent_weight, f64 total, f64 tangent);
 
+// Compute a body's axis-aligned bounds for broad-phase collision checks.
 fn _range(Body item, int index) -> _Range {
     let mut r = item.half;
     if item.shape == Shape::Box {
@@ -23,6 +24,7 @@ fn _key(f64 v) -> int {
     if (bits >> 63) == 1 { ~bits } else { bits ^ (1 << 63) }
 }
 
+// Sweep sorted bounds for contacts and order the pairs deterministically.
 fn _pairs(list<Body> items) -> result<list<_Pair>> {
     let ranges = [for i, item in items { _range(item, i) }];
     let sorted = sorted_by(ranges, |r| (_key(r.left), r.index));
@@ -52,16 +54,19 @@ fn _pairs(list<Body> items) -> result<list<_Pair>> {
     ok(sorted_by(pairs, |pair| (pair.a, pair.b)))
 }
 
+// Resolve relative point velocity along the constraint axis.
 fn _speed(Body a, Body b, Point ra, Point rb, Point axis) -> f64 {
     _dot(_sub(b.velocity, a.velocity), axis) + b.spin * _cross(rb, axis) - a.spin * _cross(ra, axis)
 }
 
+// Combine linear and angular contributions to inverse effective mass.
 fn _effective(Body a, Body b, Point ra, Point rb, Point axis) -> f64 {
     let x = _cross(ra, axis);
     let y = _cross(rb, axis);
     _inv(a) + _inv(b) + x*x*_inertia(a) + y*y*_inertia(b)
 }
 
+// Construct a normal constraint at one collision point.
 fn _collision(_Pair pair, int index, Body a, Body b, Point point) -> _Row {
     let axis = pair.patch.normal;
     let ra = _sub(point, a.position);
@@ -76,6 +81,7 @@ fn _collision(_Pair pair, int index, Body a, Body b, Point point) -> _Row {
         math.sqrt64(a.friction * b.friction), drag, 0f64, 0f64)
 }
 
+// Build an axis constraint for a joint using its anchor offsets.
 fn _link(Joint joint, int i, int j, Body a, Body b, Point ra, Point rb,
     Point axis, f64 gap, f64 dt) -> _Row {
     let inv = _effective(a,b,ra,rb,axis);
@@ -90,6 +96,7 @@ fn _link(Joint joint, int i, int j, Body a, Body b, Point ra, Point rb,
     _Row(i,j,ra,rb,axis,1f64 / (inv + softness),target,softness,~0,0f64,0f64,0f64,0f64)
 }
 
+// Collect joint and collision constraints for this step.
 fn _constraints(World w, list<_Pair> pairs, f64 dt) -> result<list<_Row>> {
     let mut rows = list<_Row>();
     for joint in w.links {
@@ -123,6 +130,7 @@ fn _constraints(World w, list<_Pair> pairs, f64 dt) -> result<list<_Row>> {
     ok(rows)
 }
 
+// Update the accumulated impulse and apply the change to both bodies.
 fn _solve(mut _Row row, mut Body a, mut Body b) -> (_Row,Body,Body) {
     let vn = _speed(a,b,row.ra,row.rb,row.axis);
     let proposal = row.total + (row.target - vn - row.softness * row.total) * row.weight;
@@ -136,6 +144,7 @@ fn _solve(mut _Row row, mut Body a, mut Body b) -> (_Row,Body,Body) {
     _friction(row, a, b)
 }
 
+// Apply a tangent impulse limited by friction and normal impulse.
 fn _friction(mut _Row row, mut Body a, mut Body b) -> (_Row, Body, Body) {
     if row.friction > 0f64 {
         let tangent = _perp(row.axis);
@@ -200,10 +209,12 @@ fn _face(mut _Row x, mut _Row y, mut Body a, mut Body b) -> (_Row, _Row, Body, B
     (one,two,first,last)
 }
 
+// Order contact keys lexicographically by their body identifiers.
 fn _before(Contact a, Contact b) -> bool {
     a.a < b.a || a.a == b.a && a.b < b.b
 }
 
+// Merge previous and current contacts to emit transition events.
 fn _events(mut World w, list<Contact> current) -> result<World> {
     // Merge the two ordered sets. This retains a brief sensor crossing
     // even if both its boundaries fall in a single display frame.
@@ -227,6 +238,7 @@ fn _events(mut World w, list<Contact> current) -> result<World> {
     ok(w)
 }
 
+// Advance the bodies and resolve contacts for one solver subdivision.
 fn _substep(mut World w, f64 dt) -> result<World> {
     for i in 0..list_len(w.items) {
         let mut item = w.items[i];
@@ -292,6 +304,7 @@ fn _substep(mut World w, f64 dt) -> result<World> {
     _events(w,current)
 }
 
+// Advance one fixed simulation tick, rejecting counter overflow.
 fn _tick(mut World w) -> result<World> {
     if w.tick == ~0 { return err("simulation tick overflow"); }
     w.tick += 1;

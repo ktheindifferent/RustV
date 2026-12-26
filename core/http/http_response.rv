@@ -21,10 +21,13 @@ eq struct Received(Receiver state, bytes data, bytes rest);
 eq struct Response(ResponseHead head, list<ResponseHead> interim, bytes body,
     list<(text,text)> trailers);
 
+// Create an empty response head for a decoder awaiting a status line.
 fn _blank_status() -> ResponseHead {
     ResponseHead("",0,"",list<(text,text)>())
 }
 
+// Start a response decoder with the original case-sensitive HTTP method and a total body byte
+// budget.
 fn receiver(text method, int max_body) -> result<Receiver> {
     if !_name(method) { return err("invalid response method"); }
     ok(Receiver(method,max_body,_Reading::Status,_empty(),false,0,0,0,_blank_status(),true,
@@ -42,6 +45,7 @@ fn _checkpoint(mut Receiver s, bool check) -> result<Receiver> {
     ok(s)
 }
 
+// Return all matching values in wire order.
 fn response_headers(ResponseHead head, text name) -> list<text> {
     let key = text.ascii_lower(name);
     let mut out = list<text>();
@@ -51,10 +55,12 @@ fn response_headers(ResponseHead head, text name) -> list<text> {
     out
 }
 
+// Return the first value by case-insensitive name.
 fn response_header(ResponseHead head, text name) -> option<text> {
     list_first(response_headers(head,name))
 }
 
+// Check the status line and extract the HTTP version, numeric code and reason.
 fn _status_line(text line) -> result<ResponseHead> {
     let data = encoding.bytes(line);
     if buf.len(data)<13 || data[8]!=32 || data[12]!=32 || !_value(line) {
@@ -71,6 +77,7 @@ fn _status_line(text line) -> result<ResponseHead> {
     ok(ResponseHead(version,code,encoding.text(data[13..])?,list<(text,text)>()))
 }
 
+// Collect and validate the response's connection control tokens.
 fn _connection_words(ResponseHead head) -> result<set<text>> {
     let mut words = set<text>();
     for line in response_headers(head,"connection") {
@@ -105,6 +112,7 @@ fn _declared(list<text> fields) -> result<option<text>> {
     ok(chosen)
 }
 
+// Mark response decoding complete and record whether the connection can be reused.
 fn _response_done(mut Receiver s) -> Receiver {
     s.phase = _Reading::Done;
     s.complete = true;
@@ -211,10 +219,12 @@ fn _client_head(Receiver state, bytes data) -> result<(Receiver,bytes,option<int
     ok((next,read.rest,length))
 }
 
+// Pass a response body fragment through the client decoder.
 fn _client_body(Receiver state, bytes data) -> result<Received> {
     _receive(state,data,true,false)
 }
 
+// Interpret a completed line according to the response decoder phase.
 fn _response_line(mut Receiver s, bool client) -> result<Receiver> {
     let raw = _collect(s.line);
     if client && s.phase==_Reading::Fields && buf.len(raw)!=0 {
@@ -267,10 +277,12 @@ fn _response_line(mut Receiver s, bool client) -> result<Receiver> {
     ok(s)
 }
 
+// Decode the next fragment of an HTTP response and carry the returned state into the next call.
 fn receive(Receiver state, bytes data) -> result<Received> {
     _receive(state,data,false,false)
 }
 
+// Advance the response state through a fragment and retain bytes belonging to the next message.
 fn _receive(mut Receiver state, bytes data, bool client, bool headers_only) -> result<Received> {
     state = _checkpoint(state,true)?;
     let n = buf.len(data);
@@ -314,6 +326,8 @@ fn _receive(mut Receiver state, bytes data, bool client, bool headers_only) -> r
     ok(Received(_checkpoint(state,false)?,_collect(out),data[pos..]))
 }
 
+// Signal an orderly end of stream. This finishes a close-delimited body, rejects premature EOF
+// in all other unfinished states and clears `reusable`.
 fn end_response(mut Receiver state) -> result<Receiver> {
     state = _checkpoint(state,true)?;
     if state.phase==_Reading::Close { state = _response_done(state); }
@@ -322,6 +336,8 @@ fn end_response(mut Receiver state) -> result<Receiver> {
     _checkpoint(state,false)
 }
 
+// Parse a complete byte buffer including EOF. Return the final head, interim blocks, body and
+// trailers.
 fn response(bytes wire, text method, int max_body) -> result<Response> {
     let read = receive(receiver(method,max_body)?,wire)?;
     if buf.len(read.rest)!=0 { return err("unexpected data after response"); }

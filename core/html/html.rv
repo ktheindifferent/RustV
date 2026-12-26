@@ -9,6 +9,7 @@ use std webapp;
 
 eq struct Markup(private text source);
 
+// Return escaped text for HTML text nodes and quoted attribute values.
 fn escape(text value) -> text {
     let mut out = "";
     for c in text.codepoints(value) {
@@ -37,14 +38,17 @@ fn escape(text value) -> text {
     out
 }
 
+// Create a text node that displays markup and entity references literally.
 fn plain(text value) -> Markup {
     Markup(escape(value))
 }
 
+// Return the fragment's serialized HTML as text.
 fn render(Markup value) -> text {
     value.source
 }
 
+// Concatenate fragments in order without separators.
 fn join(list<Markup> children) -> Markup {
     let mut out = "";
     for item in children {
@@ -53,6 +57,7 @@ fn join(list<Markup> children) -> Markup {
     Markup(out)
 }
 
+// Check a bounded nonempty name for ASCII letters, digits, underscores and hyphens.
 fn _name(text value) -> bool {
     if value == "" || text.byte_len(value) > 128 {
         return false;
@@ -67,10 +72,12 @@ fn _name(text value) -> bool {
     true
 }
 
+// Format one prevalidated attribute name with a quoted, escaped value.
 fn _attr(text key, text value) -> text {
     " " + key + "=\"" + escape(value) + "\""
 }
 
+// Validate the attribute names, reject duplicates and serialize the accepted attributes.
 fn _attributes(list<(text, text)> pairs) -> result<text> {
     let mut seen = set<text>();
     let mut out = "";
@@ -87,6 +94,8 @@ fn _attributes(list<(text, text)> pairs) -> result<text> {
     ok(out)
 }
 
+// Build a structural or text element such as `main`, `article`, `p`, `h1`, `em`, `ul` or
+// `table`.
 fn element(text tag, list<(text, text)> attrs, list<Markup> children) -> result<Markup> {
     let tags = ["header", "footer", "main", "nav", "section", "article", "aside", "div", "span", "p", "pre",
         "h1", "h2", "h3", "h4", "h5", "h6", "em", "strong", "small", "code", "blockquote", "time", "mark",
@@ -103,10 +112,12 @@ fn element(text tag, list<(text, text)> attrs, list<Markup> children) -> result<
     ok(Markup(out))
 }
 
+// Wrap plain text in one supported element without attributes.
 fn block(text tag, text value) -> result<Markup> {
     element(tag, list<(text, text)>(), [plain(value)])
 }
 
+// Validate a local path and optional query before escaping the address for HTML.
 fn _local(text address) -> result<text> {
     if text.byte_len(address) > 8192 {
         return err("link too long");
@@ -128,10 +139,12 @@ fn _local(text address) -> result<text> {
     ok(escape(address))
 }
 
+// Link to a local path and display a plain caption.
 fn link(text address, text caption) -> result<Markup> {
     ok(Markup("<a href=\"" + _local(address)? + "\">" + escape(caption) + "</a>"))
 }
 
+// Embed a local image with alternative text and positive width and height.
 fn image(text address, text alternative, int width, int height) -> result<Markup> {
     if width == 0 || height == 0 {
         return err("image dimensions must be positive");
@@ -142,11 +155,13 @@ fn image(text address, text alternative, int width, int height) -> result<Markup
 
 eq struct Captions(text language, text label, text address, bool selected);
 
+// Make a local link with a download hint and a nonblank caption.
 fn download(text address, text caption) -> result<Markup> {
     if text.trim(caption) == "" { return err("expected a download label"); }
     ok(Markup("<a href=\"" + _local(address)? + "\" download>" + escape(caption) + "</a>"))
 }
 
+// Build a labeled media player with a validated local source.
 fn _player(text tag, text address, text label, text extra, text tracks) -> result<Markup> {
     if text.trim(label) == "" { return err("expected a media label"); }
     let source = _local(address)?;
@@ -155,6 +170,7 @@ fn _player(text tag, text address, text label, text extra, text tracks) -> resul
         _attr("aria-label",label) + extra + ">" + tracks + fallback + "</" + tag + ">"))
 }
 
+// Build an audio player with controls, a metadata preload hint and a fallback link.
 fn audio(text address, text label) -> result<Markup> {
     _player("audio",address,label,"","")
 }
@@ -175,6 +191,8 @@ fn _track_language(text code) -> bool {
     true
 }
 
+// Build a video player with controls, inline playback, positive width and height, an optional
+// poster image and up to 64 WebVTT caption tracks.
 fn video(text address, text label, int width, int height, option<text> poster,
     list<Captions> captions) -> result<Markup> {
     if width == 0 || height == 0 { return err("video dimensions must be positive"); }
@@ -202,6 +220,8 @@ fn video(text address, text label, int width, int height, option<text> poster,
     _player("video",address,label,extra,tracks)
 }
 
+// Return a document prefix through the opening body tag and a suffix that closes the body and
+// HTML.
 fn page_parts(text language, text title, option<text> stylesheet) -> result<(text,text)> {
     if !_name(language) {
         return err("invalid language code");
@@ -216,6 +236,8 @@ fn page_parts(text language, text title, option<text> stylesheet) -> result<(tex
     ok((out,"</body></html>"))
 }
 
+// Return a complete UTF-8 document with a language tag, escaped title, device-width viewport,
+// optional local stylesheet and the supplied body fragments.
 fn page(text language, text title, list<Markup> content, option<text> stylesheet) -> result<Markup> {
     let (start,end) = page_parts(language,title,stylesheet)?;
     let mut out = start;
@@ -224,6 +246,8 @@ fn page(text language, text title, list<Markup> content, option<text> stylesheet
     ok(Markup(out))
 }
 
+// Label a progress bar with the number of completed items and a maximum from 1 through
+// 9,007,199,254,740,991.
 fn progress(text label, option<int> value, int maximum) -> result<Markup> {
     if text.trim(label) == "" || maximum == 0 || maximum > 9007199254740991 {
         return err("expected a progress label and positive exact maximum");
@@ -238,6 +262,7 @@ fn progress(text label, option<int> value, int maximum) -> result<Markup> {
     ok(Markup(start+">"+body+"</progress>"))
 }
 
+// Label a gauge with a finite value, minimum and maximum.
 fn meter(text label, f64 value, f64 low, f64 high) -> result<Markup> {
     if text.trim(label) == "" || !math.finite64(value) || !math.finite64(low) ||
         !math.finite64(high) || low >= high || value < low || value > high {
@@ -248,6 +273,7 @@ fn meter(text label, f64 value, f64 low, f64 high) -> result<Markup> {
     ok(Markup(start+">"+f"{value}"+"</meter>"))
 }
 
+// Render a choice field's options and selected value as a select element.
 fn _select(forms.Field f, text value, text attrs) -> text {
     let mut out = "<select" + attrs + "><option value=\"\"";
     if value == "" {
@@ -265,6 +291,7 @@ fn _select(forms.Field f, text value, text attrs) -> text {
     out
 }
 
+// Choose an input element based on the field kind and populate it from the draft value.
 fn _input(forms.Field f, text value, text attrs, bool invalid) -> text {
     if f.kind == forms.Kind::Choice {
         return _select(f, value, attrs);
@@ -307,6 +334,7 @@ fn _input(forms.Field f, text value, text attrs, bool invalid) -> text {
     "<input" + _attr("type", kind) + attrs + extra + _attr("value", value) + ">"
 }
 
+// Build a labeled input, textarea, number, range, checkbox, date or select control.
 fn field(forms.Form data, text name, text prefix) -> result<Markup> {
     if !_name(prefix) {
         return err("invalid id prefix");
@@ -348,6 +376,7 @@ fn field(forms.Form data, text name, text prefix) -> result<Markup> {
     ok(Markup(out))
 }
 
+// Generate a URL-encoded POST form with the specified ID, local action and submit caption.
 fn form(forms.Form data, text id, text action, text submit_label) -> result<Markup> {
     if !_name(id) || text.trim(submit_label) == "" {
         return err("missing form id or button label");
@@ -361,6 +390,7 @@ fn form(forms.Form data, text id, text action, text submit_label) -> result<Mark
     ok(Markup(out))
 }
 
+// Check whether a media type or supported wildcard can appear in a file input's accept list.
 fn _accept(text spec) -> bool {
     if spec == "image/*" || spec == "video/*" || spec == "audio/*" { return true; }
     if text.starts_with(spec, ".") {
@@ -378,6 +408,8 @@ fn _accept(text spec) -> bool {
     webapp.content_type(spec) == ok(spec)
 }
 
+// Make a labelled file picker. The two flags enable multiple selection and make a selection
+// required.
 fn file_input(text id, text name, text label, list<text> accept, bool multiple, bool required) -> result<Markup> {
     if !_name(id) || !_name(name) || text.trim(label) == "" || list_len(accept) > 64 {
         return err("invalid file control");
@@ -398,6 +430,8 @@ fn file_input(text id, text name, text label, list<text> accept, bool multiple, 
     ok(Markup(src + "></div>"))
 }
 
+// Compose a local multipart POST form from an ID, an action, control fragments and a submit
+// label.
 fn upload_form(text id, text action, list<Markup> controls, text submit_label) -> result<Markup> {
     if !_name(id) || text.trim(submit_label) == "" { return err("missing form id or button label"); }
     let mut src = "<form method=\"post\" enctype=\"multipart/form-data\"" + _attr("id", id) +
@@ -449,6 +483,7 @@ fn sparkline(text label, list<f64> samples, int width, int height) -> result<Mar
     ok(Markup(start + fill + stroke + mark + "</svg>"))
 }
 
+// Map a waveform sample to an inverted vertical coordinate between zero and 2,000.
 fn _coordinate(f32 sample) -> int {
     if sample >= 1.0 { return 0; }
     if sample <= -1.0 { return 2000; }

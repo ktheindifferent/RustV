@@ -4,6 +4,7 @@
 use native;
 use std math;
 
+// Compute a one-axis morphology pass over the chosen neighborhood.
 fn _sv_morph_axis(native.View src, native.Buffer out, native.Buffer queue,
                   int lines, int width, int stride, int step, int radius, bool dilate) -> unit {
     // The caller caps each radius at the axis length. Clip the two
@@ -39,6 +40,7 @@ fn _sv_morph_axis(native.View src, native.Buffer out, native.Buffer queue,
     }
 }
 
+// Apply the erosion or dilation radii in both dimensions.
 fn _sv_morph(native.View data, _SvDoc doc, int item, _SvGrid grid, native.View src,
              native.Buffer temp, native.Buffer out) -> result<unit> {
     let radius = _sv_pair(data, _sv_attr(data, doc, item, b"radius"), 0f64);
@@ -53,6 +55,7 @@ fn _sv_morph(native.View data, _SvDoc doc, int item, _SvGrid grid, native.View s
     ok(())
 }
 
+// Resolve a convolution tap using the requested edge behavior.
 fn _sv_sample_at(int index, int offset, int target, int size, int edge) -> int {
     let value = index + offset;
     if value >= target && value < target + size { return value - target; }
@@ -61,6 +64,7 @@ fn _sv_sample_at(int index, int offset, int target, int size, int edge) -> int {
     if value < target { 0 } else { size - 1 }
 }
 
+// Apply an SVG convolution kernel with its divisor and bias.
 fn _sv_convolve(native.View data, _SvDoc doc, int item, _SvGrid grid, native.View src,
                 native.Buffer out, native.Buffer work) -> result<unit> {
     let order = _sv_pair(data, _sv_attr(data, doc, item, b"order"), 3f64);
@@ -113,6 +117,7 @@ fn _sv_convolve(native.View data, _SvDoc doc, int item, _SvGrid grid, native.Vie
     ok(())
 }
 
+// Resolve an RGBA channel selector with alpha as the default.
 fn _sv_channel_index(native.View data, _SvSpan s) -> int {
     if _sv_eq(data, s, b"R") { return 0; }
     if _sv_eq(data, s, b"G") { return 1; }
@@ -120,12 +125,14 @@ fn _sv_channel_index(native.View data, _SvSpan s) -> int {
     3
 }
 
+// Center a selected map component around zero for displacement.
 fn _sv_field(native.View map, int at, int channel) -> f64 {
     let alpha = native.u8(map, at + 3);
     let divisor = if channel == 3 { 255 } else { _max(1, alpha) };
     math.real(native.u8(map, at + channel)) / math.real(divisor) - 0.5f64
 }
 
+// Offset source samples according to the displacement map.
 fn _sv_displace(native.View data, _SvDoc doc, int item, _SvGrid grid,
                 native.View src, native.View map, native.Buffer out) -> unit {
     let scale = _sv_filter_number(data, doc, item, b"scale", 0f64);
@@ -145,6 +152,7 @@ fn _sv_displace(native.View data, _SvDoc doc, int item, _SvGrid grid,
     }
 }
 
+// Repeat a nonempty input region across the filter destination.
 fn _sv_tile(_SvGrid grid, _SvArea region, native.View src, native.Buffer out) -> unit {
     if region.w == 0 || region.h == 0 { return; }
     for y in 0..grid.h {

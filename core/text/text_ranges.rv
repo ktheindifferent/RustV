@@ -3,11 +3,13 @@
 // start or end at any scalar boundary, including the final caret.
 use std text as raw;
 
+// Check that an offset is at a UTF-8 boundary or the end.
 fn _byte_boundary(int size, int pos, fn(int) -> int read) -> bool {
     if pos >= size { return pos == size; }
     read(pos) & 192 != 128
 }
 
+// Validate the start and optional end and return the exclusive byte limit.
 fn _byte_span(int size, int start, option<int> end, bool inclusive,
               fn(int) -> int read) -> option<int> {
     let mut stop = size;
@@ -20,6 +22,7 @@ fn _byte_span(int size, int start, option<int> end, bool inclusive,
     some(stop)
 }
 
+// Extract text by byte offsets, using an exclusive end unless `inclusive` is true.
 fn get_range(text value, int start, option<int> end, bool inclusive) -> option<text> {
     let size = raw.byte_len(value);
     let stop = _byte_span(size, start, end, inclusive, |i| text_byte_at(value, i))?;
@@ -44,18 +47,22 @@ fn _edge_match(int size, int width, bool tail, fn(int) -> int read, fn(int) -> i
     true
 }
 
+// Test for an exact, case-sensitive prefix. The empty string matches every value.
 fn starts_with(text value, text prefix) -> bool {
     _edge_match(raw.byte_len(value), raw.byte_len(prefix), false,
                 |i| text_byte_at(value, i), |i| text_byte_at(prefix, i))
 }
 
+// Test for an exact, case-sensitive suffix. An empty suffix always matches.
 fn ends_with(text value, text suffix) -> bool {
     _edge_match(raw.byte_len(value), raw.byte_len(suffix), true,
                 |i| text_byte_at(value, i), |i| text_byte_at(suffix, i))
 }
 
+// Prepare text storage for a repeated string of known byte width.
 host fn repeated_space(int width, int count) -> text;
 
+// Concatenate `count` copies of the entire string.
 fn repeat(text value, int count) -> text {
     if count == 0 { return ""; }
     if value == "" || count == 1 { return value; }
@@ -68,6 +75,8 @@ fn repeat(text value, int count) -> text {
 // diagnostics. RustV owns the delimiters and the exact escape syntax.
 host fn printable_scalar(int point) -> bool;
 
+// Return a quoted representation with escapes for characters such as quotes, tabs and line
+// breaks.
 fn debug_literal(text value) -> text {
     let mut out = "\"";
     for point in raw.iter_codepoints(value) {

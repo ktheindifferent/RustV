@@ -3,6 +3,7 @@
 // must still leave programs able to make progress with one worker.
 host fn available_cpus() -> option<int>;
 
+// Report the number of logical CPUs available to the process.
 fn cpu_count() -> int {
     let some(count) = available_cpus() else { return 1; };
     if count == 0 { 1 } else { count }
@@ -46,6 +47,7 @@ fn try_gather(mut fn(bool) -> result<bool> receive, fn() -> unit cancel) -> resu
     }
 }
 
+// Validate the parallel map limit and cap it by job count.
 fn _map_limit(int limit, int count) -> result<int> {
     if limit == 0 { return err("parallel map needs a positive limit"); }
     ok(if limit > count { count } else { limit })
@@ -55,6 +57,7 @@ fn _map_limit(int limit, int count) -> result<int> {
 // one completion in any order. Stop aborts and drains outstanding jobs.
 enum _MapStep { Advance(int,int), Stop }
 
+// Keep the bounded map queue supplied while collecting completions.
 fn try_map(int count, int limit, mut fn(_MapStep) -> result<unit> jobs) -> result<unit> {
     let capacity = _map_limit(limit, count)?;
     let mut submitted = 0;
@@ -75,10 +78,12 @@ fn try_map(int count, int limit, mut fn(_MapStep) -> result<unit> jobs) -> resul
     ok(())
 }
 
+// Run the map scheduler with an explicit concurrency limit.
 fn map_limit(int count, int limit, mut fn(_MapStep) -> result<unit> jobs) -> result<unit> {
     try_map(count, limit, jobs)
 }
 
+// Base parallel map capacity on the worker count with a minimum of one.
 fn parallel_map(int count, int workers, mut fn(_MapStep) -> result<unit> jobs) -> result<unit> {
     let limit = if workers == 0 { 1 } else { workers };
     map_limit(count, limit, jobs)
@@ -88,16 +93,19 @@ fn parallel_map(int count, int workers, mut fn(_MapStep) -> result<unit> jobs) -
 // expired timer. The worker owns the payload and consumes it exactly once.
 eq enum _SendMode { Wait, Immediate, Timed(int) }
 
+// Wait for message delivery and report a closed channel.
 fn send(mut fn(_SendMode) -> option<bool> deliver) -> result<unit> {
     if deliver(_SendMode::Wait) != some(true) { return err("channel closed"); }
     ok(())
 }
 
+// Attempt immediate delivery, distinguishing a full queue from closure.
 fn try_send(mut fn(_SendMode) -> option<bool> deliver) -> result<bool> {
     let some(sent) = deliver(_SendMode::Immediate) else { return err("channel closed"); };
     ok(sent)
 }
 
+// Use an immediate send for zero timeout and bounded delivery otherwise.
 fn send_timeout(int milliseconds, mut fn(_SendMode) -> option<bool> deliver) -> result<bool> {
     // A zero timeout must never queue a waiter or consume a timer tick.
     if milliseconds == 0 { return try_send(deliver); }
@@ -130,16 +138,19 @@ fn close(mut fn(bool) -> unit stop) {
 // yield to another task before the clock driver delivers its wakeup.
 eq enum _Timer { Poll, Timed(int) }
 
+// Select a polling or timed wait from a millisecond duration.
 fn _timer(int milliseconds) -> _Timer {
     if milliseconds == 0 { _Timer::Poll } else { _Timer::Timed(milliseconds) }
 }
 
+// Check cancellation directly at zero timeout or wait for notification.
 fn wait_cancelled_timeout(int milliseconds, fn() -> bool stopped,
                           mut fn(_Timer) -> option<unit> wait) -> bool {
     if milliseconds == 0 { return stopped(); }
     is_some(wait(_timer(milliseconds)))
 }
 
+// Distinguish interrupted delivery from success and channel errors.
 fn send_until(mut fn() -> option<result<unit>> deliver) -> result<bool> {
     let some(status) = deliver() else { return ok(false); };
     status?;
@@ -152,15 +163,18 @@ fn receive_timeout(int milliseconds, mut fn(_Timer) -> option<bool> take) -> boo
     option_unwrap_or(take(_timer(milliseconds)),false)
 }
 
+// Convert a stopped receive operation to an unsuccessful result.
 fn receive_until(mut fn() -> option<bool> take) -> bool {
     option_unwrap_or(take(),false)
 }
 
+// Avoid waiting on an empty selection and honor the requested timeout.
 fn select_timeout(int count, int milliseconds, mut fn(_Timer) -> option<bool> take) -> bool {
     if count == 0 { return false; }
     receive_timeout(milliseconds,take)
 }
 
+// Select from available channels until interrupted or a receive succeeds.
 fn select_until(int count, mut fn() -> option<bool> take) -> bool {
     if count == 0 { return false; }
     receive_until(take)
@@ -173,11 +187,13 @@ fn _completion(option<result<bool>> winner) -> result<option<bool>> {
     ok(some(status?))
 }
 
+// Translate a timed job completion into the group result.
 fn next_timeout(int milliseconds, mut fn(_Timer) -> option<result<bool>> wait)
     -> result<option<bool>> {
     _completion(wait(_timer(milliseconds)))
 }
 
+// Translate an interruptible job completion into the group result.
 fn next_until(mut fn() -> option<result<bool>> wait) -> result<option<bool>> {
     _completion(wait())
 }

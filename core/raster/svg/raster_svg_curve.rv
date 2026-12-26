@@ -6,25 +6,38 @@ use std math;
 copy struct _SvVertex(_SvPoint point, int kind);
 copy struct _SvArc(_SvMat ellipse, f64 start, f64 delta, int steps);
 
+// Pair two coordinates into an SVG point.
 fn _sv_point(f64 x, f64 y) -> _SvPoint { _SvPoint(x, y) }
+// Add two planar offsets component by component.
 fn _sv_add(_SvPoint p, _SvPoint q) -> _SvPoint { _SvPoint(p.x + q.x, p.y + q.y) }
+// Compute the displacement from the second point to the first.
 fn _sv_sub(_SvPoint p, _SvPoint q) -> _SvPoint { _SvPoint(p.x - q.x, p.y - q.y) }
+// Scale both coordinates by the same factor.
 fn _sv_times(_SvPoint p, f64 k) -> _SvPoint { _SvPoint(p.x * k, p.y * k) }
+// Interpolate between two points using a scalar parameter.
 fn _sv_mix(_SvPoint p, _SvPoint q, f64 k) -> _SvPoint { _sv_add(p, _sv_times(_sv_sub(q, p), k)) }
+// Compute the length of a planar displacement.
 fn _sv_distance(_SvPoint p) -> f64 { _sv_norm(p.x, p.y) }
+// Compute the oriented area of two planar vectors.
 fn _sv_cross(_SvPoint p, _SvPoint q) -> f64 { p.x * q.y - p.y * q.x }
+// Compute the dot product of two planar vectors.
 fn _sv_dot(_SvPoint p, _SvPoint q) -> f64 { p.x * q.x + p.y * q.y }
+// Turn a vector through a positive right angle.
 fn _sv_perp(_SvPoint p) -> _SvPoint { _SvPoint(-p.y, p.x) }
+// Compare both coordinates for exact coincidence.
 fn _sv_coincident(_SvPoint p, _SvPoint q) -> bool { p.x == q.x && p.y == q.y }
 
+// Estimate transformation scale from the four linear matrix entries.
 fn _sv_scale(_SvMat m) -> f64 {
     math.sqrt64(m.a * m.a + m.b * m.b + m.c * m.c + m.d * m.d)
 }
 
+// Round the subdivision count upward and clamp it to one through 8192.
 fn _sv_steps(f64 value) -> int {
     _max(1, _min(8192, math.saturating_int64(math.ceil64(value))))
 }
 
+// Estimate cubic subdivision needs from control point bends and scale.
 fn _sv_beziers(_SvPoint p, _SvPoint c1, _SvPoint c2, _SvPoint q, f64 scale) -> int {
     let first = _sv_sub(c1, p);
     let mid = _sv_sub(c2, c1);
@@ -33,6 +46,7 @@ fn _sv_beziers(_SvPoint p, _SvPoint c1, _SvPoint c2, _SvPoint q, f64 scale) -> i
     _sv_steps(math.sqrt64(24f64 * scale * bend))
 }
 
+// Evaluate a cubic Bézier curve by repeated interpolation.
 fn _sv_bezier(_SvPoint p, _SvPoint c1, _SvPoint c2, _SvPoint q, f64 t) -> _SvPoint {
     let a = _sv_mix(p, c1, t);
     let b = _sv_mix(c1, c2, t);
@@ -40,14 +54,17 @@ fn _sv_bezier(_SvPoint p, _SvPoint c1, _SvPoint c2, _SvPoint q, f64 t) -> _SvPoi
     _sv_mix(_sv_mix(a, b, t), _sv_mix(b, c, t), t)
 }
 
+// Choose an arc subdivision count from angular sweep and radius.
 fn _sv_arc_steps(f64 delta, f64 radius) -> int {
     _sv_steps(math.abs64(delta) * math.sqrt64(4f64 * radius))
 }
 
+// Transform a point on the unit circle into an ellipse sample.
 fn _sv_ellipse(_SvMat m, f64 angle) -> _SvPoint {
     _sv_map(m, _SvPoint(math.cos64(angle), math.sin64(angle)))
 }
 
+// Convert SVG endpoint arc parameters into an ellipse and sweep.
 fn _sv_arc(_SvPoint p, _SvPoint q, mut f64 rx, mut f64 ry,
            f64 rotation, bool large, bool sweep, f64 scale) -> _SvArc {
     let line = _SvArc(_sv_identity(), 0f64, 0f64, 1);

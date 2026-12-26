@@ -2,24 +2,30 @@
 // Section 1 manual pages. Escape text separately from roff requests.
 use std text as utf8;
 
+// Escape inline text for a manual page and protect control characters following line breaks.
 fn _inline(text value) -> text {
     let slashes = text_replace(value, "\\", "\\\\");
     let literal = text_replace(text_replace(slashes, "-", "\\-"), "'", "\\*(Aq");
     text_replace(literal, "\n.", "\n\\&.")
 }
 
+// Render plain manual text while preventing a leading period from starting a request.
 fn _plain(text value) -> text {
     if utf8.starts_with(value, ".") { return "\\&" + _inline(value); }
     _inline(value)
 }
 
+// Render escaped manual text in bold and restore the regular font.
 fn _bold(text value) -> text { "\\fB" + _inline(value) + "\\fR" }
+// Render escaped manual text in italics and restore the regular font.
 fn _italic(text value) -> text { "\\fI" + _inline(value) + "\\fR" }
 
+// Use angle brackets for a required operand and square brackets for an optional one.
 fn _bracket(text value, bool needed) -> text {
     if needed { "<" + value + ">" } else { "[" + value + "]" }
 }
 
+// Flatten and quote a manual heading as needed for a single macro argument.
 fn _heading(text value) -> text {
     let flattened = text_replace(text_replace(value, "\n", " "), "\r", " ");
     let line = text_replace(text_replace(flattened, "\\", "\\\\"), "\"", "\\(dq");
@@ -27,6 +33,7 @@ fn _heading(text value) -> text {
     line
 }
 
+// Convert help lines into escaped manual paragraphs.
 fn _man_lines(text value, bool paragraphs) -> text {
     let mut lines = list<text>();
     for line in utf8.lines(value) {
@@ -36,6 +43,7 @@ fn _man_lines(text value, bool paragraphs) -> text {
     text_join(lines, "")
 }
 
+// Compute the option sort key from its short spelling or its long name.
 fn _option_key(Argument arg) -> text {
     if arg.short == "" { return arg.name; }
     let ch = text_byte_at(arg.short, 0);
@@ -43,6 +51,7 @@ fn _option_key(Argument arg) -> text {
     utf8.ascii_lower(arg.short) + suffix
 }
 
+// Check whether any visible choice has a description.
 fn _explained(Argument arg) -> bool {
     if arg.hide_choices { return false; }
     for help in arg.descriptions {
@@ -51,6 +60,7 @@ fn _explained(Argument arg) -> bool {
     false
 }
 
+// Detect long-form help or choice details that warrant the extended presentation.
 fn _has_details(Command spec) -> bool {
     if spec.long_about != none() { return true; }
     for arg in spec.args {
@@ -61,6 +71,7 @@ fn _has_details(Command spec) -> bool {
     false
 }
 
+// Select the options and order them when the command requests sorted output.
 fn _options(Command spec) -> list<Argument> {
     let mut options = list<Argument>();
     for arg in spec.args {
@@ -73,6 +84,7 @@ fn _options(Command spec) -> list<Argument> {
     options
 }
 
+// Format the switch spellings for a compact synopsis or a detailed manual entry.
 fn _switch(Argument arg, bool brief) -> text {
     if arg.short_only {
         let pad = if brief { " " } else { "" };
@@ -84,11 +96,13 @@ fn _switch(Argument arg, bool brief) -> text {
     _bold("-" + arg.short) + separator + long
 }
 
+// Format a positional operand with its display label and requiredness.
 fn _operand(Argument arg) -> text {
     let label = if arg.label == "" { arg.name } else { arg.label };
     _bracket(_italic(label), arg.required)
 }
 
+// Compose the manual synopsis from the command, options and operands.
 fn _synopsis(Command spec, list<Argument> options) -> text {
     let mut pieces = [_bold(spec.name), " "];
     for arg in options {
@@ -105,6 +119,7 @@ fn _synopsis(Command spec, list<Argument> options) -> text {
     text_join(pieces, "")
 }
 
+// Render visible possible values with their descriptions in manual page markup.
 fn _possible(Argument arg) -> text {
     if arg.hide_choices || list_len(arg.choices) == 0 { return ""; }
     let breaks = ".br\n\n.br\n";
@@ -122,6 +137,7 @@ fn _possible(Argument arg) -> text {
     text_join(items, "")
 }
 
+// Write the label, explanation and allowed choices for one manual argument.
 fn _manual_option(Argument arg) -> text {
     let mut title = if arg.positional { _operand(arg) } else { _switch(arg, false) };
     if !arg.positional && arg.label != "" {
@@ -133,6 +149,7 @@ fn _manual_option(Argument arg) -> text {
     ".TP\n" + title + "\n" + _plain(arg.help) + "\n" + _possible(arg)
 }
 
+// Build the manual entries for visible subcommands.
 fn _children(Command spec, text name) -> text {
     let mut entries = list<(text, text)>();
     for child in spec.children {

@@ -14,26 +14,33 @@ eq struct Form(private list<Field> fields, private map<text, int> index,
     private list<text> saved, private list<text> draft, private set<text> inactive,
     private set<text> visited, private map<text, text> faults);
 
+// Add a single-line text field with a limit of 1 to 262,144 Unicode scalars.
 fn input(text name, text label, text initial, int limit) -> Field {
     Field(name, label, Kind::Input, initial, false, 0, limit, 1, list<(text, text)>(), "")
 }
 
+// Normalize line endings to LF before checking a multiline field's length. Allow tabs and
+// newlines.
 fn memo(text name, text label, text initial, int limit) -> Field {
     Field(name, label, Kind::Memo, initial, false, 0, limit, 1, list<(text, text)>(), "")
 }
 
+// Make a required unsigned integer field with inclusive endpoints.
 fn integer(text name, text label, int initial, int minimum, int maximum) -> Field {
     Field(name, label, Kind::Integer, int_text(initial), true, minimum, maximum, 1, list<(text, text)>(), "")
 }
 
+// Make a required integer with a positive step.
 fn slider(text name, text label, int initial, int minimum, int maximum, int step) -> Field {
     Field(name, label, Kind::Slider, int_text(initial), true, minimum, maximum, step, list<(text, text)>(), "")
 }
 
+// Supply one to 4,096 pairs of stored values and captions.
 fn choice(text name, text label, text initial, list<(text, text)> choices) -> Field {
     Field(name, label, Kind::Choice, initial, false, 0, 0, 1, choices, "")
 }
 
+// Create a checkbox with text values `"1"` for checked and `"0"` for unchecked.
 fn toggle(text name, text label, bool initial) -> Field {
     Field(name, label, Kind::Toggle, if initial {
         "1"
@@ -42,20 +49,24 @@ fn toggle(text name, text label, bool initial) -> Field {
     }, false, 0, 1, 1, list<(text, text)>(), "")
 }
 
+// Accept an empty value or an exact Gregorian `YYYY-MM-DD` in years 0001 through 9999.
 fn date(text name, text label, text initial) -> Field {
     Field(name, label, Kind::Date, initial, false, 0, 10, 1, list<(text, text)>(), "")
 }
 
+// Require nonblank input, a date, a choice or a checked box.
 fn required(mut Field field) -> Field {
     field.required = true;
     field
 }
 
+// Attach a single line of help text.
 fn hint(mut Field field, text help) -> Field {
     field.hint = help;
     field
 }
 
+// Validate the length and characters of a form field identifier.
 fn _key(text value) -> bool {
     let n = text.byte_len(value);
     if n == 0 || n > 128 {
@@ -72,6 +83,7 @@ fn _key(text value) -> bool {
     true
 }
 
+// Reject disallowed control characters, allowing multiline whitespace only when requested.
 fn _clean(text value, bool multiline) -> bool {
     for c in text.codepoints(value) {
         if c < 32 && !(multiline && (c == 9 || c == 10)) || c == 127 {
@@ -81,6 +93,7 @@ fn _clean(text value, bool multiline) -> bool {
     true
 }
 
+// Parse a bounded decimal field or return no value for invalid input.
 fn _decimal(text value) -> option<int> {
     if text.byte_len(value) == 0 || text.byte_len(value) > 20 {
         return none();
@@ -127,6 +140,7 @@ fn _day(text value) -> bool {
     d <= days[m - 1]
 }
 
+// Normalize CRLF and bare carriage returns to LF for a multiline field.
 fn _normalize(Field field, text value) -> text {
     if field.kind == Kind::Memo && text_contains(value, "\r") {
         return text_replace(text_replace(value, "\r\n", "\n"), "\r", "\n");
@@ -134,6 +148,7 @@ fn _normalize(Field field, text value) -> text {
     value
 }
 
+// Return the built-in validation message for a draft value or empty text if it is valid.
 fn _problem(Field f, text value) -> text {
     if f.kind == Kind::Toggle {
         if value != "1" && value != "0" {
@@ -185,6 +200,7 @@ fn _problem(Field f, text value) -> text {
     ""
 }
 
+// Validate a field's identifier, label, constraints and initial configuration.
 fn _check_field(Field f) -> result<unit> {
     if !_key(f.name) || !_clean(f.label, false) || text.trim(f.label) == "" ||
         !_clean(f.hint, false) {
@@ -221,6 +237,8 @@ fn _check_field(Field f) -> result<unit> {
     ok(())
 }
 
+// Validate up to 4,096 unique fields. A name starts with an ASCII letter or underscore and
+// continues with ASCII letters, digits, underscore or hyphen.
 fn create(mut list<Field> fields) -> result<Form> {
     if list_len(fields) > 4096 {
         return err("a form holds at most 4096 fields");
@@ -241,22 +259,28 @@ fn create(mut list<Field> fields) -> result<Form> {
     ok(Form(fields, index, saved, saved, set<text>(), set<text>(), map<text, text>()))
 }
 
+// Read the schema in declaration order.
 fn fields(Form form) -> list<Field> {
     form.fields
 }
 
+// Look up a field by name. An unknown field gives `none()`.
 fn field(Form form, text name) -> option<Field> {
     some(form.fields[map_get(form.index, name)?])
 }
 
+// Resolve a field name through the form index or return an unknown-field error.
 fn _index(Form form, text name) -> result<int> {
     option_ok_or(map_get(form.index, name), f"unknown form field {name}")
 }
 
+// Return true for a known active field.
 fn enabled(Form form, text name) -> bool {
     map_contains(form.index, name) && !set_contains(form.inactive, name)
 }
 
+// Enable or disable a known control. A state change clears its visited flag and all custom
+// errors.
 fn enable(mut Form form, text name, bool active) -> result<Form> {
     let _ = _index(form, name)?;
     if active == enabled(form, name) {
@@ -272,10 +296,12 @@ fn enable(mut Form form, text name, bool active) -> result<Form> {
     ok(form)
 }
 
+// Get draft text for a known field, including disabled or invalid values.
 fn value(Form form, text name) -> result<text> {
     ok(form.draft[_index(form, name)?])
 }
 
+// Read an integer or slider after checking its syntax, range and step.
 fn number(Form form, text name) -> result<int> {
     let i = _index(form, name)?;
     let f = form.fields[i];
@@ -289,6 +315,7 @@ fn number(Form form, text name) -> result<int> {
     parse_int(form.draft[i])
 }
 
+// Read a checkbox draft as a boolean, accepting exactly `"1"` and `"0"`.
 fn checked(Form form, text name) -> result<bool> {
     let i = _index(form, name)?;
     if form.fields[i].kind != Kind::Toggle {
@@ -300,6 +327,7 @@ fn checked(Form form, text name) -> result<bool> {
     ok(form.draft[i] == "1")
 }
 
+// Replace the draft text of an enabled field. Preserve invalid values until corrected.
 fn edit(mut Form form, text name, text value) -> result<Form> {
     let i = _index(form, name)?;
     if !enabled(form, name) {
@@ -314,6 +342,7 @@ fn edit(mut Form form, text name, text value) -> result<Form> {
     ok(form)
 }
 
+// Mark one enabled field as visited.
 fn touch(mut Form form, text name) -> result<Form> {
     if !enabled(form, name) {
         return err(f"no active field {name}");
@@ -322,6 +351,7 @@ fn touch(mut Form form, text name) -> result<Form> {
     ok(form)
 }
 
+// Mark every enabled field as visited, preserving drafts and application messages.
 fn submit(mut Form form) -> Form {
     for f in form.fields {
         if enabled(form, f.name) {
@@ -331,6 +361,7 @@ fn submit(mut Form form) -> Form {
     form
 }
 
+// Attach a nonblank custom message and mark that field as visited.
 fn reject(mut Form form, text name, text message) -> result<Form> {
     if !enabled(form, name) || text.trim(message) == "" {
         return err("invalid field error");
@@ -340,6 +371,7 @@ fn reject(mut Form form, text name, text message) -> result<Form> {
     ok(form)
 }
 
+// Hide errors for disabled fields and give built-in validation priority over external faults.
 fn _message(Form form, int i) -> text {
     let f = form.fields[i];
     if !enabled(form, f.name) {
@@ -352,6 +384,7 @@ fn _message(Form form, int i) -> text {
     option_unwrap_or(map_get(form.faults, f.name), "")
 }
 
+// Return a message only for a visited, enabled field with an error.
 fn message(Form form, text name) -> option<text> {
     if !set_contains(form.visited, name) {
         return none();
@@ -363,6 +396,7 @@ fn message(Form form, text name) -> option<text> {
     some(problem)
 }
 
+// Collect one error per invalid enabled field in declaration order.
 fn issues(Form form) -> list<Issue> {
     let mut out = list<Issue>();
     for i, f in form.fields {
@@ -374,6 +408,8 @@ fn issues(Form form) -> list<Issue> {
     out
 }
 
+// Check every enabled control including application errors, even before a user has visited the
+// field.
 fn valid(Form form) -> bool {
     for i in 0..list_len(form.fields) {
         if _message(form, i) != "" {
@@ -383,16 +419,20 @@ fn valid(Form form) -> bool {
     true
 }
 
+// List all field names whose drafts differ from their saved values in declaration order.
 fn changes(Form form) -> list<text> {
     [for i, f in form.fields if form.draft[i] != form.saved[i] {
         f.name
     }]
 }
 
+// Compare draft and saved values. Moving focus or changing a message alone leaves the result
+// unchanged.
 fn dirty(Form form) -> bool {
     form.saved != form.draft
 }
 
+// Restore the last saved values, initially the schema defaults.
 fn reset(mut Form form) -> Form {
     form.draft = form.saved;
     form.visited = set<text>();
@@ -400,6 +440,7 @@ fn reset(mut Form form) -> Form {
     form
 }
 
+// Require a valid form and remember all current values as the new reset point.
 fn commit(mut Form form) -> result<Form> {
     if !valid(form) {
         return err("cannot save an invalid form");
@@ -408,6 +449,7 @@ fn commit(mut Form form) -> result<Form> {
     ok(reset(form))
 }
 
+// Produce validated pairs in field order, skipping disabled controls and unchecked boxes.
 fn pairs(Form form) -> result<list<(text, text)>> {
     let mut out = list<(text, text)>();
     for i, f in form.fields {
@@ -425,6 +467,7 @@ fn pairs(Form form) -> result<list<(text, text)>> {
     ok(out)
 }
 
+// Apply a complete list of pairs and show all validation messages.
 fn bind(mut Form form, list<(text, text)> values) -> result<Form> {
     let mut seen = set<text>();
     form.faults = map<text, text>();

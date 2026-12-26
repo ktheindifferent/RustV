@@ -13,14 +13,17 @@ eq struct Region(int address, bytes data);
 eq struct Memory(private list<Region> regions, private option<int> entry, private int size);
 eq struct Uf2(Memory image, option<int> family);
 
+// Select the smaller of the available and requested firmware extents.
 fn _min(int a, int b) -> int {
     if a < b { a } else { b }
 }
 
+// Compute the first address after a validated memory region.
 fn _end(Region r) -> int {
     r.address + buf.len(r.data)
 }
 
+// Sort the regions, join adjacent ones and check that they do not overlap.
 fn image(list<Region> regions, option<int> entry) -> result<Memory> {
     if option_unwrap_or(entry, 0) >= SPACE || list_len(regions) > PIECES {
         return err("entry outside 32 bits or too many regions");
@@ -52,14 +55,19 @@ fn image(list<Region> regions, option<int> entry) -> result<Memory> {
     ok(Memory(out, entry, size))
 }
 
+// Get the normalized regions in ascending address order.
 fn regions(Memory data) -> list<Region> { data.regions }
+// Get the optional 32-bit start address.
 fn entry(Memory data) -> option<int> { data.entry }
+// Count defined bytes, excluding gaps.
 fn size(Memory data) -> int { data.size }
 
+// Convert generated octets to a byte buffer with an empty fallback on conversion failure.
 fn _octets(list<int> data) -> bytes {
     option_unwrap_or(buf.from_octets(data), b"")
 }
 
+// Construct a fill run of the requested length for sparse image gaps.
 fn _pad(int n, int fill) -> bytes {
     if n == 0 { return b""; }
     let mut parts = list<bytes>();
@@ -100,6 +108,7 @@ fn _slice(Memory data, int start, int end, int fill) -> bytes {
     buf.join(parts, b"")
 }
 
+// Read `count` bytes starting at `address`, with the specified byte for any missing data.
 fn read(Memory data, int address, int count, int fill) -> result<bytes> {
     if address >= SPACE || count > LIMIT || count > SPACE - address || fill > 255 {
         return err("invalid address, length or fill byte");
@@ -107,6 +116,7 @@ fn read(Memory data, int address, int count, int fill) -> result<bytes> {
     ok(_slice(data, address, address + count, fill))
 }
 
+// List occupied page bases after checking that the page size is a power of two up to 65,536.
 fn _addresses(Memory data, int page) -> result<list<int>> {
     if page == 0 || page > 65536 || page & (page - 1) != 0 {
         return err("page size must be a power of two up to 65536");
@@ -128,6 +138,7 @@ fn _addresses(Memory data, int page) -> result<list<int>> {
     ok(addresses)
 }
 
+// Return one aligned region per page touched by the image, filling missing bytes.
 fn pages(Memory data, int page, int fill) -> result<list<Region>> {
     if fill > 255 { return err("expected a fill byte"); }
     let mut out = list<Region>();
@@ -137,6 +148,8 @@ fn pages(Memory data, int page, int fill) -> result<list<Region>> {
     ok(out)
 }
 
+// Overlay a patch on the original contents of each touched page and return only pages whose
+// bytes change.
 fn changed_pages(Memory original, Memory patch, int page, int fill) -> result<list<Region>> {
     if fill > 255 { return err("expected a fill byte"); }
     let mut out = list<Region>();
@@ -173,6 +186,7 @@ fn _record(int kind, int offset, bytes data) -> text {
     ":" + encoding.hex_upper(_octets(values)) + "\n"
 }
 
+// Choose from 1 to 255 payload bytes per record.
 fn ihex(Memory data, int width) -> result<text> {
     if width == 0 || width > 255 { return err("expected a record width of 1 to 255 bytes"); }
     let mut out = "";
@@ -203,6 +217,7 @@ fn ihex(Memory data, int width) -> result<text> {
 
 struct _Record(int kind, int offset, bytes data);
 
+// Decode and check one Intel HEX record including its declared byte count and checksum.
 fn _decode_line(bytes line) -> result<_Record> {
     let n = buf.len(line);
     if n < 11 || n > 521 || line[0] != 58 { return err("malformed HEX record"); }
@@ -224,10 +239,12 @@ fn _decode_line(bytes line) -> result<_Record> {
     ok(_Record(kind, address, data[4..4 + size]))
 }
 
+// Read a big-endian address field from the decoded record.
 fn _be(bytes data, int offset, int width) -> int {
     option_unwrap_or(encoding.read_uint_be(data, offset, width), 0)
 }
 
+// Decode Intel HEX records and verify the record lengths and checksums.
 fn read_ihex(text source) -> result<Memory> {
     if text.byte_len(source) > 50331648 { return err("HEX file exceeds 48 MiB"); }
     let data = encoding.bytes(source);
@@ -288,14 +305,17 @@ const START1 = 0x9e5d5157;
 const FINISH = 0x0ab16f30;
 const FAMILY = 0x2000;
 
+// Read a little-endian 32-bit word from a firmware block.
 fn _word(bytes block, int offset) -> int {
     option_unwrap_or(encoding.read_uint_le(block, offset, 4), 0)
 }
 
+// Encode the low 32 bits of a firmware word in little-endian order.
 fn _le(int value) -> bytes {
     encoding.u64_le(value)[..4]
 }
 
+// Encode an image without a start address as main-flash blocks.
 fn uf2(Memory data, option<int> family, int payload) -> result<bytes> {
     if payload < 4 || payload > 476 || payload % 4 != 0 {
         return err("UF2 payload must be a multiple of four in 4..=476");
@@ -331,6 +351,7 @@ fn uf2(Memory data, option<int> family, int payload) -> result<bytes> {
     ok(buf.join(blocks, b""))
 }
 
+// Read 1 to 65,536 complete 512-byte blocks in any order.
 fn read_uf2(bytes file) -> result<Uf2> {
     let n = buf.len(file);
     if n == 0 || n % 512 != 0 || n > 33554432 { return err("expected one to 65536 complete UF2 blocks"); }

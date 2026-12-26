@@ -19,6 +19,7 @@ struct _Snapshot(path folder, int count, http_stream.Upload state);
 struct _Staging(fs.TempDir folder, io.Writer body, task.Slot<http_stream.Patch> cursor);
 struct _Slice(int index, _Extent span, path file, fs.FileStamp stamp);
 
+// Validate the upload collection path before deriving resource locations.
 fn _store_base(text base) -> bool {
     let some(route) = text.strip_prefix(base,"/") else { return false; };
     if text.byte_len(base) > 1024 { return false; }
@@ -34,6 +35,7 @@ fn _store_base(text base) -> bool {
     route != ""
 }
 
+// Create a uniquely named upload and return the initial response with its location.
 fn _new_upload(path root, text base, http_stream.Upload item) -> result<http_stream.Content> {
     let id = uuid.simple(uuid.v4());
     let location = base+"/"+id;
@@ -46,6 +48,7 @@ fn _new_upload(path root, text base, http_stream.Upload item) -> result<http_str
     http_stream.fixed(reply)
 }
 
+// Resolve the directory of a numbered part within an upload.
 fn _part_dir(path folder, int index) -> path { fs.join(folder,int_text(index)) }
 
 // Numbered directories are contiguous from 1. A concurrent publication
@@ -66,6 +69,7 @@ fn _committed(path folder) -> result<int> {
     ok(low)
 }
 
+// Load the description and stamp of a committed upload part.
 fn _extent(path folder, int index) -> result<_Slice> {
     let dir = _part_dir(folder,index);
     let file = fs.join(dir,"body");
@@ -79,6 +83,7 @@ fn _extent(path folder, int index) -> result<_Slice> {
     ok(_Slice(index,part,file,stamp))
 }
 
+// Read bounded upload metadata and reconstruct a consistent snapshot of the committed parts.
 fn _snapshot(path folder, int limit) -> result<_Snapshot> {
     let raw = fs.read_regular_bounded(fs.join(folder,"upload.json"),16384)?;
     let start: _Creation = json.decode(encoding.text(raw)?)?;
@@ -96,6 +101,7 @@ fn _snapshot(path folder, int limit) -> result<_Snapshot> {
     ok(_Snapshot(folder,count,state))
 }
 
+// Create a temporary part and initialize its body and cursor for a pending write.
 fn _stage_part(_Snapshot old, http_stream.Patch plan) -> result<_Staging> {
     let folder = fs.temporary_in(old.folder)?;
     let body = io.stage(fs.join(folder.path,"body"))?;
@@ -104,6 +110,7 @@ fn _stage_part(_Snapshot old, http_stream.Patch plan) -> result<_Staging> {
     ok(_Staging(folder,body,cursor))
 }
 
+// Advance the current part's write plan as upload data arrives.
 fn _supply_part(_Staging pending, bytes block) -> result<unit,int> {
     let view = task.slot_read(pending.cursor);
     let some(plan) = view.value else { return err(500); };
@@ -113,10 +120,13 @@ fn _supply_part(_Staging pending, bytes block) -> result<unit,int> {
     ok(())
 }
 
+// Convert an upload error status to a fixed protocol response.
 fn _store_error(int code) -> result<http_stream.Content> {
     http_stream.fixed(http_stream.tus_error(code)?)
 }
 
+// Finish the PATCH, reject a conflicting destination and publish a changed part before
+// acknowledging it.
 fn _commit_part(_Snapshot old, _Staging pending, http_stream.Request complete)
     -> result<http_stream.Content> {
     let plan = option_ok_or(task.slot_read(pending.cursor).value,"missing patch")?;
@@ -165,6 +175,7 @@ fn _locate(_Snapshot saved, option<_Slice> prior, int first) -> result<_Slice> {
     err("missing upload data")
 }
 
+// Read a checked interval from the committed upload parts in order.
 fn _read_parts(_Snapshot saved, task.Slot<_Slice> recent, int first, int count) -> result<bytes> {
     if first > saved.state.offset || count > saved.state.offset-first { return err("invalid span"); }
     let end = first+count;
@@ -186,6 +197,7 @@ fn _read_parts(_Snapshot saved, task.Slot<_Slice> recent, int first, int count) 
     ok(buf.join(data,b""))
 }
 
+// Build a download for a completed upload using bounded reads from its stored parts.
 fn _download_parts(_Snapshot saved, text id, http_stream.Request head) -> result<http_stream.Content> {
     let size = saved.state.offset;
     if saved.state.length != some(size) { return _store_error(409); }
@@ -197,6 +209,7 @@ fn _download_parts(_Snapshot saved, text id, http_stream.Request head) -> result
     http_stream.field(safe,"X-Content-Type-Options","nosniff")
 }
 
+// Validate the upload identifier before locating its snapshot and classifying lookup errors.
 fn _saved(path root, text id, int limit) -> result<_Snapshot,int> {
     if text.byte_len(id) != 32 { return err(404); }
     let ok(token) = uuid.parse(id) else { return err(404); };
@@ -208,6 +221,7 @@ fn _saved(path root, text id, int limit) -> result<_Snapshot,int> {
     ok(saved)
 }
 
+// Test whether the request contains neither a body nor framing that promises one.
 fn _bodyless(http_stream.Request head) -> bool {
     is_none(http_stream.header(head,"transfer-encoding")) &&
         option_unwrap_or(http_stream.header(head,"content-length"),"0") == "0" && head.body == b""

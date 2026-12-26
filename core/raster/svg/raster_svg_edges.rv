@@ -7,6 +7,7 @@ use std math;
 copy struct _SvTarget(int width, int height, bool clip);
 copy struct _SvEdge(int start, int end, f64 x, f64 step, bool down);
 
+// Charge rendering work against the SVG operation budget.
 fn _sv_cost(native.Buffer work, int amount) -> result<unit> {
     let spent = native.u64(native.view(work), 0);
     if amount > 2147483648 - spent { return err("SVG work limit exceeded"); }
@@ -14,10 +15,12 @@ fn _sv_cost(native.Buffer work, int amount) -> result<unit> {
     ok(())
 }
 
+// Locate the first covered subpixel scanline within image bounds.
 fn _sv_first(f64 y, int samples, int h) -> int {
     _min(h * samples, math.saturating_int64(math.ceil64(y * math.real(samples) - 0.5f64)))
 }
 
+// Order edge endpoints and compute scanline limits and winding direction.
 fn _sv_edge(_SvPoint p, _SvPoint q, int samples, int h) -> _SvEdge {
     let down = p.y < q.y;
     let a = if down { p } else { q };
@@ -30,6 +33,7 @@ fn _sv_edge(_SvPoint p, _SvPoint q, int samples, int h) -> _SvEdge {
     _SvEdge(start, end, a.x + (first - a.y) * slope, slope / math.real(samples), down)
 }
 
+// Build a scan conversion edge list from the transformed path.
 fn _sv_edges(list<_SvVertex> vertices, _SvMat matrix, int samples,
              int h, native.Buffer work) -> result<list<_SvEdge>> {
     let mut edges = list<_SvEdge>();
@@ -74,6 +78,7 @@ fn _sv_active(native.Buffer active, int count, int id, _SvEdge edge, int row,
     ok(())
 }
 
+// Refresh the active edges and crossings for a sampled row.
 fn _sv_advance(list<_SvEdge> edges, native.Buffer active, int count, native.View links,
                int head, int row, int width, bool crisp, native.Buffer work) -> result<int> {
     let mut total = 0;

@@ -6,11 +6,13 @@ use native;
 copy struct MailStats(int slots, int limit, int count, int sent, int taken, private int epoch);
 copy struct Message(int sequence, int tag, int size, private int epoch, private int offset);
 
+// Calculate `48 + slots * (16 + limit)` with overflow checks.
 fn mailbox_bytes(int slots, int limit) -> option<int> {
     if slots == 0 || limit > ~16 || slots > ~48 / (16 + limit) { return none(); }
     some(48 + slots * (16 + limit))
 }
 
+// Initialize the required prefix with a slot count, maximum payload length and nonzero epoch.
 fn mailbox_init(native.Buffer data, int slots, int limit, int epoch) -> bool {
     let some(size) = mailbox_bytes(slots, limit) else { return false; };
     if epoch == 0 || size > native.capacity(data) { return false; }
@@ -21,6 +23,7 @@ fn mailbox_init(native.Buffer data, int slots, int limit, int epoch) -> bool {
     native.copy(data, 0, b"RVMAIL01", 0, 8)
 }
 
+// Check the header, total extent and counters and return a snapshot.
 fn mailbox_stats(native.View data) -> option<MailStats> {
     if native.length(data) < 48 || !native.equal(native.slice(data, 0, 8), b"RVMAIL01") { return none(); }
     let epoch = native.u64(data, 8);
@@ -33,10 +36,12 @@ fn mailbox_stats(native.View data) -> option<MailStats> {
     some(MailStats(slots, limit, sent - taken, sent, taken, epoch))
 }
 
+// Translate a circular message index into its fixed-size mailbox slot offset.
 fn _mailbox_slot(MailStats stats, int index) -> int {
     48 + (index % stats.slots) * (16 + stats.limit)
 }
 
+// Copy a payload with a caller-defined tag to the tail.
 fn mailbox_send(native.Buffer data, int tag, native.View payload) -> bool {
     let some(stats) = mailbox_stats(native.view(data)) else { return false; };
     let size = native.length(payload);
@@ -49,6 +54,7 @@ fn mailbox_send(native.Buffer data, int tag, native.View payload) -> bool {
     native.put_u64(data, 32, stats.sent + 1)
 }
 
+// Read metadata by zero-based distance from the head.
 fn mailbox_peek(native.View data, int index) -> option<Message> {
     let some(stats) = mailbox_stats(data) else { return none(); };
     if index >= stats.count { return none(); }
@@ -59,6 +65,7 @@ fn mailbox_peek(native.View data, int index) -> option<Message> {
     some(Message(number + 1, native.u64(data, pos), size, stats.epoch, pos + 16))
 }
 
+// Borrow the bytes of a current message. An invalid or released reference returns an empty view.
 fn mailbox_data(native.View data, Message item) -> native.View {
     let some(stats) = mailbox_stats(data) else { return b""; };
     if item.sequence <= stats.taken || item.sequence > stats.sent ||
@@ -66,6 +73,7 @@ fn mailbox_data(native.View data, Message item) -> native.View {
     native.slice(data, item.offset, item.size)
 }
 
+// Remove the head only if it matches the supplied message.
 fn mailbox_release(native.Buffer data, Message item) -> bool {
     let view = native.view(data);
     if mailbox_peek(view, 0) != some(item) { return false; }

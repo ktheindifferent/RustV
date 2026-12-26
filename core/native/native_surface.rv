@@ -5,29 +5,35 @@ use native;
 
 copy struct Surface(int width, int height, int pitch, int format, int size, private int red);
 
+// Describe four bytes per pixel, with visible width, height and pitch in pixels.
 fn surface(int width, int height, int pitch, int format) -> option<Surface> {
     if width == 0 || height == 0 || format > 1 || pitch < width ||
         pitch > (~0 >> 2) / height { return none(); }
     some(Surface(width, height, pitch, format, pitch * height * 4, format * 2))
 }
 
+// Read geometry and format from a checked boot record.
 fn boot_surface(native.View record) -> option<Surface> {
     let some(info) = boot_info(record) else { return none(); };
     surface(info.width, info.height, info.pitch, info.format)
 }
 
+// Rebuild a surface from its geometry and format and check the derived fields.
 fn _surface_valid(Surface s) -> bool {
     surface(s.width,s.height,s.pitch,s.format) == some(s)
 }
 
+// Verify the backing storage and the physical rectangle before painting.
 fn _surface_bounds(Surface s, int size, int x, int y, int width, int height) -> bool {
     _surface_valid(s) && size >= s.size && contains_range(s.width, x, width) && contains_range(s.height, y, height)
 }
 
+// Calculate a pixel byte offset from pitch and coordinates in a four-byte surface.
 fn _surface_at(Surface s, int x, int y) -> int {
     (s.pitch * y + x) * 4
 }
 
+// Pack RGB components according to the surface's channel layout.
 fn _surface_word(Surface s, int rgb) -> int {
     let r = rgb >> 16;
     let b = rgb & 255;
@@ -36,6 +42,7 @@ fn _surface_word(Surface s, int rgb) -> int {
     ((little & 255) << 24) | ((little & 0xff00) << 8) | ((little >> 16) << 8)
 }
 
+// Read a single visible pixel, ignoring the reserved byte.
 fn surface_read(native.View pixels, Surface s, int x, int y) -> option<int> {
     if !_surface_bounds(s, native.length(pixels), x, y, 1, 1) { return none(); }
     let at = _surface_at(s, x, y);
@@ -43,6 +50,7 @@ fn surface_read(native.View pixels, Surface s, int x, int y) -> option<int> {
         native.u8(pixels, at + (2 - s.red)))
 }
 
+// Fill a visible rectangle. Reject out-of-range rectangles and colors wider than 24 bits.
 fn surface_fill(native.Buffer pixels, Surface s, int x, int y, int width, int height,
     int rgb) -> bool {
     if rgb > 0xffffff || !_surface_bounds(s, native.capacity(pixels), x, y, width, height) {
@@ -59,6 +67,7 @@ fn surface_fill(native.Buffer pixels, Surface s, int x, int y, int width, int he
     true
 }
 
+// Move a rectangle within one surface.
 fn surface_move(native.Buffer pixels, Surface s, int x, int y, int width, int height,
     int to_x, int to_y) -> bool {
     let size = native.capacity(pixels);
@@ -75,6 +84,7 @@ fn surface_move(native.Buffer pixels, Surface s, int x, int y, int width, int he
     true
 }
 
+// Blend one foreground component over the background using rounded eight-bit alpha.
 fn _surface_over(int front, int back, int alpha) -> int {
     (front * alpha + back * (255 - alpha) + 127) / 255
 }

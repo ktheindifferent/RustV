@@ -2,12 +2,14 @@
 // The scheduler supplies machine limits, wait primitives and ready jobs.
 // Keep decisions independent of Tokio and the clock.
 
+// Reject channel capacities above addressable storage.
 fn _channel_capacity(int capacity, int addressable, int permits) -> result<int> {
     if capacity > addressable { return err("capacity too large"); }
     if capacity == 0 || capacity > permits { return err("invalid channel capacity"); }
     ok(capacity)
 }
 
+// Require a worker count from one through 4096.
 fn _pool_workers(int workers) -> result<int> {
     if workers < 1 || workers > 4096 { return err("worker count must be between 1 and 4096"); }
     ok(workers)
@@ -20,6 +22,7 @@ fn _select_index(int start, int offset, int size) -> int {
     if offset >= rest { offset - rest } else { start + offset }
 }
 
+// Validate the attempt count and initialize bounded retry timing.
 fn _retry_start(int attempts, int initial, int ceiling) -> result<int> {
     if attempts == 0 { return err("retry needs a positive attempt count"); }
     ok(if initial > ceiling { ceiling } else { initial })
@@ -38,6 +41,7 @@ fn _retry_next(int attempts, int attempt, int delay, int ceiling) -> option<(int
 // Never poll another input after a value has been consumed.
 eq enum _Sweep { Closed, Waiting, Ready(int) }
 
+// Probe channel readiness in rotating order and distinguish pending from closed.
 fn _sweep(int start, int size, mut fn(int) -> option<bool> probe) -> _Sweep {
     let mut outcome = _Sweep::Closed;
     if size == 0 { return outcome; }
@@ -57,10 +61,12 @@ fn _sweep(int start, int size, mut fn(int) -> option<bool> probe) -> _Sweep {
 // Only the first failure initiates cancellation and removes queued jobs.
 eq struct _ScopeStatus(bool sealed, int pending, option<text> error);
 
+// Initialize an open scope with no children or failure.
 fn _scope_new() -> _ScopeStatus {
     _ScopeStatus(false, 0, none())
 }
 
+// Reject access from the same pool's workers and from closed or sealed state.
 fn _scope_access(bool submit, bool worker, bool closed, bool sealed) -> result<unit> {
     if worker {
         if submit { return err("a worker cannot submit to its own pool"); }
@@ -71,9 +77,12 @@ fn _scope_access(bool submit, bool worker, bool closed, bool sealed) -> result<u
     ok(())
 }
 
+// Return the diagnostic for a sealed task scope.
 fn _scope_closed() -> text { "task scope is closed" }
+// Return the diagnostic for a closed worker pool.
 fn _pool_closed() -> text { "worker pool is closed" }
 
+// Check that the caller can wait before opening a fresh task scope.
 fn scope(bool worker, bool closed) -> result<_ScopeStatus> {
     _scope_access(false, worker, closed, false)?;
     ok(_scope_new())
@@ -88,6 +97,7 @@ fn fork(bool worker, bool closed, bool sealed, int pending) -> result<int> {
     ok(pending + 1)
 }
 
+// Seal a scope and report whether it recorded its first failure.
 fn _scope_end(mut _ScopeStatus state, option<text> failure) -> (_ScopeStatus, bool) {
     state.sealed = true;
     if state.error != none() || failure == none() { return (state, false); }
@@ -95,6 +105,7 @@ fn _scope_end(mut _ScopeStatus state, option<text> failure) -> (_ScopeStatus, bo
     return (state, true);
 }
 
+// Retire a pending child and identify the transition to an empty scope.
 fn _scope_complete(mut _ScopeStatus state) -> (_ScopeStatus, bool) {
     if state.pending == 0 { return (state, false); }
     state.pending -= 1;
@@ -102,6 +113,7 @@ fn _scope_complete(mut _ScopeStatus state) -> (_ScopeStatus, bool) {
     return (state, drained);
 }
 
+// Distinguish a child panic from a scope callback panic.
 fn _scope_panic(bool child) -> text {
     if child { return "task scope child panicked"; }
     return "task scope body panicked";
@@ -124,6 +136,7 @@ fn retry(int attempts, int initial, int ceiling) -> result<_Retry> {
 // callback or timer is also observed by the host while polling the future.
 eq enum _RetryStep { Finish, Cancelled, Wait(int, _Retry) }
 
+// Decide whether to finish, cancel or wait before the next attempt.
 fn retry_until(_Retry state, bool succeeded, bool stopped) -> _RetryStep {
     if succeeded { return _RetryStep::Finish; }
     let some(next) = _retry_next(state.attempts, state.number, state.delay, state.ceiling)
@@ -171,13 +184,16 @@ fn try_receive(bool exclusive, mut fn() -> option<bool> pull) -> result<bool> {
 // It remains the size of the pool after the last worker has exited.
 eq struct _Workers(int count);
 
+// Read the configured worker count.
 fn pool_size(_Workers workers) -> int { workers.count }
 
+// Return a worker index only for an in-range member of this pool.
 fn worker_index(_Workers workers, bool same_pool, int index) -> option<int> {
     if !same_pool || index >= pool_size(workers) { return none(); }
     some(index)
 }
 
+// Validate the requested size and pass the worker plan to the host.
 fn pool(int workers, mut fn(int, _Workers) -> unit spawn_worker) -> result<int> {
     let plan = _Workers(_pool_workers(workers)?);
     for index in 0..pool_size(plan) { spawn_worker(index, plan); }
@@ -202,6 +218,7 @@ fn is_cancelled(bool expired, mut fn() -> option<bool> signal) -> bool {
     return false;
 }
 
+// Report whether this call published the first cancellation signal.
 fn cancel(bool stopped, mut fn() -> bool replace) -> bool {
     if stopped { return false; }
     // The atomic replacement returns the previous value. Another caller
@@ -214,6 +231,7 @@ fn cancel(bool stopped, mut fn() -> bool replace) -> bool {
 eq enum _WaitFor { Job, Limit }
 eq enum _Outcome { Pending, Finished, Interrupted }
 
+// Poll the limit before the job so simultaneous readiness interrupts.
 fn run_until(mut fn(_WaitFor) -> bool ready) -> _Outcome {
     if ready(_WaitFor::Limit) { return _Outcome::Interrupted; }
     if ready(_WaitFor::Job) { return _Outcome::Finished; }
@@ -233,6 +251,7 @@ fn timeout(mut fn(_WaitFor) -> bool ready) -> _Outcome {
 // while an empty group completes the current call immediately.
 eq enum _Join { Pending, Empty, Cancelled, Ready, Failed(text) }
 
+// Poll joins and distinguish pending, empty, ready and failed outcomes.
 fn next(mut fn() -> _Join poll) -> result<option<bool>> {
     loop {
         match poll() {
@@ -249,10 +268,12 @@ fn next(mut fn() -> _Join poll) -> result<option<bool>> {
 // selection. Validate both machine limits before opening the queue.
 eq struct _Inbox(int capacity, int first);
 
+// Initialize the channel cursor after checking its capacity.
 fn channel(int capacity, int addressable, int permits) -> result<_Inbox> {
     ok(_Inbox(_channel_capacity(capacity, addressable, permits)?, 0))
 }
 
+// Create a typed channel from the validated inbox plan.
 fn channel_of(int capacity, int addressable, int permits, mut fn(_Inbox) -> unit create) -> result<unit> {
     create(channel(capacity, addressable, permits)?);
     ok(())
@@ -263,6 +284,7 @@ fn channel_of(int capacity, int addressable, int permits, mut fn(_Inbox) -> unit
 // watches for closure. Stop admission before draining a closed channel.
 eq enum _Take { Listen, Seal, Drain }
 
+// Select sealing, draining or listening from the current receive state.
 fn receive(bool buffered, bool closing) -> _Take {
     if closing { return _Take::Seal; }
     if buffered { _Take::Drain } else { _Take::Listen }
@@ -272,10 +294,12 @@ fn receive(bool buffered, bool closing) -> _Take {
 // there is no timer, so a later cancellation still reaches the child.
 struct _Token<P,D>(bool stopped, option<P> parent, option<D> expires);
 
+// Initialize an unstopped token without a parent or deadline.
 fn cancellation<P,D>() -> _Token<P,D> {
     _Token(false, none::<P>(), none::<D>())
 }
 
+// Attach a child token to a parent with the selected deadline.
 fn child<P,D>(P parent, option<D> inherited, option<D> requested,
               fn(D,D) -> bool earlier) -> _Token<P,D> {
     _Token(false, some(parent), deadline(inherited, requested, earlier))
@@ -283,6 +307,7 @@ fn child<P,D>(P parent, option<D> inherited, option<D> requested,
 
 eq enum _Listener { Ready, Local, Lineage }
 
+// Choose a local, already-ready or ancestor-aware cancellation listener.
 fn wait_cancelled(bool parent, fn() -> bool stopped) -> _Listener {
     // A local watch subscribes before checking its bit. Only walk the
     // chain when it might save constructing a whole set of listeners.
@@ -294,21 +319,26 @@ fn wait_cancelled(bool parent, fn() -> bool stopped) -> _Listener {
 // is removed. A request to abort never discards an uncollected result.
 eq struct _Jobs(int count, bool cancelling);
 
+// Create an empty job group with cancellation cleared.
 fn group() -> _Jobs { _Jobs(0, false) }
 
+// Read the group's count of uncollected jobs.
 fn pending(_Jobs jobs) -> int { jobs.count }
 
+// Account for an admitted job and clear the prior cancellation flag.
 fn submit(_Jobs jobs) -> _Jobs {
     // A job has already been stored in the executor. There cannot be
     // more simultaneous jobs than addressable handles.
     _Jobs(jobs.count + 1, false)
 }
 
+// Retire one job and reset state when the group drains.
 fn _collected(_Jobs jobs) -> _Jobs {
     if jobs.count <= 1 { return group(); }
     _Jobs(jobs.count - 1, jobs.cancelling)
 }
 
+// Signal cancellation only once for a nonempty group.
 fn cancel_group(_Jobs jobs) -> (_Jobs, bool) {
     if jobs.count == 0 || jobs.cancelling { return (jobs, false); }
     (_Jobs(jobs.count, true), true)

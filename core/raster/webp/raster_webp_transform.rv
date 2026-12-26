@@ -6,6 +6,7 @@ use std math;
 
 copy struct _WlStep(int kind, int width, int bits, int count);
 
+// Add packed channels modulo 256 without cross-channel carries.
 fn _wl_add(int a, int b) -> int {
     let mask = 0xff00ff;
     let even = ((a & mask) + (b & mask)) & mask;
@@ -13,12 +14,15 @@ fn _wl_add(int a, int b) -> int {
     even | (odd << 8)
 }
 
+// Average packed channels independently with downward rounding.
 fn _wl_mean(int a, int b) -> int {
     (a & b) + (((a ^ b) & 0xfefefefe) >> 1)
 }
 
+// Compute absolute component distance for prediction.
 fn _wl_difference(int a, int b) -> int { if a >= b { a - b } else { b - a } }
 
+// Evaluate an edge predictor using the left, upper and corner pixels.
 fn _wl_edge(int mode, int left, int top, int corner) -> int {
     let mut result = 0;
     let mut along = 0;
@@ -49,6 +53,7 @@ fn _wl_edge(int mode, int left, int top, int corner) -> int {
     result
 }
 
+// Choose a lossless predictor from the decoded neighborhood.
 fn _wl_predict(int mode, native.View image, int at, int stride) -> int {
     let left = native.u32(image, at - 4);
     let top = native.u32(image, at - stride);
@@ -71,15 +76,18 @@ fn _wl_predict(int mode, native.View image, int at, int stride) -> int {
     }
 }
 
+// Interpret the low byte as a signed color transform parameter.
 fn _wl_signed(int value) -> i64 {
     let n = math.i64_from_bits(value & 255);
     if n >= 128i64 { n - 256i64 } else { n }
 }
 
+// Compute a scaled cross-channel correction modulo 256.
 fn _wl_delta(int factor, int value) -> int {
     math.i64_bits((_wl_signed(factor) * _wl_signed(value)) >> 5) & 255
 }
 
+// Undo the green and red contributions to transformed color.
 fn _wl_color(int pixel, int transform) -> int {
     let green = pixel >> 8;
     let red = ((pixel >> 16) + _wl_delta(transform, green)) & 255;
@@ -87,6 +95,7 @@ fn _wl_color(int pixel, int transform) -> int {
     (pixel & 0xff00ff00) | (red << 16) | blue
 }
 
+// Restore pixels using the selected inverse transform.
 fn _wl_unfilter(native.Buffer out, native.View map, _WlStep step, int h) -> result<unit> {
     let image = native.view(out);
     let stride = _wl_grid(step.width, step.bits);
@@ -114,6 +123,7 @@ fn _wl_unfilter(native.Buffer out, native.View map, _WlStep step, int h) -> resu
     ok(())
 }
 
+// Expand packed palette indices into full color pixels.
 fn _wl_palette(native.Buffer out, native.View colors, _WlStep step, int h) {
     // Work backwards so that each packed byte is read before any of its
     // expanded pixels can overwrite it, including on partial final rows.
@@ -133,6 +143,7 @@ fn _wl_palette(native.Buffer out, native.View colors, _WlStep step, int h) {
     }
 }
 
+// Parse transform descriptors and undo them after decoding the main image.
 fn _wl_parse(native.View data, int start, int w, int h, native.Buffer out,
              native.Buffer work, int space) -> result<int> {
     let mut steps = array[_WlStep(0, 0, 0, 0); 4];
@@ -192,6 +203,7 @@ fn _wl_parse(native.View data, int start, int w, int h, native.Buffer out,
     ok(end)
 }
 
+// Size the transform workspace and decode a lossless image.
 fn _wl_unpack(native.View data, int pos, int w, int h, native.Buffer out) -> result<unit> {
     let space = 4 * _wl_grid(w, 2) * _wl_grid(h, 2);
     storage(2 * space + 1024, |work| {
@@ -200,6 +212,7 @@ fn _wl_unpack(native.View data, int pos, int w, int h, native.Buffer out) -> res
     ok(())
 }
 
+// Validate the VP8L signature and recover image dimensions.
 fn _wl_dimensions(native.View data) -> result<(int, int)> {
     if native.length(data) < 5 || native.u8(data, 0) != 47 || native.u8(data, 4) >= 32 {
         return err("invalid WebP lossless header");

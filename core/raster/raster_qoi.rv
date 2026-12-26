@@ -2,11 +2,13 @@
 // Quite OK Image (QOI). All arithmetic on color deltas wraps at 8 bits.
 use native;
 
+// Hash RGBA components into the 64-entry QOI color cache.
 fn _qoi_slot(int pixel) -> int {
     (3 * (pixel >> 24) + 5 * ((pixel >> 16) & 255) +
         7 * ((pixel >> 8) & 255) + 11 * (pixel & 255)) & 63
 }
 
+// Apply wrapping channel differences while preserving the previous alpha.
 fn _qoi_delta(int prior, int r, int g, int b) -> int {
     let red = ((prior >> 24) + r) & 255;
     let green = ((prior >> 16) + g) & 255;
@@ -14,6 +16,7 @@ fn _qoi_delta(int prior, int r, int g, int b) -> int {
     (red << 24) | (green << 16) | (blue << 8) | (prior & 255)
 }
 
+// Decode QOI runs, literals, color indices and deltas.
 fn _qoi_pixels(native.View data, native.Buffer out, int count, bool opaque) -> result<unit> {
     let size = native.length(data);
     let mut slots = array[0; 64];
@@ -59,6 +62,7 @@ fn _qoi_pixels(native.View data, native.Buffer out, int count, bool opaque) -> r
     ok(())
 }
 
+// Check the QOI header and decode its declared image dimensions.
 fn _read_qoi(native.View data) -> result<image> {
     if native.length(data) < 14 || !native.equal(native.slice(data, 0, 4), b"qoif") {
         return err("invalid QOI header");
@@ -109,6 +113,7 @@ fn _qoi_change(native.Buffer out, int at, int pixel, int old) -> int {
     4
 }
 
+// Encode QOI pixels and append the stream end marker.
 fn _write_qoi(image source) -> result<bytes> {
     let (w, h) = shape(source)?;
     encode_pixels(source, 22 + w * h * 5, |data, out| {

@@ -6,6 +6,7 @@ use native;
 copy struct _Tga(int w, int h, int kind, int flags, int stride, int depth,
                  int first, int count, int palette, int start, bool packed);
 
+// Validate the TGA header and determine its color and packet layout.
 fn _tga_layout(native.View data) -> result<_Tga> {
     if native.length(data) < 18 { return err("truncated TGA header"); }
     let map = native.u8(data, 1);
@@ -48,6 +49,7 @@ fn _tga_layout(native.View data) -> result<_Tga> {
     ok(_Tga(w, h, kind, flags, stride, depth, first, count, palette, start, code > 8))
 }
 
+// Resolve a TGA sample into packed color and opacity.
 fn _tga_color(native.View data, mut int at, _Tga t) -> result<int> {
     if t.kind == 3 {
         let alpha = if t.stride == 2 { native.u8(data, at + 1) } else { 255 };
@@ -71,6 +73,7 @@ fn _tga_color(native.View data, mut int at, _Tga t) -> result<int> {
        (native.u8(data, at) << 8) | alpha)
 }
 
+// Account for interleaving and vertical orientation in the output row.
 fn _tga_row(_Tga t, mut int y) -> int {
     let step = 1 << (t.flags >> 6);
     if step > 1 {
@@ -86,6 +89,7 @@ fn _tga_row(_Tga t, mut int y) -> int {
     if (t.flags & 32) != 0 { y } else { t.h - 1 - y }
 }
 
+// Expand TGA packets and orient the decoded pixels.
 fn _tga_pixels(native.View data, native.Buffer out, _Tga t) -> result<unit> {
     let mut pos = t.start;
     let mut n = 0;
@@ -119,6 +123,7 @@ fn _tga_pixels(native.View data, native.Buffer out, _Tga t) -> result<unit> {
     ok(())
 }
 
+// Read a TGA layout and populate a matching canvas.
 fn _read_tga(native.View data) -> result<image> {
     let layout = _tga_layout(data)?;
     canvas(layout.w, layout.h, |out| { _tga_pixels(data, out, layout) })
@@ -133,6 +138,7 @@ fn _tga_run(native.View data, int at, int end) -> int {
     n
 }
 
+// Serialize the image with a TGA header and pixel stream.
 fn _write_tga(image source) -> result<bytes> {
     let (w, h) = shape(source)?;
     let limit = 18 + 5 * w * h;

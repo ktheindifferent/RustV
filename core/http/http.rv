@@ -16,10 +16,12 @@ use std text;
 use std bytes as buf;
 use std encoding;
 
+// Match the request method and path.
 fn dispatch(http.Request request, webapp.Router table) -> result<webapp.Match> {
     webapp.dispatch(table, request.method, request.path)
 }
 
+// Convert an unmatched result into a 404, 405 or automatic 204 OPTIONS response.
 fn route_reply(webapp.Match route) -> result<http.Reply> {
     if route.status == webapp.Status::NotFound {
         return http.plain(404, "Not found");
@@ -34,14 +36,17 @@ fn route_reply(webapp.Match route) -> result<http.Reply> {
     err("a matched route needs an application handler")
 }
 
+// Decode the raw query as ordered URL-encoded pairs, including repeated keys.
 fn query_pairs(http.Request request) -> result<list<(text, text)>> {
     webapp.query(request.query)
 }
 
+// Select a media type from the server's offers with webapp.negotiate.
 fn accepts(http.Request request, list<text> offers) -> result<option<text>> {
     webapp.negotiate(option_unwrap_or(http.request_header(request, "Accept"), ""), offers)
 }
 
+// Require the expected media type and identity content encoding before parsing a request body.
 fn _content(http.Request request, text expected) -> result<unit> {
     let kind = option_ok_or(http.request_header(request, "Content-Type"), "missing content type")?;
     if webapp.content_type(kind)? != expected {
@@ -54,6 +59,7 @@ fn _content(http.Request request, text expected) -> result<unit> {
     ok(())
 }
 
+// Read an `application/x-www-form-urlencoded` body into an existing form.
 fn form(http.Request request, forms.Form data) -> result<forms.Form> {
     _content(request, "application/x-www-form-urlencoded")?;
     if buf.len(request.body) > 1048576 {
@@ -62,19 +68,23 @@ fn form(http.Request request, forms.Form data) -> result<forms.Form> {
     webapp.bind_form(data, encoding.text(request.body)?)
 }
 
+// Read an uncompressed `application/json` body into a `json.Value`.
 fn request_json(http.Request request) -> result<json.Value> {
     _content(request, "application/json")?;
     json.parse_bytes(request.body)
 }
 
+// Build an HTML response with UTF-8 encoding from an html.Markup fragment.
 fn html_reply(int status, html.Markup page) -> result<http.Reply> {
     http.reply(status, "text/html; charset=utf-8", encoding.bytes(html.render(page)))
 }
 
+// Serialize a `json.Value` to an `application/json` response.
 fn json_reply(int status, json.Value data) -> result<http.Reply> {
     http.reply(status, "application/json", encoding.bytes(json.encode(data)))
 }
 
+// Build an asset response with its entity tag and support for byte ranges.
 fn _asset_reply(int status, text media_type, bytes data, text tag) -> result<http.Reply> {
     let response = http.with_header(http.reply(status, media_type, data)?, "ETag", tag)?;
     http.with_header(response, "Accept-Ranges", "bytes")
@@ -128,6 +138,7 @@ fn upload(http.Request request, int max_parts, int max_part_bytes) -> result<lis
     multipart.parse(kind, request.body, max_parts, max_part_bytes)
 }
 
+// Set a call's bytes and Content-Type using multipart.encode.
 fn multipart_body(http.Call call, text boundary, list<multipart.Part> parts) -> result<http.Call> {
     let form = multipart.encode(boundary, parts)?;
     http.set_header(http.bytes_body(call, form.body), "Content-Type", form.content_type)
@@ -140,6 +151,7 @@ fn event_reply(list<sse.Event> events) -> result<http.Reply> {
     http.with_header(response, "Cache-Control", "no-cache")
 }
 
+// Open a response with `Accept: text/event-stream` and `Cache-Control: no-cache`.
 fn event_stream(http.Client client, http.Call call, sse.Decoder state, int max_bytes) -> result<http.Stream> {
     let accept = http.set_header(call, "Accept", "text/event-stream")?;
     let mut next = http.set_header(accept, "Cache-Control", "no-cache")?;
@@ -156,6 +168,7 @@ fn event_stream(http.Client client, http.Call call, sse.Decoder state, int max_b
     ok(response)
 }
 
+// Read at most 1 byte to 4 MiB at a time and decode a batch.
 fn read_events(http.Stream stream, sse.Decoder state, int max_chunk_bytes) -> result<option<sse.Batch>> {
     if max_chunk_bytes == 0 || max_chunk_bytes > 4194304 {
         return err("expected an SSE read size from 1 byte through 4 MiB");
@@ -176,6 +189,7 @@ fn _reject_stream(net.Connection peer, int code, int timeout) -> result<unit> {
     net.tcp_write(peer,data,timeout)
 }
 
+// Assemble one request from a peer under the configured parsing limits and deadlines.
 fn _read_stream_request(net.Connection peer, http_stream.Limits limits)
     -> result<option<http_stream.Request>> {
     let start = time.monotonic_ms();
@@ -205,6 +219,7 @@ fn _read_stream_request(net.Connection peer, http_stream.Limits limits)
     ok(http_stream.request(state))
 }
 
+// Send a streaming response frame by frame or reject a failed handler before writing the body.
 fn _send_stream(net.Connection peer, http_stream.Limits limits, http_stream.Request req,
     result<http_stream.Content> outcome) -> result<bool> {
     let ok(response) = outcome else {
@@ -220,12 +235,14 @@ fn _send_stream(net.Connection peer, http_stream.Limits limits, http_stream.Requ
     ok(true)
 }
 
+// Receive one request and pass its handler result to the streaming sender.
 fn _exchange(net.Connection peer, http_stream.Limits limits,
     http_stream.Handler service) -> result<bool> {
     let some(req) = _read_stream_request(peer,limits)? else { return ok(false); };
     _send_stream(peer,limits,req,service.respond(req))
 }
 
+// Map a rejected upload to a valid HTTP error and send the rejection under a timeout.
 fn _refuse_upload(net.Connection peer, http_stream.Request head, int code, int timeout,
     http_stream.Rejections rejected) -> result<bool> {
     let status = if code >= 400 && code <= 599 { code } else { 500 };
@@ -242,6 +259,7 @@ fn _refuse_upload(net.Connection peer, http_stream.Request head, int code, int t
     err("invalid upload rejection")
 }
 
+// Drive an upload through the request decoder and service callbacks under the configured limits.
 fn _upload(net.Connection peer, http_stream.Limits limits,
     http_stream.UploadHandler service, http_stream.Rejections rejected) -> result<bool> {
     let start = time.monotonic_ms();
@@ -294,6 +312,8 @@ fn _upload(net.Connection peer, http_stream.Limits limits,
 
 struct _StreamWork(fn(net.Connection,http_stream.Limits) -> result<bool> exchange);
 
+// Run one peer exchange against its deadline and cancellation token, close the connection and
+// classify the outcome.
 fn _stream_job(net.Connection peer, http_stream.Limits limits, task.Cancellation stop,
     _StreamWork service) -> int {
     let deadline = task.deadline(stop,limits.total_ms);
@@ -305,6 +325,7 @@ fn _stream_job(net.Connection peer, http_stream.Limits limits, task.Cancellation
     2
 }
 
+// Count a completed, rejected, failed or cancelled exchange in the server totals.
 fn _count_stream(mut http_stream.Summary count, int outcome) -> http_stream.Summary {
     if outcome == 0 { count.completed += 1; }
     else if outcome == 1 { count.rejected += 1; }
@@ -313,6 +334,8 @@ fn _count_stream(mut http_stream.Summary count, int outcome) -> http_stream.Summ
     count
 }
 
+// Validate server limits and manage a bounded set of workers until the accept loop and active
+// jobs finish.
 fn _serve(net.Listener listener, int max_connections, http_stream.Limits limits,
     task.Cancellation stop, _StreamWork service) -> result<http_stream.Summary> {
     if limits.workers == 0 || limits.workers > 128 ||
@@ -337,6 +360,8 @@ fn _serve(net.Listener listener, int max_connections, http_stream.Limits limits,
     ok(count)
 }
 
+// Run a handler under the same connection limits, deadlines and cancellation rules as
+// http.serve_streams.
 fn serve_content(net.Listener listener, int max_connections, http_stream.Limits limits,
     task.Cancellation stop, http_stream.Handler service) -> result<http_stream.Summary> {
     if limits.max_body > 16777216 { return err("invalid stream concurrency, body limit or timeout"); }
@@ -344,6 +369,7 @@ fn serve_content(net.Listener listener, int max_connections, http_stream.Limits 
     _serve(listener,max_connections,limits,stop,work)
 }
 
+// Serve one request per connection under the streaming server limits.
 fn serve_uploads(net.Listener listener, int max_connections, http_stream.Limits limits,
     task.Cancellation stop, http_stream.UploadHandler service) -> result<http_stream.Summary> {
     let rejected = http_stream.Rejections(|head,code| {
@@ -353,6 +379,8 @@ fn serve_uploads(net.Listener listener, int max_connections, http_stream.Limits 
     serve_uploads_with(listener,max_connections,limits,stop,service,rejected)
 }
 
+// Pass the same listener, connection count, limits, stop token and upload handler as
+// `serve_uploads`, followed by Rejections.
 fn serve_uploads_with(net.Listener listener, int max_connections, http_stream.Limits limits,
     task.Cancellation stop, http_stream.UploadHandler service, http_stream.Rejections rejected)
     -> result<http_stream.Summary> {
@@ -388,6 +416,7 @@ fn file_content(http_stream.Request request, http_stream.Resource info, path fil
 struct Request(text method, text path, text query, bytes body, private list<(text,text)> fields);
 struct Reply(private int status, private text media, private bytes data, private list<(text,text)> fields);
 
+// Look up one request header by case-insensitive name.
 fn request_header(Request request, text name) -> option<text> {
     let key = text.ascii_lower(name);
     for (field,value) in request.fields {
@@ -396,6 +425,7 @@ fn request_header(Request request, text name) -> option<text> {
     return none();
 }
 
+// Check that a response field value contains only permitted bytes.
 fn _response_value(text value) -> bool {
     for i in 0..text.byte_len(value) {
         let c = text_byte_at(value,i);
@@ -404,6 +434,7 @@ fn _response_value(text value) -> bool {
     return true;
 }
 
+// Validate a response header's token spelling and length.
 fn _response_name(text name) -> bool {
     let count = text.byte_len(name);
     if count == 0 || count > 65535 { return false; }
@@ -417,10 +448,12 @@ fn _response_name(text name) -> bool {
     return true;
 }
 
+// Build a UTF-8 plain text response from a status and a string.
 fn plain(int status, text body) -> result<Reply> {
     reply(status,"text/plain; charset=utf-8",encoding.bytes(body))
 }
 
+// Construct a response from a status, a content type and bytes.
 fn reply(int status, text content_type, bytes body) -> result<Reply> {
     if !_response_value(content_type) { return err("invalid content type"); }
     if status < 200 || status > 599 { return err("expected a final HTTP status in 200..=599"); }
@@ -456,6 +489,7 @@ fn with_header(mut Reply response, text name, text value) -> result<Reply> {
     ok(response)
 }
 
+// Return an empty response with a Location header.
 fn redirect(int status, text location) -> result<Reply> {
     if !(status == 301 || status == 302 || status == 303 || status == 307 || status == 308) ||
         text.trim(location) == "" { return err("expected a redirect status and a nonempty location"); }

@@ -8,24 +8,30 @@ copy struct Bounds(f64 left, f64 top, f64 right, f64 bottom);
 copy struct Hit(Point point, int segment, f64 fraction, f64 distance, f64 gap);
 eq struct Stroke(private list<Point> data, private list<f64> offsets, private Bounds box);
 
+// Bound finite stroke coordinates by magnitude.
 fn _coordinate(f64 x) -> bool { math.finite64(x) && math.abs64(x) <= 1e12f64 }
 
+// Check the sample's coordinates and pressure range.
 fn _valid(Point p) -> bool {
     _coordinate(p.x) && _coordinate(p.y) && p.pressure >= 0f64 && p.pressure <= 1f64
 }
 
+// Require finite, bounded box coordinates and positive extents.
 fn _bounds(Bounds b) -> bool {
     _coordinate(b.left) && _coordinate(b.top) && _coordinate(b.right) && _coordinate(b.bottom) &&
         b.right > b.left && b.bottom > b.top
 }
 
+// Expand the box to include a new stroke point.
 fn _grow(Bounds b, Point p) -> Bounds {
     Bounds(math.min64(b.left,p.x),math.min64(b.top,p.y),
         math.max64(b.right,p.x),math.max64(b.bottom,p.y))
 }
 
+// Compute the Euclidean distance between two samples.
 fn _distance(Point a, Point b) -> f64 { math.hypot64(a.x-b.x,a.y-b.y) }
 
+// Check 1 to 65,536 ordered samples and index their cumulative distances.
 fn stroke(list<Point> samples) -> result<Stroke> {
     let some(first) = list_first(samples) else { return err("a stroke needs a sample"); };
     if list_len(samples) > 65536 { return err("stroke exceeds 65536 points"); }
@@ -43,6 +49,7 @@ fn stroke(list<Point> samples) -> result<Stroke> {
     ok(Stroke(samples,steps,extent))
 }
 
+// Return the extended stroke with updated distances and bounds.
 fn append(mut Stroke s, Point point) -> result<Stroke> {
     let n = list_len(s.data);
     let last = s.data[n-1];
@@ -56,12 +63,18 @@ fn append(mut Stroke s, Point point) -> result<Stroke> {
     ok(s)
 }
 
+// Get the current samples in drawing order.
 fn points(Stroke s) -> list<Point> { s.data }
+// Return the number of recorded samples, including both endpoints.
 fn count(Stroke s) -> int { list_len(s.data) }
+// Return the distance traveled along the polyline in drawing units.
 fn length(Stroke s) -> f64 { s.offsets[count(s)-1] }
+// Return the last tick minus the first. This includes pauses.
 fn duration(Stroke s) -> int { s.data[count(s)-1].tick-s.data[0].tick }
+// Return the smallest axis-aligned box containing the samples.
 fn bounds(Stroke s) -> Bounds { s.box }
 
+// Linearly interpolate within the interval spanned by the endpoints.
 fn _lerp(f64 a, f64 b, f64 u) -> f64 {
     math.clamp64(a+(b-a)*u,math.min64(a,b),math.max64(a,b))
 }
@@ -70,6 +83,7 @@ fn _lerp(f64 a, f64 b, f64 u) -> f64 {
 // 3/10 to binary64 before multiplying by five loses an exact half tick.
 copy struct _Ratio(f64 part, f64 total, f64 u);
 
+// Keep the original distance ratio and its bounded interpolation fraction.
 fn _ratio(f64 part, f64 total) -> _Ratio {
     if part <= 0f64 { return _Ratio(0f64,1f64,0f64); }
     if part >= total { return _Ratio(1f64,1f64,1f64); }
@@ -84,6 +98,7 @@ fn _parts(f64 value) -> (int,int) {
     ((bits&0xfffffffffffff)|(1<<52),bits>>52)
 }
 
+// Interpolate the tick count while retaining integer endpoint precision.
 fn _time(int a, int b, _Ratio fraction) -> int {
     if fraction.u <= 0f64 || a == b { return a; }
     if fraction.u >= 1f64 { return b; }
@@ -107,16 +122,19 @@ fn _time(int a, int b, _Ratio fraction) -> int {
     a+whole+(if rest*2 >= divisor { 1 } else { 0 })
 }
 
+// Interpolate position and pressure at the supplied tick.
 fn _point(Point a, Point b, f64 u, int tick) -> Point {
     if u <= 0f64 { return Point(a.x,a.y,a.pressure,tick); }
     if u >= 1f64 { return Point(b.x,b.y,b.pressure,tick); }
     Point(_lerp(a.x,b.x,u),_lerp(a.y,b.y,u),_lerp(a.pressure,b.pressure,u),tick)
 }
 
+// Interpolate a complete point including its timestamp.
 fn _between(Point a, Point b, _Ratio fraction) -> Point {
     _point(a,b,fraction.u,_time(a.tick,b.tick,fraction))
 }
 
+// Locate a point along the stroke using cumulative distance.
 fn _walk(Stroke s, f64 distance) -> Point {
     if distance <= 0f64 { return s.data[0]; }
     let mut low = 0;
@@ -130,11 +148,13 @@ fn _walk(Stroke s, f64 distance) -> Point {
     _between(s.data[low],s.data[high],ratio)
 }
 
+// Search the cumulative distances and interpolate position, pressure and tick.
 fn at_distance(Stroke s, f64 distance) -> option<Point> {
     if !math.finite64(distance) || distance < 0f64 || distance > length(s) { return none(); }
     some(_walk(s,distance))
 }
 
+// Look up an absolute tick.
 fn at_time(Stroke s, int tick) -> option<Point> {
     let mut low = 0;
     let mut high = count(s)-1;
@@ -156,6 +176,7 @@ fn _sample_tick(int first, int last, int index, int intervals) -> int {
     first+(span/intervals)*index+(part+intervals/2)/intervals
 }
 
+// Produce 2 to 65,536 samples at equal distances along the original stroke.
 fn resample(Stroke s, int size) -> result<Stroke> {
     if size < 2 || size > 65536 { return err("expected 2 to 65536 output points"); }
     let distance = length(s);
@@ -185,6 +206,7 @@ fn resample(Stroke s, int size) -> result<Stroke> {
     stroke(samples)
 }
 
+// Scale uniformly to fit inside the given box and center the result.
 fn fit(Stroke s, Bounds box) -> result<Stroke> {
     if !_bounds(box) { return err("expected a positive drawing area"); }
     let b = s.box;
@@ -235,6 +257,7 @@ fn smooth(Stroke s, int passes) -> result<Stroke> {
     stroke(points)
 }
 
+// Project a query onto a segment using scaled dot products.
 fn _fraction(Point a, Point b, Point query) -> _Ratio {
     let dx = b.x-a.x;
     let dy = b.y-a.y;
@@ -248,6 +271,7 @@ fn _fraction(Point a, Point b, Point query) -> _Ratio {
     _ratio(along,dx*ux+dy*uy)
 }
 
+// Project the query onto the polyline.
 fn nearest(Stroke s, f64 x, f64 y) -> result<Hit> {
     if !_coordinate(x) || !_coordinate(y) { return err("invalid query coordinates"); }
     let q = Point(x,y,0f64,0);
@@ -306,10 +330,12 @@ fn simplify(Stroke s, f64 tolerance, f64 pressure_scale) -> result<Stroke> {
     stroke(result_points)
 }
 
+// Test membership in a box including its boundary.
 fn _inside(Bounds box, Point p) -> bool {
     p.x >= box.left && p.x <= box.right && p.y >= box.top && p.y <= box.bottom
 }
 
+// Clip the parameter interval against one axis of a box.
 fn _interval(f64 a, f64 b, f64 low, f64 high) -> option<(_Ratio,_Ratio)> {
     if (a < low && b < low) || (a > high && b > high) { return none(); }
     let span = math.abs64(b-a);
@@ -322,6 +348,7 @@ fn _interval(f64 a, f64 b, f64 low, f64 high) -> option<(_Ratio,_Ratio)> {
     some((start,end))
 }
 
+// Clamp position to the box while preserving pressure and time.
 fn _clipped(Bounds box, Point p) -> Point {
     Point(math.clamp64(p.x,box.left,box.right),math.clamp64(p.y,box.top,box.bottom),p.pressure,p.tick)
 }

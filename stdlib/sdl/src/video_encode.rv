@@ -51,6 +51,7 @@ fn video_matrix(int encoding) -> native.View {
     }
 }
 
+// Quantize and limit an encoded video component.
 fn video_component(native.View table, int at, SdlTriple color, i64 bias, bool deep) -> int {
     let value = math.saturating_i64(row(table, at, color) + 0.5) + bias;
     if deep { return math.i64_bits(limit_sample(value, 0i64, 1023i64)) << 6; }
@@ -59,18 +60,21 @@ fn video_component(native.View table, int at, SdlTriple color, i64 bias, bool de
 
 copy struct VideoColor(int r, int g, int b);
 
+// Extract the RGB input channels in ordinary or deep precision.
 fn video_color(native.View src, int at, bool deep) -> VideoColor {
     let p = native.u32(src, at);
     if deep { return VideoColor(p & 1023, (p >> 10) & 1023, (p >> 20) & 1023); }
     return VideoColor((p >> 16) & 255, (p >> 8) & 255, p & 255);
 }
 
+// Average a group of four colors for chroma subsampling.
 fn video_average(VideoColor a, VideoColor b, VideoColor c, VideoColor d) -> SdlTriple {
     return SdlTriple(math.from_int((a.r + b.r + c.r + d.r) / 4),
                      math.from_int((a.g + b.g + c.g + d.g) / 4),
                      math.from_int((a.b + b.b + c.b + d.b) / 4));
 }
 
+// Check RGB row dimensions and storage against the video plane.
 fn video_rgb_valid(SdlPlane rgb, SdlPlane video, int bytes, int length, int first) -> bool {
     return rgb.width == video.width && (first & 1) == 0 && first <= video.height &&
         rgb.height <= video.height - first &&
@@ -78,12 +82,14 @@ fn video_rgb_valid(SdlPlane rgb, SdlPlane video, int bytes, int length, int firs
         rgb.pitch >= rgb.width * bytes;
 }
 
+// Check matching frame heights before encoding RGB to video.
 export fn sdl_video_encode(native.View src, SdlPlane from, int format, int space,
                            native.Buffer dst, SdlPlane to) -> bool {
     if from.height != to.height { return false; }
     return video_encode_rows(src, from, format, space, dst, to, 0);
 }
 
+// Write converted luma and chroma samples in the destination row layout.
 fn video_encode_rows(native.View src, SdlPlane from, int format, int space,
                      native.Buffer dst, SdlPlane to, int first_row) -> bool {
     let d = sdl_video_layout(format, to);

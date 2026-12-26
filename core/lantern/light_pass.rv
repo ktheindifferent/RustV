@@ -4,11 +4,13 @@
 use native;
 use std math;
 
+// Check both frame dimensions and the number of packed pixels before a lighting pass.
 fn valid_frame(native.U32View pixels, int width, int height) -> bool {
     return width > 0 && width <= 32768 && height > 0 && height <= 32768 &&
         width * height == native.u32_length(pixels);
 }
 
+// Limit an unsigned color component to an eight-bit channel.
 fn bounded_channel(int n) -> int {
     return if n > 255 { 255 } else { n };
 }
@@ -20,6 +22,7 @@ fn lit_channel(int value, int energy, bool glow) -> int {
     return bounded_channel((value * energy + 130560) / 261120);
 }
 
+// Round a nonnegative channel value with saturation to the integer range.
 fn rounded(f32 value) -> int {
     return math.saturating_int64(math.widen(value) + 0.5f64);
 }
@@ -42,6 +45,7 @@ fn valid_lights(native.View lamps) -> bool {
     return true;
 }
 
+// Clamp a column boundary to the frame width before integer conversion.
 fn limit_column(f32 value, int width) -> int {
     return math.saturating_int(clamp(value, 0.0, math.from_int(width)));
 }
@@ -109,10 +113,12 @@ export fn illuminate(native.U32Buffer pixels, int width, int height,
     return work;
 }
 
+// Adjust a channel's distance from gray and apply the gain before clipping and rounding.
 fn grade_channel(f32 value, f32 gray, f32 saturation, f32 gain) -> int {
     return rounded(clamp((gray + (value - gray) * saturation) * gain, 0.0, 255.0));
 }
 
+// Validate the pixel view and apply the color grading pass to the selected frame area.
 export fn grade(native.U32Buffer pixels, int width, int height, int logical_height,
                 f32 saturation, f32 vignette, f32 scanlines) -> bool {
     let input = native.u32_view(pixels);

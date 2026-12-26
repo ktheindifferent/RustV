@@ -6,6 +6,7 @@ use std bytes as buf;
 copy struct _Run(int mode, int first, int end);
 struct _Plan(int version, int blocks, int parity, int capacity, list<_Run> runs);
 
+// Map a character into the QR alphanumeric alphabet or return 45.
 fn _alpha(int c) -> int {
     if c >= 48 && c <= 57 { return c - 48; }
     if c >= 65 && c <= 90 { return c - 65 + 10; }
@@ -23,12 +24,14 @@ fn _alpha(int c) -> int {
     }
 }
 
+// Check whether a byte pair lies in the QR Kanji encoding ranges.
 fn _pair(int high, int low) -> bool {
     if low < 0x40 || low == 0x7f || low > 0xfc { return false; }
     high >= 0x81 && high <= 0x9f || high >= 0xe0 && high <= 0xea ||
         high == 0xeb && low <= 0xbf
 }
 
+// Split the input into runs for QR encoding modes.
 fn _runs(bytes data) -> list<_Run> {
     let mut runs = list<_Run>();
     let n = buf.len(data);
@@ -52,6 +55,7 @@ fn _runs(bytes data) -> list<_Run> {
     runs
 }
 
+// Choose the character count field width for a mode and version.
 fn _count_bits(int mode, int version) -> int {
     let shift = if version <= 9 { 0 } else if version <= 26 { 2 } else { 4 };
     match mode {
@@ -62,6 +66,7 @@ fn _count_bits(int mode, int version) -> int {
     }
 }
 
+// Count the mode, length and data bits needed for a run.
 fn _cost(_Run run, int version) -> int {
     let n = run.end - run.first;
     let data_bits = match run.mode {
@@ -118,6 +123,7 @@ fn _block_counts(int correction) -> list<int> {
     }
 }
 
+// Look up parity codewords per block for each version at this correction level.
 fn _parity_lengths(int correction) -> list<int> {
     match correction {
         0 { [7, 10, 15, 20, 26, 18, 20, 24, 30, 18, 20, 24, 26, 30, 22, 24, 28, 30, 28, 28,
@@ -143,6 +149,7 @@ fn _capacity(int version, int blocks, int parity) -> int {
     area / 8 - blocks * parity
 }
 
+// Select a version and block layout that can carry the encoded runs.
 fn _plan(bytes data, int correction) -> result<_Plan> {
     if buf.len(data) > 7089 { return err("data too long"); }
     let runs = _runs(data);
@@ -161,6 +168,7 @@ fn _plan(bytes data, int correction) -> result<_Plan> {
 
 copy struct _Field(int width, int value);
 
+// Emit mode, count and payload fields for the planned runs.
 fn _fields(bytes data, _Plan plan) -> list<_Field> {
     let mut parts = list<_Field>();
     for run in plan.runs {

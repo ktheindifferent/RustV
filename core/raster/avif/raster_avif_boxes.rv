@@ -3,20 +3,24 @@
 // optional item 2 supplies straight alpha through an auxiliary reference.
 use native;
 
+// Copy a byte sequence and return the position that follows it.
 fn _av_copy(native.Buffer out, int at, native.View bytes_in) -> int {
     let size = native.length(bytes_in);
     native.copy(out, at, bytes_in, 0, size);
     at + size
 }
 
+// Begin a box by leaving space for its length and writing its type.
 fn _av_box(native.Buffer out, int at, native.View name) -> int {
     _av_copy(out, at + 4, name)
 }
 
+// Patch a completed box with its big-endian length.
 fn _av_close(native.Buffer out, int at, int end) {
     _put32(out, at, end - at);
 }
 
+// Write item information entries for the AV1 streams.
 fn _av_items(native.Buffer out, int at, int count) -> int {
     let mut pos = _av_box(out, at, b"iinf") + 6;
     native.put_u8(out, pos - 1, count);
@@ -40,6 +44,7 @@ fn _av_items(native.Buffer out, int at, int count) -> int {
     pos
 }
 
+// Emit pixel depth and codec configuration properties for an item.
 fn _av_config(native.Buffer out, int at, int level, bool alpha) -> int {
     let pixi = _av_box(out, at, b"pixi") + 4;
     let count = if alpha { 1 } else { 3 };
@@ -66,6 +71,7 @@ fn _av_config(native.Buffer out, int at, int level, bool alpha) -> int {
     last
 }
 
+// Associate dimensions and codec properties with the AVIF items.
 fn _av_properties(native.Buffer out, int at, int width, int height, int count) -> int {
     let level = _av_level(width, height);
     let entry = _av_box(out, at, b"iprp");
@@ -87,6 +93,7 @@ fn _av_properties(native.Buffer out, int at, int width, int height, int count) -
     pos
 }
 
+// Construct the container header and locate the start of image data.
 fn _av_header(native.Buffer out, int width, int height, int color, int alpha) -> int {
     let count = if alpha == 0 { 1 } else { 2 };
     let ftyp = _av_box(out, 0, b"ftyp");

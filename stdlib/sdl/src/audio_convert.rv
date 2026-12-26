@@ -17,10 +17,12 @@ fn sample_bytes(int format) -> int {
     }
 }
 
+// Check whether sample byte order differs from the host.
 fn sample_swapped(int format) -> bool {
     return native.little_endian() == ((format & 0x1000) != 0);
 }
 
+// Decode an audio sample to floating point using its format.
 fn sample_float(native.View src, int at, int format, bool swap) -> f32 {
     match format {
         0x0008 { return math.from_bits(native.u8(src, at) ^ 0x47800000) - 65537.0; }
@@ -52,6 +54,7 @@ fn pcm8(f32 value, bool signed, int mode) -> int {
     return if signed { n } else { n ^ 0x80 };
 }
 
+// Quantize a floating sample to the selected signed sixteen-bit representation.
 fn pcm16(f32 value, int mode) -> int {
     let adjusted = if mode == 1 {
         math.bits(value + 257.0) + 0xbc7f8000
@@ -61,6 +64,7 @@ fn pcm16(f32 value, int mode) -> int {
     return math.i64_bits(limit_sample(signed_word(adjusted & 0xffffffff), -32768i64, 32767i64));
 }
 
+// Quantize a floating sample to a signed 32-bit bit pattern.
 fn pcm32(f32 value, int mode) -> int {
     if mode != 0 {
         if mode == 1 && value != value { return 0x80000000; }
@@ -77,6 +81,7 @@ fn pcm32(f32 value, int mode) -> int {
     return math.i64_bits(math.saturating_i64(math.from_bits(y))) & 0xffffffff;
 }
 
+// Encode one floating sample in the requested output format and byte order.
 fn store_sample(native.Buffer dst, int at, int format, bool swap, f32 value, int mode) {
     if format == 0x0008 || format == 0x8008 {
         if mode == 2 {
@@ -94,6 +99,7 @@ fn store_sample(native.Buffer dst, int at, int format, bool swap, f32 value, int
     }
 }
 
+// Reverse byte order within complete two- or four-byte audio samples.
 export fn sdl_swap_audio(native.Buffer dst, native.View src, int width) -> bool {
     if (width != 2 && width != 4) || native.length(src) != native.capacity(dst) { return false; }
     if native.length(src) % width != 0 { return false; }

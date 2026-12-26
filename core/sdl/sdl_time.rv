@@ -7,11 +7,13 @@ copy struct DateTime(i64 year, int month, int day, int hour, int minute,
                      int second, int nanosecond, i64 utc_offset);
 copy struct DayInfo(i64 days_since_epoch, int weekday, int day_of_year, int days_in_month);
 
+// Convert a calendar field to signed form, using negative one for overflow.
 fn _calendar_index(int value) -> i64 {
     if value > 0x7fffffffffffffff { return -1i64; }
     math.i64_from_bits(value)
 }
 
+// Validate the date and compute calendar details for the given day.
 fn _calendar_day(i64 year, int month, int day) -> result<DayInfo> {
     if year < -2147483648i64 || year > 2147483647i64 {
         return err("calendar year must fit in a signed 32-bit integer");
@@ -23,15 +25,19 @@ fn _calendar_day(i64 year, int month, int day) -> result<DayInfo> {
                math.i64_bits(info.length)))
 }
 
+// Create midnight UTC for a Gregorian year, month and day.
 fn date(i64 year, int month, int day) -> result<DateTime> {
     _calendar_day(year, month, day)?;
     ok(DateTime(year, month, day, 0, 0, 0, 0, 0i64))
 }
 
+// Read the written date’s weekday, day of year, month length and signed day count since January
+// 1, 1970.
 fn day_info(DateTime date) -> result<DayInfo> {
     _calendar_day(date.year, date.month, date.day)
 }
 
+// Split signed nanoseconds since the Unix epoch into UTC fields.
 fn utc(i64 nanos) -> DateTime {
     let value = sdl_utc(nanos);
     DateTime(value.year, math.i64_bits(value.month), math.i64_bits(value.day),
@@ -39,6 +45,7 @@ fn utc(i64 nanos) -> DateTime {
         math.i64_bits(value.nanosecond), 0i64)
 }
 
+// Convert a date and time to signed nanoseconds since the Unix epoch.
 fn timestamp(DateTime date) -> result<i64> {
     let stamp = sdl_timestamp(SdlDateTime(date.year, _calendar_index(date.month),
         _calendar_index(date.day), _calendar_index(date.hour), _calendar_index(date.minute),
@@ -56,9 +63,12 @@ fn timestamp(DateTime date) -> result<i64> {
     }
 }
 
+// Convert signed Unix nanoseconds into Windows ticks of 100 nanoseconds since 1601.
 fn to_filetime(i64 nanos) -> int { sdl_to_filetime(nanos) }
+// Convert a Windows tick count to Unix nanoseconds.
 fn from_filetime(int ticks) -> i64 { sdl_from_filetime(ticks) }
 
+// Check the counter frequency before converting elapsed ticks.
 fn _elapsed(int start, int now, int frequency, bool milliseconds) -> result<int> {
     if frequency == 0 || frequency > 0xffffffff {
         return err("counter frequency must be between 1 and 4294967295 Hz");
@@ -66,10 +76,12 @@ fn _elapsed(int start, int now, int frequency, bool milliseconds) -> result<int>
     ok(sdl_ticks(start, now, sdl_tick_rate(frequency, milliseconds, false)))
 }
 
+// Scale the unsigned difference between two counter readings to whole nanoseconds.
 fn ticks_ns(int start, int now, int frequency) -> result<int> {
     _elapsed(start, now, frequency, false)
 }
 
+// Scale the difference between counter readings directly to whole milliseconds.
 fn ticks_ms(int start, int now, int frequency) -> result<int> {
     _elapsed(start, now, frequency, true)
 }

@@ -3,16 +3,21 @@
 // and raw C-ABI storage. The byte order is explicit even on native hosts.
 use native;
 
+// Check that `size` bytes starting at `offset` fit in `limit` bytes, without adding the two
+// operands.
 fn contains_range(int limit, int offset, int size) -> bool {
     offset <= limit && size <= limit - offset
 }
 
+// Calculate `start + index * stride` only if the complete `width` at that offset fits.
 fn record_offset(int limit, int start, int index, int stride, int width) -> option<int> {
     if width > stride || stride == 0 || start > limit || width > limit - start ||
         index > (limit - start - width) / stride { return none(); }
     some(start + index * stride)
 }
 
+// Read one through eight bytes in little-endian order when `little` is true or big-endian order
+// otherwise.
 fn read_uint(native.View data, int offset, int width, bool little) -> option<int> {
     if width == 0 || width > 8 || !contains_range(native.length(data), offset, width) {
         return none();
@@ -25,6 +30,7 @@ fn read_uint(native.View data, int offset, int width, bool little) -> option<int
     some(value)
 }
 
+// Write an unsigned integer in the selected byte order.
 fn put_uint(native.Buffer data, int offset, int value, int width, bool little) -> bool {
     if width == 0 || width > 8 || !contains_range(native.capacity(data), offset, width) ||
         width < 8 && value >> (width * 8) != 0 { return false; }
@@ -49,6 +55,7 @@ fn _little_uint(native.View data, int at, int width) -> int {
     value
 }
 
+// Read one through 64 bits, starting `first` bits into the byte at `offset`.
 fn read_bits(native.View data, int offset, int first, int count, bool lsb_first) -> option<int> {
     if first >= 8 || count == 0 || count > 64 ||
         !contains_range(native.length(data), offset, (first + count + 7) / 8) { return none(); }
@@ -65,6 +72,7 @@ fn read_bits(native.View data, int offset, int first, int count, bool lsb_first)
     some(value)
 }
 
+// Replace a bit field in the corresponding order.
 fn put_bits(native.Buffer data, int offset, int first, int value, int count, bool lsb_first) -> bool {
     if first >= 8 || count == 0 || count > 64 || count < 64 && value >> count != 0 ||
         !contains_range(native.capacity(data), offset, (first + count + 7) / 8) { return false; }

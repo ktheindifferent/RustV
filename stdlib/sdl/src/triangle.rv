@@ -17,14 +17,17 @@ copy struct SdlEdges(SdlWeights row, SdlWeights right, SdlWeights down,
                      SdlWeights threshold, i64 area);
 copy struct SdlSpan(i64 first, i64 end);
 
+// Evaluate the signed edge function at a sample position.
 fn face_cross(SdlCorner a, SdlCorner b, i64 x, i64 y) -> i64 {
     return (b.x - a.x) * (y - a.y) - (b.y - a.y) * (x - a.x);
 }
 
+// Round a half-unit fixed coordinate toward negative infinity.
 fn fixed_floor(i64 value) -> i64 {
     return if value < 0i64 { (value - 1i64) / 2i64 } else { value / 2i64 };
 }
 
+// Compute the enclosing pixel rectangle for a triangle.
 export fn sdl_triangle_bounds(SdlFace t) -> SdlFaceBounds {
     let left = low_i(t.a.x, low_i(t.b.x, t.c.x));
     let top = low_i(t.a.y, low_i(t.b.y, t.c.y));
@@ -46,6 +49,7 @@ fn face_threshold(SdlCorner a, SdlCorner b, i64 sign) -> i64 {
     return if top_left == (sign > 0i64) { 0i64 } else { 1i64 };
 }
 
+// Initialize consistently oriented edge weights at a pixel center.
 export fn sdl_triangle_edges(SdlFace t, i64 area, i64 x, i64 y) -> SdlEdges {
     let sx = x * 2i64 + 1i64;
     let sy = y * 2i64 + 1i64;
@@ -77,6 +81,7 @@ fn span_limit(SdlSpan line, i64 w, i64 dx, i64 threshold) -> SdlSpan {
     return line;
 }
 
+// Restrict a horizontal span to samples meeting all triangle edge tests.
 fn face_span(SdlWeights w, SdlEdges e, int width) -> SdlSpan {
     let full = SdlSpan(0i64, math.i64_from_bits(width));
     let first = span_limit(full, w.a, e.right.a, e.threshold.a);
@@ -84,10 +89,12 @@ fn face_span(SdlWeights w, SdlEdges e, int width) -> SdlSpan {
     return span_limit(second, w.c, e.right.c, e.threshold.c);
 }
 
+// Advance the three interpolation weights by a given step count.
 fn advance_weights(SdlWeights w, SdlWeights step, i64 n) -> SdlWeights {
     return SdlWeights(w.a + step.a * n, w.b + step.b * n, w.c + step.c * n);
 }
 
+// Interpolate one vertex color channel from the triangle weights.
 fn face_channel(SdlFace t, SdlWeights w, int area, int shift) -> int {
     let a = (t.a.rgba >> shift) & 255;
     let b = (t.b.rgba >> shift) & 255;
@@ -96,11 +103,13 @@ fn face_channel(SdlFace t, SdlWeights w, int area, int shift) -> int {
     return (math.i64_bits(w.a) * a + math.i64_bits(w.b) * b + math.i64_bits(w.c) * c) / area;
 }
 
+// Combine interpolated vertex channels into a packed color.
 fn face_color(SdlFace t, SdlWeights w, int area) -> int {
     return (face_channel(t, w, area, 24) << 24) | (face_channel(t, w, area, 16) << 16) |
            (face_channel(t, w, area, 8) << 8) | face_channel(t, w, area, 0);
 }
 
+// Check pixel width, pitch and buffer length for a triangle surface.
 fn face_plane(SdlPlane plane, int bytes, int size) -> bool {
     if bytes < 1 || bytes > 4 || plane.width == 0 || plane.height == 0 ||
        plane.width > 2147483647 || plane.height > 2147483647 { return false; }
@@ -108,11 +117,13 @@ fn face_plane(SdlPlane plane, int bytes, int size) -> bool {
     return plane.pitch >= row && size >= row && plane.height - 1 <= (size - row) / plane.pitch;
 }
 
+// Resolve a face color to a palette index or packed pixel.
 fn face_pixel(native.View fmt, int id, native.View palette, int color) -> int {
     if native.length(palette) != 0 { return sdl_find_color(palette, color); }
     return blit_pack(fmt, id, color, false);
 }
 
+// Fill covered pixels with uniform or interpolated triangle colors.
 export fn sdl_fill_triangle(native.Buffer dst, SdlPlane to, native.View fmt, native.View palette,
                             SdlFace t, SdlEdges e) -> bool {
     let bytes = native.u8(fmt, 5);
@@ -148,6 +159,7 @@ export fn sdl_fill_triangle(native.Buffer dst, SdlPlane to, native.View fmt, nat
 copy struct SdlTexture(bool direct, bool wrap_u, bool wrap_v, bool src_2101010,
                        bool dst_2101010, int flags, int key);
 
+// Clamp or wrap a texture coordinate to the available samples.
 fn texel(i64 value, int count, bool wrap) -> int {
     let n = math.i64_from_bits(count);
     if !wrap {
@@ -158,10 +170,12 @@ fn texel(i64 value, int count, bool wrap) -> int {
     return math.i64_bits(if part < 0i64 { part + n - 1i64 } else { part });
 }
 
+// Blend a modulated texture sample into the destination color.
 fn face_blend(int src, int dst, int modulate, int flags) -> int {
     return blit_rgba(src, dst, modulate, flags & 0x350);
 }
 
+// Sample and blend a textured triangle across its covered spans.
 export fn sdl_blit_triangle(native.View src, SdlPlane from, native.View sf, native.View palette,
                             native.Buffer dst, SdlPlane to, native.View df, SdlTexture texture,
                             SdlFace t, SdlEdges e) -> bool {

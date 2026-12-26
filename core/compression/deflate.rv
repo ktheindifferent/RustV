@@ -4,14 +4,17 @@
 // Within a coded block they count bits, least significant bit first.
 use native;
 
+// Count the 65,535-byte stored blocks required for a stream, including an empty final block.
 fn _stored_blocks(int size) -> int {
     return if size == 0 { 1 } else { 1 + (size - 1) / 65535 };
 }
 
+// Return the worst-case output size for the stored-block fallback.
 export fn deflate_bound(int size) -> int {
     return size + 5 * _stored_blocks(size);
 }
 
+// Choose a power-of-two match table size between 64 and 32,768 buckets.
 fn _buckets(int size) -> int {
     let mut n = 64;
     while n < size && n < 32768 { n *= 2; }
@@ -25,11 +28,13 @@ export fn deflate_workspace(int size, int level) -> int {
     return 4 * _buckets(size);
 }
 
+// Write the low two bytes of an integer in little-endian order.
 fn _little16(native.Buffer output, int at, int value) {
     native.put_u8(output, at, value);
     native.put_u8(output, at + 1, value >> 8);
 }
 
+// Emit uncompressed DEFLATE blocks with length complements and a final-block marker.
 fn _stored(native.View data, native.Buffer output) -> int {
     let size = native.length(data);
     let mut pos = 0;
@@ -62,6 +67,7 @@ fn _bits(native.Buffer output, int pos, int value, int width) -> int {
     return pos + width;
 }
 
+// Reverse the requested bits of a canonical code for the DEFLATE bit writer.
 fn _reverse_code(mut int code, int width) -> int {
     code = ((code & 0x5555) << 1) | ((code >> 1) & 0x5555);
     code = ((code & 0x3333) << 2) | ((code >> 2) & 0x3333);
@@ -69,6 +75,7 @@ fn _reverse_code(mut int code, int width) -> int {
     return (((code & 255) << 8) | (code >> 8)) >> (16 - width);
 }
 
+// Emit the fixed Huffman code for a literal byte.
 fn _literal(native.Buffer output, int pos, int value) -> int {
     if value < 144 { return _bits(output, pos, _reverse_code(value + 48, 8), 8); }
     return _bits(output, pos, _reverse_code(value + 256, 9), 9);
@@ -87,6 +94,7 @@ fn _length_code(int length) -> _DeflateCode {
     return _DeflateCode(257 + 4 * width + (n >> width), n & ((1 << width) - 1), width);
 }
 
+// Split a back-reference distance into its code and extra bits.
 fn _distance_code(int distance) -> _DeflateCode {
     let n = distance - 1;
     if n < 4 { return _DeflateCode(n, 0, 0); }
@@ -95,6 +103,7 @@ fn _distance_code(int distance) -> _DeflateCode {
     return _DeflateCode(2 * width + (n >> width), n & ((1 << width) - 1), width);
 }
 
+// Emit a fixed-tree length and distance pair with their extra bits.
 fn _reference(native.Buffer output, mut int pos, int length, int distance) -> int {
     let a = _length_code(length);
     if a.number < 280 {
@@ -124,6 +133,7 @@ fn _remember(native.View data, int at, native.Buffer table, int buckets) -> int 
 
 copy struct _DeflateMatch(int length, int distance);
 
+// Find the longest eligible match in the available history within the search limit.
 fn _longest(native.View data, int at, native.View table, int buckets,
             mut int age, int attempts) -> _DeflateMatch {
     let remaining = native.length(data) - at;
@@ -152,6 +162,7 @@ fn _longest(native.View data, int at, native.View table, int buckets,
     return _DeflateMatch(best, distance);
 }
 
+// Encode a fixed-tree block, abandoning the attempt at the stored representation's size bound.
 fn _fixed(native.View data, native.Buffer output, native.Buffer table, int level, int bound) -> int {
     let size = native.length(data);
     let buckets = _buckets(size);
@@ -186,6 +197,8 @@ fn _fixed(native.View data, native.Buffer output, native.Buffer table, int level
     return (_bits(output, pos, 0, 7) + 7) / 8;
 }
 
+// Validate level and buffer capacities, then choose fixed coding only when it beats stored
+// blocks.
 export fn deflate(native.View data, int level, native.Buffer output, native.Buffer table) -> int {
     let size = native.length(data);
     let bound = deflate_bound(size);

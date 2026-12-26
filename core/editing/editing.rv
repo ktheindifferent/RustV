@@ -6,17 +6,20 @@ use std text;
 struct Line(text value, int anchor, int caret);
 copy enum Motion { Start, End, Left, Right, WordLeft, WordRight }
 
+// Create a line with two positions, clamping each to the length of the value.
 fn select(text value, int anchor, int caret) -> Line {
     let count = text.char_count(value);
     return Line(value, if anchor > count { count } else { anchor },
                        if caret > count { count } else { caret });
 }
 
+// Return a clamped line with its lower endpoint in `anchor` and upper endpoint in `caret`.
 fn ordered(Line line) -> Line {
     if line.caret < line.anchor { return select(line.value, line.caret, line.anchor); }
     return select(line.value, line.anchor, line.caret);
 }
 
+// Read the selected text in document order. A collapsed selection returns an empty string.
 fn selected(Line line) -> text {
     let range = ordered(line);
     return option_unwrap_or(text.slice_chars(line.value, range.anchor, range.caret), "");
@@ -41,6 +44,7 @@ fn word_boundary(text value, int caret, bool backwards) -> int {
     return if backwards { previous } else { position };
 }
 
+// Move the caret by the requested motion, extending or collapsing the selection as directed.
 fn navigate(Line input, Motion motion, bool extend) -> Line {
     let line = select(input.value, input.anchor, input.caret);
     let count = text.char_count(line.value);
@@ -61,6 +65,7 @@ fn navigate(Line input, Motion motion, bool extend) -> Line {
     return Line(line.value, if extend { line.anchor } else { caret }, caret);
 }
 
+// Remove a selection and leave the caret at its lower endpoint.
 fn erase(Line input, bool backwards, bool word) -> Line {
     let line = select(input.value, input.anchor, input.caret);
     let mut range = ordered(line);
@@ -74,6 +79,7 @@ fn erase(Line input, bool backwards, bool word) -> Line {
     return Line(next, range.anchor, range.anchor);
 }
 
+// Insert committed input at the caret or replace the selection.
 fn insert(Line input, text committed, int limit) -> Line {
     let line = select(input.value, input.anchor, input.caret);
     let range = ordered(line);

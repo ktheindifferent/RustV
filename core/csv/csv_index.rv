@@ -3,6 +3,7 @@
 // record, including a header when present. A final word holds their count.
 type Word = array<u8, 8>;
 
+// Store an index offset or count as eight big-endian bytes.
 fn _encode(int value) -> Word {
     let mut word = array[0u8; 8];
     for i in 0..8 {
@@ -11,6 +12,7 @@ fn _encode(int value) -> Word {
     word
 }
 
+// Restore an unsigned offset or count from a big-endian index word.
 fn _decode(Word word) -> int {
     let mut value = 0;
     for byte in word {
@@ -40,6 +42,7 @@ fn _create(option<int> header, mut fn() -> result<option<int>> advance,
 // Keep the seconds separate to preserve subsecond precision on long spans.
 type Modified = (bool, int, int);
 
+// Reject an index older than its input, including timestamps before the epoch.
 fn _check_age(Modified data, Modified index) -> result<unit> {
     let (before, seconds, nanos) = data;
     let (index_before, index_seconds, index_nanos) = index;
@@ -55,6 +58,7 @@ fn _check_age(Modified data, Modified index) -> result<unit> {
 struct _Index(int count, bool header, option<list<int>> positions);
 copy struct _Entry(int record, int offset);
 
+// Verify the index dimensions and offsets before exposing the layout.
 fn _verify(_Index index, int size) -> result<_Index> {
     if index.count > size { return err("invalid CSV index length"); }
     ok(index)
@@ -86,16 +90,19 @@ fn index_memory(bool headers, option<int> header,
     ok(_Index(list_len(positions), headers, some(positions)))
 }
 
+// Count data rows, excluding a present header record.
 fn _rows(_Index index) -> int {
     if index.header && index.count != 0 { return index.count - 1; }
     index.count
 }
 
+// Return a data row count only when the reader has an index.
 fn index_count(option<_Index> index) -> option<int> {
     let some(layout) = index else { return none(); };
     some(_rows(layout))
 }
 
+// Locate an indexed data row and check the retrieved byte offset before seeking.
 fn seek(option<_Index> index, int row, mut fn(int) -> result<Word> fetch,
         fn() -> result<int> size) -> result<_Entry> {
     let some(layout) = index else { return err("CSV reader has no index"); };

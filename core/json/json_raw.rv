@@ -2,6 +2,7 @@
 // Keep only the spans we return. In particular raw_field can discard
 // arbitrarily large unrelated fields while still checking their syntax.
 
+// Check the opening delimiter and locate the first element or closing marker of a raw container.
 fn _opening(_Source src, int open) -> result<int> {
     let start = _skip(src, 0);
     if start == src.end { return err(_short(src, "a value")); }
@@ -16,6 +17,7 @@ fn _opening(_Source src, int open) -> result<int> {
     ok(at)
 }
 
+// Move beyond an item, requiring a closing delimiter or a valid comma separator.
 fn _advance(_Source src, int end, int close) -> result<int> {
     let at = _skip(src, end);
     if _peek(src, at) == close { return ok(at); }
@@ -23,12 +25,14 @@ fn _advance(_Source src, int end, int close) -> result<int> {
     _after_comma(src, _skip(src, at + 1), close)
 }
 
+// Reject a trailing comma or missing value before the next item.
 fn _after_comma(_Source src, int next, int close) -> result<int> {
     if _peek(src, next) == close { return err(_unexpected(src, next, "trailing comma")); }
     if next == src.end { return err(_short(src, "a value")); }
     ok(next)
 }
 
+// Split a JSON array into original JSON fragments for each element.
 fn raw_array(text text) -> result<list<text>> {
     let src = _source(text);
     let mut at = _opening(src, 91)?;
@@ -42,6 +46,8 @@ fn raw_array(text text) -> result<list<text>> {
     ok(items)
 }
 
+// Extract the original JSON text of one named object field, preserving the value’s
+// representation.
 fn raw_field(text text, text key) -> result<text> {
     let src = _source(text);
     let mut at = _opening(src, 123)?;

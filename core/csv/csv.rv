@@ -21,14 +21,17 @@ fn row(list<text> cells) -> text {
 // Scalar display width uses the same Unicode tables as the text library.
 // Allocate the final buffer once and leave spaces between copied cells.
 host fn cell_width(bytes data, int start, int end) -> int;
+// Allocate the requested number of ASCII spaces for alignment.
 host fn spaces(int count) -> bytes;
 
 copy struct _Column(int width, int rows);
 
+// Expand tabs into spaces for display.
 fn align_tabs(bytes data, int width, int padding) -> result<bytes> {
     _align_tabs(data, width, padding, 64 * 1024 * 1024, "aligned output exceeds 64 MiB")
 }
 
+// Align tab-separated fields within the requested width and padding limits.
 fn _align_tabs(bytes data, int width, int padding, int limit, text overflow) -> result<bytes> {
     if width > 65536 || padding > 65536 { return err("column width or padding exceeds 65536"); }
     let size = buf.len(data);
@@ -108,10 +111,13 @@ fn _align_tabs(bytes data, int width, int padding, int limit, text overflow) -> 
 struct Dialect(int delimiter, bool headers, bool flexible, int quote, bool quoting,
                bool double_quote, option<int> escape, text quote_style, option<int> record_end, bool crlf);
 
+// Return a default CSV configuration with comma delimiters, double quotes, a header on input,
+// fixed record width and LF output.
 fn dialect() -> Dialect {
     Dialect(44, true, false, 34, true, true, none(), "necessary", none(), false)
 }
 
+// Encode the supplied byte rows, including any header you provide.
 fn encode_rows(list<list<bytes>> rows, Dialect dialect) -> result<bytes> {
     let format = _output(dialect)?;
     let mut width: option<int> = none();
@@ -125,12 +131,15 @@ fn encode_rows(list<list<bytes>> rows, Dialect dialect) -> result<bytes> {
     ok(_finish_lines(lines))
 }
 
+// Convert a CSV text input to its UTF-8 byte representation.
 host fn text_data(text input) -> bytes;
 
+// Parse CSV text into a list of text rows, retaining the first record as data.
 fn parse(text input) -> result<list<list<text>>> {
     _parse(input, ~0)
 }
 
+// Parse all records as byte fields and skip the first row when `headers` is true.
 fn decode_rows(bytes data, Dialect dialect) -> result<list<list<bytes>>> {
     _decode_rows(data, dialect, ~0)
 }

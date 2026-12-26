@@ -3,6 +3,8 @@
 // the last row in the least significant byte and its left pixel in bit 4.
 use native;
 
+// Get the bitmap for one Unicode scalar. The low seven bytes hold the seven scanlines from
+// bottom to top.
 fn glyph5x7(int ch) -> int {
     let digits = native.table_u64(
         0x0e11131519110e, 0x040c040404040e, 0x0e11010204081f, 0x1e01010601110e,
@@ -83,6 +85,8 @@ copy struct Console(private Surface screen, private int left, private int top,
     int background, bool failed, private int remaining, private int scalar,
     private int low, private int high);
 
+// Create a console over a pixel rectangle at `x` and `y` with the given width, height and
+// positive integer scale.
 fn console(Surface screen, int x, int y, int width, int height, int scale) -> option<Console> {
     if scale == 0 || scale > width / 6 || scale > height / 9 ||
         !_surface_bounds(screen, screen.size, x, y, width, height) {
@@ -92,6 +96,7 @@ fn console(Surface screen, int x, int y, int width, int height, int scale) -> op
         scale, 0, 0, 0xe0e8f0, 0x101820, false, 0, 0, 0, 0))
 }
 
+// Set the foreground and background for future drawing.
 fn console_colors(mut Console c, int foreground, int background) -> Console {
     if foreground > 0xffffff || background > 0xffffff { c.failed = true; }
     if !c.failed {
@@ -101,6 +106,8 @@ fn console_colors(mut Console c, int foreground, int background) -> Console {
     c
 }
 
+// Move to a zero-based column and row. This cancels pending wrapping and discards any unfinished
+// sequence.
 fn console_move(mut Console c, int column, int row) -> Console {
     if column >= c.columns || row >= c.rows { c.failed = true; }
     if !c.failed {
@@ -111,6 +118,7 @@ fn console_move(mut Console c, int column, int row) -> Console {
     c
 }
 
+// Check the framebuffer and console grid, cursor and scale before drawing.
 fn _console_ready(native.Buffer pixels, Console c) -> bool {
     if c.failed || native.capacity(pixels) < c.screen.size ||
         c.foreground > 0xffffff || c.background > 0xffffff ||
@@ -122,6 +130,8 @@ fn _console_ready(native.Buffer pixels, Console c) -> bool {
         c.rows <= (c.screen.height - c.top) / 9 / c.scale
 }
 
+// Paint the cell area with the current background, return to the top left and discard any
+// unfinished UTF-8 sequence.
 fn console_clear(native.Buffer pixels, mut Console c) -> Console {
     if !_console_ready(pixels, c) { c.failed = true; return c; }
     surface_fill(pixels, c.screen, c.left, c.top, c.columns * 6 * c.scale,
@@ -129,6 +139,7 @@ fn console_clear(native.Buffer pixels, mut Console c) -> Console {
     console_move(c, 0, 0)
 }
 
+// Move surviving console rows upward and fill the vacated rows with the background color.
 fn _console_scroll(native.Buffer pixels, Console c, int count) {
     if count == 0 { return; }
     let width = c.columns * 6 * c.scale;
@@ -140,6 +151,7 @@ fn _console_scroll(native.Buffer pixels, Console c, int count) {
     surface_fill(pixels, c.screen, c.left, c.top + height - delta, width, delta, c.background);
 }
 
+// Move the cell area up by a given number of rows.
 fn console_scroll(native.Buffer pixels, mut Console c, int count) -> Console {
     if !_console_ready(pixels, c) || count > c.rows { c.failed = true; return c; }
     _console_scroll(pixels, c, count);
@@ -150,6 +162,7 @@ fn console_scroll(native.Buffer pixels, mut Console c, int count) -> Console {
     c
 }
 
+// Return to the first column of the next row, scrolling when already on the last row.
 fn _console_next(native.Buffer pixels, mut Console c) -> Console {
     c.column = 0;
     if c.row + 1 < c.rows {
@@ -160,6 +173,7 @@ fn _console_next(native.Buffer pixels, mut Console c) -> Console {
     c
 }
 
+// Paint the set bits of a five-by-seven glyph as scaled surface rectangles.
 fn _surface_glyph(native.Buffer pixels, Surface screen, int x, int y, int u, int rgb, int scalar) {
     let shape = glyph5x7(scalar);
     for row in 0..7 {
@@ -176,6 +190,7 @@ fn _surface_glyph(native.Buffer pixels, Surface screen, int x, int y, int u, int
     }
 }
 
+// Wrap at the column limit and draw one console character before advancing the cursor.
 fn _console_print(native.Buffer pixels, mut Console c, int scalar) -> Console {
     if c.column == c.columns { c = _console_next(pixels, c); }
     let u = c.scale;
@@ -187,6 +202,7 @@ fn _console_print(native.Buffer pixels, mut Console c, int scalar) -> Console {
     c
 }
 
+// Interpret console controls and delegate printable codes to the glyph writer.
 fn _console_control(native.Buffer pixels, mut Console c, int code) -> Console {
     if code == 10 { return _console_next(pixels, c); }
     if code == 13 { c.column = 0; return c; }
@@ -241,6 +257,7 @@ fn _console_byte(native.Buffer pixels, mut Console c, int b) -> Console {
     c
 }
 
+// Write UTF-8 from a separate byte view.
 fn console_write(native.Buffer pixels, mut Console c, native.View data) -> Console {
     if !_console_ready(pixels, c) { c.failed = true; return c; }
     for i in 0..native.length(data) {
@@ -249,6 +266,7 @@ fn console_write(native.Buffer pixels, mut Console c, native.View data) -> Conso
     c
 }
 
+// End a UTF-8 stream and replace a truncated final sequence with a single question mark.
 fn console_flush(native.Buffer pixels, mut Console c) -> Console {
     if !_console_ready(pixels, c) { c.failed = true; return c; }
     if c.remaining > 0 {
@@ -258,6 +276,7 @@ fn console_flush(native.Buffer pixels, mut Console c) -> Console {
     c
 }
 
+// Determine the leading place value and digit count for number rendering.
 fn _number_extent(int value, int base) -> (int,int) {
     let mut factor = 1;
     let mut digits = 1;
@@ -268,6 +287,7 @@ fn _number_extent(int value, int base) -> (int,int) {
     (factor,digits)
 }
 
+// Print an unsigned integer in base 2 through 36 with uppercase digits.
 fn console_number(native.Buffer pixels, mut Console c, int value, int base, int width) -> Console {
     if base < 2 || base > 36 || width > 64 { c.failed = true; return c; }
     c = console_flush(pixels, c);

@@ -4,13 +4,16 @@
 use host;
 use std bytes as buf;
 
+// Borrow the encoded bytes of a text input.
 host fn text_data(text input) -> bytes;
+// Convert XML bytes to text and report invalid encoding.
 host fn literal(bytes data) -> result<text>;
 
 struct Item(text kind, text value);
 struct _Reader(bytes data, int at, bool initial, bool final, bool done,
                list<bytes> names, result<option<Item>> event);
 
+// Initialize an XML token reader with its input completion state.
 fn _reader(bytes data, bool final) -> _Reader {
     _Reader(data, 0, true, final, false, list<bytes>(), ok(none()))
 }
@@ -21,10 +24,12 @@ copy enum _Dtd { Header, Subset, Element, Literal, Comment, Instruction, End }
 copy struct _Token(_Kind kind, int size, int quote, int previous, _Dtd dtd,
                    bool valid, bool closed);
 
+// Recognize the four XML whitespace bytes.
 fn _space(int c) -> bool {
     c == 32 || c == 9 || c == 10 || c == 13
 }
 
+// Classify markup beginning with a declaration marker.
 fn _special(int c) -> _Kind {
     if c == 45 { return _Kind::Comment; }
     if c == 91 { return _Kind::Cdata; }
@@ -124,6 +129,7 @@ fn _scan(mut _Token token, bytes data, int start) -> _Token {
     token
 }
 
+// Choose a diagnostic for an incomplete token at the input boundary.
 fn _unclosed(_Token token) -> text {
     if token.kind == _Kind::Reference {
         return "ill-formed document: entity or character reference not closed: `;` not found before end of input";
@@ -154,14 +160,17 @@ fn _unclosed(_Token token) -> text {
     "syntax error: tag not closed: `>` not found before end of input"
 }
 
+// Decode token bytes into a typed XML item.
 fn _item(text kind, bytes value) -> result<option<Item>> {
     ok(some(Item(kind, literal(value)?)))
 }
 
+// Decode a diagnostic label with an empty fallback.
 fn _label(bytes value) -> text {
     match literal(value) { ok(name) { return name; } err(_) { return ""; } }
 }
 
+// Match an end tag to the expected opening tag.
 fn _end(option<bytes> expected, bytes name) -> result<option<Item>> {
     let some(opening) = expected else {
         return err(text_join(["ill-formed document: close tag `</", _label(name),
@@ -174,6 +183,7 @@ fn _end(option<bytes> expected, bytes name) -> result<option<Item>> {
     _item("end", name)
 }
 
+// Interpret tag bytes and update the reader's element state.
 fn _tag(mut _Reader reader, bytes raw) -> _Reader {
     let mut last = buf.len(raw) - 1;
     if byte_at(raw, 1) == 47 {
@@ -197,6 +207,7 @@ fn _tag(mut _Reader reader, bytes raw) -> _Reader {
     reader
 }
 
+// Check whether a document type declaration lacks meaningful content.
 fn _empty_type(bytes data) -> bool {
     for i in 9..buf.len(data) - 1 {
         if !_space(byte_at(data, i)) { return false; }
@@ -278,8 +289,10 @@ fn _advance(mut _Reader reader, mut fn() -> result<bytes> fill, bool names_only)
     reader
 }
 
+// Return an empty refill for a completed memory source.
 fn _eof() -> result<bytes> { ok(b"") }
 
+// Collect start and empty element names, skipping closing tags and text.
 fn elements(text input) -> result<list<text>> {
     let mut reader = _reader(text_data(input), true);
     let mut names = list<text>();
@@ -295,20 +308,26 @@ fn elements(text input) -> result<list<text>> {
 // stream must never interleave reads from different parts of one event.
 struct Stream(private host.Handle handle);
 
+// Open a file with its initial XML reader state.
 host fn source(path name, _Reader reader) -> result<host.Handle>;
+// Read the next block of the XML source.
 host fn block(host.File file) -> result<bytes>;
+// Access the reader associated with a stream handle for one operation.
 host fn with_reader(host.Handle stream, fn(_Reader, host.File) -> _Reader read)
     -> result<option<Item>>;
 
+// Open a buffered XML reader for a file.
 fn open(path path) -> result<Stream> {
     ok(Stream(source(path, _reader(b"", false))?))
 }
 
+// Advance the XML reader using the next file block when needed.
 fn _step(_Reader reader, host.File file) -> _Reader {
     let fill = || block(file);
     return _advance(reader, fill, false);
 }
 
+// Read the next event, returning `none()` at end of input.
 fn next(Stream stream) -> result<option<Item>> {
     with_reader(stream.handle, _step)
 }

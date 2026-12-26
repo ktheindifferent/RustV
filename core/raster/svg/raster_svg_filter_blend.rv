@@ -8,6 +8,7 @@ copy enum _SvMode { Normal, Multiply, Screen, Overlay, Darken, Lighten, Dodge, B
                     HardLight, SoftLight, Difference, Exclusion, Hue, Saturation, Color, Luminosity,
                     In, Out, Atop, Xor, Arithmetic, Lighter }
 
+// Decode a blend mode or compositing operator from its attribute.
 fn _sv_mode(native.View data, _SvSpan s, bool composite) -> _SvMode {
     if composite {
         if _sv_eq(data, s, b"in") { return _SvMode::In; }
@@ -36,6 +37,7 @@ fn _sv_mode(native.View data, _SvSpan s, bool composite) -> _SvMode {
     _SvMode::Normal
 }
 
+// Apply a separable blend mode to two normalized channels.
 fn _sv_blend_channel(_SvMode mode, f64 a, f64 b) -> f64 {
     if mode == _SvMode::Multiply { return a * b; }
     if mode == _SvMode::Screen { return a + b - a * b; }
@@ -66,11 +68,16 @@ fn _sv_blend_channel(_SvMode mode, f64 a, f64 b) -> f64 {
     a
 }
 
+// Compute the weighted RGB luminance used by the blend modes.
 fn _sv_luma(_SvPixel p) -> f64 { 0.3f64 * p.r + 0.59f64 * p.g + 0.11f64 * p.b }
+// Select the lowest RGB component.
 fn _sv_min_rgb(_SvPixel p) -> f64 { math.min64(p.r, math.min64(p.g, p.b)) }
+// Select the highest RGB component.
 fn _sv_max_rgb(_SvPixel p) -> f64 { math.max64(p.r, math.max64(p.g, p.b)) }
+// Measure saturation as the span of the RGB components.
 fn _sv_sat(_SvPixel p) -> f64 { _sv_max_rgb(p) - _sv_min_rgb(p) }
 
+// Adjust saturation and luminance while keeping colors in range.
 fn _sv_recolor(_SvPixel p, f64 saturation, f64 luminance) -> _SvPixel {
     let sat = _sv_sat(p);
     let mut ratio = if sat > 0f64 { saturation / sat } else { 0f64 };
@@ -83,6 +90,7 @@ fn _sv_recolor(_SvPixel p, f64 saturation, f64 luminance) -> _SvPixel {
              luminance + (p.b - prior) * ratio, p.a)
 }
 
+// Apply the chosen blend mode across the source and backdrop colors.
 fn _sv_mode_pixel(_SvMode mode, _SvPixel a, _SvPixel b) -> _SvPixel {
     if mode == _SvMode::Hue { return _sv_recolor(a, _sv_sat(b), _sv_luma(b)); }
     if mode == _SvMode::Saturation { return _sv_recolor(b, _sv_sat(a), _sv_luma(b)); }
@@ -92,6 +100,7 @@ fn _sv_mode_pixel(_SvMode mode, _SvPixel a, _SvPixel b) -> _SvPixel {
              _sv_blend_channel(mode, a.b, b.b), 1f64)
 }
 
+// Combine two packed pixels using the selected operation and alpha.
 fn _sv_combine(_SvMode mode, int left, int right, _SvPixel k) -> int {
     let a = _sv_pixel(left);
     let b = _sv_pixel(right);
@@ -123,6 +132,7 @@ fn _sv_combine(_SvMode mode, int left, int right, _SvPixel k) -> int {
     (red << 24) | (green << 16) | (blue << 8) | _sv_channel(x + y + amount)
 }
 
+// Evaluate a blend or composite primitive across the input buffers.
 fn _sv_composite(native.View data, _SvDoc doc, _SvPass pass, native.View a,
                  native.View b, native.Buffer out) -> unit {
     let id = pass.item;

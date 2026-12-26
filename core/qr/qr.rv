@@ -5,6 +5,7 @@ use std text as utf8;
 
 struct Code(private int width, private bytes modules, private int correction);
 
+// Encode bytes at correction level `low`, `medium`, `quartile` or `high`.
 fn encode(bytes data, text level) -> result<Code> {
     let correction = match utf8.ascii_lower(level) {
         "low" | "l" { 0 }
@@ -20,10 +21,14 @@ fn encode(bytes data, text level) -> result<Code> {
     ok(Code(plan.version * 4 + 17, modules, correction))
 }
 
+// Count the modules on one side, excluding any border or pixel scaling.
 fn size(Code code) -> int { code.width }
 
+// Return the selected QR version from 1 through 40.
 fn version(Code code) -> int { (code.width - 17) / 4 }
 
+// Return the correction level as a full lowercase name even if the encoder received a one-letter
+// abbreviation.
 fn level(Code code) -> text {
     match code.correction {
         0 { "low" }
@@ -33,6 +38,7 @@ fn level(Code code) -> text {
     }
 }
 
+// Test a module at zero-based column `x` and row `y`.
 fn dark(Code code, int x, int y) -> option<bool> {
     if x >= code.width || y >= code.width { return none(); }
     some(byte_at(code.modules, y * code.width + x) != 0)
@@ -40,8 +46,10 @@ fn dark(Code code, int x, int y) -> option<bool> {
 
 // Check the platform's raster limits before allocating rows or text.
 host fn dimensions(int edge) -> result<unit>;
+// Ask the host to construct a square image from RGBA pixels.
 host fn picture(int edge, bytes rgba) -> result<image>;
 
+// Check margin and scale arithmetic before allocating a square QR image.
 fn _layout(int width, int margin, int scale) -> result<int> {
     if margin > (~0 - width) / 2 { return err("QR layout too large"); }
     let side = width + margin * 2;
@@ -51,6 +59,7 @@ fn _layout(int width, int margin, int scale) -> result<int> {
     ok(edge)
 }
 
+// Render a square RGBA image with `margin` modules on each side and `scale` pixels per module.
 fn image(Code code, int margin, int scale, bool invert) -> result<image> {
     let edge = _layout(code.width, margin, scale)?;
     let black = buf.join([hex"000000ff"; scale], b"");
@@ -75,6 +84,7 @@ fn image(Code code, int margin, int scale, bool invert) -> result<image> {
     picture(edge, buf.join(rows, b""))
 }
 
+// Return scalable SVG markup with a nominal eight pixels per module.
 fn svg(Code code, int margin, bool invert) -> result<text> {
     let edge = int_text(_layout(code.width, margin, 8)?);
     let ink = if invert { "white" } else { "black" };
@@ -108,6 +118,7 @@ fn _block(bool top, bool bottom) -> text {
     " "
 }
 
+// Return a multiline text rendering that combines two vertical modules per terminal cell.
 fn unicode(Code code, int margin, bool invert) -> result<text> {
     let edge = _layout(code.width, margin, 1)?;
     let blank = _block(!invert, !invert);
@@ -137,8 +148,10 @@ fn unicode(Code code, int margin, bool invert) -> result<text> {
 
 // Grid detection runs on the same worker as symbol and text decoding.
 host fn rgb(image source) -> result<(int, int, bytes)>;
+// Decode the QR payload as text through the host.
 host fn as_text(bytes data) -> result<text>;
 
+// Scan an image and return each decoded payload as raw bytes.
 fn read_bytes(image source) -> result<list<bytes>> {
     let (width, height, pixels) = rgb(source)?;
     let mut messages = list<bytes>();
@@ -151,6 +164,7 @@ fn read_bytes(image source) -> result<list<bytes>> {
     ok(messages)
 }
 
+// Scan an image for QR symbols and decode each payload as UTF-8.
 fn read(image source) -> result<list<text>> {
     let mut messages = list<text>();
     for data in read_bytes(source)? {

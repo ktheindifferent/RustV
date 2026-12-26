@@ -4,6 +4,7 @@
 use std math;
 use std time;
 
+// Sign-extend a physical integer of the indicated width to 64 bits.
 fn _extend(int value, int width) -> i64 {
     if width==64 { return math.i64_from_bits(value); }
     let mask = (1 << width)-1;
@@ -12,11 +13,13 @@ fn _extend(int value, int width) -> i64 {
     math.i64_from_bits(low)
 }
 
+// Return a signed value's unsigned magnitude, including the negative limit.
 fn _magnitude(i64 value) -> int {
     let word = math.i64_bits(value);
     if value<0i64 { (~word)+1 } else { word }
 }
 
+// Convert a supported day offset into a calendar date.
 fn _civil(i64 days) -> result<text> {
     if days< -100000000i64 || days>100000000i64 { return err("invalid Parquet date"); }
     let epoch = _year_start(264370);
@@ -39,10 +42,12 @@ fn _civil(i64 days) -> result<text> {
     ok(label+"-"+_pad(month,2)+"-"+_pad(day+1,2))
 }
 
+// Render hours, minutes, seconds and fractional nanoseconds.
 fn _clock_text(int seconds, int nanos) -> text {
     _pad(seconds/3600,2)+":"+_pad((seconds/60)%60,2)+":"+_pad(seconds%60,2)+_fraction(nanos)
 }
 
+// Separate time ticks into whole seconds and a nanosecond remainder.
 fn _split_seconds(i64 ticks, int precision) -> (i64,int) {
     let scales = [1,1000,1000000,1000000000];
     let divisor = math.i64_from_bits(scales[precision]);
@@ -53,6 +58,7 @@ fn _split_seconds(i64 ticks, int precision) -> (i64,int) {
     (seconds,math.i64_bits(rest)*factor)
 }
 
+// Format a timestamp from day and clock components with its suffix.
 fn _timestamp(i64 ticks, int precision, text zone) -> result<text> {
     let (seconds,nanos) = _split_seconds(ticks,precision);
     if seconds< -8640000000000i64 || seconds>8640000000000i64 {
@@ -75,6 +81,7 @@ fn _timestamp(i64 ticks, int precision, text zone) -> result<text> {
     ok(_civil(day)?+"T"+_clock_text(math.i64_bits(clock),nanos)+suffix)
 }
 
+// Format a signed duration at the requested tick precision.
 fn _span(i64 ticks, int precision) -> text {
     let scales = [1,1000,1000000,1000000000];
     let divisor = scales[precision];

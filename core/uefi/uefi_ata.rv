@@ -15,6 +15,7 @@ const ATA_ERROR = 0x1ba0;
 const ATA_REPORT = 0x1bc0;
 const ATA_STOP = 0x1be0;
 
+// Return the entry address of the read-only ATA adapter.
 fn _ata_entry() -> int { ATA_ENTRY }
 
 // R12 holds two adjacent sectors, R14 the boot record, R15 the current
@@ -28,6 +29,7 @@ fn _ata_init(bool emulator) -> _Block {
     _relative(x, hex"e9", ATA_ISSUE)
 }
 
+// Emit the disk callback and dispatch its next request.
 fn _ata_call(int entry) -> _Block {
     let mut x = _Block(ATA_CALL, hex"4c893c244c8964240848c74424100004000048895c2418");
     x = _invoke(x, entry);
@@ -49,6 +51,7 @@ fn _ata_address(_Block block) -> _Block {
     x
 }
 
+// Generate the ATA command issue path including high address bytes.
 fn _ata_issue() -> _Block {
     let mut x = _Block(ATA_ISSUE, hex"baf6030000b002ee"); // 3f6, nIEN
     x = _emit(x, hex"baf60100004489f8ee31ed"); // drive/head, phase 0
@@ -61,6 +64,7 @@ fn _ata_issue() -> _Block {
     _relative(x, hex"e9", ATA_LOW)
 }
 
+// Emit the low address registers and start the selected ATA operation.
 fn _ata_low() -> _Block {
     // One sector per read. Zero the count and LBA for IDENTIFY.
     let mut x = _Block(ATA_LOW, hex"4c89f831c9663da0ec0f95c148c1e810");
@@ -97,6 +101,7 @@ fn _ata_wait() -> result<_Block> {
     ok(_Block(ATA_WAIT, b.build(112, 0xcc, [b.Patch(0, x.data), b.Patch(80, again.data)])?))
 }
 
+// Assemble transfer, timeout and completion blocks for the read path.
 fn _ata_transfer() -> result<list<b.Patch>> {
     let timeout = _relative(_Block(ATA_TIMEOUT, hex"bb02000000"), hex"e9", ATA_REPORT);
     let absent = _relative(_Block(ATA_ABSENT, hex"bb01000000"), hex"e9", ATA_REPORT);
@@ -111,8 +116,10 @@ fn _ata_transfer() -> result<list<b.Patch>> {
     ])
 }
 
+// Compute the relocated command issue address.
 fn _ata_port(int shift) -> int { ATA_ISSUE+shift }
 
+// Forward a disk report to the callback, clearing failed identification data.
 fn _ata_forward(int shift, int callback) -> _Block {
     let mut x = _Block(ATA_CALL+shift,hex"85db");
     x = _relative(x,hex"0f84",callback);
@@ -123,6 +130,7 @@ fn _ata_forward(int shift, int callback) -> _Block {
     _relative(x,hex"e9",callback)
 }
 
+// Assemble the parts of a read-only ATA loader.
 fn _ata_parts(int entry, bool emulator) -> result<list<b.Patch>> {
     let mut parts = [_part(_ata_init(emulator)), _part(_ata_call(entry))];
     for part in _ata_transfer()? { push(parts,part); }

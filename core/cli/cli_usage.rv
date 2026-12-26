@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std text as utf8;
 
+// Construct the parent invocation prefix for subcommand usage.
 fn _route(_Context ctx) -> text {
     let mut pieces = [ctx.bin];
     for arg in ctx.spec.args {
@@ -12,6 +13,7 @@ fn _route(_Context ctx) -> text {
     text_join(pieces, " ")
 }
 
+// List supplied argument names for a usage diagnostic.
 fn _given(_State state, bool pending_value) -> list<text> {
     let mut names = list<text>();
     for arg in state.order {
@@ -33,6 +35,7 @@ fn _given(_State state, bool pending_value) -> list<text> {
     names
 }
 
+// Render the usage line for this route with its required and selected arguments.
 fn _usage(_Context ctx, list<text> specific) -> text {
     let mut pieces = [ctx.route];
     let mut options = false;
@@ -69,14 +72,17 @@ fn _usage(_Context ctx, list<text> specific) -> text {
     text_join(pieces, " ")
 }
 
+// Format a command-line error with the help hint and exit status two.
 fn _failure(text problem) -> Diagnostic {
     Diagnostic("error: " + problem + "\n\nFor more information, try '--help'.\n", 2, true)
 }
 
+// Include the relevant usage line in the reported command-line problem.
 fn _issue(_Context ctx, text problem, list<text> shown) -> Diagnostic {
     _failure(problem + "\n\nUsage: " + _usage(ctx, shown))
 }
 
+// Quote empty choices and values whose whitespace would be ambiguous in a list.
 fn _show_choice(text value) -> text {
     if value == "" { return "\"\""; }
     for cp in utf8.codepoints(value) {
@@ -85,6 +91,7 @@ fn _show_choice(text value) -> text {
     value
 }
 
+// Format the possible values for an invalid or missing operand.
 fn _suggested_values(Argument arg) -> text {
     if list_len(arg.choices) == 0 { return ""; }
     let mut words = list<text>();
@@ -92,11 +99,13 @@ fn _suggested_values(Argument arg) -> text {
     "\n  [possible values: " + text_join(words, ", ") + "]"
 }
 
+// Report the switch and value placeholder when its required operand is missing.
 fn _missing_value(Argument arg) -> Diagnostic {
     _failure("a value is required for '" + _argument_label(arg) + "' but none was supplied" +
         _suggested_values(arg))
 }
 
+// Explain an invalid option value using a specific reason or the list of accepted values.
 fn _bad_value(Argument arg, text value, text detail) -> Diagnostic {
     let reason = if detail == "" { _suggested_values(arg) } else { ": " + detail };
     let mut problem = "invalid value '" + value + "' for '" + _argument_label(arg) + "'" + reason;
@@ -108,6 +117,7 @@ fn _bad_value(Argument arg, text value, text detail) -> Diagnostic {
     _failure(problem)
 }
 
+// Diagnose an unexpected switch and include a spelling suggestion when available.
 fn _unknown(_Context ctx, _State state, text word, list<path> argv, int next) -> Diagnostic {
     let mut reason = "unexpected argument '" + word + "' found";
     let mut shown = list<text>();
@@ -144,6 +154,7 @@ fn _unknown(_Context ctx, _State state, text word, list<path> argv, int next) ->
     _issue(ctx, reason, shown)
 }
 
+// Report an extra positional word in the context of the current command and trailing mode.
 fn _extra_operand(_Context ctx, _State state, text word) -> Diagnostic {
     if list_len(ctx.spec.children) > 0 {
         if state.trailing && (map_contains(ctx.children, word) || word == "help") {
@@ -160,10 +171,12 @@ fn _extra_operand(_Context ctx, _State state, text word) -> Diagnostic {
     _issue(ctx, "unexpected argument '" + word + "' found", list<text>())
 }
 
+// Diagnose an unrecognized subcommand and show the current usage.
 fn _unknown_child(_Context ctx, text word) -> Diagnostic {
     _issue(ctx, "unrecognized subcommand '" + word + "'", list<text>())
 }
 
+// List available choices when the command requires a subcommand.
 fn _missing_child(_Context ctx) -> Diagnostic {
     let mut names = list<text>();
     for cmd in ctx.spec.children {
@@ -177,6 +190,7 @@ fn _missing_child(_Context ctx) -> Diagnostic {
     _issue(ctx, problem, list<text>())
 }
 
+// Produce the successful version diagnostic for this command path.
 fn _version(_Context ctx) -> Diagnostic {
     Diagnostic(ctx.title + " " + ctx.spec.version + "\n", 0, false)
 }

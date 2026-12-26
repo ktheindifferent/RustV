@@ -19,21 +19,26 @@ eq struct Header(int machine, int bits, int subsystem, int base, int entry,
 eq struct Executable(private bytes file, private Header header, private list<Region> sections,
     private int fixups, private int length);
 
+// Prepare a little-endian field patch of the requested byte width.
 fn _field(int offset, int value, int width) -> b.Patch {
     // Callers check every size and address before assembling the header.
     b.Patch(offset, encoding.u64_le(value)[..width])
 }
 
+// Read a little-endian header integer with zero as the fallback.
 fn _read(bytes data, int at, int width) -> int {
     option_unwrap_or(encoding.read_uint_le(data, at, width), 0)
 }
 
+// Test whether a complete range fits without adding its endpoints.
 fn _within(int offset, int size, int capacity) -> bool {
     offset <= capacity && size <= capacity - offset
 }
 
+// Recognize positive powers of two for image alignment.
 fn _power(int n) -> bool { n > 0 && (n & (n - 1)) == 0 }
 
+// Map an RVA range to a file offset only inside both stored and mapped data.
 fn _bounds(int rva, int count, list<Region> regions) -> option<int> {
     for s in regions {
         if rva >= s.address && _within(rva - s.address, count, s.stored) &&
@@ -44,6 +49,7 @@ fn _bounds(int rva, int count, list<Region> regions) -> option<int> {
     none()
 }
 
+// Read a PE32 or PE32+ image of at most 128 MiB with up to 96 sections.
 fn parse(bytes data) -> result<Executable> {
     let n = buf.len(data);
     if n < 64 || n > LIMIT || data[..2] != b"MZ" { return err("invalid PE DOS header or file length"); }
@@ -118,14 +124,19 @@ fn parse(bytes data) -> result<Executable> {
     ok(Executable(data, info, sections, fixups, length))
 }
 
+// Read architecture, pointer width, subsystem, preferred base, entry RVA, file and section
+// alignment, and image and header sizes.
 fn header(Executable exe) -> Header { exe.header }
+// List the output regions in address order, including the file padding for each stored region.
 fn sections(Executable exe) -> list<Region> { exe.sections }
 
+// Translate the whole requested RVA range to a file offset, including ranges in the headers.
 fn offset(Executable exe, int address, int count) -> option<int> {
     if _within(address, count, exe.header.header_size) { return some(address); }
     _bounds(address, count, exe.sections)
 }
 
+// Return the sorted RVAs of up to 262,144 absolute pointer fixups.
 fn relocations(Executable exe) -> result<list<int>> {
     let mut locations = list<int>();
     if exe.length == 0 { return ok(locations); }
@@ -164,6 +175,7 @@ fn relocations(Executable exe) -> result<list<int>> {
     ok(ordered)
 }
 
+// Sort relocation locations and encode blocks by 4 KiB page.
 fn _reloc_data(list<int> locations) -> result<bytes> {
     if list_len(locations) > 262144 { return err("too many base relocations"); }
     let ordered = sorted_by(locations, |value| value);
@@ -193,6 +205,7 @@ fn _reloc_data(list<int> locations) -> result<bytes> {
     ok(buf.join(out, b""))
 }
 
+// Encode one PE section header with its name, sizes, offsets and flags.
 fn _section(Section section, int stored, int offset, bool directory) -> result<bytes> {
     let name = encoding.bytes(section.name);
     if name == b"" || buf.len(name) > 8 || buf.contains(name, 0) {

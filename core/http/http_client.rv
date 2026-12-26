@@ -14,20 +14,33 @@ struct Call(private text method, private url.Value address, private map<text,tex
 struct Response(int status, text body, private list<(text,text)> fields);
 struct _Wire(text method, text hostname, int port, bool secure, bytes head, bytes body);
 
+// Ask the HTTP adapter whether a field name is a valid token.
 host fn valid_name(text name) -> bool;
+// Check whether callers may set the requested header directly.
 host fn allowed_header(text name) -> result<bool>;
+// Check a parsed target against the client credentials and transport requirements.
 host fn check_target(url.Value value, bool anonymous, bool secure) -> result<unit>;
+// Extract the HTTP peer and request target details from the parsed URL.
 host fn peer(url.Value value) -> (text,text,text,int,bool);
+// Append an encoded query parameter to the URL.
 host fn with_query(url.Value value, text name, text data) -> url.Value;
+// Encode name and value pairs for a form request body.
 host fn form_data(list<(text,text)> fields) -> text;
+// Find the target associated with a relation in an HTTP Link field.
 host fn link_target(text value, text relation) -> option<text>;
+// Read the response fields from an open HTTP stream.
 host fn fields(http.Stream stream) -> list<(text,text)>;
+// Send a prepared request using the selected client and response size limit.
 host fn open_request(http.Client client, _Wire wire, int maximum) -> result<http.Stream>;
+// Start a bounded GET using the prepared request and millisecond timeout.
 host fn start_get(_Wire wire, int maximum, int timeout_ms) -> result<http.Stream,(text,bool)>;
+// Decode response bytes with replacement of invalid UTF-8 sequences.
 host fn read_lossy(bytes data) -> text;
+// Calculate the retry delay from the selected policy, status and parsed retry fields.
 host fn retry_delay(int status, bool all_errors, int delay, option<int> now,
     option<text> after, option<text> remaining, option<text> reset) -> option<int>;
 
+// Prepare a reusable request, uppercasing its method and removing any URL fragment.
 fn request(text method, text address) -> result<Call> {
     if !valid_name(method) { return err("invalid HTTP method"); }
     let value = url.parse(address)?;
@@ -35,11 +48,13 @@ fn request(text method, text address) -> result<Call> {
     ok(Call(text.upper(method),value,map<text,text>(),none()))
 }
 
+// Append a query pair using UTF-8 form encoding.
 fn query(mut Call call, text name, text value) -> Call {
     call.address = with_query(call.address,name,value);
     call
 }
 
+// Check the bytes of a request header value before passing it to the client.
 fn _header_text(text value) -> bool {
     let data = encoding.bytes(value);
     for i in 0..buf.len(data) {
@@ -49,6 +64,8 @@ fn _header_text(text value) -> bool {
     true
 }
 
+// Replace a header by name, ignoring case. Invalid names, invalid values and transport settings
+// such as `Host` and `Content-Length` fail.
 fn set_header(mut Call call, text name, text value) -> result<Call> {
     if !valid_name(name) { return err("invalid HTTP header name"); }
     let key = text.ascii_lower(name);
@@ -58,27 +75,33 @@ fn set_header(mut Call call, text name, text value) -> result<Call> {
     ok(call)
 }
 
+// Attach a request body and its media type to a call.
 fn _content(mut Call call, bytes data, text media) -> Call {
     call.content = some((data,media));
     call
 }
 
+// Replace the request body with bytes. The default media type is `application/octet-stream`.
 fn bytes_body(Call call, bytes body) -> Call {
     _content(call,body,"application/octet-stream")
 }
 
+// Replace the body with UTF-8 text. The default media type is `text/plain; charset=utf-8`.
 fn text_body(Call call, text body) -> Call {
     _content(call,encoding.bytes(body),"text/plain; charset=utf-8")
 }
 
+// Encode ordered name and value pairs as `application/x-www-form-urlencoded`.
 fn form_body(Call call, list<(text,text)> fields) -> Call {
     _content(call,encoding.bytes(form_data(fields)),"application/x-www-form-urlencoded")
 }
 
+// Replace the request body with the compact bytes from json.encode_record.
 fn json_body<T: json>(Call call, T value) -> result<Call> {
     ok(_content(call,encoding.bytes(json.encode_record(value)?),"application/json"))
 }
 
+// Consume the unread body and decode it with the same field paths and errors as json.decode.
 fn read_json<T: json>(http.Stream stream) -> result<T> {
     json.decode::<T>(http.read_text(stream)?)
 }
@@ -108,10 +131,12 @@ fn _prepare(Call call) -> result<_Wire> {
     ok(_Wire(call.method,hostname,port,secure,encoding.bytes(head),body))
 }
 
+// Send a request and return a shared response cursor after the headers arrive.
 fn open(http.Client client, Call call, int maximum_bytes) -> result<http.Stream> {
     open_request(client,_prepare(call)?,maximum_bytes)
 }
 
+// Send the request and read a bounded UTF-8 response.
 fn send(http.Client client, Call call, int maximum_bytes) -> result<Response> {
     let stream = open(client,call,maximum_bytes)?;
     ok(Response(stream.status,http.read_text(stream)?,fields(stream)))
@@ -125,20 +150,24 @@ fn _visible(text value) -> option<text> {
     some(value)
 }
 
+// Return the first field whose name matches without regard to ASCII case.
 fn _first(list<(text,text)> entries, text name) -> option<text> {
     let key = text.ascii_lower(name);
     for (field,value) in entries { if field==key { return some(value); } }
     none()
 }
 
+// Look up one response header by name, ignoring case.
 fn header(Response response, text name) -> option<text> {
     _visible(_first(response.fields,name)?)
 }
 
+// Read the first header value as text by case-insensitive name.
 fn stream_header(http.Stream stream, text name) -> option<text> {
     _visible(_first(fields(stream),name)?)
 }
 
+// Get all text values of one header in order. A missing name gives an empty list.
 fn header_values(http.Stream stream, text name) -> list<text> {
     let key = text.ascii_lower(name);
     let mut out = list<text>();
@@ -148,6 +177,7 @@ fn header_values(http.Stream stream, text name) -> list<text> {
     out
 }
 
+// Find the first matching target in the response’s Link headers.
 fn link(Response response, text relation) -> option<text> {
     for (name,value) in response.fields {
         if name=="link" {
@@ -158,11 +188,13 @@ fn link(Response response, text relation) -> option<text> {
     none()
 }
 
+// Retrieve a retry header, treating an unusable field separately from an absent one.
 fn _retry_field(list<(text,text)> entries, text name) -> option<text> {
     let raw = _first(entries,name)?;
     some(option_unwrap_or(_visible(raw),""))
 }
 
+// Select the applicable status and header policy to determine the next retry delay.
 fn _retry(int status, list<(text,text)> entries, bool all_errors, int delay,
           option<int> now) -> option<int> {
     if all_errors {
@@ -176,16 +208,19 @@ fn _retry(int status, list<(text,text)> entries, bool all_errors, int delay,
         _retry_field(entries,"x-ratelimit-remaining"),_retry_field(entries,"x-ratelimit-reset"))
 }
 
+// Read the current Unix time in whole seconds if the clock is available.
 fn _now() -> option<int> {
     let ok(ms) = time.unix_ms() else { return none(); };
     some(ms/1000)
 }
 
+// Convert seconds to milliseconds and reject multiplication overflow.
 fn _millis(int seconds) -> result<int> {
     if seconds > ~0 / 1000 { return err("request interval is too large"); }
     ok(seconds * 1000)
 }
 
+// Prepare a GET with the supplied headers and apply the read budget, timeout and retry settings.
 fn _get(text address, map<text,text> headers, int limit, mut int retries,
         int delay, int timeout, bool all_errors) -> result<Response> {
     let mut call = request("GET",address)?;
@@ -234,14 +269,17 @@ fn _get(text address, map<text,text> headers, int limit, mut int retries,
     }
 }
 
+// Request a bounded UTF-8 body and retain the response status and headers.
 fn get(text address, map<text,text> headers, int limit) -> result<Response> {
     _get(address,headers,limit,0,2,60,false)
 }
 
+// Retry a bounded text request up to three times for transient failures.
 fn get_retry(text address, map<text,text> headers, int limit) -> result<Response> {
     _get(address,headers,limit,3,2,60,false)
 }
 
+// Retry transport failures and any HTTP status of 400 or higher with explicit timing.
 fn get_retry_all(text address, map<text,text> headers, int limit, int retries,
                  int delay_seconds, int timeout_seconds) -> result<Response> {
     _get(address,headers,limit,retries,delay_seconds,timeout_seconds,true)
@@ -287,10 +325,12 @@ fn _follow(text address, text accept, int limit, int timeout_ms, bool public_get
     }
 }
 
+// Download an anonymous HTTP or HTTPS response as bytes within one overall deadline.
 fn get_public_bytes(text address, text accept, int limit, int timeout_ms) -> result<bytes> {
     _follow(address,accept,limit,timeout_ms,true)
 }
 
+// Download a URL as text within 60 seconds, following up to ten redirects.
 fn get_text(text url) -> result<text> {
     ok(read_lossy(_follow(url,"*/*",~0,60000,false)?))
 }

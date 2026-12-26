@@ -5,8 +5,10 @@ use native;
 
 copy struct Writer(int size, bool failed);
 
+// Create a cursor at offset zero. No bytes are cleared.
 fn writer() -> Writer { Writer(0,false) }
 
+// Append a complete view. An overlapping source works like `native.copy`.
 fn write_bytes(native.Buffer out, mut Writer w, native.View data) -> Writer {
     if w.failed { return w; }
     let n = native.length(data);
@@ -15,6 +17,7 @@ fn write_bytes(native.Buffer out, mut Writer w, native.View data) -> Writer {
     w
 }
 
+// Append one value from 0 through 255.
 fn write_byte(native.Buffer out, mut Writer w, int byte) -> Writer {
     if w.failed { return w; }
     if byte > 255 || !native.put_u8(out,w.size,byte) { w.failed = true; return w; }
@@ -22,6 +25,7 @@ fn write_byte(native.Buffer out, mut Writer w, int byte) -> Writer {
     w
 }
 
+// Write an unsigned integer in base 2 through 36 with lowercase digits.
 fn write_number(native.Buffer out, mut Writer w, mut int value, int base, int width) -> Writer {
     if w.failed { return w; }
     if base < 2 || base > 36 || width > 64 { w.failed = true; return w; }
@@ -42,6 +46,7 @@ fn write_number(native.Buffer out, mut Writer w, mut int value, int base, int wi
     w
 }
 
+// Borrow the committed prefix of a view.
 fn written(native.View data, Writer w) -> native.View {
     if w.failed { return native.slice(data,0,0); }
     native.slice(data,0,w.size)
@@ -52,6 +57,7 @@ fn written(native.View data, Writer w) -> native.View {
 copy struct SerialEvent(bool opened, bool more, option<int> data, int errors);
 copy struct SerialReply(Writer output, bool more, option<int> status);
 
+// Decode a serial adapter word for startup, output continuation or UART input.
 fn serial_event(int value) -> option<SerialEvent> {
     if value < 2 { return some(SerialEvent(value == 0,value == 1,none(),0)); }
     if value < 256 || value > 8191 { return none(); }
@@ -61,10 +67,13 @@ fn serial_event(int value) -> option<SerialEvent> {
     some(SerialEvent(false,false,data,value >> 9))
 }
 
+// Send the written prefix and wait for input. The prefix may be empty.
 fn serial_wait(Writer output) -> SerialReply { SerialReply(output,false,none()) }
 
+// Send a nonempty prefix, then call back with `more` set.
 fn serial_more(Writer output) -> SerialReply { SerialReply(output,true,none()) }
 
+// Send the final prefix, drain transmission and stop with a status between 0 and 127.
 fn serial_exit(Writer output, int status) -> SerialReply { SerialReply(output,false,some(status)) }
 
 // A failed or oversized write cannot send a partial application message.

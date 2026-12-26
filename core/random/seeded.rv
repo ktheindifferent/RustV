@@ -2,13 +2,16 @@
 // Stateless sampling and noise for native, compiled web and playground use.
 use std math;
 
+// Return the 64-bit SplitMix64 value at a zero-based index.
 fn int_at(int seed, int index) -> int { _draw(seed, index) }
 
+// Return an `f32` from zero up to but excluding one.
 fn unit_at(int seed, int index) -> f32 {
     // Exactly 24 bits so rounding never produces 1.0.
     math.from_int(_draw(seed, index) >> 40) / 16777216.0
 }
 
+// Return a uniformly bounded draw in `some` or `none()` for a zero limit.
 fn below_at(int seed, int index, int limit) -> option<int> {
     if limit == 0 { return none(); }
     some(_below(seed, index, limit))
@@ -46,6 +49,7 @@ fn _order(int size, int count, int seed) -> list<int> {
 // allow doubling even the largest finite f32 for subsequent octaves.
 copy struct _Axis(int low, int high, f64 blend);
 
+// Find adjacent lattice coordinates and a smoothed interpolation weight.
 fn _axis(f64 point, int period) -> _Axis {
     let cell = math.floor64(point);
     let first = math.saturating_int64(math.rem_euclid64(cell, math.real(period)));
@@ -53,22 +57,26 @@ fn _axis(f64 point, int period) -> _Axis {
     _Axis(first, (first + 1) % period, f * f * (3f64 - 2f64 * f))
 }
 
+// Blend neighboring seeded values along one lattice row.
 fn _row(int seed, _Axis x, int y) -> f64 {
     let a = math.widen(unit_at(seed, (y << 32) | x.low));
     let b = math.widen(unit_at(seed, (y << 32) | x.high));
     a * (1f64 - x.blend) + b * x.blend
 }
 
+// Interpolate across both axes of a seeded noise field.
 fn _field(int seed, f64 x, f64 y, int width, int height) -> f64 {
     let column = _axis(x, width);
     let row = _axis(y, height);
     _row(seed, column, row.low) * (1f64 - row.blend) + _row(seed, column, row.high) * row.blend
 }
 
+// Return smooth two-dimensional value noise between zero and one.
 fn noise(int seed, f32 x, f32 y) -> f32 {
     math.narrow(_field(seed, math.widen(x), math.widen(y), 4294967296, 4294967296))
 }
 
+// Wrap the lattice every `columns` and `rows` cells.
 fn tile_noise(int seed, f32 x, f32 y, int columns, int rows) -> result<f32> {
     if columns == 0 || columns > 4294967296 || rows == 0 || rows > 4294967296 {
         return err("random.tile_noise periods must be between 1 and 4294967296");
@@ -79,6 +87,8 @@ fn tile_noise(int seed, f32 x, f32 y, int columns, int rows) -> result<f32> {
     ok(math.narrow(_field(seed, math.widen(x), math.widen(y), columns, rows)))
 }
 
+// Average 1 to 12 layers of value noise. Each new layer uses the next seed, doubles the
+// frequency and halves the weight.
 fn fractal_noise(int seed, f32 x, f32 y, int layers) -> result<f32> {
     if layers == 0 || layers > 12 { return err("random.fractal_noise needs 1 to 12 layers"); }
     if !math.finite(x) || !math.finite(y) {

@@ -4,21 +4,26 @@
 use native;
 use std math;
 
+// Present retained samples and new input together to a reader.
 host fn _audio_window<T>(bytes prefix, bytes input, fn(native.View) -> T read) -> T;
+// Allocate and initialize the streaming conversion table.
 host fn _audio_table(fn(native.Buffer) -> bool init) -> result<bytes>;
 
 struct _Recording(SdlAudioSpec input, SdlAudioSpec output, int limit, int mib, bytes tail, int origin);
 
+// Initialize a streaming converter with empty sample history.
 fn audio_stream(AudioSpec input, AudioSpec output, int limit, int mib) -> result<_Recording> {
     ok(_Recording(_audio_layout(input)?, _audio_layout(output)?, limit, mib, _copied(b""), 0))
 }
 
+// Enforce both the audio memory budget and stream block limit.
 fn _block(_Recording state, int size) -> result<unit> {
     _audio_limit(size, state.mib)?;
     if size > state.limit { return err(f"SDL audio block exceeds {state.limit} bytes"); }
     ok(())
 }
 
+// Convert one audio window and return its samples and next state.
 fn _convert_block(_Recording state, native.View src, SdlAudioBatch batch, bool finish)
     -> result<(bytes, _Recording)> {
     let from = state.input;
@@ -37,6 +42,7 @@ fn _convert_block(_Recording state, native.View src, SdlAudioBatch batch, bool f
     ok((samples, _Recording(from, to, state.limit, state.mib, tail, batch.next)))
 }
 
+// Account for new input and dispatch a streaming or final conversion.
 fn _advance_audio(_Recording state, bytes data, bool finish) -> result<(bytes, _Recording)> {
     let length = _byte_count(data);
     _block(state, length)?;
@@ -48,14 +54,17 @@ fn _advance_audio(_Recording state, bytes data, bool finish) -> result<(bytes, _
     _audio_window(state.tail, data, |src| _convert_block(state, src, batch, finish))
 }
 
+// Advance the audio stream without flushing its remaining history.
 fn push_audio(_Recording state, bytes data) -> result<(bytes, _Recording)> {
     _advance_audio(state, data, false)
 }
 
+// Flush the audio stream by submitting an empty final block.
 fn finish_audio(_Recording state) -> result<(bytes, _Recording)> {
     _advance_audio(state, _copied(b""), true)
 }
 
+// Validate the channel map and reorder interleaved audio samples.
 fn remap_audio(bytes data, AudioSpec spec, list<i64> channels, int mib) -> result<bytes> {
     let layout = _audio_layout(spec)?;
     let count = layout.channels;

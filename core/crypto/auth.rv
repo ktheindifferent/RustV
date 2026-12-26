@@ -8,20 +8,24 @@ type _Tag256 = array<u8, 32>;
 type _KeyBlock = array<u8, 64>;
 struct _Mac256(_Sha256 inner, _Sha256 outer);
 
+// Widen one byte for the SHA-256 input callback.
 fn _mac_int(u8 value) -> int { option_unwrap_or(to_int(value), 0) }
 
+// Prepare the inner and outer SHA-256 states for HMAC from a normalized key block.
 fn _mac_prepare(_KeyBlock block) -> _Mac256 {
     let inner = _sha256_feed(_sha256_start(), 64, |i| _mac_int(block[i] ^ 0x36u8));
     let outer = _sha256_feed(_sha256_start(), 64, |i| _mac_int(block[i] ^ 0x5cu8));
     _Mac256(inner, outer)
 }
 
+// Pad a 32-byte tag into a key block for the next HMAC operation.
 fn _mac_tag_key(_Tag256 tag) -> _Mac256 {
     let mut block = array[0u8; 64];
     for i in 0..32 { block[i] = tag[i]; }
     _mac_prepare(block)
 }
 
+// Normalize the HMAC key to one block, hashing a key longer than the block size.
 fn _mac_key(bytes key) -> _Mac256 {
     let n = buf.len(key);
     if n > 64 {
@@ -33,17 +37,20 @@ fn _mac_key(bytes key) -> _Mac256 {
     _mac_prepare(block)
 }
 
+// Finish the inner hash and feed its digest into the prepared outer state.
 fn _mac_final(_Sha256 inner, _Sha256 outer) -> _Tag256 {
     let tag = _sha256_bytes(inner);
     _sha256_bytes(_sha256_feed(outer, 32, |i| _mac_int(tag[i])))
 }
 
+// Compute the HMAC-SHA-256 tag for one message using the supplied key.
 fn _mac_tag(bytes key, bytes data) -> _Tag256 {
     let pads = _mac_key(key);
     let inner = _sha256_feed(pads.inner, buf.len(data), |i| byte_at(data, i));
     _mac_final(inner, pads.outer)
 }
 
+// Compute a 32-byte authentication tag over the exact input bytes using the shared key.
 fn hmac_sha256(bytes key, bytes data) -> bytes {
     let tag = _mac_tag(key, data);
     let mut out = list<int>();
@@ -56,6 +63,7 @@ fn verify_hmac_sha256(bytes key, bytes data, bytes tag, fn(bytes, bytes) -> bool
     buf.len(tag) == 32 && equal(hmac_sha256(key, data), tag)
 }
 
+// Derive 1 through 8,160 bytes from input key material with HKDF-SHA256.
 fn hkdf_sha256(bytes secret, bytes salt, bytes context, int count) -> result<bytes> {
     if count == 0 || count > 255*32 {
         return err("HKDF-SHA256 length must be between 1 and 8160 bytes");

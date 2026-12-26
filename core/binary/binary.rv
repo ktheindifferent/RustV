@@ -8,13 +8,16 @@ struct Reader(bytes data, int offset, int end);
 struct Read<T>(T value, Reader rest);
 eq struct Error(int offset, text code);
 
+// Start at byte zero with the entire input available.
 fn reader(bytes data) -> Reader { Reader(data, 0, buf.len(data)) }
 
+// Count the bytes until the exclusive end. An empty or malformed reader reports zero.
 fn remaining(Reader input) -> int {
     if input.offset > input.end || input.end > buf.len(input.data) { return 0; }
     input.end - input.offset
 }
 
+// Advance by a checked byte count without copying the underlying data.
 fn skip(Reader input, int count) -> result<Reader, Error> {
     if input.offset > input.end || input.end > buf.len(input.data) {
         return err(Error(input.offset, "bounds"));
@@ -23,22 +26,27 @@ fn skip(Reader input, int count) -> result<Reader, Error> {
     ok(Reader(input.data, input.offset + count, input.end))
 }
 
+// Check that a valid reader has consumed its last byte.
 fn finish(Reader input) -> result<unit, Error> {
     let valid = skip(input, 0)?;
     if valid.offset != valid.end { return err(Error(valid.offset, "trailing")); }
     ok(())
 }
 
+// Return a reader limited to the next `size` bytes.
 fn section(Reader input, int size) -> result<Read<Reader>, Error> {
     let rest = skip(input, size)?;
     ok(Read(Reader(input.data, input.offset, rest.offset), rest))
 }
 
+// Copy exactly `size` bytes into a byte value and return it with the next reader.
 fn take(Reader input, int size) -> result<Read<bytes>, Error> {
     let rest = skip(input, size)?;
     ok(Read(input.data[input.offset..rest.offset], rest))
 }
 
+// Consume an exact byte prefix. If enough bytes are present, a mismatch identifies the first
+// differing byte.
 fn expect(Reader input, bytes prefix) -> result<Reader, Error> {
     let size = buf.len(prefix);
     let rest = skip(input, size)?;
@@ -49,11 +57,13 @@ fn expect(Reader input, bytes prefix) -> result<Reader, Error> {
     ok(rest)
 }
 
+// Read one unsigned value from 0 through 255. An empty reader gives a `short` error.
 fn byte(Reader input) -> result<Read<int>, Error> {
     let rest = skip(input, 1)?;
     ok(Read(byte_at(input.data, input.offset), rest))
 }
 
+// Read one to eight bytes as an unsigned integer.
 fn uint(Reader input, int width, bool little) -> result<Read<int>, Error> {
     if width == 0 || width > 8 { return err(Error(input.offset, "width")); }
     let rest = skip(input, width)?;
@@ -85,6 +95,7 @@ fn varint(Reader input) -> result<Read<int>, Error> {
     }
 }
 
+// Read a ZigZag-encoded signed integer from an unsigned LEB128 value.
 fn signed(Reader input) -> result<Read<i64>, Error> {
     let part = varint(input)?;
     let half = option_unwrap_or(to_i64(part.value >> 1), 0i64);
@@ -92,12 +103,15 @@ fn signed(Reader input) -> result<Read<i64>, Error> {
     ok(Read(value, part.rest))
 }
 
+// Read an unsigned LEB128 length, reject lengths above `limit` and return a section of that
+// size.
 fn frame(Reader input, int limit) -> result<Read<Reader>, Error> {
     let length = varint(input)?;
     if length.value > limit { return err(Error(input.offset, "limit")); }
     section(length.rest, length.value)
 }
 
+// Read a length-prefixed frame and decode its contents as strict UTF-8.
 fn string(Reader input, int limit) -> result<Read<text>, Error> {
     let part = frame(input, limit)?;
     let start = part.value.offset;
@@ -106,6 +120,7 @@ fn string(Reader input, int limit) -> result<Read<text>, Error> {
     ok(Read(buf.utf8_lossy(value), part.rest))
 }
 
+// Encode an unsigned value in the requested byte width and order.
 fn pack_uint(int value, int width, bool little) -> result<bytes, Error> {
     if width == 0 || width > 8 { return err(Error(0, "width")); }
     if width < 8 && (value >> (8 * width)) != 0 { return err(Error(0, "overflow")); }
@@ -117,6 +132,7 @@ fn pack_uint(int value, int width, bool little) -> result<bytes, Error> {
     ok(option_unwrap_or(buf.from_octets(out), b""))
 }
 
+// Encode an unsigned integer in one to ten bytes of canonical LEB128.
 fn pack_varint(mut int value) -> bytes {
     let mut out = list<int>();
     while value >= 128 {
@@ -127,6 +143,7 @@ fn pack_varint(mut int value) -> bytes {
     option_unwrap_or(buf.from_octets(out), b"")
 }
 
+// Apply ZigZag encoding to an `i64` and pack the result as an unsigned variable-length integer.
 fn pack_signed(i64 value) -> bytes {
     let n = math.magnitude(value);
     // Subtract before doubling so the most negative i64 also fits.
@@ -134,6 +151,7 @@ fn pack_signed(i64 value) -> bytes {
     pack_varint(n * 2)
 }
 
+// Prefix a byte payload with its length in unsigned LEB128.
 fn pack_frame(bytes payload) -> bytes {
     buf.concat(pack_varint(buf.len(payload)), payload)
 }
@@ -143,6 +161,7 @@ fn pack_frame(bytes payload) -> bytes {
 struct Layout<T: send>(int width, fn(Reader) -> result<Read<T>, Error> load, fn(T) -> result<bytes, Error> store);
 struct Mapping<A: send, B: send>(fn(A) -> B unpack, fn(B) -> A pack);
 
+// Read one value at the reader's current position.
 fn read_layout<T: send>(Reader input, Layout<T> layout) -> result<Read<T>, Error> {
     let part = section(input, layout.width)?;
     let item = layout.load(part.value)?;
@@ -152,16 +171,19 @@ fn read_layout<T: send>(Reader input, Layout<T> layout) -> result<Read<T>, Error
     ok(Read(item.value, part.rest))
 }
 
+// Encode one value and reject a store callback that writes a different size from the layout.
 fn write_layout<T: send>(Layout<T> layout, T value) -> result<bytes, Error> {
     let data = layout.store(value)?;
     if buf.len(data) != layout.width { return err(Error(0, "layout")); }
     ok(data)
 }
 
+// Represent exactly the requested number of bytes.
 fn bytes_layout(int width) -> Layout<bytes> {
     Layout(width, |input: Reader| take(input, width), |data: bytes| ok(data))
 }
 
+// Place the left field immediately before the right field and work with a tuple of their values.
 fn pair_layout<A: send, B: send>(Layout<A> left, Layout<B> right) -> result<Layout<(A, B)>, Error> {
     let width = option_ok_or(math.checked_add(left.width, right.width), Error(0, "overflow"))?;
     let out: Layout<(A, B)> = Layout(width, |input: Reader| {
@@ -176,6 +198,7 @@ fn pair_layout<A: send, B: send>(Layout<A> left, Layout<B> right) -> result<Layo
     ok(out)
 }
 
+// Repeat a layout a fixed number of times without a length prefix.
 fn list_layout<T: send>(Layout<T> element, int count) -> result<Layout<list<T>>, Error> {
     if element.width == 0 && count != 0 { return err(Error(0, "width")); }
     let width = option_ok_or(math.checked_mul(element.width, count), Error(0, "overflow"))?;
@@ -197,6 +220,7 @@ fn list_layout<T: send>(Layout<T> element, int count) -> result<Layout<list<T>>,
     ok(out)
 }
 
+// Apply a mapping to a layout without changing its width, field order or encoding.
 fn map_layout<A: send, B: send>(Layout<A> base, Mapping<A, B> convert) -> Layout<B> {
     Layout(base.width, |input: Reader| {
         let part = read_layout(input, base)?;
@@ -212,6 +236,7 @@ fn twos(Reader input, int width, bool little) -> result<Read<i64>, Error> {
     ok(Read(math.i64_from_bits(item.value << shift) >> shift, item.rest))
 }
 
+// Write an `i64` using the chosen number of bytes.
 fn pack_twos(i64 value, int width, bool little) -> result<bytes, Error> {
     if width == 0 || width > 8 { return err(Error(0, "width")); }
     let shift = (8 - width) * 8;
@@ -221,6 +246,7 @@ fn pack_twos(i64 value, int width, bool little) -> result<bytes, Error> {
     pack_uint(raw >> shift, width, little)
 }
 
+// One byte with type `u8`.
 fn u8_layout() -> Layout<u8> {
     Layout(1, |input: Reader| {
         let part = uint(input, 1, false)?;
@@ -229,6 +255,7 @@ fn u8_layout() -> Layout<u8> {
     }, |value: u8| pack_uint(option_unwrap_or(to_int(value), 0), 1, false))
 }
 
+// One byte with type `i8`.
 fn i8_layout() -> Layout<i8> {
     Layout(1, |input: Reader| {
         let part = twos(input, 1, false)?;
@@ -237,6 +264,7 @@ fn i8_layout() -> Layout<i8> {
     }, |value: i8| pack_twos(option_unwrap_or(to_i64(value), 0i64), 1, false))
 }
 
+// Two bytes with type `u16` in the selected order.
 fn u16_layout(bool little) -> Layout<u16> {
     Layout(2, |input: Reader| {
         let part = uint(input, 2, little)?;
@@ -245,6 +273,7 @@ fn u16_layout(bool little) -> Layout<u16> {
     }, |value: u16| pack_uint(option_unwrap_or(to_int(value), 0), 2, little))
 }
 
+// Two bytes with type `i16` in the selected order.
 fn i16_layout(bool little) -> Layout<i16> {
     Layout(2, |input: Reader| {
         let part = twos(input, 2, little)?;
@@ -253,6 +282,7 @@ fn i16_layout(bool little) -> Layout<i16> {
     }, |value: i16| pack_twos(option_unwrap_or(to_i64(value), 0i64), 2, little))
 }
 
+// Four bytes with type `u32` in the selected order.
 fn u32_layout(bool little) -> Layout<u32> {
     Layout(4, |input: Reader| {
         let part = uint(input, 4, little)?;
@@ -261,6 +291,7 @@ fn u32_layout(bool little) -> Layout<u32> {
     }, |value: u32| pack_uint(option_unwrap_or(to_int(value), 0), 4, little))
 }
 
+// Four bytes with type `i32` in the selected order.
 fn i32_layout(bool little) -> Layout<i32> {
     Layout(4, |input: Reader| {
         let part = twos(input, 4, little)?;
@@ -269,14 +300,17 @@ fn i32_layout(bool little) -> Layout<i32> {
     }, |value: i32| pack_twos(option_unwrap_or(to_i64(value), 0i64), 4, little))
 }
 
+// Eight unsigned bytes with RustV type `int`, including on 32-bit targets.
 fn int_layout(bool little) -> Layout<int> {
     Layout(8, |input: Reader| uint(input, 8, little), |value: int| pack_uint(value, 8, little))
 }
 
+// Eight signed bytes with type `i64`.
 fn i64_layout(bool little) -> Layout<i64> {
     Layout(8, |input: Reader| twos(input, 8, little), |value: i64| pack_twos(value, 8, little))
 }
 
+// Four bytes representing the IEEE 754 binary32 bits of an `f32`.
 fn f32_layout(bool little) -> Layout<f32> {
     Layout(4, |input: Reader| {
         let part = uint(input, 4, little)?;
@@ -285,6 +319,7 @@ fn f32_layout(bool little) -> Layout<f32> {
     }, |value: f32| pack_uint(math.bits(value), 4, little))
 }
 
+// Eight bytes representing the IEEE 754 binary64 bits of an `f64`.
 fn f64_layout(bool little) -> Layout<f64> {
     Layout(8, |input: Reader| {
         let part = uint(input, 8, little)?;
@@ -299,12 +334,14 @@ fn f64_layout(bool little) -> Layout<f64> {
 struct Pending(int offset, int shift, int size, int filled, list<bytes> parts, option<Error> error);
 struct Decoder<T: send>(int width, int limit, fn(Reader) -> result<Read<T>, Error> load, Pending pending, list<T> items);
 
+// Start a stream of fixed-width values with a given layout.
 fn decoder<T: send>(Layout<T> layout) -> result<Decoder<T>, Error> {
     if layout.width == 0 { return err(Error(0, "width")); }
     let state = Pending(0, 0, layout.width, 0, [], none());
     ok(Decoder(layout.width, layout.width, layout.load, state, list<T>()))
 }
 
+// Start a stream of length-prefixed byte buffers compatible with `pack_frame`.
 fn frame_decoder(int limit) -> Decoder<bytes> {
     let state = Pending(0, 0, 0, 0, [], none());
     Decoder(0, limit, |input: Reader| take(input, remaining(input)), state, list<bytes>())
@@ -338,6 +375,7 @@ fn _parts_valid(Pending state) -> bool {
     left == 0
 }
 
+// Consume a chunk and return the updated decoder.
 fn feed<T: send>(mut Decoder<T> stream, bytes chunk) -> Decoder<T> {
     stream.items = list<T>();
     if let some(_) = stream.pending.error { return stream; }
@@ -426,6 +464,8 @@ fn feed<T: send>(mut Decoder<T> stream, bytes chunk) -> Decoder<T> {
     stream
 }
 
+// Report the first stream error or `short` at the first missing byte if a record, frame or
+// prefix is incomplete.
 fn finish_stream<T: send>(Decoder<T> stream) -> result<unit, Error> {
     if let some(problem) = stream.pending.error { return err(problem); }
     if !_pending_valid(stream.width, stream.limit, stream.pending) {

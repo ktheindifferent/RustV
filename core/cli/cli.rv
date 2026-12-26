@@ -24,6 +24,7 @@ struct Command(
     private bool needs_command, private int width, private option<int> fixed_width
 );
 
+// Initialize an argument with its value kind, spellings and default parsing settings.
 fn _argument(_Kind kind, text name, text short, text label, text help, bool positional) -> Argument {
     let names = list<text>();
     Argument(kind, name, short, label, help, positional, none(), false, false, false, none(),
@@ -32,161 +33,209 @@ fn _argument(_Kind kind, text name, text short, text label, text help, bool posi
         false, false, false, false, false, none())
 }
 
+// Declare a boolean switch with a long name and an optional short spelling.
 fn flag(text name, text short, text help) -> Argument {
     _argument(_Kind::Flag, name, short, "", help, false)
 }
 
+// Declare a switch whose occurrences accumulate, including clustered short forms such as `-vv`.
 fn count(text name, text short, text help) -> Argument {
     _argument(_Kind::Count, name, short, "", help, false)
 }
 
+// Declare a named text option with a value label for help.
 fn value(text name, text short, text label, text help) -> Argument {
     _argument(_Kind::Text, name, short, label, help, false)
 }
 
+// Declare an option that parses an unsigned integer.
 fn number(text name, text short, text label, text help) -> Argument {
     _argument(_Kind::Number, name, short, label, help, false)
 }
 
+// Declare an option that takes a native file path, preserving non-Unicode names on supported
+// hosts.
 fn file(text name, text short, text label, text help) -> Argument {
     _argument(_Kind::Path, name, short, label, help, false)
 }
 
+// Declare text consumed by position without a switch.
 fn positional(text name, text label, text help) -> Argument {
     _argument(_Kind::Text, name, "", label, help, true)
 }
 
+// Declare a native path supplied by position.
 fn operand(text name, text label, text help) -> Argument {
     _argument(_Kind::Path, name, "", label, help, true)
 }
 
+// Make an argument mandatory. Omitting it causes a parse diagnostic unless another declared rule
+// satisfies the requirement.
 fn required(mut Argument arg) -> Argument { arg.required = true; arg }
+// Collect multiple values for a value-taking argument.
 fn repeat(mut Argument arg) -> Argument { arg.repeat = true; arg }
+// Permit a value beginning with a dash. This can change how a following option-like token is
+// interpreted.
 fn allow_hyphen(mut Argument arg) -> Argument { arg.hyphen = true; arg }
+// Remove the long form and retain the short switch.
 fn short_only(mut Argument arg) -> Argument { arg.short_only = true; arg }
+// Hide an argument from generated help while keeping it available to the parser.
 fn hidden(mut Argument arg) -> Argument { arg.hidden = true; arg }
+// Omit the default from help while continuing to apply it during parsing.
 fn hide_default(mut Argument arg) -> Argument { arg.hide_default = true; arg }
+// Omit the list of allowed values from help. The parser still validates the choices.
 fn hide_choices(mut Argument arg) -> Argument { arg.hide_choices = true; arg }
+// Reject zero for a numeric argument, including a default value of zero.
 fn nonzero(mut Argument arg) -> Argument { arg.nonzero = true; arg }
+// Compare text choices and their aliases without regard to case.
 fn ignore_case(mut Argument arg) -> Argument { arg.insensitive = true; arg }
+// Mark a text or path value as a filename for shell completions.
 fn path_hint(mut Argument arg) -> Argument { arg.path_hint = true; arg }
 
+// Supply text to parse when the user omits a value.
 fn default_value(mut Argument arg, text value) -> Argument {
     arg.default = some(value);
     arg
 }
 
+// Restrict a text argument to the listed values.
 fn choices(mut Argument arg, list<text> allowed) -> Argument {
     arg.choices = allowed;
     arg
 }
 
+// Require a second named argument whenever this one is supplied.
 fn requires(mut Argument arg, text name) -> Argument {
     push(arg.requires, name);
     arg
 }
 
+// Reject simultaneous use of the argument and any named conflict.
 fn conflicts(mut Argument arg, list<text> names) -> Argument {
     list_extend(arg.conflicts, names);
     arg
 }
 
+// Accept additional long and short names without listing them in help.
 fn alias(mut Argument arg, text long, text short) -> Argument {
     if long != "" { push(arg.aliases, long); }
     if short != "" { push(arg.short_aliases, short); }
     arg
 }
 
+// Override an argument’s short help description while keeping its longer text.
 fn summary(mut Argument arg, text text) -> Argument {
     arg.summary = some(text);
     arg
 }
 
+// Register extra long or short spellings and include them in help.
 fn visible_alias(mut Argument arg, text long, text short) -> Argument {
     if long != "" { push(arg.visible_aliases, long); }
     if short != "" { push(arg.visible_shorts, short); }
     arg
 }
 
+// Restrict a numeric argument and its default to inclusive minimum and maximum bounds.
 fn range(mut Argument arg, int minimum, int maximum) -> Argument {
     arg.range = some((minimum, maximum));
     arg
 }
 
+// Accept an alternate spelling for a declared value and return the canonical spelling.
 fn choice_alias(mut Argument arg, text value, text alias) -> Argument {
     push(arg.choice_aliases, (value, alias));
     arg
 }
 
+// Supply help descriptions in the same order as the choices.
 fn describe_choices(mut Argument arg, list<text> descriptions) -> Argument {
     arg.descriptions = descriptions;
     arg
 }
 
+// Make the last of two named arguments win. The earlier argument is removed from the effective
+// matches.
 fn overrides(mut Argument arg, text other) -> Argument {
     push(arg.overrides, other);
     arg
 }
 
+// Require an argument unless at least one of the named alternatives is present.
 fn required_unless(mut Argument arg, list<text> names) -> Argument {
     list_extend(arg.unless, names);
     arg
 }
 
+// Combine a command name, version, description and argument list into a reusable specification.
 fn command(text name, text version, text about, list<Argument> args) -> Command {
     Command(name, version, about, args, none(), none(), list<text>(), false, false,
         list<Command>(), none(), none(), none(), false, 100, none())
 }
 
+// Add a child specification to a parent command.
 fn subcommand(mut Command parent, Command child) -> Command {
     push(parent.children, child);
     parent
 }
 
+// Provide a separate command description for detailed help.
 fn long_about(mut Command spec, text description) -> Command {
     spec.long_about = some(description);
     spec
 }
 
+// Accept an unlisted alternative spelling for a command.
 fn command_alias(mut Command spec, text alias) -> Command {
     push(spec.aliases, alias);
     spec
 }
 
+// Request alphabetical display order for switches and subcommands in generated help.
 fn alphabetical(mut Command spec) -> Command { spec.alphabetical = true; spec }
+// Omit a command from generated help while continuing to accept it by name.
 fn hidden_command(mut Command spec) -> Command { spec.hidden = true; spec }
+// Require a subcommand and display usage for an empty invocation.
 fn require_command(mut Command spec) -> Command { spec.needs_command = true; spec }
 
+// Attach author metadata to the command specification for use in generated output.
 fn author(mut Command spec, text name) -> Command {
     spec.author = some(name);
     spec
 }
 
+// Customize the help layout with placeholders such as `{name}`, `{usage}` and `{all-args}`.
 fn help_template(mut Command spec, text template) -> Command {
     spec.template = some(template);
     spec
 }
 
+// Append extra help text such as worked command lines after the argument list.
 fn after_help(mut Command spec, text text) -> Command {
     spec.after_help = some(text);
     spec
 }
 
+// Set a display label for help and version output.
 fn display_name(mut Command spec, text name) -> Command {
     spec.display_name = some(name);
     spec
 }
 
+// Limit help wrapping to a maximum column count from 1 through 4,096.
 fn help_width(mut Command spec, int columns) -> Command {
     spec.width = columns;
     spec
 }
 
+// Set an explicit wrapping width for the entire command tree.
 fn fixed_width(mut Command spec, int columns) -> Command {
     spec.fixed_width = some(columns);
     spec
 }
 
+// Return section 1 roff source for a command, including its visible arguments, subcommands and
+// author.
 fn manpage(Command spec) -> result<text> {
     _validate(spec)?;
     let title = option_unwrap_or(spec.display_name, spec.name);
@@ -212,6 +261,7 @@ fn manpage(Command spec) -> result<text> {
     ok(text_join(lines, ""))
 }
 
+// Render a shell completion script for `bash`, `elvish`, `fish`, `powershell` or `zsh`.
 fn completion(Command spec, text shell) -> result<text> {
     if shell != "bash" && shell != "zsh" && shell != "fish" && shell != "elvish" && shell != "powershell" {
         return err("expected bash, elvish, fish, powershell or zsh");
@@ -229,40 +279,51 @@ fn completion(Command spec, text shell) -> result<text> {
 struct _Value(bool supplied, int count, list<text> strings, list<int> numbers, list<path> files);
 struct Matches(private map<text, _Value> entries, private list<(text, Matches)> children);
 
+// Test whether the caller explicitly supplied the named argument.
 fn has(Matches matches, text name) -> bool {
     if let some(value) = map_get(matches.entries, name) { return value.supplied; }
     false
 }
 
+// Read the count for a counting switch. A missing or incompatible name returns zero.
 fn occurrences(Matches matches, text name) -> int {
     if let some(value) = map_get(matches.entries, name) { return value.count; }
     0
 }
 
+// Return all text values for a name in input order.
 fn values(Matches matches, text name) -> list<text> {
     if let some(value) = map_get(matches.entries, name) { return value.strings; }
     list<text>()
 }
 
+// Return all unsigned integer values for a name in input order.
 fn numbers(Matches matches, text name) -> list<int> {
     if let some(value) = map_get(matches.entries, name) { return value.numbers; }
     list<int>()
 }
 
+// Collect native paths in input order.
 fn paths(Matches matches, text name) -> list<path> {
     if let some(value) = map_get(matches.entries, name) { return value.files; }
     list<path>()
 }
 
+// Read a single text value, including a parsed default.
 fn get(Matches matches, text name) -> option<text> { list_first(values(matches, name)) }
+// Retrieve a parsed unsigned integer or `none()` when the name is missing or has a different
+// type.
 fn get_int(Matches matches, text name) -> option<int> { list_first(numbers(matches, name)) }
+// Read one native path, or `none()` for a missing or incompatible name.
 fn get_path(Matches matches, text name) -> option<path> { list_first(paths(matches, name)) }
 
+// Return the canonical name of the selected child, or `none()` if there was no subcommand.
 fn selected(Matches matches) -> option<text> {
     if let some((name, _)) = list_first(matches.children) { return some(name); }
     none()
 }
 
+// Return the selected child’s matches when its canonical name equals `name`.
 fn child(Matches matches, text name) -> option<Matches> {
     if let some((chosen, sub)) = list_first(matches.children) {
         if chosen == name { return some(sub); }
@@ -272,6 +333,7 @@ fn child(Matches matches, text name) -> option<Matches> {
 
 struct Diagnostic(text message, int status, bool stderr);
 
+// Parse an explicit list of native paths excluding the program name.
 fn parse(Command spec, list<path> args) -> result<Matches, Diagnostic> {
     if let err(reason) = _validate(spec) {
         return err(Diagnostic("error: invalid command specification: " + reason + "\n", 2, true));
@@ -279,15 +341,19 @@ fn parse(Command spec, list<path> args) -> result<Matches, Diagnostic> {
     _parse(spec, args)
 }
 
+// Read process arguments as native paths to preserve non-Unicode spellings.
 host fn process_arguments() -> list<path>;
+// Write a diagnostic to the selected output stream and report whether the write succeeded.
 host fn write_diagnostic(text message, bool stderr) -> bool;
 
+// Parse the current program’s arguments without printing or exiting.
 fn parse_args(Command spec) -> result<Matches, Diagnostic> {
     let mut argv = process_arguments();
     if list_len(argv) > 0 { list_remove(argv, 0); }
     parse(spec, argv)
 }
 
+// Write the diagnostic message to its chosen stream, flush and return its status.
 fn report(Diagnostic diagnostic) -> int {
     if write_diagnostic(diagnostic.message, diagnostic.stderr) { return diagnostic.status; }
     1

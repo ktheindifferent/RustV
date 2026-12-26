@@ -41,6 +41,7 @@ fn great_circle(Point start, Point finish, f64 radius) -> option<f64> {
     return if math.finite64(distance) { some(distance) } else { none() };
 }
 
+// Compute the visible rectangle from a view and the frame dimensions.
 fn bounds(View view, int width, int height) -> Bounds {
     let p = view.center;
     if width == 0 || height == 0 { return Bounds(p.lat, p.lon, p.lat, p.lon); }
@@ -49,6 +50,7 @@ fn bounds(View view, int width, int height) -> Bounds {
     return Bounds(p.lat - vertical, p.lon - horizontal, p.lat + vertical, p.lon + horizontal);
 }
 
+// Convert a point to a pixel position relative to the top left.
 fn project(View view, Point point, int width, int height) -> Pixel {
     let area = bounds(view, width, height);
     if area.east == area.west || area.north == area.south { return Pixel(0f64, 0f64); }
@@ -56,6 +58,7 @@ fn project(View view, Point point, int width, int height) -> Pixel {
                  (area.north - point.lat) / (area.north - area.south) * math.real(height));
 }
 
+// Convert a pixel position to a geographic point.
 fn unproject(View view, Pixel pixel, int width, int height) -> Point {
     if width == 0 || height == 0 { return view.center; }
     let area = bounds(view, width, height);
@@ -63,6 +66,7 @@ fn unproject(View view, Pixel pixel, int width, int height) -> Point {
                  area.west + pixel.x / math.real(width) * (area.east - area.west));
 }
 
+// Move a map by a pixel delta.
 fn pan(View view, Pixel drag, int width, int height) -> View {
     if width == 0 || height == 0 || !math.finite64(drag.x) || !math.finite64(drag.y) {
         return view;
@@ -73,6 +77,7 @@ fn pan(View view, Pixel drag, int width, int height) -> View {
     return View(center, view.span_lat);
 }
 
+// Scale the vertical span by a factor while keeping the anchor pixel fixed.
 fn zoom_at(View view, Pixel anchor, f64 factor, int width, int height) -> View {
     if width == 0 || height == 0 || !math.finite64(factor) ||
        !math.finite64(anchor.x) || !math.finite64(anchor.y) { return view; }
@@ -104,6 +109,8 @@ fn tile(Point point, int zoom) -> option<Tile> {
     return some(Tile(xi, yi, zoom));
 }
 
+// Return the geographic edges of a tile, or `none()` for an invalid zoom level or a row or
+// column outside the grid.
 fn tile_bounds(Tile cell) -> option<Bounds> {
     if cell.zoom > 31 { return none(); }
     let n = 1 << cell.zoom;

@@ -3,31 +3,41 @@
 // operation, allocate fresh output, or compare using a constant-time primitive.
 use native;
 
+// Lend the contents of a byte buffer to a callback as a native view.
 host fn _borrow<T>(bytes data, fn(native.View) -> T read) -> T;
+// Obtain the UTF-8 bytes of a text value.
 host fn _utf8(text value) -> bytes;
+// Allocate a byte buffer and pass a writable view to the filling callback.
 host fn _bytes(int size, fn(native.Buffer) -> unit fill) -> bytes;
+// Delegate byte equality for sensitive values to the host comparison primitive.
 host fn _secure_compare(bytes first, bytes second) -> bool;
 
+// Calculate the Adler-32 used in zlib streams.
 fn adler32(bytes data) -> int {
     _borrow(data, |view| native.adler32(view))
 }
 
+// Continue an Adler-32 from its previous result and a new byte buffer.
 fn adler32_append(int previous, bytes data) -> int {
     _borrow(data, |view| native.adler32_append(previous, view))
 }
 
+// Calculate the IEEE CRC-32 of a byte buffer, as used by gzip, PNG and ZIP.
 fn crc32(bytes data) -> int {
     _borrow(data, |view| native.crc32(view))
 }
 
+// Continue an IEEE CRC-32 from its previous result and a new byte buffer.
 fn crc32_append(int previous, bytes data) -> int {
     _borrow(data, |view| native.crc32_append(previous, view))
 }
 
+// Initialize a fresh unkeyed BLAKE3 state.
 fn blake3() -> Blake3 {
     _b3_start(_b3_iv(), 0u32)
 }
 
+// Require a 32-byte key before initializing keyed BLAKE3.
 fn _b3_key(native.View data) -> result<Blake3> {
     if native.length(data) != 32 { return err("expected 32 BLAKE3 key bytes"); }
     let mut words = array[0u32; 8];
@@ -35,10 +45,12 @@ fn _b3_key(native.View data) -> result<Blake3> {
     ok(_b3_start(words, 16u32))
 }
 
+// Start a keyed BLAKE3 state from exactly 32 bytes.
 fn keyed(bytes key) -> result<Blake3> {
     _borrow(key, |view| _b3_key(view))
 }
 
+// Start BLAKE3 in key-derivation mode with a context string.
 fn derive_key(text context) -> Blake3 {
     let state = update(_b3_start(_b3_iv(), 32u32), _utf8(context));
     let node = _b3_root(state);
@@ -46,19 +58,23 @@ fn derive_key(text context) -> Blake3 {
     _b3_start(key, 64u32)
 }
 
+// Feed the next bytes into the hash and return the updated state.
 fn update(Blake3 state, bytes bytes) -> Blake3 {
     _borrow(bytes, |view| _b3_feed(state, view))
 }
 
+// Finalize a state as a 32-byte BLAKE3 digest.
 fn digest(Blake3 state) -> bytes {
     _b3_output(_b3_root(state), 0, 32)
 }
 
+// Read `length` bytes of BLAKE3 extended output starting at byte `offset`.
 fn output(Blake3 state, int offset, int length) -> result<bytes> {
     if length > 16 * 1024 * 1024 { return err("read at most 16 MiB of hash output per call"); }
     ok(_b3_output(_b3_root(state), offset, length))
 }
 
+// Compare two complete byte buffers for equality.
 fn equal(bytes first, bytes second) -> bool {
     _secure_compare(first, second)
 }

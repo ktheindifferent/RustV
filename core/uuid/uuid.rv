@@ -9,21 +9,26 @@ copy struct Timestamp(int seconds, int nanos);
 // The synchronous RustV module shares the SHA-1 implementation with files.
 host fn name_digest(int version, bytes space, bytes name) -> (int, int);
 
+// Return the all-zero UUID, commonly used as an explicit sentinel.
 fn nil() -> Value { Value(0, 0) }
+// Return the UUID with all 128 bits set, the upper boundary for UUID values.
 fn max() -> Value { Value(~0, ~0) }
 
+// Extract the component octets of a UUID value.
 fn _octets(int word, int count) -> list<int> {
     let mut result = list<int>();
     for i in 0..count { push(result, (word >> ((count - i - 1) * 8)) & 255); }
     result
 }
 
+// Return all 16 bytes in UUID order.
 fn bytes(Value value) -> bytes {
     let mut octets = _octets(value.high, 8);
     for byte in _octets(value.low, 8) { push(octets, byte); }
     option_unwrap_or(buf.from_octets(octets), b"")
 }
 
+// Reconstruct a UUID from exactly 16 bytes. Other buffer lengths fail.
 fn from_bytes(bytes bytes) -> result<Value> {
     let size = buf.len(bytes);
     if size != 16 { return err(f"invalid length: expected 16 bytes, found {size}"); }
@@ -36,8 +41,11 @@ fn from_bytes(bytes bytes) -> result<Value> {
     ok(Value(high, low))
 }
 
+// Format 32 lowercase hexadecimal digits without separators.
 fn simple(Value value) -> text { f"{value.high:016x}{value.low:016x}" }
 
+// Render the canonical lowercase UUID form with hyphens separating groups of 8, 4, 4, 4 and 12
+// hexadecimal digits.
 fn hyphenated(Value value) -> text {
     let a = value.high >> 32;
     let b = (value.high >> 16) & 0xffff;
@@ -47,9 +55,12 @@ fn hyphenated(Value value) -> text {
     f"{a:08x}-{b:04x}-{c:04x}-{d:04x}-{e:012x}"
 }
 
+// Surround the canonical hyphenated UUID with a pair of braces.
 fn braced(Value value) -> text { "{" + hyphenated(value) + "}" }
+// Format the UUID as a URN beginning with `urn:uuid:`.
 fn urn(Value value) -> text { "urn:uuid:" + hyphenated(value) }
 
+// Parse a simple, hyphenated, braced or UUID URN spelling.
 fn parse(text text) -> result<Value> {
     let size = utf8.byte_len(text);
     let braced = size >= 2 && text_byte_at(text, 0) == 123 && text_byte_at(text, size - 1) == 125;
@@ -95,6 +106,7 @@ fn parse(text text) -> result<Value> {
     ok(Value(high, low))
 }
 
+// Resolve `dns`, `url`, `oid` or `x500` without regard to ASCII case.
 fn namespace(text name) -> result<Value> {
     let choice = utf8.ascii_lower(name);
     let suffix = 0x80b400c04fd430c8;
@@ -105,8 +117,10 @@ fn namespace(text name) -> result<Value> {
     parse(name)
 }
 
+// Extract the numeric version bits even when the library has no name for the version.
 fn version(Value value) -> int { (value.high >> 12) & 15 }
 
+// Look up a recognized version label such as `Md5`.
 fn version_name(Value value) -> option<text> {
     let v = version(value);
     if v == 15 { return some("Max"); }
@@ -114,6 +128,7 @@ fn version_name(Value value) -> option<text> {
     some(["Nil", "Mac", "Dce", "Md5", "Random", "Sha1", "SortMac", "SortRand", "Custom"][v])
 }
 
+// Identify the layout variant from its marker bits.
 fn variant(Value value) -> text {
     let kind = value.low >> 61;
     if kind < 4 { return "NCS"; }
@@ -122,12 +137,14 @@ fn variant(Value value) -> text {
     "Future"
 }
 
+// Extract the six node bytes from a version 1 or 6 UUID.
 fn node(Value value) -> option<bytes> {
     let v = version(value);
     if v != 1 && v != 6 { return none(); }
     buf.from_octets(_octets(value.low, 6))
 }
 
+// Extract Unix `seconds` and fractional `nanos` from a time-bearing UUID.
 fn timestamp(Value value) -> option<Timestamp> {
     let v = version(value);
     let word = value.high;
@@ -147,15 +164,20 @@ fn timestamp(Value value) -> option<Timestamp> {
     some(Timestamp(unix / 10000000, (unix % 10000000) * 100))
 }
 
+// Return the whole Unix milliseconds encoded by a UUID, dropping submillisecond precision.
 fn unix_ms(Value value) -> option<int> {
     let some(stamp) = timestamp(value) else { return none(); };
     some(stamp.seconds * 1000 + stamp.nanos / 1000000)
 }
 
+// Derive a name-based UUID and set the requested version and variant bits.
 fn _named(Value space, bytes name, int v) -> Value {
     let (high, low) = name_digest(v, bytes(space), name);
     Value((high & 0xffffffffffff0fff) | (v << 12), (low & 0x3fffffffffffffff) | (1 << 63))
 }
 
+// Derive a deterministic version 3 UUID using MD5 over the namespace and the supplied name
+// bytes.
 fn v3(Value namespace, bytes name) -> Value { _named(namespace, name, 3) }
+// Derive a deterministic version 5 UUID using SHA-1 over the namespace and exact name bytes.
 fn v5(Value namespace, bytes name) -> Value { _named(namespace, name, 5) }

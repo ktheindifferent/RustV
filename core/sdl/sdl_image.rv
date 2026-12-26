@@ -4,17 +4,25 @@
 use native;
 use std math;
 
+// Check that the requested image dimensions fit the host limits.
 host fn _sized(int width, int height) -> result<unit>;
+// Look up the dimensions of a host image.
 host fn _shape(image source) -> result<(int, int)>;
+// Construct a host image from packed RGBA data.
 host fn _from_rgba(int width, int height, bytes data) -> result<image>;
+// Borrow an image's RGBA bytes and dimensions for inspection.
 host fn _rgba<T>(image source, fn(native.View, int, int) -> result<T> read) -> result<T>;
+// Create an image with temporary workspace for its drawing callback.
 host fn _canvas(int width, int height, int work,
                 fn(native.Buffer, native.Buffer) -> result<unit> draw) -> result<image>;
+// Edit image pixels with a separate temporary workspace.
 host fn _edit(image source, int work,
               fn(native.Buffer, int, int, native.Buffer) -> result<unit> draw) -> result<image>;
 
+// Describe a packed four-byte-per-pixel surface with its row pitch.
 fn _plane(int width, int height) -> SdlPlane { SdlPlane(width, height, width * 4) }
 
+// Resize a panel without distorting its corners.
 fn nine_slice(image source, int width, int height, int left, int top, int right, int bottom)
     -> result<image> {
     _sized(width, height)?;
@@ -26,6 +34,7 @@ fn nine_slice(image source, int width, int height, int left, int top, int right,
     }))
 }
 
+// Scale an image to an exact width and height with `nearest` or `linear` sampling.
 fn resize(image source, int width, int height, text filter) -> result<image> {
     _sized(width, height)?;
     if filter != "nearest" && filter != "linear" { return err("sdl.resize expects nearest or linear"); }
@@ -40,6 +49,7 @@ fn resize(image source, int width, int height, text filter) -> result<image> {
     }))
 }
 
+// Reflect a copy horizontally, vertically or on both axes according to the two flags.
 fn flip(image source, bool horizontal, bool vertical) -> result<image> {
     if !horizontal && !vertical { return ok(source); }
     _edit(source, 0, |pixels, w, h, work| {
@@ -56,6 +66,7 @@ fn flip(image source, bool horizontal, bool vertical) -> result<image> {
 // words because the sampler handles the four channels independently.
 copy struct _Turn(SdlPoint2 center, SdlRotation rotation, bool smooth, int width, int height);
 
+// Validate rotation input, angle and filter and compute the output bounds.
 fn _turn(native.View src, int w, int h, f32 degrees, text filter) -> result<_Turn> {
     if native.length(src) != w * h * 4 { return err("invalid rotation source"); }
     if !math.finite(degrees) { return err("rotation expects a finite angle in degrees"); }
@@ -66,6 +77,7 @@ fn _turn(native.View src, int w, int h, f32 degrees, text filter) -> result<_Tur
              math.i64_bits(angle.bounds.h)))
 }
 
+// Rotate source pixels into a prepared output plane.
 fn _rotate_into(native.View src, int w, int h, _Turn turn, native.Buffer dst) -> result<unit> {
     if !sdl_rotate(src, _plane(w, h), dst, _plane(turn.width, turn.height), 4,
                    turn.rotation, turn.center, false, false, turn.smooth) {
@@ -74,6 +86,7 @@ fn _rotate_into(native.View src, int w, int h, _Turn turn, native.Buffer dst) ->
     ok(())
 }
 
+// Turn an image about its center by a finite angle in degrees.
 fn rotate(image source, f32 degrees, text filter) -> result<image> {
     _rgba(source, |src, w, h| {
         let turn = _turn(src, w, h, degrees, filter)?;
@@ -81,6 +94,7 @@ fn rotate(image source, f32 degrees, text filter) -> result<image> {
     })
 }
 
+// Open and validate a BMP before drawing it into an image.
 fn _bmp_decode(native.View src) -> result<image> {
     let file = sdl_bmp_open(src);
     if file.error != 0 { return err(_message(sdl_bmp_message(file.error))); }
@@ -93,6 +107,7 @@ fn _bmp_decode(native.View src) -> result<image> {
     })
 }
 
+// Borrow image pixels to encode a BMP buffer.
 fn _bmp_encode(image source) -> result<bytes> {
     _rgba(source, |src, w, h| {
         let plan = sdl_bmp_save_plan(w, h, 32, 0, false);

@@ -6,6 +6,7 @@ use std text as utf8;
 struct _Group(int flags, bool scoped, bool capture, text name, int end);
 struct _Count(int least, int most, bool greedy, int end);
 
+// Read and validate a named capture identifier.
 fn _name(list<int> chars, int start) -> result<(text, int)> {
     let mut at = start;
     let mut name = "";
@@ -32,6 +33,7 @@ fn _name(list<int> chars, int start) -> result<(text, int)> {
     ok((name, at + 1))
 }
 
+// Interpret a group opening, capture form and inline flag changes.
 fn _group(list<int> chars, int start, mut int flags) -> result<_Group> {
     let mut at = _spacing(chars, start + 1, flags);
     if _at(chars, at) != 63 { return ok(_Group(flags, true, true, "", at)); }
@@ -77,12 +79,14 @@ fn _group(list<int> chars, int start, mut int flags) -> result<_Group> {
     err(_error(start, "unclosed group"))
 }
 
+// Skip padding around a repetition count according to parser flags.
 fn _padding(list<int> chars, mut int at, int flags) -> int {
     if flags & RX_SPACE != 0 { return _spacing(chars, at, flags); }
     while at < list_len(chars) && utf8.is_whitespace(chars[at]) { at += 1; }
     at
 }
 
+// Read a decimal repetition bound with its surrounding padding.
 fn _decimal(list<int> chars, int start, int flags) -> result<(int, int)> {
     let first = _padding(chars, start, flags);
     let mut at = first;
@@ -96,6 +100,7 @@ fn _decimal(list<int> chars, int start, int flags) -> result<(int, int)> {
     ok((n, _padding(chars, at, flags)))
 }
 
+// Parse repetition limits and determine greedy or lazy preference.
 fn _quantifier(list<int> chars, int start, int flags) -> result<_Count> {
     let c = chars[start];
     let mut at = start + 1;

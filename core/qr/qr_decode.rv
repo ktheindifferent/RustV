@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std bytes as buf;
 
+// Read a module bit, transposing the grid for a mirrored symbol.
 fn _sample(bytes cells, int width, int slot, bool mirrored) -> int {
     let index = if mirrored { slot % width * width + slot / width } else { slot };
     byte_at(cells, index) & 1
@@ -30,6 +31,7 @@ fn _format_info(bytes cells, int width, bool mirrored) -> result<int> {
     err("Ecc(Version information corrupt)")
 }
 
+// Recover and correct codewords using the grid's format information.
 fn _extract(bytes cells, int version, bool mirrored) -> result<list<int>> {
     let width = version * 4 + 17;
     let info = _format_info(cells, width, mirrored)?;
@@ -49,6 +51,7 @@ fn _extract(bytes cells, int version, bool mirrored) -> result<list<int>> {
     option_ok_or(_recover(words, version, (info >> 3) ^ 1), "Ecc(Too many errors to correct)")
 }
 
+// Read a bounded bit field spanning one or more codewords.
 fn _read_bits(list<int> words, int start, int count) -> result<int> {
     if start + count > list_len(words) * 8 {
         return err("DataUnderflow(Expected more bits to decode)");
@@ -121,6 +124,7 @@ fn _payload(list<int> words, int version) -> result<bytes> {
     option_ok_or(buf.from_octets(out), "invalid QR data byte")
 }
 
+// Check symbol dimensions before extracting and decoding data.
 fn _decode(int width, bytes cells) -> result<bytes> {
     if width < 21 || width > 177 || width % 4 != 1 || buf.len(cells) != width * width {
         return err("InvalidVersion(Invalid version or corrupt)");

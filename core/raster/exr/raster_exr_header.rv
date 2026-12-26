@@ -10,12 +10,14 @@ copy struct _ExPart(int next, int data, int display, int channels, int size,
 copy struct _ExChannel(int next, int kind, int width, int target, bool linear);
 copy struct _ExChannels(int start, int count, int bytes, int mask);
 
+// Interpret a little-endian 32-bit coordinate with its sign.
 fn _ex_signed(native.View data, int at) -> i64 {
     let word = _raster_le32(data, at);
     if word < 0x80000000 { return math.i64_from_bits(word); }
     math.i64_from_bits(word) - 4294967296i64
 }
 
+// Parse an inclusive coordinate window and check its dimensions.
 fn _ex_window(native.View data, int at) -> result<_ExWindow> {
     let x = _ex_signed(data, at);
     let y = _ex_signed(data, at + 4);
@@ -26,6 +28,7 @@ fn _ex_window(native.View data, int at) -> result<_ExWindow> {
     ok(_ExWindow(x, y, math.i64_bits(w), math.i64_bits(h)))
 }
 
+// Find a name terminator inside the supplied OpenEXR range.
 fn _ex_end(native.View data, int start, int limit) -> result<int> {
     let mut at = start;
     while at < limit && at <= start + 255 {
@@ -35,6 +38,7 @@ fn _ex_end(native.View data, int start, int limit) -> result<int> {
     err("invalid OpenEXR name")
 }
 
+// Gather the header attributes describing one image part.
 fn _ex_part(native.View data, int start) -> result<_ExPart> {
     let end = native.length(data);
     let mut at = start;
@@ -95,6 +99,7 @@ fn _ex_part(native.View data, int start) -> result<_ExPart> {
     err("unterminated OpenEXR header")
 }
 
+// Map a channel symbol to its display component or a fallback index.
 fn _ex_component(int symbol) -> int {
     if symbol == 82 { return 0; }
     if symbol == 71 { return 1; }
@@ -104,6 +109,7 @@ fn _ex_component(int symbol) -> int {
     5
 }
 
+// Read one channel's name, sample representation and flags.
 fn _ex_channel(native.View data, int at, int end) -> result<_ExChannel> {
     let last = _ex_end(data, at, end)?;
     if last == at || last + 17 > end { return err("short OpenEXR channel"); }
@@ -116,6 +122,7 @@ fn _ex_channel(native.View data, int at, int end) -> result<_ExChannel> {
     ok(_ExChannel(last + 17, kind, if kind == 1 { 2 } else { 4 }, target, native.u8(data, last + 5) != 0))
 }
 
+// Walk the channel list to determine pixel storage and component presence.
 fn _ex_channels(native.View data, _ExPart part) -> result<_ExChannels> {
     let mut at = part.channels;
     let end = at + part.size;

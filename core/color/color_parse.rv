@@ -3,6 +3,7 @@
 use std math;
 use std text as utf8;
 
+// Parse a hexadecimal color with an optional leading hash and decode its alpha when present.
 fn _hex_value(text value) -> option<Value> {
     let start = if text_byte_at(value, 0) == 35 { 1 } else { 0 };
     let n = utf8.byte_len(value) - start;
@@ -22,8 +23,10 @@ fn _hex_value(text value) -> option<Value> {
     some(from_rgba(word))
 }
 
+// Recognize a space or tab between color components.
 fn _gap(int c) -> bool { c == 32 || c == 9 }
 
+// Split a functional color expression into at most four component fields.
 fn _fields(text body) -> option<list<text>> {
     let mut parts = list<text>();
     let mut pos = 0;
@@ -56,8 +59,10 @@ fn _fields(text body) -> option<list<text>> {
     some(parts)
 }
 
+// Recognize an ASCII decimal digit in the color parser.
 fn _digit(int c) -> bool { c >= 48 && c <= 57 }
 
+// Parse a channel number while preserving out-of-range values for later saturation.
 fn _scalar(text raw) -> option<f64> {
     if let some(n) = utf8.parse_f64(raw) { return some(n); }
     // Retain saturation for out-of-range numeric input. The public text
@@ -91,10 +96,12 @@ fn _scalar(text raw) -> option<f64> {
     some(infinity)
 }
 
+// Require a percent suffix and scale the preceding number to a fraction.
 fn _percent(text value) -> option<f64> {
     some(_scalar(utf8.strip_suffix(value, "%")?)? / 100f64)
 }
 
+// Interpret opacity as either a percentage or a numeric scalar.
 fn _alpha(text value) -> option<f64> {
     if utf8.ends_with(value, "%") { return _percent(value); }
     _scalar(value)
@@ -124,6 +131,7 @@ fn _angle(text value) -> option<f64> {
     utf8.parse_f64(value)
 }
 
+// Resolve a terminal color code to its palette entry after checking the supported range.
 fn _indexed(f64 code) -> option<Value> {
     if !(code > -1f64 && code < 256f64) { return none(); }
     let index = math.saturating_int64(code);
@@ -133,6 +141,7 @@ fn _indexed(f64 code) -> option<Value> {
     some(from_rgb(basic[index]))
 }
 
+// Check the component count and units of a named color function and construct its color.
 fn _functional(text tag, text body) -> option<Value> {
     let args = _fields(body)?;
     let count = list_len(args);
@@ -169,6 +178,7 @@ fn _functional(text tag, text body) -> option<Value> {
     some(_make(model, _scalar(x)?, _scalar(y)?, last, a))
 }
 
+// Try the supported color spellings and fall back to an unadorned RGB component list.
 fn _parse(text value) -> option<Value> {
     if let some(c) = _hex_value(value) { return some(c); }
     if let ok(pair) = utf8.split_once(value, "(") {
@@ -183,6 +193,7 @@ fn _parse(text value) -> option<Value> {
     _functional("rgb", value)
 }
 
+// Read a named, hexadecimal or functional color spelling.
 fn parse(text text) -> result<Value> {
     option_ok_or(_parse(utf8.trim(text)), "invalid color: " + text)
 }

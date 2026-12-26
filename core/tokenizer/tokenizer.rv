@@ -15,12 +15,17 @@ eq struct Vocabulary(private list<bytes> pieces, private list<(int,int)> pairs,
 eq struct Token(int id, int start, int end);
 eq struct Decoder(private bytes pending);
 
+// Return one past the last valid ID.
 fn size(Vocabulary vocab) -> int { list_len(vocab.pieces) }
+// Return the ordered pairs.
 fn merges(Vocabulary vocab) -> list<(int,int)> { vocab.pairs }
+// Look up the bytes for one ID. An ID outside the vocabulary gives `none()`.
 fn piece(Vocabulary vocab, int id) -> option<bytes> { list_get(vocab.pieces, id) }
 
+// Combine two sixteen-bit token IDs into a single pair key.
 fn _pair(int a, int b) -> int { (a << 16) | b }
 
+// Build from ordered pairs of earlier IDs. An empty list makes the base vocabulary.
 fn vocabulary(list<(int,int)> pairs) -> result<Vocabulary> {
     if list_len(pairs) > MAX_IDS - 256 { return err("too many merge rules"); }
     let mut pieces = list<bytes>();
@@ -42,6 +47,8 @@ fn vocabulary(list<(int,int)> pairs) -> result<Vocabulary> {
     ok(Vocabulary(pieces, pairs, ranks))
 }
 
+// Return the RustV vocabulary file. The first eight bytes are `RVBPE1\r\n` followed by a
+// little-endian eight-byte rule count.
 fn write(Vocabulary vocab) -> bytes {
     let mut parts = [b"RVBPE1\r\n", encoding.u64_le(list_len(vocab.pairs))];
     for (a,b) in vocab.pairs {
@@ -50,6 +57,7 @@ fn write(Vocabulary vocab) -> bytes {
     buf.join(parts, b"")
 }
 
+// Check the header, exact file length and all rules before returning a vocabulary.
 fn read(bytes data) -> result<Vocabulary> {
     if !buf.starts_with(data, b"RVBPE1\r\n") { return err("invalid byte vocabulary header"); }
     let n = option_ok_or(encoding.read_uint_le(data,8,8), "missing merge count")?;
@@ -123,13 +131,17 @@ fn _ids(Vocabulary vocab, bytes data) -> result<list<int>> {
     ok(result_ids)
 }
 
+// Return IDs for at most 1 MiB of input bytes.
 fn encode(Vocabulary vocab, bytes data) -> result<list<int>> { _ids(vocab,data) }
 
+// Encode the UTF-8 bytes of the supplied text.
 fn encode_text(Vocabulary vocab, text value) -> result<list<int>> {
     if text.byte_len(value) > MAX_INPUT { return err("byte input exceeds one MiB"); }
     _ids(vocab, encoding.bytes(value))
 }
 
+// Return one token per encoded ID. The half-open ranges cover the input in order, without
+// overlaps or gaps.
 fn spans(Vocabulary vocab, bytes data) -> result<list<Token>> {
     let ids = _ids(vocab,data)?;
     let mut out = list<Token>();
@@ -142,6 +154,7 @@ fn spans(Vocabulary vocab, bytes data) -> result<list<Token>> {
     ok(out)
 }
 
+// Return the original bytes or an error for an unknown ID.
 fn decode(Vocabulary vocab, list<int> ids) -> result<bytes> {
     if list_len(ids) > MAX_INPUT { return err("more than 1048576 token IDs"); }
     let mut parts = list<bytes>();
@@ -155,10 +168,12 @@ fn decode(Vocabulary vocab, list<int> ids) -> result<bytes> {
     ok(buf.join(parts, b""))
 }
 
+// Join all token bytes and check the result as UTF-8.
 fn decode_text(Vocabulary vocab, list<int> ids) -> result<text> {
     encoding.text(decode(vocab,ids)?)
 }
 
+// Start with an empty UTF-8 prefix.
 fn decoder() -> Decoder { Decoder(b"") }
 
 // Only the last scalar can be incomplete. Validate the preceding bytes
@@ -184,6 +199,7 @@ fn _boundary(bytes data) -> result<int> {
     ok(at)
 }
 
+// Return the next state and all complete text.
 fn feed(Vocabulary vocab, Decoder state, list<int> ids) -> result<(Decoder, text)> {
     let chunk = decode(vocab, ids)?;
     let data = buf.concat(state.pending, chunk);
@@ -191,6 +207,7 @@ fn feed(Vocabulary vocab, Decoder state, list<int> ids) -> result<(Decoder, text
     ok((Decoder(data[end..]), encoding.text(data[..end])?))
 }
 
+// Check that there is no incomplete trailing character.
 fn finish(Decoder state) -> result<unit> {
     if state.pending != b"" { return err("incomplete UTF-8 at end of tokens"); }
     ok(())

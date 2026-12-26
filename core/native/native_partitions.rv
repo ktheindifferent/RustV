@@ -10,10 +10,12 @@ copy struct GptDisk(int sector_size, int sectors, int first, int last, int slots
 copy struct GptEntry(int slot, int start, int sectors, int attributes, bool system,
     private int record, private int limit);
 
+// Decode a partition slot from the master boot record using the disk sector count.
 fn _mbr_read(native.View block, int count, int i) -> _MbrSlot {
     _disk_slot(count,i,|at,n| _little_uint(block,at,n))
 }
 
+// Check the signature and all four primary slots.
 fn mbr_table(native.View sector, int sectors) -> option<Mbr> {
     if !_disk_sector(native.length(sector)) || sectors == 0 ||
         _little_uint(sector,510,2) != 0xaa55 { return none(); }
@@ -36,6 +38,7 @@ fn mbr_table(native.View sector, int sectors) -> option<Mbr> {
     some(Mbr(count,count == 1 && protective,sectors))
 }
 
+// Return an occupied slot after checking the full sector.
 fn mbr_entry(native.View sector, int sectors, int slot) -> option<MbrEntry> {
     if slot == 0 || slot > 4 || mbr_table(sector,sectors) == none() { return none(); }
     let part = _mbr_read(sector,sectors,slot-1);
@@ -43,6 +46,7 @@ fn mbr_entry(native.View sector, int sectors, int slot) -> option<MbrEntry> {
     some(MbrEntry(slot,part.kind,part.first,part.sectors,part.active,sectors))
 }
 
+// Read a GPT header and validate its location, bounds and checksum.
 fn _gpt_header(native.View block, int count, bool primary) -> _GptLayout {
     let size = native.length(block);
     let h = _gpt_layout(size,count,primary,|at,n| _little_uint(block,at,n));
@@ -84,10 +88,12 @@ fn _gpt_label(native.View record, native.Buffer out, bool writing) -> option<int
     some(length)
 }
 
+// Identify an unused partition slot by its all-zero type identifier.
 fn _gpt_unused(native.View raw, int at) -> bool {
     _little_uint(raw,at,8) == 0 && _little_uint(raw,at+8,8) == 0
 }
 
+// Look up a slot from 1 through `disk.slots`.
 fn gpt_entry(native.View state, GptDisk disk, int slot) -> option<GptEntry> {
     if slot == 0 || slot > disk.slots || !_gpt_dimensions(disk.slots,disk.width) ||
         disk.last >= disk.sectors { return none(); }
@@ -100,18 +106,22 @@ fn gpt_entry(native.View state, GptDisk disk, int slot) -> option<GptEntry> {
     some(GptEntry(slot,first,last-first+1,_little_uint(state,offset+48,8),system,offset,disk.sectors))
 }
 
+// Borrow the 16 disk identifier bytes in on-disk order.
 fn gpt_disk_id(native.View state, GptDisk disk) -> native.View {
     native.slice(state,disk.head+56,16)
 }
 
+// Borrow the 16 partition type bytes in on-disk order.
 fn gpt_type(native.View state, GptEntry entry) -> native.View {
     native.slice(state,entry.record,16)
 }
 
+// Borrow the 16 unique partition identifier bytes in on-disk order.
 fn gpt_id(native.View state, GptEntry entry) -> native.View {
     native.slice(state,entry.record+16,16)
 }
 
+// Write the UTF-8 name into a separate buffer and return its byte length, without a terminator.
 fn gpt_name(native.View state, GptEntry entry, native.Buffer out) -> option<int> {
     let record = native.slice(state,entry.record,128);
     let needed = _gpt_label(record,out,false)?;
@@ -119,6 +129,7 @@ fn gpt_name(native.View state, GptEntry entry, native.Buffer out) -> option<int>
     _gpt_label(record,out,true)
 }
 
+// Translate a zero-based partition-relative sector into an absolute LBA.
 fn gpt_lba(GptEntry entry, int index) -> option<int> {
     if index >= entry.sectors || entry.start >= entry.limit ||
         entry.sectors > entry.limit-entry.start { return none(); }
@@ -137,6 +148,7 @@ fn _gpt_less(native.View table, int width, int i, int j, bool ids) -> bool {
     _little_uint(table,a+24,8) < _little_uint(table,b+24,8)
 }
 
+// Sift a partition index down the sorting heap using the selected comparison.
 fn _gpt_sink(native.View table, int width, native.Buffer order, int start, int n, bool ids) {
     let row = native.view(order);
     let item = native.u16(row,2*start);
@@ -155,6 +167,7 @@ fn _gpt_sink(native.View table, int width, native.Buffer order, int start, int n
     native.put_u16(order,2*i,item);
 }
 
+// Sort occupied slots and test for duplicate identifiers or overlapping partitions.
 fn _gpt_disjoint(native.View table, int width, native.Buffer order, int n, bool ids) -> bool {
     if n < 2 { return true; }
     for i in 0..n/2 { _gpt_sink(table,width,order,n/2-i-1,n,ids); }
@@ -175,6 +188,7 @@ fn _gpt_disjoint(native.View table, int width, native.Buffer order, int n, bool 
     true
 }
 
+// Verify the partition array and return the count of valid occupied entries.
 fn _gpt_check(native.View table, _GptLayout h, native.Buffer order) -> option<int> {
     if h.error != 0 || native.length(table) != h.slots*h.width ||
         native.capacity(order) < h.slots*2 || native.crc32(table) != h.crc { return none(); }

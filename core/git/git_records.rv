@@ -12,11 +12,14 @@ struct GrepLine(text path, int line, text content);
 struct GrepResult(list<GrepLine> entries, bool truncated);
 struct VersionRefs(option<text> description, list<text> tags);
 
+// Recognize bytes beginning with the Git LFS v1 header and containing the SHA-256 object marker.
 fn is_lfs_pointer(bytes content) -> bool {
     buf.starts_with(content, b"version https://git-lfs.github.com/spec/v1\n") &&
         is_some(buf.find(content, b"oid sha256:"))
 }
 
+// Reject empty, option-like and control-containing revisions except for an explicitly permitted
+// all-refs selector.
 fn _revision(text value, bool all) -> result<unit> {
     if all && value == "--all" { return ok(()); }
     if value == "" || utf8.starts_with(value, "-") { return err("invalid Git revision"); }
@@ -47,11 +50,13 @@ fn literal_file_pattern(text path) -> text {
     pattern
 }
 
+// Decode a path only when its original bytes are valid UTF-8.
 fn _name(bytes value) -> option<text> {
     if !buf.valid_utf8(value) { return none(); }
     some(buf.utf8_lossy(value))
 }
 
+// Collect names from a bounded path listing and preserve the truncation flag.
 fn _listing((bytes,bool) output, bool tracked) -> HistoryPaths {
     let (data, clipped) = output;
     let n = buf.len(data);
@@ -66,10 +71,12 @@ fn _listing((bytes,bool) output, bool tracked) -> HistoryPaths {
     HistoryPaths(names, clipped)
 }
 
+// Decode and trim command output while retaining the truncation indicator.
 fn _output((bytes,bool) output) -> GitText {
     GitText(utf8.trim_end(buf.utf8_lossy(output.0)), output.1)
 }
 
+// Split bounded log output into commit history entries.
 fn _commits((bytes,bool) output) -> HistoryCommits {
     let report = _output(output);
     let mut entries = list<HistoryEntry>();
@@ -83,6 +90,8 @@ fn _commits((bytes,bool) output) -> HistoryCommits {
     HistoryCommits(entries, report.truncated)
 }
 
+// Parse Git grep records with NUL-separated names and line numbers and handle an empty match
+// set.
 fn _matches(result<(bytes,bool)> output, text prefix) -> result<GrepResult> {
     let (data, clipped) = match output {
         ok(pair) { pair }
@@ -111,6 +120,7 @@ fn _matches(result<(bytes,bool)> output, text prefix) -> result<GrepResult> {
     ok(GrepResult(entries, clipped))
 }
 
+// Combine any available version description with the reported tags.
 fn _versions(result<(bytes,bool)> describe, result<(bytes,bool)> points) -> VersionRefs {
     let mut description = none::<text>();
     if let ok(output) = describe {

@@ -20,15 +20,18 @@ eq struct Sheet(private int width, private int height, private bytes rgba,
 const PIXELS = 16777216;
 const FRAMES = 4096;
 
+// Require positive atlas dimensions within both the edge and total pixel limits.
 fn _size(int width, int height) -> bool {
     width > 0 && height > 0 && width <= 16384 && height <= 16384 && width*height <= PIXELS
 }
 
+// Accept nonempty sprite names of at most 128 UTF-8 bytes.
 fn _valid(text name) -> bool {
     let n = text.byte_len(name);
     n > 0 && n <= 128
 }
 
+// Check a sprite's name, dimensions and exact RGBA payload length.
 fn _check(Sprite source) -> result<unit> {
     if !_valid(source.name) { return err("expected a name of 1 to 128 UTF-8 bytes"); }
     if !_size(source.width,source.height) || buf.len(source.rgba) != source.width*source.height*4 {
@@ -37,11 +40,14 @@ fn _check(Sprite source) -> result<unit> {
     ok(())
 }
 
+// Test that a nonempty rectangle fits within the image without adding untrusted edge
+// coordinates.
 fn _inside(Region r, int width, int height) -> bool {
     r.x < width && r.y < height && r.width > 0 && r.height > 0 &&
         r.width <= width-r.x && r.height <= height-r.y
 }
 
+// Copy the selected RGBA rows into a tightly packed pixel buffer.
 fn _read(bytes pixels, int stride, Region r) -> bytes {
     let mut rows = list<bytes>();
     for row in 0..r.height {
@@ -51,6 +57,7 @@ fn _read(bytes pixels, int stride, Region r) -> bytes {
     buf.join(rows,b"")
 }
 
+// Copy a nonempty rectangle with a new name. The right and bottom edges are exclusive.
 fn cut(Sprite source, Region r, text name) -> result<Sprite> {
     _check(source)?;
     if !_valid(name) || !_inside(r,source.width,source.height) {
@@ -59,6 +66,8 @@ fn cut(Sprite source, Region r, text name) -> result<Sprite> {
     ok(Sprite(name,r.width,r.height,_read(source.rgba,source.width,r)))
 }
 
+// Compute the tile span after allowing for the inset and gaps, rejecting inconsistent
+// dimensions.
 fn _tile(int extent, int count, int inset, int gap) -> result<int> {
     if inset > extent || gap > 16384 { return err("invalid grid margins"); }
     let fill = 2*inset+(count-1)*gap;
@@ -66,6 +75,7 @@ fn _tile(int extent, int count, int inset, int gap) -> result<int> {
     ok((extent-fill)/count)
 }
 
+// Give the column count, row count, outer inset and gap between cells.
 fn grid(Sprite source, int columns, int rows, int inset, int gap) -> result<list<Cut>> {
     _check(source)?;
     if columns == 0 || rows == 0 || columns > FRAMES/rows { return err("expected 1 to 4096 cells"); }
@@ -79,6 +89,7 @@ fn grid(Sprite source, int columns, int rows, int inset, int gap) -> result<list
     ok(cells)
 }
 
+// Require a nonnegative integral pixel edge.
 fn _index(f64 edge) -> result<int> {
     option_ok_or(math.integer(edge),"expected an integer pixel edge")
 }
@@ -124,6 +135,7 @@ fn split(Sprite source, int cutoff, int minimum, bool diagonal) -> result<list<C
     ok(cells)
 }
 
+// Bound the pixels meeting the alpha threshold, returning no region if none qualify.
 fn _extent(Sprite item, int cutoff) -> option<Region> {
     if cutoff == 0 { return some(Region(0,0,item.width,item.height)); }
     let mut left = item.width;
@@ -143,6 +155,7 @@ fn _extent(Sprite item, int cutoff) -> option<Region> {
     some(Region(left,top,right-left,bottom-top))
 }
 
+// Return the smallest cut around all pixels that meet the alpha threshold.
 fn trim(Sprite source, int cutoff) -> result<option<Cut>> {
     _check(source)?;
     if cutoff > 255 { return err("alpha threshold exceeds 255"); }
@@ -157,6 +170,7 @@ copy struct _Strip(int x, int end, int level);
 copy struct _Tile(int id, int width, int height);
 struct _Layout(int width, int height, list<Region> slots);
 
+// Search the skyline for a fitting tile position with the lowest top coordinate.
 fn _place(list<_Strip> line, _Tile tile, int width, int height) -> option<Region> {
     let mut queue = list<int>();
     let mut start = 0;
@@ -184,6 +198,8 @@ fn _place(list<_Strip> line, _Tile tile, int width, int height) -> option<Region
     some(Region(left,best,tile.width,tile.height))
 }
 
+// Replace the covered skyline interval with the top of the placed tile and preserve uncovered
+// strips.
 fn _raise(list<_Strip> line, Region place) -> list<_Strip> {
     let mut output = list<_Strip>();
     let right = place.x+place.width;
@@ -211,12 +227,14 @@ fn _raise(list<_Strip> line, Region place) -> list<_Strip> {
     output
 }
 
+// Round the requested edge up to a power of two.
 fn _power(int value) -> int {
     let mut edge = 1;
     while edge < value { edge *= 2; }
     edge
 }
 
+// Pack all tiles against one width and height limit, optionally rounding the final dimensions.
 fn _attempt(list<_Tile> tiles, int width, int height, bool power_of_two) -> option<_Layout> {
     let mut line = [_Strip(0,width,0)];
     let mut slots = [Region(0,0,0,0);list_len(tiles)];
@@ -235,10 +253,12 @@ fn _attempt(list<_Tile> tiles, int width, int height, bool power_of_two) -> opti
     some(_Layout(w,h,slots))
 }
 
+// Return the larger side of the proposed sheet.
 fn _longest(int width, int height) -> int {
     if width > height { width } else { height }
 }
 
+// Compare layouts by long edge when requested, then by area and perimeter.
 fn _better(_Layout proposal, _Layout old, bool balanced) -> bool {
     if balanced {
         let edge = _longest(proposal.width,proposal.height);
@@ -299,6 +319,7 @@ fn _arrange(list<Region> crops, Options settings, bool balanced) -> result<_Layo
     option_ok_or(best,"no skyline layout fits, raise the limits or reduce padding")
 }
 
+// Validate the frame table and build an index from each unique name to its position.
 fn _lookup(list<Frame> entries, int width, int height) -> result<map<text,int>> {
     if list_len(entries) == 0 || list_len(entries) > FRAMES || !_size(width,height) {
         return err("expected a bounded sheet with 1 to 4096 frames");
@@ -320,16 +341,22 @@ fn _lookup(list<Frame> entries, int width, int height) -> result<map<text,int>> 
     ok(index)
 }
 
+// Validate an existing sheet and frame table.
 fn sheet(int width, int height, bytes rgba, list<Frame> entries) -> result<Sheet> {
     let ids = _lookup(entries,width,height)?;
     if buf.len(rgba) != 4*width*height { return err("sheet RGBA length mismatch"); }
     ok(Sheet(width,height,rgba,entries,ids))
 }
 
+// Read the actual width and height of the sheet in pixels.
 fn size(Sheet page) -> (int,int) { (page.width,page.height) }
+// Read the sheet's tightly packed RGBA bytes. Keep its dimensions alongside the bytes when
+// creating a texture.
 fn pixels(Sheet page) -> bytes { page.rgba }
+// List frame metadata in the original input order, regardless of placement.
 fn frames(Sheet page) -> list<Frame> { page.entries }
 
+// Look up a frame by its exact name. A missing name gives `none()`.
 fn find(Sheet page, text name) -> option<Frame> {
     let i = map_get(page.names,name)?;
     some(page.entries[i])
@@ -346,6 +373,7 @@ fn _edge(int i, int extent, int bleed) -> int {
 // helper once per frame would copy the shared sheet on each write.
 struct _Blit(int left, int top, bytes pixels, int stride, Region source);
 
+// Blit the jobs into a new RGBA sheet, extending edge pixels into the requested bleed area.
 fn _render(int width, int height, list<_Blit> jobs, int bleed) -> result<bytes> {
     let mut out = buffer.fill(width*height*4,0)?;
     for job in jobs {
@@ -363,6 +391,7 @@ fn _render(int width, int height, list<_Blit> jobs, int bleed) -> result<bytes> 
     ok(out)
 }
 
+// Copy a named sprite back into its original dimensions.
 fn extract(Sheet page, text name) -> result<Sprite> {
     let frame = option_ok_or(find(page,name),"unknown sprite name")?;
     let job = _Blit(frame.left,frame.top,page.rgba,page.width,frame.region);
@@ -370,14 +399,19 @@ fn extract(Sheet page, text name) -> result<Sprite> {
     ok(Sprite(name,frame.width,frame.height,rgba))
 }
 
+// Choose maximum width and height, transparent padding, edge extrusion, trim threshold and
+// whether to round both output dimensions up to powers of two.
 fn pack(list<Sprite> sprites, Options settings) -> result<Sheet> {
     _pack(sprites,settings,false)
 }
 
+// Choose a sprite layout by shortest long edge, breaking ties by area and then perimeter.
 fn balanced(list<Sprite> sprites, Options settings) -> result<Sheet> {
     _pack(sprites,settings,true)
 }
 
+// Validate and trim the sprites, choose a fitting layout and render the sheet with its frame
+// metadata.
 fn _pack(list<Sprite> sprites, Options settings, bool balanced_shape) -> result<Sheet> {
     if settings.width == 0 || settings.height == 0 ||
         settings.width > 16384 || settings.height > 16384 ||
@@ -430,6 +464,7 @@ fn hit(Sheet page, text name, int x, int y, int cutoff) -> result<bool> {
     ok(page.rgba[offset+3] >= cutoff)
 }
 
+// Pass a frame and the intended display size of the original sprite.
 fn destination(Frame frame, int width, int height) -> result<option<Region>> {
     let r = Region(frame.left,frame.top,frame.region.width,frame.region.height);
     if !_size(frame.width,frame.height) || !_inside(r,frame.width,frame.height) ||
@@ -478,8 +513,10 @@ fn directory(Sheet page) -> result<bytes> {
     option_ok_or(buf.from_octets(data),"invalid atlas directory")
 }
 
+// Read a little-endian 16-bit field at a checked offset.
 fn _word(bytes data, int at) -> int { data[at]+256*data[at+1] }
 
+// Check the sheet signature, dimensions and frame count before reading the table.
 fn _header(bytes data) -> result<(int,int,int)> {
     if buf.len(data) < 12 || data[..6] != hex"525641540100" { return err("expected an RVAT v1 header"); }
     let w = _word(data,6);
@@ -489,6 +526,7 @@ fn _header(bytes data) -> result<(int,int,int)> {
     ok((w,h,count))
 }
 
+// Read an exact directory with separate RGBA bytes.
 fn open(bytes index, bytes rgba) -> result<Sheet> {
     let (width,height,count) = _header(index)?;
     let n = buf.len(index);
@@ -513,8 +551,10 @@ fn open(bytes index, bytes rgba) -> result<Sheet> {
     sheet(width,height,rgba,frames)
 }
 
+// Append the RGBA bytes to the directory to make a self-contained `.rvat` file.
 fn encode(Sheet page) -> result<bytes> { ok(buf.concat(directory(page)?,page.rgba)) }
 
+// Read a self-contained file and validate its directory and pixels.
 fn decode(bytes data) -> result<Sheet> {
     let (w,h,count) = _header(data)?;
     let n = buf.len(data);

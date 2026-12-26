@@ -13,15 +13,18 @@ copy struct SdlBmp(int error, int width, int height, int bits, int format, int c
                    int colors, int entry, int palette, int pixels, int row, int pitch,
                    bool top, bool legacy);
 
+// Read a little-endian bitmap halfword.
 fn bmp16(native.View data, int at) -> int {
     return native.u8(data, at) | (native.u8(data, at + 1) << 8);
 }
 
+// Read a bitmap word independent of the host byte order.
 fn bmp32(native.View data, int at) -> int {
     let word = native.u32(data, at);
     return if native.little_endian() { word } else { math.swap_bytes32(word) };
 }
 
+// Check for the two-byte bitmap file signature.
 export fn sdl_bmp_signature(native.View data) -> bool {
     return native.length(data) >= 2 && bmp16(data, 0) == 0x4d42;
 }
@@ -40,10 +43,12 @@ export fn sdl_bmp_need(native.View data) -> int {
     return 54;
 }
 
+// Return an empty bitmap layout carrying an error status.
 fn bmp_error(int error) -> SdlBmp {
     return SdlBmp(error, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, false, false);
 }
 
+// Map a bitmap status code to a diagnostic byte string.
 export fn sdl_bmp_message(int code) -> native.View {
     if code == 1 { return b"File is not a Windows BMP file"; }
     if code == 2 { return b"Incomplete BMP data"; }
@@ -59,6 +64,7 @@ export fn sdl_bmp_message(int code) -> native.View {
     return b"Invalid BMP storage";
 }
 
+// Parse the bitmap header and check its storage layout.
 export fn sdl_bmp_open(native.View data) -> SdlBmp {
     if !sdl_bmp_signature(data) { return bmp_error(1); }
     if native.length(data) < 18 { return bmp_error(2); }

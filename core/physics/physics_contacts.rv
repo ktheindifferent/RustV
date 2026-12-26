@@ -7,15 +7,18 @@ copy struct _Patch(Point normal, Point first, Point last, f64 depth);
 copy struct _Box(Point center, Point x, Point y, Point half);
 copy struct _Edge(Point center, Point along, f64 radius);
 
+// Build a one-point contact patch with nonnegative penetration.
 fn _single(Point n, Point p, f64 depth) -> _Patch {
     _Patch(n, p, p, math.max64(depth, 0f64))
 }
 
+// Derive oriented box axes and half extents from a body.
 fn _box(Body item) -> _Box {
     let x = _axis(item.angle);
     _Box(item.position, x, _perp(x), item.half)
 }
 
+// Resolve a pair of discs into an optional contact patch.
 fn _discs(Body a, Body b) -> option<_Patch> {
     let v = _sub(b.position, a.position);
     let radii = a.half.x + b.half.x;
@@ -26,6 +29,7 @@ fn _discs(Body a, Body b) -> option<_Patch> {
     some(_single(n, _shift(a.position, n, a.half.x - 0.5f64 * depth), depth))
 }
 
+// Clamp local coordinates to an axis-aligned box.
 fn _clamped(Point v, Point half) -> Point {
     Point(math.clamp64(v.x, -half.x, half.x), math.clamp64(v.y, -half.y, half.y))
 }
@@ -51,10 +55,12 @@ fn _round(_Box box_item, Point center, f64 radius) -> option<_Patch> {
     some(_single(n, _shift(center, n, 0.5f64 * depth - radius), depth))
 }
 
+// Project the box's half extents onto a direction.
 fn _support(_Box b, Point n) -> f64 {
     b.half.x * math.abs64(_dot(n, b.x)) + b.half.y * math.abs64(_dot(n, b.y))
 }
 
+// Choose the box face facing the supplied direction.
 fn _edge(_Box b, Point n) -> _Edge {
     let x = _dot(n, b.x);
     let y = _dot(n, b.y);
@@ -64,6 +70,7 @@ fn _edge(_Box b, Point n) -> _Edge {
     _Edge(_shift(b.center, b.y, _sign(y) * b.half.y), b.x, b.half.x)
 }
 
+// Clip an incident edge against a reference face for contact endpoints.
 fn _clip(_Edge face, _Edge incident, Point n, Point normal, f64 depth) -> option<_Patch> {
     let offset = _sub(incident.center, face.center);
     let base = _dot(offset, face.along);
@@ -88,6 +95,7 @@ fn _clip(_Edge face, _Edge incident, Point n, Point normal, f64 depth) -> option
     some(_Patch(normal, first, last, depth))
 }
 
+// Test box separating axes and clip the resulting contact face.
 fn _boxes(_Box a, _Box b) -> option<_Patch> {
     let d = _sub(b.center, a.center);
     let mut depth = 1e30f64;
@@ -110,6 +118,7 @@ fn _boxes(_Box a, _Box b) -> option<_Patch> {
     _clip(left, right, normal, normal, depth)
 }
 
+// Dispatch a shape pair and orient its contact patch consistently.
 fn _patch(Body a, Body b) -> option<_Patch> {
     if a.shape == Shape::Box {
         if b.shape == Shape::Box { return _boxes(_box(a), _box(b)); }
@@ -120,6 +129,7 @@ fn _patch(Body a, Body b) -> option<_Patch> {
     some(_single(_mul(p.normal, -1f64), p.first, p.depth))
 }
 
+// Summarize contact endpoints, penetration and sensor participation.
 fn _report(Body a, Body b, _Patch p) -> Contact {
     let center = _mul(_add(p.first, p.last), 0.5f64);
     Contact(a.id, b.id, p.normal, center, p.depth, 0f64, a.sensor || b.sensor)
@@ -141,6 +151,7 @@ fn _circle_time(Point start, Point direction, Point center, f64 radius) -> optio
     some(t)
 }
 
+// Sweep a circle against a disc using their combined radius.
 fn _disc_cast(Body item, Point start, Point delta, f64 radius) -> option<Hit> {
     let sum = radius + item.half.x;
     let t = if _sq(_sub(start, item.position)) <= sum * sum { 0f64 }
@@ -152,6 +163,7 @@ fn _disc_cast(Body item, Point start, Point delta, f64 radius) -> option<Hit> {
     some(Hit(item.id, t, center, n, _shift(item.position, n, item.half.x)))
 }
 
+// Sweep a circle against an oriented box and its rounded corners.
 fn _box_cast(Body item, Point start, Point delta, f64 radius) -> option<Hit> {
     let b = _box(item);
     if let some(p) = _round(b, start, radius) {
@@ -201,6 +213,7 @@ fn _box_cast(Body item, Point start, Point delta, f64 radius) -> option<Hit> {
     some(Hit(item.id, best, center, normal, _shift(center, normal, -radius)))
 }
 
+// Select a disc or box sweep for the target shape.
 fn _cast(Body item, Point start, Point delta, f64 radius) -> option<Hit> {
     if item.shape == Shape::Disc { return _disc_cast(item, start, delta, radius); }
     _box_cast(item, start, delta, radius)

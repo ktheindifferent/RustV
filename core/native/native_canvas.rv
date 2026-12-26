@@ -7,6 +7,7 @@ use native;
 copy struct Canvas(int width, int height, int scale, int left, int top, private Surface screen);
 copy struct Point(int x, int y);
 
+// Create a view with a physical top left and a logical width and height.
 fn canvas_at(Surface screen, int left, int top, int width, int height, int scale) -> option<Canvas> {
     // 31-bit logical coordinates keep doubled radius tests and products
     // of two coordinate differences representable on a 64-bit target.
@@ -16,6 +17,7 @@ fn canvas_at(Surface screen, int left, int top, int width, int height, int scale
     some(Canvas(width,height,scale,left,top,screen))
 }
 
+// Choose the largest integer scale that fits, then center the logical rectangle.
 fn canvas_fit(Surface screen, int width, int height) -> option<Canvas> {
     if width == 0 || height == 0 { return none(); }
     let sx = screen.width/width;
@@ -24,33 +26,40 @@ fn canvas_fit(Surface screen, int width, int height) -> option<Canvas> {
     canvas_at(screen,(screen.width-width*k)/2,(screen.height-height*k)/2,width,height,k)
 }
 
+// Reconstruct a canvas from its fields to check its dimensions, placement and scale.
 fn _canvas_valid(Canvas c) -> bool {
     canvas_at(c.screen,c.left,c.top,c.width,c.height,c.scale) != none()
 }
 
+// Check that a logical rectangle fits both dimensions of the canvas.
 fn _canvas_bounds(Canvas c, int x, int y, int w, int h) -> bool {
     contains_range(c.width,x,w) && contains_range(c.height,y,h)
 }
 
+// Make a child view from a logical rectangle in the parent.
 fn canvas_region(Canvas c, int x, int y, int width, int height) -> option<Canvas> {
     if !_canvas_valid(c) || !_canvas_bounds(c,x,y,width,height) || width == 0 || height == 0 { return none(); }
     some(Canvas(width,height,c.scale,c.left+x*c.scale,c.top+y*c.scale,c.screen))
 }
 
+// Check the canvas, pixel capacity and 24-bit drawing color before writing.
 fn _canvas_ink(native.Buffer pixels, Canvas c, int rgb) -> bool {
     rgb <= 0xffffff && native.capacity(pixels) >= c.screen.size && _canvas_valid(c)
 }
 
+// Convert a logical rectangle to scaled surface coordinates and fill the covered pixels.
 fn _canvas_span(native.Buffer v, Canvas c, int x, int y, int w, int h, int rgb) {
     surface_fill(v,c.screen,c.left+x*c.scale,c.top+y*c.scale,w*c.scale,h*c.scale,rgb);
 }
 
+// Fill a logical rectangle.
 fn canvas_fill(native.Buffer v, Canvas c, int x, int y, int width, int height, int rgb) -> bool {
     if !_canvas_ink(v,c,rgb) || !_canvas_bounds(c,x,y,width,height) { return false; }
     _canvas_span(v,c,x,y,width,height,rgb);
     true
 }
 
+// Fill a rectangle with rounded corners. The radius cannot exceed half of either dimension.
 fn canvas_round(native.Buffer v, Canvas c, int x, int y, int width, int height, int radius,
     int rgb) -> bool {
     if !_canvas_ink(v,c,rgb) || !_canvas_bounds(c,x,y,width,height) ||
@@ -69,6 +78,7 @@ fn canvas_round(native.Buffer v, Canvas c, int x, int y, int width, int height, 
     true
 }
 
+// Fill every pixel at most `radius` units from the center.
 fn canvas_disk(native.Buffer v, Canvas c, Point center, int radius, int rgb) -> bool {
     if !_canvas_ink(v,c,rgb) || radius > center.x || radius > center.y ||
         center.x >= c.width || center.y >= c.height ||
@@ -82,8 +92,10 @@ fn canvas_disk(native.Buffer v, Canvas c, Point center, int radius, int rgb) -> 
     true
 }
 
+// Test whether a point lies within the logical canvas extents.
 fn _canvas_inside(Canvas c, Point p) -> bool { p.x < c.width && p.y < c.height }
 
+// Return an unsigned distance between two canvas coordinates.
 fn _canvas_diff(int a, int b) -> int { if a > b { a-b } else { b-a } }
 
 // Use a canonical traversal order so reversing the endpoints gives the
@@ -128,6 +140,7 @@ fn _canvas_edge(Point a, Point b, int row) -> (int,int) {
     ((n+d-1)/d,n/d)
 }
 
+// Fill integer samples inside the triangle or on an edge.
 fn canvas_triangle(native.Buffer v, Canvas c, mut Point a, mut Point b, mut Point z,
     int rgb) -> bool {
     if !_canvas_ink(v,c,rgb) || !_canvas_inside(c,a) || !_canvas_inside(c,b) ||
@@ -152,6 +165,7 @@ fn canvas_triangle(native.Buffer v, Canvas c, mut Point a, mut Point b, mut Poin
     true
 }
 
+// Check the space for one line of scaled six-by-nine text cells.
 fn _canvas_cells(Canvas c, int x, int y, int size, int count) -> bool {
     size != 0 && x <= c.width && y <= c.height && size <= (c.height-y)/9 &&
         count <= (c.width-x)/6/size
@@ -174,6 +188,7 @@ fn canvas_text(native.Buffer v, Canvas c, int x, int y, int size, int rgb,
     true
 }
 
+// Draw an unsigned number in base 2 through 36, using uppercase digits.
 fn canvas_number(native.Buffer v, Canvas c, int x, int y, int size, int rgb,
     int value, int base, int width) -> bool {
     if !_canvas_ink(v,c,rgb) || base < 2 || base > 36 || width > 64 { return false; }

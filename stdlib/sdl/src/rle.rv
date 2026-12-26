@@ -14,6 +14,7 @@ use std math;
 copy struct RleEncoder(int kind, int bytes, int mask, int key, int shift, ColorShifts from,
                        ColorShifts to, int solid);
 
+// Recognize supported pixel mask layouts for run-length encoding.
 fn rle_layout(native.View df) -> int {
     let rgb = native.u32(df, 8) | native.u32(df, 12) | native.u32(df, 16);
     let bytes = native.u8(df, 5);
@@ -44,12 +45,14 @@ export fn sdl_rle_mode(native.View sf, native.View df, int flags, bool identity)
     return 1;
 }
 
+// Classify a pixel for color-key or opacity-based runs.
 fn rle_class(int word, RleEncoder plan) -> int {
     if plan.kind == 1 { return if (word & plan.mask) == plan.key { 0 } else { 1 }; }
     let a = (word >> plan.shift) & 255;
     return if a == 0 { 0 } else if a == 255 { 1 } else { 2 };
 }
 
+// Convert a run pixel into the planned storage layout.
 fn rle_color(int word, RleEncoder p) -> int {
     let a = (word >> p.shift) & 255;
     if p.kind == 2 { return (a << 24) | swizzle_pixel(word, p.from, p.to); }
@@ -60,6 +63,7 @@ fn rle_color(int word, RleEncoder p) -> int {
     return (a << 16) | ((r >> 3) << p.to.r) | green | ((b >> 3) << p.to.b) | p.solid;
 }
 
+// Measure or write one run header and its encoded pixels.
 fn rle_run(native.View src, int row, int x, int count, int group, RleEncoder p,
            native.Buffer out, int pos, bool writing) -> int {
     let bytes = if group == 2 { 4 } else { p.bytes };
@@ -128,16 +132,19 @@ fn rle_factor(int src, int dst, int a) -> int {
     return (value & 0x00ff00ff) | ((value >> 24) & 0xff00ff00);
 }
 
+// Blend a translucent run element in the requested packed mode.
 fn rle_translucent(int src, int dst, int mode) -> int {
     if mode == 2 { return rle_factor(src, dst, src >> 24) | 0xff000000; }
     let mask = if mode == 3 { 0x07e0f81f } else { 0x03e07c1f };
     return factor_16(src & 65535, dst, (src >> 19) & 31, mask);
 }
 
+// Fade the packed RGB components by the supplied opacity.
 fn rle_fade(int src, int dst, int a) -> int {
     return rle_factor(src, dst, a) & 0xffffff;
 }
 
+// Apply a decoded run to a row in the chosen drawing mode.
 fn rle_paint(native.View src, native.Buffer out, native.View df, int bytes,
              int mode, int alpha, int n) {
     // SDL has no constant-alpha color-key path for one-byte surfaces.
@@ -192,6 +199,7 @@ fn rle_valid(native.View runs, int w, int h, int y, int rows, int mode, int byte
     return true;
 }
 
+// Validate and draw an encoded surface using the destination format.
 export fn sdl_rle_draw(native.View runs, int width, int height, int mode, SdlRect crop,
                        native.Buffer dst, SdlRows to, native.View df, int alpha) -> bool {
     if native.length(df) < 32 || mode < 1 || mode > 4 || alpha > 255 ||

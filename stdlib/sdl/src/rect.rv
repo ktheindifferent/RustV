@@ -12,17 +12,22 @@ copy struct SdlRect(i64 x, i64 y, i64 w, i64 h);
 copy struct SdlBounds(bool found, SdlRect value);
 copy struct SdlLine(bool hit, i64 x1, i64 y1, i64 x2, i64 y2);
 
+// Choose the lower integer endpoint.
 fn low_i(i64 a, i64 b) -> i64 { return if b < a { b } else { a }; }
+// Choose the higher integer endpoint.
 fn high_i(i64 a, i64 b) -> i64 { return if b > a { b } else { a }; }
 
+// Check the integer coordinate and size thresholds for rectangle operations.
 export fn sdl_rect_safe(SdlRect r) -> bool {
     return r.x > -1073741824i64 && r.x < 1073741823i64 &&
            r.y > -1073741824i64 && r.y < 1073741823i64 &&
            r.w < 1073741823i64 && r.h < 1073741823i64;
 }
 
+// Recognize an integer rectangle without positive area.
 fn empty_i(SdlRect r) -> bool { return r.w <= 0i64 || r.h <= 0i64; }
 
+// Compute the positive-area overlap of two integer rectangles.
 export fn sdl_rect_intersection(SdlRect a, SdlRect b) -> SdlBounds {
     let x = high_i(a.x, b.x);
     let y = high_i(a.y, b.y);
@@ -31,10 +36,12 @@ export fn sdl_rect_intersection(SdlRect a, SdlRect b) -> SdlBounds {
     return SdlBounds(w > 0i64 && h > 0i64, SdlRect(x, y, w, h));
 }
 
+// Check whether two integer rectangles share at least one pixel.
 export fn sdl_rect_overlaps(SdlRect a, SdlRect b) -> bool {
     return sdl_rect_intersection(a, b).found;
 }
 
+// Enclose both nonempty integer rectangles.
 export fn sdl_rect_union(SdlRect a, SdlRect b) -> SdlRect {
     if empty_i(a) {
         if empty_i(b) { return SdlRect(0i64, 0i64, 0i64, 0i64); }
@@ -47,6 +54,7 @@ export fn sdl_rect_union(SdlRect a, SdlRect b) -> SdlRect {
                          high_i(a.y + a.h, b.y + b.h) - y);
 }
 
+// Find bounds containing the admitted points including the last pixel.
 export fn sdl_rect_points(native.View points, bool clipped, SdlRect clip, bool measure) -> SdlBounds {
     let mut found = false;
     let mut left = 0i64;
@@ -91,6 +99,7 @@ export fn sdl_span(native.View rects, i64 width, i64 height) -> SdlBounds {
     return SdlBounds(end > first, SdlRect(0i64, first, width, end - first));
 }
 
+// Classify a line endpoint against the four integer rectangle sides.
 fn sides_i(SdlRect r, i64 x, i64 y) -> int {
     let vert = if y < r.y { 2 } else { if y >= r.y + r.h { 1 } else { 0 } };
     let horiz = if x < r.x { 4 } else { if x >= r.x + r.w { 8 } else { 0 } };
@@ -107,6 +116,7 @@ fn step_i(i64 delta, i64 part, i64 distance) -> i64 {
     return if minus != (distance < 0i64) { -extent } else { extent };
 }
 
+// Clip an integer segment against the inclusive pixel bounds.
 export fn sdl_rect_line(SdlRect r, i64 ax, i64 ay, i64 bx, i64 by) -> SdlLine {
     let miss = SdlLine(false, ax, ay, bx, by);
     if empty_i(r) { return miss; }

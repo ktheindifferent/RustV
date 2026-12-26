@@ -21,16 +21,19 @@ struct Frame(bytes data, private Content source, private int cursor, private boo
 const _BLOCK_BYTES = 65536;
 const _MULTI_LIMIT = 4194304;
 
+// Prepare a nonstreaming reply.
 fn fixed(Reply response) -> result<Content> {
     if streaming(response) { return err("a streaming reply needs a producer"); }
     ok(Content(response,false,0,none(),none(),none()))
 }
 
+// Pair a streaming reply with a producer.
 fn chunks(Reply response, Producer producer) -> result<Content> {
     if !streaming(response) { return err("a chunk producer needs a streaming reply"); }
     ok(Content(response,false,0,none(),none(),some(producer)))
 }
 
+// Add an application header to prepared content.
 fn field(mut Content source, text name, text value) -> result<Content> {
     let key = text.ascii_lower(name);
     if set_contains(set["etag","last-modified","accept-ranges","content-range"],key) {
@@ -51,12 +54,15 @@ fn begin(Content source, bool head, int unix_seconds) -> result<Frame> {
     ok(Frame(data,source,0,done))
 }
 
+// Require a range reader to return exactly the requested number of bytes.
 fn _exact(Reader reader, int first, int count) -> result<bytes> {
     let part = reader.read(first,count)?;
     if buf.len(part) != count { return err("reader returned a different length"); }
     ok(part)
 }
 
+// Advance after a successful write and return the next response frame, or `none()` once the
+// reply is complete.
 fn next(Frame frame) -> result<option<Frame>> {
     if frame.done { return ok(none()); }
     let source = frame.source;
@@ -74,6 +80,7 @@ fn next(Frame frame) -> result<option<Frame>> {
     ok(some(Frame(chunk(data)?,source,frame.cursor+1,false)))
 }
 
+// Combine repeated entity tag request fields into a single comma-separated value.
 fn _tags(Request request, text key) -> option<text> {
     let values = headers(request,key);
     if list_len(values) == 0 { return none(); }
@@ -108,6 +115,7 @@ fn _preconditions(Request request, Resource info, int latest) -> int {
     200
 }
 
+// Decide whether a GET may use byte ranges after checking any If-Range condition.
 fn _allow_range(Request request, Resource info, int latest) -> bool {
     if request.method != "GET" { return false; }
     let values = headers(request,"if-range");
@@ -118,6 +126,7 @@ fn _allow_range(Request request, Resource info, int latest) -> bool {
     _parse_date(values[0],latest,false) == info.modified
 }
 
+// Construct a content response with its validators, media type and range metadata.
 fn _metadata(int status, Resource info, bytes data) -> result<Reply> {
     let mut answer = with_header(reply(status,info.media,data)?,"ETag",info.tag)?;
     if let some(seconds) = info.modified {
@@ -165,11 +174,13 @@ fn _intervals(Request request, int length) -> option<list<_Span>> {
     some(spans)
 }
 
+// Convert a half-open span to an inclusive HTTP Content-Range value.
 fn _content_range(_Span part, int size) -> text {
     let last = part.end-1;
     f"bytes {part.first}-{last}/{size}"
 }
 
+// Collect a selected span from bounded, exact reader calls.
 fn _collect_part(Reader reader, _Span span) -> result<bytes> {
     let mut at = span.first;
     let mut parts = list<bytes>();
@@ -220,6 +231,7 @@ fn _multipart(Resource info, Reader reader, list<_Span> spans) -> result<option<
     ok(none())
 }
 
+// Set up a conditional or partial response and the reader span needed to send its body.
 fn _read_content(Request request, Resource info, int code, _Span span, Reader reader) -> result<Content> {
     let mut response = _metadata(code,info,b"")?;
     if code == 206 {
@@ -228,6 +240,8 @@ fn _read_content(Request request, Resource info, int code, _Span span, Reader re
     ok(Content(response,request.method == "HEAD",span.first,some(span.end-span.first),some(reader),none()))
 }
 
+// Choose a response for an existing resource. Pass the request, metadata, current Unix seconds
+// and reader.
 fn download(Request request, Resource info, int unix_seconds, Reader reader) -> result<Content> {
     if request.method != "GET" && request.method != "HEAD" {
         return fixed(with_header(reply(405,"text/plain",b"Method not allowed")?,"Allow","GET, HEAD")?);
@@ -262,4 +276,5 @@ fn download(Request request, Resource info, int unix_seconds, Reader reader) -> 
 // response. The server still owns errors raised by its HTTP decoder.
 struct Rejections(fn(Request,int) -> result<Reply> respond);
 
+// Read the status code of a constructed reply before rendering it.
 fn reply_status(Reply response) -> int { response.status }

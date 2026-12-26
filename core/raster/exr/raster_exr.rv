@@ -4,6 +4,7 @@
 use native;
 use std math;
 
+// Convert a typed OpenEXR sample to an eight-bit display value.
 fn _ex_byte(native.View data, int at, int kind) -> int {
     if kind == 0 { if _raster_le32(data, at) == 0 { return 0; } return 255; }
     let f = if kind == 1 { math.from_half_bits(_read16(data, at)) } else { math.from_bits(_raster_le32(data, at)) };
@@ -12,6 +13,7 @@ fn _ex_byte(native.View data, int at, int kind) -> int {
     math.saturating_int(f * 255.0 + 0.5)
 }
 
+// Clip a decoded block to the display window and draw its pixels.
 fn _ex_draw(native.View data, _ExLayout t, _ExBlock block, native.View raw, native.Buffer out) -> result<unit> {
     let mono = (t.channels.mask & 7) != 7;
     let x = t.area.x + math.i64_from_bits(block.x) - t.display.x;
@@ -45,6 +47,7 @@ fn _ex_draw(native.View data, _ExLayout t, _ExBlock block, native.View raw, nati
     ok(())
 }
 
+// Dispatch a compressed block to the selected OpenEXR decoder.
 fn _ex_decode(native.View data, _ExLayout layout, _ExBlock block, native.Buffer raw,
               native.Buffer work) -> result<unit> {
     let method = layout.method;
@@ -57,6 +60,7 @@ fn _ex_decode(native.View data, _ExLayout layout, _ExBlock block, native.Buffer 
     err("unsupported OpenEXR block compression")
 }
 
+// Visit the image chunks and write their decoded pixels.
 fn _ex_pixels(native.View data, _ExLayout layout, native.Buffer out) -> result<unit> {
     let grid = layout.grid;
     let stride = layout.channels.bytes;
@@ -101,6 +105,7 @@ fn _ex_pixels(native.View data, _ExLayout layout, native.Buffer out) -> result<u
     ok(())
 }
 
+// Read the OpenEXR layout before allocating the output image.
 fn _read_exr(native.View data) -> result<image> {
     let layout = _ex_layout(data)?;
     canvas(layout.display.w, layout.display.h, |out| { _ex_pixels(data, layout, out) })

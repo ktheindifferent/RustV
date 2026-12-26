@@ -4,6 +4,7 @@
 // separators. Never decode a name to find the final component.
 struct _Layout(int size, int prefix, int body, bool windows, bool literal, bool current, bool root);
 
+// Recognize a path separator under the platform and literal-prefix rules.
 fn _slash(bool windows, bool literal, int code) -> bool {
     (code == 47 && !literal) || (windows && code == 92)
 }
@@ -19,6 +20,7 @@ fn _layout(int size, int prefix, bool windows, bool literal, bool rooted,
     _Layout(size,prefix,body,windows,literal,current,physical || (rooted && !literal))
 }
 
+// Apply the current path layout's separator rules to one native code unit.
 fn _separator(_Layout p, int unit_value) -> bool {
     _slash(p.windows,p.literal,unit_value)
 }
@@ -37,11 +39,13 @@ fn _end(_Layout p, mut int limit, fn(int) -> int at) -> int {
     limit
 }
 
+// Scan backward to the first unit of the component ending at the supplied position.
 fn _begin(_Layout p, mut int end, fn(int) -> int at) -> int {
     while end > p.body && !_separator(p,at(end-1)) { end -= 1; }
     end
 }
 
+// Find the end of the lexical parent without consuming the path prefix.
 fn parent(_Layout p, fn(int) -> int at) -> option<int> {
     let end = _end(p,p.size,at);
     if end == p.body {
@@ -52,6 +56,7 @@ fn parent(_Layout p, fn(int) -> int at) -> option<int> {
     some(_end(p,_begin(p,end,at),at))
 }
 
+// Return the final ordinary component's bounds, excluding dot and parent components.
 fn file_name(_Layout p, fn(int) -> int at) -> option<(int,int)> {
     let end = _end(p,p.size,at);
     if end == p.body { return none(); }
@@ -73,11 +78,13 @@ fn _split_name(int start, mut int end, fn(int) -> int at) -> int {
     size
 }
 
+// Return the filename bounds before its extension separator.
 fn file_stem(_Layout p, fn(int) -> int at) -> option<(int,int)> {
     let (start,end) = file_name(p,at)?;
     some((start,_split_name(start,end,at)))
 }
 
+// Locate the extension after the last eligible dot in the filename.
 fn extension(_Layout p, fn(int) -> int at) -> option<(int,int)> {
     let (start,end) = file_name(p,at)?;
     let dot = _split_name(start,end,at);
@@ -85,6 +92,7 @@ fn extension(_Layout p, fn(int) -> int at) -> option<(int,int)> {
     some((dot+1,end))
 }
 
+// Test whether a native string contains zero code units.
 fn empty(int size) -> bool { size == 0 }
 
 // Path equality compares normalized components. OS equality compares
@@ -95,6 +103,7 @@ fn os_equal(int size, int count, fn(int) -> int left, fn(int) -> int right) -> b
     true
 }
 
+// Skip separators and standalone dot components outside literal paths.
 fn _skip(_Layout p, mut int i, fn(int) -> int at) -> int {
     while i < p.size {
         if _separator(p,at(i)) { i += 1; continue; }
@@ -138,6 +147,7 @@ fn relative_to(_Layout p, _Layout base, bool same_prefix,
 struct _Piece(bool child, int start, int end, bool normal);
 enum _Merge { Keep, Replace, Append(int,bool), Verbatim(int,bool,list<_Piece>) }
 
+// Plan a direct string append with no inserted separator, accounting for empty inputs.
 fn append_os(int size, int suffix) -> _Merge {
     if empty(suffix) { return _Merge::Keep; }
     if empty(size) { return _Merge::Replace; }
@@ -165,6 +175,7 @@ fn _parts(mut list<_Piece> parts, _Layout p, bool child, fn(int) -> int at) -> l
     parts
 }
 
+// Decide whether to replace, truncate or extend a base path when joining a child.
 fn join_path(_Layout base, _Layout child, bool drive, fn(int) -> int at,
              fn(int) -> int next) -> _Merge {
     if child.prefix != 0 || base.size == 0 { return _Merge::Replace; }
@@ -183,10 +194,12 @@ fn join_path(_Layout base, _Layout child, bool drive, fn(int) -> int at,
     _Merge::Append(base.size,slash)
 }
 
+// Convert the text child to a native path and delegate to the path combiner.
 fn join(path base, text child, fn(path,path) -> path combine) -> path {
     combine(base,path(child))
 }
 
+// Replace the last ordinary filename when present and otherwise combine with the original base.
 fn with_file_name(mut _Layout base, _Layout name, bool drive,
                   fn(int) -> int at, fn(int) -> int next) -> _Merge {
     if let some(bounds) = file_name(base,at) {
@@ -222,10 +235,12 @@ fn _native_text(int end, bool exact, fn(int) -> (option<int>,int) decode) -> opt
     some(out)
 }
 
+// Decode native path units for display with replacement of unrepresentable sequences.
 fn display(int end, fn(int) -> (option<int>,int) decode) -> text {
     option_unwrap_or(_native_text(end,false,decode),"")
 }
 
+// Convert native path units to text only when all of them decode successfully.
 fn to_text(int end, fn(int) -> (option<int>,int) decode) -> option<text> {
     _native_text(end,true,decode)
 }

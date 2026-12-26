@@ -8,18 +8,24 @@ copy struct Point(f32 x, f32 y);
 copy struct Rect(f32 x, f32 y, int width, int height);
 copy struct Vertex(f32 x, f32 y, f32 u, f32 v, int rgba);
 
+// Read the host work limit for drawing operations.
 host fn _draw_limit() -> int;
 
+// Build a pixel position. Each coordinate is a finite `f32` between −16384 and 16384.
 fn point(f32 x, f32 y) -> Point { Point(x, y) }
 
+// Build a box from a position and the number of pixels across and down.
 fn rect(f32 x, f32 y, int width, int height) -> Rect { Rect(x, y, width, height) }
 
+// Create a vertex at a canvas position in pixels.
 fn vertex(f32 x, f32 y, f32 u, f32 v, int rgba) -> Vertex { Vertex(x, y, u, v, rgba) }
 
+// Describe the supported size of a point or rectangle drawing batch.
 fn _draw_count() -> text {
     "use up to 4096 points or rectangles and at least two points in a line strip"
 }
 
+// Select the native RGBA layout and draw the packed batch within budget.
 fn _ink(native.Buffer pixels, int w, int h, native.Buffer batch, int kind, int rgba, text mode)
     -> result<unit> {
     let name = if native.little_endian() { "abgr8888" } else { "rgba8888" };
@@ -38,10 +44,12 @@ fn _ink(native.Buffer pixels, int w, int h, native.Buffer batch, int kind, int r
     }
 }
 
+// Create a solid image with positive pixel dimensions.
 fn surface(int width, int height, int rgba) -> result<image> {
     _canvas(width, height, 0, |dst, work| _ink(dst, width, height, work, 0, rgba, "none"))
 }
 
+// Validate and pack drawing primitives before editing the image.
 fn _draw(image canvas, list<Point> points, int rgba, text mode, int kind) -> result<image> {
     let n = list_len(points);
     if n > 4096 { return err(_draw_count()); }
@@ -54,14 +62,18 @@ fn _draw(image canvas, list<Point> points, int rgba, text mode, int kind) -> res
     })
 }
 
+// Plot up to 4096 positions on a copy of the input image.
 fn draw_points(image canvas, list<Point> points, int rgba, text mode) -> result<image> {
     _draw(canvas, points, rgba, mode, 1)
 }
 
+// Connect two to 4096 points in order. The result is one pixel wide.
 fn draw_lines(image canvas, list<Point> points, int rgba, text mode) -> result<image> {
     _draw(canvas, points, rgba, mode, 2)
 }
 
+// Paint a list of up to 4096 boxes in order. A box that crosses the edge is clipped to the
+// canvas.
 fn fill_rects(image canvas, list<Rect> rects, int rgba, text mode) -> result<image> {
     let n = list_len(rects);
     if n > 4096 { return err(_draw_count()); }
@@ -77,8 +89,10 @@ fn fill_rects(image canvas, list<Rect> rects, int rgba, text mode) -> result<ima
     })
 }
 
+// Describe the permitted vertex and triangle index counts.
 fn _topology() -> text { "use 3 to 4096 vertices and up to 12288 indices in groups of three" }
 
+// Serialize the mesh vertices and optional indices after size checks.
 fn _mesh_data(list<Vertex> vertices, list<int> indices) -> result<(bytes, bytes)> {
     let n = list_len(vertices);
     let m = list_len(indices);
@@ -101,6 +115,7 @@ fn _mesh_data(list<Vertex> vertices, list<int> indices) -> result<(bytes, bytes)
     ok((points, order))
 }
 
+// Check triangle coverage and convert planning errors to diagnostics.
 fn _mesh_plan(native.View vertices, native.View indices, int w, int h) -> result<MeshPlan> {
     let plan = mesh_plan(vertices, indices, w, h, _draw_limit());
     match plan.error {
@@ -114,6 +129,7 @@ fn _mesh_plan(native.View vertices, native.View indices, int w, int h) -> result
     }
 }
 
+// Render a planned triangle mesh into the supplied image buffer.
 fn _mesh_paint(native.View points, native.View order, native.View src, SdlPlane from,
                native.Buffer dst, SdlPlane to, int x, int y) -> result<unit> {
     if !mesh_paint(points, order, src, from, dst, to, x, y, _draw_limit()) {
@@ -122,6 +138,7 @@ fn _mesh_paint(native.View points, native.View order, native.View src, SdlPlane 
     ok(())
 }
 
+// Draw groups of three indices into a copy of the canvas and return the new image.
 fn geometry(image canvas, image source, list<Vertex> vertices, list<int> indices) -> result<image> {
     let (w, h) = _shape(canvas)?;
     _shape(source)?;

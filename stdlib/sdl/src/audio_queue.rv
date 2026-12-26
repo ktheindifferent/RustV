@@ -24,6 +24,7 @@ export fn sdl_queue_ready(int available, int present, int future, bool flushed, 
     return if available < present { 2 } else { 4 };
 }
 
+// Append as much input as fits in an unflushed queue buffer.
 export fn sdl_queue_append(native.Buffer dst, int used, bool flushed, native.View input) -> int {
     let size = native.capacity(dst);
     if flushed || used >= size { return 0; }
@@ -32,6 +33,7 @@ export fn sdl_queue_append(native.Buffer dst, int used, bool flushed, native.Vie
     return if native.copy(dst, used, input, 0, count) { count } else { 0 };
 }
 
+// Validate the audio channel layout and compute its byte stride.
 fn queue_stride(SdlChannels spec) -> int {
     if spec.count == 0 || spec.count > 8 { return 0; }
     return sample_bytes(spec.format) * spec.count;
@@ -72,10 +74,12 @@ export fn sdl_queue_history_size(SdlChannels layout, int frames, int limit) -> i
     return frames * stride;
 }
 
+// Return the silence byte for signed or unsigned audio.
 fn queue_silence(int format) -> int {
     return if format == 0x0008 { 128 } else { 0 };
 }
 
+// Fill an audio destination with silence for a recognized sample format.
 export fn sdl_queue_reset(native.Buffer history, int format) -> bool {
     return sample_bytes(format) != 0 &&
         native.fill_u8(history, 0, native.capacity(history), queue_silence(format));
@@ -112,6 +116,7 @@ export fn sdl_queue_past(native.Buffer dst, native.View history, native.View chu
 // flush uses silence, even when a new format is already queued.
 copy struct SdlQueuePart(int head, int count, int operation);
 
+// Plan a queue chunk read with peek, direct and flush behavior.
 export fn sdl_queue_part(native.Buffer dst, native.View chunk, int head, int format,
                          bool flushed, bool peek, bool direct) -> SdlQueuePart {
     let length = native.length(chunk);
@@ -139,6 +144,7 @@ copy struct SdlQueueFrames(int past, int present, int future);
 copy struct SdlQueueWindow(int frames, int past, int present, int future, int left, int right,
                            int start, bool direct, bool convert);
 
+// Resolve the queue window and any required format conversion.
 export fn sdl_queue_window(SdlChannels from, SdlChannels to, native.View input_map,
                            native.View output_map, SdlQueueFrames n, int head, int tail,
                            f32 gain, int limit) -> SdlQueueWindow {

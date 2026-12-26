@@ -5,6 +5,7 @@ use std text as utf8;
 
 enum _Parent { Array(list<Value>, int), Object(map<text, Value>, text) }
 
+// Parse a canonical array index for a JSON pointer, rejecting leading zeroes and invalid digits.
 fn _index(text key) -> option<int> {
     if key == "" || (text_byte_at(key, 0) == 48 && key != "0") || !utf8.ascii_digits(key) {
         return none();
@@ -13,6 +14,7 @@ fn _index(text key) -> option<int> {
     some(i)
 }
 
+// Follow a JSON pointer, retaining the diagnostic path and any parent chain needed for an edit.
 fn _locate(mut Value value, text pointer, bool edit) -> result<(Value, text, list<_Parent>)> {
     let mut parents = list<_Parent>();
     let mut path = "$";
@@ -37,11 +39,13 @@ fn _locate(mut Value value, text pointer, bool edit) -> result<(Value, text, lis
     ok((value, path, parents))
 }
 
+// Traverse a JSON Pointer such as `/rows/0/id`.
 fn pointer(Value value, text pointer) -> option<Value> {
     let ok((child, _, _)) = _locate(value, pointer, false) else { return none(); };
     some(child)
 }
 
+// Replace or remove the selected node and rebuild its parents, rejecting removal of the root.
 fn _edit(Value value, text pointer, mut option<Value> item) -> result<Value> {
     let (_, _, chain) = _locate(value, pointer, true)?;
     let mut parents = chain;
@@ -64,14 +68,17 @@ fn _edit(Value value, text pointer, mut option<Value> item) -> result<Value> {
     option_ok_or(item, "cannot remove the JSON root")
 }
 
+// Replace an existing item, including the root.
 fn replace_at(Value value, text pointer, Value replacement) -> result<Value> {
     _edit(value, pointer, some(replacement))
 }
 
+// Remove an existing field or array element.
 fn remove_at(Value value, text pointer) -> result<Value> {
     _edit(value, pointer, none())
 }
 
+// Match a lowercased object key against the requested fragments and complete name segments.
 fn _discard(text key, list<text> fragments, list<text> segments) -> bool {
     let lower = utf8.ascii_lower(key);
     for fragment in fragments {
@@ -91,6 +98,8 @@ fn _discard(text key, list<text> fragments, list<text> segments) -> bool {
 
 enum _Visit { Child(Value), Name(text), Finish(_Level) }
 
+// Recursively remove object fields whose ASCII-lowercased names contain a supplied fragment or
+// match a supplied segment between non-alphanumeric separators.
 fn redact_keys(Value value, list<text> fragments, list<text> segments) -> Value {
     let mut work = [_Visit::Child(value)];
     let mut children = list<Value>();

@@ -3,11 +3,13 @@
 // remaining codes use the canonical first code and count for each width.
 use native;
 
+// Reserve space for the code lengths and both Huffman decoding tables.
 export fn inflate_workspace() -> int {
     // Up to 288 literal/length and 32 distance lengths, then two trees.
     return 320 + 2 * 2048;
 }
 
+// Read a little-endian pair of bytes from a previously checked offset.
 fn _read16(native.View src, int at) -> int {
     return native.u8(src, at) | (native.u8(src, at + 1) << 8);
 }
@@ -19,6 +21,7 @@ fn _peek(native.View src, int pos) -> int {
     return (_read16(src, at) | (native.u8(src, at + 2) << 16)) >> (pos & 7);
 }
 
+// Validate code lengths and populate the short-code lookup and longer Huffman entries.
 fn _tree(native.Buffer tree, native.View lengths, bool distance, bool alphabet) -> bool {
     // [0,1024) holds 512 packed (symbol, width) pairs. At 1024 are
     // 16 rows of (count, first code, first symbol, next slot). At
@@ -73,6 +76,7 @@ fn _tree(native.Buffer tree, native.View lengths, bool distance, bool alphabet) 
     return true;
 }
 
+// Decode a symbol and its bit width together, returning zero for an unassigned code.
 fn _symbol(native.View tree, int bits) -> int {
     let pair = native.u16(tree, (bits & 511) * 2);
     if pair != 0 { return pair; }
@@ -89,6 +93,7 @@ fn _symbol(native.View tree, int bits) -> int {
     return 0;
 }
 
+// Map a dynamic header position to the DEFLATE code-length alphabet order.
 fn _length_order(int i) -> int {
     if i < 3 { return 16 + i; }
     if i == 3 { return 0; }
@@ -153,6 +158,7 @@ fn _dynamic(native.View src, mut int pos, native.Buffer sizes,
     return pos;
 }
 
+// Build the specified fixed literal, length and distance decoding tables.
 fn _fixed_trees(native.Buffer sizes, native.Buffer literal, native.Buffer distance) {
     native.fill_u8(sizes, 0, 144, 8);
     native.fill_u8(sizes, 144, 112, 9);
@@ -163,6 +169,7 @@ fn _fixed_trees(native.Buffer sizes, native.Buffer literal, native.Buffer distan
     _tree(distance, native.slice(native.view(sizes), 288, 32), true, false);
 }
 
+// Copy previously written bytes for a back-reference while allowing overlapping repetitions.
 fn _expand(native.Buffer output, int written, int distance, int length) {
     // A match can be longer than the distance back. Reuse the bytes
     // just appended by doubling the available prefix on each copy.
@@ -183,10 +190,14 @@ fn _expand(native.Buffer output, int written, int distance, int length) {
 // The limit applies to both passes.
 copy struct InflateResult(int status, int end, int written);
 
+// Report an incomplete input stream with no successful result.
 fn _truncated() -> InflateResult { return InflateResult(5, 0, 0); }
+// Report an invalid DEFLATE stream.
 fn _broken() -> InflateResult { return InflateResult(1, 0, 0); }
+// Report that expansion would exceed the output limit.
 fn _over_limit() -> InflateResult { return InflateResult(2, 0, 0); }
 
+// Decode literals, length and distance pairs and the end marker of a Huffman-coded block.
 fn _coded(native.View src, mut int pos, int origin, mut int written, int limit,
           native.Buffer output, native.View literal, native.View distance) -> InflateResult {
     let end = 8 * native.length(src);
@@ -237,6 +248,8 @@ fn _coded(native.View src, mut int pos, int origin, mut int written, int limit,
     return _truncated();
 }
 
+// Inflate a raw DEFLATE stream from the selected input offset within the supplied output and
+// workspace.
 export fn inflate(native.View src, int start, int origin, int limit,
                   native.Buffer output, native.Buffer work) -> InflateResult {
     let size = native.length(src);

@@ -9,6 +9,7 @@ struct _Field(text name, _Kind kind, bool optional, bool defaulted);
 struct _Schema(list<_Field> fields, list<(text, text)> aliases, bool strict);
 struct _Layout(list<_Field> fields, list<text> labels, list<option<int>> order);
 
+// Resolve schema fields against the header or preserve schema order when no header is present.
 fn _layout(_Schema schema, option<list<bytes>> header) -> result<_Layout> {
     let mut labels = list<text>();
     let mut order = list<option<int>>();
@@ -61,6 +62,7 @@ fn _layout(_Schema schema, option<list<bytes>> header) -> result<_Layout> {
 // always decodes as none for an optional type, even with a default.
 enum _Value { Missing, Empty, String(text), Flag(bool), Bits(int) }
 
+// Decode a cell into its schema type, handling empty optional fields before conversion.
 fn _value(_Field field, bytes data) -> result<_Value> {
     if field.optional && buf.len(data) == 0 { return ok(_Value::Empty); }
     if !buf.valid_utf8(data) { return err("expected UTF-8 text"); }
@@ -82,6 +84,7 @@ fn _value(_Field field, bytes data) -> result<_Value> {
     }
 }
 
+// Check row width and gather typed cells according to the resolved column mapping.
 fn _cells(_Layout layout, list<bytes> row, int record) -> result<list<_Value>> {
     if list_len(row) != list_len(layout.labels) {
         return err("CSV record " + int_text(record + 1) + ": expected " + int_text(list_len(layout.labels)) +
@@ -111,10 +114,13 @@ fn columns(int count, fn(int) -> text name) -> list<text> {
     labels
 }
 
+// Decode text using the default dialect, schema and record constructor.
 fn decode<T>(text input, _Schema schema, fn(list<_Value>) -> result<T> record) -> result<list<T>> {
     decode_with(text_data(input), dialect(), schema, record)
 }
 
+// Decode byte records with the supplied dialect, matching header fields before constructing
+// typed rows.
 fn decode_with<T>(bytes data, mut Dialect spec, _Schema schema,
                   fn(list<_Value>) -> result<T> record) -> result<list<T>> {
     // Check width here even when the caller allows variable-width rows.

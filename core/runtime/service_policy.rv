@@ -6,6 +6,7 @@ use std text as utf8;
 eq struct _Job(text executable, text cwd, list<text> args, int first, int interval, option<text> login);
 struct _Step(_Job job, int due, bool launch);
 
+// Bound timer delays to a year and require a positive interval.
 fn _validate(int first, int interval) -> result<unit> {
     if interval == 0 || interval > 31536000 || first > 31536000 {
         return err("invalid timer interval");
@@ -13,14 +14,17 @@ fn _validate(int first, int interval) -> result<unit> {
     ok(())
 }
 
+// Compute a nanosecond deadline from a delay in seconds.
 fn _due(int now, int seconds) -> int { now + seconds * 1000000000 }
 
+// Recalculate a changed job's due time and decide whether to run it.
 fn _plan(_Job job, mut int due, _Job next, int now) -> _Step {
     if next != job { due = _due(now, next.first); }
     if now >= due { return _Step(next, _due(now, next.interval), true); }
     _Step(next, due, false)
 }
 
+// Compute the next wait, polling at least once per quarter second.
 fn _sleep(int due, int now) -> int {
     if now >= due { return 0; }
     let wait = due - now;
@@ -30,6 +34,7 @@ fn _sleep(int due, int now) -> int {
 // Desktop entries have two escape passes. LaunchAgent arguments use XML.
 fn _control(int code) -> bool { code < 32 || (code >= 127 && code <= 159) }
 
+// Check a name for percent, equals and control characters.
 fn _direct(text name) -> bool {
     for code in utf8.iter_codepoints(name) {
         if code == 37 || code == 61 || _control(code) { return false; }
@@ -37,6 +42,7 @@ fn _direct(text name) -> bool {
     true
 }
 
+// Construct the platform-specific ownership marker for a login file.
 fn _marker(text name, bool apple) -> text {
     if apple {
         return "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!-- RustV timer " + name + " -->\n";
@@ -44,6 +50,7 @@ fn _marker(text name, bool apple) -> text {
     "[Desktop Entry]\nX-RustV-Timer=" + name + "\n"
 }
 
+// Quote a login command argument for the target file format.
 fn _argument(text value, bool apple) -> result<text> {
     let mut out = if apple { "<string>" } else { "\"" };
     for code in utf8.iter_codepoints(value) {
@@ -73,6 +80,7 @@ fn _argument(text value, bool apple) -> result<text> {
     ok(out + if apple { "</string>" } else { "\"" })
 }
 
+// Assemble the login startup entry for the timer.
 fn _login_file(text name, list<text> argv, bool apple) -> result<text> {
     let mut out = _marker(name, apple);
     if apple {
@@ -118,4 +126,5 @@ fn _shortcut_args(list<list<u16>> args) -> result<list<u16>> {
     ok(output)
 }
 
+// Build the timer shortcut description from its name.
 fn _shortcut_description(text name) -> text { "RustV SDK timer " + name }

@@ -7,6 +7,7 @@ use std buffer as b;
 use std bytes as buf;
 use std encoding;
 
+// Prepare the private descriptor pages and invoke the fault installer.
 fn _fault_setup(int base, int arena, int install) -> _Block {
     let mut x = _Block(base,hex"53"); // save RBX, align System V call
     x = _relative(x,hex"488d1d",arena); // RBX = private descriptor pages
@@ -20,12 +21,14 @@ fn _fault_setup(int base, int arena, int install) -> _Block {
     _emit(x,hex"6a085048cb") // far return to the new 64-bit code selector
 }
 
+// Load the private selectors and interrupt table and mark fault handling ready.
 fn _fault_resume(int base) -> _Block {
     let mut x = _Block(base+80,hex"66b810008ed88ec08ed0"); // DS ES SS
     x = _emit(x,hex"66b818000f00d8"); // LTR AX
     _emit(x,hex"0f015b40c68301200000015bc3") // LIDT, mark ready for abort, return
 }
 
+// Build the common exception handler and bounded diagnostic path.
 fn _fault_handler(int base, _Addresses a, int report, bool emulator) -> _Block {
     // The IST switch supplied SS, RSP, flags, CS and RIP. Two normalized
     // slots and 17 pushes below put the 192-byte frame on a 16-byte
@@ -52,11 +55,13 @@ fn _fault_handler(int base, _Addresses a, int report, bool emulator) -> _Block {
     _stop(x,emulator)
 }
 
+// Identify vectors where the processor supplies an error code.
 fn _fault_code(int vector) -> bool {
     vector == 8 || (vector >= 10 && vector <= 14) || vector == 17 ||
         vector == 21 || vector == 29 || vector == 30
 }
 
+// Place fault setup, the shared handler and individual vector stubs.
 fn _fault_parts(Kernel program, bool emulator, _Addresses a) -> result<list<b.Patch>> {
     let base = _fault_start(program.devices);
     let reject = _signal(_Block(base+128,b""),emulator,88); // X

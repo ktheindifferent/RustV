@@ -19,6 +19,7 @@ eq struct Trainer(private Network net, private list<f64> first, private list<f64
 eq struct Gradient(f64 loss, list<f64> parameters, tensor.Tensor inputs);
 eq struct Scaler(private tensor.Tensor center, private tensor.Tensor spread);
 
+// Calculate the required number of scalars.
 fn parameter_count(list<int> widths) -> result<int> {
     if list_len(widths) < 2 || list_len(widths) > 65 {
         return err("expected one to 64 dense layers");
@@ -38,6 +39,7 @@ fn parameter_count(list<int> widths) -> result<int> {
     ok(total)
 }
 
+// Import finite parameters in layer order.
 fn from_parameters(list<int> widths, Activation hidden, list<f64> parameters) -> result<Network> {
     if parameter_count(widths)? != list_len(parameters) {
         return err("wrong number of network parameters");
@@ -50,6 +52,7 @@ fn from_parameters(list<int> widths, Activation hidden, list<f64> parameters) ->
     ok(Network(widths, hidden, parameters))
 }
 
+// Initialize weights from a seed and set biases to zero.
 fn initialize(list<int> widths, Activation hidden, int seed) -> result<Network> {
     let _ = parameter_count(widths)?;
     let mut parameters = list<f64>();
@@ -72,16 +75,20 @@ fn initialize(list<int> widths, Activation hidden, int seed) -> result<Network> 
     ok(Network(widths, hidden, parameters))
 }
 
+// Return the input width followed by the width of each layer.
 fn widths(Network net) -> list<int> {
     net.widths
 }
+// Return the activation shared by the hidden layers.
 fn activation(Network net) -> Activation {
     net.hidden
 }
+// Return a flat snapshot in the order accepted by `from_parameters`.
 fn parameters(Network net) -> list<f64> {
     net.weights
 }
 
+// Require a rank-two tensor and return the batch row and feature counts.
 fn _batch(tensor.Tensor values) -> result<(int, int)> {
     let shape = tensor.shape(values);
     if list_len(shape) != 2 {
@@ -90,6 +97,7 @@ fn _batch(tensor.Tensor values) -> result<(int, int)> {
     ok((shape[0], shape[1]))
 }
 
+// Evaluate the logistic activation without exponentiating a large positive input.
 fn _sigmoid(f64 value) -> f64 {
     let e = math.exp64(-math.abs64(value));
     if value < 0f64 {
@@ -99,6 +107,7 @@ fn _sigmoid(f64 value) -> f64 {
     }
 }
 
+// Apply the selected scalar activation to a layer value.
 fn _activate(Activation kind, f64 x) -> f64 {
     match kind {
         Activation::Relu {
@@ -126,6 +135,7 @@ fn _activate(Activation kind, f64 x) -> f64 {
     }
 }
 
+// Evaluate the activation derivative from its saved output.
 fn _slope(Activation kind, f64 y) -> f64 {
     match kind {
         Activation::Relu {
@@ -147,6 +157,7 @@ fn _slope(Activation kind, f64 y) -> f64 {
     }
 }
 
+// Validate the input width and retain each forward activation for the training pass.
 fn _forward(Network net, tensor.Tensor inputs, bool training) -> result<list<tensor.Tensor>> {
     let (rows, count) = _batch(inputs)?;
     if count != net.widths[0] {
@@ -185,19 +196,23 @@ fn _forward(Network net, tensor.Tensor inputs, bool training) -> result<list<ten
     ok(tape)
 }
 
+// Calculate raw outputs for a rank-two input with the expected number of features.
 fn forward(Network net, tensor.Tensor inputs) -> result<tensor.Tensor> {
     let outputs = _forward(net, inputs, false)?;
     ok(outputs[0])
 }
 
+// Normalize each row of scores with softmax.
 fn probabilities(Network net, tensor.Tensor inputs) -> result<tensor.Tensor> {
     tensor.softmax(forward(net, inputs)?, 1)
 }
 
+// Return the column number with the highest score for each sample.
 fn classify(Network net, tensor.Tensor inputs) -> result<list<int>> {
     tensor.argmax(forward(net, inputs)?, 1)
 }
 
+// Turn a nonempty list of class indices into rows of zeros and ones.
 fn one_hot(list<int> labels, int classes) -> result<tensor.Tensor> {
     if classes == 0 || list_len(labels) == 0 || classes > 16_777_216 / list_len(labels) {
         return err("invalid one-hot shape");
@@ -218,6 +233,7 @@ fn one_hot(list<int> labels, int classes) -> result<tensor.Tensor> {
     tensor.create([list_len(labels), classes], values)
 }
 
+// Count each pair of actual and predicted class numbers.
 fn confusion(list<int> actual, list<int> predicted, int classes) -> result<tensor.Tensor> {
     if list_len(actual) != list_len(predicted) || list_len(actual) == 0 ||
         classes == 0 || classes > 4096 {
@@ -235,6 +251,7 @@ fn confusion(list<int> actual, list<int> predicted, int classes) -> result<tenso
     tensor.create([classes, classes], counts)
 }
 
+// Return the fraction of matching labels from two nonempty lists of equal length.
 fn accuracy(list<int> actual, list<int> predicted) -> result<f64> {
     if list_len(actual) != list_len(predicted) || list_len(actual) == 0 {
         return err("accuracy needs equal nonempty label lists");
@@ -295,11 +312,13 @@ fn _objective(tensor.Tensor outputs, tensor.Tensor targets, Loss method) -> resu
     ok((total, tensor.create([rows, columns], delta)?))
 }
 
+// Calculate mean squared error across all elements or mean cross entropy across rows.
 fn loss(Network net, tensor.Tensor inputs, tensor.Tensor targets, Loss method) -> result<f64> {
     let (value, _) = _objective(forward(net, inputs)?, targets, method)?;
     ok(value)
 }
 
+// Backpropagate the loss through the entire model.
 fn gradients(Network net, tensor.Tensor inputs, tensor.Tensor targets, Loss method) -> result<Gradient> {
     let tape = _forward(net, inputs, true)?;
     let (value, derivative) = _objective(tape[list_len(tape) - 1], targets, method)?;
@@ -333,6 +352,7 @@ fn gradients(Network net, tensor.Tensor inputs, tensor.Tensor targets, Loss meth
     ok(Gradient(value, changes, delta))
 }
 
+// Create a trainer with zero first and second moments.
 fn adam(Network net) -> Trainer {
     let zeros = [for _ in net.weights {
         0f64
@@ -340,9 +360,11 @@ fn adam(Network net) -> Trainer {
     Trainer(net, zeros, zeros, 0)
 }
 
+// Take a snapshot of the trainer’s current network.
 fn model(Trainer training) -> Network {
     training.net
 }
+// Read the number of completed mini-batches.
 fn updates(Trainer training) -> int {
     training.updates
 }
@@ -393,6 +415,8 @@ fn step(mut Trainer training, tensor.Tensor inputs, tensor.Tensor targets, Loss 
     ok(training)
 }
 
+// Shuffle the row indices from the supplied seed, keep inputs and targets paired and apply
+// `step` to each mini-batch.
 fn epoch(mut Trainer training, tensor.Tensor inputs, tensor.Tensor targets, Loss method,
     int batch_size, f64 rate, f64 clip, int seed) -> result<Trainer> {
     let (rows, _) = _batch(inputs)?;
@@ -448,6 +472,7 @@ fn fit_scaler(tensor.Tensor inputs) -> result<Scaler> {
     ok(Scaler(tensor.create([columns], means)?, tensor.create([columns], scales)?))
 }
 
+// Subtract the training mean and divide by its scale.
 fn standardize(Scaler scaler, tensor.Tensor inputs) -> result<tensor.Tensor> {
     let (_, count) = _batch(inputs)?;
     if count != tensor.size(scaler.center) {
@@ -456,6 +481,7 @@ fn standardize(Scaler scaler, tensor.Tensor inputs) -> result<tensor.Tensor> {
     tensor.divide(tensor.subtract(inputs, scaler.center)?, scaler.spread)
 }
 
+// Reverse the transform for a batch with matching width.
 fn unscale(Scaler scaler, tensor.Tensor inputs) -> result<tensor.Tensor> {
     let (_, count) = _batch(inputs)?;
     if count != tensor.size(scaler.center) {
@@ -473,6 +499,7 @@ fn _put(mut list<int> out, int word) -> list<int> {
     out
 }
 
+// Serialize checkpoint values in blocks of little-endian floating-point bytes.
 fn _pack(list<f64> values) -> bytes {
     let mut chunks = list<bytes>();
     let mut octets = list<int>();
@@ -490,6 +517,7 @@ fn _pack(list<f64> values) -> bytes {
     buf.join(chunks, b"")
 }
 
+// Read one little-endian 64-bit field from a checkpoint.
 fn _word(bytes input, int offset) -> int {
     let mut value = 0;
     for i in 0..8 {
@@ -498,6 +526,7 @@ fn _word(bytes input, int offset) -> int {
     value
 }
 
+// Interpret checkpoint words as doubles and reject any nonfinite parameter.
 fn _unpack(bytes input, int start, int n) -> result<list<f64>> {
     let mut values = list<f64>();
     for i in 0..n {
@@ -510,6 +539,7 @@ fn _unpack(bytes input, int start, int n) -> result<list<f64>> {
     ok(values)
 }
 
+// Encode the network configuration and activation choice in the checkpoint header.
 fn _header(Network net) -> bytes {
     let code = match net.hidden {
         Activation::Relu {
@@ -532,16 +562,19 @@ fn _header(Network net) -> bytes {
     option_unwrap_or(buf.from_octets(octets), b"")
 }
 
+// Write an inference model to bytes.
 fn encode(Network net) -> bytes {
     buf.join([b"RVN1", _header(net), _pack(net.weights)], b"")
 }
 
+// Encode trainer weights and optimizer state as an `RVA1` checkpoint.
 fn checkpoint(Trainer training) -> bytes {
     let count = option_unwrap_or(buf.from_octets(_put(list<int>(), training.updates)), b"");
     buf.join([b"RVA1", _header(training.net), _pack(training.net.weights),
         count, _pack(training.first), _pack(training.second)], b"")
 }
 
+// Validate the network or optimizer header and recover its dimensions and numeric payload.
 fn _read(bytes input, bool optimizer) -> result<Network> {
     let magic = if optimizer {
         b"RVA1"
@@ -590,10 +623,13 @@ fn _read(bytes input, bool optimizer) -> result<Network> {
     ok(Network(sizes, hidden, _unpack(input, start, n)?))
 }
 
+// Read an inference model. Check the header, widths, exact payload length and finite weights
+// before returning it.
 fn decode(bytes input) -> result<Network> {
     _read(input, false)
 }
 
+// Restore the network and Adam state from a checkpoint.
 fn resume(bytes input) -> result<Trainer> {
     let net = _read(input, true)?;
     let n = list_len(net.weights);

@@ -6,8 +6,8 @@ ifneq ($(wildcard .git),)
 check: check-layout
 endif
 check-layout: compiler
-	build/rustv1 test tools/repository/guides.rv tools/repository/tests.rv
-	build/rustv1 run tools/repository/guides.rv tools/repository/main.rv
+	build/rustv1 test tools/repository/guides.rv tools/repository/annotations.rv tools/repository/tests.rv
+	build/rustv1 run tools/repository/guides.rv tools/repository/annotations.rv tools/repository/main.rv
 
 .PHONY: check-language
 check-language: compiler build/rustv2

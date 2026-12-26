@@ -3,21 +3,26 @@
 // inflated byte count before reconstructing any pixels.
 use native;
 
+// Lend a byte workspace of the requested size to the callback.
 host fn storage(int size, fn(native.Buffer) -> result<int> action) -> result<int>;
+// Query the host's maximum pixel count.
 host fn pixel_limit() -> int;
 
 copy struct _Png(int w, int h, int depth, int kind, int channels, bool interlaced,
                  int palette, int entries, int alpha, int alphas, int first, int packed);
 copy struct _Pass(int x, int y, int dx, int dy, int width, int height, int stride);
 
+// Read two consecutive bytes as a big-endian field.
 fn _be16(native.View data, int offset) -> int {
     (native.u8(data, offset) << 8) | native.u8(data, offset + 1)
 }
 
+// Read a big-endian 32-bit field at a byte offset.
 fn _be32(native.View data, int offset) -> int {
     _word(native.u32(data, offset))
 }
 
+// Check the PNG signature and image header fields.
 fn _png_header(native.View data) -> result<_Png> {
     if native.length(data) < 33 || !_prefix(data, hex"89504e470d0a1a0a") ||
         _be32(data, 8) != 13 || _be32(data, 12) != 0x49484452 {
@@ -51,6 +56,7 @@ fn _png_header(native.View data) -> result<_Png> {
     ok(_Png(w, h, depth, kind, channels, native.u8(data, 28) == 1, 0, 0, 0, 0, 0, 0))
 }
 
+// Inspect PNG chunks to collect the image layout and decoding metadata.
 fn _png_info(native.View data) -> result<_Png> {
     let mut info = _png_header(data)?;
     let size = native.length(data);
@@ -109,6 +115,7 @@ fn _png_info(native.View data) -> result<_Png> {
     err("truncated PNG image")
 }
 
+// Derive the origin, step and storage for one PNG pass.
 fn _pass(_Png info, int number) -> _Pass {
     // Seven Adam7 passes followed by the non-interlaced case.
     let (x,y,dx,dy) = match number {
@@ -126,6 +133,7 @@ fn _pass(_Png info, int number) -> _Pass {
     _Pass(x, y, dx, dy, columns, rows, (columns * info.channels * info.depth + 7) / 8)
 }
 
+// Count inflated scanline bytes across the image's passes.
 fn _png_bytes(_Png info) -> int {
     if !info.interlaced { return (_pass(info, 7).stride + 1) * info.h; }
     let mut size = 0;
@@ -136,8 +144,10 @@ fn _png_bytes(_Png info) -> int {
     size
 }
 
+// Compute the unsigned distance between two values.
 fn _distance(int a, int b) -> int { if a < b { b - a } else { a - b } }
 
+// Select the neighboring byte closest to the Paeth estimate.
 fn _paeth(int left, int up, int diagonal) -> int {
     let a = _distance(up, diagonal);
     let b = _distance(left, diagonal);
@@ -147,6 +157,7 @@ fn _paeth(int left, int up, int diagonal) -> int {
     diagonal
 }
 
+// Compute the neighboring-byte predictor for a PNG filter.
 fn _predict(int filter, int left, int up, int diagonal) -> int {
     match filter {
         0 { 0 }
@@ -157,6 +168,7 @@ fn _predict(int filter, int left, int up, int diagonal) -> int {
     }
 }
 
+// Reverse the scanline filters in the decompressed data.
 fn _undo(native.Buffer raw, int pos, int length, int unit_size, bool first) -> result<unit> {
     let input = native.view(raw);
     let filter = native.u8(input, pos);
@@ -173,6 +185,7 @@ fn _undo(native.Buffer raw, int pos, int length, int unit_size, bool first) -> r
     ok(())
 }
 
+// Extract one packed, eight-bit or sixteen-bit channel sample.
 fn _channel(native.View data, int row, int index, int depth) -> int {
     if depth == 8 { return native.u8(data, row + index); }
     if depth == 16 { return _be16(data, row + index * 2); }
@@ -180,12 +193,14 @@ fn _channel(native.View data, int row, int index, int depth) -> int {
     (native.u8(data, row + bit / 8) >> (8 - depth - bit % 8)) & ((1 << depth) - 1)
 }
 
+// Scale a sample of the given depth to a display octet.
 fn _octet(int sample, int depth) -> int {
     if depth == 8 { return sample; }
     if depth == 16 { return (sample + 128) / 257; }
     sample * 255 / ((1 << depth) - 1)
 }
 
+// Resolve one PNG pixel with its palette and transparency information.
 fn _png_pixel(native.View source, _Png info, native.View data, int row, int column) -> result<int> {
     let i = column * info.channels;
     let first = _channel(data, row, i, info.depth);
@@ -215,6 +230,7 @@ fn _png_pixel(native.View source, _Png info, native.View data, int row, int colu
     ok((r << 24) | (g << 16) | (b << 8) | a)
 }
 
+// Unfilter and scatter one pass into the final pixel grid.
 fn _unpack_pass(native.View source, _Png info, native.Buffer raw, native.Buffer out,
                 _Pass part, mut int pos) -> result<int> {
     let data = native.view(raw);
@@ -236,6 +252,7 @@ fn _unpack_pass(native.View source, _Png info, native.Buffer raw, native.Buffer 
     ok(pos)
 }
 
+// Validate and inflate an image zlib stream into bounded storage.
 fn _expand_image(native.View compressed, native.Buffer raw, native.Buffer table) -> result<unit> {
     let size = native.length(compressed);
     if size < 6 { return err("truncated image zlib stream"); }
@@ -254,6 +271,7 @@ fn _expand_image(native.View compressed, native.Buffer raw, native.Buffer table)
     ok(())
 }
 
+// Inflate PNG data and unpack either the full image or its seven passes.
 fn _png_expand(native.View source, _Png info, native.View compressed, native.Buffer out,
                native.Buffer raw, native.Buffer table) -> result<int> {
     _expand_image(compressed, raw, table)?;
@@ -265,6 +283,7 @@ fn _png_expand(native.View source, _Png info, native.View compressed, native.Buf
     ok(pos)
 }
 
+// Decode PNG chunks into an image using the computed workspace sizes.
 fn _read_png(native.View data) -> result<image> {
     let info = _png_info(data)?;
     let raw_size = _png_bytes(info);

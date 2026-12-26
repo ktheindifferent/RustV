@@ -7,6 +7,7 @@ copy struct _SvAttr(_SvSpan name, _SvSpan value);
 copy struct _SvNode(_SvSpan name, int parent, int after, int first, int last, _SvSpan body);
 struct _SvDoc(list<_SvNode> nodes, list<_SvAttr> attrs, list<int> ids, list<int> sheets, bool escaped);
 
+// Look up an attribute value among a node's recorded spans.
 fn _sv_attr(native.View data, _SvDoc doc, int item, native.View key) -> _SvSpan {
     let node = doc.nodes[item];
     for i in node.first..node.last {
@@ -16,12 +17,14 @@ fn _sv_attr(native.View data, _SvDoc doc, int item, native.View key) -> _SvSpan 
     _sv_none()
 }
 
+// Find an element link with a fallback to the XLink attribute.
 fn _sv_href(native.View data, _SvDoc doc, int item) -> _SvSpan {
     let value = _sv_attr(data, doc, item, b"href");
     if _sv_present(value) { return _sv_ref(data, value); }
     _sv_ref(data, _sv_attr(data, doc, item, b"xlink:href"))
 }
 
+// Resolve a local element identifier within the lookup work budget.
 fn _sv_lookup(native.View data, _SvDoc doc, _SvSpan id, native.Buffer work) -> result<int> {
     if !_sv_present(id) { return ok(0); }
     _sv_cost(work, list_len(doc.ids))?;
@@ -32,11 +35,13 @@ fn _sv_lookup(native.View data, _SvDoc doc, _SvSpan id, native.Buffer work) -> r
     ok(0)
 }
 
+// Check whether a code point is permitted in SVG character data.
 fn _sv_code(int c) -> bool {
     (c >= 32 && c <= 55295) || (c >= 57344 && c <= 65533) ||
     (c >= 65536 && c <= 1114111) || _sv_space(c)
 }
 
+// Decode a supported named or numeric XML character reference.
 fn _sv_entity(native.View data, mut _SvSpan s) -> int {
     if _sv_eq(data, s, b"amp") { return 38; }
     if _sv_eq(data, s, b"lt") { return 60; }
@@ -102,6 +107,7 @@ fn _sv_decoded_doc(native.View data, mut _SvDoc doc) -> _SvDoc {
     doc
 }
 
+// Read a nonempty XML name and return its source span.
 fn _sv_name(native.View data, int start, int end) -> result<_SvSpan> {
     let mut at = start;
     while at < end {
@@ -114,6 +120,7 @@ fn _sv_name(native.View data, int start, int end) -> result<_SvSpan> {
     ok(_SvSpan(start, at))
 }
 
+// Find the closing delimiter of a markup declaration.
 fn _sv_until(native.View data, mut int at, native.View marker) -> result<int> {
     let end = native.length(data);
     while at < end {
@@ -123,6 +130,7 @@ fn _sv_until(native.View data, mut int at, native.View marker) -> result<int> {
     err("unterminated SVG declaration")
 }
 
+// Advance through a document type declaration or report truncation.
 fn _sv_doctype(native.View data, mut int at) -> result<int> {
     // Accept the common PUBLIC and SYSTEM identifiers. No resource is
     // fetched and entity declarations cannot introduce substitutions.
@@ -136,6 +144,7 @@ fn _sv_doctype(native.View data, mut int at) -> result<int> {
     err("unterminated SVG document type")
 }
 
+// Parse SVG markup into nodes and attribute spans with escape tracking.
 fn _sv_xml(native.View data) -> result<_SvDoc> {
     let end = native.length(data);
     if native.utf8_count(data) == none() { return err("SVG must be UTF-8"); }

@@ -4,6 +4,7 @@
 use std math;
 use std text as utf8;
 
+// Parse decimal text directly to a finite `f32`, including optional sign and exponent.
 fn parse_f32(text value) -> option<f32> {
     let some(bits) = _decimal(utf8.byte_len(value), true, |i| text_byte_at(value, i))
         else { return none(); };
@@ -11,6 +12,7 @@ fn parse_f32(text value) -> option<f32> {
     some(math.from_bits(bits))
 }
 
+// Parse a finite double, including scientific notation.
 fn parse_f64(text value) -> option<f64> {
     let some(bits) = _decimal(utf8.byte_len(value), false, |i| text_byte_at(value, i))
         else { return none(); };
@@ -58,6 +60,7 @@ fn _rounded(list<int> limbs, int drop) -> text {
     if digits == "" { "0" } else { digits }
 }
 
+// Insert the decimal point and supply any missing leading zeros.
 fn _point(text digits, int places) -> text {
     if places == 0 { return digits; }
     let size = utf8.byte_len(digits);
@@ -66,6 +69,7 @@ fn _point(text digits, int places) -> text {
     digits[..at] + "." + digits[at..]
 }
 
+// Format fixed or scientific notation with at most twenty decimal places.
 fn _precision(f64 value, int places, bool exponent) -> result<text> {
     if places > 20 {
         return err(if exponent { "scientific precision exceeds 20" } else { "decimal precision exceeds 20" });
@@ -115,24 +119,29 @@ fn _precision(f64 value, int places, bool exponent) -> result<text> {
     ok(sign + _point(digits, places) + suffix)
 }
 
+// Round a finite double to the specified number of decimal places and retain trailing zeroes.
 fn fixed(f64 value, int places) -> result<text> {
     _precision(value, places, false)
 }
 
+// Format a finite double in scientific notation.
 fn scientific(f64 value, int places) -> result<text> {
     _precision(value, places, true)
 }
 
+// Place a scaled integer in ordinary decimal notation.
 fn _plain(int number, int zeros, int scale) -> text {
     let digits = int_text(number);
     if zeros >= scale { digits + utf8.repeat("0", zeros - scale) }
     else { _point(digits, scale - zeros) }
 }
 
+// Format an `f64` without an exponent or extra trailing fractional zeroes.
 fn decimal(f64 value) -> text {
     _shortest(math.bits64(value), false, true, _plain)
 }
 
+// Format an `f32` without an exponent.
 fn decimal32(f32 value) -> text {
     _shortest(math.bits(value), true, true, _plain)
 }

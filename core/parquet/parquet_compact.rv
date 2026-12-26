@@ -7,6 +7,7 @@ use std encoding;
 
 struct _T(int key, int tag, int number, bytes data, list<_T> members);
 
+// Decode a bounded unsigned variable-length integer and reject overflow or truncation.
 fn _uv(bytes data, int start) -> result<(int,int)> {
     let mut at = start;
     let mut n = 0;
@@ -21,10 +22,12 @@ fn _uv(bytes data, int start) -> result<(int,int)> {
     err("Parquet varint overflow")
 }
 
+// Reverse the compact format's zigzag encoding into a signed bit pattern.
 fn _zig(int value) -> int {
     if (value & 1)==0 { value >> 1 } else { ~(value >> 1) }
 }
 
+// Read a checked fixed-width little-endian field from the metadata bytes.
 fn _fixed(bytes data, int at, int count) -> result<int> {
     if at>buf.len(data) || count>buf.len(data)-at || count>8 {
         return err("truncated Parquet integer");
@@ -34,6 +37,7 @@ fn _fixed(bytes data, int at, int count) -> result<int> {
     ok(n)
 }
 
+// Decode a compact metadata item while charging nested items to depth and node budgets.
 fn _item(bytes data, mut int at, int key, int tag, int depth, mut int left, bool element)
     -> result<(_T,int,int)> {
     if depth>32 || left==0 { return err("excessive Parquet metadata"); }
@@ -130,41 +134,49 @@ fn _item(bytes data, mut int at, int key, int tag, int depth, mut int left, bool
     ok((_T(key,tag,n,raw,members),at,left))
 }
 
+// Return the maximum total number of nodes in one metadata tree.
 fn _metadata_nodes() -> int { 2097152 }
 
+// Parse the root compact Thrift structure and return its ending byte offset.
 fn _thrift(bytes data) -> result<(_T,int)> {
     let (root,after,_) = _item(data,0,0,12,0,_metadata_nodes(),false)?;
     ok((root,after))
 }
 
+// Find an optional field in a metadata structure by its numeric key.
 fn _attr(_T table, int key) -> option<_T> {
     for value in table.members { if value.key==key { return some(value); } }
     none()
 }
 
+// Require a metadata field with the specified key and type tag.
 fn _need(_T table, int key, int tag) -> result<_T> {
     let some(field) = _attr(table,key) else { return err("missing Parquet field "+int_text(key)); };
     if field.tag!=tag { return err("invalid Parquet field type"); }
     ok(field)
 }
 
+// Read an optional integer field, applying the fallback only when the key is absent.
 fn _integer(_T table, int key, int fallback) -> result<int> {
     let some(field) = _attr(table,key) else { return ok(fallback); };
     if field.tag<1 || field.tag>6 { return err("invalid Parquet integer"); }
     ok(field.number)
 }
 
+// Require a nonnegative size field of the expected metadata type.
 fn _size(_T table, int key, int tag) -> result<int> {
     let value = _need(table,key,tag)?;
     if value.number>0x7fffffffffffffff { return err("negative Parquet size"); }
     ok(value.number)
 }
 
+// Decode a required binary metadata field as UTF-8 text.
 fn _string(_T table, int key) -> result<text> {
     let field = _need(table,key,8)?;
     encoding.text(field.data)
 }
 
+// Return the elements of a required metadata list.
 fn _many(_T table, int key) -> result<list<_T>> {
     let field = _need(table,key,9)?;
     ok(field.members)

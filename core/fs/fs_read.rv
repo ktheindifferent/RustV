@@ -4,19 +4,24 @@
 use std error;
 use std bytes as buf;
 
+// Construct a structured error for an exceeded file read budget.
 host fn limit_issue(text message) -> error.Error;
+// Render a structured read error for the text-based API.
 host fn plain(error.Error issue) -> text;
 
+// Allow a one-byte over-limit probe without wrapping the maximum integer.
 fn _ceiling(int maximum) -> int {
     if maximum == 0xffffffffffffffff { return maximum; }
     maximum + 1
 }
 
+// Reject a byte count larger than the caller's limit.
 fn _check_size(int size, int maximum) -> result<unit> {
     if size > maximum { return err("file exceeds size limit"); }
     ok(())
 }
 
+// Request the bounded read plus its probe byte and preserve structured errors.
 fn read_bounded_detailed(int maximum, mut fn(int) -> result<int,error.Error> receive)
     -> result<unit,error.Error> {
     let count = receive(_ceiling(maximum))?;
@@ -24,6 +29,7 @@ fn read_bounded_detailed(int maximum, mut fn(int) -> result<int,error.Error> rec
     ok(())
 }
 
+// Run the bounded read and render any detailed error as text.
 fn read_bounded(int maximum, mut fn(int) -> result<int,error.Error> receive) -> result<unit> {
     match read_bounded_detailed(maximum,receive) {
         ok(_) { ok(()) }
@@ -39,6 +45,7 @@ fn _regular(bool before, mut fn() -> result<bool> open) -> result<unit> {
     ok(())
 }
 
+// Enforce the byte limit on a regular-file read including a possible extra byte.
 fn read_regular_bounded(int maximum, mut fn(int) -> result<int> receive) -> result<unit> {
     _check_size(receive(_ceiling(maximum))?, maximum)
 }
@@ -50,12 +57,14 @@ fn read_scoped_regular(int size, int maximum, mut fn(int) -> result<int> receive
     read_regular_bounded(maximum, receive)
 }
 
+// Decode the file as text only after its read passes the size limit.
 fn read_text_bounded(int maximum, mut fn(int) -> result<int> receive,
                      mut fn() -> result<text> decode) -> result<text> {
     read_regular_bounded(maximum,receive)?;
     decode()
 }
 
+// Check the stamped size before reading and verify the returned buffer against the same limit.
 fn read_stamped(int size, int maximum, mut fn(int) -> result<bytes> receive) -> result<bytes> {
     _check_size(size,maximum)?;
     let data = receive(maximum)?;
@@ -63,6 +72,7 @@ fn read_stamped(int size, int maximum, mut fn(int) -> result<bytes> receive) -> 
     ok(data)
 }
 
+// Validate the requested range against the stamped file size and require the complete length.
 fn read_range_stamped(int size, int offset, int length,
                       mut fn(int,int) -> result<bytes> receive) -> result<bytes> {
     if offset > size || length > size - offset { return err("range outside stamped file"); }
@@ -131,10 +141,12 @@ fn _streamed(option<int> stamp, mut fn(int) -> result<option<int>> feed) -> resu
     }
 }
 
+// Feed the file through the digest callback without assuming a known byte count.
 fn digest(mut fn(int) -> result<option<int>> feed) -> result<int> {
     _streamed(none(),feed)
 }
 
+// Require the SHA-256 stream to consume exactly the stamped number of bytes.
 fn sha256_stamped(int size, mut fn(int) -> result<option<int>> feed) -> result<unit> {
     _streamed(some(size),feed)?;
     ok(())

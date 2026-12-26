@@ -6,11 +6,13 @@ copy struct BootFile(int next, int size, int permissions, int modified, int uid,
     bool directory, bool checked, private int start, private int name, private int width,
     private int offset);
 
+// Check the whole uncompressed archive and return the number of entries before the trailer.
 fn initrd_count(native.View data) -> option<int> {
     _cpio_count(native.length(data), |i| native.u8(data, i),
         |at, size| native.utf8_count(native.slice(data, at, size)) != none())
 }
 
+// Read one entry starting at a byte offset.
 fn initrd_entry(native.View data, int cursor) -> option<BootFile> {
     let some(item) = _cpio_header(native.length(data), cursor, |i| native.u8(data, i))
         else { return none(); };
@@ -22,16 +24,19 @@ fn initrd_entry(native.View data, int cursor) -> option<BootFile> {
         item.mode >> 12 == 4, item.checked, cursor, item.name, item.width, item.data))
 }
 
+// Borrow the normalized name without its terminating zero.
 fn initrd_name(native.View data, BootFile item) -> native.View {
     if initrd_entry(data, item.start) != some(item) { return native.slice(data, 0, 0); }
     native.slice(data, item.name, item.width)
 }
 
+// Borrow the payload of a regular file.
 fn initrd_data(native.View data, BootFile item) -> native.View {
     if item.directory || initrd_entry(data, item.start) != some(item) { return native.slice(data, 0, 0); }
     native.slice(data, item.offset, item.size)
 }
 
+// Validate the whole archive, then return a matching entry.
 fn initrd_find(native.View data, native.View name) -> option<BootFile> {
     let some(count) = initrd_count(data) else { return none(); };
     let mut cursor = 0;

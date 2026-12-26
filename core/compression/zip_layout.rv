@@ -6,15 +6,18 @@ use std bytes as buf;
 
 struct ZipEntry(bytes name, int method, int check, int stored, int size, int offset, bool executable);
 
+// Pack a little-endian unsigned ZIP field and reject a value too large for its width.
 fn zip_field(int value, int width) -> result<bytes> {
     let ok(data) = binary.pack_uint(value, width, true) else { return err("ZIP field overflow"); };
     ok(data)
 }
 
+// Test whether either file size needs a ZIP64 field.
 fn zip_large(ZipEntry entry) -> bool {
     entry.stored >= 0xffffffff || entry.size >= 0xffffffff
 }
 
+// Serialize one local or central header, extending sizes and offsets when required.
 fn zip_header(ZipEntry entry, bool directory) -> result<bytes> {
     let wide = zip_large(entry);
     let far = directory && entry.offset >= 0xffffffff;
@@ -67,6 +70,7 @@ fn zip_header(ZipEntry entry, bool directory) -> result<bytes> {
     ok(buf.join(pieces, b""))
 }
 
+// Close the central directory with ordinary and, when needed, ZIP64 end records.
 fn zip_directory(int count, int length, int offset, bool large_file) -> result<bytes> {
     let n = if count < 65535 { count } else { 65535 };
     let size = if length < 0xffffffff { length } else { 0xffffffff };
@@ -85,6 +89,7 @@ fn zip_directory(int count, int length, int offset, bool large_file) -> result<b
     ok(buf.join([wide, locator, end], b""))
 }
 
+// Emit the directory trailer when no file independently requires ZIP64.
 fn zip_end(int count, int length, int offset) -> result<bytes> {
     zip_directory(count, length, offset, false)
 }

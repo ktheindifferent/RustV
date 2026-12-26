@@ -6,14 +6,17 @@ use std bytes;
 use std encoding;
 use std json;
 
+// Read a UTF-8 line from standard input and remove its LF or CRLF ending.
 fn read_line() -> result<option<text>> {
     io.next_line(io.stdin())
 }
 
+// Write text followed by LF and flush standard output.
 fn write_line(text line) -> result<unit> {
     io.write_text(line + "\n")
 }
 
+// Call the step with the accumulator, one-based line number and text.
 fn fold_lines<A>(io.Reader reader, int max_bytes, mut A initial, fn(A, int, text) -> result<A> step) -> result<A> {
     let mut number = 1;
     loop {
@@ -31,10 +34,13 @@ fn fold_lines<A>(io.Reader reader, int max_bytes, mut A initial, fn(A, int, text
     ok(initial)
 }
 
+// Visit each line with its one-based number and text under the same limit and stopping rules.
 fn for_each_line(io.Reader reader, int max_bytes, fn(int, text) -> result<unit> visit) -> result<unit> {
     fold_lines(reader, max_bytes, (), |state, number, line| visit(number, line))
 }
 
+// Call the step with the accumulator, zero-based offset and a nonempty chunk up to the requested
+// size.
 fn fold_chunks<A>(io.Reader reader, int size, mut A initial, fn(A, int, bytes) -> result<A> step) -> result<A> {
     let mut offset = 0;
     loop {
@@ -53,16 +59,20 @@ fn fold_chunks<A>(io.Reader reader, int size, mut A initial, fn(A, int, bytes) -
     ok(initial)
 }
 
+// Visit each nonempty chunk with its starting offset.
 fn for_each_chunk(io.Reader reader, int size, fn(int, bytes) -> result<unit> visit) -> result<unit> {
     fold_chunks(reader, size, (), |state, offset, data| visit(offset, data))
 }
 
+// Read and decode one bounded UTF-8 line. An empty line is invalid JSON.
 fn next_json_line<T: json>(io.Reader reader, int max_bytes) -> result<option<T>> {
     let some(line) = io.next_line_bounded(reader, max_bytes)? else { return ok(none()); };
     let item: T = json.decode(line)?;
     ok(some(item))
 }
 
+// Decode one record at a time and call the step with the accumulator, one-based line number and
+// typed value.
 fn fold_json_lines<T: json, A>(io.Reader reader, int max_bytes, A initial, fn(A, int, T) -> result<A> step) -> result<A> {
     fold_lines(reader, max_bytes, initial, |state, number, line| {
         let item: T = json.decode(line)?;
@@ -70,22 +80,27 @@ fn fold_json_lines<T: json, A>(io.Reader reader, int max_bytes, A initial, fn(A,
     })
 }
 
+// Pass the one-based line number and decoded record to a visitor.
 fn for_each_json_line<T: json>(io.Reader reader, int max_bytes, fn(int, T) -> result<unit> visit) -> result<unit> {
     fold_json_lines::<T, unit>(reader, max_bytes, (), |state, number, item| visit(number, item))
 }
 
+// Write a UTF-8 string without a terminator to an open writer.
 fn write_text_to(io.Writer output, text value) -> result<unit> {
     io.write(output, encoding.bytes(value))
 }
 
+// Write UTF-8 text followed by one LF byte.
 fn write_line_to(io.Writer output, text value) -> result<unit> {
     write_text_to(output, value + "\n")
 }
 
+// Encode a value that satisfies `json` and append one LF.
 fn write_json_line<T: json>(io.Writer output, T item) -> result<unit> {
     write_line_to(output, json.encode_record(item)?)
 }
 
+// Write the list in order, adding one LF after each element.
 fn write_lines(io.Writer output, list<text> lines) -> result<unit> {
     for line in lines { write_line_to(output, line)?; }
     ok(())
@@ -106,12 +121,14 @@ fn copy_up_to(io.Reader reader, io.Writer output, int limit) -> result<int> {
     ok(total)
 }
 
+// Copy through EOF or fail if the input exceeds the total limit.
 fn copy_bounded(io.Reader reader, io.Writer output, int limit) -> result<int> {
     let copied = copy_up_to(reader, output, limit)?;
     if is_some(io.peek_byte(reader)?) { return err(f"input exceeds {limit} bytes"); }
     ok(copied)
 }
 
+// Send one line and read one reply of up to 65,536 bytes.
 fn local_exchange_line(io.LocalStream stream, text line) -> result<text> {
     io.local_write_line(stream,line)?;
     option_ok_or(io.local_read_line(stream,65536)?,"connection closed before returning a line")
@@ -128,6 +145,8 @@ fn with_reader(path file, mut fn(io.Reader) -> result<unit> invoke) -> result<un
     closed
 }
 
+// Stage a writer for the callback and commit only on success, preserving the original failure on
+// discard.
 fn with_writer(path file, mut fn(io.Writer) -> result<unit> invoke) -> result<unit> {
     let owner = io.stage(file)?;
     match invoke(owner) {
@@ -144,6 +163,7 @@ fn with_writer(path file, mut fn(io.Writer) -> result<unit> invoke) -> result<un
 // pipe is transient. A missing or refused endpoint completes the attempt.
 enum _Peer<T> { Missing, Refused, Busy, Ready(T) }
 
+// Retry a busy local endpoint and return no stream for a missing or refused connection.
 fn local_connect<T>(mut fn(int) -> result<_Peer<T>> attempt) -> result<option<T>> {
     let mut delay = 0;
     loop {
@@ -174,6 +194,7 @@ fn local_accept<T>(int timeout_ms, mut fn(_LocalWait) -> option<result<T>> wait)
     ok(some(outcome?))
 }
 
+// Wait in the selected deadline mode and distinguish a timeout from the operation's result.
 fn _local_message<T>(_LocalWait mode, mut fn(_LocalWait) -> option<result<T>> wait)
     -> result<T> {
     let some(outcome) = wait(mode) else {

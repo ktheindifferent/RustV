@@ -8,6 +8,7 @@ copy struct TerrainSurface(Vec3 point, Vec3 normal, int triangle);
 copy struct TerrainRayHit(f32 distance, TerrainSurface surface);
 copy struct RayInterval(f64 enter, f64 leave);
 
+// Limit a ray interval to the portion between two parallel planes.
 fn clip_ray_axis(RayInterval span, f32 low, f32 high, f32 origin, f32 direction) -> option<RayInterval> {
     if !math.finite(low) || !math.finite(high) || low > high ||
        !math.finite(origin) || !math.finite(direction) ||
@@ -26,6 +27,7 @@ fn clip_ray_axis(RayInterval span, f32 low, f32 high, f32 origin, f32 direction)
     return some(RayInterval(start, end));
 }
 
+// Check that both axes have positive extent and all coordinates and heights are finite.
 fn terrain_valid(TerrainCell cell) -> bool {
     return math.finite(cell.min.x) && math.finite(cell.min.y) &&
         math.finite(cell.max.x) && math.finite(cell.max.y) &&
@@ -33,6 +35,7 @@ fn terrain_valid(TerrainCell cell) -> bool {
         math.finite(cell.a) && math.finite(cell.b) && math.finite(cell.c) && math.finite(cell.d);
 }
 
+// Interpolate height within the triangle containing the normalized x and z coordinates.
 fn terrain_height(TerrainCell cell, f64 u, f64 v) -> f64 {
     if u + v <= 1.0f64 {
         return math.widen(cell.a) * (1.0f64 - (u + v)) + math.widen(cell.b) * u + math.widen(cell.c) * v;
@@ -41,6 +44,7 @@ fn terrain_height(TerrainCell cell, f64 u, f64 v) -> f64 {
         math.widen(cell.c) * (1.0f64 - u) + math.widen(cell.b) * (1.0f64 - v);
 }
 
+// Get the upward unit normal from the changes in height per world unit along x and z.
 fn slope_normal(f64 dx, f64 dz) -> Vec3 {
     let length = math.sqrt64(1.0f64 + dx * dx + dz * dz);
     return Vec3(math.narrow(-dx / length), math.narrow(1.0f64 / length), math.narrow(-dz / length));
@@ -53,6 +57,7 @@ fn terrain_coordinate(f32 low, f32 high, f64 point) -> f64 {
     return (point - math.widen(low)) / (math.widen(high) - math.widen(low));
 }
 
+// Project a world x/z position onto the cell, clamping to its edges.
 fn terrain_surface(TerrainCell cell, f64 x, f64 z) -> option<TerrainSurface> {
     if !terrain_valid(cell) || !math.finite64(x) || !math.finite64(z) { return none(); }
     let u = terrain_coordinate(cell.min.x, cell.max.x, x);
@@ -77,6 +82,7 @@ fn ray_crossing(RayInterval span, f64 a, f64 b) -> option<f64> {
     return some(span.enter + (span.leave - span.enter) * (a / (a - b)));
 }
 
+// Intersect a nonzero ray with both triangles.
 fn ray_terrain(TerrainCell cell, Vec3 origin, Vec3 direction, RayInterval span) -> option<TerrainRayHit> {
     if !terrain_valid(cell) || !finite3(origin) || !finite3(direction) ||
        direction == Vec3(0.0, 0.0, 0.0) || span.enter < 0.0f64 { return none(); }

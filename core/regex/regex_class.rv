@@ -2,6 +2,7 @@
 // Nested brackets, ASCII classes and set algebra. The union within each
 // operand binds more tightly than &&, -- and ~~, which associate left.
 
+// Parse a named ASCII character class inside a bracket expression.
 fn _ascii_class(list<int> chars, int start, int flags) -> result<option<(_Ranges, int)>> {
     if _at(chars, start + 1) != 58 { return ok(none()); }
     let negate = _at(chars, start + 2) == 94;
@@ -33,6 +34,7 @@ fn _ascii_class(list<int> chars, int start, int flags) -> result<option<(_Ranges
     ok(some((_final_set(set, flags, negate, start)?, at + 2)))
 }
 
+// Parse a character class member and return the next cursor.
 fn _member(list<int> chars, int start, int flags) -> result<(_Token, int)> {
     if start >= list_len(chars) { return err(_error(start, "unclosed character class")); }
     let (token, end) = if chars[start] == 92 { _escape(chars, start, flags)? }
@@ -49,6 +51,7 @@ fn _member(list<int> chars, int start, int flags) -> result<(_Token, int)> {
     ok((token, end))
 }
 
+// Read a class member or an inclusive range of endpoints.
 fn _span(list<int> chars, int start, int flags) -> result<(_Ranges, int)> {
     let (token, end) = _member(chars, start, flags)?;
     let dash = _spacing(chars, end, flags);
@@ -72,6 +75,7 @@ fn _span(list<int> chars, int start, int flags) -> result<(_Ranges, int)> {
 
 struct _Bracket(int start, bool negative, _Ranges left, int op, _Ranges right, int height, int prior);
 
+// Initialize bracket parsing with its negation and opening position.
 fn _open_bracket(list<int> chars, int start, int flags) -> (_Bracket, int) {
     let mut at = _spacing(chars, start + 1, flags);
     let negative = _at(chars, at) == 94;
@@ -88,6 +92,7 @@ fn _open_bracket(list<int> chars, int start, int flags) -> (_Bracket, int) {
     (_Bracket(start, negative, list<(int, int)>(), 0, set, 1, 0), at)
 }
 
+// Compact and case-fold the current operand before combining sets.
 fn _operand(_Bracket bracket, int flags) -> _Ranges {
     let mut right = _compact(bracket.right);
     if flags & RX_FOLD != 0 { right = _case_union(right, flags & RX_UNICODE != 0); }

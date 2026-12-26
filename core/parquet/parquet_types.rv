@@ -11,8 +11,10 @@ copy enum _Format {
 
 struct _Type(_Format kind, int param, int scale, text zone, text title);
 
+// Construct a scalar type descriptor with default parameters.
 fn _simple(_Format kind, text title) -> _Type { _Type(kind,0,0,"",title) }
 
+// Read the field tag of a single-choice compact union.
 fn _choice(_T table) -> result<int> {
     if table.tag!=12 || list_len(table.members)!=1 || table.members[0].tag!=12 {
         return err("expected one Parquet logical type");
@@ -20,6 +22,7 @@ fn _choice(_T table) -> result<int> {
     ok(table.members[0].key)
 }
 
+// Describe a clock type after checking the unit of precision.
 fn _clock_type(_Format kind, int precision, text zone) -> result<_Type> {
     let labels = ["s","ms","µs","ns"];
     if precision>=4 { return err("invalid time precision"); }
@@ -33,6 +36,7 @@ fn _clock_type(_Format kind, int precision, text zone) -> result<_Type> {
     ok(_Type(kind,precision,0,zone,prefix+"("+suffix+")"))
 }
 
+// Validate decimal precision and scale and construct the type descriptor.
 fn _decimal_type(int physical, int length, int places, int digits, int requested)
     -> result<_Type> {
     let scale = math.i64_from_bits(places);
@@ -47,6 +51,7 @@ fn _decimal_type(int physical, int length, int places, int digits, int requested
     ok(_Type(_Format::Decimal,digits,places,"",f"Decimal{width}({digits}, {scale})"))
 }
 
+// Reconcile physical and annotated scalar types with Arrow metadata.
 fn _atom(_T element, int physical, int length, int converted, int logical,
          _T detail, _Hint hint) -> result<_Type> {
     let arrow = _scalar(hint,2,1,0)?;

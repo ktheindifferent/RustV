@@ -9,6 +9,8 @@ use native;
 const MAX_UPGRADE = 65536;
 const MAX_HEADERS = 124;
 
+// Search for the end of the upgrade headers, including a terminator split across consecutive
+// reads.
 fn handshake_end(native.View data, int previous) -> result<option<int>> {
     let size = native.length(data);
     let mut i = if previous >= 3 { previous - 3 } else { 0 };
@@ -21,6 +23,7 @@ fn handshake_end(native.View data, int previous) -> result<option<int>> {
     ok(none())
 }
 
+// Derive the protocol accept value from the client's encoded key and WebSocket identifier.
 fn _accept(text key) -> result<text> {
     let combined = key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
     let state = _sha1_feed(_sha1_start(), utf8.byte_len(combined), |i| text_byte_at(combined, i));
@@ -37,6 +40,7 @@ fn _accept(text key) -> result<text> {
 
 struct Request(text data, text accept);
 
+// Build a client handshake using a 16-byte nonce and calculate the expected accept value.
 fn request(text authority, text target, bytes nonce) -> result<Request> {
     if buf.len(nonce) != 16 { return err("expected 16 WebSocket nonce bytes"); }
     if !_authority(authority) || !_target(target) { return err("invalid WebSocket URL"); }
@@ -56,6 +60,7 @@ fn rejection(text reason) -> text {
     "HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
 }
 
+// Require visible ASCII characters in an upgrade request component.
 fn _visible(text value) -> bool {
     for i in 0..utf8.byte_len(value) {
         let c = text_byte_at(value, i);
@@ -64,24 +69,29 @@ fn _visible(text value) -> bool {
     true
 }
 
+// Validate the nonempty authority before placing it in the Host header.
 fn _authority(text value) -> bool {
     value != "" && _visible(value) && !text_contains(value, ",") &&
     !text_contains(value, "/") && !text_contains(value, "\\") &&
     !text_contains(value, "@") && !text_contains(value, "#") && !text_contains(value, "?")
 }
 
+// Require a slash-prefixed upgrade target without a fragment identifier.
 fn _target(text value) -> bool {
     text_byte_at(value, 0) == 47 && _visible(value) && !text_contains(value, "#")
 }
 
+// Check the allowed token characters of an upgrade header name.
 fn _token(int c) -> bool {
     if (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) { return true; }
     c == 33 || (c >= 35 && c <= 39) || c == 42 || c == 43 || c == 45 || c == 46 ||
     (c >= 94 && c <= 96) || c == 124 || c == 126
 }
 
+// Recognize HTTP optional whitespace in an upgrade header.
 fn _space(int c) -> bool { c == 9 || c == 32 }
 
+// Trim horizontal whitespace from the field suffix after the supplied offset.
 fn _trim(text value, int start) -> text {
     let mut first = start;
     let mut end = utf8.byte_len(value);
@@ -90,6 +100,7 @@ fn _trim(text value, int start) -> text {
     option_unwrap_or(utf8.get_range(value, first, some(end), false), "")
 }
 
+// Parse a header name and trimmed value from one upgrade line.
 fn _field(text line) -> result<(text, text)> {
     let mut i = 0;
     let size = utf8.byte_len(line);
@@ -99,6 +110,7 @@ fn _field(text line) -> result<(text, text)> {
     ok((key, _trim(line, i+1)))
 }
 
+// Match a token case-insensitively within a comma-separated field.
 fn _has_token(text list_value, text expected) -> bool {
     for part in text_split(list_value, ",") {
         if utf8.ascii_lower(_trim(part, 0)) == expected { return true; }
@@ -106,12 +118,14 @@ fn _has_token(text list_value, text expected) -> bool {
     false
 }
 
+// Verify the request or response start line for the selected handshake role.
 fn _start(text line, bool server) -> bool {
     if !server { return utf8.starts_with(line, "HTTP/1.1 101 "); }
     let fields = text_split(line, " ");
     list_len(fields) == 3 && fields[0] == "GET" && _target(fields[1]) && fields[2] == "HTTP/1.1"
 }
 
+// Validate the upgrade headers and extract the role-specific key or accept value.
 fn _upgrade(text input, bool server) -> result<text> {
     let lines = text_split(input, "\r\n");
     let count = list_len(lines);
@@ -165,11 +179,13 @@ fn _upgrade(text input, bool server) -> result<text> {
     ok(key)
 }
 
+// Require the server's accept field to match the expected response to the client's nonce.
 fn check_response(text data, text expected) -> result<unit> {
     if _upgrade(data, false)? != expected { return err("invalid WebSocket accept value"); }
     ok(())
 }
 
+// Validate a client handshake and render its switching-protocols reply.
 fn response(text data) -> result<text> {
     let key = _upgrade(data, true)?;
     if utf8.byte_len(key) != 24 { return err("invalid WebSocket key length"); }

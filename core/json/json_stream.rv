@@ -6,21 +6,28 @@ host fn joined(bytes data, int start, bytes chunk) -> result<bytes>;
 struct Stream(private bytes data, private int position, private int base,
               private int record, private bool sealed);
 
+// Start a finished stream from bytes.
 fn stream_bytes(bytes data) -> Stream {
     Stream(data, 0, 0, 0, true)
 }
 
+// Start a finished stream of successive JSON values from text.
 fn stream(text text) -> Stream {
     stream_bytes(text_data(text))
 }
 
+// Create an empty stream that accepts chunks.
 fn buffer() -> Stream {
     Stream(b"", 0, 0, 0, false)
 }
 
+// Return the number of bytes consumed through the last successfully read value, starting at
+// zero.
 fn offset(Stream stream) -> int { stream.base + stream.position }
+// Count bytes still held for reading, including any trailing whitespace.
 fn buffered(Stream stream) -> int { length(stream.data) - stream.position }
 
+// Append bytes to a stream that is still open.
 fn feed(Stream stream, bytes chunk) -> result<Stream> {
     if stream.sealed { return err("cannot feed a finished JSON stream"); }
     if length(chunk) == 0 { return ok(stream); }
@@ -32,10 +39,12 @@ fn feed(Stream stream, bytes chunk) -> result<Stream> {
     ok(Stream(data, 0, offset(stream), stream.record, false))
 }
 
+// Mark the JSON stream complete so subsequent reads report unfinished input as errors.
 fn finish(Stream stream) -> Stream {
     Stream(stream.data, stream.position, stream.base, stream.record, true)
 }
 
+// Annotate a stream failure with its one-based record number and byte location.
 fn _record_error(Stream cursor, int start, text issue) -> text {
     let number = cursor.record + 1;
     let byte = cursor.base + start;
@@ -54,6 +63,7 @@ fn _invalid_byte(bytes data, mut int at, int end) -> option<int> {
     none()
 }
 
+// Locate the next complete value and return its start, end and updated stream cursor.
 fn _read_span(Stream cursor) -> result<option<(int, int, Stream)>> {
     let size = length(cursor.data);
     let src = _range_source(cursor.data, cursor.position, size, !cursor.sealed);

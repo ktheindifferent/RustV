@@ -18,6 +18,7 @@ fn _gif_exact(native.View table, int color) -> int {
     }
 }
 
+// Reduce a packed color to a five-bit-per-channel histogram index.
 fn _bin(int pixel) -> int {
     ((pixel >> 17) & 0x7c00) | ((pixel >> 14) & 0x3e0) | ((pixel >> 11) & 31)
 }
@@ -27,6 +28,7 @@ fn _bin(int pixel) -> int {
 // bins follows them. Each box spans a subrange of that list.
 fn _bin_at(native.View table, int i) -> int { native.u16(table, 1051648 + 2 * i) }
 
+// Measure a color region's channel ranges and priority for splitting.
 fn _color_box(native.View table, int first, int end) -> _ColorBox {
     let mut low = array[31; 3];
     let mut high = array[0; 3];
@@ -48,6 +50,7 @@ fn _color_box(native.View table, int first, int end) -> _ColorBox {
     _ColorBox(first, end, axis * 5, high[axis], weight, weight * span * span)
 }
 
+// Partition a color region into two smaller boxes.
 fn _split_box(native.Buffer work, _ColorBox group) -> int {
     let table = native.view(work);
     let mut weights = array[0; 32];
@@ -75,6 +78,7 @@ fn _split_box(native.Buffer work, _ColorBox group) -> int {
     next
 }
 
+// Assign the region's representative color to the reduced palette.
 fn _assign_color(native.Buffer work, _ColorBox group, int index) {
     let table = native.view(work);
     let mut sums = array[0; 3];
@@ -90,6 +94,7 @@ fn _assign_color(native.Buffer work, _ColorBox group, int index) {
     native.put_u32(work, 4 * index, (color << 8) | 255);
 }
 
+// Repeatedly split color boxes to fit the GIF palette budget.
 fn _gif_reduce(native.View data, native.Buffer work, int limit) -> int {
     let table = native.view(work);
     let mut bins = 0;
@@ -128,6 +133,7 @@ fn _gif_reduce(native.View data, native.Buffer work, int limit) -> int {
     count
 }
 
+// Build a GIF palette and decide whether color reduction is needed.
 fn _gif_palette(native.View data, native.Buffer work) -> _Palette {
     let table = native.view(work);
     native.fill_u8(work, 0, 3072, 0);
@@ -154,6 +160,7 @@ fn _gif_palette(native.View data, native.Buffer work) -> _Palette {
     _Palette(count, clear, false)
 }
 
+// Resolve a pixel to a palette index, handling transparent pixels first.
 fn _gif_index(native.View palette, _Palette info, int pixel) -> int {
     if (pixel & 255) == 0 { return info.colors; }
     if info.reduced { return native.u8(palette, 3072 + 32 * _bin(pixel) + 4); }

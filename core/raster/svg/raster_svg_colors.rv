@@ -6,12 +6,18 @@ use std math;
 
 copy struct _SvInk(int rgba, _SvSpan server);
 
+// Return the sentinel for absent paint.
 fn _sv_no_paint() -> int { 0x200000000 }
+// Return the sentinel for the inherited current color.
 fn _sv_current() -> int { 0x100000000 }
+// Package a constant color without a paint reference.
 fn _sv_solid(int rgba) -> _SvInk { _SvInk(rgba, _sv_none()) }
+// Substitute the style color for the current-color sentinel.
 fn _sv_resolve(int rgba, int color) -> int { if rgba == _sv_current() { color } else { rgba } }
+// Clamp a normalized component and round it to a byte.
 fn _sv_channel(f64 value) -> int { _sv_round(255f64 * _sv_unit(value)) }
 
+// Compute a single RGB component from hue, saturation and lightness.
 fn _sv_hsl(f64 h, f64 s, f64 l, f64 n) -> int {
     let k = (n + h / 30f64) % 12f64;
     let a = _sv_unit(s) * math.min64(l, 1f64 - l);
@@ -19,6 +25,7 @@ fn _sv_hsl(f64 h, f64 s, f64 l, f64 n) -> int {
     _sv_channel(l - a * tone)
 }
 
+// Parse functional color components and their optional alpha value.
 fn _sv_function(native.View data, _SvSpan s, int fallback) -> int {
     let open = _sv_find(data, s.at, s.end, 40);
     if open == s.end || native.u8(data, s.end - 1) != 41 { return fallback; }
@@ -61,6 +68,7 @@ fn _sv_function(native.View data, _SvSpan s, int fallback) -> int {
     (_sv_channel(values[2]) << 8) | alpha
 }
 
+// Interpret a color token or return the caller's fallback.
 fn _sv_color(native.View data, _SvSpan s, int fallback) -> int {
     let n = s.end - s.at;
     if n == 0 { return fallback; }
@@ -82,6 +90,7 @@ fn _sv_color(native.View data, _SvSpan s, int fallback) -> int {
     _sv_named(data, s, fallback)
 }
 
+// Resolve a paint declaration to a reference, a color or no paint.
 fn _sv_ink(native.View data, mut _SvSpan s, _SvInk fallback) -> _SvInk {
     if _sv_is(data, s, b"none") { return _sv_solid(_sv_no_paint()); }
     if _sv_match(data, s.at, s.end, b"url(") {

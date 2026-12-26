@@ -7,10 +7,12 @@ struct _Link(text key, int previous, int next);
 struct _Cache(int capacity, map<text,int> names, list<_Link> entries,
               int oldest, int newest, int unused);
 
+// Build an empty cache index with the given capacity.
 fn cache(int capacity) -> _Cache {
     _Cache(capacity, map<text,int>(), list<_Link>(), 0, 0, 0)
 }
 
+// Detach a cache entry from its recency neighbors.
 fn _unlink(mut _Cache index, int id) -> _Cache {
     let previous = index.entries[id-1].previous;
     let next = index.entries[id-1].next;
@@ -21,6 +23,7 @@ fn _unlink(mut _Cache index, int id) -> _Cache {
     index
 }
 
+// Link a cache entry as the most recently used.
 fn _append(mut _Cache index, int id) -> _Cache {
     if index.newest == 0 { index.oldest = id; }
     else { index.entries[index.newest-1].next = id; }
@@ -30,10 +33,12 @@ fn _append(mut _Cache index, int id) -> _Cache {
     index
 }
 
+// Look up a cache slot without changing recency, using zero for a miss.
 fn cache_peek(_Cache index, text key) -> int {
     option_unwrap_or(map_get(index.names, key), 0)
 }
 
+// Look up a cache slot and promote a hit to the newest position.
 fn cache_get(mut _Cache index, text key) -> (_Cache, int) {
     let id = cache_peek(index, key);
     if id != 0 && id != index.newest {
@@ -43,6 +48,7 @@ fn cache_get(mut _Cache index, text key) -> (_Cache, int) {
     (index, id)
 }
 
+// Reserve or reuse a slot while respecting the cache capacity.
 fn cache_put(mut _Cache index, text key) -> (_Cache, int) {
     if index.capacity == 0 { return (index, 0); }
     let mut id = cache_peek(index, key);
@@ -69,6 +75,7 @@ fn cache_put(mut _Cache index, text key) -> (_Cache, int) {
     (index, id)
 }
 
+// Remove a key from the lookup table and recency chain.
 fn cache_remove(mut _Cache index, text key) -> (_Cache, int) {
     let some(id) = map_take(index.names, key) else { return (index, 0); };
     index = _unlink(index, id);
@@ -77,6 +84,7 @@ fn cache_remove(mut _Cache index, text key) -> (_Cache, int) {
     (index, id)
 }
 
+// List cache keys from least to most recently used.
 fn cache_keys(_Cache index) -> list<text> {
     let mut result_keys = list<text>();
     let mut id = index.oldest;
@@ -87,6 +95,7 @@ fn cache_keys(_Cache index) -> list<text> {
     result_keys
 }
 
+// Reset the cache index while preserving its capacity.
 fn cache_clear(_Cache index) -> _Cache {
     cache(index.capacity)
 }
@@ -94,17 +103,21 @@ fn cache_clear(_Cache index) -> _Cache {
 // Marks coalesce. A take both observes and removes a pending key.
 type _Marks = map<text,bool>;
 
+// Initialize an empty set of pending signal names.
 fn signals() -> _Marks { map<text,bool>() }
 
+// Mark a named signal as pending.
 fn mark(mut _Marks signals, text key) -> _Marks {
     put(signals, key, true);
     signals
 }
 
+// Test for a pending signal without consuming it.
 fn marked(_Marks signals, text key) -> bool {
     map_contains(signals, key)
 }
 
+// Remove a pending mark and report whether it was set.
 fn take_mark(mut _Marks signals, text key) -> (_Marks, bool) {
     let pending = option_unwrap_or(map_take(signals, key), false);
     (signals, pending)
@@ -114,8 +127,10 @@ fn take_mark(mut _Marks signals, text key) -> (_Marks, bool) {
 // a displaced value after unlocking. No payload exists at revision zero.
 struct _ReadSlot<T>(int revision, option<T> value);
 
+// Return the initial revision of an unpublished slot.
 fn slot() -> int { 0 }
 
+// Copy a slot's value only when it has a published revision.
 fn slot_read<T>(int revision, fn() -> option<T> copy_value) -> _ReadSlot<T> {
     if revision == slot() { return _ReadSlot(revision, none::<T>()); }
     _ReadSlot(revision, copy_value())

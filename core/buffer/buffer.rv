@@ -11,6 +11,7 @@ const CHUNKS = 262144;
 eq struct Patch(int offset, bytes data);
 eq struct Writer(private int limit, private int size, private list<bytes> parts);
 
+// Round up to a multiple of a nonzero power of two.
 fn align(int value, int boundary) -> result<int> {
     if boundary == 0 || (boundary & (boundary - 1)) != 0 {
         return err("alignment must be a power of two");
@@ -20,6 +21,7 @@ fn align(int value, int boundary) -> result<int> {
     ok((value + mask) & ~mask)
 }
 
+// Build repeated bytes from shared pages with a final partial page if needed.
 fn _filled(int size, int byte) -> bytes {
     if size == 0 { return b""; }
     let prefix = option_unwrap_or(buf.from_octets([byte]), b"");
@@ -33,16 +35,19 @@ fn _filled(int size, int byte) -> bytes {
     buf.join(pages, b"")
 }
 
+// Repeat a single value from 0 through 255 to make a buffer of at most 128 MiB.
 fn fill(int size, int byte) -> result<bytes> {
     if size > LIMIT || byte > 255 { return err("invalid buffer size or fill byte"); }
     ok(_filled(size, byte))
 }
 
+// Make an unsigned field of one to eight bytes.
 fn uint(int offset, int value, int width, bool little) -> result<Patch> {
     let data = if little { encoding.uint_le(value, width)? } else { encoding.uint_be(value, width)? };
     ok(Patch(offset, data))
 }
 
+// Make a two’s-complement field from an `i64`.
 fn signed(int offset, i64 value, int width, bool little) -> result<Patch> {
     if width == 0 || width > 8 { return err("signed field needs one to eight bytes"); }
     let bits = math.i64_bits(value);
@@ -54,6 +59,7 @@ fn signed(int offset, i64 value, int width, bool little) -> result<Patch> {
     uint(offset, bits & (sign * 2 - 1), width, little)
 }
 
+// Sort patches by offset and reject excessive, out-of-bounds or overlapping writes.
 fn _check(int size, list<Patch> patches) -> result<list<Patch>> {
     if size > LIMIT || list_len(patches) > CHUNKS {
         return err("buffer exceeds 128 MiB or 262144 patches");
@@ -71,6 +77,7 @@ fn _check(int size, list<Patch> patches) -> result<list<Patch>> {
     ok(ordered)
 }
 
+// Create exactly `size` bytes with the indicated fill value in gaps.
 fn build(int size, int byte, list<Patch> patches) -> result<bytes> {
     if byte > 255 { return err("invalid fill byte"); }
     let ordered = _check(size, patches)?;
@@ -86,6 +93,7 @@ fn build(int size, int byte, list<Patch> patches) -> result<bytes> {
     ok(buf.join(parts, b""))
 }
 
+// Apply a set of fixed-size edits to an existing buffer after checking every range.
 fn patch(mut bytes data, list<Patch> patches) -> result<bytes> {
     let ordered = _check(buf.len(data), patches)?;
     for p in ordered {
@@ -94,6 +102,7 @@ fn patch(mut bytes data, list<Patch> patches) -> result<bytes> {
     ok(data)
 }
 
+// Remove the selected byte range and insert the replacement.
 fn splice(bytes data, int offset, int remove, bytes replacement) -> result<bytes> {
     let n = buf.len(data);
     if offset > n || remove > n - offset ||
@@ -103,6 +112,7 @@ fn splice(bytes data, int offset, int remove, bytes replacement) -> result<bytes
     ok(buf.join([data[..offset], replacement, data[offset + remove..]], b""))
 }
 
+// Copy `size` bytes to `destination` from `source` in the same buffer.
 fn copy_within(mut bytes data, int destination, int source, int size) -> result<bytes> {
     let n = buf.len(data);
     if n > LIMIT || source > n || destination > n || size > n - source || size > n - destination {
@@ -121,13 +131,16 @@ fn copy_within(mut bytes data, int destination, int source, int size) -> result<
     ok(data)
 }
 
+// Start an empty writer with a maximum byte count up to 128 MiB.
 fn writer(int limit) -> result<Writer> {
     if limit > LIMIT { return err("writer limit exceeds 128 MiB"); }
     ok(Writer(limit, 0, list<bytes>()))
 }
 
+// Count bytes written so far.
 fn position(Writer state) -> int { state.size }
 
+// Append one byte sequence. An empty input does not consume a chunk.
 fn append(mut Writer state, bytes data) -> result<Writer> {
     if buf.len(data) == 0 { return ok(state); }
     if buf.len(data) > state.limit - state.size || list_len(state.parts) >= CHUNKS {
@@ -138,14 +151,17 @@ fn append(mut Writer state, bytes data) -> result<Writer> {
     ok(state)
 }
 
+// Append an unsigned field after checking its width, range and byte order.
 fn write_uint(Writer state, int value, int width, bool little) -> result<Writer> {
     append(state, uint(0, value, width, little)?.data)
 }
 
+// Fill the gap to the next aligned position. An already aligned writer keeps its size.
 fn pad(Writer state, int boundary, int byte) -> result<Writer> {
     let target = align(state.size, boundary)?;
     if target > state.limit { return err("alignment exceeds writer capacity"); }
     append(state, fill(target - state.size, byte)?)
 }
 
+// Join the written chunks into one byte sequence.
 fn finish(Writer state) -> bytes { buf.join(state.parts, b"") }

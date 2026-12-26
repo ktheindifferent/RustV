@@ -4,6 +4,7 @@
 // same token stream without saving a second copy of the picture.
 use native;
 
+// Subtract packed components independently with byte wrapping.
 fn _we_sub(int a, int b) -> int {
     let mask = 0xff00ff;
     let even = (((a & mask) | 0x1000100) - (b & mask)) & mask;
@@ -11,6 +12,7 @@ fn _we_sub(int a, int b) -> int {
     even | (odd << 8)
 }
 
+// Convert RGBA to ARGB and subtract green from red and blue.
 fn _we_green(native.View data, int i) -> int {
     let pixel = _word(native.u32(data, i * 4));
     let green = (pixel >> 16) & 255;
@@ -18,6 +20,7 @@ fn _we_green(native.View data, int i) -> int {
     _we_sub(argb, green * 0x10001)
 }
 
+// Predict from the left or previous row and compute the color residual.
 fn _we_residual(native.View data, int width, int i) -> int {
     let prior = if i == 0 { 0xff000000 }
                 else if i % width == 0 { _we_green(data, i - width) }
@@ -25,6 +28,7 @@ fn _we_residual(native.View data, int width, int i) -> int {
     _we_sub(_we_green(data, i), prior)
 }
 
+// Measure a bounded match at a candidate backward distance.
 fn _we_length(native.View data, int width, int i, int back, int limit, int target) -> int {
     if back == 0 || back > i || back + 120 > 1048576 { return 0; }
     if _we_residual(data, width, i - back) != target { return 0; }
@@ -36,6 +40,7 @@ fn _we_length(native.View data, int width, int i, int back, int limit, int targe
     count
 }
 
+// Count a token for planning or emit its assigned bits during writing.
 fn _we_token(native.Buffer out, int pos, native.Buffer tables, int at,
              int symbol, bool writing) -> int {
     let data = native.view(tables);
@@ -48,6 +53,7 @@ fn _we_token(native.Buffer out, int pos, native.Buffer tables, int at,
     pos
 }
 
+// Emit a length or distance class and its extra bits.
 fn _we_integer(native.Buffer out, int pos, native.Buffer tables, int at,
                int base, int value, bool writing) -> int {
     if value <= 4 { return _we_token(out, pos, tables, at, base + value - 1, writing); }
@@ -59,6 +65,7 @@ fn _we_integer(native.Buffer out, int pos, native.Buffer tables, int at,
     if writing { _bits(out, next, n & ((1 << bits) - 1), bits) } else { next }
 }
 
+// Find repeated sequences and count or encode the resulting tokens.
 fn _we_pass(native.View data, int w, int h, native.Buffer tables, native.Buffer hash,
             native.Buffer out, mut int pos, bool writing) -> int {
     let read = native.view(hash);
@@ -108,6 +115,7 @@ fn _we_pass(native.View data, int w, int h, native.Buffer tables, native.Buffer 
     pos
 }
 
+// Write the lossless header and chosen transforms with alpha information.
 fn _we_header(native.View data, int w, int h, native.Buffer out) -> int {
     let mut alpha = 0;
     for i in 0..(w * h) {
@@ -131,6 +139,7 @@ fn _we_header(native.View data, int w, int h, native.Buffer out) -> int {
     _bits(out, pos, 0, 3)
 }
 
+// Encode a lossless WebP stream and complete its container lengths.
 fn _write_webp(image source) -> result<bytes> {
     let (w, h) = shape(source)?;
     let capacity = w * h * 5 + 4096;

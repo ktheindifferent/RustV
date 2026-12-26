@@ -3,10 +3,12 @@
 // same unsigned day numbers as HTTP dates and filesystem timestamps.
 use std math;
 
+// Read the current wall clock and return a UTC RFC 3339 string with millisecond precision.
 fn now_rfc3339() -> result<text> {
     format_rfc3339(unix_ms()?)
 }
 
+// Format Unix seconds and a fractional nanosecond count as RFC 3339 with a UTC offset.
 fn format_utc(int seconds, int nanos) -> result<text> {
     if nanos >= 1000000000 { return err("expected nanoseconds below one second"); }
     let some(value) = _utc(false, seconds, nanos, false)
@@ -14,12 +16,14 @@ fn format_utc(int seconds, int nanos) -> result<text> {
     ok(value)
 }
 
+// Format Unix milliseconds as UTC with three fractional digits and a final `Z`.
 fn format_rfc3339(int unix_ms) -> result<text> {
     let some(value) = _utc(false, unix_ms / 1000, unix_ms % 1000 * 1000000, true)
         else { return err("time outside RFC 3339 year range"); };
     ok(value)
 }
 
+// Require and combine a pair of decimal time digits.
 fn _pair(int first, int second) -> result<int> {
     if second == 256 { return err("premature end of input"); }
     if first < 48 || first > 57 || second < 48 || second > 57 {
@@ -28,6 +32,7 @@ fn _pair(int first, int second) -> result<int> {
     ok((first - 48) * 10 + (second - 48))
 }
 
+// Read a UTC marker or signed zone offset through the end of input.
 fn _zone(text value, int start) -> result<(bool, int)> {
     let sign = text_byte_at(value, start);
     if sign == 256 { return err("premature end of input"); }
@@ -51,6 +56,7 @@ fn _zone(text value, int start) -> result<(bool, int)> {
     ok((sign != 43, hour * 3600 + minute * 60))
 }
 
+// Parse an RFC 3339 instant into whole Unix milliseconds, discarding sub-millisecond precision.
 fn parse_rfc3339(text text) -> result<int> {
     if text_byte_at(text, 18) == 256 { return err("premature end of input"); }
     if text_byte_at(text, 4) != 45 || text_byte_at(text, 7) != 45 {

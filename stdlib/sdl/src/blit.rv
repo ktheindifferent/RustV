@@ -13,6 +13,7 @@ copy struct SdlCopy(int flags, int tint, int key);
 copy struct SdlBlitWindow(int width, int height, int x, int y);
 copy struct BlitFormat(int id, int bytes, bool indexed, bool ten, bool bgr, bool opaque);
 
+// Decode pixel layout flags used to select blit operations.
 fn blit_format(native.View fmt) -> BlitFormat {
     let id = native.u32(fmt, 0);
     let ten = id == 0x16172004 || id == 0x16572004 || id == 0x16372004 || id == 0x16772004;
@@ -20,6 +21,7 @@ fn blit_format(native.View fmt) -> BlitFormat {
                       id == 0x16572004 || id == 0x16772004, native.u32(fmt, 20) == 0);
 }
 
+// Check row pitch, pixel size and plane bounds against the available bytes.
 fn blit_valid(SdlPlane p, int bytes, int length) -> bool {
     if bytes < 1 || bytes > 16 || p.width == 0 || p.height == 0 ||
        p.width > 2147483647 || p.height > 2147483647 { return false; }
@@ -28,6 +30,7 @@ fn blit_valid(SdlPlane p, int bytes, int length) -> bool {
     return holds_rows(length, p.pitch, row, p.height);
 }
 
+// Map a logical row to its byte offset with bottom-up support.
 fn blit_row(SdlRows input, int y) -> int {
     let row = if input.bottom_up { input.plane.height - 1 - y } else { y };
     return row * input.plane.pitch;
@@ -46,10 +49,12 @@ fn blit_index(native.View colors, native.Buffer cache, int rgba) -> int {
     return index;
 }
 
+// Exchange the red and blue bytes of an RGBA word.
 fn blit_swap(int rgba) -> int {
     return ((rgba & 0xff00) << 16) | (rgba & 0xff00ff) | (rgba >> 16 & 0xff00);
 }
 
+// Resolve a packed or indexed source pixel into RGBA.
 fn blit_read(native.View fmt, BlitFormat f, native.View palette, int word) -> int {
     if f.indexed { return sdl_palette_color(palette, word); }
     let color = blit_unpack(fmt, f.id, word, f.ten);
@@ -58,6 +63,7 @@ fn blit_read(native.View fmt, BlitFormat f, native.View palette, int word) -> in
     return if f.opaque { rgba | 255 } else { rgba };
 }
 
+// Encode a destination pixel with its channel order and palette.
 fn blit_word(native.View fmt, BlitFormat f, int rgba) -> int {
     let color = if f.bgr { blit_swap(rgba) } else { rgba };
     let pixel = blit_pack(fmt, f.id, color, f.ten);

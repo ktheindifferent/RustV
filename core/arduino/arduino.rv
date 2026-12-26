@@ -12,6 +12,8 @@ copy struct Pin(int input, int bit, bool pwm);
 copy struct Serial(int divider, bool double_speed, int actual);
 eq struct Program(Board target, bytes flash, int static_ram, int stack);
 
+// Select a classic 16 MHz AVR model. The Arduino AVR definitions give the space available to
+// applications below the bootloader.
 fn profile(Board target) -> Profile {
     match target {
         Board::Uno { Profile("atmega328p", 16000000, 32256, 2048, 1024, 20, 6) }
@@ -21,6 +23,8 @@ fn profile(Board target) -> Profile {
     }
 }
 
+// Look up a digital pin to get its input register's data-space address, bit number and PWM
+// capability.
 fn pin(Board target, int number) -> result<Pin> {
     if number >= profile(target).digital {
         return err(f"no digital pin D{number} on this board");
@@ -48,6 +52,7 @@ fn pin(Board target, int number) -> result<Pin> {
     ok(Pin(0x106, number - 62, pwm))
 }
 
+// Choose a UART divisor for the requested baud rate.
 fn serial(Board target, int baud) -> result<Serial> {
     if baud < 1 || baud > 2000000 {
         return err("baud outside the hardware range");
@@ -96,16 +101,19 @@ struct _Context(_Module tree, map<text, _Function> functions, int tx, int decima
 struct _Expr(list<int> w, text kind, int stack);
 struct _Body(list<int> w, int next, int stack, list<int> breaks, bool returns);
 
+// Read a token's spelling, using empty text at end of input.
 fn _word(_Code src, int i) -> text {
     if i < list_len(src.names) { src.names[i] } else { "" }
 }
 
+// Attach a line and column to a board diagnostic or report the end of the source.
 fn _error(_Code src, int i, text why) -> text {
     if i >= list_len(src.tokens) { return f"end of file: {why}"; }
     let t = src.tokens[i];
     f"{t.line}:{t.column}: {why}"
 }
 
+// Require the expected token at this position and report the mismatch at its source location.
 fn _need(_Code src, int i, text want) -> result<unit> {
     if _word(src, i) == want { return ok(()); }
     err(_error(src, i, f"expected '{want}'"))
@@ -144,6 +152,7 @@ fn _board_imports(_Code src) -> result<(map<text,text>, int)> {
     ok((names,i))
 }
 
+// Check that the token names an identifier outside the reserved set.
 fn _name(_Code src, int i) -> result<text> {
     let name = _word(src, i);
     if name == "" || src.tokens[i].kind != lex.Kind::Name ||
@@ -158,6 +167,7 @@ fn _name(_Code src, int i) -> result<text> {
     }
 }
 
+// Look up the parameters and result of a supported board primitive.
 fn _interface(text name) -> option<_Signature> {
     match name {
         "serial_config" { some(_Signature(["int", "text"], "unit")) }
@@ -180,6 +190,7 @@ fn _interface(text name) -> option<_Signature> {
     }
 }
 
+// Parse a numeric literal and remember whether it carried the narrow integer suffix.
 fn _literal(_Code src, int i) -> result<_Literal> {
     let value = _word(src, i);
     let number = text.strip_suffix(value, "u16");
@@ -191,6 +202,7 @@ fn _literal(_Code src, int i) -> result<_Literal> {
     }
 }
 
+// Test whether a board slot can hold this scalar type.
 fn _element_type(text kind) -> bool {
     kind == "u16" || kind == "bool" || kind == "int"
 }
@@ -208,20 +220,24 @@ fn _array_type(_Code src, map<text, _Literal> constants, int at) -> result<(text
     ok((kind, n))
 }
 
+// Take the larger bound when combining resource requirements.
 fn _max(int a, int b) -> int {
     if a > b { a } else { b }
 }
 
+// Return the bytes of stack needed for one call's return address on the selected AVR.
 fn _return_bytes(Board target) -> int {
     if target == Board::Mega2560 { 3 } else { 2 }
 }
 
+// Require a single constant token in the expression range and resolve it as an integer.
 fn _constant(_Module tree, int first, int end) -> result<int> {
     let src = tree.code;
     if first + 1 != end { return err(_error(src, first, "expected a constant int")); }
     _int_literal(src, tree.constants, first)
 }
 
+// Resolve a literal or named constant and reject a narrow value when an int is required.
 fn _int_literal(_Code src, map<text, _Literal> constants, int first) -> result<int> {
     let name = _word(src, first);
     let literal = if let some(c) = map_get(constants, name) {
@@ -233,6 +249,7 @@ fn _int_literal(_Code src, map<text, _Literal> constants, int first) -> result<i
     ok(literal.n)
 }
 
+// Split arguments at top-level commas, checking the count and returning token ranges.
 fn _arguments(_Code src, int open, int end, int expected) -> result<list<(int, int)>> {
     let mut result = list<(int, int)>();
     let mut start = open + 1;
@@ -274,10 +291,12 @@ fn _serial_format(text format) -> option<int> {
     some(((raw[0]-53)<<1) | parity | ((raw[2]-49)<<3))
 }
 
+// Check whether the board program imports either time counter.
 fn _clocked(_Module tree) -> bool {
     map_contains(tree.hosts, "millis") || map_contains(tree.hosts, "micros")
 }
 
+// Emit the requested board primitive and report its additional stack usage.
 fn _host(_Context ctx, int at, text name, int fixed, int mode, text string,
     mut list<int> w) -> result<(list<int>, int)> {
     let src = ctx.tree.code;
@@ -416,6 +435,7 @@ fn _indexed_eeprom(_Context ctx, map<text, _Symbol> scope, list<(int, int)> args
     ok(_Expr(_eeprom(_restore(value.w), none(), true, _clocked(ctx.tree)), "unit", peak))
 }
 
+// Compile and type-check call arguments, then emit a board operation or user routine call.
 fn _call(_Context ctx, map<text, _Symbol> scope, int at, int end, int depth,
     mut list<int> w) -> result<_Expr> {
     let src = ctx.tree.code;
@@ -511,6 +531,7 @@ fn _call(_Context ctx, map<text, _Symbol> scope, int at, int end, int depth,
     ok(_Expr(w, sig.output, peak))
 }
 
+// Load a single expression token and report its type and temporary stack requirement.
 fn _atom(_Context ctx, map<text, _Symbol> scope, int i, mut list<int> w) -> result<_Expr> {
     let src = ctx.tree.code;
     let word = _word(src, i);
@@ -571,6 +592,7 @@ fn _operator(_Code src, int start, int end) -> (int, text, int) {
     (cut, symbol, width)
 }
 
+// Compile an expression within the nesting bound and track peak stack use across operands.
 fn _expr(_Context ctx, map<text, _Symbol> scope, int start, int end, int depth,
     mut list<int> w) -> result<_Expr> {
     let src = ctx.tree.code;
@@ -646,10 +668,12 @@ fn _expr(_Context ctx, map<text, _Symbol> scope, int start, int end, int depth,
     ok(_Expr(w, kind, _max(lhs.stack, 2 + rhs.stack)))
 }
 
+// Return the first SRAM data address for the board.
 fn _base(Board board) -> int {
     if board == Board::Mega2560 { 0x200 } else { 0x100 }
 }
 
+// Serialize AVR instruction words low byte first and reject invalid octets.
 fn _binary(list<int> words) -> result<bytes> {
     let mut data = list<int>();
     for code in words {
@@ -659,6 +683,8 @@ fn _binary(list<int> words) -> result<bytes> {
     option_ok_or(buf.from_octets(data), "invalid instruction word")
 }
 
+// Compile one board source string into an `arduino.Program` with raw `flash` bytes and SRAM
+// usage.
 fn compile(Board target, text source) -> result<Program> {
     let tree = _parse(target, source)?;
     let info = profile(target);

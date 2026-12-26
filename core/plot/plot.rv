@@ -16,6 +16,7 @@ const SAMPLES = 16777216;
 const PIXELS = 65536;
 const OUTPUT = 1048576;
 
+// Give the total count, first visible sample and number of visible samples.
 fn window(int total, int first, int count) -> result<Window> {
     if total > SAMPLES || count == 0 || first >= total || count > total-first {
         return err("expected a nonempty slice of at most 16777216 samples");
@@ -23,18 +24,22 @@ fn window(int total, int first, int count) -> result<Window> {
     ok(Window(total,first,first+count,count,count-1))
 }
 
+// Check the requested pixel count against the rendering limit.
 fn _valid(int pixels) -> bool { pixels > 0 && pixels <= PIXELS }
 
+// Scale and round a pixel offset, centering a zero-width source range.
 fn _map(int offset, int from, int to) -> int {
     if from == 0 { return to/2; }
     (offset*to + from/2) / from
 }
 
+// Read the nearest sample index under a pixel.
 fn index_at(Window w, int width, int x) -> option<int> {
     if !_valid(width) || x >= width { return none(); }
     some(w.first + _map(x,width-1,w.extent))
 }
 
+// Locate a visible index. A singleton window places its sample at the middle pixel rounded down.
 fn column(Window w, int width, int index) -> option<int> {
     if !_valid(width) || index < w.first || index >= w.end { return none(); }
     some(_map(index-w.first,w.extent,width-1))
@@ -48,6 +53,7 @@ fn zoom(Window w, int width, int x, int count) -> result<Window> {
     window(w.total,if left > w.total-count { w.total-count } else { left },count)
 }
 
+// Advance toward the end with `true` or the start with `false`.
 fn shift(Window w, bool forward, int count) -> Window {
     let room = w.total-w.end;
     let mut first = math.saturating_sub(w.first,count);
@@ -63,6 +69,7 @@ fn pan(Window w, int width, int from, int to) -> result<Window> {
     ok(shift(w,true,a-b))
 }
 
+// Select the samples under both endpoints and all samples between.
 fn select(Window w, int width, int from, int to) -> result<Window> {
     let some(a) = index_at(w,width,from) else { return err("selection begins outside the plot"); };
     let some(b) = index_at(w,width,to) else { return err("selection ends outside the plot"); };
@@ -70,6 +77,7 @@ fn select(Window w, int width, int from, int to) -> result<Window> {
     window(w.total,b,a-b+1)
 }
 
+// Create a linear vertical axis from two increasing finite bounds.
 fn linear(f64 low, f64 high) -> result<Scale> {
     if !math.finite64(low) || !math.finite64(high) || low >= high {
         return err("expected increasing finite bounds");
@@ -77,6 +85,7 @@ fn linear(f64 low, f64 high) -> result<Scale> {
     ok(Scale(low,high,false,low,high))
 }
 
+// Create a base-ten log axis. Both bounds must be finite, positive and increasing.
 fn logarithmic(f64 low, f64 high) -> result<Scale> {
     let _ = linear(low,high)?;
     if low <= 0f64 { return err("expected positive log bounds"); }
@@ -88,6 +97,7 @@ fn logarithmic(f64 low, f64 high) -> result<Scale> {
     ok(Scale(low,high,true,a,b))
 }
 
+// Normalize a value within bounds while avoiding overflow on wide spans.
 fn _ratio(f64 value, f64 low, f64 high) -> f64 {
     if value <= low { return 0f64; }
     if value >= high { return 1f64; }
@@ -96,26 +106,32 @@ fn _ratio(f64 value, f64 low, f64 high) -> f64 {
     (value*0.5f64-low*0.5f64)/(high*0.5f64-low*0.5f64)
 }
 
+// Map a linear or logarithmic scale value to a normalized fraction.
 fn _fraction(Scale s, f64 value) -> f64 {
     if s.logarithmic { return _ratio(math.log10_64(value),s.start,s.stop); }
     _ratio(value,s.start,s.stop)
 }
 
+// Round a scaled sample to a pixel row measured from the top.
 fn _row(Scale s, int height, f64 value) -> int {
     let offset = _fraction(s,value)*math.real(height-1);
     height-1-math.saturating_int64(math.round64(offset))
 }
 
+// Find the nearest row for an in-range value. An invalid height, a nonfinite value or a value
+// outside the scale gives `none()`.
 fn row(Scale s, int height, f64 value) -> option<int> {
     if !_valid(height) || !math.finite64(value) || value < s.low || value > s.high { return none(); }
     some(_row(s,height,value))
 }
 
+// Interpolate endpoints while avoiding a large opposite-sign difference.
 fn _mix(f64 low, f64 high, f64 t) -> f64 {
     if low < 0f64 && high > 0f64 { return low*(1f64-t)+high*t; }
     low+(high-low)*t
 }
 
+// Convert a normalized position back into the bounded scale's domain.
 fn _value(Scale s, f64 t) -> f64 {
     if t <= 0f64 { return s.low; }
     if t >= 1f64 { return s.high; }
@@ -126,12 +142,15 @@ fn _value(Scale s, f64 t) -> f64 {
     value
 }
 
+// Convert a pixel row to a reading. The top row gives the upper bound and the bottom row the
+// lower bound.
 fn value_at(Scale s, int height, int y) -> option<f64> {
     if !_valid(height) || y >= height { return none(); }
     if height == 1 { return some(_value(s,0.5f64)); }
     some(_value(s,math.real(height-1-y)/math.real(height-1)))
 }
 
+// Divide the scale into equal intervals in display space.
 fn marks(Scale s, int height, int divisions) -> result<list<Mark>> {
     if !_valid(height) || divisions == 0 || divisions >= height || divisions > 256 {
         return err("expected 1 to 256 divisions and at least one pixel per interval");
@@ -145,6 +164,7 @@ fn marks(Scale s, int height, int divisions) -> result<list<Mark>> {
     ok(result)
 }
 
+// Supply 1 to 16,777,216 finite values. Pass `[]` for a continuous recording.
 fn trace(list<f64> samples, list<int> breaks) -> result<Trace> {
     let total = list_len(samples);
     if total == 0 || total > SAMPLES { return err("expected 1 to 16777216 samples"); }
@@ -159,18 +179,22 @@ fn trace(list<f64> samples, list<int> breaks) -> result<Trace> {
     ok(Trace(samples,breaks))
 }
 
+// Return the number of samples.
 fn length(Trace line) -> int { list_len(line.samples) }
 
+// Look up an original value by index. An index past the end gives `none()`.
 fn sample(Trace line, int index) -> option<f64> {
     if index >= list_len(line.samples) { return none(); }
     some(line.samples[index])
 }
 
+// Check that a trace and its plotting window agree on sample count.
 fn _size(Trace line, Window w) -> result<unit> {
     if list_len(line.samples) != w.total { return err("window belongs to a different sample count"); }
     ok(())
 }
 
+// Find the first break strictly beyond the starting sample.
 fn _next(list<int> breaks, int first) -> int {
     let mut lo = 0;
     let mut hi = list_len(breaks);
@@ -188,12 +212,14 @@ fn _residue(f64 a, f64 b, f64 sum) -> f64 {
     (a-(sum-(sum-a)))+(b-(sum-a))
 }
 
+// Compute a bounded root mean square from a normalized sum and count.
 fn _root(f64 sum, f64 count) -> f64 {
     let v = sum/count;
     if v > 1f64 { return 1f64; }
     math.sqrt64(v)
 }
 
+// Locate the sample indices of the window's lowest and highest values.
 fn _bounds(Trace line, Window w) -> (int,int) {
     let mut bottom = w.first;
     let mut top = w.first;
@@ -204,6 +230,8 @@ fn _bounds(Trace line, Window w) -> (int,int) {
     (bottom,top)
 }
 
+// Compute the count, minimum and maximum values with their first indices, mean, root mean square
+// and population standard deviation.
 fn summarize(Trace line, Window w) -> result<Summary> {
     _size(line,w)?;
     let (bottom,top) = _bounds(line,w);

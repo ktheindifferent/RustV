@@ -5,31 +5,37 @@ fn _imm(int op, int reg, int value) -> int {
     op | ((value & 240) << 4) | ((reg - 16) << 4) | (value & 15)
 }
 
+// Encode an AVR load-immediate instruction for an upper register.
 fn _ldi(int reg, int value) -> int {
     _imm(0xe000, reg, value)
 }
 
+// Pack two register numbers into the split operand fields of the instruction word.
 fn _rr(int op, int d, int r) -> int {
     op | (d << 4) | (r & 15) | ((r & 16) << 5)
 }
 
+// Emit a direct load from a data-space address into a register.
 fn _load(mut list<int> w, int d, int address) -> list<int> {
     push(w, 0x9000 | (d << 4));
     push(w, address);
     w
 }
 
+// Emit a direct store from a register to a data-space address.
 fn _store(mut list<int> w, int address, int r) -> list<int> {
     push(w, 0x9200 | (r << 4));
     push(w, address);
     w
 }
 
+// Load an immediate into the scratch register and write it to the specified address.
 fn _write(mut list<int> w, int address, int value) -> list<int> {
     push(w, _ldi(16, value));
     _store(w, address, 16)
 }
 
+// Read a byte, clear and set the requested bit masks and store the updated value.
 fn _change(mut list<int> w, int address, int clear, int set) -> list<int> {
     w = _load(w, 16, address);
     if clear != 0 { push(w, _imm(0x7000, 16, 255 - clear)); }
@@ -37,6 +43,8 @@ fn _change(mut list<int> w, int address, int clear, int set) -> list<int> {
     _store(w, address, 16)
 }
 
+// Change one bit with an I/O instruction where available, otherwise emit a read-modify-write
+// sequence.
 fn _bit(mut list<int> w, int address, int index, bool high) -> list<int> {
     if address < 0x40 {
         let op = if high { 0x9a00 } else { 0x9800 };
@@ -48,30 +56,37 @@ fn _bit(mut list<int> w, int address, int index, bool high) -> list<int> {
     else { _change(w, address, mask, 0) }
 }
 
+// Encode an absolute transfer using the high program address bit and a second instruction word.
 fn _jump(mut list<int> w, int op, int address) -> list<int> {
     push(w, op | ((address >> 16) & 1));
     push(w, address & 65535);
     w
 }
 
+// Emit an absolute jump to the destination word address.
 fn _jump_to(list<int> w, int destination) -> list<int> {
     _jump(w, JMP, destination)
 }
 
+// Call a routine at its program word address.
 fn _call_at(list<int> w, int destination) -> list<int> {
     _jump(w, CALL, destination)
 }
 
+// Append a return from a subroutine.
 fn _ret(mut list<int> w) -> list<int> {
     push(w, RET);
     w
 }
 
+// Set the stack pointer and clear the zero register before the setup call and repeating loop
+// call.
 fn _reset(int sp) -> list<int> {
     [0x94f8, _ldi(16, sp >> 8), 0xbf0e, _ldi(16, sp), 0xbf0d,
         _rr(0x2400, 1, 1), CALL, 0, CALL, 0, 0xcffd]
 }
 
+// Emit one transmit call per byte of a constant payload.
 fn _send(mut list<int> w, int tx, bytes data) -> list<int> {
     // Append the three words together. A long string must not clone
     // the accumulated instruction list per byte.
@@ -83,38 +98,45 @@ fn _send(mut list<int> w, int tx, bytes data) -> list<int> {
     w
 }
 
+// Patch both address fields of an earlier jump or call while keeping its opcode.
 fn _patch(mut list<int> w, int at, int address) -> list<int> {
     w[at] = (w[at] & 0xfffe) | ((address >> 16) & 1);
     w[at + 1] = address & 65535;
     w
 }
 
+// Resolve a pending transfer to the current end of the instruction list.
 fn _finish(list<int> w, int at) -> list<int> {
     let end = list_len(w);
     _patch(w, at, end)
 }
 
+// Load a two-byte value into adjacent registers, low byte first.
 fn _pair(mut list<int> w, int d, int value) -> list<int> {
     push(w, _ldi(d, value));
     push(w, _ldi(d + 1, value >> 8));
     w
 }
 
+// Encode a self-AND to update the status flags without changing the register.
 fn _test(int r) -> int {
     _rr(0x2000, r, r)
 }
 
+// Encode a relative branch on a status bit being set or clear.
 fn _branch(bool set, int flag, int offset) -> int {
     let op = if set { 0xf000 } else { 0xf400 };
     op | ((offset & 127) << 3) | flag
 }
 
+// Append a conditional branch back to the start of a short loop.
 fn _back(mut list<int> w, bool set, int flag, int start) -> list<int> {
     let offset = 127 - (list_len(w) - start);
     push(w, _branch(set, flag, offset));
     w
 }
 
+// Test the Boolean result and emit a conditional transfer whose jump target is patched later.
 fn _skip(mut list<int> w, bool when_true) -> list<int> {
     push(w, _test(24));
     push(w, _branch(when_true, 1, 2));
@@ -134,18 +156,21 @@ const CP = 0x1400;
 const CPC = 0x0400;
 const MUL = 0x9c00;
 
+// Push the current pair onto the hardware stack before evaluating the next operand.
 fn _save(mut list<int> w) -> list<int> {
     push(w, 0x938f);
     push(w, 0x939f);
     w
 }
 
+// Pop the saved operand into the left-hand register pair.
 fn _restore(mut list<int> w) -> list<int> {
     push(w, 0x913f);
     push(w, 0x912f);
     w
 }
 
+// Multiply the two register pairs and keep the low 16 bits of the product.
 fn _multiply(mut list<int> w) -> list<int> {
     push(w, _rr(MUL, 18, 24));
     push(w, 0x01b0); // movw r22, r0
@@ -184,6 +209,7 @@ fn _divide(mut list<int> w, bool remainder) -> list<int> {
     w
 }
 
+// Compare the current 16-bit result against an immediate, propagating the low-byte carry.
 fn _compare_immediate(mut list<int> w, int number) -> list<int> {
     w = _pair(w, 18, number);
     push(w, _rr(CP, 24, 18));
@@ -191,6 +217,7 @@ fn _compare_immediate(mut list<int> w, int number) -> list<int> {
     w
 }
 
+// Compare the operand pairs and materialize the requested relation as a Boolean.
 fn _compare(mut list<int> w, text op) -> list<int> {
     let reverse = op == ">" || op == "<=";
     let a = if reverse { 24 } else { 18 };
@@ -205,6 +232,7 @@ fn _compare(mut list<int> w, text op) -> list<int> {
     w
 }
 
+// Return the precedence of a board binary operator or zero for a different token.
 fn _level(text op) -> int {
     match op {
         "||" { 1 }
@@ -220,6 +248,7 @@ fn _level(text op) -> int {
     }
 }
 
+// Emit the selected arithmetic or bitwise operation on the two operand pairs.
 fn _math(mut list<int> w, text op) -> list<int> {
     if op == "*" { return _multiply(w); }
     if op == "/" || op == "%" { return _divide(w, op == "%"); }
@@ -238,6 +267,7 @@ fn _math(mut list<int> w, text op) -> list<int> {
     w
 }
 
+// Generate a fixed number of single-bit shifts through both bytes.
 fn _shift(mut list<int> w, bool right, int count) -> list<int> {
     for _ in 0..count {
         if right {
@@ -251,6 +281,7 @@ fn _shift(mut list<int> w, bool right, int count) -> list<int> {
     w
 }
 
+// Emit the delay loops for a millisecond or microsecond count.
 fn _pause(mut list<int> w, bool ms) -> list<int> {
     push(w, 0x9700);
     push(w, _branch(true, 1, if ms { 6 } else { 14 }));
@@ -266,6 +297,7 @@ fn _pause(mut list<int> w, bool ms) -> list<int> {
     _back(w, false, 1, outer)
 }
 
+// Poll a data-space bit until it reaches the requested level.
 fn _wait(mut list<int> w, int address, int bit, bool high) -> list<int> {
     w = _load(w, 16, address);
     let op = if high { 0xff00 } else { 0xfd00 }; // sbrs / sbrc r16
@@ -274,6 +306,7 @@ fn _wait(mut list<int> w, int address, int bit, bool high) -> list<int> {
     w
 }
 
+// Read one hardware bit into a zero-extended Boolean result.
 fn _read_bit(mut list<int> w, int address, int bit) -> list<int> {
     w = _load(w, 16, address);
     w = _pair(w, 24, 0);
@@ -296,6 +329,7 @@ fn _serial_poll(mut list<int> w) -> list<int> {
     _pair(w, 24, 65535)
 }
 
+// Emit the UART transmit routine that waits for a free data register before sending a byte.
 fn _tx(mut list<int> w) -> list<int> {
     w = _wait(w, 0xc0, 5, true);
     w = _store(w, 0xc6, 24);
@@ -303,6 +337,7 @@ fn _tx(mut list<int> w) -> list<int> {
     w
 }
 
+// Emit a routine to print the register pair as decimal digits through the transmit routine.
 fn _decimal(mut list<int> w, int tx) -> list<int> {
     push(w, 0x019c); // movw r18, r24
     push(w, _ldi(17, 0));
@@ -329,6 +364,7 @@ fn _decimal(mut list<int> w, int tx) -> list<int> {
     w
 }
 
+// Select the ADC input, run a conversion and read the result low byte first.
 fn _adc(mut list<int> w, bool mega, int channel) -> list<int> {
     if mega {
         w = _write(w, 0x7b, channel & 8);
@@ -340,6 +376,7 @@ fn _adc(mut list<int> w, bool mega, int channel) -> list<int> {
     _load(w, 25, 0x79)
 }
 
+// Disable timer output compare control when a PWM pin returns to ordinary GPIO use.
 fn _disconnect(mut list<int> w, bool mega, int number) -> list<int> {
     if let some(timer) = _timer(mega, number) {
         w = _change(w, timer.control, 3 << (timer.shift - 2), 0);
@@ -397,6 +434,7 @@ fn _timed(mut list<int> w, int address, int bit, bool high) -> (list<int>, int) 
     (w, failure)
 }
 
+// Route error jumps to a shared sentinel result and let success bypass it.
 fn _recover(mut list<int> w, list<int> errors, int sentinel) -> list<int> {
     let end = list_len(w);
     w = _jump(w, JMP, 0);
@@ -405,6 +443,7 @@ fn _recover(mut list<int> w, list<int> errors, int sentinel) -> list<int> {
     _finish(w, end)
 }
 
+// Match a supported SPI frequency to the prescaler and double-speed bit.
 fn _spi_rate(int frequency) -> option<(int, int)> {
     match frequency {
         8000000 { some((0, 1)) }
@@ -418,6 +457,7 @@ fn _spi_rate(int frequency) -> option<(int, int)> {
     }
 }
 
+// Set the board's SPI pins and configure the controller for the selected rate and mode.
 fn _spi_begin(mut list<int> w, bool mega, (int, int) rate, int mode) -> list<int> {
     let ss = if mega { 0 } else { 2 };
     let clock = if mega { 1 } else { 5 };
@@ -434,6 +474,7 @@ fn _spi_begin(mut list<int> w, bool mega, (int, int) rate, int mode) -> list<int
     _write(w, 0x4c, 0x50 | (mode << 2) | rate.0)
 }
 
+// Exchange one SPI byte and return the failure sentinel if the transfer times out.
 fn _spi_transfer(mut list<int> w) -> list<int> {
     w = _store(w, 0x4e, 24);
     let (waited, failure) = _timed(w, 0x4d, 7, true);
@@ -442,6 +483,8 @@ fn _spi_transfer(mut list<int> w) -> list<int> {
     _recover(w, [failure], 65535)
 }
 
+// Compare the masked two-wire status against the accepted codes and return the error jump for
+// patching.
 fn _status(mut list<int> w, int a, int b) -> (list<int>, int) {
     w = _load(w, 16, 0xb9);
     push(w, _imm(0x7000, 16, 0xf8));
@@ -456,6 +499,7 @@ fn _status(mut list<int> w, int a, int b) -> (list<int>, int) {
     (w, error)
 }
 
+// Emit a two-wire START and address phase with timeout and acknowledgement checks.
 fn _i2c_start(mut list<int> w, int address) -> list<int> {
     w = _write(w, 0xbc, 0xa4); // TWINT | TWSTA | TWEN
     let (started, timeout) = _timed(w, 0xbc, 7, true);
@@ -470,6 +514,7 @@ fn _i2c_start(mut list<int> w, int address) -> list<int> {
     _recover(w, [timeout, busy, stalled, nack], 0)
 }
 
+// Write the low result byte to the two-wire bus and report whether the receiver acknowledged it.
 fn _i2c_write(mut list<int> w) -> list<int> {
     w = _store(w, 0xbb, 24);
     w = _write(w, 0xbc, 0x84);
@@ -479,6 +524,8 @@ fn _i2c_write(mut list<int> w) -> list<int> {
     _recover(w, [timeout, nack], 0)
 }
 
+// Read a two-wire byte with the requested acknowledgement and preserve a distinct failure
+// result.
 fn _i2c_read(mut list<int> w) -> list<int> {
     push(w, _ldi(16, 0x84));
     push(w, 0xfd80); // sbrc r24, 0
@@ -491,6 +538,7 @@ fn _i2c_read(mut list<int> w) -> list<int> {
     _recover(w, [timeout, failed], 65535)
 }
 
+// Send a two-wire STOP and report whether the controller completed it in time.
 fn _i2c_stop(mut list<int> w) -> list<int> {
     w = _write(w, 0xbc, 0x94);
     let (stopped, timeout) = _timed(w, 0xbc, 4, false);
@@ -535,6 +583,7 @@ fn _eeprom(mut list<int> w, option<int> constant, bool update, bool clock) -> li
 // Timer control A, low compare register, compare output bit and timer width.
 copy struct _Pwm(int control, int compare, int shift, bool wide);
 
+// Look up a pin's PWM timer registers and channel, if the selected board exposes one.
 fn _timer(bool mega, int pin) -> option<_Pwm> {
     if mega {
         return match pin {
@@ -568,6 +617,7 @@ fn _timer(bool mega, int pin) -> option<_Pwm> {
 }
 
 
+// Set or clear the output bit according to the Boolean in the result register.
 fn _drive(mut list<int> w, int address, int bit) -> list<int> {
     w = _skip(w, false);
     let low = list_len(w) - 2;
@@ -580,6 +630,7 @@ fn _drive(mut list<int> w, int address, int bit) -> list<int> {
 }
 
 
+// Store the current 16-bit value into two consecutive SRAM bytes.
 fn _store_value(mut list<int> w, int slot) -> list<int> {
     w = _store(w, slot, 24);
     _store(w, slot + 1, 25)
@@ -593,6 +644,7 @@ fn _guard_flag(mut list<int> w, bool set, int flag) -> list<int> {
     w
 }
 
+// Emit index arithmetic with guards against overflow and underflow before addressing memory.
 fn _index_math(mut list<int> w, text op) -> list<int> {
     if op == "*" {
         // The upper byte product and both high cross bytes must be zero.
@@ -615,6 +667,7 @@ fn _index_math(mut list<int> w, text op) -> list<int> {
     w
 }
 
+// Load consecutive bytes into a register pair starting with the low byte.
 fn _read_pair(mut list<int> w, int reg, int address) -> list<int> {
     w = _load(w, reg, address);
     _load(w, reg + 1, address + 1)
@@ -627,6 +680,7 @@ fn _bounds(mut list<int> w, int count) -> list<int> {
     w
 }
 
+// Scale the element index by two and add the storage base to form a Z pointer.
 fn _address(mut list<int> w, int base) -> list<int> {
     w = _pair(w, 30, base);
     push(w, _rr(ADD, 24, 24));
@@ -636,18 +690,21 @@ fn _address(mut list<int> w, int base) -> list<int> {
     w
 }
 
+// Load a two-byte element through the Z pointer into the result registers.
 fn _from_z(mut list<int> w) -> list<int> {
     push(w, 0x8180); // ld r24, Z
     push(w, 0x8191); // ldd r25, Z+1
     w
 }
 
+// Push both Z registers so a nested expression can reuse the pointer.
 fn _save_z(mut list<int> w) -> list<int> {
     push(w, 0x93ef);
     push(w, 0x93ff);
     w
 }
 
+// Restore the saved Z pointer and store the current result through it.
 fn _put_z(mut list<int> w) -> list<int> {
     push(w, 0x91ff);
     push(w, 0x91ef);
@@ -705,6 +762,7 @@ fn _try_read(mut list<int> w, int slot, int count) -> list<int> {
     _finish(w, jump)
 }
 
+// Choose the saved value when its success flag is set, keeping the fallback otherwise.
 fn _take_default(mut list<int> w) -> list<int> {
     push(w, 0x914f); // pop r20
     w = _restore(w);
@@ -759,6 +817,7 @@ fn _clock_reset(int sp, int base, bool mega) -> list<int> {
     w
 }
 
+// Sample the tick counter and optional fine timer, retrying if an interrupt split the read.
 fn _clock_read(mut list<int> w, int base, bool fine) -> list<int> {
     // Timer1 interrupts stay enabled. The handler never touches the
     // timer's high-byte latch. Retry if it ran between either pair of
@@ -809,6 +868,7 @@ fn _checked_shift(mut list<int> w, bool right) -> list<int> {
     _finish(w, done)
 }
 
+// Compute the low product and combine discarded terms and carries into an overflow flag.
 fn _product_flags(mut list<int> w) -> list<int> {
     // Any nonzero high product or carry from a cross product sets
     // the overflow marker in r21. Restore the zero register afterward.
@@ -830,6 +890,8 @@ fn _product_flags(mut list<int> w) -> list<int> {
     w
 }
 
+// Select wrapping, checked or bounded arithmetic and emit the corresponding result and status
+// handling.
 fn _fixed_math(mut list<int> w, text op, bool checked, bool wrapping) -> list<int> {
     if wrapping { return _math(w, op); }
     if op == "<<" || op == ">>" { return _checked_shift(w, op == ">>"); }

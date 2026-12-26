@@ -6,6 +6,7 @@ use std bytes as buf;
 enum _Part { Literal(bytes), Group(int) }
 struct _Template(list<_Part> pieces, bool captures);
 
+// Prepare literal replacement data or a sequence of capture references.
 fn _template(_Program program, bytes data, bool literal) -> _Template {
     if literal || !buf.contains(data, 36) { return _Template([_Part::Literal(data)], false); }
     let mut parts = list<_Part>();
@@ -75,21 +76,25 @@ fn _rewrite(_Program program, bytes input, _Template plan, int limit, int budget
     some(buf.join(blocks, b""))
 }
 
+// Rewrite text under count and output budgets and decode the resulting bytes.
 fn _replace_text(Pattern pattern, text input, text replacement, int limit, bool literal, int budget) -> option<text> {
     let plan = _template(pattern.engine, text_data(replacement), literal);
     let data = _rewrite(pattern.engine, text_data(input), plan, limit, budget)?;
     some(buf.utf8_lossy(data))
 }
 
+// Replace up to `limit` non-overlapping matches in text.
 fn replace(Pattern pattern, text input, text replacement, int limit, bool literal) -> text {
     option_unwrap_or(_replace_text(pattern, input, replacement, limit, literal, ~0), "")
 }
 
+// Rewrite a byte buffer and preserve unmatched bytes verbatim.
 fn replace_bytes(BytePattern pattern, bytes input, bytes replacement, int limit, bool literal) -> bytes {
     let plan = _template(pattern.engine, replacement, literal);
     option_unwrap_or(_rewrite(pattern.engine, input, plan, limit, ~0), b"")
 }
 
+// Require the line delimiter to fit in one byte.
 fn _separator(int value) -> result<u8> {
     let some(end) = to_u8(value) else { return err("expected a byte delimiter"); };
     ok(end)

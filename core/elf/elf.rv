@@ -25,19 +25,23 @@ copy struct Relocation(int target, int offset, int symbol, int kind, option<i64>
 eq struct Mapping(int address, int flags, bytes initialized, int zero_fill);
 eq struct Plan(int entry, int size, list<Mapping> mappings);
 
+// Check that an offset and length fit inside a span without overflowing their sum.
 fn _fits(int start, int count, int length) -> bool {
     start <= length && count <= length - start
 }
 
+// Verify that an address range fits the selected 32-bit or 64-bit address space.
 fn _valid_address(int start, int size, int bits) -> bool {
     if bits == 32 { return _fits(start, size, 0x100000000); }
     size == 0 || size - 1 <= ~start
 }
 
+// Accept the ELF no-alignment value or a power-of-two alignment.
 fn _power(int alignment) -> bool {
     alignment == 0 || (alignment & (alignment - 1)) == 0
 }
 
+// Parse a bounded decimal archive field and reject missing or invalid digits.
 fn _decimal(text word) -> result<int> {
     if text.byte_len(word) == 0 || text.byte_len(word) > 10 { return err("invalid archive number"); }
     let mut value = 0;
@@ -48,6 +52,7 @@ fn _decimal(text word) -> result<int> {
     ok(value)
 }
 
+// Decode a bounded NUL-terminated name at a checked string-table offset.
 fn _name(bytes table, int at) -> result<text> {
     if at >= buf.len(table) { return err("string offset outside table"); }
     let mut end = at;
@@ -58,6 +63,7 @@ fn _name(bytes table, int at) -> result<text> {
     err("unterminated or oversized ELF name")
 }
 
+// Resolve a GNU archive long name from an offset at the beginning of an entry.
 fn _gnu_name(bytes names, int offset) -> result<text> {
     if offset >= buf.len(names) || offset != 0 && names[offset - 1] != 10 {
         return err("invalid long member name offset");
@@ -73,6 +79,7 @@ fn _gnu_name(bytes names, int offset) -> result<text> {
     err("invalid long member name")
 }
 
+// Read up to 65,536 member headers from an archive of at most 128 MiB.
 fn archive(bytes data) -> result<list<Member>> {
     let length = buf.len(data);
     if length > FILE_LIMIT || !buf.starts_with(data, b"!<arch>\n") {
@@ -129,13 +136,16 @@ fn archive(bytes data) -> result<list<Member>> {
 
 struct _Reader(bytes data, bool little, int w);
 
+// Read an unsigned ELF field using the byte order declared in the header.
 fn _read(_Reader source, int at, int n) -> int {
     if source.little { option_unwrap_or(encoding.read_uint_le(source.data, at, n), 0) }
     else { option_unwrap_or(encoding.read_uint_be(source.data, at, n), 0) }
 }
 
+// Read one word in the ELF class and endianness selected for this file.
 fn _word(_Reader source, int at) -> int { _read(source, at, source.w) }
 
+// Check the entry count, stride and extent of a header table against the file.
 fn _table(int length, int offset, int count, int stride, int expected) -> result<unit> {
     if count == 0 { return ok(()); }
     if count > 65535 || stride != expected || offset == 0 || !_fits(offset, count * stride, length) {
@@ -144,6 +154,7 @@ fn _table(int length, int offset, int count, int stride, int expected) -> result
     ok(())
 }
 
+// Decode an ELF section header, leaving its name for the string-table lookup.
 fn _section(_Reader r, int at) -> Section {
     let w = r.w;
     Section("", _read(r, at + 4, 4), _word(r, at + 8), _word(r, at + 8 + w),
@@ -152,6 +163,7 @@ fn _section(_Reader r, int at) -> Section {
         _word(r, at + 16 + 4*w), _word(r, at + 16 + 5*w))
 }
 
+// Decode a program header with the class-specific flags placement and field widths.
 fn _segment(_Reader r, int at) -> Segment {
     let w = r.w;
     let flags = _read(r, at + if w == 8 { 4 } else { 24 }, 4);
@@ -160,6 +172,7 @@ fn _segment(_Reader r, int at) -> Segment {
         _word(r, at + 8 + 5*w))
 }
 
+// Read an ELF32 or ELF64 file in either byte order, up to 128 MiB.
 fn parse(bytes data) -> result<Object> {
     let n = buf.len(data);
     if n < 52 || n > FILE_LIMIT || data[..4] != hex"7f454c46" || data[6] != 1 {
@@ -241,10 +254,14 @@ fn parse(bytes data) -> result<Object> {
     ok(Object(data, header, sections, segments))
 }
 
+// Get the file class, byte order, ABI, kind, machine, entry and flags.
 fn header(Object obj) -> Header { obj.header }
+// Read section headers in file order. A stripped executable can have none.
 fn sections(Object obj) -> list<Section> { obj.sections }
+// Get the program headers including byte offsets, file lengths, memory sizes and permissions.
 fn segments(Object obj) -> list<Segment> { obj.segments }
 
+// Return the first section index matching the exact name.
 fn find(Object obj, text name) -> option<int> {
     for i, s in obj.sections {
         if s.name == name { return some(i); }
@@ -252,6 +269,7 @@ fn find(Object obj, text name) -> option<int> {
     none()
 }
 
+// Read the stored bytes for a section index.
 fn contents(Object obj, int index) -> result<bytes> {
     if index >= list_len(obj.sections) { return err("section index out of range"); }
     let s = obj.sections[index];
@@ -259,6 +277,7 @@ fn contents(Object obj, int index) -> result<bytes> {
     ok(obj.data[s.offset..s.offset + s.size])
 }
 
+// Require a complete table of the expected stride and return its entry count.
 fn _count(Section table, int stride) -> result<int> {
     if table.stride != stride || table.size % stride != 0 || table.size / stride > ENTRY_LIMIT {
         return err("invalid or oversized ELF entry table");
@@ -266,6 +285,7 @@ fn _count(Section table, int stride) -> result<int> {
     ok(table.size / stride)
 }
 
+// Read a static or dynamic symbol table and follow its link to the string table.
 fn symbols(Object obj, int index) -> result<list<Symbol>> {
     if index >= list_len(obj.sections) { return err("symbol table index out of range"); }
     let table = obj.sections[index];
@@ -296,6 +316,7 @@ fn symbols(Object obj, int index) -> result<list<Symbol>> {
     ok(out)
 }
 
+// Decode REL or RELA entries after checking their symbol indices and section references.
 fn relocations(Object obj, int index) -> result<list<Relocation>> {
     if index >= list_len(obj.sections) { return err("relocation table index out of range"); }
     let table = obj.sections[index];
@@ -386,6 +407,7 @@ fn _header64(int kind, int machine, bool little, int entry, int ph, int sh, int 
     ])
 }
 
+// Write a static ELF64 executable with 1 to 4,096 page-aligned, nonempty load segments.
 fn executable64(int machine, bool little, int entry, list<Mapping> mappings) -> result<bytes> {
     let n = list_len(mappings);
     if n == 0 || n > 4096 { return err("expected 1 to 4096 ELF load mappings"); }
@@ -422,6 +444,7 @@ fn executable64(int machine, bool little, int entry, list<Mapping> mappings) -> 
 
 struct _Names(int size, list<bytes> pieces);
 
+// Validate a name and append its bytes and terminating NUL to the string table.
 fn _named(mut _Names names, text name) -> result<_Names> {
     let data = encoding.bytes(name);
     let length = buf.len(data);
@@ -433,6 +456,7 @@ fn _named(mut _Names names, text name) -> result<_Names> {
     ok(names)
 }
 
+// Serialize one 64-byte ELF section header in the requested byte order.
 fn _describe(int name, int kind, int flags, int offset, int size, int link, int info,
     int alignment, int stride, bool little) -> result<bytes> {
     b.build(64, 0, [
@@ -442,8 +466,10 @@ fn _describe(int name, int kind, int flags, int offset, int size, int link, int 
     ])
 }
 
+// Count the stored data and trailing zero-filled bytes for a part.
 fn _part_size(Part part) -> int { buf.len(part.data) + part.zero_fill }
 
+// Build the ELF symbol and name tables and report the local symbol boundary.
 fn _symtab(list<Part> parts, list<Symbol> symbols, _Names initial, bool little) -> result<(_Names, bytes, int)> {
     let mut names = initial;
     let mut chunks = [b.fill(24, 0)?];
@@ -471,6 +497,8 @@ fn _symtab(list<Part> parts, list<Symbol> symbols, _Names initial, bool little) 
     ok((names, buf.join(chunks, b""), locals))
 }
 
+// Write a little- or big-endian ELF64 relocatable object with up to 4,096 input sections,
+// 262,143 symbols and 262,144 RELA relocations.
 fn relocatable64(int machine, bool little, list<Part> parts, list<Symbol> symbols,
     list<Relocation> relocations) -> result<bytes> {
     let count = list_len(parts);

@@ -1,12 +1,23 @@
-# Directory guide checks
+# Directory and library source checks
 
-Run `make check-layout` in a Git checkout to check that each tracked
-directory has a readable, nonempty `README.md`. The checker also looks
-for exactly one relative link per module guide in [the API index](../../docs/api/README.md).
-Stage new source files and their guides together before running it.
+Run `make check-layout` at the root of a Git checkout. Stage new files and
+their guides first. The checker reads the working copies of paths listed
+in the index, including files under hidden, tracked directories.
 
-[guides.rv](guides.rv) interprets index paths. [main.rv](main.rv)
-reads tracked guides from the working tree. [tests.rv](tests.rv)
-covers nested directories, gitlinks, malformed paths and link matching.
-A submodule is an entry in its parent repository. Its own source tree
-is maintained separately.
+- [guides.rv](guides.rv) requires a readable, nonempty `README.md` in each
+  tracked directory and exactly one relative link per module guide in
+  [the API index](../../docs/api/README.md). A submodule's own repository
+  maintains the guides below its root.
+- [annotations.rv](annotations.rv) uses [the RustV scanner](../../docs/api/source.md)
+  to find named functions, methods, trait declarations and host calls in
+  [core](../../core/), [Lantern adapters](../../native/lantern/) and the
+  [portable SDL sources](../../stdlib/sdl/src/). Put a `//` description
+  immediately above the declaration, including its modifiers. A callback
+  type, quoted example or commented-out declaration adds no requirement.
+- [main.rv](main.rv) reports missing descriptions by file, line and name.
+  Review each description with the implementation. This check detects
+  absent comments and cannot establish whether a comment is accurate.
+  Update SDL descriptions in RustV-SDL and refresh the
+  [pinned copy](../../PROJECT-CONTEXT/lantern.md).
+- [tests.rv](tests.rv) covers nested paths, submodules, malformed inputs,
+  duplicate links, quoted tokens, modifiers and indented methods.

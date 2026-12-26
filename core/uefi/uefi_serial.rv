@@ -7,10 +7,14 @@ const SERIAL_CALL = 0x1990;
 const SERIAL_TX = 0x1b00;
 const SERIAL_RX = 0x1b90;
 
+// Return the serial adapter entry address.
 fn _serial_start() -> int { SERIAL }
+// Return the address of the serial failure path.
 fn _serial_fail() -> int { SERIAL_FAIL }
+// Return the address of the serial receive loop.
 fn _serial_rx() -> int { SERIAL_RX }
 
+// Emit the optional emulator report and stop after a UART error.
 fn _serial_error(bool emulator) -> _Block {
     let stop = _signal(_Block(SERIAL_FAIL,b""),emulator,85); // U
     _stop(_emit(stop,hex"b87b000000"),emulator)
@@ -36,6 +40,7 @@ fn _serial_init(bool emulator, bool devices) -> _Block {
     _relative(x, hex"e9", SERIAL_CALL)
 }
 
+// Set up the serial event and output window and invoke the kernel.
 fn _serial_call(int entry) -> _Block {
     let mut x = _Block(SERIAL_CALL, hex"488904244c89e731c0b900020000f348ab"); // event, clear output
     // The previous callee may have overwritten its stack arguments.
@@ -50,6 +55,7 @@ fn _serial_forward(int callback) -> _Block {
     _relative(_Block(SERIAL_CALL,hex"89c34531ff"),hex"e9",callback)
 }
 
+// Interpret serial actions with optional disk request handling.
 fn _serial_dispatch(mut _Block x, bool devices) -> _Block {
     // Code 130 is available only when the disk adapter is present.
     x = _emit(x,if devices { hex"4989c748c1e810483d82000000" } else { hex"4989c748c1e810483d81000000" });
@@ -101,6 +107,7 @@ fn _serial_receive() -> _Block {
     _serial_payload(x)
 }
 
+// Prepare the outgoing serial payload and its continuation state.
 fn _serial_payload(mut _Block x) -> _Block {
     x = _emit(x,hex"4489e8c1e00841f6c50141bd00000000"); // EAX = status << 8
     x = _relative(x,hex"0f84",SERIAL_CALL);

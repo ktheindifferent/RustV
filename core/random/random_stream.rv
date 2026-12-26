@@ -7,9 +7,12 @@ type State = array<u32, 1024>;
 type Seed = array<u8, 32>;
 struct Block(State table, int start, array<int, 128> draws);
 
+// Convert a 32-bit word to the general unsigned integer type.
 fn widen(u32 value) -> int { option_unwrap_or(to_int(value), 0) }
+// Convert an integer to a 32-bit word with a zero fallback.
 fn narrow(int value) -> u32 { option_unwrap_or(to_u32(value), 0u32) }
 
+// Expand the seed into the two HC-128 state tables.
 fn expand(Seed seed) -> State {
     let mut words = array[0u32; 1280];
     for i in 0..8 {
@@ -61,6 +64,7 @@ fn advance(mut State table, int start, bool preparing) -> Block {
     Block(table, (start + 256) & 1023, draws)
 }
 
+// Warm up the expanded tables and initialize the stream cursor.
 fn initialize(Seed seed) -> Block {
     let mut state = expand(seed);
     for page in 0..4 {
@@ -84,6 +88,7 @@ fn bounded(int value, int upper) -> option<int> {
     some(hi * b + (mid >> 32) + carry)
 }
 
+// Reject an empty range and resample until the draw fits the bound.
 fn sample(int upper, fn() -> int next) -> result<int> {
     if upper == 0 { return err("random bound must be positive"); }
     loop {

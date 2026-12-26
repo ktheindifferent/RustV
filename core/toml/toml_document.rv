@@ -24,6 +24,7 @@ struct Document(private list<int> source, private list<_Item> nodes,
                 private map<(int, text), int> names, private list<list<int>> indices,
                 private list<_Row> rows);
 
+// Append a document node and update its parent's index.
 fn _add(mut _Reader doc, int parent, text key, int kind, int mark, int start,
         int end, text value) -> _Reader {
     let id = list_len(doc.nodes);
@@ -79,6 +80,7 @@ fn _parent(mut _Reader doc, mut int base, list<text> names, bool header,
     ok(doc)
 }
 
+// Resolve a section path and open a table or an array element.
 fn _header(mut _Reader doc, list<text> names, bool series, int start, int end) -> result<_Reader> {
     doc = _parent(doc, 0, names, true, false, start)?;
     let base = doc.current;
@@ -120,6 +122,7 @@ fn _header(mut _Reader doc, list<text> names, bool series, int start, int end) -
     ok(doc)
 }
 
+// Read a scalar or string and advance past the token.
 fn _atom(list<int> chars, int start, bool unsigned) -> option<(int, text, int)> {
     let c = chars[start];
     if c == 34 || c == 39 {
@@ -260,18 +263,23 @@ fn _read(text source, bool unsigned) -> result<Document> {
     ok(Document(chars, doc.nodes, doc.names, doc.indices, doc.rows))
 }
 
+// Parse an editable snapshot that retains key order, comments and whitespace.
 fn document(text source) -> result<Document> {
     _read(source, false)
 }
 
+// Return the whole document as TOML text.
 fn render(Document doc) -> text {
     _piece(doc.source, 0, list_len(doc.source))
 }
 
+// Recognize an array or a series of tables.
 fn _sequence(int kind) -> bool { kind == ARRAY || kind == SERIES }
 
+// Recognize explicit, implicit or dotted document tables.
 fn _table(int kind) -> bool { kind == TABLE || kind == IMPLICIT || kind == DOTTED }
 
+// Resolve one key or index against a compatible container.
 fn _child(Document doc, int parent, _Step step) -> option<int> {
     let sequence = _sequence(doc.nodes[parent].kind);
     match step {
@@ -286,12 +294,14 @@ fn _child(Document doc, int parent, _Step step) -> option<int> {
     }
 }
 
+// Follow each query step from the document root.
 fn _find(Document doc, Query query) -> option<int> {
     let mut item = 0;
     for step in query.steps { item = _child(doc, item, step)?; }
     some(item)
 }
 
+// Check whether a list of literal keys identifies a regular table.
 fn is_table_at(text raw, list<text> path) -> result<bool> {
     let doc = document(raw)?;
     let mut item = 0;
@@ -303,6 +313,7 @@ fn is_table_at(text raw, list<text> path) -> result<bool> {
     ok(true)
 }
 
+// Return a string at the selected path as optional text.
 fn get_text(Document doc, Query query) -> option<text> {
     let item = doc.nodes[_find(doc, query)?];
     if item.kind == STRING { some(item.value) } else { none() }
@@ -339,6 +350,7 @@ fn _json(Document doc, int selected) -> text {
     }
 }
 
+// Return optional JSON text for the selection.
 fn get_json(Document doc, Query query) -> result<option<text>> {
     let some(i) = _find(doc, query) else { return ok(none()); };
     ok(some(_json(doc, i)))

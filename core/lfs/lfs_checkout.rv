@@ -6,12 +6,14 @@ use std text as utf8;
 // or identity in a separate process only for a network phase.
 struct _Plan(text phase, text kind, bool bridge, list<text> argv);
 
+// Validate a checkout phase and report whether it needs a network transport.
 fn _network_phase(text phase) -> result<bool> {
     if phase == "fetch" || phase == "pull" { return ok(true); }
     if phase == "check" || utf8.starts_with(phase,"behind ") { return ok(false); }
     err("unknown Git LFS checkout step")
 }
 
+// Build noninteractive Git environment arguments for the allowed protocol and settings.
 fn _variables(text protocol, list<(text,text)> settings) -> list<text> {
     let mut args = ["--setenv","GIT_TERMINAL_PROMPT","0","--setenv","GIT_LFS_SKIP_SMUDGE","1",
                     "--setenv","GIT_CONFIG_NOSYSTEM","1","--setenv","GIT_ALLOW_PROTOCOL",protocol];
@@ -28,6 +30,7 @@ fn _variables(text protocol, list<(text,text)> settings) -> list<text> {
     args
 }
 
+// Prepare the LFS filter configuration and disable the filesystem monitor for checkout.
 fn _settings() -> list<(text,text)> {
     [("filter.lfs.clean","git-lfs clean -- %f"),("filter.lfs.smudge","git-lfs smudge -- %f"),
      ("filter.lfs.process","git-lfs filter-process"),("filter.lfs.required","true"),
@@ -35,11 +38,13 @@ fn _settings() -> list<(text,text)> {
      ("http.followRedirects","false"),("core.fsmonitor","false")]
 }
 
+// Prepare the anonymous HTTP transport plan for a validated LFS checkout phase.
 fn checkout_step(text phase) -> result<_Plan> {
     _network_phase(phase)?;
     ok(_Plan(phase,"http",false,_variables("http:https",_settings())))
 }
 
+// Require authorization before preparing the restricted HTTPS checkout plan.
 fn checkout_step_https(text phase, bool authorized) -> result<_Plan> {
     _network_phase(phase)?;
     if !authorized { return err("remote differs from the authorized LFS credential origin"); }
@@ -49,6 +54,7 @@ fn checkout_step_https(text phase, bool authorized) -> result<_Plan> {
     ok(_Plan(phase,"http",false,_variables("http:https",settings)))
 }
 
+// Validate the expected SSH remote spelling and prepare the transport for the requested phase.
 fn checkout_step_ssh(text phase, text expected) -> result<_Plan> {
     let bridge = _network_phase(phase)?;
     let scp = !text_contains(expected,"://") && text_contains(expected,"@") && text_contains(expected,":");
@@ -93,10 +99,12 @@ fn _sync(bool cloned, mut fn(text) -> result<text> step) -> result<text> {
     ok(status)
 }
 
+// Execute the checkout sequence through the anonymous transfer planner.
 fn sync(bool cloned, mut fn(_Plan) -> result<text> execute) -> result<text> {
     _sync(cloned,|phase| execute(checkout_step(phase)?))
 }
 
+// Run each checkout phase with a fresh check of its HTTPS authorization.
 fn sync_https(bool cloned, fn() -> bool authorized,
               mut fn(_Plan) -> result<text> execute) -> result<text> {
     _sync(cloned,|phase| execute(checkout_step_https(phase,authorized())?))

@@ -11,10 +11,12 @@ copy struct SdlWave(int error, int format, int channels, int rate,
                     int frames, int size, int offset, int source,
                     int encoding, int bits, int block, int per, int coefficients);
 
+// Return a failed WAVE plan with empty sample metadata.
 fn wave_error(int code) -> SdlWave {
     return SdlWave(code, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
 }
 
+// Translate a WAVE status code into a diagnostic.
 export fn sdl_wave_message(int code) -> native.View {
     if code == 1 { return b"Invalid WAVE stream range"; }
     if code == 2 { return b"Could not read a RIFF/WAVE header"; }
@@ -57,6 +59,7 @@ fn wave_ima_frames(int bytes, int channels) -> int {
     return 1 + left / group * 8 + extra;
 }
 
+// Validate ADPCM coding parameters and resolve its block layout.
 fn wave_adpcm(mut SdlWave w, native.View fmt, bool extended, int ext) -> SdlWave {
     if w.bits != 4 { return wave_error(14); }
     let mut capacity = 0;
@@ -87,6 +90,7 @@ fn wave_adpcm(mut SdlWave w, native.View fmt, bool extended, int ext) -> SdlWave
     return w;
 }
 
+// Parse the WAVE format chunk into sample and channel metadata.
 fn wave_format(native.View fmt) -> SdlWave {
     if native.length(fmt) < 16 { return wave_error(9); }
     let mut w = wave_error(0);
@@ -172,6 +176,7 @@ export fn sdl_wave_plan(SdlWaveScan scan, native.View fmt, int available) -> Sdl
     return w;
 }
 
+// Scan WAVE chunks and derive a decoding plan for the requested policy.
 export fn sdl_wave_inspect(native.View file, int policy, int limit) -> SdlWave {
     let scan = wave_scan(file, policy, limit);
     return sdl_wave_plan(scan, wave_part(file, scan.fmt, scan.fmt_size), scan.size);

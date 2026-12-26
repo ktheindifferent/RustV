@@ -11,8 +11,10 @@ const LIBRARY_ARCHIVE = 138412032;
 const _SUMS = "SHA256SUMS";
 const _HEADER = "RustV library v1 SHA256 ";
 
+// Return the library file count, expanded byte and archive size limits.
 fn library_limits() -> (int, int, int) { (LIBRARY_FILES, LIBRARY_BYTES, LIBRARY_ARCHIVE) }
 
+// Validate a portable library path, including length and reserved device-name checks.
 fn library_name(text name) -> bool {
     if utf8.byte_len(name) > 240 || !valid_name(encoding.bytes(name)) { return false; }
     for symbol in ["\"", "*", "?", "<", ">", "|"] {
@@ -32,6 +34,7 @@ fn library_name(text name) -> bool {
     true
 }
 
+// Recognize the fixed-width archive directory name for a bundled dependency.
 fn _dependency(text name) -> bool {
     if utf8.byte_len(name) != 8 || !utf8.starts_with(name, "dep-") { return false; }
     for i in 4..8 {
@@ -41,6 +44,7 @@ fn _dependency(text name) -> bool {
     true
 }
 
+// Check the package directory and require the canonical manifest spelling.
 fn _directory_name(text name) -> result<unit> {
     let parts = text_split(name, "/");
     if list_len(parts) < 2 { return err("missing package directory"); }
@@ -53,6 +57,7 @@ fn _directory_name(text name) -> result<unit> {
     ok(())
 }
 
+// Index bounded file entries, rejecting case-insensitive duplicates and a missing root manifest.
 fn _catalog(list<ZipFile> files) -> result<map<text, bytes>> {
     if list_len(files) > LIBRARY_FILES { return err("library exceeds 4096 files"); }
     let mut available = LIBRARY_BYTES;
@@ -74,6 +79,7 @@ fn _catalog(list<ZipFile> files) -> result<map<text, bytes>> {
     ok(table)
 }
 
+// Serialize the library's file checksums in catalog order.
 fn _checksums(map<text, bytes> table) -> bytes {
     let mut lines = list<text>();
     for name, data in table {
@@ -82,6 +88,7 @@ fn _checksums(map<text, bytes> table) -> bytes {
     encoding.bytes(text_join(lines, ""))
 }
 
+// Pack validated library files with a generated checksum list and enforce the archive budget.
 fn library_pack(list<ZipFile> files) -> result<bytes> {
     let table = _catalog(files)?;
     if list_len(files) >= LIBRARY_FILES { return err("library exceeds 4096 files"); }
@@ -103,6 +110,8 @@ fn library_pack(list<ZipFile> files) -> result<bytes> {
     ok(buf.join(parts, b""))
 }
 
+// Unpack and validate a library archive against its internal checksums and optional expected
+// digest.
 fn library_unpack(bytes data, option<text> expected) -> result<(text, list<ZipFile>)> {
     let size = buf.len(data);
     if size > LIBRARY_ARCHIVE { return err("archive size limit exceeded"); }

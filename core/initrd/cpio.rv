@@ -4,6 +4,7 @@
 copy struct _Cpio(int name, int width, int data, int size, int next, int mode,
     int inode, int uid, int gid, int modified, bool checked, int check, bool trailer);
 
+// Sum the entry bytes modulo 2³² for a checksummed CPIO record.
 fn _cpio_sum(int first, int length, fn(int) -> int byte_at) -> int {
     let mut total = 0;
     for i in first..first + length { total += byte_at(i); }
@@ -11,6 +12,7 @@ fn _cpio_sum(int first, int length, fn(int) -> int byte_at) -> int {
     total & 0xffffffff
 }
 
+// Validate a bounded archive member path one byte at a time.
 fn _cpio_path(int at, int size, fn(int) -> int byte_at) -> bool {
     if size == 0 || size >= 4096 { return false; }
     let mut first = at;
@@ -30,6 +32,7 @@ fn _cpio_path(int at, int size, fn(int) -> int byte_at) -> bool {
     true
 }
 
+// Confirm that the selected CPIO padding span contains only zero bytes.
 fn _cpio_zero(int first, int end, fn(int) -> int byte_at) -> bool {
     for i in first..end {
         if byte_at(i) != 0 { return false; }
@@ -37,6 +40,7 @@ fn _cpio_zero(int first, int end, fn(int) -> int byte_at) -> bool {
     true
 }
 
+// Recognize the exact CPIO trailer name.
 fn _cpio_is_end(int name, int end, fn(int) -> int byte_at) -> bool {
     end - name == 10 && byte_at(name) == 84 && byte_at(name + 1) == 82 &&
         byte_at(name + 2) == 65 && byte_at(name + 3) == 73 && byte_at(name + 4) == 76 &&
@@ -44,6 +48,7 @@ fn _cpio_is_end(int name, int end, fn(int) -> int byte_at) -> bool {
         byte_at(name + 8) == 33 && byte_at(name + 9) == 33
 }
 
+// Check alignment, bounds and header fields before describing the next archive member.
 fn _cpio_header(int length, int at, fn(int) -> int byte_at) -> option<_Cpio> {
     if length > 33554432 || at % 4 != 0 || at > length || length - at < 110 ||
         byte_at(at) != 48 || byte_at(at + 1) != 55 || byte_at(at + 2) != 48 ||
@@ -97,6 +102,7 @@ fn _cpio_header(int length, int at, fn(int) -> int byte_at) -> option<_Cpio> {
         fields[3], fields[5], kind == 50, fields[12], trailer))
 }
 
+// Compare two equal-length archive spans through the supplied byte reader.
 fn _cpio_equal(int a, int b, int size, fn(int) -> int byte_at) -> bool {
     for i in 0..size {
         if byte_at(a + i) != byte_at(b + i) { return false; }

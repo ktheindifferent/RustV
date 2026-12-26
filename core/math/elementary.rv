@@ -50,6 +50,7 @@ fn _sqrt_single(f32 value) -> f32 {
     raw.narrow(sqrt64(raw.widen(value)))
 }
 
+// Compute a two-component norm with a correction for squared-sum rounding error.
 fn _norm(f64 a, f64 b) -> f64 {
     let x = a * a;
     let y = b * b;
@@ -61,6 +62,8 @@ fn _norm(f64 a, f64 b) -> f64 {
     root + error / (root + root)
 }
 
+// Compute the length of a two-dimensional vector while avoiding needless overflow or underflow
+// in the sum of squares.
 fn hypot64(f64 x, f64 y) -> f64 {
     let a = raw.bits64(x) & 0x7fffffffffffffff;
     let b = raw.bits64(y) & 0x7fffffffffffffff;
@@ -82,6 +85,7 @@ fn hypot64(f64 x, f64 y) -> f64 {
     _norm(hi, lo)
 }
 
+// Compute the Euclidean length of the vector `(x, y)` in single precision.
 fn hypot(f32 x, f32 y) -> f32 {
     if raw.is_infinite(x) || raw.is_infinite(y) { return raw.from_bits(0x7f800000); }
     // Every finite binary32 value has an exact square in binary64.
@@ -90,6 +94,7 @@ fn hypot(f32 x, f32 y) -> f32 {
     raw.narrow(raw.sqrt64(a * a + b * b))
 }
 
+// Evaluate the logarithm series factor in the squared reduced argument.
 fn _log_series(f64 square) -> f64 {
     let mut series = 2f64 / 23f64;
     series = 2f64 / 21f64 + square * series;
@@ -152,6 +157,7 @@ fn _log_base(f64 integer, f64 correction, f64 fraction, f64 high, f64 low) -> f6
     sum + (residual + (correction + error))
 }
 
+// Handle special inputs and combine exponent and fraction terms for the selected logarithm base.
 fn _log(f64 value, int base) -> f64 {
     if value == 0f64 { return raw.from_bits64(0xfff0000000000000); }
     if value < 0f64 { return raw.from_bits64(0x7ff8000000000000); }
@@ -167,10 +173,16 @@ fn _log(f64 value, int base) -> f64 {
     _natural_log(k, fraction, 0f64)
 }
 
+// Compute the natural logarithm of a double. Zero produces negative infinity and negative inputs
+// produce NaN.
 fn ln64(f64 value) -> f64 { _log(value, 0) }
+// Return the base-two logarithm of an `f64`. Zero gives negative infinity and negative arguments
+// give NaN.
 fn log2_64(f64 value) -> f64 { _log(value, 2) }
+// Return the base-ten logarithm of a double.
 fn log10_64(f64 value) -> f64 { _log(value, 10) }
 
+// Compute the natural logarithm of one plus the double-precision argument.
 fn ln_1p64(f64 value) -> f64 {
     if raw.abs64(value) < 5.551115123125783e-17f64 { return value; }
     if value > -0.25f64 && value < 0.25f64 { return value + _log_tail(value); }
@@ -181,9 +193,14 @@ fn ln_1p64(f64 value) -> f64 {
     _natural_log(k, fraction, error / sum)
 }
 
+// Return the natural logarithm of an `f32`. Zero gives negative infinity and negative values
+// give NaN.
 fn ln(f32 value) -> f32 { raw.narrow(ln64(raw.widen(value))) }
+// Compute the natural logarithm of one plus the single-precision argument.
 fn ln_1p(f32 value) -> f32 { raw.narrow(ln_1p64(raw.widen(value))) }
+// Return the base-two logarithm of an `f32`.
 fn log2(f32 value) -> f32 { raw.narrow(log2_64(raw.widen(value))) }
+// Return the base-ten logarithm of an `f32`.
 fn log10(f32 value) -> f32 { raw.narrow(log10_64(raw.widen(value))) }
 
 // Evaluate exp(r) - 1 with |r| at most ln(2)/2. Each coefficient is
@@ -220,6 +237,7 @@ fn _exp_scale(f64 k, f64 mantissa) -> f64 {
     mantissa * raw.from_bits64(raw.saturating_int64(k + 1023f64) << 52)
 }
 
+// Evaluate the exponential with optional argument correction, subtraction of one and halving.
 fn _exp(f64 value, f64 correction, bool subtract, bool halve) -> f64 {
     if raw.is_nan64(value) { return value + value; }
     if value > 711f64 { return raw.from_bits64(0x7ff0000000000000); }
@@ -246,9 +264,13 @@ fn _exp(f64 value, f64 correction, bool subtract, bool halve) -> f64 {
     if subtract { result - 1f64 } else { result }
 }
 
+// Raise e to the specified double-precision exponent.
 fn exp64(f64 value) -> f64 { _exp(value, 0f64, false, false) }
+// Compute the double-precision exponential minus one.
 fn exp_m1_64(f64 value) -> f64 { _exp(value, 0f64, true, false) }
+// Compute e raised to the supplied `f32` power.
 fn exp(f32 value) -> f32 { raw.narrow(exp64(raw.widen(value))) }
+// Compute the single-precision exponential minus one, retaining small changes near zero.
 fn exp_m1(f32 value) -> f32 { raw.narrow(exp_m1_64(raw.widen(value))) }
 
 // Around zero, the odd series avoids subtracting nearby exponentials.
@@ -266,6 +288,8 @@ fn _sinh_small(f64 x) -> f64 {
     x + (x * square) * series
 }
 
+// Compute the hyperbolic sine. The geographic module uses this function when converting Web
+// Mercator rows back into latitude.
 fn sinh64(f64 value) -> f64 {
     let x = raw.abs64(value);
     if x < 1f64 { return _sinh_small(value); }
@@ -316,6 +340,7 @@ fn _power_log(f64 k, f64 f) -> (f64, f64) {
     (result, error)
 }
 
+// Evaluate a positive base raised to a power, using special cases before the logarithmic path.
 fn _positive_power(f64 base, f64 exponent) -> f64 {
     if exponent == 0.5f64 { return sqrt64(base); }
     if exponent == 2f64 { return base * base; }
@@ -347,6 +372,7 @@ fn _signals(int magnitude, int infinity, int quiet) -> bool {
     magnitude > infinity && magnitude < quiet
 }
 
+// Raise a double-precision base to a double-precision exponent.
 fn pow64(f64 value, f64 exponent) -> f64 {
     if exponent == 0f64 || value == 1f64 {
         let word = raw.bits64(if exponent == 0f64 { value } else { exponent });
@@ -378,6 +404,7 @@ fn pow64(f64 value, f64 exponent) -> f64 {
     if odd { -result } else { result }
 }
 
+// Raise a single-precision base to a single-precision exponent.
 fn pow(f32 value, f32 exponent) -> f32 {
     if exponent == 0f32 || value == 1f32 {
         let word = raw.bits(if exponent == 0f32 { value } else { exponent });
@@ -391,6 +418,7 @@ fn pow(f32 value, f32 exponent) -> f32 {
 // Everything else, including NaNs and signed zero, uses ordered tests.
 host fn invalid_bounds(f64 lower, f64 upper) -> f64;
 
+// Limit the first double to the inclusive range from the second argument to the third.
 fn clamp64(f64 value, f64 lower, f64 upper) -> f64 {
     if lower <= upper {
         if value < lower { return lower; }

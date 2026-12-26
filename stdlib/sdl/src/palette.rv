@@ -23,6 +23,7 @@ fn wide_byte(int value, int bits) -> int {
     };
 }
 
+// Fill a complete 256-entry palette with opaque RGB332 colors.
 export fn sdl_dither(native.Buffer palette) {
     if native.capacity(palette) != 1024 { return; }
     for index in 0..256 {
@@ -34,6 +35,7 @@ export fn sdl_dither(native.Buffer palette) {
     }
 }
 
+// Compute the squared difference of two unsigned channel values.
 fn squared(int a, int b) -> int {
     let difference = if a > b { a - b } else { b - a };
     return difference * difference;
@@ -64,6 +66,7 @@ export fn sdl_find_color(native.View palette, int rgba) -> int {
 
 copy struct SdlPaletteAlpha(bool opaque, bool has_alpha);
 
+// Detect whether every palette entry is transparent or opaque.
 export fn sdl_detect_palette(native.View palette) -> SdlPaletteAlpha {
     let mut all_clear = true;
     let mut all_solid = true;
@@ -77,6 +80,7 @@ export fn sdl_detect_palette(native.View palette) -> SdlPaletteAlpha {
     return SdlPaletteAlpha(all_clear || all_solid, all_solid || !all_clear);
 }
 
+// Compare the stored color values of two palettes.
 export fn sdl_same_palette(native.View src, native.View dst) -> bool {
     let bytes = native.length(src);
     if bytes > native.length(dst) || (bytes & 3) != 0 { return false; }
@@ -94,12 +98,14 @@ export fn sdl_palette_color(native.View palette, int pixel) -> int {
         (native.u8(palette, start + 2) << 8) | native.u8(palette, start + 3);
 }
 
+// Convert a byte component to the target number of channel bits.
 fn narrow_byte(int value, int bits) -> int {
     if bits == 10 { return (value * 1023 + 127) / 255; }
     if bits > 8 { return 0; }
     return value >> (8 - bits);
 }
 
+// Quantize and shift one channel into its packed position.
 fn set_lane(native.View details, int index, int value) -> int {
     let bits = native.u8(details, 24 + index);
     let shift = native.u8(details, 28 + index);
@@ -107,6 +113,7 @@ fn set_lane(native.View details, int index, int value) -> int {
     return (narrow_byte(value & 255, bits) << shift) & native.u32(details, 8 + index * 4);
 }
 
+// Combine RGBA components using the supplied format descriptor.
 export fn sdl_pack(native.View details, int rgba, bool include_alpha) -> int {
     if native.length(details) < 32 { return 0; }
     let rgb = set_lane(details, 0, rgba >> 24) | set_lane(details, 1, rgba >> 16) |
@@ -115,6 +122,7 @@ export fn sdl_pack(native.View details, int rgba, bool include_alpha) -> int {
     return rgb | alpha;
 }
 
+// Extract a masked channel and expand it to a byte.
 fn get_lane(native.View details, int index, int pixel) -> int {
     let bits = native.u8(details, 24 + index);
     let shift = native.u8(details, 28 + index);
@@ -123,6 +131,7 @@ fn get_lane(native.View details, int index, int pixel) -> int {
     return wide_byte(lane & 1023, bits) & 255;
 }
 
+// Resolve the packed channels of a pixel into an RGBA word.
 export fn sdl_unpack(native.View details, int pixel) -> int {
     if native.length(details) < 32 { return 0; }
     return (get_lane(details, 0, pixel) << 24) | (get_lane(details, 1, pixel) << 16) |

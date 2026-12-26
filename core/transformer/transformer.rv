@@ -18,6 +18,7 @@ eq struct _Weights(Config setup, map<text,tensor.Tensor> dense, map<text,tensor.
 eq struct Cache(private _Weights model, private int used, private list<tensor.Tensor> keys,
     private list<tensor.Tensor> values, private option<tensor.Tensor> scores);
 
+// Check model dimensions and hyperparameters before planning the transformer.
 fn _validate(Config c) -> result<unit> {
     if c.vocabulary < 2 || c.vocabulary > 65536 || c.context == 0 || c.context > 4096 ||
         c.width < 2 || c.width > 4096 || c.hidden == 0 || c.hidden > 16384 ||
@@ -33,6 +34,7 @@ fn _validate(Config c) -> result<unit> {
     ok(())
 }
 
+// Check the configuration and return the required matrix dimensions by name.
 fn shapes(Config c) -> result<map<text,list<int>>> {
     _validate(c)?;
     let mut dims = map["embedding" => [c.vocabulary,c.width], "position" => [c.context,c.width],
@@ -46,6 +48,7 @@ fn shapes(Config c) -> result<map<text,list<int>>> {
     ok(dims)
 }
 
+// Make a model from a configuration and parameter map.
 fn from_weights(Config c, map<text,tensor.Tensor> values) -> result<Model> {
     let expected = shapes(c)?;
     if map_len(values) != map_len(expected) { return err("wrong number of decoder parameters"); }
@@ -55,9 +58,12 @@ fn from_weights(Config c, map<text,tensor.Tensor> values) -> result<Model> {
     ok(Model(c, values))
 }
 
+// Read the configuration stored in a model.
 fn config(Model model) -> Config { model.setup }
+// Get the parameter map, suitable for Adam or direct inspection.
 fn weights(Model model) -> map<text,tensor.Tensor> { model.values }
 
+// Initialize from a configuration and seed.
 fn create(Config c, int seed) -> result<Model> {
     let dims = shapes(c)?;
     let mut names = map_keys(dims);
@@ -78,6 +84,7 @@ fn create(Config c, int seed) -> result<Model> {
     ok(Model(c, values))
 }
 
+// Add the attention and feed-forward paths of one transformer block.
 fn _block(mut autodiff.Graph g, Config c, int steps, int i, text input) -> result<autodiff.Graph> {
     let b = f"block.{i}.";
     g = autodiff.layer_norm(g,b+"norm",input,1e-5f64)?;
@@ -132,6 +139,7 @@ fn plan(Config c, int steps, list<int> positions) -> result<Plan> {
     ok(Plan(c,steps,list_len(positions),g))
 }
 
+// Check the model and token batch against the plan and prepare graph inputs.
 fn _inputs(Plan p, Model m, tensor.Tensor ids) -> result<map<text,tensor.Tensor>> {
     let dims = tensor.shape(ids);
     if m.setup != p.setup { return err("model and plan use different configurations"); }
@@ -142,10 +150,13 @@ fn _inputs(Plan p, Model m, tensor.Tensor ids) -> result<map<text,tensor.Tensor>
     ok(inputs)
 }
 
+// Supply a plan, matching model and `[batch, steps]` tensor of integer IDs in the vocabulary.
 fn predict(Plan p, Model m, tensor.Tensor ids) -> result<tensor.Tensor> {
     ok(autodiff.output(autodiff.run(p.graph,_inputs(p,m,ids)?,"logits")?))
 }
 
+// Trace the mean sparse cross entropy at selected positions with optional seeded dropout on both
+// residual branches.
 fn objective(Plan p, Model m, tensor.Tensor ids, tensor.Tensor labels, option<int> seed) -> result<autodiff.Trace> {
     let mut inputs = _inputs(p,m,ids)?;
     if tensor.shape(labels) != [tensor.shape(ids)[0],p.count] { return err("expected [batch, outputs] labels"); }
@@ -154,6 +165,8 @@ fn objective(Plan p, Model m, tensor.Tensor ids, tensor.Tensor labels, option<in
     autodiff.run(p.graph,inputs,"loss")
 }
 
+// Take an Adam training step with optional gradient clipping and return the updated state and
+// loss before the step.
 fn train(Plan p, autodiff.Adam state, tensor.Tensor ids, tensor.Tensor labels,
     int seed, f64 rate, f64 clip) -> result<(autodiff.Adam,f64)> {
     let m = from_weights(p.setup,autodiff.parameters(state))?;
@@ -177,9 +190,12 @@ fn quantize(Model model, int bits, int group) -> result<QuantizedModel> {
     ok(QuantizedModel(model.setup,bits,group,packed))
 }
 
+// Read the decoder configuration, including its vocabulary and context limit.
 fn quantized_config(QuantizedModel model) -> Config { model.setup }
+// Return a map of `tensor.Quantized` matrices.
 fn quantized_weights(QuantizedModel model) -> map<text,tensor.Quantized> { model.values }
 
+// Expand a compressed model into dense tensors with the original axes.
 fn dequantize(QuantizedModel model) -> result<Model> {
     let mut values = map<text,tensor.Tensor>();
     for name, data in model.values {
@@ -189,31 +205,37 @@ fn dequantize(QuantizedModel model) -> result<Model> {
     from_weights(model.setup,values)
 }
 
+// Apply a quantized or dense linear projection by weight name.
 fn _linear(_Weights m, tensor.Tensor x, text name) -> result<tensor.Tensor> {
     if let some(weight) = map_get(m.packed,name) { return tensor.quantized_linear(x,weight); }
     let dense = option_ok_or(map_get(m.dense,name),f"missing decoder parameter {name}")?;
     tensor.matmul(x,dense)
 }
 
+// Fetch a row from a quantized or dense weight matrix.
 fn _row(_Weights m, text name, int index) -> result<tensor.Tensor> {
     if let some(weight) = map_get(m.packed,name) { return tensor.quantized_rows(weight,[index]); }
     let dense = option_ok_or(map_get(m.dense,name),f"missing decoder parameter {name}")?;
     tensor.gather(dense,0,[index])
 }
 
+// Reshape projected features into the configured attention heads.
 fn _heads(_Weights m, tensor.Tensor x, text name) -> result<tensor.Tensor> {
     let c = m.setup;
     tensor.reshape(_linear(m,x,name)?,[c.heads,1,c.width/c.heads])
 }
 
+// Read a prompt of zero or more token IDs into a fresh cache for the model.
 fn cache(Model model, list<int> prompt) -> result<Cache> {
     _prefill(_Weights(model.setup,model.values,map<text,tensor.Quantized>()),prompt)
 }
 
+// Begin a cache using the compressed parameters and a list of prompt IDs.
 fn quantized_cache(QuantizedModel model, list<int> prompt) -> result<Cache> {
     _prefill(_Weights(model.setup,map<text,tensor.Tensor>(),model.values),prompt)
 }
 
+// Validate prompt length and populate the decoding cache token by token.
 fn _prefill(_Weights model, list<int> prompt) -> result<Cache> {
     if list_len(prompt) > model.setup.context { return err("prompt exceeds decoder context"); }
     let mut state = Cache(model,0,list<tensor.Tensor>(),list<tensor.Tensor>(),none());
@@ -221,9 +243,13 @@ fn _prefill(_Weights model, list<int> prompt) -> result<Cache> {
     ok(state)
 }
 
+// Count tokens already processed, including the prompt.
 fn length(Cache state) -> int { state.used }
+// Return the latest rank-one vector of scores for the next token, or `none()` for an empty
+// cache.
 fn logits(Cache state) -> option<tensor.Tensor> { state.scores }
 
+// Append one valid token, returning an updated cache.
 fn push_token(Cache state, int id) -> result<Cache> {
     let m = state.model;
     let c = m.setup;
@@ -258,6 +284,8 @@ fn push_token(Cache state, int id) -> result<Cache> {
     ok(Cache(m,state.used+1,keys,values,some(tensor.reshape(scores,[c.vocabulary])?)))
 }
 
+// Supply a cache, maximum number of new tokens, sampling parameters `k`, `p` and temperature, a
+// seed and an optional stop token.
 fn generate(mut Cache state, int count, int k, f64 p, f64 temperature, int seed,
     option<int> stop) -> result<(Cache,list<int>)> {
     let c = state.model.setup;
@@ -277,10 +305,12 @@ fn generate(mut Cache state, int count, int k, f64 p, f64 temperature, int seed,
     ok((state,ids))
 }
 
+// Recognize the model's supported floating-point weight types.
 fn _float(text dtype) -> bool {
     dtype == "F64" || dtype == "F32" || dtype == "F16" || dtype == "BF16"
 }
 
+// Encode checkpoint configuration and format identifiers as metadata.
 fn _metadata(Config c, text format) -> map<text,text> {
     map["format" => format,
         "vocabulary" => int_text(c.vocabulary), "context" => int_text(c.context),
@@ -289,11 +319,14 @@ fn _metadata(Config c, text format) -> map<text,text> {
         "dropout_bits" => int_text(math.bits64(c.dropout))]
 }
 
+// Write a SafeTensors file with `rustv-decoder-v1` metadata and floating weights in `F64`,
+// `F32`, `F16` or `BF16`.
 fn encode(Model m, text dtype) -> result<bytes> {
     if !_float(dtype) { return err("expected floating point decoder weights"); }
     safetensors.encode(m.values,dtype,_metadata(m.setup,"rustv-decoder-v1"))
 }
 
+// Write a SafeTensors archive with `format` set to `rustv-decoder-quantized-v1`.
 fn encode_quantized(QuantizedModel model) -> result<bytes> {
     let mut info = _metadata(model.setup,"rustv-decoder-quantized-v1");
     put(info,"bits",int_text(model.bits));
@@ -308,10 +341,12 @@ fn encode_quantized(QuantizedModel model) -> result<bytes> {
     safetensors.build(sources,info)
 }
 
+// Require and parse a named integer metadata value.
 fn _number(map<text,text> info, text name) -> result<int> {
     parse_int(option_ok_or(map_get(info,name),f"missing decoder metadata {name}")?)
 }
 
+// Recover and validate the transformer configuration from a tensor archive.
 fn _configuration(safetensors.Archive archive, text format) -> result<Config> {
     let info = safetensors.metadata(archive);
     if map_get(info,"format") != some(format) { return err("unknown decoder format"); }
@@ -321,6 +356,8 @@ fn _configuration(safetensors.Archive archive, text format) -> result<Config> {
     ok(c)
 }
 
+// Check a parsed SafeTensors directory against the model format and return the configuration
+// without converting any weights.
 fn inspect(safetensors.Archive archive) -> result<Config> {
     let c = _configuration(archive,"rustv-decoder-v1")?;
     // Check the whole directory before converting any weights.
@@ -335,12 +372,15 @@ fn inspect(safetensors.Archive archive) -> result<Config> {
     ok(c)
 }
 
+// Read the configuration from metadata, check the complete directory against the expected names,
+// floating data types and dimensions, then load the weights.
 fn decode(bytes data) -> result<Model> {
     let archive = safetensors.parse(data)?;
     let c = inspect(archive)?;
     ok(Model(c,safetensors.tensors(archive)?))
 }
 
+// Check the configuration, settings, names, types and shapes of the entire parsed archive.
 fn inspect_quantized(safetensors.Archive archive) -> result<(Config,int,int)> {
     let c = _configuration(archive,"rustv-decoder-quantized-v1")?;
     let info = safetensors.metadata(archive);
@@ -368,6 +408,7 @@ fn inspect_quantized(safetensors.Archive archive) -> result<(Config,int,int)> {
 }
 
 
+// Read an archive, validate the directory, then check all scales, codes and row padding.
 fn decode_quantized(bytes data) -> result<QuantizedModel> {
     let archive = safetensors.parse(data)?;
     let (c,bits,group) = inspect_quantized(archive)?;

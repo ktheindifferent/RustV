@@ -10,12 +10,14 @@ use std time;
 copy ord struct Ulid(private int high, private int low);
 struct Sequence(private task.Slot<Ulid> values);
 
+// Assemble eight consecutive identifier bytes into a big-endian integer.
 fn _read_word(bytes data, int start) -> int {
     let mut word = 0;
     for i in 0..8 { word = (word << 8) | byte_at(data, start + i); }
     word
 }
 
+// Build a ULID from a 48-bit Unix millisecond value and exactly ten bytes of entropy.
 fn ulid_from_parts(int unix_ms, bytes entropy) -> result<Ulid> {
     if unix_ms >= 1 << 48 || buf.len(entropy) != 10 {
         return err("ULID requires a 48-bit timestamp and ten bytes of entropy");
@@ -24,13 +26,16 @@ fn ulid_from_parts(int unix_ms, bytes entropy) -> result<Ulid> {
     ok(Ulid(high, _read_word(entropy, 2)))
 }
 
+// Extract the encoded Unix timestamp in whole milliseconds.
 fn ulid_ms(Ulid value) -> int { value.high >> 16 }
 
+// Construct a ULID from its 16-byte representation.
 fn ulid_from_bytes(bytes bytes) -> result<Ulid> {
     if buf.len(bytes) != 16 { return err("expected a 16-byte ULID"); }
     ok(Ulid(_read_word(bytes, 0), _read_word(bytes, 8)))
 }
 
+// Return the 16-byte representation with the six timestamp bytes first in big-endian order.
 fn ulid_bytes(Ulid value) -> bytes {
     let mut octets = list<int>();
     for word in [value.high, value.low] {
@@ -39,6 +44,7 @@ fn ulid_bytes(Ulid value) -> bytes {
     option_unwrap_or(buf.from_octets(octets), b"")
 }
 
+// Format a ULID as 26 uppercase Crockford Base32 digits.
 fn ulid_text(Ulid value) -> text {
     let alphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
     let mut out = "";
@@ -52,6 +58,7 @@ fn ulid_text(Ulid value) -> text {
     out
 }
 
+// Decode a ULID character or report an invalid spelling.
 fn _ulid_digit(int code) -> result<int> {
     if code >= 48 && code <= 57 { return ok(code - 48); }
     let c = if code >= 97 && code <= 122 { code - 32 } else { code };
@@ -64,6 +71,7 @@ fn _ulid_digit(int code) -> result<int> {
     err("invalid character")
 }
 
+// Decode a 26-character ULID, accepting lowercase letters.
 fn parse_ulid(text text) -> result<Ulid> {
     // The first symbol contains three bits. Check it before the length
     // to preserve the public error for an empty or overflowing value.
@@ -80,22 +88,27 @@ fn parse_ulid(text text) -> result<Ulid> {
     ok(Ulid(high, low))
 }
 
+// Read Unix milliseconds with a zero fallback when the clock is unavailable.
 fn _clock_ms() -> int {
     if let ok(now) = time.unix_ms() { return now; }
     0
 }
 
+// Assemble a ULID from the supplied time and a new random suffix.
 fn _fresh(int now) -> Ulid {
     Ulid((now << 16) | (random.int() & 65535), random.int())
 }
 
+// Generate a ULID using the current time and fresh random bits.
 fn ulid() -> Ulid { _fresh(_clock_ms()) }
 
+// Create a monotonic ULID generator.
 fn sequence() -> Sequence {
     let values: task.Slot<Ulid> = task.slot();
     Sequence(values)
 }
 
+// Advance a monotonic ULID, carrying through the random suffix when the clock has not advanced.
 fn _advance(Ulid previous, int now) -> result<Ulid> {
     if now > ulid_ms(previous) { return ok(_fresh(now)); }
     // Equal and backwards clocks both advance the 80-bit entropy field.
@@ -104,6 +117,7 @@ fn _advance(Ulid previous, int now) -> result<Ulid> {
     ok(Ulid(previous.high + 1, 0))
 }
 
+// Advance a shared sequence and return the next increasing ULID.
 fn next(Sequence source) -> result<Ulid> {
     loop {
         let prior = task.slot_read(source.values);
@@ -113,14 +127,17 @@ fn next(Sequence source) -> result<Ulid> {
     }
 }
 
+// Generate a random NanoID from ASCII letters, digits, `_` and `-`.
 fn nanoid(int length) -> result<text> {
     nanoid_with(length, "_-0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ")
 }
 
+// Generate a NanoID from 2 through 128 distinct ASCII characters.
 fn nanoid_with(int length, text alphabet) -> result<text> {
     _nanoid(length, alphabet, random.bytes)
 }
 
+// Validate the requested identifier length and sample characters from the selected alphabet.
 fn _nanoid(int length, text alphabet, fn(int) -> result<bytes> draw) -> result<text> {
     if length == 0 || length > 65536 {
         return err("NanoID length must be between 1 and 65536");

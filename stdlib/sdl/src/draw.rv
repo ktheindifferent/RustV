@@ -13,6 +13,7 @@ copy struct SdlInk(int color, int mode, bool packed);
 copy struct SdlBrush(int bytes, int format, int color, int mode, int layout,
                      bool supported, bool wide, int keep);
 
+// Pack the drawing color for the selected pixel layout.
 fn draw_pack(native.View fmt, int id, int layout, int color) -> int {
     // The line renderer treats two-byte targets as RGB even if the format
     // has an alpha lane. The RGB555 specialization writes just 15 bits.
@@ -22,6 +23,7 @@ fn draw_pack(native.View fmt, int id, int layout, int color) -> int {
     return blit_pack(fmt, id, color, false);
 }
 
+// Resolve a brush's destination pixel into color components.
 fn draw_unpack(native.View fmt, SdlBrush brush, int pixel) -> int {
     if brush.layout == 565 { return blit_unpack565(pixel); }
     return blit_unpack(fmt, brush.format, pixel, false);
@@ -33,6 +35,7 @@ fn draw_lanes(int word) -> int {
     return (word & 0x00ff00ff) | ((word & 0xff00ff00) << 24);
 }
 
+// Expand interleaved color bytes into wider arithmetic lanes.
 fn draw_wide(int pixel, int source, int keep) -> int {
     let mask = 0x00ff00ff00ff00ff;
     let ones = 0x0001000100010001;
@@ -45,6 +48,7 @@ fn draw_wide(int pixel, int source, int keep) -> int {
     return (value & 0x00ff00ff) | ((value >> 24) & 0xff00ff00);
 }
 
+// Prepare the pixel conversion and blend state for a drawing operation.
 fn draw_brush(native.View fmt, SdlInk ink, bool line) -> SdlBrush {
     let id = native.u32(fmt, 0);
     let bytes = native.u8(fmt, 5);
@@ -86,6 +90,7 @@ fn draw_brush(native.View fmt, SdlInk ink, bool line) -> SdlBrush {
     return SdlBrush(bytes, id, color, kind, layout, supported, false, 0);
 }
 
+// Blend one source and destination channel under the chosen mode.
 fn draw_channel(int s, int d, int inv, int mode) -> int {
     let a = s & 255;
     let b = d & 255;
@@ -100,6 +105,7 @@ fn draw_channel(int s, int d, int inv, int mode) -> int {
     return if value > 255 { 255 } else { value };
 }
 
+// Combine a converted pixel with the brush and repack the result.
 fn draw_converted(native.Buffer dst, native.View fmt, int pos, SdlBrush brush) {
     let src = brush.color;
     if brush.mode == 0 {
@@ -129,6 +135,7 @@ fn draw_mark(native.Buffer dst, native.View fmt, int pos, SdlBrush brush) {
     }
 }
 
+// Fill or blend a horizontal span in the destination plane.
 fn draw_span(native.Buffer dst, native.View fmt, int start, int count, SdlBrush brush) {
     if brush.mode == 0 {
         paint_line(dst, start, count, brush.bytes, brush.color);
@@ -146,6 +153,7 @@ fn draw_span(native.Buffer dst, native.View fmt, int start, int count, SdlBrush 
     }
 }
 
+// Check drawing format, storage and clipping bounds.
 fn draw_target(native.Buffer dst, SdlPlane to, native.View fmt, SdlRect clip) -> bool {
     if native.length(fmt) < 32 || !sdl_rect_safe(clip) || clip.x < 0i64 || clip.y < 0i64 ||
        clip.w < 0i64 || clip.h < 0i64 { return false; }
@@ -156,6 +164,7 @@ fn draw_target(native.Buffer dst, SdlPlane to, native.View fmt, SdlRect clip) ->
            row <= to.pitch && holds_rows(native.capacity(dst), to.pitch, row, to.height);
 }
 
+// Translate a checked pixel coordinate into a destination byte position.
 fn draw_at(SdlPlane to, int bytes, i64 x, i64 y) -> int {
     return math.i64_bits(y) * to.pitch + math.i64_bits(x) * bytes;
 }
@@ -178,6 +187,7 @@ export fn sdl_draw_points(native.Buffer dst, SdlPlane to, native.View fmt, SdlRe
     return 0;
 }
 
+// Clip and blend a batch of rectangles and return its drawing status.
 export fn sdl_blend_rects(native.Buffer dst, SdlPlane to, native.View fmt, SdlRect clip,
                           native.View rects, SdlInk ink) -> int {
     if native.length(rects) % 16 != 0 { return 2; }

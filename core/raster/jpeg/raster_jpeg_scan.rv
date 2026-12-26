@@ -6,6 +6,7 @@ use std math;
 
 copy struct _JPart(int index, _JPlane plane, int dc, int ac);
 
+// Decode the initial or refinement bits of a DC coefficient.
 fn _j_dc(native.View data, native.Buffer work, native.Buffer block,
          _JPart part, _JScan scan) -> result<unit> {
     if scan.ah > 0 {
@@ -26,6 +27,7 @@ fn _j_dc(native.View data, native.Buffer work, native.Buffer block,
     ok(())
 }
 
+// Decode the first pass over a band of AC coefficients.
 fn _j_first(native.View data, native.Buffer work, native.Buffer block, int table,
             _JScan scan, int start) -> result<unit> {
     let run = native.u32(native.view(work), 16);
@@ -59,6 +61,7 @@ fn _j_first(native.View data, native.Buffer work, native.Buffer block, int table
     ok(())
 }
 
+// Apply one correction bit to an existing nonzero coefficient.
 fn _j_correct(native.View data, native.Buffer work, native.Buffer block,
               int at, i64 value, i64 step) -> result<unit> {
     if _j_bits(data, work, 1)? == 0 { return ok(()); }
@@ -71,6 +74,7 @@ fn _j_correct(native.View data, native.Buffer work, native.Buffer block,
     ok(())
 }
 
+// Refine an AC band, including new coefficients and end-of-band runs.
 fn _j_refine(native.View data, native.Buffer work, native.Buffer block,
              int table, _JScan scan) -> result<unit> {
     let read = native.view(block);
@@ -120,6 +124,7 @@ fn _j_refine(native.View data, native.Buffer work, native.Buffer block,
     ok(())
 }
 
+// Resolve a scan component identifier against the frame.
 fn _j_part(native.View data, native.Buffer work, _JFrame frame,
            _JScan scan, int pos) -> result<_JPart> {
     let id = native.u8(data, pos);
@@ -151,6 +156,7 @@ fn _j_part(native.View data, native.Buffer work, _JFrame frame,
     err("unknown JPEG component")
 }
 
+// Parse scan components, spectral bounds and approximation parameters.
 fn _j_scan_header(native.View data, int start, int end, _JFrame frame) -> result<_JScan> {
     let count = native.u8(data, start);
     if count < 1 || count > frame.count || start + 4 + count * 2 != end {
@@ -168,11 +174,13 @@ fn _j_scan_header(native.View data, int start, int end, _JFrame frame) -> result
     ok(_JScan(end, count, low, high, ah, al))
 }
 
+// Reset entropy and predictor state at a scan or restart boundary.
 fn _j_reset(native.Buffer work, int pos) {
     native.put_u64(work, 0, pos);
     native.fill_u8(work, 8, 32, 0);
 }
 
+// Decode one complete JPEG scan and return its final input position.
 fn _j_scan(native.View data, int start, int end, _JFrame frame,
            native.Buffer work, native.Buffer pixels) -> result<int> {
     let scan = _j_scan_header(data, start, end, frame)?;

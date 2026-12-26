@@ -8,6 +8,7 @@ use std text;
 eq struct Upload(int limit, int offset, option<int> length, text metadata);
 eq struct Patch(private Upload next, private int first, private option<int> count, private Request request);
 
+// Check the length and permitted characters of an upload metadata key.
 fn _tus_key(text name) -> bool {
     if text.byte_len(name) == 0 || text.byte_len(name) > 128 { return false; }
     let raw = encoding.bytes(name);
@@ -44,6 +45,7 @@ fn tus_metadata(text raw) -> result<list<(text,bytes)>> {
     ok(entries)
 }
 
+// Build an `Upload-Metadata` field from ordered name and byte pairs.
 fn tus_encode(list<(text,bytes)> entries) -> result<text> {
     if list_len(entries) > 64 { return err("too many upload metadata fields"); }
     let mut size = 0;
@@ -60,6 +62,7 @@ fn tus_encode(list<(text,bytes)> entries) -> result<text> {
     ok(header)
 }
 
+// Decode a nonempty decimal upload value with digit and overflow checks.
 fn _tus_number(text field) -> result<int,int> {
     if field == "" { return err(400); }
     let raw = encoding.bytes(field);
@@ -74,16 +77,19 @@ fn _tus_number(text field) -> result<int,int> {
     ok(number)
 }
 
+// Accept one nonempty upload header or no header and reject duplicate fields.
 fn _tus_field(list<text> fields) -> result<option<text>,int> {
     if list_len(fields) > 1 || list_first(fields) == some("") { return err(400); }
     ok(list_first(fields))
 }
 
+// Parse the optional upload length from a single validated header value.
 fn _tus_size(list<text> fields) -> result<option<int>,int> {
     let some(raw) = _tus_field(fields)? else { return ok(none()); };
     ok(some(_tus_number(raw)?))
 }
 
+// Read the effective method, honoring one `X-HTTP-Method-Override`.
 fn tus_method(Request head) -> result<text,int> {
     let method = option_unwrap_or(_tus_field(headers(head,"x-http-method-override"))?,head.method);
     if method == "OPTIONS" { return ok(method); }
@@ -92,6 +98,7 @@ fn tus_method(Request head) -> result<text,int> {
     ok(method)
 }
 
+// Rebuild a snapshot from a byte limit, committed offset, optional length and metadata header.
 fn tus_restore(int limit, int offset, option<int> length, text metadata) -> result<Upload> {
     let end = option_unwrap_or(length,limit);
     if end > limit || offset > end { return err("invalid upload offset or length"); }
@@ -99,10 +106,12 @@ fn tus_restore(int limit, int offset, option<int> length, text metadata) -> resu
     ok(Upload(limit,offset,length,metadata))
 }
 
+// Revalidate the stored upload limit, offset, length and metadata together.
 fn _tus_valid(Upload item) -> bool {
     is_ok(tus_restore(item.limit,item.offset,item.length,item.metadata))
 }
 
+// Reconcile known and deferred lengths and validate the initial upload description.
 fn _tus_description(int limit, int offset, list<text> lengths, list<text> deferred,
     list<text> metadata) -> result<Upload,int> {
     let size = _tus_size(lengths)?;
@@ -156,6 +165,8 @@ fn tus_patch(Upload item, Request head) -> result<Patch,int> {
     ok(Patch(next,at,count,head))
 }
 
+// Advance a provisional patch by the number of bytes in one decoded block, checking both the
+// request and total file sizes.
 fn tus_write(mut Patch pending, int count) -> result<Patch,int> {
     let current = pending.next.offset;
     if count > option_unwrap_or(pending.next.length,pending.next.limit)-current { return err(413); }
@@ -166,6 +177,8 @@ fn tus_write(mut Patch pending, int count) -> result<Patch,int> {
     ok(pending)
 }
 
+// Complete a provisional patch using the request from `end_request` or the original buffered
+// request.
 fn tus_finish(Patch pending, Request complete) -> result<Upload,int> {
     let mut original = complete;
     original.tail = pending.request.tail;
@@ -182,17 +195,21 @@ fn tus_finish(Patch pending, Request complete) -> result<Upload,int> {
     ok(pending.next)
 }
 
+// Construct a protocol response with the required version and cache control headers.
 fn _tus_response(int code) -> result<Reply> {
     let base = with_header(reply(code,"application/octet-stream",b"")?,"Tus-Resumable","1.0.0")?;
     with_header(base,"Cache-Control","no-store")
 }
 
+// Advertise version 1.0.0, `creation`, `creation-defer-length` and the maximum total byte count
+// in a 204 reply.
 fn tus_options(int limit) -> result<Reply> {
     let supported = with_header(_tus_response(204)?,"Tus-Version","1.0.0")?;
     let features = with_header(supported,"Tus-Extension","creation,creation-defer-length")?;
     with_header(features,"Tus-Max-Size",int_text(limit))
 }
 
+// Build the 201 receipt with a site-local Location starting with a single slash.
 fn tus_created(text location) -> result<Reply> {
     if !_target(location) || buf.starts_with(encoding.bytes(location),b"//") {
         return err("expected a site-local upload path");
@@ -200,6 +217,7 @@ fn tus_created(text location) -> result<Reply> {
     with_header(_tus_response(201)?,"Location",location)
 }
 
+// Report the committed offset and declared length or deferral flag, plus metadata when present.
 fn tus_head(Upload item) -> result<Reply> {
     if !_tus_valid(item) { return err("invalid upload state"); }
     let mut out = with_header(_tus_response(200)?,"Upload-Offset",int_text(item.offset))?;
@@ -210,11 +228,13 @@ fn tus_head(Upload item) -> result<Reply> {
     ok(out)
 }
 
+// Build a 204 receipt carrying the new committed offset.
 fn tus_patched(Upload item) -> result<Reply> {
     if !_tus_valid(item) { return err("invalid upload state"); }
     with_header(_tus_response(204)?,"Upload-Offset",int_text(item.offset))
 }
 
+// Build an empty 400–599 reply with the resumable version.
 fn tus_error(int code) -> result<Reply> {
     if code < 400 || code > 599 { return err("expected upload error status"); }
     let out = _tus_response(code)?;
@@ -240,6 +260,8 @@ fn tus_resume(int status, int limit, fn(text) -> list<text> values) -> result<Up
     ok(item)
 }
 
+// Confirm a PATCH only for a 204 response with a matching version and a single expected upload
+// offset.
 fn tus_confirm(int status, int expected, fn(text) -> list<text> values) -> bool {
     if status != 204 || values("tus-resumable") != ["1.0.0"] { return false; }
     let ok(next) = _tus_size(values("upload-offset")) else { return false; };

@@ -5,11 +5,16 @@
 
 copy struct _Prior(bool link, int mode);
 
+// Report whether the filesystem adapter supports Unix mode bits.
 host fn unix_modes() -> bool;
+// Locate the containing directory for a staged write.
 host fn parent(path name) -> option<path>;
+// Format the destination path for a replacement diagnostic.
 host fn show(path name) -> text;
+// Ask the host to persist directory changes after publication.
 host fn sync_directory(path folder) -> result<unit>;
 
+// Use the containing directory or the current directory for a relative leaf name.
 fn _directory(path name) -> path {
     let some(folder) = parent(name) else { return path("."); };
     folder
@@ -23,6 +28,8 @@ fn create_text(path name, mut fn(path,int) -> result<unit> stage,
     publish()
 }
 
+// Check the requested mode, stage and publish the file and synchronize the directory where
+// supported.
 fn _replace(path name, int initial, option<int> permissions,
             mut fn(path,int,option<int>) -> result<unit> stage,
             mut fn() -> result<unit> publish) -> result<unit> {
@@ -34,16 +41,20 @@ fn _replace(path name, int initial, option<int> permissions,
     ok(())
 }
 
+// Replace text through a staged file with the supplied initial permission bits.
 fn replace_text_with_mode(path name, int mode, mut fn(path,int,option<int>) -> result<unit> stage,
                           mut fn() -> result<unit> publish) -> result<unit> {
     _replace(name,mode,none(),stage,publish)
 }
 
+// Use owner-only read and write permissions for a new staged text file.
 fn replace_text(path name, mut fn(path,int,option<int>) -> result<unit> stage,
                 mut fn() -> result<unit> publish) -> result<unit> {
     replace_text_with_mode(name,0o600,stage,publish)
 }
 
+// Inspect existing permissions, reject symbolic links and select the exact mode for the
+// replacement.
 fn replace_text_exact(path name, option<int> mode, mut fn() -> result<option<_Prior>> inspect,
                       mut fn(path,int,option<int>) -> result<unit> stage,
                       mut fn() -> result<unit> publish) -> result<unit> {
@@ -68,6 +79,7 @@ fn replace_text_exact(path name, option<int> mode, mut fn() -> result<option<_Pr
     _replace(name,initial,permissions,stage,publish)
 }
 
+// Request a staged text replacement that retains existing permission bits when available.
 fn replace_text_preserving_mode(path name, mut fn() -> result<option<_Prior>> inspect,
                                mut fn(path,int,option<int>) -> result<unit> stage,
                                mut fn() -> result<unit> publish) -> result<unit> {
@@ -90,6 +102,7 @@ fn _copy_bytes(path name, bool regular, int size, int limit, int mode,
     ok(count)
 }
 
+// Refuse link sources and publish only after the staged copy passes the byte limit.
 fn copy_file(bool link, int maximum, mut fn(int, int) -> result<int> stage,
              mut fn() -> result<unit> publish) -> result<int> {
     if link { return err("cannot copy a link"); }
@@ -120,12 +133,15 @@ fn copy_tree(bool folder, bool link, int entries, int bytes_limit,
 // Never derive the path of an owned directory from a public record field.
 enum _DirStep { Verify, Keep, Discard, Publish(path) }
 
+// Check that the temporary directory is still live and verify its identity before the final
+// operation.
 fn _finish_dir(bool live, _DirStep action, mut fn(_DirStep) -> result<option<path>> step) -> result<option<path>> {
     if !live { return err("temporary directory already consumed"); }
     step(_DirStep::Verify)?;
     step(action)
 }
 
+// Keep the temporary directory and require the operation to return its retained path.
 fn keep_dir(bool live, mut fn(_DirStep) -> result<option<path>> step) -> result<path> {
     let some(name) = _finish_dir(live, _DirStep::Keep, step)? else {
         return err("missing kept directory path");
@@ -133,16 +149,19 @@ fn keep_dir(bool live, mut fn(_DirStep) -> result<option<path>> step) -> result<
     ok(name)
 }
 
+// Verify and consume the temporary directory by removing it.
 fn discard_dir(bool live, mut fn(_DirStep) -> result<option<path>> step) -> result<unit> {
     _finish_dir(live, _DirStep::Discard, step)?;
     ok(())
 }
 
+// Verify and install the live temporary directory at the requested destination.
 fn publish_dir(bool live, path destination, mut fn(_DirStep) -> result<option<path>> step) -> result<unit> {
     _finish_dir(live, _DirStep::Publish(destination), step)?;
     ok(())
 }
 
+// Require a regular file before capturing its identity and metadata stamp.
 fn file_stamp<T>(path name, bool regular, mut fn() -> result<T> capture) -> result<T> {
     if !regular { return err(show(name) + " is not a regular file"); }
     capture()
@@ -179,6 +198,7 @@ fn _version(path name, bool expected, result<option<bool>> observed) -> result<u
     err(show(name) + " changed before publication")
 }
 
+// Stage text in the destination's parent with restricted initial permissions.
 fn stage_text(path name, option<int> mode, mut fn() -> result<unit> verify,
               mut fn(path, int, option<int>) -> result<unit> write) -> result<unit> {
     let some(folder) = parent(name) else { return err("missing output directory"); };

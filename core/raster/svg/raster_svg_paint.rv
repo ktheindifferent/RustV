@@ -8,16 +8,20 @@ copy struct _SvStop(f64 offset, int rgba);
 struct _SvBrush(int kind, int rgba, _SvMat matrix, _SvPoint focus, f64 radius,
                 int spread, list<_SvStop> stops, int opacity);
 
+// Create a constant color brush with a separate opacity.
 fn _sv_swatch(int rgba, int opacity) -> _SvBrush {
     _SvBrush(0, rgba, _sv_identity(), _SvPoint(0f64, 0f64), 0f64, 0, list<_SvStop>(), opacity)
 }
 
+// Multiply two byte fractions and round back to the byte scale.
 fn _sv_fraction(int a, int b) -> int { (a * b + 127) / 255 }
 
+// Apply an opacity factor to the packed alpha channel.
 fn _sv_alpha(int color, int opacity) -> int {
     (color & 0xffffff00) | _sv_fraction(color & 255, opacity)
 }
 
+// Weight RGB channels by the pixel's opacity.
 fn _sv_premultiply(int color) -> int {
     let alpha = color & 255;
     if alpha == 255 { return color; }
@@ -27,6 +31,7 @@ fn _sv_premultiply(int color) -> int {
     (_sv_fraction((color >> 8) & 255, alpha) << 8) | alpha
 }
 
+// Scale all premultiplied color components by one byte factor.
 fn _sv_scale_color(int color, int factor) -> int {
     if factor == 255 { return color; }
     (_sv_fraction(color >> 24, factor) << 24) |
@@ -34,6 +39,7 @@ fn _sv_scale_color(int color, int factor) -> int {
     (_sv_fraction((color >> 8) & 255, factor) << 8) | _sv_fraction(color & 255, factor)
 }
 
+// Blend a coverage-weighted source into a destination pixel.
 fn _sv_blend(native.Buffer pixels, int at, int color, int coverage) -> unit {
     let source = _sv_scale_color(color, coverage);
     let alpha = source & 255;
@@ -46,6 +52,7 @@ fn _sv_blend(native.Buffer pixels, int at, int color, int coverage) -> unit {
     native.put_u32(pixels, at, _word(output));
 }
 
+// Convert the premultiplied drawing surface back to straight RGBA.
 fn _sv_straight(native.Buffer pixels) -> unit {
     let data = native.view(pixels);
     for i in 0..(native.capacity(pixels) / 4) {
@@ -60,6 +67,7 @@ fn _sv_straight(native.Buffer pixels) -> unit {
     }
 }
 
+// Interpolate color between two neighboring gradient stops.
 fn _sv_tween(_SvStop a, _SvStop b, f64 t) -> int {
     if b.offset <= a.offset { return b.rgba; }
     let weight = _sv_round(_sv_unit((t - a.offset) / (b.offset - a.offset)) * 65536f64);
@@ -73,6 +81,7 @@ fn _sv_tween(_SvStop a, _SvStop b, f64 t) -> int {
     result_color
 }
 
+// Locate the bounding gradient stops and sample their color.
 fn _sv_sample(list<_SvStop> stops, f64 t) -> int {
     let mut lo = 0;
     let mut hi = list_len(stops);
@@ -85,6 +94,7 @@ fn _sv_sample(list<_SvStop> stops, f64 t) -> int {
     _sv_tween(stops[lo], stops[hi], t)
 }
 
+// Compute a radial gradient position relative to the focus.
 fn _sv_radial(_SvPoint p, _SvPoint focus, f64 radius) -> f64 {
     let diff = _sv_sub(p, focus);
     let dr = 1f64 - radius;
@@ -95,6 +105,7 @@ fn _sv_radial(_SvPoint p, _SvPoint focus, f64 radius) -> f64 {
     (math.sqrt64(math.max64(0f64, b * b + a * c)) - b) / a
 }
 
+// Evaluate brush color and opacity at a drawing position.
 fn _sv_shade(_SvBrush brush, int x, int y) -> int {
     if brush.kind == 0 { return _sv_premultiply(_sv_alpha(brush.rgba, brush.opacity)); }
     let p = _sv_map(brush.matrix, _SvPoint(math.real(x) + 0.5f64, math.real(y) + 0.5f64));

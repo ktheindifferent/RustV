@@ -4,22 +4,27 @@
 use std text as utf8;
 use std unicode as columns;
 
+// Produce the requested indentation in spaces.
 fn _spaces(int width) -> text { utf8.repeat(" ", width) }
 
+// Right-pad text to the requested number of terminal columns without truncation.
 fn _pad(text value, int width) -> text {
     let size = columns.width(value);
     if size >= width { return value; }
     value + _spaces(width - size)
 }
 
+// Read the available terminal width in columns when the host can determine it.
 host fn terminal_columns() -> option<int>;
 
+// Choose the help width from fixed settings or the available terminal columns and command limit.
 fn _columns(Command spec) -> int {
     if let some(fixed) = spec.fixed_width { return fixed; }
     let screen = option_unwrap_or(terminal_columns(), 100);
     if spec.width < screen { spec.width } else { screen }
 }
 
+// Wrap a single line on word boundaries using terminal display width.
 fn _wrap_line(text line, int width) -> text {
     if width == 0 || columns.width(line) <= width { return line; }
     let mut used = 0;
@@ -39,6 +44,7 @@ fn _wrap_line(text line, int width) -> text {
     text_join(words, "")
 }
 
+// Wrap each input line to the space left after indentation and indent continuation lines.
 fn _wrap(text input, int width, int indent) -> text {
     let limit = if width > indent { width - indent } else { 0 };
     let mut parts = list<text>();
@@ -48,6 +54,7 @@ fn _wrap(text input, int width, int indent) -> text {
     text_replace(text_join(parts, "\n"), "\n", "\n" + _spaces(indent))
 }
 
+// Format a positional label or the visible short and long option spellings for help.
 fn _option_name(Argument arg) -> text {
     if arg.positional { return _argument_label(arg); }
     let name = _argument_label(arg);
@@ -56,6 +63,7 @@ fn _option_name(Argument arg) -> text {
     "-" + arg.short + ", " + name
 }
 
+// Gather the visible default, alias and choice notes for an argument.
 fn _notes(Argument arg, bool long) -> text {
     let mut items = list<text>();
     if !arg.hide_default {
@@ -71,6 +79,7 @@ fn _notes(Argument arg, bool long) -> text {
     text_join(items, " ")
 }
 
+// Select the argument's help text and join it with any supplementary notes.
 fn _description(Argument arg, bool long, bool details) -> text {
     let mut help = arg.help;
     if !long {
@@ -84,6 +93,7 @@ fn _description(Argument arg, bool long, bool details) -> text {
     help + gap + notes
 }
 
+// Align allowed values with their individual descriptions and wrap them to the help width.
 fn _choice_help(Argument arg, int width) -> text {
     let mut widest = 0;
     for choice in arg.choices {
@@ -103,6 +113,7 @@ fn _choice_help(Argument arg, int width) -> text {
     text_join(lines, "\n")
 }
 
+// Lay out argument labels and help text within the selected terminal width.
 fn _rows(list<Argument> args, bool long, bool details, int width) -> text {
     let mut rows = list<(text, text, Argument)>();
     let mut widest = 0;
@@ -133,6 +144,7 @@ fn _rows(list<Argument> args, bool long, bool details, int width) -> text {
     text_join(lines, if long { "\n\n" } else { "\n" })
 }
 
+// Format visible subcommands with aligned, wrapped descriptions.
 fn _command_help(Command spec, int width) -> text {
     if list_len(spec.children) == 0 { return ""; }
     let mut rows = list<(text, text)>();
@@ -179,6 +191,7 @@ fn _expand(text template, map<text, text> fields) -> text {
     text_join(pieces, "")
 }
 
+// Build the requested help diagnostic with the appropriate usage and exit status.
 fn _help(_Context ctx, bool full, bool required) -> Diagnostic {
     let spec = ctx.spec;
     let width = _columns(spec);

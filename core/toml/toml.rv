@@ -9,11 +9,13 @@ struct Query(private list<_Step> steps);
 // Native documents use the target's index width, including wasm32.
 host fn index_limit() -> int;
 
+// Recognize an ASCII character allowed in a bare TOML key.
 fn _bare(int c) -> bool {
     c == 45 || c == 95 || (c >= 48 && c <= 57) ||
         (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
 }
 
+// Decode a basic string escape and return its next character index.
 fn _escape(list<int> chars, int start) -> option<(int, int)> {
     if start == list_len(chars) { return none(); }
     let tag = chars[start];
@@ -44,6 +46,7 @@ fn _escape(list<int> chars, int start) -> option<(int, int)> {
     some((value, next + width))
 }
 
+// Parse a quoted or bare name within a TOML query.
 fn _name(list<int> chars, int start) -> option<(_Step, int)> {
     let n = list_len(chars);
     if start >= n { return none(); }
@@ -75,6 +78,7 @@ fn _name(list<int> chars, int start) -> option<(_Step, int)> {
     none()
 }
 
+// Parse a numeric array subscript and its closing bracket.
 fn _subscript(list<int> chars, int start, int limit) -> option<(_Step, int)> {
     let mut i = start;
     let mut value = 0;
@@ -90,6 +94,7 @@ fn _subscript(list<int> chars, int start, int limit) -> option<(_Step, int)> {
     none()
 }
 
+// Parse a reusable path with dotted keys and bracketed indices.
 fn query(text path) -> result<Query> {
     let mut steps = list<_Step>();
     if path == "." { return ok(Query(steps)); }
@@ -109,16 +114,20 @@ fn query(text path) -> result<Query> {
     }
 }
 
+// Append a query step within the 128-step traversal limit.
 fn _extend(mut Query query, _Step step) -> result<Query> {
     if list_len(query.steps) == 128 { return err("TOML query exceeds 128 steps"); }
     push(query.steps, step);
     ok(query)
 }
 
+// Return a new query with a literal table key appended.
 fn key(Query query, text key) -> result<Query> {
     _extend(query, _Step::Name(key))
 }
 
+// Append a zero-based array index to a query. The selected item is checked when applying the
+// query.
 fn index(Query query, int index) -> result<Query> {
     if index > index_limit() { return err("out of range integral type conversion attempted"); }
     _extend(query, _Step::Index(index))

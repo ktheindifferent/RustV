@@ -5,6 +5,7 @@ use std math;
 // two centers are at (gap, 0) and (0, gap), measured in modules.
 copy struct _Frame(_Point origin, _Point across, _Point down, f64 gap, f64 skew_x, f64 skew_y);
 
+// Project grid coordinates into the image with perspective correction.
 fn _project(_Frame frame, f64 x, f64 y) -> _Point {
     let z = frame.gap + frame.skew_x * x + frame.skew_y * y;
     let dx = (1f64 + frame.skew_x) * x / z;
@@ -12,6 +13,7 @@ fn _project(_Frame frame, f64 x, f64 y) -> _Point {
     _sum(frame.origin, _sum(_times(frame.across, dx), _times(frame.down, dy)))
 }
 
+// Sample the bitmap pixel containing a projected point.
 fn _spot(_Bitmap map, _Point point) -> bool {
     let some(x) = math.floor_int(point.x) else { return false; };
     let some(y) = math.floor_int(point.y) else { return false; };
@@ -29,6 +31,7 @@ fn _extent(_Marker marker, _Point axis) -> f64 {
     sum / (2f64 * _squared(axis))
 }
 
+// Infer a perspective frame from three suitably oriented finders.
 fn _estimate(_Marker origin, _Marker right, _Marker bottom) -> option<_Frame> {
     let x = _delta(right.center, origin.center);
     let y = _delta(bottom.center, origin.center);
@@ -55,6 +58,7 @@ fn _estimate(_Marker origin, _Marker right, _Marker bottom) -> option<_Frame> {
     some(_Frame(origin.center, x, y, gap, sx, sy))
 }
 
+// Count mismatches along the alternating timing patterns.
 fn _timing(_Bitmap map, _Frame frame, int gap, bool horizontal) -> int {
     let mut mistakes = 0;
     for i in 5..gap - 4 {
@@ -90,6 +94,7 @@ fn _tune(_Bitmap map, mut _Frame frame, int gap, bool horizontal) -> (_Frame, in
 
 copy struct _Fit(_Frame frame, int version, f64 cost);
 
+// Choose a likely symbol version using pitch and timing agreement.
 fn _fit(_Bitmap map, _Frame guess) -> option<_Fit> {
     let mut best = _Fit(guess, 0, 1f64);
     for version in 1..41 {
@@ -113,6 +118,7 @@ fn _fit(_Bitmap map, _Frame guess) -> option<_Fit> {
 // these constrain the far side of the symbol in both directions.
 copy struct _Probe(f64 x, f64 y, bool ink);
 
+// Build expected light and dark probes for alignment patterns.
 fn _alignment(int version) -> list<_Probe> {
     let centers = _centers(version);
     let last = version * 4 + 10;
@@ -132,6 +138,7 @@ fn _alignment(int version) -> list<_Probe> {
     probes
 }
 
+// Count probes that disagree with the projected bitmap.
 fn _misses(_Bitmap map, _Frame frame, list<_Probe> probes, int limit) -> int {
     let mut count = 0;
     for test in probes {
@@ -143,6 +150,7 @@ fn _misses(_Bitmap map, _Frame frame, list<_Probe> probes, int limit) -> int {
     count
 }
 
+// Refine a fitted frame against alignment pattern samples.
 fn _calibrate(_Bitmap map, _Fit fit) -> _Frame {
     let probes = _alignment(fit.version);
     let mut best = fit.frame;

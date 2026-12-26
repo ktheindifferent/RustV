@@ -4,24 +4,31 @@ use std bytes as buf;
 
 struct CapturedOutput(bool success, text stdout, text stderr);
 
+// Join a relative child path with a host directory.
 host fn child_path(path base, text relative) -> path;
+// Ask the host whether the candidate executable file exists.
 host fn file_exists(path file) -> bool;
+// Capture host process text while consulting the supplied size check.
 host fn receive(path program, list<path> argv, int budget,
                 fn(option<int>) -> result<unit> check) -> result<(bool,text,result<text>)>;
+// Return process success and the separate byte streams for output and errors.
 host fn separate(path program, list<text> argv) -> result<(bool,bytes,bytes)>;
 
+// Capture text under a byte budget and check the process exit status.
 fn _capture(path program, list<path> argv, int maximum) -> result<text> {
     let (success, status, output) = receive(program, argv, _budget(maximum),
         |count| _within_limit(maximum, count))?;
     _checked(success, status, output)
 }
 
+// Capture up to `maximum` bytes of UTF-8 standard output from a successful program.
 fn read_text(path program, list<text> args, int maximum) -> result<text> {
     let mut argv = list<path>();
     for arg in args { push(argv, path(arg)); }
     _capture(program, argv, maximum)
 }
 
+// Select the SDK or platform shell and capture bounded script output.
 fn shell_text(path sdk, text script, int maximum, bool linux, bool windows) -> result<text> {
     if linux {
         let root = child_path(sdk, "engines");
@@ -36,6 +43,7 @@ fn shell_text(path sdk, text script, int maximum, bool linux, bool windows) -> r
     _capture(path("sh"), [path("-c"), path(script)], maximum)
 }
 
+// Collect separate `stdout` and `stderr` strings plus a `success` flag.
 fn capture_command(path program, list<text> args) -> result<CapturedOutput> {
     let (success, output, errors) = separate(program, args)?;
     ok(CapturedOutput(success, buf.utf8_lossy(output), buf.utf8_lossy(errors)))

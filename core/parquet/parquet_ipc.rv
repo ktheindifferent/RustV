@@ -11,11 +11,13 @@ fn _word32(int value) -> result<bytes> {
     encoding.uint_le(value,4)
 }
 
+// Supply zero bytes up to the next four-byte IPC boundary.
 fn _pad4(int size) -> bytes {
     let pad = (4-(size & 3)) & 3;
     hex"000000"[..pad]
 }
 
+// Encode child offsets followed by their serialized field tables.
 fn _field_vector(list<bytes> children) -> result<bytes> {
     let count = list_len(children);
     let mut offsets = [_word32(count)?];
@@ -27,6 +29,7 @@ fn _field_vector(list<bytes> children) -> result<bytes> {
     ok(buf.concat(buf.join(offsets,b""),buf.join(children,b"")))
 }
 
+// Build the IPC type and child descriptors for one schema field.
 fn _ipc_field(Field field, list<bytes> children) -> result<bytes> {
     let tag = match field.kind {
         _Kind::Integer { 2 }
@@ -48,6 +51,7 @@ fn _ipc_field(Field field, list<bytes> children) -> result<bytes> {
         name,kind,_field_vector(children)?],b""))
 }
 
+// Pop a field's serialized children in schema order.
 fn _take_fields(mut list<bytes> stack, int count) -> result<(list<bytes>,list<bytes>)> {
     let mut children = list<bytes>();
     for _ in 0..count {
@@ -57,6 +61,7 @@ fn _take_fields(mut list<bytes> stack, int count) -> result<(list<bytes>,list<by
     ok((stack,children))
 }
 
+// Assemble an Arrow IPC schema message from the nested field list.
 fn _ipc_schema(list<Field> order, int roots) -> result<text> {
     let mut stack = list<bytes>();
     let mut i = list_len(order);

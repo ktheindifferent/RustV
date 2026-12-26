@@ -19,10 +19,12 @@ const LVT = 13;
 
 copy struct _Grapheme(int last, bool linker, bool emoji, bool joined, bool odd, bool boundary);
 
+// Initialize grapheme boundary tracking at the start of input.
 fn _start() -> _Grapheme {
     _Grapheme(CONTROL, false, false, false, false, true)
 }
 
+// Decide whether the next grapheme property starts a separate cluster.
 fn _separate(_Grapheme state, int next, int indic, bool pictograph) -> bool {
     let last = state.last;
     if last == CR && next == LF { return false; }
@@ -36,6 +38,7 @@ fn _separate(_Grapheme state, int next, int indic, bool pictograph) -> bool {
     !(state.odd && next == REGIONAL)
 }
 
+// Advance grapheme state with one scalar and record its boundary decision.
 fn _advance(_Grapheme state, int code) -> _Grapheme {
     if code >= 32 && code < 127 {
         return _Grapheme(0, false, false, false, false, state.last != PREPEND);
@@ -53,6 +56,7 @@ fn _advance(_Grapheme state, int code) -> _Grapheme {
         next == REGIONAL && !state.odd, split)
 }
 
+// Return the number of bytes in a scalar's UTF-8 representation.
 fn _size(int code) -> int {
     if code < 128 { return 1; }
     if code < 2048 { return 2; }
@@ -60,6 +64,7 @@ fn _size(int code) -> int {
     4
 }
 
+// Advance to the next grapheme boundary from a byte position.
 fn _next(utf8.View input, int start) -> int {
     let mut i = start;
     let mut state = _start();
@@ -72,6 +77,7 @@ fn _next(utf8.View input, int start) -> int {
     i
 }
 
+// Extract text from a validated subview range.
 fn _piece(utf8.View input, int start, int end) -> text {
     let some(part) = utf8.subview(input, start, end) else { return ""; };
     utf8.view_text(part)
@@ -81,10 +87,12 @@ fn _piece(utf8.View input, int start, int end) -> text {
 // the caller requests an element. Copies retain the same text view.
 struct Graphemes(private utf8.View input);
 
+// Return a reusable sequence that reads one complete grapheme cluster per iteration.
 fn iter_graphemes(text value) -> Graphemes {
     Graphemes(utf8.view(value))
 }
 
+// Read the next complete grapheme and return its ending byte offset.
 fn _read_cluster(Graphemes sequence, int start) -> option<(text, int)> {
     let input = sequence.input;
     if start >= utf8.view_len(input) { return none(); }
@@ -92,10 +100,12 @@ fn _read_cluster(Graphemes sequence, int start) -> option<(text, int)> {
     some((_piece(input, start, end), end))
 }
 
+// Collect every cluster into a list of text values.
 fn graphemes(text value) -> list<text> {
     _collect_graphemes(iter_graphemes(value))
 }
 
+// Collect the successive graphemes as individual text values.
 fn _collect_graphemes(Graphemes sequence) -> list<text> {
     let mut out = list<text>();
     let mut start = 0;
@@ -107,6 +117,7 @@ fn _collect_graphemes(Graphemes sequence) -> list<text> {
     out
 }
 
+// Count grapheme clusters in the text.
 fn count(text value) -> int {
     let mut state = _start();
     let mut total = 0;
@@ -117,6 +128,8 @@ fn count(text value) -> int {
     total
 }
 
+// Reverse the order of the original clusters. Keep the scalars within each cluster in their
+// original order.
 fn reverse(text value) -> text {
     let mut parts = graphemes(value);
     let mut out = "";
@@ -135,10 +148,12 @@ fn _skip(utf8.View input, mut int start, int units) -> option<int> {
     some(start)
 }
 
+// Convert a cluster boundary to a UTF-8 byte offset.
 fn offset(text value, int index) -> option<int> {
     _skip(utf8.view(value), 0, index)
 }
 
+// Convert a UTF-8 byte offset to a cluster index.
 fn index(text value, int offset) -> option<int> {
     let input = utf8.view(value);
     if offset > utf8.view_len(input) { return none(); }
@@ -152,6 +167,7 @@ fn index(text value, int offset) -> option<int> {
     none()
 }
 
+// Return the cluster at a zero-based index or `none()` for an index outside the text.
 fn at(text value, int index) -> option<text> {
     let input = utf8.view(value);
     let start = _skip(input, 0, index)?;
@@ -159,6 +175,7 @@ fn at(text value, int index) -> option<text> {
     some(_piece(input, start, _next(input, start)))
 }
 
+// Convert a half-open grapheme range into a pair of byte offsets.
 fn _span(utf8.View input, int start, int end) -> option<(int, int)> {
     if end < start { return none(); }
     let first = _skip(input, 0, start)?;
@@ -166,12 +183,14 @@ fn _span(utf8.View input, int start, int end) -> option<(int, int)> {
     some((first, last))
 }
 
+// Read the clusters from the start index up to the end index, excluding the end.
 fn slice(text value, int start, int end) -> option<text> {
     let input = utf8.view(value);
     let (a, b) = _span(input, start, end)?;
     some(_piece(input, a, b))
 }
 
+// Replace a cluster range. Equal start and end positions insert the replacement.
 fn replace(text value, int start, int end, text replacement) -> option<text> {
     let input = utf8.view(value);
     let (a, b) = _span(input, start, end)?;

@@ -3,16 +3,20 @@
 // See LICENSE.color.txt. Only the initial seed comes from the host.
 use std math;
 
+// Request a seed from the host for unseeded palette generation.
 host fn entropy() -> result<int>;
 
 struct Iteration(int index, f64 temperature, f64 mean, f64 minimum,
                  int first, int second, list<Value> colors);
 struct Palette(list<Value> colors, f64 minimum, list<Iteration> history);
 
+// Map the high 53 bits of a seeded draw to a fraction in the half-open unit interval.
 fn _fraction(int seed, int index) -> f64 {
     math.real(_draw(seed, index) >> 11) / 9007199254740992f64
 }
 
+// Choose `vivid` for a saturated HSL swatch, `rgb` for uniform RGB bytes, `gray` for a random
+// lightness or `lch_hue` for a random hue at lightness 70 and chroma 35.
 fn random(text strategy) -> result<Value> {
     match strategy {
         "vivid" {
@@ -30,6 +34,7 @@ fn random(text strategy) -> result<Value> {
 copy struct _Neighbor(f64 distance, int index);
 copy struct _Score(f64 mean, f64 minimum, int first, int second);
 
+// Find the closest other palette entry to one Lab color under the selected metric.
 fn _nearest_lab(list<Components> labs, int i, bool weighted) -> _Neighbor {
     let mut best = _Neighbor(1e30f64, 0);
     let here = labs[i];
@@ -41,6 +46,7 @@ fn _nearest_lab(list<Components> labs, int i, bool weighted) -> _Neighbor {
     best
 }
 
+// Compute a nearest neighbor for each palette entry.
 fn _neighbors(list<Components> labs, bool weighted) -> list<_Neighbor> {
     let mut result = list<_Neighbor>();
     for i in 0..list_len(labs) { push(result, _nearest_lab(labs, i, weighted)); }
@@ -84,24 +90,28 @@ fn _score(list<_Neighbor> nearest, int fixed) -> _Score {
     _Score(sum / math.real(list_len(nearest) - fixed), minimum, first, nearest[first].index)
 }
 
+// Use the supplied bits to perturb a byte channel without crossing either limit.
 fn _shift_byte(int channel, int bits) -> int {
     let step = (bits & 255) % 10;
     if (bits & 256) != 0 { return _byte(channel + step); }
     if channel > step { channel - step } else { 0 }
 }
 
+// Generate a nearby color by varying each RGB channel with a separate bit group.
 fn _nearby(Value value, int bits) -> Value {
     let word = packed(value);
     rgb(_shift_byte(word >> 16, bits), _shift_byte((word >> 8) & 255, bits >> 9),
         _shift_byte(word & 255, bits >> 18))
 }
 
+// Choose an adjustable member of a close pair while respecting the fixed palette prefix.
 fn _movable(_Score score, int fixed, int bits) -> int {
     if score.first < fixed { return score.second; }
     if score.second < fixed || (bits & 1) == 0 { return score.first; }
     score.second
 }
 
+// Order the palette greedily by distance from the nearest previously selected color.
 fn _arrange(mut list<Value> colors, mut list<Components> labs, bool weighted) -> list<Value> {
     let count = list_len(colors);
     let mut distances = list<int>();
@@ -120,6 +130,7 @@ fn _arrange(mut list<Value> colors, mut list<Components> labs, bool weighted) ->
     colors
 }
 
+// Optimize a palette of 2 through 256 colors using `CIE76` or `CIEDE2000`.
 fn distinct(int count, text metric, list<Value> fixed, bool history) -> result<Palette> {
     let locked = list_len(fixed);
     if count < 2 || count > 256 || locked > count {

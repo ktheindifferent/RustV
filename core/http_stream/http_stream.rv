@@ -35,6 +35,7 @@ eq struct Decoder(private int limit, private _Phase phase, private Request reque
 // feed never requires copying the entire accumulated body at every step.
 fn _empty() -> _Store { _Store(0,list<bytes>()) }
 
+// Accumulate a nonempty byte fragment and update the buffered length.
 fn _append(mut _Store store, mut bytes part) -> _Store {
     if buf.len(part) == 0 { return store; }
     store.size += buf.len(part);
@@ -47,20 +48,24 @@ fn _append(mut _Store store, mut bytes part) -> _Store {
     store
 }
 
+// Return the single buffered block directly or join the collected fragments.
 fn _collect(_Store store) -> bytes {
     if list_len(store.blocks) == 1 { return store.blocks[0]; }
     buf.join(store.blocks,b"")
 }
 
+// Recognize ASCII digits and letters in an HTTP token.
 fn _alnum(int c) -> bool {
     c >= 48 && c <= 57 || c >= 65 && c <= 90 || c >= 97 && c <= 122
 }
 
+// Check whether a byte belongs to the HTTP token character set.
 fn _token(int c) -> bool {
     _alnum(c) || c == 33 || c >= 35 && c <= 39 || c == 42 || c == 43 ||
         c == 45 || c == 46 || c >= 94 && c <= 96 || c == 124 || c == 126
 }
 
+// Validate the length and token characters of a header field name.
 fn _name(text name) -> bool {
     let data = encoding.bytes(name);
     let n = buf.len(data);
@@ -69,6 +74,7 @@ fn _name(text name) -> bool {
     true
 }
 
+// Check a field value for disallowed control bytes and invalid length.
 fn _value(text value) -> bool {
     let data = encoding.bytes(value);
     let n = buf.len(data);
@@ -80,6 +86,7 @@ fn _value(text value) -> bool {
     true
 }
 
+// Decode one hexadecimal digit, returning 16 for any other byte.
 fn _hex(int c) -> int {
     if c >= 48 && c <= 57 { return c-48; }
     if c >= 65 && c <= 70 { return c-55; }
@@ -87,6 +94,7 @@ fn _hex(int c) -> int {
     16
 }
 
+// Require an origin-form request target with a leading slash and complete percent escapes.
 fn _target(text value) -> bool {
     let data = encoding.bytes(value);
     let n = buf.len(data);
@@ -122,12 +130,14 @@ fn _start(text line, bool buffered) -> result<(Request,bool),int> {
     ok((Request(parts[0],path,query,b"",list<(text,text)>(),list<(text,text)>()),legacy))
 }
 
+// Split and validate one header line and trim surrounding field whitespace.
 fn _field(text line) -> result<(text,text),int> {
     let ok(pair) = text.split_once(line,":") else { return err(400); };
     if !_name(pair[0]) || !_value(pair[1]) { return err(400); }
     ok((text.ascii_lower(pair[0]),text.trim(pair[1])))
 }
 
+// Collect every matching header in arrival order.
 fn headers(Request request, text name) -> list<text> {
     let key = text.ascii_lower(name);
     let mut out = list<text>();
@@ -135,10 +145,13 @@ fn headers(Request request, text name) -> list<text> {
     out
 }
 
+// Look up the first header by ASCII case-insensitive name.
 fn header(Request request, text name) -> option<text> { list_first(headers(request,name)) }
 
+// Read the separate trailing fields of a chunked body as lowercase names and trimmed values.
 fn trailers(Request request) -> list<(text,text)> { request.tail }
 
+// Check that a port consists of decimal digits within the 16-bit range.
 fn _port(text port) -> bool {
     let data = encoding.bytes(port);
     let n = buf.len(data);
@@ -152,6 +165,7 @@ fn _port(text port) -> bool {
     value <= 65535
 }
 
+// Validate a Host field's address spelling and any explicit port.
 fn _host(text host) -> bool {
     let n = text.byte_len(host);
     if n == 0 || n > 260 { return false; }
@@ -182,6 +196,7 @@ fn _host(text host) -> bool {
     true
 }
 
+// Complete request decoding and assemble the buffered body when streaming is disabled.
 fn _complete(mut Decoder state) -> Decoder {
     if !state.streaming {
         state.request.body = _collect(state.body);
@@ -191,6 +206,8 @@ fn _complete(mut Decoder state) -> Decoder {
     state
 }
 
+// Match localhost or IPv4 loopback on the listener's port, allowing an omitted port only for
+// HTTP port 80.
 fn _local_host(text host, int port) -> bool {
     let key = text.ascii_lower(host);
     let suffix = ":" + int_text(port);
@@ -198,6 +215,7 @@ fn _local_host(text host, int port) -> bool {
     return port == 80 && (key == "127.0.0.1" || key == "localhost");
 }
 
+// Validate the request headers and select the appropriate body framing and next decoder phase.
 fn _begin(mut Decoder state) -> result<Decoder,int> {
     let req = state.request;
     let hosts = headers(req,"host");
@@ -245,13 +263,16 @@ fn _begin(mut Decoder state) -> result<Decoder,int> {
     ok(_complete(state))
 }
 
+// Read a byte at the cursor or return 256 at the end of the line.
 fn _peek(bytes line, int at) -> int { option_unwrap_or(buf.get(line,at),256) }
 
+// Skip spaces and horizontal tabs between field components.
 fn _spaces(bytes line, mut int i) -> int {
     while _peek(line,i) == 32 || _peek(line,i) == 9 { i += 1; }
     i
 }
 
+// Advance through a contiguous sequence of token characters.
 fn _word(bytes line, mut int i) -> int {
     while _token(_peek(line,i)) { i += 1; }
     i
@@ -287,6 +308,7 @@ fn _extensions(bytes line, mut int i) -> bool {
     true
 }
 
+// Parse a hexadecimal chunk length and validate any extensions before accepting the size.
 fn _chunk_size(text raw, int limit) -> result<int,int> {
     if !_value(raw) { return err(400); }
     let line = encoding.bytes(raw);
@@ -303,11 +325,13 @@ fn _chunk_size(text raw, int limit) -> result<int,int> {
     ok(size)
 }
 
+// Classify names allowed as informational trailer fields.
 fn _informational(text name) -> bool {
     text.starts_with(name,"x-") || name=="content-digest" ||
         name=="repr-digest" || name=="digest"
 }
 
+// Decode the accumulated request line and advance the framing state according to its phase.
 fn _consume(mut Decoder state) -> result<Decoder,int> {
     let ok(line) = encoding.text(_collect(state.line)) else { return err(400); };
     state.line = _empty();
@@ -346,11 +370,13 @@ fn _consume(mut Decoder state) -> result<Decoder,int> {
     ok(state)
 }
 
+// Set a body limit of 0 through 16 MiB. Zero permits only empty bodies.
 fn decoder(int max_body) -> result<Decoder> {
     if max_body > _BODY { return err("request limit exceeds 16 MiB"); }
     ok(_decoder(max_body,false,0))
 }
 
+// Initialize an empty request and the decoder's limits, peer policy and progress state.
 fn _decoder(int limit, bool buffered, int local) -> Decoder {
     let empty = Request("","","",b"",list<(text,text)>(),list<(text,text)>());
     Decoder(limit,_Phase::Start,empty,_empty(),false,0,_empty(),0,0,_Peer(buffered,local,false,false),false)
@@ -362,16 +388,20 @@ eq struct Incoming(private Decoder cursor);
 eq struct RequestBlock(Incoming next, option<Request> head, int offset, bytes data,
     bool complete, bool send_continue);
 
+// Start one HTTP/1.1 request with a decoded body budget in bytes.
 fn incoming(int max_body) -> Incoming {
     let mut cursor = _decoder(max_body,false,0);
     cursor.streaming = true;
     Incoming(cursor)
 }
 
+// Check whether the decoder is still waiting for the initial request or its headers.
 fn _waiting(Decoder d) -> bool {
     d.phase == _Phase::Start || d.phase == _Phase::Headers
 }
 
+// Decode the next request bytes in wire order. Advance to `block.next` even if no body bytes
+// were delivered.
 fn receive_request(Incoming input, bytes data) -> result<RequestBlock,int> {
     let before = input.cursor;
     let (next,blocks) = _decode_request(before,data)?;
@@ -391,12 +421,15 @@ fn receive_request(Incoming input, bytes data) -> result<RequestBlock,int> {
     ok(RequestBlock(Incoming(next),head,before.body.size,part,complete,acknowledge))
 }
 
+// After `complete`, return the request metadata including trailers.
 fn end_request(Incoming input) -> result<Request,int> {
     if input.cursor.phase != _Phase::Done { return err(400); }
     ok(input.cursor.request)
 }
 
+// Select the line length limit for a chunk header or ordinary request line.
 fn _line_limit(bool chunk) -> int { if chunk { 1024 } else { _LINE } }
+// Select the aggregate metadata budget for chunk framing or request headers.
 fn _metadata_limit(bool chunk) -> int { if chunk { _FRAME } else { _HEAD } }
 
 // A carriage return can arrive in one read and the line feed in the
@@ -424,6 +457,7 @@ fn _scan_line(mut _Store line, mut bool cr, bytes data, int first, bool chunk)
     ok((line,cr,pos,done))
 }
 
+// Advance the decoder with a byte fragment.
 fn feed(Decoder state, bytes data) -> result<Decoder,int> {
     let (next,_) = _decode_request(state,data)?;
     ok(next)
@@ -474,11 +508,13 @@ fn _decode_request(mut Decoder state, bytes data) -> result<(Decoder,_Store),int
     ok((state,part))
 }
 
+// Return `none()` until the message is complete.
 fn request(Decoder state) -> option<Request> {
     if state.phase == _Phase::Done { return some(state.request); }
     none()
 }
 
+// Parse one complete message and return a text error on failure or incomplete input.
 fn parse(bytes data, int max_body) -> result<Request> {
     let state = decoder(max_body)?;
     match feed(state,data) {
@@ -487,10 +523,12 @@ fn parse(bytes data, int max_body) -> result<Request> {
     }
 }
 
+// Identify response statuses that must carry no payload.
 fn _empty_status(int status) -> bool {
     status == 204 || status == 205 || status == 304
 }
 
+// Validate the final response status and media type before constructing a reply.
 fn _reply(int status, text media, bytes data, bool streaming) -> result<Reply> {
     if status < 200 || status > 599 { return err("expected a final HTTP status"); }
     if _empty_status(status) && (streaming || buf.len(data) != 0) {
@@ -501,14 +539,20 @@ fn _reply(int status, text media, bytes data, bool streaming) -> result<Reply> {
     ok(Reply(status,media,data,streaming,list<(text,text)>(),text.byte_len(media)+256))
 }
 
+// Build a final response with a status from 200 through 599, a media type and up to 16 MiB of
+// bytes.
 fn reply(int status, text media, bytes body) -> result<Reply> {
     _reply(status,media,body,false)
 }
 
+// Start a chunked response.
 fn stream(int status, text media) -> result<Reply> { _reply(status,media,b"",true) }
 
+// Report whether a reply expects chunks. The server also checks the request method before
+// running a producer.
 fn streaming(Reply response) -> bool { response.streamed }
 
+// Append a response header in order with an ASCII token name and printable value.
 fn with_header(mut Reply response, text name, text value) -> result<Reply> {
     if !_name(name) || !_value(value) { return err("invalid HTTP header"); }
     let key = text.ascii_lower(name);
@@ -525,6 +569,7 @@ fn with_header(mut Reply response, text name, text value) -> result<Reply> {
     ok(response)
 }
 
+// Prepare a 200 response with UTF-8 `text/event-stream` and `Cache-Control: no-cache`.
 fn events() -> result<Reply> {
     with_header(stream(200,"text/event-stream; charset=utf-8")?,"Cache-Control","no-cache")
 }
@@ -539,6 +584,7 @@ fn _stamp(int seconds) -> result<text> {
     ok(day+", "+utc[8..10]+" "+month+" "+utc[..4]+" "+utc[11..19]+" GMT")
 }
 
+// Return a reason phrase for a known response status or empty text for an unknown one.
 fn _reason(int code) -> text {
     if code == 200 { return "OK"; }
     if code == 201 { return "Created"; }
@@ -571,6 +617,7 @@ fn start(Reply response, bool head, int unix_seconds) -> result<bytes> {
     _render(response,head,unix_seconds,none())
 }
 
+// Render the response head and append the reply data only when a body is permitted.
 fn _render(Reply response, bool head, int unix_seconds, option<int> length) -> result<bytes> {
     let fields = _reply_head(response.status,response.media,response.fields,response.streamed,
         option_unwrap_or(length,buf.len(response.data)),unix_seconds,false,false)?;
@@ -605,12 +652,14 @@ fn _reply_head(int code, text media, list<(text,text)> fields, bool streamed,
     ok(encoding.bytes(text_join(lines,"\r\n")+"\r\n\r\n"))
 }
 
+// Frame 1 byte through 1 MiB of binary data with a hexadecimal size and CRLF.
 fn chunk(bytes data) -> result<bytes> {
     let size = buf.len(data);
     if size == 0 || size > _FRAME { return err("expected a chunk of 1 byte to 1 MiB"); }
     ok(buf.join([encoding.bytes(encoding.hex_int(size)),data,b""],b"\r\n"))
 }
 
+// Return the terminal zero chunk and blank line.
 fn finish() -> bytes { b"0\r\n\r\n" }
 
 // Split at the request line once. Keep the method and protocol version

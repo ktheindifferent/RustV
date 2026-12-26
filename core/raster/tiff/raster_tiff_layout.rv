@@ -11,14 +11,17 @@ copy struct _TSpec(int w, int h, int color, int bits, int samples, int codec,
 copy struct _TGrid(int width, int height, int columns, int rows,
                    bool tiled, _TField offsets, _TField lengths);
 
+// Read a 16-bit field in the directory's byte order.
 fn _t16(native.View data, int at, bool be) -> int {
     if be { _be16(data, at) } else { _read16(data, at) }
 }
 
+// Read a 32-bit field in the directory's byte order.
 fn _t32(native.View data, int at, bool be) -> int {
     if be { _be32(data, at) } else { _raster_le32(data, at) }
 }
 
+// Read a TIFF integer, flagging oversized eight-byte values before arithmetic.
 fn _t_value(native.View data, int at, int width, bool be) -> int {
     if width == 1 { return native.u8(data, at); }
     if width == 2 { return _t16(data, at, be); }
@@ -31,6 +34,7 @@ fn _t_value(native.View data, int at, int width, bool be) -> int {
     _t32(data, at, be)
 }
 
+// Identify the TIFF byte order and locate the first image directory.
 fn _t_directory(native.View data) -> result<_TDir> {
     let be = _prefix(data, b"MM");
     let n = native.length(data);
@@ -56,6 +60,7 @@ fn _t_directory(native.View data) -> result<_TDir> {
     ok(_TDir(be, wide, start + head, count, stride))
 }
 
+// Find and validate the storage range for a directory tag.
 fn _t_field(native.View data, _TDir dir, int tag) -> result<_TField> {
     let mut found = _TField(0, 0, 0);
     let slot = if dir.wide { 8 } else { 4 };
@@ -82,10 +87,12 @@ fn _t_field(native.View data, _TDir dir, int tag) -> result<_TField> {
     ok(found)
 }
 
+// Read an indexed value from a resolved TIFF field.
 fn _t_at(native.View data, _TField field, int index, bool be) -> int {
     _t_value(data, field.start + field.width * index, field.width, be)
 }
 
+// Read a scalar tag or supply its default when absent.
 fn _t_number(native.View data, _TDir dir, int tag, int fallback) -> result<int> {
     let field = _t_field(data, dir, tag)?;
     if field.count == 0 { return ok(fallback); }
@@ -93,6 +100,7 @@ fn _t_number(native.View data, _TDir dir, int tag, int fallback) -> result<int> 
     ok(_t_at(data, field, 0, dir.be))
 }
 
+// Require matching per-channel values when a sample tag is present.
 fn _t_uniform(native.View data, _TDir dir, int tag, int samples, int fallback) -> result<int> {
     let field = _t_field(data, dir, tag)?;
     if field.count == 0 { return ok(fallback); }
@@ -104,6 +112,7 @@ fn _t_uniform(native.View data, _TDir dir, int tag, int samples, int fallback) -
     ok(value)
 }
 
+// Derive image geometry and sample interpretation from directory fields.
 fn _t_spec(native.View data, _TDir dir) -> result<_TSpec> {
     let w = _t_number(data, dir, 256, 0)?;
     let h = _t_number(data, dir, 257, 0)?;
@@ -151,6 +160,7 @@ fn _t_spec(native.View data, _TDir dir) -> result<_TSpec> {
               associated, dir.be, palette, tables))
 }
 
+// Resolve tile or strip dimensions, offsets and byte counts.
 fn _t_grid(native.View data, _TDir dir, _TSpec t) -> result<_TGrid> {
     let tiled = _t_field(data, dir, 324)?.count != 0;
     let mut width = t.w;

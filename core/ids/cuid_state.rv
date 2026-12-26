@@ -9,9 +9,12 @@ use std uuid;
 // The first counter is shared by the process. The second belongs to the
 // thread that started the call. Retain its handle across suspension.
 host fn machine_name() -> option<text>;
+// Access the process-wide slot for the CUID generation state.
 host fn process_counter() -> task.Slot<(int, int, text)>;
+// Access the current thread's CUID counter state.
 host fn thread_counter() -> (task.Slot<(int, int, text)>, int);
 
+// Draw a value below the bound, retrying the incomplete residue range to avoid bias.
 fn _uniform(int bound) -> int {
     let skip = ((~0 % bound) + 1) % bound;
     loop {
@@ -20,17 +23,20 @@ fn _uniform(int bound) -> int {
     }
 }
 
+// Obtain the machine name or use a generated UUID when none is available.
 fn _machine_name() -> text {
     if let some(name) = machine_name() { return name; }
     uuid.hyphenated(uuid.v4())
 }
 
+// Concatenate four random words into a 32-byte noise buffer.
 fn _noise() -> bytes {
     let mut data = b"";
     for _ in 0..4 { data = buf.concat(data, _big_endian(random.int(), 8)); }
     data
 }
 
+// Update the shared counter and cached machine identity, accounting for process changes.
 fn _counter(task.Slot<(int, int, text)> state, option<int> thread) -> (int, text) {
     let process = env.process_id();
     loop {
@@ -60,12 +66,14 @@ fn _counter(task.Slot<(int, int, text)> state, option<int> thread) -> (int, text
     }
 }
 
+// Generate a first-generation CUID string for compatibility with existing data.
 fn cuid1() -> result<text> {
     let now = time.unix_ms()?;
     let (count, machine) = _counter(process_counter(), none());
     ok(_format_cuid1(now, count, machine, _uniform(1679616), _uniform(1679616)))
 }
 
+// Generate a 24-character identifier beginning with a lowercase ASCII letter.
 fn cuid2() -> text {
     let now = match time.unix_ms() { ok(ms) { ms } err(_) { 0 } };
     let (counter, thread) = thread_counter();

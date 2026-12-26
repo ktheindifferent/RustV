@@ -5,20 +5,24 @@ use std math;
 struct Deque<T>(list<T> left, list<T> right);
 struct Popped<T>(T value, Deque<T> rest);
 
+// Create a deque with the same order as the input list.
 fn deque<T>(list<T> values) -> Deque<T> {
     Deque(list<T>(), values)
 }
 
+// Count the items on both sides of a deque.
 fn size<T>(Deque<T> items) -> int {
     list_len(items.left) + list_len(items.right)
 }
 
+// Collect a list from front to back.
 fn values<T>(mut Deque<T> items) -> list<T> {
     list_reverse(items.left);
     list_extend(items.left, items.right);
     items.left
 }
 
+// Return the first value, or `none()` when the deque is empty.
 fn front<T>(Deque<T> items) -> option<T> {
     if list_len(items.left) > 0 {
         list_last(items.left)
@@ -27,6 +31,7 @@ fn front<T>(Deque<T> items) -> option<T> {
     }
 }
 
+// Return the last value, or `none()` when the deque is empty.
 fn back<T>(Deque<T> items) -> option<T> {
     if list_len(items.right) > 0 {
         list_last(items.right)
@@ -35,11 +40,13 @@ fn back<T>(Deque<T> items) -> option<T> {
     }
 }
 
+// Return a deque with the new item in front.
 fn push_front<T>(mut Deque<T> items, T value) -> Deque<T> {
     push(items.left, value);
     items
 }
 
+// Return a deque with the new item at the back.
 fn push_back<T>(mut Deque<T> items, T value) -> Deque<T> {
     push(items.right, value);
     items
@@ -60,6 +67,7 @@ fn pop_front<T>(mut Deque<T> items) -> option<Popped<T>> {
     some(Popped(value, items))
 }
 
+// Take the last item and return it with the remaining deque, or `none()` for an empty deque.
 fn pop_back<T>(mut Deque<T> items) -> option<Popped<T>> {
     if list_len(items.right) == 0 {
         let n = list_len(items.left);
@@ -78,10 +86,13 @@ fn pop_back<T>(mut Deque<T> items) -> option<Popped<T>> {
 struct PriorityQueue<T>(map<int, Deque<T>> groups);
 struct Job<T>(int priority, T value, PriorityQueue<T> rest);
 
+// Create an empty priority queue. A type annotation can supply the item type before the first
+// insertion.
 fn priority_queue<T>() -> PriorityQueue<T> {
     PriorityQueue(map<int, Deque<T>>())
 }
 
+// Count the jobs across all priorities. This visits each distinct priority once.
 fn queued<T>(PriorityQueue<T> jobs) -> int {
     let mut count = 0;
     for group in map_iter_values(jobs.groups) {
@@ -90,6 +101,8 @@ fn queued<T>(PriorityQueue<T> jobs) -> int {
     count
 }
 
+// Add a value at the given integer priority. A new item goes behind all earlier items with the
+// same priority.
 fn enqueue<T>(mut PriorityQueue<T> jobs, int priority, T value) -> PriorityQueue<T> {
     let mut group = option_unwrap_or(map_take(jobs.groups, priority), deque(list<T>()));
     push(group.right, value);
@@ -97,6 +110,7 @@ fn enqueue<T>(mut PriorityQueue<T> jobs, int priority, T value) -> PriorityQueue
     jobs
 }
 
+// Return the greatest nonempty priority, or `none()` if there are no jobs.
 fn highest<T>(PriorityQueue<T> jobs) -> option<int> {
     let mut groups = jobs.groups;
     while let some(priority) = map_last_key(groups) {
@@ -111,6 +125,7 @@ fn highest<T>(PriorityQueue<T> jobs) -> option<int> {
     none()
 }
 
+// Read the next value without removing it. An empty queue returns `none()`.
 fn peek<T>(PriorityQueue<T> jobs) -> option<T> {
     let some(priority) = highest(jobs) else {
         return none();
@@ -121,6 +136,7 @@ fn peek<T>(PriorityQueue<T> jobs) -> option<T> {
     front(group)
 }
 
+// Return the next job's priority, value and remaining queue, or `none()` for an empty queue.
 fn dequeue<T>(mut PriorityQueue<T> jobs) -> option<Job<T>> {
     while let some(priority) = map_last_key(jobs.groups) {
         let some(Popped::{value, rest}) = pop_front(map_take(jobs.groups, priority)?) else { continue; };
@@ -179,6 +195,8 @@ fn from_entries<K: ord, V>(list<(K, V)> pairs) -> map<K, V> {
     map[for pair in pairs { pair }]
 }
 
+// Build a map with unique keys. The first repeated key returns an error with its zero-based
+// entry index.
 fn try_from_entries<K: ord, V>(list<(K, V)> pairs) -> result<map<K, V>> {
     let mut table = map<K, V>();
     for i, (key, value) in pairs {
@@ -196,14 +214,17 @@ fn update<K: ord, V>(mut map<K, V> table, K key, fn(option<V>) -> option<V> chan
     table
 }
 
+// Keep each key and replace its value with the callback's return value.
 fn map_values<K: ord, V, U>(map<K, V> table, fn(K, V) -> U transform) -> map<K, U> {
     map[for key, value in table { (key, transform(key, value)) }]
 }
 
+// Keep a key with its new value for `some(value)`.
 fn filter_map_values<K: ord, V, U>(map<K, V> table, fn(K, V) -> option<U> transform) -> map<K, U> {
     map[for key, value in table if let some(next) = transform(key, value) { (key, next) }]
 }
 
+// Collect the successful values under their original keys.
 fn try_map_values<K: ord, V, U, E>(map<K, V> table, fn(K, V) -> result<U, E> transform) -> result<map<K, U>, E> {
     try result {
         map[for key, value in table { (key, transform(key, value)?) }]
@@ -220,6 +241,7 @@ fn merge_with<K: ord, V>(mut map<K, V> left, map<K, V> right, fn(K, V, V) -> V c
     left
 }
 
+// Stop at the first conflict that returns an error.
 fn try_merge_with<K: ord, V, E>(mut map<K, V> left, map<K, V> right, fn(K, V, V) -> result<V, E> combine) -> result<map<K, V>, E> {
     for key, value in right {
         let next = if let some(old) = map_take(left, key) { combine(key, old, value)? } else { value };
@@ -228,6 +250,7 @@ fn try_merge_with<K: ord, V, E>(mut map<K, V> left, map<K, V> right, fn(K, V, V)
     ok(left)
 }
 
+// Group keys into sorted lists under their values.
 fn keys_by_value<K: ord, V: ord>(map<K, V> table) -> map<V, list<K>> {
     let mut groups = map<V, list<K>>[];
     for key, value in table {
@@ -238,6 +261,7 @@ fn keys_by_value<K: ord, V: ord>(map<K, V> table) -> map<V, list<K>> {
     groups
 }
 
+// Return `(key, before, after)` tuples in key order.
 fn changes<K: ord, V: eq>(map<K, V> before, map<K, V> after) -> list<(K, option<V>, option<V>)> {
     let mut keys = set[for key in map_iter_keys(before) { key }];
     for key in map_iter_keys(after) { set_insert(keys, key); }
@@ -253,29 +277,35 @@ fn changes<K: ord, V: eq>(map<K, V> before, map<K, V> after) -> list<(K, option<
 // intact and lets callers choose when to commit a sequence of changes.
 struct Stack<T>(list<T> items);
 
+// Count the items in the stack.
 fn stack_size<T>(Stack<T> stack) -> int {
     list_len(stack.items)
 }
 
+// Return the top item, or `none()` when the stack is empty.
 fn stack_peek<T>(Stack<T> stack) -> option<T> {
     list_last(stack.items)
 }
 
+// Place one value on top of the stack.
 fn stack_push<T>(mut Stack<T> stack, T value) -> Stack<T> {
     push(stack.items, value);
     stack
 }
 
+// Push items in list order so the last item becomes the new top.
 fn stack_extend<T>(mut Stack<T> stack, list<T> values) -> Stack<T> {
     list_extend(stack.items, values);
     stack
 }
 
+// Return `some((value, remaining))`, or `none()` on an empty stack.
 fn stack_pop<T>(mut Stack<T> stack) -> option<(T, Stack<T>)> {
     let some(value) = list_pop(stack.items) else { return none(); };
     some((value, stack))
 }
 
+// Pop an exact number of items in top-first order.
 fn stack_pop_many<T>(mut Stack<T> stack, int count) -> option<(list<T>, Stack<T>)> {
     let size = list_len(stack.items);
     if count > size { return none(); }
@@ -284,6 +314,8 @@ fn stack_pop_many<T>(mut Stack<T> stack, int count) -> option<(list<T>, Stack<T>
     some((values, stack))
 }
 
+// Exchange the top value for a new one. Return the previous value and updated stack, or `none()`
+// when empty.
 fn stack_replace<T>(mut Stack<T> stack, T value) -> option<(T, Stack<T>)> {
     let size = list_len(stack.items);
     if size == 0 { return none(); }
@@ -291,6 +323,7 @@ fn stack_replace<T>(mut Stack<T> stack, T value) -> option<(T, Stack<T>)> {
     some((old, stack))
 }
 
+// Exchange the top two items. Return `none()` when there are fewer than two.
 fn stack_swap<T>(mut Stack<T> stack) -> option<Stack<T>> {
     let size = list_len(stack.items);
     if size < 2 { return none(); }
@@ -301,6 +334,7 @@ fn stack_swap<T>(mut Stack<T> stack) -> option<Stack<T>> {
 // Keys iterate in order. Values retain duplicates and insertion order.
 struct MultiMap<K: ord, V>(map<K, list<V>> groups);
 
+// Group pairs by their first element, preserving every second element.
 fn multimap<K: ord, V>(list<(K, V)> pairs) -> MultiMap<K, V> {
     let mut groups = map<K, list<V>>();
     for (key, value) in pairs {
@@ -311,14 +345,17 @@ fn multimap<K: ord, V>(list<(K, V)> pairs) -> MultiMap<K, V> {
     MultiMap(groups)
 }
 
+// Return the list for one key. An absent key gives an empty list.
 fn multi_get<K: ord, V>(MultiMap<K, V> index, K key) -> list<V> {
     option_unwrap_or(map_get(index.groups, key), list<V>())
 }
 
+// List the distinct keys in ascending order.
 fn multi_keys<K: ord, V>(MultiMap<K, V> index) -> list<K> {
     map_keys(index.groups)
 }
 
+// Count all values across the groups, including duplicates.
 fn multi_count<K: ord, V>(MultiMap<K, V> index) -> int {
     let mut total = 0;
     for values in map_iter_values(index.groups) {
@@ -327,10 +364,12 @@ fn multi_count<K: ord, V>(MultiMap<K, V> index) -> int {
     total
 }
 
+// Test for a particular key and value together.
 fn multi_contains<K: ord, V: eq>(MultiMap<K, V> index, K key, V value) -> bool {
     list_contains(multi_get(index, key), value)
 }
 
+// Append one value to the group, creating the key when needed.
 fn multi_add<K: ord, V>(mut MultiMap<K, V> index, K key, V value) -> MultiMap<K, V> {
     let mut group = option_unwrap_or(map_take(index.groups, key), list<V>());
     push(group, value);
@@ -338,6 +377,7 @@ fn multi_add<K: ord, V>(mut MultiMap<K, V> index, K key, V value) -> MultiMap<K,
     index
 }
 
+// Append values in order. An empty list leaves the map unchanged.
 fn multi_extend<K: ord, V>(mut MultiMap<K, V> index, K key, list<V> values) -> MultiMap<K, V> {
     if list_len(values) == 0 { return index; }
     let mut group = option_unwrap_or(map_take(index.groups, key), list<V>());
@@ -346,11 +386,13 @@ fn multi_extend<K: ord, V>(mut MultiMap<K, V> index, K key, list<V> values) -> M
     index
 }
 
+// Return the entire group and the remaining index.
 fn multi_take<K: ord, V>(mut MultiMap<K, V> index, K key) -> (list<V>, MultiMap<K, V>) {
     let group = option_unwrap_or(map_take(index.groups, key), list<V>());
     (group, index)
 }
 
+// Remove the first matching value from a group, dropping the key when the last value goes.
 fn multi_remove<K: ord, V: eq>(mut MultiMap<K, V> index, K key, V value) -> MultiMap<K, V> {
     let some(items) = map_get(index.groups, key) else { return index; };
     for i, item in items {
@@ -368,6 +410,7 @@ fn multi_remove<K: ord, V: eq>(mut MultiMap<K, V> index, K key, V value) -> Mult
     index
 }
 
+// Expand the groups into ordered key and value pairs.
 fn multi_entries<K: ord, V>(MultiMap<K, V> index) -> list<(K, V)> {
     let mut pairs = list<(K, V)>();
     for key, group in index.groups {
@@ -376,6 +419,7 @@ fn multi_entries<K: ord, V>(MultiMap<K, V> index) -> list<(K, V)> {
     pairs
 }
 
+// Append values from the right index after those in the left.
 fn multi_merge<K: ord, V>(mut MultiMap<K, V> left, MultiMap<K, V> right) -> MultiMap<K, V> {
     for key, values in right.groups {
         if list_len(values) == 0 { continue; }
@@ -386,6 +430,7 @@ fn multi_merge<K: ord, V>(mut MultiMap<K, V> left, MultiMap<K, V> right) -> Mult
     left
 }
 
+// Swap keys and values, preserving repeated pairs.
 fn multi_invert<K: ord, V: ord>(MultiMap<K, V> index) -> MultiMap<V, K> {
     multimap([for (key, value) in multi_entries(index) { (value, key) }])
 }
@@ -395,15 +440,18 @@ fn multi_invert<K: ord, V: ord>(MultiMap<K, V> index) -> MultiMap<V, K> {
 // returned ring cannot keep the element alive through unused storage.
 struct Ring<T>(int capacity, int head, int count, list<option<T>> slots);
 
+// Create an empty ring with a maximum number of items.
 fn ring<T>(int capacity) -> Ring<T> {
     Ring(capacity, 0, 0, list<option<T>>())
 }
 
+// Read an item by age, starting at the oldest.
 fn ring_get<T>(Ring<T> items, int index) -> option<T> {
     if index >= items.count { return none(); }
     items.slots[(items.head + index) % items.capacity]
 }
 
+// Return the displaced item, if any, and the new ring.
 fn ring_push<T>(mut Ring<T> items, T value) -> (option<T>, Ring<T>) {
     if items.capacity == 0 { return (some(value), items); }
     let pos = (items.head + items.count) % items.capacity;
@@ -422,6 +470,7 @@ fn ring_push<T>(mut Ring<T> items, T value) -> (option<T>, Ring<T>) {
     (removed, items)
 }
 
+// Return the oldest value and the ring with that slot cleared.
 fn ring_pop<T>(mut Ring<T> items) -> option<(T, Ring<T>)> {
     if items.count == 0 { return none(); }
     let value = items.slots[items.head]?;
@@ -431,6 +480,7 @@ fn ring_pop<T>(mut Ring<T> items) -> option<(T, Ring<T>)> {
     some((value, items))
 }
 
+// Collect the current items from oldest to newest, including when storage wraps.
 fn ring_values<T>(Ring<T> items) -> list<T> {
     let mut out = list<T>();
     for i in 0..items.count {
@@ -441,6 +491,8 @@ fn ring_values<T>(Ring<T> items) -> list<T> {
     out
 }
 
+// Append a list in order. If the input covers the entire window, the operation skips the
+// discarded prefix.
 fn ring_extend<T>(mut Ring<T> items, list<T> values) -> Ring<T> {
     if items.capacity == 0 { return items; }
     // When the entire window is replaced, skip the unobservable prefix.
@@ -465,6 +517,7 @@ fn ring_extend<T>(mut Ring<T> items, list<T> values) -> Ring<T> {
     items
 }
 
+// Change the capacity of a ring, keeping the newest items when shrinking.
 fn ring_resize<T>(Ring<T> items, int capacity) -> Ring<T> {
     if capacity == items.capacity { return items; }
     let first = if items.count > capacity { items.count - capacity } else { 0 };
@@ -479,11 +532,13 @@ fn ring_resize<T>(Ring<T> items, int capacity) -> Ring<T> {
 // stays zero so cardinality and set algebra can work a word at a time.
 eq struct BitSet(int size, list<int> words);
 
+// Allocate clear flags for `size` positions.
 fn bitset(int size) -> BitSet {
     let blocks = size / 64 + (if size % 64 == 0 { 0 } else { 1 });
     BitSet(size, [for _ in 0..blocks { 0 }])
 }
 
+// Set a list of indices.
 fn bitset_from(int size, list<int> indices) -> option<BitSet> {
     let mut bits = bitset(size);
     for i in indices {
@@ -493,10 +548,12 @@ fn bitset_from(int size, list<int> indices) -> option<BitSet> {
     some(bits)
 }
 
+// Test a bit, returning false for an index outside the set.
 fn bit_has(BitSet bits, int index) -> bool {
     index < bits.size && (bits.words[index / 64] & (1 << (index % 64))) != 0
 }
 
+// Set or clear one flag. An invalid index returns `none()`.
 fn bit_set(mut BitSet bits, int index, bool present) -> option<BitSet> {
     if index >= bits.size { return none(); }
     let mask = 1 << (index % 64);
@@ -508,18 +565,21 @@ fn bit_set(mut BitSet bits, int index, bool present) -> option<BitSet> {
     some(bits)
 }
 
+// Invert one flag or return `none()` for an invalid index.
 fn bit_toggle(mut BitSet bits, int index) -> option<BitSet> {
     if index >= bits.size { return none(); }
     bits.words[index / 64] ^= 1 << (index % 64);
     some(bits)
 }
 
+// Count the set bits across all words.
 fn bit_count(BitSet bits) -> int {
     let mut count = 0;
     for word in bits.words { count += math.count_ones(word); }
     count
 }
 
+// Collect set indices in ascending order.
 fn bit_indices(BitSet bits) -> list<int> {
     let mut output = list<int>();
     for i, word in bits.words {
@@ -532,30 +592,36 @@ fn bit_indices(BitSet bits) -> list<int> {
     output
 }
 
+// Combine flags set in either input. All two-input bitset operations return `none()` when sizes
+// differ.
 fn bit_union(mut BitSet left, BitSet right) -> option<BitSet> {
     if left.size != right.size { return none(); }
     for i, word in right.words { left.words[i] |= word; }
     some(left)
 }
 
+// Keep the flags set in both inputs of the same size.
 fn bit_intersection(mut BitSet left, BitSet right) -> option<BitSet> {
     if left.size != right.size { return none(); }
     for i, word in right.words { left.words[i] &= word; }
     some(left)
 }
 
+// Keep flags set in the left input and clear in the right.
 fn bit_difference(mut BitSet left, BitSet right) -> option<BitSet> {
     if left.size != right.size { return none(); }
     for i, word in right.words { left.words[i] &= ~word; }
     some(left)
 }
 
+// Keep flags set in exactly one input. The sizes must match.
 fn bit_xor(mut BitSet left, BitSet right) -> option<BitSet> {
     if left.size != right.size { return none(); }
     for i, word in right.words { left.words[i] ^= word; }
     some(left)
 }
 
+// Flip every flag in the declared range, leaving unused high bits clear.
 fn bit_complement(mut BitSet bits) -> BitSet {
     let n = list_len(bits.words);
     for i in 0..n { bits.words[i] = ~bits.words[i]; }
@@ -570,10 +636,12 @@ fn bit_complement(mut BitSet bits) -> BitSet {
 struct HashMap<K: hash, V>(int count, list<int> heads, list<int> links, list<option<(K, V)>> rows);
 struct HashSet<K: hash>(HashMap<K, unit> entries);
 
+// Create an empty hash map.
 fn hash_map<K: hash, V>() -> HashMap<K, V> {
     HashMap(0, [for _ in 0..8 { 0 }], list<int>(), list<option<(K, V)>>())
 }
 
+// Look up a key, returning `none()` on a miss.
 fn hash_get<K: hash, V>(HashMap<K, V> table, K key) -> option<V> {
     if table.count == 0 { return none(); }
     let mut link = table.heads[hash_code(key) % list_len(table.heads)];
@@ -585,6 +653,7 @@ fn hash_get<K: hash, V>(HashMap<K, V> table, K key) -> option<V> {
     none()
 }
 
+// Check whether the key has a row, regardless of its value.
 fn hash_contains<K: hash, V>(HashMap<K, V> table, K key) -> bool {
     if let some(_) = hash_get(table, key) { return true; }
     false
@@ -610,6 +679,7 @@ fn hash_compact<K: hash, V>(HashMap<K, V> table) -> HashMap<K, V> {
     HashMap(list_len(rows), heads, links, rows)
 }
 
+// Insert or replace one entry.
 fn hash_put<K: hash, V>(mut HashMap<K, V> table, K key, V value) -> HashMap<K, V> {
     let code = hash_code(key);
     let capacity = list_len(table.heads);
@@ -636,12 +706,14 @@ fn hash_put<K: hash, V>(mut HashMap<K, V> table, K key, V value) -> HashMap<K, V
     table
 }
 
+// Collect key and value pairs. Each key keeps its first position and last value.
 fn hash_from<K: hash, V>(list<(K, V)> pairs) -> HashMap<K, V> {
     let mut table = hash_map::<K, V>();
     for (key, value) in pairs { table = hash_put(table, key, value); }
     table
 }
 
+// Return the previous value as an option together with the remaining map.
 fn hash_take<K: hash, V>(mut HashMap<K, V> table, K key) -> (option<V>, HashMap<K, V>) {
     if table.count == 0 { return (none(), table); }
     let bucket = hash_code(key) % list_len(table.heads);
@@ -668,60 +740,72 @@ fn hash_take<K: hash, V>(mut HashMap<K, V> table, K key) -> (option<V>, HashMap<
     (none(), table)
 }
 
+// Return a map without the key. Other keys keep their relative positions.
 fn hash_remove<K: hash, V>(HashMap<K, V> table, K key) -> HashMap<K, V> {
     hash_take(table, key).1
 }
 
+// List the live key and value pairs in insertion order.
 fn hash_entries<K: hash, V>(HashMap<K, V> table) -> list<(K, V)> {
     let mut out = list<(K, V)>();
     for row in table.rows { if let some(pair) = row { push(out, pair); } }
     out
 }
 
+// List each current key once in insertion order.
 fn hash_keys<K: hash, V>(HashMap<K, V> table) -> list<K> {
     let mut out = list<K>();
     for row in table.rows { if let some((key, _)) = row { push(out, key); } }
     out
 }
 
+// List the current values in the same order as `hash_keys`, preserving duplicates.
 fn hash_values<K: hash, V>(HashMap<K, V> table) -> list<V> {
     let mut out = list<V>();
     for row in table.rows { if let some((_, value)) = row { push(out, value); } }
     out
 }
 
+// Collect unique hashable values from a list.
 fn hash_set<K: hash>(list<K> values) -> HashSet<K> {
     let mut table = hash_map::<K, unit>();
     for key in values { table = hash_put(table, key, ()); }
     HashSet(table)
 }
 
+// Add a value at the end if absent and return the updated set.
 fn hash_set_insert<K: hash>(HashSet<K> items, K key) -> HashSet<K> {
     HashSet(hash_put(items.entries, key, ()))
 }
 
+// Return a set without the value. Removing an absent value leaves the order unchanged.
 fn hash_set_remove<K: hash>(HashSet<K> items, K key) -> HashSet<K> {
     HashSet(hash_remove(items.entries, key))
 }
 
+// Check membership using the same equality rules as `hash_get`.
 fn hash_set_contains<K: hash>(HashSet<K> items, K key) -> bool {
     hash_contains(items.entries, key)
 }
 
+// Get the distinct values in insertion order.
 fn hash_set_values<K: hash>(HashSet<K> items) -> list<K> {
     hash_keys(items.entries)
 }
 
+// Read the number of distinct values without building a list.
 fn hash_set_len<K: hash>(HashSet<K> items) -> int {
     items.entries.count
 }
 
+// Keep the entire left set and append unseen values in their order from the right set.
 fn hash_union<K: hash>(HashSet<K> left, HashSet<K> right) -> HashSet<K> {
     let mut out = left.entries;
     for key in hash_set_values(right) { out = hash_put(out, key, ()); }
     HashSet(out)
 }
 
+// Keep values common to both sets, in the order of the left set.
 fn hash_intersection<K: hash>(HashSet<K> left, HashSet<K> right) -> HashSet<K> {
     let mut out = hash_map::<K, unit>();
     for key in hash_set_values(left) {
@@ -730,6 +814,7 @@ fn hash_intersection<K: hash>(HashSet<K> left, HashSet<K> right) -> HashSet<K> {
     HashSet(out)
 }
 
+// Keep values in the left set that are absent from the right set.
 fn hash_difference<K: hash>(HashSet<K> left, HashSet<K> right) -> HashSet<K> {
     let mut out = hash_map::<K, unit>();
     for key in hash_set_values(left) {

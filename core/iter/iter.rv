@@ -5,20 +5,26 @@ struct Iter<T: send>(fn() -> option<(T, Iter<T>)> next);
 type Mapper<T, U> = fn(T) -> U;
 type Reducer<A, T> = fn(A, T) -> A;
 
+// Return the next item and the remaining stream, or `none()` at the end. The original stream is
+// unchanged.
 fn next<T: send>(Iter<T> source) -> option<(T, Iter<T>)> {
     source.next()
 }
 
+// Create a stream that immediately signals the end of input.
 fn empty<T: send>() -> Iter<T> { Iter(|| none()) }
 
+// Produce one value and stop.
 fn once<T: send>(T value) -> Iter<T> {
     Iter(|| some((value, empty::<T>())))
 }
 
+// Walk a saved list from the start in its original order.
 fn from_list<T: send>(list<T> values) -> Iter<T> {
     from_index(values, 0)
 }
 
+// Start at a zero-based list index. An index at or past the length returns an empty source.
 fn from_index<T: send>(list<T> values, int index) -> Iter<T> {
     Iter(|| {
         let some(item) = list_get(values, index) else { return none(); };
@@ -26,6 +32,7 @@ fn from_index<T: send>(list<T> values, int index) -> Iter<T> {
     })
 }
 
+// Start at the first integer and stop before the second.
 fn range(int start, int end) -> Iter<int> {
     Iter(|| {
         if start >= end { return none(); }
@@ -33,10 +40,12 @@ fn range(int start, int end) -> Iter<int> {
     })
 }
 
+// Return the same value on every request, without an end.
 fn repeat<T: send>(T value) -> Iter<T> {
     Iter(|| some((value, repeat(value))))
 }
 
+// Turn a state and a step function into a source.
 fn unfold<S: send, T: send>(S state, Mapper<S, option<(T, S)>> advance) -> Iter<T> {
     Iter(|| {
         let some((item, later)) = advance(state) else { return none(); };
@@ -44,6 +53,7 @@ fn unfold<S: send, T: send>(S state, Mapper<S, option<(T, S)>> advance) -> Iter<
     })
 }
 
+// Transform each requested item once during a traversal.
 fn map<T: send, U: send>(Iter<T> source, Mapper<T, U> transform) -> Iter<U> {
     Iter(|| {
         let some((value, rest)) = source.next() else { return none(); };
@@ -51,6 +61,7 @@ fn map<T: send, U: send>(Iter<T> source, Mapper<T, U> transform) -> Iter<U> {
     })
 }
 
+// Keep asking for items until one passes the predicate or the source ends.
 fn filter<T: send>(Iter<T> source, Mapper<T, bool> keep) -> Iter<T> {
     Iter(|| {
         let mut cursor = source;
@@ -62,6 +73,7 @@ fn filter<T: send>(Iter<T> source, Mapper<T, bool> keep) -> Iter<T> {
     })
 }
 
+// Apply the transform once per input.
 fn filter_map<T: send, U: send>(Iter<T> source, Mapper<T, option<U>> choose) -> Iter<U> {
     Iter(|| {
         let mut cursor = source;
@@ -73,6 +85,7 @@ fn filter_map<T: send, U: send>(Iter<T> source, Mapper<T, option<U>> choose) -> 
     })
 }
 
+// Stop after at most the requested number of items.
 fn take<T: send>(Iter<T> source, int amount) -> Iter<T> {
     Iter(|| {
         if amount == 0 { return none(); }
@@ -81,6 +94,7 @@ fn take<T: send>(Iter<T> source, int amount) -> Iter<T> {
     })
 }
 
+// Discard the first few items when the first output is requested.
 fn skip<T: send>(Iter<T> source, int amount) -> Iter<T> {
     Iter(|| {
         let mut cursor = source;
@@ -94,6 +108,7 @@ fn skip<T: send>(Iter<T> source, int amount) -> Iter<T> {
     })
 }
 
+// Keep a matching prefix. The first item that fails the test is requested and discarded.
 fn take_while<T: send>(Iter<T> source, Mapper<T, bool> keep) -> Iter<T> {
     Iter(|| {
         let some((value, tail)) = source.next() else { return none(); };
@@ -102,6 +117,7 @@ fn take_while<T: send>(Iter<T> source, Mapper<T, bool> keep) -> Iter<T> {
     })
 }
 
+// Drop a matching prefix. Keep the first item that fails the test and everything after it.
 fn skip_while<T: send>(Iter<T> source, Mapper<T, bool> skip_item) -> Iter<T> {
     Iter(|| {
         let mut cursor = source;
@@ -113,6 +129,7 @@ fn skip_while<T: send>(Iter<T> source, Mapper<T, bool> skip_item) -> Iter<T> {
     })
 }
 
+// Read the first source to its end, then continue with the second.
 fn chain<T: send>(Iter<T> first, Iter<T> second) -> Iter<T> {
     Iter(|| {
         let some((value, tail)) = first.next() else { return second.next(); };
@@ -120,6 +137,7 @@ fn chain<T: send>(Iter<T> first, Iter<T> second) -> Iter<T> {
     })
 }
 
+// Pair items until either source ends. Each step checks the left side first.
 fn zip<T: send, U: send>(Iter<T> left, Iter<U> right) -> Iter<(T, U)> {
     Iter(|| {
         let some((a, more_a)) = left.next() else { return none(); };
@@ -128,6 +146,7 @@ fn zip<T: send, U: send>(Iter<T> left, Iter<U> right) -> Iter<(T, U)> {
     })
 }
 
+// Read each list in turn, skipping empty lists.
 fn flatten<T: send>(Iter<list<T>> source) -> Iter<T> {
     Iter(|| {
         let mut cursor = source;
@@ -141,10 +160,12 @@ fn flatten<T: send>(Iter<list<T>> source) -> Iter<T> {
     })
 }
 
+// Transform each item into a list and read that list before requesting the next input.
 fn flat_map<T: send, U: send>(Iter<T> source, Mapper<T, list<U>> expand) -> Iter<U> {
     flatten(map(source, expand))
 }
 
+// Gather consecutive items in fixed-size lists.
 fn chunks<T: send>(Iter<T> source, int size) -> Iter<list<T>> {
     Iter(|| {
         let mut batch = list<T>();
@@ -162,6 +183,7 @@ fn chunks<T: send>(Iter<T> source, int size) -> Iter<list<T>> {
     })
 }
 
+// Yield the updated state after each input. The initial state alone produces no item.
 fn scan<A: send, T: send>(Iter<T> source, A initial, Reducer<A, T> combine) -> Iter<A> {
     Iter(|| {
         let some((value, tail)) = source.next() else { return none(); };
@@ -170,19 +192,24 @@ fn scan<A: send, T: send>(Iter<T> source, A initial, Reducer<A, T> combine) -> I
     })
 }
 
+// Read the first item as an option. Return `none()` for an empty source.
 fn first<T: send>(Iter<T> source) -> option<T> {
     let (item, _) = source.next()?;
     some(item)
 }
 
+// Read the item at a zero-based offset. Return `none()` if the source ends too soon.
 fn nth<T: send>(Iter<T> source, int index) -> option<T> {
     first(skip(source, index))
 }
 
+// Return the first item that passes the predicate, or `none()` if the source ends without a
+// match.
 fn find<T: send>(Iter<T> source, Mapper<T, bool> test) -> option<T> {
     first(filter(source, test))
 }
 
+// Stop at the first successful test. An empty source gives `false`.
 fn any<T: send>(mut Iter<T> source, Mapper<T, bool> test) -> bool {
     while let some((item, tail)) = source.next() {
         if test(item) { return true; }
@@ -191,6 +218,7 @@ fn any<T: send>(mut Iter<T> source, Mapper<T, bool> test) -> bool {
     false
 }
 
+// Stop at the first failed test. An empty source gives `true`.
 fn all<T: send>(mut Iter<T> source, Mapper<T, bool> test) -> bool {
     while let some((item, tail)) = source.next() {
         if !test(item) { return false; }
@@ -199,6 +227,7 @@ fn all<T: send>(mut Iter<T> source, Mapper<T, bool> test) -> bool {
     true
 }
 
+// Combine the state and each item from left to right.
 fn fold<A, T: send>(mut Iter<T> source, mut A total, fn(A, T) -> A combine) -> A {
     while let some((value, tail)) = source.next() {
         total = combine(total, value);
@@ -207,6 +236,7 @@ fn fold<A, T: send>(mut Iter<T> source, mut A total, fn(A, T) -> A combine) -> A
     total
 }
 
+// Stop on the first `err` and return it unchanged.
 fn try_fold<A, T: send, E>(mut Iter<T> source, mut A total, fn(A, T) -> result<A, E> combine) -> result<A, E> {
     while let some((value, tail)) = source.next() {
         total = combine(total, value)?;
@@ -215,6 +245,7 @@ fn try_fold<A, T: send, E>(mut Iter<T> source, mut A total, fn(A, T) -> result<A
     ok(total)
 }
 
+// Read to the end and return the number of items.
 fn count<T: send>(mut Iter<T> source) -> int {
     let mut n = 0;
     while let some((_, tail)) = source.next() {
@@ -224,6 +255,7 @@ fn count<T: send>(mut Iter<T> source) -> int {
     n
 }
 
+// Read to the end and store the results in order.
 fn collect<T: send>(mut Iter<T> source) -> list<T> {
     let mut items = list<T>();
     while let some((value, tail)) = source.next() {
@@ -239,6 +271,7 @@ fn repeat_n<T: send>(T value, int amount) -> Iter<T> {
     take(repeat(value), amount)
 }
 
+// Yield the initial value, then request a successor at each step.
 fn successors<T: send>(T start, Mapper<T, option<T>> advance) -> Iter<T> {
     unfold((start, true), |(previous, initial)| {
         if initial { return some((previous, (previous, false))); }
@@ -247,10 +280,12 @@ fn successors<T: send>(T start, Mapper<T, option<T>> advance) -> Iter<T> {
     })
 }
 
+// Yield the initial value, then repeatedly call the function on the previous output.
 fn iterate<T: send>(T start, Mapper<T, T> advance) -> Iter<T> {
     successors(start, |item| some(advance(item)))
 }
 
+// Restart the original stream each time it ends.
 fn cycle<T: send>(Iter<T> source) -> Iter<T> {
     unfold((source, false), |(cursor, seen)| {
         if let some((item, tail)) = cursor.next() {
@@ -262,6 +297,7 @@ fn cycle<T: send>(Iter<T> source) -> Iter<T> {
     })
 }
 
+// Attach a zero-based index to each item.
 fn enumerate<T: send>(Iter<T> source) -> Iter<(int, T)> {
     unfold((0, source), |(index, cursor)| {
         let some((item, tail)) = cursor.next() else { return none(); };
@@ -269,6 +305,7 @@ fn enumerate<T: send>(Iter<T> source) -> Iter<(int, T)> {
     })
 }
 
+// Keep the first item and then every `stride`th item.
 fn step_by<T: send>(Iter<T> source, int stride) -> Iter<T> {
     Iter(|| {
         if stride == 0 { return none(); }
@@ -277,6 +314,7 @@ fn step_by<T: send>(Iter<T> source, int stride) -> Iter<T> {
     })
 }
 
+// Place a separator between consecutive values.
 fn intersperse<T: send>(Iter<T> source, T separator) -> Iter<T> {
     // Request the following value only when the separator is demanded.
     unfold((source, true, none::<T>()), |(cursor, initial, pending)| {
@@ -289,6 +327,7 @@ fn intersperse<T: send>(Iter<T> source, T separator) -> Iter<T> {
     })
 }
 
+// Include the first item that satisfies the predicate, then stop.
 fn take_until<T: send>(Iter<T> source, Mapper<T, bool> stop) -> Iter<T> {
     Iter(|| {
         let some((value, tail)) = source.next() else { return none(); };
@@ -297,6 +336,7 @@ fn take_until<T: send>(Iter<T> source, Mapper<T, bool> stop) -> Iter<T> {
     })
 }
 
+// Transform each item until the first `none()`.
 fn map_while<T: send, U: send>(Iter<T> source, Mapper<T, option<U>> transform) -> Iter<U> {
     Iter(|| {
         let some((value, tail)) = source.next() else { return none(); };
@@ -305,6 +345,7 @@ fn map_while<T: send, U: send>(Iter<T> source, Mapper<T, option<U>> transform) -
     })
 }
 
+// Call the observer just before yielding each item unchanged.
 fn inspect<T: send>(Iter<T> source, Mapper<T, unit> observe) -> Iter<T> {
     map(source, |item| { observe(item); item })
 }
@@ -326,6 +367,7 @@ fn pairwise<T: send>(Iter<T> source) -> Iter<(T, T)> {
     })
 }
 
+// Yield a list for each full window of the given width, advancing one item at a time.
 fn windows<T: send>(Iter<T> source, int width) -> Iter<list<T>> {
     unfold((source, list<T>()), |(cursor, saved)| {
         if width == 0 { return none(); }
@@ -340,6 +382,7 @@ fn windows<T: send>(Iter<T> source, int width) -> Iter<list<T>> {
     })
 }
 
+// Compute a key once per input and keep the first item each time the key changes.
 fn dedup_by<T: send, K: eq + send>(Iter<T> source, Mapper<T, K> key) -> Iter<T> {
     unfold((source, none::<K>()), |(cursor, previous)| {
         let mut rest = cursor;
@@ -352,10 +395,12 @@ fn dedup_by<T: send, K: eq + send>(Iter<T> source, Mapper<T, K> key) -> Iter<T> 
     })
 }
 
+// Keep the first item in each run of equal values.
 fn dedup<T: eq + send>(Iter<T> source) -> Iter<T> {
     dedup_by(source, |item| item)
 }
 
+// Alternate items, starting with the left stream.
 fn interleave<T: send>(Iter<T> left, Iter<T> right) -> Iter<T> {
     Iter(|| {
         let some((a, tail)) = left.next() else { return right.next(); };
@@ -363,10 +408,13 @@ fn interleave<T: send>(Iter<T> left, Iter<T> right) -> Iter<T> {
     })
 }
 
+// Read one item from each source, left first, and transform the pair.
 fn zip_with<T: send, U: send, V: send>(Iter<T> left, Iter<U> right, Mapper<(T, U), V> combine) -> Iter<V> {
     map(zip(left, right), combine)
 }
 
+// Continue while either source has a value. Each pair contains two options, with `none()` on an
+// exhausted side.
 fn zip_longest<T: send, U: send>(Iter<T> left, Iter<U> right) -> Iter<(option<T>, option<U>)> {
     unfold((some(left), some(right)), |(a, b)| {
         let mut first = none::<T>();
@@ -394,6 +442,7 @@ fn try_map<T: send, U: send, E: send>(Iter<T> source, Mapper<T, result<U, E>> tr
     })
 }
 
+// Yield the value from each `ok(some(value))` inside `ok`.
 fn try_filter_map<T: send, U: send, E: send>(Iter<T> source, Mapper<T, result<option<U>, E>> choose) -> Iter<result<U, E>> {
     Iter(|| {
         let mut rest = source;
@@ -408,6 +457,7 @@ fn try_filter_map<T: send, U: send, E: send>(Iter<T> source, Mapper<T, result<op
     })
 }
 
+// Apply a fallible predicate.
 fn try_filter<T: send, E: send>(Iter<T> source, Mapper<T, result<bool, E>> keep) -> Iter<result<T, E>> {
     try_filter_map(source, |item| {
         if keep(item)? { return ok(some(item)); }
@@ -415,6 +465,8 @@ fn try_filter<T: send, E: send>(Iter<T> source, Mapper<T, result<bool, E>> keep)
     })
 }
 
+// Collect a stream of results into a successful list, or return the first error without
+// requesting another item.
 fn try_collect<T: send, E: send>(mut Iter<result<T, E>> source) -> result<list<T>, E> {
     let mut values = list<T>();
     while let some((item, tail)) = source.next() {
@@ -424,6 +476,7 @@ fn try_collect<T: send, E: send>(mut Iter<result<T, E>> source) -> result<list<T
     ok(values)
 }
 
+// Visit items in order, returning the first error or `ok(())` on completion.
 fn try_for_each<T: send, E>(mut Iter<T> source, fn(T) -> result<unit, E> visit) -> result<unit, E> {
     while let some((item, tail)) = source.next() {
         visit(item)?;
@@ -432,6 +485,7 @@ fn try_for_each<T: send, E>(mut Iter<T> source, fn(T) -> result<unit, E> visit) 
     ok(())
 }
 
+// Call a visitor for every item in order.
 fn for_each<T: send>(mut Iter<T> source, fn(T) -> unit visit) {
     while let some((item, tail)) = source.next() {
         visit(item);
@@ -439,16 +493,19 @@ fn for_each<T: send>(mut Iter<T> source, fn(T) -> unit visit) {
     }
 }
 
+// Combine values from left to right, using the first as the accumulator.
 fn reduce<T: send>(Iter<T> source, fn(T, T) -> T combine) -> option<T> {
     let (first, rest) = source.next()?;
     some(fold(rest, first, combine))
 }
 
+// Use a fallible combiner and stop on the first error.
 fn try_reduce<T: send, E>(Iter<T> source, fn(T, T) -> result<T, E> combine) -> result<option<T>, E> {
     let some((first, rest)) = source.next() else { return ok(none()); };
     ok(some(try_fold(rest, first, combine)?))
 }
 
+// Return the first `some` result of the callback.
 fn find_map<T: send, U>(mut Iter<T> source, fn(T) -> option<U> select) -> option<U> {
     while let some((item, tail)) = source.next() {
         if let some(found) = select(item) { return some(found); }
@@ -457,6 +514,7 @@ fn find_map<T: send, U>(mut Iter<T> source, fn(T) -> option<U> select) -> option
     none()
 }
 
+// Return the zero-based index of the first match or `none()`.
 fn position<T: send>(mut Iter<T> source, fn(T) -> bool test) -> option<int> {
     let mut index = 0;
     while let some((item, tail)) = source.next() {
@@ -467,6 +525,7 @@ fn position<T: send>(mut Iter<T> source, fn(T) -> bool test) -> option<int> {
     none()
 }
 
+// Test equality with the given value, stopping at the first match.
 fn contains<T: send + eq>(mut Iter<T> source, T value) -> bool {
     while let some((item, tail)) = source.next() {
         if item == value { return true; }
@@ -475,6 +534,7 @@ fn contains<T: send + eq>(mut Iter<T> source, T value) -> bool {
     false
 }
 
+// Count matching items through the end of the stream without collecting them.
 fn count_if<T: send>(mut Iter<T> source, fn(T) -> bool test) -> int {
     let mut total = 0;
     while let some((item, tail)) = source.next() {
@@ -484,6 +544,7 @@ fn count_if<T: send>(mut Iter<T> source, fn(T) -> bool test) -> int {
     total
 }
 
+// Return the final item or `none()` for an empty source.
 fn last<T: send>(mut Iter<T> source) -> option<T> {
     let mut value = none::<T>();
     while let some((item, tail)) = source.next() {
@@ -493,6 +554,7 @@ fn last<T: send>(mut Iter<T> source) -> option<T> {
     value
 }
 
+// Read up to `amount` items into a list and return the list and remaining stream.
 fn split_at<T: send>(mut Iter<T> source, int amount) -> (list<T>, Iter<T>) {
     let mut front = list<T>();
     while list_len(front) < amount {
@@ -503,6 +565,8 @@ fn split_at<T: send>(mut Iter<T> source, int amount) -> (list<T>, Iter<T>) {
     (front, source)
 }
 
+// Preserve input order in two lists, placing matching items in the first and the rest in the
+// second.
 fn partition<T: send>(mut Iter<T> source, fn(T) -> bool test) -> (list<T>, list<T>) {
     let mut yes = list<T>();
     let mut no = list<T>();
@@ -513,6 +577,7 @@ fn partition<T: send>(mut Iter<T> source, fn(T) -> bool test) -> (list<T>, list<
     (yes, no)
 }
 
+// Consume a stream of pairs into two lists. Empty input produces two empty lists.
 fn unzip<T: send, U: send>(mut Iter<(T, U)> source) -> (list<T>, list<U>) {
     let mut first = list<T>();
     let mut second = list<U>();
@@ -524,6 +589,7 @@ fn unzip<T: send, U: send>(mut Iter<(T, U)> source) -> (list<T>, list<U>) {
     (first, second)
 }
 
+// Collect the first item for each distinct ordered key into a list.
 fn unique_by<T: send, K: ord>(mut Iter<T> source, fn(T) -> K key) -> list<T> {
     let mut keys = set<K>();
     let mut distinct = list<T>();
@@ -534,6 +600,7 @@ fn unique_by<T: send, K: ord>(mut Iter<T> source, fn(T) -> K key) -> list<T> {
     distinct
 }
 
+// Return the items with the lowest and highest ordered keys, or `none()` for an empty stream.
 fn minmax_by<T: send, K: ord>(Iter<T> source, fn(T) -> K key) -> option<(T, T)> {
     let (initial, rest) = source.next()?;
     let mut low = initial;

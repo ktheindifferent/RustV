@@ -12,11 +12,14 @@ copy struct Mapping(int start, int physical, int size, PageFlags flags, bool acc
 copy struct PageStats(int root, int physical_bits, int capacity, int tables, int small, int large,
     int huge, private int limit);
 
+// Check that bits 63 through 48 repeat bit 47.
 fn x64_canonical(int address) -> bool {
     let upper = address >> 47;
     upper == 0 || upper == 0x1ffff
 }
 
+// Choose writable, executable, user and global bits plus a page attribute table index from 0
+// through 7.
 fn x64_flags(bool writable, bool executable, bool user, bool global_page, int pat) -> option<PageFlags> {
     // A leaf cannot request write and execute together. Never retain
     // process-local user pages across switches as global translations.
@@ -29,12 +32,14 @@ fn x64_flags(bool writable, bool executable, bool user, bool global_page, int pa
     some(PageFlags(writable, executable, user, global_page, pat, bits))
 }
 
+// Extract permissions and the page-size-dependent PAT bits from a leaf entry.
 fn _x64_page_flags(int word, int level) -> option<PageFlags> {
     let high = if level == 0 { 7 } else { 12 };
     let pat = ((word >> 3) & 3) | (((word >> high) & 1) << 2);
     x64_flags(word & 2 != 0, word >> 63 == 0, word & 4 != 0, word & 256 != 0, pat)
 }
 
+// Return the page table level for a supported mapping size or the out-of-range sentinel.
 fn _x64_level(int size) -> int {
     if size == 4096 { return 0; }
     if size == 2097152 { return 1; }
@@ -42,30 +47,36 @@ fn _x64_level(int size) -> int {
     3
 }
 
+// Compute the bytes covered by one entry at this page table level.
 fn _x64_span(int level) -> int { 1 << (12 + 9 * level) }
 
+// Encode a leaf's physical address and page-size-specific permission and cache bits.
 fn _x64_leaf(int level, int physical, PageFlags flags) -> int {
     let pat = (flags.pat >> 2) & 1;
     let attrs = if level == 0 { pat << 7 } else { 128 | (pat << 12) };
     physical | flags.bits | attrs
 }
 
+// Check byte order, alignment, page count and physical address width for a page table workspace.
 fn _x64_shape(int bytes_count, int base, int bits) -> bool {
     native.little_endian() && bytes_count >= 8192 && bytes_count <= 1025 * 4096 &&
         bytes_count % 4096 == 0 && bits >= 32 && bits <= 52 &&
         base % 4096 == 0 && base <= (1 << bits) - bytes_count
 }
 
+// Read a page's packed 24-bit owner offset from the metadata page.
 fn _x64_owner(native.View view, int index) -> int {
     // The highest slot offset fits in 23 bits. An overlapping fourth
     // byte is always inside the metadata page and is masked off.
     native.u32(view, 32 + index * 3) & 0xffffff
 }
 
+// Store a page's parent slot offset in the three-byte ownership field.
 fn _x64_set_owner(native.Buffer space, int index, int owner) {
     put_uint(space, 32 + index * 3, owner, 3, true);
 }
 
+// Initialize 2 through 1025 whole 4 KiB pages on a little-endian host.
 fn x64_init(native.Buffer space, int base, int physical_bits) -> bool {
     let size = native.capacity(space);
     if !_x64_shape(size, base, physical_bits) { return false; }
@@ -78,6 +89,7 @@ fn x64_init(native.Buffer space, int base, int physical_bits) -> bool {
     true
 }
 
+// Validate the workspace header and reconstruct the page table geometry.
 fn _x64_info(native.View view) -> option<PageStats> {
     let size = native.length(view);
     if size < 8192 || !native.equal(native.slice(view, 0, 8), b"RVPTBL64") ||
@@ -88,6 +100,7 @@ fn _x64_info(native.View view) -> option<PageStats> {
     some(PageStats(base + 4096, bits, size / 4096 - 1, 0, 0, 0, 0, 1 << bits))
 }
 
+// Resolve a nonleaf entry to a child page after checking its flags, address and owner.
 fn _x64_child(native.View view, PageStats info, int slot, int word) -> int {
     // Non-leaves are permissive. Only the processor-set accessed bit
     // may vary. Leaves determine write, user and execute permissions.
@@ -99,6 +112,7 @@ fn _x64_child(native.View view, PageStats info, int slot, int word) -> int {
     child
 }
 
+// Follow page ownership toward the root to determine the level of a table.
 fn _x64_table_level(native.View view, PageStats info, int index) -> option<int> {
     let mut page = index;
     let mut level = 3;
@@ -113,10 +127,12 @@ fn _x64_table_level(native.View view, PageStats info, int index) -> option<int> 
     some(level)
 }
 
+// Extract the aligned physical address at the given mapping level.
 fn _x64_physical(PageStats info, int level, int word) -> int {
     word & (info.limit - _x64_span(level))
 }
 
+// Decode and validate the flags of a supported leaf mapping.
 fn _x64_read_flags(PageStats info, int level, int word) -> option<PageFlags> {
     if level > 2 { return none(); }
     let some(flags) = _x64_page_flags(word, level) else { return none(); };
@@ -127,6 +143,8 @@ fn _x64_read_flags(PageStats info, int level, int word) -> option<PageFlags> {
     some(flags)
 }
 
+// Check the page table tree and count table pages and mappings by size, returning `none()` for
+// malformed links or entries.
 fn x64_stats(native.View view) -> option<PageStats> {
     let some(header) = _x64_info(view) else { return none(); };
     let mut info = header;
@@ -154,10 +172,13 @@ fn x64_stats(native.View view) -> option<PageStats> {
     some(info)
 }
 
+// Locate the eight-byte slot selected by the virtual address at this table level.
 fn _x64_slot(int index, int level, int address) -> int {
     index * 4096 + ((address >> (12 + 9 * level)) & 511) * 8
 }
 
+// Read the mapping covering any byte address. The result includes the base of each page, flags
+// and access history.
 fn x64_walk(native.View view, int address) -> option<Mapping> {
     if !x64_canonical(address) { return none(); }
     let some(info) = _x64_info(view) else { return none(); };
@@ -179,11 +200,13 @@ fn x64_walk(native.View view, int address) -> option<Mapping> {
     }
 }
 
+// Translate a virtual byte address, including the offset within the mapped page.
 fn x64_translate(native.View view, int address) -> option<int> {
     let some(mapping) = x64_walk(view, address) else { return none(); };
     some(mapping.physical + (address - mapping.start))
 }
 
+// Check the mapping size, count, alignment and canonical virtual address interval.
 fn _x64_range(int start, int size, int count) -> bool {
     if _x64_level(size) > 2 || count == 0 || count > 524288 || start % size != 0 ||
         !x64_canonical(start) || count * size - 1 > ~start { return false; }
@@ -191,6 +214,7 @@ fn _x64_range(int start, int size, int count) -> bool {
     (start >> 47) == ((start + (count * size - 1)) >> 47)
 }
 
+// Reconstruct a flag set and require its encoded and decoded fields to agree.
 fn _x64_valid_flags(PageFlags flags) -> bool {
     x64_flags(flags.writable, flags.executable, flags.user, flags.global_page, flags.pat) == some(flags)
 }
@@ -212,18 +236,22 @@ fn _x64_probe(native.View view, PageStats info, int start, int target) -> int {
     _x64_slot(index, level, start)
 }
 
+// Find the next unowned workspace page starting at the supplied index.
 fn _x64_free_index(native.View view, int begin) -> int {
     let mut index = begin;
     while _x64_owner(view, index) != 0 { index += 1; }
     index
 }
 
+// Zero a new page table, record its owner and install the parent link.
 fn _x64_attach(native.Buffer space, PageStats info, int index, int slot) {
     native.fill_u8(space, index * 4096, 4096, 0);
     _x64_set_owner(space, index, slot);
     native.put_u64(space, slot, (info.root + (index - 1) * 4096) | 7);
 }
 
+// Map `count` consecutive virtual pages starting at `start` to consecutive physical pages
+// starting at `physical`.
 fn x64_map(native.Buffer space, int start, int physical, int size, int count, PageFlags flags) -> bool {
     if !_x64_range(start, size, count) || physical % size != 0 || !_x64_valid_flags(flags) {
         return false;
@@ -272,6 +300,7 @@ fn x64_map(native.Buffer space, int start, int physical, int size, int count, Pa
     true
 }
 
+// Require a leaf of the requested size at every virtual address in an interval.
 fn _x64_occupied(native.View view, PageStats info, int start, int size, int count) -> bool {
     for i in 0..count {
         let target = _x64_level(size);
@@ -283,6 +312,7 @@ fn _x64_occupied(native.View view, PageStats info, int start, int size, int coun
     true
 }
 
+// Replace the flags for a range of existing leaves.
 fn x64_protect(native.Buffer space, int start, int size, int count, PageFlags flags) -> bool {
     if !_x64_range(start, size, count) || !_x64_valid_flags(flags) { return false; }
     let view = native.view(space);
@@ -298,6 +328,7 @@ fn x64_protect(native.Buffer space, int start, int size, int count, PageFlags fl
     true
 }
 
+// Remove empty intermediate tables and clear their ownership links toward the root.
 fn _x64_prune(native.Buffer space, int page) {
     let view = native.view(space);
     let mut index = page;
@@ -312,6 +343,7 @@ fn _x64_prune(native.Buffer space, int page) {
     }
 }
 
+// Remove the requested leaves and return empty intermediate tables to the arena.
 fn x64_unmap(native.Buffer space, int start, int size, int count) -> bool {
     if !_x64_range(start, size, count) { return false; }
     let view = native.view(space);
@@ -347,6 +379,7 @@ fn x64_split(native.Buffer space, int start, int size) -> bool {
     true
 }
 
+// Coalesce 512 consecutive, equally protected mappings.
 fn x64_merge(native.Buffer space, int start, int size) -> bool {
     if !_x64_range(start, size, 1) || size == 4096 { return false; }
     let view = native.view(space);
@@ -379,6 +412,7 @@ fn _x64_identity(native.Buffer space, int start, int end, PageFlags flags) -> bo
     end > start && end % 4096 == 0 && x64_map(space, start, start, 4096, (end - start) / 4096, flags)
 }
 
+// Prepare an identity mapping for the current EFI image and its optional framebuffer.
 fn x64_boot_map(native.Buffer space, native.View boot, int ro, int rw, int record,
     int physical_bits) -> option<int> {
     let some(info) = boot_info(boot) else { return none(); };

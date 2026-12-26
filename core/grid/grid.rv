@@ -7,12 +7,14 @@ use std seq;
 eq struct Grid<T>(int width, int height, list<T> cells);
 copy ord struct Cell(int x, int y);
 
+// Check for positive dimensions and exactly one value per cell.
 fn valid<T>(Grid<T> board) -> bool {
     let n = list_len(board.cells);
     board.width != 0 && board.height != 0 &&
         n / board.width == board.height && n % board.width == 0
 }
 
+// Use an existing flat list and derive its height.
 fn from_cells<T>(int width, list<T> cells) -> result<Grid<T>> {
     let n = list_len(cells);
     if width == 0 || n == 0 || n % width != 0 {
@@ -21,6 +23,7 @@ fn from_cells<T>(int width, list<T> cells) -> result<Grid<T>> {
     ok(Grid(width, n / width, cells))
 }
 
+// Build a rectangle from a list of equally long rows.
 fn from_rows<T>(list<list<T>> rows) -> result<Grid<T>> {
     let some(first) = list_first(rows) else { return err("grid needs at least one row"); };
     let width = list_len(first);
@@ -40,31 +43,38 @@ fn generate<T>(int width, int height, fn(int, int) -> T make) -> result<Grid<T>>
     ok(Grid(width, height, cells))
 }
 
+// Start with the same value in every cell. The dimensions and allocation checks are the same as
+// for `grid.generate`.
 fn filled<T>(int width, int height, T value) -> result<Grid<T>> {
     generate(width, height, |_, _| value)
 }
 
+// Return `some(y * width + x)` when both coordinates are in bounds on a valid grid.
 fn index<T>(Grid<T> board, int x, int y) -> option<int> {
     if x >= board.width || y >= board.height || !valid(board) { return none(); }
     some(y * board.width + x)
 }
 
+// Return the coordinates of a flat list index.
 fn cell<T>(Grid<T> board, int i) -> option<Cell> {
     if i >= list_len(board.cells) || !valid(board) { return none(); }
     some(Cell(i % board.width, i / board.width))
 }
 
+// Read a value by column and row. Return `none()` outside the grid or if its shape is invalid.
 fn get<T>(Grid<T> board, int x, int y) -> option<T> {
     let i = index(board, x, y)?;
     some(board.cells[i])
 }
 
+// Return a grid with one replacement, or `none()` if that position is invalid.
 fn with_cell<T>(mut Grid<T> board, int x, int y, T value) -> option<Grid<T>> {
     let i = index(board, x, y)?;
     board.cells[i] = value;
     some(board)
 }
 
+// Replace each listed cell with one value.
 fn with_cells<T>(Grid<T> board, list<Cell> cells, T value) -> option<Grid<T>> {
     if !valid(board) { return none(); }
     for point in cells {
@@ -75,6 +85,7 @@ fn with_cells<T>(Grid<T> board, list<Cell> cells, T value) -> option<Grid<T>> {
     some(Grid(board.width, board.height, output))
 }
 
+// Stop at the first value for which the callback returns true.
 fn find<T>(Grid<T> board, fn(T) -> bool test) -> option<Cell> {
     if !valid(board) { return none(); }
     for i, item in board.cells {
@@ -83,26 +94,31 @@ fn find<T>(Grid<T> board, fn(T) -> bool test) -> option<Cell> {
     none()
 }
 
+// Return the coordinates of every matching value in row order.
 fn positions<T>(Grid<T> board, fn(T) -> bool test) -> list<Cell> {
     if !valid(board) { return list<Cell>(); }
     [for i, item in board.cells if test(item) { Cell(i % board.width, i / board.width) }]
 }
 
+// Read a row from left to right. Return `none()` for a missing row or an invalid grid.
 fn row<T>(Grid<T> board, int y) -> option<list<T>> {
     let start = index(board, 0, y)?;
     some(board.cells[start..start + board.width])
 }
 
+// Read a column from top to bottom. Return `none()` for a missing column or an invalid grid.
 fn column<T>(Grid<T> board, int x) -> option<list<T>> {
     index(board, x, 0)?;
     some([for y in 0..board.height { board.cells[y * board.width + x] }])
 }
 
+// Return all rows from top to bottom, each in left-to-right order.
 fn rows<T>(Grid<T> board) -> result<list<list<T>>> {
     if !valid(board) { return err("invalid grid"); }
     seq.chunks(board.cells, board.width)
 }
 
+// Return all columns from left to right, each in top-to-bottom order.
 fn columns<T>(Grid<T> board) -> result<list<list<T>>> {
     if !valid(board) { return err("invalid grid"); }
     ok([for x in 0..board.width {
@@ -153,6 +169,8 @@ fn neighbors4<T>(Grid<T> board, int x, int y) -> list<Cell> {
     found
 }
 
+// List valid edge neighbors followed by diagonals in top-left, top-right, bottom-left and
+// bottom-right order.
 fn neighbors8<T>(Grid<T> board, int x, int y) -> list<Cell> {
     let mut found = neighbors4(board, x, y);
     if list_len(found) < 2 { return found; }
@@ -171,11 +189,13 @@ fn neighbors8<T>(Grid<T> board, int x, int y) -> list<Cell> {
 // queue once, and every step back to the goal lowers the distance.
 eq struct Routes(Cell goal, Grid<int> distances);
 
+// Supply a grid of any cell type, a destination and a test that returns `true` for a wall.
 fn routes_for<T>(Grid<T> board, Cell goal, fn(T) -> bool blocked) -> option<Routes> {
     index(board, goal.x, goal.y)?;
     routes_to(Grid(board.width, board.height, seq.map(board.cells, blocked)), goal)
 }
 
+// Search a boolean grid with `true` for each wall.
 fn routes_to(Grid<bool> board, Cell goal) -> option<Routes> {
     let root = index(board, goal.x, goal.y)?;
     if board.cells[root] { return none(); }
@@ -198,6 +218,7 @@ fn routes_to(Grid<bool> board, Cell goal) -> option<Routes> {
     some(Routes(goal, Grid(board.width, board.height, distances)))
 }
 
+// Look up the fewest moves to the goal, counting each horizontal or vertical step as one.
 fn distance(Routes routes, Cell start) -> option<int> {
     let cost = get(routes.distances, start.x, start.y)?;
     if cost == ~0 { return none(); }
@@ -221,6 +242,7 @@ fn next_step(Routes routes, Cell start) -> option<Cell> {
     some(best)
 }
 
+// Collect the walk in order, including both endpoints.
 fn path(Routes routes, Cell start) -> option<list<Cell>> {
     index(routes.distances, start.x, start.y)?;
     let mut cells = [start];
@@ -281,6 +303,7 @@ fn regions<T: eq>(Grid<T> board) -> list<list<Cell>> {
     groups
 }
 
+// Replace the entire region with one value. Return `none()` for an invalid start.
 fn flood_fill<T: eq>(Grid<T> board, int x, int y, T value) -> option<Grid<T>> {
     if get(board, x, y)? == value { return some(board); }
     let mut cells = board.cells;
@@ -303,6 +326,7 @@ fn crop<T>(Grid<T> board, int x, int y, int width, int height) -> option<Grid<T>
     some(Grid(width, height, cells))
 }
 
+// Place a patch with its top left at `(x, y)`.
 fn paste<T>(Grid<T> board, int x, int y, Grid<T> patch) -> option<Grid<T>> {
     if !valid(board) || !valid(patch) || x >= board.width || y >= board.height
         || patch.width > board.width - x || patch.height > board.height - y { return none(); }
@@ -365,12 +389,15 @@ fn overlay<T>(Grid<T> board, i64 x, i64 y, Grid<T> patch, fn(T) -> bool paint) -
     ok(Grid(board.width, board.height, cells))
 }
 
+// Call `change(x, y, value)` in row order to build a grid of the same dimensions.
 fn map_indexed<T, U>(Grid<T> board, fn(int, int, T) -> U change) -> result<Grid<U>> {
     if !valid(board) { return err("invalid grid"); }
     let cells = seq.map_indexed(board.cells, |i, old| change(i % board.width, i / board.width, old));
     ok(Grid(board.width, board.height, cells))
 }
 
+// Combine corresponding cells in row order. Both grids must be valid and have matching widths
+// and heights.
 fn zip_with<T, U, V>(Grid<T> left, Grid<U> right, fn(T, U) -> V combine) -> result<Grid<V>> {
     if !valid(left) || !valid(right) { return err("invalid grid"); }
     if left.width != right.width || left.height != right.height {
@@ -391,6 +418,7 @@ fn flipped<T>(Grid<T> board, bool horizontal, bool vertical) -> result<Grid<T>> 
     })
 }
 
+// Exchange the axes of a valid grid. The value at `(x, y)` moves to `(y, x)`.
 fn transpose<T>(Grid<T> board) -> result<Grid<T>> {
     if !valid(board) { return err("invalid grid"); }
     generate(board.height, board.width, |x, y| board.cells[x * board.width + y])
