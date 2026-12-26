@@ -265,6 +265,11 @@ def check_package(package, all_lessons=False):
         if (sdk / "site").is_dir() or (sdk / "lantern-web").is_dir():
             check_playground(sdk, root)
         if (sdk / "lantern-engine").is_dir():
+            for font in ("NotoSansMono-LICENSE.txt", "LICENSE-fontdue"):
+                notice = sdk / "licenses" / font
+                source = sdk / "sources/lantern/assets/fonts" / font
+                if not notice.is_file() or (source.is_file() and notice.read_bytes() != source.read_bytes()):
+                    raise RuntimeError(f"missing or incorrect Lantern font notice: {font}")
             probe = Path(__file__).resolve().parents[1] / "tests/sdk/lantern.py"
             subprocess.run([sys.executable, probe, sdk], check=True)
         if (sdk / "lantern-web").is_dir():

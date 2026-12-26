@@ -21,6 +21,10 @@ for helper in ("cargo_build.py", "native_pack.py", "native_pack.rv", "native_lib
 licensed = sdk.lantern_package.verify(sdk.LOCAL / "lantern-engine", sdk.SOURCE)
 if revision == sdk.DEFAULT_REVISION:
     assert licensed and (sdk.SOURCE / "LICENSE").read_bytes() == (ROOT / "LICENSE").read_bytes()
+    for name in ("NotoSansMono-LICENSE.txt", "LICENSE-fontdue"):
+        source = sdk.SOURCE / "assets/fonts" / name
+        manual = ROOT / "docs/assets/fonts" / (name if name.endswith(".txt") else name + ".txt")
+        assert source.read_bytes() == manual.read_bytes()
     assert (sdk.SOURCE / "LICENSE").read_bytes() == subprocess.check_output(
         ["git", "-C", repo, "show", f"{revision}:LICENSE"])
     lock = subprocess.check_output(["git", "-C", repo, "show", f"{revision}:Cargo.lock"])

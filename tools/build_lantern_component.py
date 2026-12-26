@@ -54,7 +54,8 @@ def assemble(kit, host, repository, stage, work):
     add_notices(stage, workspaces=("build/lantern-src", "web"))
     if not upstream:
         shutil.copy2(sdl_source / "bindings/License.sdl3-sys.md", stage / "licenses")
-    shutil.copy2(ROOT / "docs/assets/fonts/NotoSansMono-LICENSE.txt", stage / "licenses")
+    for font in ("NotoSansMono-LICENSE.txt", "LICENSE-fontdue"):
+        shutil.copy2(desktop.SOURCE / "assets/fonts" / font, stage / "licenses")
     shutil.copy2(ROOT / "LICENSE", stage)
     shutil.copy2(ROOT / "VERSION", stage)
 

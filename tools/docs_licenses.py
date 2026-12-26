@@ -44,6 +44,9 @@ def write_notices(compiled, package_dir="playground"):
         entries.append("LanternEngine pixel font and interface glyphs\n"
                        f"Noto Sans Mono    SIL Open Font License 1.1\n"
                        f"noto-sans-mono-bitmap 0.3.2    MIT\nNotoSansMono-LICENSE.txt [{font}]")
+        outlines = add_text(texts, (ROOT / "docs/assets/fonts/LICENSE-fontdue.txt").read_text())
+        entries.append("LanternEngine outline text, adapted from fontdue 0.9.4    MIT\n"
+                       f"LICENSE-fontdue.txt [{outlines}]")
     for package in sorted(metadata["packages"], key=lambda p: (p["name"], p["version"])):
         if not package["source"]:
             continue

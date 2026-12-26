@@ -73,7 +73,8 @@ with tempfile.TemporaryDirectory(prefix="Lantern games ") as tmp:
             assert archive.read("SDL-LICENSE.txt") == (ROOT / "stdlib/sdl/LICENSE.txt").read_bytes()
             assert archive.read("SDL-rotate-LICENSE.txt") == (ROOT / "stdlib/sdl/LICENSE.rotate.txt").read_bytes()
             assert archive.read("SDL-yuv2rgb-LICENSE.txt") == (ROOT / "stdlib/sdl/LICENSE.yuv2rgb.txt").read_bytes()
-            assert b"fontdue" in archive.read("third-party.txt")
+            notices = archive.read("third-party.txt")
+            assert b"adapted from fontdue 0.9.4" in notices and b"Joe C (mooman219)" in notices
             assert b"GNU GENERAL PUBLIC LICENSE" in archive.read("RustV-LICENSE.txt")
         return wasm
 

@@ -131,6 +131,8 @@ if lantern:
     for name in rustv_sdl.direct_files(sdl_source):
         files["sources/rustv-sdl/" + name] = sdl_source / name
     files["licenses/License.sdl3-sys.md"] = sdl_source / "bindings/License.sdl3-sys.md"
+    for font in ("NotoSansMono-LICENSE.txt", "LICENSE-fontdue"):
+        files["licenses/" + font] = engine_tree / "assets/fonts" / font
     for library in [visual / "REVISION", visual / "NOTICE", visual / "SDL",
                     *visual.glob("*.rlib"), *visual.glob("*.so")]:
         files[f"lantern-engine/{library.name}"] = library

@@ -22,6 +22,13 @@ uses the RustV codec entry points for PNG, JPEG and WebP. The standalone
 linker in `bootstrap/synchronous.rs` must only look up the SDL binding
 beside the engine. Keep the separate asynchronous SDK PNG tests above.
 
+The engine's RustV outline modules replace fontdue and ttf-parser. Keep
+the compatibility notice in `docs/assets/fonts/LICENSE-fontdue.txt` equal to
+the pinned engine's `assets/fonts/LICENSE-fontdue`. Check the sources with
+`python3 tests/sdk/lantern_build.py stdlib/lantern`. The component and Linux
+packagers use notices from the engine export. The web packager takes the
+matching manual copy so the docs still build without submodules.
+
 Refresh `web/Cargo.lock` after exporting the engine and generating the
 web worker. Verify both the web and graphics locks with
 `python3 tests/sdk/vendor_sources.py`. Keep the two independent

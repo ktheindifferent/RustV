@@ -581,6 +581,8 @@ The `width` field controls word wrapping in pixels. Zero disables wrapping. A po
 
 For a proportional font from a file, follow [Draw a proportional label in a cell](api/lantern.md#draw-a-proportional-label-in-a-cell) with the native Lantern SDK. Measure the text with `lantern.font_measure` before drawing. Its width tells you how much room to reserve, even if `lantern.font_draw` clips the visible text to a smaller cell.
 
+The renderer reads simple and composite TrueType outlines, CFF 1 paths and the first face of a collection. It keeps up to 8,192 masks or 16 MiB of coverage per font stack. Reuse the font between frames. The first face sets the baseline. Later faces supply missing characters. This is per-character layout without bidirectional reordering, script shaping or CFF2 variation support.
+
 ## Open a window
 
 The [window example](../examples/lantern/window.rv) draws a marker you can drag or steer with the keyboard or a gamepad. Use `lantern.window(title, width, height)` to create settings. Set `scale`, `fps`, `fullscreen` and `text_input` on a mutable local. Defaults are 1, 60, false and false. Set `capture_mouse` for relative movement. Sound is opt-in with `audio` and the initial `volume` is 0.7. Call `lantern.run(settings, initial_state, update)` from the main thread. Only one window loop may run at a time.
