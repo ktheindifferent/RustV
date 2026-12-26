@@ -1,0 +1,213 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std autodiff as ad;
+use std tensor as t;
+use std math;
+use std test;
+
+// Build the same operation as a chain of views and directly over the
+// input indices. The repeated rows must reduce to one source gradient.
+fn test_graph_window() -> result<unit> {
+    trials(|n| {
+        let width = 1+draw(n,1)%11;
+        let rows = 1+draw(n,2)%5;
+        let start = draw(n,3)%width;
+        let end = start+1+draw(n,4)%(width-start);
+        let stride = if n==0 { MAX_INT } else { 1+draw(n,5)%4 };
+        let cols = 1+(end-start-1)/stride;
+        let input = t.create([width],[for j in 0..width { math.real(3*j+2) }])?;
+        let seed = [for j in 0..rows*cols { math.real(j+1) }];
+        let up = t.create([rows,cols],seed)?;
+        let cap = rows*width*8;
+        let mut graph = ad.graph(["x"])?;
+        graph = ad.view_broadcast(graph,"rows","x",[rows,width],cap)?;
+        graph = ad.view_slice(graph,"crop","rows",1,start,end,stride,cap)?;
+        graph = ad.view_reverse(graph,"out","crop",1,rows*cols*8)?;
+        let pass = ad.run(graph,map["x" => input],"out")?;
+        let gradients = ad.backward(pass,up)?;
+        let wide = t.view_broadcast(t.view(input),[rows,width])?;
+        let window = t.view_reverse(t.view_slice(wide,1,start,end,stride)?,1)?;
+        let mut output = list<f64>();
+        let mut expected = [for _ in 0..width { 0f64 }];
+        for i in 0..rows*cols {
+            let at = start+(cols-1-i%cols)*stride;
+            push(output,math.real(3*at+2));
+            expected[at] += seed[i];
+        }
+        test.expect(ad.output(pass)==t.materialize(window,cap)? && t.data(ad.output(pass))==output,
+                    "forward window order");
+        let slope = ad.gradient(gradients,"x")?;
+        test.expect(slope==t.view_backward(window,up,width*8)? &&
+                    slope==t.create([width],expected)?,"broadcast and stride reduction");
+        ok(())
+    })
+}
+
+// Build an unsorted pattern with a duplicate, an empty row, a repeated
+// source and a coefficient that is zero at the current step.
+fn test_graph_sparse_linear() -> result<unit> {
+    trials(|n| {
+        let matrix = t.sparse(3,3,[t.Entry(2,0,2f64), t.Entry(0,2,3f64),
+            t.Entry(0,0,4f64), t.Entry(2,0,-1f64)])?;
+        let initial = t.sparse_weights(matrix)?;
+        test.expect(t.data(initial)==[4f64,3f64,1f64],"canonical stored weight order");
+        let left = math.real(draw(n,0)%17)-8f64;
+        let right = math.real(draw(n,1)%11)-5f64;
+        let w = t.create([3],[left,0f64,right])?;
+        let x = t.create([3,2],[1f64,2f64,3f64,4f64,5f64,6f64])?;
+        let g = t.create([3,2],[3f64,4f64,9f64,8f64,1f64,-2f64])?;
+        let inputs = map["w" => w,"x" => x];
+        let mut graph = ad.graph(["w","x"])?;
+        graph = ad.sparse_linear(graph,"out",matrix,"w","x",72)?;
+        let pass = ad.train(graph,inputs,"out",n)?;
+        let expected = t.create([3,2],[left,2f64*left,0f64,0f64,right,2f64*right])?;
+        test.expect(ad.output(pass)==expected &&
+                    t.sparse_linear(matrix,w,t.view(x),48)?==expected,"replacement weights");
+        let slope = ad.backward(pass,g)?;
+        let (dw,dx) = t.sparse_linear_backward(matrix,w,t.view(x),g,72)?;
+        test.expect(ad.gradient(slope,"w")?==dw && t.data(dw)==[11f64,39f64,-3f64],
+                    "nonzero derivative at a zero coefficient");
+        test.expect(ad.gradient(slope,"x")?==dx && t.data(dx)==
+            [3f64*left+right,4f64*left-2f64*right,0f64,0f64,0f64,0f64],"shared source slopes");
+        graph = ad.sparse_matmul(graph,"fixed",matrix,"x",48)?;
+        let fixed = ad.run(graph,map["x" => x],"fixed")?;
+        let (values,features) = t.sparse_backward(matrix,t.view(x),g,72)?;
+        test.expect(values==t.data(dw) && ad.output(fixed)==t.sparse_matmul(matrix,t.view(x),48)? &&
+                    ad.gradient(ad.backward(fixed,g)?,"x")?==features,"fixed feature derivative");
+        test.expect(t.sparse_weights(matrix)?==initial,"pattern was mutated");
+        ok(())
+    })
+}
+
+// A coefficient starting at exactly zero must receive a slope, take a
+// real optimizer step and retain its moment history across a checkpoint.
+fn test_graph_sparse_fit() -> result<unit> {
+    trials(|n| {
+        let matrix = t.sparse(1,1,[t.Entry(0,0,1f64)])?;
+        let mut graph = ad.graph(["weights","features","target"])?;
+        graph = ad.sparse_linear(graph,"out",matrix,"weights","features",16)?;
+        graph = ad.mean_squared_error(graph,"loss","out","target")?;
+        let value = math.real(1+n%9);
+        let mut data = map["weights" => t.filled([1],0f64)?];
+        let start = ad.adam(data)?;
+        put(data,"features",t.filled([1,1],value)?);
+        put(data,"target",t.filled([1,1],2f64*value)?);
+        let first = ad.train(graph,data,"loss",n)?;
+        let step = ad.step(start,ad.gradients(first)?,0.125f64,0f64)?;
+        let restored = ad.resume(ad.checkpoint(step)?)?;
+        let updated = option_ok_or(map_get(ad.parameters(step),"weights"),"missing update")?;
+        test.expect(t.data(updated)[0]>0f64 && ad.updates(restored)==1,"zero edge could not train");
+        put(data,"weights",updated);
+        let second = ad.train(graph,data,"loss",n)?;
+        let derivatives = ad.gradients(second)?;
+        test.expect(t.data(ad.output(second))[0]<t.data(ad.output(first))[0],"loss did not decrease");
+        test.expect(ad.step(step,derivatives,0.125f64,0f64)?==ad.step(restored,derivatives,0.125f64,0f64)?,
+                    "sparse optimizer checkpoint changed next update");
+        test.expect(is_err(ad.step(start,derivatives,0.125f64,0f64)),"stale coefficient snapshot");
+        ok(())
+    })
+}
+
+// A cropped output may fit when its full input gradient cannot. Check
+// both sides of the byte budget before and after expanding an axis.
+fn test_graph_window_limits() -> result<unit> {
+    trials(|n| {
+        let width = 2+n%12;
+        let plan = ad.graph(["x"])?;
+        let x = t.filled([width],2f64)?;
+        let inputs = map["x" => x];
+        test.expect(is_err(ad.view_slice(plan,"c","x",0,0,width,0,128)) &&
+                    is_err(ad.view_slice(plan,"c","x",0,width,width,1,128)) &&
+                    is_err(ad.view_reverse(plan,"r","x",32,128)),"invalid range");
+        let invalid = ad.view_slice(plan,"c","x",0,0,width+1,1,128)?;
+        test.expect(is_err(ad.run(invalid,inputs,"c")),"out of range");
+        let crop = ad.view_slice(plan,"c","x",0,0,1,1,width*8-1)?;
+        let pass = ad.run(crop,inputs,"c")?;
+        test.expect(is_err(ad.backward(pass,t.filled([1],1f64)?)),"full input slope budget");
+        let reverse = ad.view_reverse(plan,"r","x",0,width*8-1)?;
+        test.expect(is_err(ad.run(reverse,inputs,"r")),"reverse result budget");
+        test.expect(is_err(ad.view_broadcast(plan,"b","x",[width,0],MAX_INT)) &&
+                    is_err(ad.view_broadcast(plan,"b","x",[MAX_INT,width],MAX_INT)) &&
+                    is_err(ad.view_broadcast(plan,"b","x",[2,width],width*16-1)),"broadcast budget");
+        let invalid_shape = ad.view_broadcast(plan,"b","x",[width+1],MAX_INT)?;
+        test.expect(is_err(ad.run(invalid_shape,inputs,"b")),"incompatible broadcast");
+        ok(())
+    })
+}
+
+// Check rank, budget and finite derivatives. Do not form a weight slope
+// when the matrix is constant and the feature derivative is well-defined.
+fn test_graph_sparse_limits() -> result<unit> {
+    trials(|n| {
+        let graph = ad.graph(["w","x"])?;
+        let empty = t.sparse(1,1,list<t.Entry>())?;
+        let matrix = t.sparse(1,1,[t.Entry(0,0,1e-200f64)])?;
+        let x = t.filled([1,1],1e200f64)?;
+        let w = t.sparse_weights(matrix)?;
+        let seed = t.filled([1,1],1e200f64)?;
+        let inputs = map["x" => x,"w" => w];
+        test.expect(is_err(t.sparse_weights(empty)) &&
+                    is_err(ad.sparse_linear(graph,"y",empty,"w","x",32)),"empty layout");
+        test.expect(is_err(t.sparse_linear(matrix,x,t.view(x),8)) &&
+                    is_err(t.sparse_linear_backward(matrix,x,t.view(x),seed,16)),"weight vector rank");
+        test.expect(is_err(t.sparse_linear(matrix,w,t.view(x),n%8)) &&
+                    is_err(t.sparse_linear_backward(matrix,w,t.view(x),seed,8+n%8)),"sparse budget");
+        let fixed = ad.sparse_matmul(graph,"y",matrix,"x",8)?;
+        let pass = ad.run(fixed,inputs,"y")?;
+        let dx = ad.gradient(ad.backward(pass,seed)?,"x")?;
+        test.expect(math.abs64(t.data(dx)[0]-1f64)<1e-12f64,"unused weight derivative");
+        let trained = ad.sparse_linear(graph,"y",matrix,"w","x",16)?;
+        let trace = ad.run(trained,inputs,"y")?;
+        test.expect(is_err(ad.backward(trace,seed)),"nonfinite weight derivative");
+        test.expect(is_err(t.sparse_linear(matrix,t.filled([1],1e200f64)?,t.view(x),8)),
+                    "nonfinite output");
+        ok(())
+    })
+}
+
+// Independent scalar objective for a two-row message pass. Index one
+// of x is skipped. Reuse the edge output twice before contracting it.
+fn edge_score(list<f64> x, list<f64> w) -> f64 {
+    let shared = w[0]+w[1];
+    let first = shared*x[2];
+    let second = shared*x[0];
+    let third = w[2]*x[2];
+    let fourth = w[2]*x[0];
+    first*first-2f64*second*second+3f64*third*third+fourth*fourth
+}
+
+// Central differences are exact here. Inputs, increments and every
+// intermediate in this quadratic objective are small binary fractions.
+fn test_graph_sparse_differences() -> result<unit> {
+    trials(|n| {
+        let pattern = t.sparse(2,2,[t.Entry(0,0,1f64),t.Entry(0,1,1f64),t.Entry(1,0,1f64)])?;
+        let mut graph = ad.graph(["features","weights"])?;
+        graph = ad.view_slice(graph,"crop","features",0,0,3,2,24)?;
+        graph = ad.view_reverse(graph,"flip","crop",0,16)?;
+        graph = ad.view_broadcast(graph,"pair","flip",[2,2],32)?;
+        graph = ad.sparse_linear(graph,"sum",pattern,"weights","pair",56)?;
+        graph = ad.multiply(graph,"square","sum","sum")?;
+        let x = [for i in 0..3 { (math.real(draw(n,i)%33)-16f64)/4f64 }];
+        let w = [for i in 3..6 { (math.real(draw(n,i)%33)-16f64)/4f64 }];
+        let inputs = map["features" => t.create([3],x)?,"weights" => t.create([3],w)?];
+        let trace = ad.run(graph,inputs,"square")?;
+        let seed = t.create([2,2],[1f64,-2f64,3f64,1f64])?;
+        let slopes = ad.backward(trace,seed)?;
+        let dx = t.data(ad.gradient(slopes,"features")?);
+        let dw = t.data(ad.gradient(slopes,"weights")?);
+        let h = 1f64/1024f64;
+        for i in 0..3 {
+            let mut plus = x;
+            let mut minus = x;
+            plus[i] += h;
+            minus[i] -= h;
+            let feature = (edge_score(plus,w)-edge_score(minus,w))/(2f64*h);
+            plus = w;
+            minus = w;
+            plus[i] += h;
+            minus[i] -= h;
+            let edge = (edge_score(x,plus)-edge_score(x,minus))/(2f64*h);
+            test.expect(dx[i]==feature && dw[i]==edge,"sparse graph central difference");
+        }
+        ok(())
+    })
+}

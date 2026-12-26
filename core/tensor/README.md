@@ -9,6 +9,7 @@ Compute with tensors. Import with `use std tensor;`.
 | Arrange a batch | `tensor.from_rows`, `tensor.shape`, `tensor.rank` |
 | Crop a batch without copying pixels | `tensor.view`, `tensor.view_slice`, `tensor.materialize`, `tensor.view_backward` |
 | Aggregate sparse features | `tensor.sparse`, `tensor.sparse_matmul`, `tensor.sparse_backward` |
+| Keep trainable sparse weights | `tensor.sparse_weights`, `tensor.sparse_linear`, `tensor.sparse_linear_backward` |
 | Look up embeddings | `tensor.create`, `tensor.gather`, `tensor.slice` |
 | Apply a calibration | `tensor.filled`, `tensor.broadcast`, `tensor.add` |
 | Classify a batch | `tensor.matmul`, `tensor.layer_norm`, `tensor.softmax` |
@@ -28,10 +29,10 @@ The [SDK adapter](../../stdlib/modules/tensor.rs) links the implementation to th
 
 ## Tests
 
-[`stdlib.tensor`](../../tests/contracts/stdlib/tensor.rv) · [`stdlib.tensor_views`](../../tests/contracts/stdlib/tensor_views.rv) · [`stdlib.tensor_sparse`](../../tests/contracts/stdlib/tensor_sparse.rv) · [`stdlib.tensor_quantized`](../../tests/contracts/stdlib/tensor_quantized.rv) · [`stdlib.quantized`](../../tests/contracts/stdlib/quantized.rv)
+[`stdlib.tensor`](../../tests/contracts/stdlib/tensor.rv) · [`stdlib.tensor_views`](../../tests/contracts/stdlib/tensor_views.rv) · [`stdlib.tensor_sparse`](../../tests/contracts/stdlib/tensor_sparse.rv) · [`stdlib.autodiff_sparse`](../../tests/contracts/stdlib/autodiff_sparse.rv) · [`stdlib.tensor_quantized`](../../tests/contracts/stdlib/tensor_quantized.rv) · [`stdlib.quantized`](../../tests/contracts/stdlib/quantized.rv)
 
 Run from the repository root after building stage 2.
 
 ```sh
-python3 tools/contracts.py stdlib.tensor stdlib.tensor_views stdlib.tensor_sparse stdlib.tensor_quantized stdlib.quantized --stage 2
+python3 tools/contracts.py stdlib.tensor stdlib.tensor_views stdlib.tensor_sparse stdlib.autodiff_sparse stdlib.tensor_quantized stdlib.quantized --stage 2
 ```

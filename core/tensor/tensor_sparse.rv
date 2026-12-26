@@ -118,6 +118,26 @@ fn sparse_dense(Sparse matrix, int max_bytes) -> result<Tensor> {
 // without materializing either input. Visit stored edges only. The order
 // within each output sum is the same as a dense row-by-column product.
 fn sparse_matmul(Sparse matrix, View features, int max_bytes) -> result<Tensor> {
+    _sparse_product(matrix,matrix.values,features,max_bytes)
+}
+
+// Capture the original values in sparse_entries order. A tensor needs a
+// positive extent, so a matrix without any edges has no trainable vector.
+fn sparse_weights(Sparse pattern) -> result<Tensor> {
+    if nonzeros(pattern)==0 { return err("sparse weights require at least one stored edge"); }
+    ok(Tensor([nonzeros(pattern)],pattern.values))
+}
+
+// Apply a replacement coefficient per stored edge, including exact zeros.
+// The matrix fixes the coordinates only. Updating the coefficients must not
+// remove a parameter from the next training step or reorder optimizer state.
+fn sparse_linear(Sparse pattern, Tensor weights, View features, int max_bytes) -> result<Tensor> {
+    if weights.dims!=[nonzeros(pattern)] { return err("expected one sparse weight per stored edge"); }
+    _sparse_product(pattern,weights.values,features,max_bytes)
+}
+
+// Both fixed and trainable products use the same row and stride traversal.
+fn _sparse_product(Sparse matrix, list<f64> coefficients, View features, int max_bytes) -> result<Tensor> {
     if list_len(features.dims)!=2 || features.dims[0]!=matrix.columns {
         return err("sparse product needs one feature row per column");
     }
@@ -131,7 +151,7 @@ fn sparse_matmul(Sparse matrix, View features, int max_bytes) -> result<Tensor> 
         for i in matrix.starts[row]..matrix.starts[row+1] {
             let start = features.base+_view_delta(matrix.columns,features.steps[0],
                 features.reversed[0],matrix.indices[i]);
-            let weight = matrix.values[i];
+            let weight = coefficients[i];
             for j in 0..width {
                 let pos = start+_view_delta(width,features.steps[1],features.reversed[1],j);
                 values[row*width+j] += weight*features.source.values[pos];
@@ -145,6 +165,22 @@ fn sparse_matmul(Sparse matrix, View features, int max_bytes) -> result<Tensor> 
 // the original dense feature storage. A single walk over the stored edges
 // accumulates both derivatives. No full adjacency matrix is allocated.
 fn sparse_backward(Sparse matrix, View features, Tensor upstream, int max_bytes)
+    -> result<(list<f64>,Tensor)> {
+    _sparse_derivatives(matrix,matrix.values,features,upstream,max_bytes)
+}
+
+// Return derivatives in weight and original feature-storage order. Zero
+// coefficients contribute no feature slope, but their weight slopes can
+// be nonzero. The byte budget covers both returned tensors together.
+fn sparse_linear_backward(Sparse pattern, Tensor weights, View features, Tensor upstream, int max_bytes)
+    -> result<(Tensor,Tensor)> {
+    if weights.dims!=[nonzeros(pattern)] { return err("expected one sparse weight per stored edge"); }
+    let (values,slopes) = _sparse_derivatives(pattern,weights.values,features,upstream,max_bytes)?;
+    ok((Tensor(weights.dims,values),slopes))
+}
+
+// Walk the original pattern even when a replacement coefficient is zero.
+fn _sparse_derivatives(Sparse matrix, list<f64> coefficients, View features, Tensor upstream, int max_bytes)
     -> result<(list<f64>,Tensor)> {
     if list_len(features.dims)!=2 || features.dims[0]!=matrix.columns ||
        upstream.dims!=[matrix.rows,features.dims[1]] {
@@ -165,7 +201,7 @@ fn sparse_backward(Sparse matrix, View features, Tensor upstream, int max_bytes)
                 let pos = start+_view_delta(width,features.steps[1],features.reversed[1],j);
                 let g = upstream.values[row*width+j];
                 dot += g*features.source.values[pos];
-                slopes[pos] += g*matrix.values[i];
+                slopes[pos] += g*coefficients[i];
             }
             if !math.finite64(dot) { return err("nonfinite sparse weight gradient"); }
             push(weights,dot);

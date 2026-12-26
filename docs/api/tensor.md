@@ -217,6 +217,48 @@ Multiply a sparse matrix by a rank-two view with one feature row per input colum
 
 Given a derivative with the exact shape of the product, return a pair. The list contains derivatives for stored weights in `tensor.sparse_entries` order. The tensor gives derivatives for the original dense storage behind the feature view. A removed zero has no weight slot. This uses the same work bound as the forward pass and rejects nonfinite gradients. Include both returned payloads in `max_bytes`.
 
+## Keep trainable sparse weights
+
+Use the coordinates of a sparse matrix as a fixed network layout. Each stored edge has one independently trainable value. Initializing or updating a coefficient to zero keeps that edge available for the next update.
+
+```rustv playground
+use std tensor as t;
+
+fn main() -> result<unit> {
+    let layout = t.sparse(2,2,[t.Entry(1,0,2f64),t.Entry(0,1,1f64)])?;
+    let initial = t.sparse_weights(layout)?;
+    let features = t.view(t.from_rows([[3f64],[5f64]])?);
+    let weights = t.create([2],[0f64,t.data(initial)[1]])?;
+    let out = t.sparse_linear(layout,weights,features,16)?;
+    let seed = t.filled([2,1],1f64)?;
+    let (dw,dx) = t.sparse_linear_backward(layout,weights,features,seed,32)?;
+    if t.data(out) != [0f64,6f64] || t.data(dw) != [5f64,3f64] ||
+       t.data(dx) != [2f64,0f64] { return err("unexpected sparse result"); }
+    print(f"first prediction {t.data(out)[0]:.0}");
+    print(f"first weight gradient {t.data(dw)[0]:.0}");
+    ok(())
+}
+```
+
+```text
+first prediction 0
+first weight gradient 5
+```
+
+The first coefficient contributes zero to the prediction. Its gradient is five, the feature it would multiply. [Use the same layout in a training graph](autodiff.md#train-sparse-connections).
+
+### `tensor.sparse_weights`
+
+Return a one-dimensional tensor of coefficients in `tensor.sparse_entries` order. At construction, duplicate coordinates combine and zeros disappear. Use a nonempty pattern. If an edge should start at zero, give it a nonzero entry in the pattern and pass a zero in the separate weight vector.
+
+### `tensor.sparse_linear`
+
+Multiply features by replacement weights at the supplied coordinates. Pass exactly one value per stored coordinate in a rank-one tensor. The feature view has one row per column of the pattern. The result has one row per row of the pattern. The byte budget applies to the output, with the same operation limits as `tensor.sparse_matmul`.
+
+### `tensor.sparse_linear_backward`
+
+Pass the pattern, current weights, feature view and a derivative shaped like the prediction. Return a pair containing the coefficient gradient and the gradient of the **original** feature tensor. Repeated view positions accumulate. Allow eight bytes for every stored edge and every original feature value combined. A shape mismatch, budget violation or nonfinite derivative fails the call.
+
 ## Look up embeddings
 
 Use token numbers to select rows. Repeated tokens pick the same vector. Split the result and join it again on the sequence axis.

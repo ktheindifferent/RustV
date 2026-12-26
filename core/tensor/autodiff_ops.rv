@@ -423,6 +423,72 @@ fn _sparse(tensor.Tensor logits, tensor.Tensor labels, tensor.Tensor upstream) -
     tensor.create(dims, dx)
 }
 
+// Record a nonempty half-open strided slice. A trace materializes only the
+// selected result. A reverse pass scatters its slopes into the input shape.
+fn view_slice(Graph plan, text name, text input, int axis, int start, int end, int step, int max_bytes)
+    -> result<Graph> {
+    if axis >= 32 || step == 0 || start >= end || end > 16777216 {
+        return err("invalid tensor view range");
+    }
+    _add(plan,name,_Op::Slice,[input],[max_bytes,axis,start,end,step],0f64)
+}
+
+// Flip an axis and undo the same reversal when accumulating derivatives.
+fn view_reverse(Graph plan, text name, text input, int axis, int max_bytes) -> result<Graph> {
+    if axis >= 32 { return err("invalid tensor axis"); }
+    _add(plan,name,_Op::Reverse,[input],[max_bytes,axis],0f64)
+}
+
+// Expand compatible singleton or missing axes. Each repeated input
+// receives the sum of every corresponding upstream derivative.
+fn view_broadcast(Graph plan, text name, text input, list<int> dims, int max_bytes) -> result<Graph> {
+    if list_len(dims)>32 { return err("tensor rank exceeds 32"); }
+    let mut count = 1;
+    for dim in dims {
+        if dim==0 || dim>16777216/count { return err("invalid broadcast dimensions"); }
+        count *= dim;
+    }
+    if count>max_bytes/8 { return err("dense tensor exceeds output byte budget"); }
+    let mut args = [max_bytes];
+    list_extend(args,dims);
+    _add(plan,name,_Op::Broadcast,[input],args,0f64)
+}
+
+// Rebuild a view from the recorded input. Forward and backward passes
+// share all dimension checks, stride calculations and offsets.
+fn _window(_Node node, tensor.Tensor input) -> result<tensor.View> {
+    let view = tensor.view(input);
+    let opts = node.args;
+    if node.op==_Op::Slice { return tensor.view_slice(view,opts[1],opts[2],opts[3],opts[4]); }
+    if node.op==_Op::Reverse { return tensor.view_reverse(view,opts[1]); }
+    tensor.view_broadcast(view,opts[1..])
+}
+
+// Save the node as a dense tensor so downstream operations can use it
+// without a special representation. Bound its own payload before copying.
+fn _materialize(_Node node, tensor.Tensor input) -> result<tensor.Tensor> {
+    tensor.materialize(_window(node,input)?,node.args[0])
+}
+
+// Aggregate graph features using constant sparse coefficients. Only
+// features receive a gradient, including when a column feeds many rows.
+fn sparse_matmul(Graph plan, text name, tensor.Sparse matrix, text features, int max_bytes) -> result<Graph> {
+    _record(plan,name,_Op::Neighbors,[features],[max_bytes],0f64,some(matrix))
+}
+
+// Train one coefficient per stored edge without changing its position.
+// Weights are supplied by the named node, replacing the pattern's values.
+fn sparse_linear(Graph plan, text name, tensor.Sparse pattern, text weights, text features, int max_bytes)
+    -> result<Graph> {
+    if tensor.nonzeros(pattern)==0 { return err("sparse weights require at least one stored edge"); }
+    _record(plan,name,_Op::Weighted,[weights,features],[max_bytes],0f64,some(pattern))
+}
+
+// Recover the immutable coordinates shared between both directions.
+fn _pattern(_Node node) -> result<tensor.Sparse> {
+    option_ok_or(node.pattern,"missing sparse graph pattern")
+}
+
 // Dispatch the graph node's reverse operation with its upstream derivative.
 fn _pull(_Node node, list<tensor.Tensor> args, tensor.Tensor out,
     tensor.Tensor upstream, option<int> seed) -> result<list<tensor.Tensor>> {
@@ -436,6 +502,20 @@ fn _pull(_Node node, list<tensor.Tensor> args, tensor.Tensor out,
     if op == _Op::Gru || op == _Op::Lstm { return _scan_pull(node,args,out,upstream); }
     if op == _Op::ReadState { return ok([_state_pull(x,opts[0],opts[1],upstream)?]); }
     if op == _Op::Reshape { return ok([tensor.reshape(upstream, tensor.shape(x))?]); }
+    if op == _Op::Slice || op == _Op::Reverse || op == _Op::Broadcast {
+        return ok([tensor.view_backward(_window(node,x)?,upstream,opts[0])?]);
+    }
+    if op == _Op::Neighbors {
+        // For fixed weights compute only Aᵀg. An unused weight derivative
+        // could overflow even when the requested feature slope is finite.
+        let transposed = tensor.sparse_transpose(_pattern(node)?);
+        return ok([tensor.sparse_matmul(transposed,tensor.view(upstream),opts[0])?]);
+    }
+    if op == _Op::Weighted {
+        let (weights,features) = tensor.sparse_linear_backward(
+            _pattern(node)?,x,tensor.view(args[1]),upstream,opts[0])?;
+        return ok([weights,features]);
+    }
     if op == _Op::Permute {
         let mut order = opts;
         for i, axis in opts { order[axis] = i; }

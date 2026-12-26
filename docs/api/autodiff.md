@@ -144,6 +144,62 @@ Apply the logistic function using separate branches for negative and nonnegative
 
 Apply the hyperbolic tangent. The derivative is one minus the squared output.
 
+## Train sparse connections
+
+Select two channels from a shared input, reverse their order, then send them through two edges. A fixed matrix gives a reference prediction. The trainable branch uses the same coordinates and takes its coefficients from a named input.
+
+```rustv playground
+use std autodiff as ad;
+use std tensor as t;
+
+fn main() -> result<unit> {
+    let edges = t.sparse(1,2,[t.Entry(0,0,1f64),t.Entry(0,1,2f64)])?;
+    let mut graph = ad.graph(["x","w"])?;
+    graph = ad.view_broadcast(graph,"pair","x",[2,4],64)?;
+    graph = ad.view_slice(graph,"crop","pair",1,0,4,2,64)?;
+    graph = ad.view_reverse(graph,"channels","crop",1,32)?;
+    graph = ad.sparse_matmul(graph,"fixed",edges,"channels",32)?;
+    graph = ad.sparse_linear(graph,"out",edges,"w","channels",48)?;
+    let x = t.create([4],[1f64,2f64,3f64,4f64])?;
+    let fixed = ad.run(graph,map["x" => x],"fixed")?;
+    let weights = t.sparse_weights(edges)?;
+    let pass = ad.run(graph,map["x" => x,"w" => weights],"out")?;
+    let slopes = ad.backward(pass,t.filled([1,2],1f64)?)?;
+    let dx = t.data(ad.gradient(slopes,"x")?);
+    let dw = t.data(ad.gradient(slopes,"w")?);
+    if ad.output(fixed) != ad.output(pass) || t.data(ad.output(pass)) != [9f64,3f64] ||
+       dx != [3f64,0f64,3f64,0f64] || dw != [4f64,4f64] { return err("gradient mismatch"); }
+    print(f"channel slope {dx[0]:.0}, edge slope {dw[0]:.0}");
+    ok(())
+}
+```
+
+```text
+channel slope 3, edge slope 4
+```
+
+The trace saves a dense result for each visited node. Each byte budget limits that node's forward output and, separately, its backward result. A crop can have a small result and still need space for a full input gradient. For composed views without intermediate copies, use [tensor views](tensor.md#crop-a-batch-without-copying-pixels) directly.
+
+### `autodiff.view_broadcast`
+
+Expand missing or singleton axes to a compatible shape. Slopes of all repeated positions add into their original input. The graph checks the requested rank, shape product and output budget when registering the node. The input shape is checked during evaluation.
+
+### `autodiff.view_slice`
+
+Take indices from `start` up to but excluding `end`, advancing by a positive `step` along `axis`. Select at least one value. Skipped input positions receive zero slope from this edge.
+
+### `autodiff.view_reverse`
+
+Reverse a single axis. The backward pass reverses the same axis in the upstream derivative.
+
+### `autodiff.sparse_matmul`
+
+Capture a constant sparse matrix and multiply a named feature table by it. Only features receive derivatives. The reverse pass multiplies by the transposed matrix without building a dense adjacency matrix or computing weight slopes.
+
+### `autodiff.sparse_linear`
+
+Supply a sparse coordinate pattern, the name of a [coefficient vector](tensor.md#keep-trainable-sparse-weights) and the name of a feature table. A step can move a coefficient through zero without losing its gradient or its optimizer slot. The backward budget covers both the weight vector and feature table together. Keep the layout and coefficient order with your model when [resuming Adam](#fit-one-weight-and-resume).
+
 ## Select and normalize channels
 
 Rearrange a batch, select the same channel twice and normalize the feature axis. The gradient for a repeated index receives the sum of the corresponding output gradients.

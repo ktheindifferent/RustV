@@ -16,7 +16,9 @@ Run `make compiler build/rustv2`, `python3 tools/contracts.py stdlib.tensor stdl
 
 [Sparse matrices](../core/tensor/tensor_sparse.rv) sort by coordinate and original position before summing. Return weight derivatives in canonical nonzero order. Both reverse paths accumulate into the original feature layout, including repeated positions. Budget the sum of all returned f64 payloads. Check the sparse work limit separately because the result can be small even when many edges contribute. These are explicit backward operations, independent of the autodiff graph.
 
-Run `python3 tools/contracts.py stdlib.tensor_views stdlib.tensor_sparse --stage 2 --cases 512`. Compare the two playable examples in [the tensor guide](../docs/api/tensor.md) with the same source on the native SDK.
+Keep the compressed coordinates separate from trainable weights. A zero in a replacement vector still has a derivative and an Adam slot. Never canonicalize the pattern again during a step. [Autodiff](../core/tensor/autodiff_ops.rv) reconstructs one view from its recorded input for each direction. A fixed sparse matrix uses a transposed product during backpropagation. Computing and discarding the weight slope here could overflow on an otherwise valid feature derivative.
+
+Run `python3 tools/contracts.py stdlib.tensor_views stdlib.tensor_sparse stdlib.autodiff_sparse --stage 2 --cases 512`. Compare the playable examples in [the tensor guide](../docs/api/tensor.md) with the same source on the native SDK.
 
 ## Sprite editor
 

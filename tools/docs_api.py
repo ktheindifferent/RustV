@@ -326,6 +326,7 @@ def rustv_sources():
     yield "http_stream", ROOT / "core/http/http_response.rv"
     yield "http_stream", ROOT / "core/http/http_tus.rv"
     yield "sensors", ROOT / "core/arduino/sensors_trace.rv"
+    yield "autodiff", ROOT / "core/tensor/autodiff_ops.rv"
     yield "autodiff", ROOT / "core/tensor/autodiff_recurrent.rv"
     yield "tensor", ROOT / "core/tensor/tensor_quantized.rv"
     yield "tensor", ROOT / "core/tensor/tensor_spatial.rv"

@@ -10,10 +10,11 @@ copy enum _Op {
     Input, Add, Subtract, Multiply, Divide, Matmul, Relu, Sigmoid, Tanh, Exp, Log, Sqrt,
     Detach, Reshape, Permute, Gather, Concat, Sum, Mean, Softmax, LogSoftmax, LayerNorm,
     Convolution, TransposeConv, Pool, AveragePool, Shuffle, Unshuffle, Attention, Dropout, CrossEntropy, Squared, Embedding, Sparse,
-    Gru, Lstm, ReadState
+    Gru, Lstm, ReadState, Slice, Reverse, Broadcast, Neighbors, Weighted
 }
 
-eq struct _Node(text name, _Op op, list<text> sources, list<int> args, f64 scalar, int index);
+eq struct _Node(text name, _Op op, list<text> sources, list<int> args, f64 scalar, int index,
+    option<tensor.Sparse> pattern);
 eq struct Graph(private list<_Node> nodes, private map<text, _Op> names);
 eq struct Trace(private list<_Node> nodes, private map<text, tensor.Tensor> saved,
     private tensor.Tensor output, private option<int> seed);
@@ -22,7 +23,14 @@ eq struct Adam(private map<text, tensor.Tensor> weights, private map<text, tenso
     private map<text, tensor.Tensor> second, private int steps);
 
 // Register a named graph node and record its operation, inputs, options and position.
-fn _add(mut Graph plan, text name, _Op op, list<text> sources, list<int> args, f64 scalar) -> result<Graph> {
+fn _add(Graph plan, text name, _Op op, list<text> sources, list<int> args, f64 scalar) -> result<Graph> {
+    _record(plan,name,op,sources,args,scalar,none())
+}
+
+// Feature aggregation also captures a fixed compressed coordinate pattern.
+// Sparse matrices share their lists across graph and trace snapshots.
+fn _record(mut Graph plan, text name, _Op op, list<text> sources, list<int> args, f64 scalar,
+           option<tensor.Sparse> pattern) -> result<Graph> {
     let index = list_len(plan.nodes);
     if index >= 4096 || list_len(sources) > 256 { return err("gradient graph limit exceeded"); }
     if name == "" || text.byte_len(name) > 255 || is_some(map_get(plan.names, name)) {
@@ -32,7 +40,7 @@ fn _add(mut Graph plan, text name, _Op op, list<text> sources, list<int> args, f
         if !is_some(map_get(plan.names, source)) { return err(f"unknown graph input {source}"); }
     }
     put(plan.names, name, op);
-    push(plan.nodes, _Node(name, op, sources, args, scalar, index));
+    push(plan.nodes, _Node(name, op, sources, args, scalar, index, pattern));
     ok(plan)
 }
 
@@ -369,6 +377,11 @@ fn _apply(_Node step, list<tensor.Tensor> args, option<int> seed) -> result<tens
             tensor.reshape(x, dims)
         }
         _Op::Permute { tensor.permute(x, opts) }
+        _Op::Slice { _materialize(step,x) }
+        _Op::Reverse { _materialize(step,x) }
+        _Op::Broadcast { _materialize(step,x) }
+        _Op::Neighbors { tensor.sparse_matmul(_pattern(step)?,tensor.view(x),opts[0]) }
+        _Op::Weighted { tensor.sparse_linear(_pattern(step)?,x,tensor.view(args[1]),opts[0]) }
         _Op::Embedding { tensor.embedding(x, args[1]) }
         _Op::Sparse { tensor.sparse_cross_entropy(x, args[1]) }
         _Op::Gather { tensor.gather(x, opts[0], opts[1..]) }
