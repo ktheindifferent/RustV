@@ -425,6 +425,7 @@ pub(super) struct Graph {
     calls: HashMap<usize, (usize, Definition)>,
     // Expression starts already have dense, per-file token indices.
     values: Vec<(usize, Id)>,
+    bit_casts: Vec<(usize, Id, Id)>,
     requirements: Vec<(usize, Id, Requirement)>,
     bounds: Vec<(usize, Id, String, Option<Definition>)>,
     notes: Vec<(usize, &'static str, String)>,
@@ -617,6 +618,10 @@ impl Graph {
         }
         self.terms.nodes.push(Node { name, end: self.terms.arguments.len() });
         id
+    }
+
+    pub fn bit_cast(&mut self, pos: usize, source: Id, target: Id) {
+        self.bit_casts.push((pos, source, target));
     }
 
     pub fn atom(&mut self, name: &str) -> Id {
@@ -1233,7 +1238,8 @@ impl Graph {
         resolve: impl Fn(&mut Graph, usize, Id, &Read) -> Id,
         on_solved: impl FnOnce(&Graph, &[Id]),
     ) -> Vec<Issue> {
-        if self.edges.is_empty() && self.requirements.is_empty() && self.notes.is_empty() && self.bounds.is_empty()
+        if self.edges.is_empty() && self.requirements.is_empty() && self.bit_casts.is_empty()
+            && self.notes.is_empty() && self.bounds.is_empty()
             && self.expansion_limit.is_none() && self.discarded.as_ref().is_none_or(Vec::is_empty)
             && self.inferred.as_ref().is_none_or(Vec::is_empty) && self.empty_options.is_empty()
             && self.locals.as_ref().is_none_or(|locals| locals.values().all(|&id| id == UNKNOWN)) {
@@ -1325,6 +1331,20 @@ impl Graph {
                 })
             })
             .collect();
+        // A local or the result of a generic call may acquire its source
+        // type only after solving. The backend checks opaque host values.
+        for &(pos, source, target) in &self.bit_casts {
+            if issues.len() >= 64 { break; }
+            let input = root(&links, source);
+            if input == UNKNOWN || self.terms.at(input).name == "?" { continue; }
+            let to = self.terms.at(root(&links, target)).name;
+            let from = self.terms.at(input).name;
+            if let Err(title) = super::integers::check_bit_cast(to, from) {
+                issues.push(Issue {
+                    offset: starts[pos], call: None, hint: None, code: "E0308", title,
+                });
+            }
+        }
         for &(pos, id, requirement) in &self.requirements {
             if issues.len() >= 64 {
                 break;

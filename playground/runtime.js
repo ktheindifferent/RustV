@@ -210,6 +210,10 @@ class Runtime {
             output = bindings.resolve(fn.result);
         } else if (params) {
             output = {name: owner, args};
+        } else if (name === "bit_cast") {
+            if (args.length !== 1 || !node.typeArgs[0])
+                throw new Diagnostic(node.at, "specify a destination type with bit_cast::<T>(value)");
+            output = args[0];
         } else if (["some", "none", "ok", "err", "json.decode", "json.from_value"].includes(name)) {
             const option = name === "some" || name === "none";
             if (!args[0].name && expected?.args?.[0]) args[0] = expected.args[0];
@@ -337,6 +341,8 @@ class Runtime {
                 return named.get(field);
             });
         }
+        if (name === "bit_cast" && !specialization)
+            throw new Diagnostic(at, "specify a destination type with bit_cast::<T>(value)");
         const result = operation(args, at, expected);
         return result === none ? this.emptyOption(at) : this.track(result, at);
     }

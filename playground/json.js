@@ -42,10 +42,10 @@ function recordJson(vm, root, pretty, invoke, at, asValue = false) {
         if (typeof value === "string") return put(JSON.stringify(value));
         if (value instanceof PathValue) return put(JSON.stringify(value.name));
         if (value instanceof OrderedSet) value = value.items;
-        if (value instanceof Double || typeof value === "number") {
+        if (value instanceof Double || typeof value === "number" || value instanceof SingleNaN) {
             const n = value instanceof Double ? value.value : value;
             const s = Object.is(n, -0) ? "-0" : String(n);
-            // serde_json::Value promotes an f32 to f64. Direct record
+            // A JSON value promotes an f32 to f64. Direct record
             // serialization instead uses the shortest round-tripping f32.
             return put(sdk(asValue || value instanceof Double ? "json.f64" : "json.f32", s));
         }

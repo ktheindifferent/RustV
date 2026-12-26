@@ -120,7 +120,7 @@ function lanternBindings(vm, def) {
         return n <= maximum ? v : scaled(v, f(maximum / n));
     });
     def("lantern.dead_zone", "lantern.Vec2 f32", (v, radius) => {
-        const inner = Number.isNaN(radius) ? f(0.18) : Math.max(0, Math.min(radius, f(0.95)));
+        const inner = radius instanceof SingleNaN || Number.isNaN(radius) ? f(0.18) : Math.max(0, Math.min(radius, f(0.95)));
         const limited = vector(Math.max(-1, Math.min(1, x(v))), Math.max(-1, Math.min(1, y(v))));
         const n = length2(limited);
         if (n <= inner || n <= f(0.00000011920929)) return vector(0, 0);

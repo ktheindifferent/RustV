@@ -9,6 +9,8 @@
 
 ### Added
 
+- [`bit_cast::<T>(value)`](docs/api/core.md#bit_cast) preserves the bit pattern between equal-width integers and floats, including signed zero and NaN payloads. The playground keeps these payloads across direct bit casts.
+
 - The [expansion guide](EXPANSION-SUGGESTIONS.md) pairs open library, language and SDK projects with examples and acceptance tests.
 
 - [Database applications](docs/databases.md) can build parameterized statements and read nullable results with [`std db`](docs/api/db.md). [PostgreSQL](docs/api/postgres.md) and [MySQL or MariaDB](docs/api/mysql.md) support trusted loopback sessions and transactions. [`std mssql`](docs/api/mssql.md) accesses SQL Server through Data API builder and provides a TDS 7.4 packet codec for existing authenticated sessions. [Database tests](docs/contract-tests.md#check-database-result-limits) check response budgets, PostgreSQL field bounds and MySQL connection closure after invalid result markers. TDS tests check packet, row and cell limits, and the SQL Server API tests check cursor handling and error messages for failed requests.

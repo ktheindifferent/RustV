@@ -11,6 +11,37 @@ assert.equal(execute({binary: bytes, source: 'fn main() { print("ok"); }', args:
 
 const run = (source, args = [], stdin = "") => execute({binary, source, args, stdin});
 {
+    const cast = run(`use std math;
+        fn main() -> result<unit> {
+            let a = bit_cast::<f32>(0x7f800001u32);
+            let b = bit_cast::<f64>(0xfff0000000000001);
+            if bit_cast::<u32>(a) != 0x7f800001u32 || bit_cast::<int>(b) != 0xfff0000000000001 ||
+               math.bits(a) != 0x7f800001 || math.bits64(b) != 0xfff0000000000001 ||
+               math.bits(math.from_bits(0x7f800123)) != 0x7f800123 ||
+               math.bits64(math.from_bits64(0x7ff0000000000003)) != 0x7ff0000000000003 {
+                return err("NaN payload");
+            }
+            if a == a || a <= a || a >= a || b == b || f32_text(a) != "NaN" ||
+               !math.is_nan(a + 1.0) || math.saturating_int(a) != 0 {
+                return err("NaN arithmetic");
+            }
+            if bit_cast::<int>(-0.0f64) != 1<<63 || bit_cast::<u32>(-0.0) != 0x80000000u32 ||
+               bit_cast::<i8>(255u8) != -1i8 || bit_cast::<i16>(0x8000u16) != -32768i16 ||
+               bit_cast::<int>(-1i64) != 0xffffffffffffffff {
+                return err("sign");
+            }
+            print("bit casts");
+            ok(())
+        }`);
+    assert.equal(cast.stdout, "bit casts\n", JSON.stringify(cast));
+    for (const [expr, issue] of [["bit_cast::<int>(0.0)", "equal widths"],
+             ["bit_cast::<bool>(0u8)", "concrete integer or float"],
+             ["bit_cast::<int>(false)", "known width"]]) {
+        const bad = run("fn main() { let x = " + expr + "; }");
+        assert.ok(JSON.stringify(bad).includes(issue), JSON.stringify(bad));
+    }
+}
+{
     const checked = run(`use std tracing;
         fn main() -> result<unit> {
             let rules = tracing.filter("off,api=info")?;

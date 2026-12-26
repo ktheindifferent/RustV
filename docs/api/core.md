@@ -296,6 +296,29 @@ Convert to `i16` in the range −32,768 through 32,767.
 
 Convert to `i32` in the range −2,147,483,648 through 2,147,483,647.
 
+## Read the same bits as another numeric type
+
+```rustv
+fn main() {
+    let negative_zero = bit_cast::<f32>(0x80000000u32);
+    let sign = bit_cast::<u32>(negative_zero);
+    if sign == 0x80000000u32 { print("sign bit set"); }
+}
+```
+
+### `bit_cast`
+
+Write `bit_cast::<T>(value)` with a concrete destination. The argument is evaluated once. Both types must belong to the same row.
+
+| Bits | Types |
+| --- | --- |
+| 8 | `i8`, `u8` |
+| 16 | `i16`, `u16` |
+| 32 | `i32`, `u32`, `f32` |
+| 64 | `int`, `i64`, `f64` |
+
+This preserves the sign bit, signed zero and the payload bits of a NaN. Floating-point arithmetic may change a NaN payload. Use `to_u32` for a checked integer conversion and `math.from_int` to round an unsigned integer to a floating-point number.
+
 ## Limit a floating-point value
 
 Clamp a nonnegative input before taking a square root. Single-precision results may show additional decimal digits when printed. Use `text.fixed` for a chosen number of places.

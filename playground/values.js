@@ -1,6 +1,13 @@
 // Values are immutable between expressions, except for explicit SDK handles.
 // Assignment rebuilds just the affected field path, like a RustV record copy.
 class Double { constructor(number) { this.value = number; } }
+// JavaScript can quiet a signaling NaN when widening a single to Number.
+// Hold the word across bit casts and storage. Arithmetic consumes NaN.
+class SingleNaN {
+    constructor(word) { this.word = word; }
+    valueOf() { return NaN; }
+    toString() { return "NaN"; }
+}
 function unicodeScalar(n) {
     return n > 0x10ffffn || (n >= 0xd800n && n <= 0xdfffn)
         ? null : String.fromCodePoint(Number(n));
@@ -128,7 +135,7 @@ function kind(value) {
     if (value instanceof Double) return "f64";
     if (value instanceof FixedInteger) return value.type;
     if (typeof value === "function") return "fn";
-    if (typeof value === "number") return "f32";
+    if (typeof value === "number" || value instanceof SingleNaN) return "f32";
     if (typeof value === "bigint") return "int";
     if (typeof value === "string") return "text";
     if (typeof value === "boolean") return "bool";
@@ -305,6 +312,7 @@ function equal(vm, a, b, at) {
     }
     // Shared collections can contain NaN, which is unequal even to itself.
     if (a === b && (a === null || typeof a !== "object")) return true;
+    if (a instanceof SingleNaN || b instanceof SingleNaN) return false;
     if (a instanceof Double || a instanceof FixedInteger) return a.value === b.value;
     if (a instanceof PathValue) return comparePaths(vm, a, b, at) === 0;
     if (a instanceof OrderedSet) return equal(vm, a.items, b.items, at);
@@ -366,6 +374,7 @@ function compare(vm, a, b, at) {
         return a.length - b.length;
     }
     if (!["int", "i64", ...SMALL_INTEGERS, "bool", "f32", "f64"].includes(type)) throw new Diagnostic(at, "cannot order " + type);
+    if (a instanceof SingleNaN || b instanceof SingleNaN) return NaN;
     if (Number.isNaN(a) || Number.isNaN(b)) return NaN;
     return a < b ? -1 : a > b ? 1 : 0;
 }

@@ -37,7 +37,7 @@ function sdkBindings(vm, def) {
         if (value instanceof SdkValue) return value.id;
         if (value instanceof Signed) return value.value.toString();
         if (value instanceof Double) return Object.is(value.value, -0) ? "-0" : String(value.value);
-        if (typeof value === "number") return Object.is(value, -0) ? "-0" : String(value);
+        if (typeof value === "number" || value instanceof SingleNaN) return Object.is(value, -0) ? "-0" : String(value);
         if (value instanceof Variant && value.tag === "none") return null;
         if (value instanceof Variant && value.tag === "some") {
             return requireType(value.items[0], "color.Value", at).id;

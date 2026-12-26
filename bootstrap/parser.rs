@@ -2378,6 +2378,21 @@ impl Parser {
         let (mut types, mut slots) = self.call_instantiation(&target)?;
         let n = types.len();
         match target.as_str() {
+            "rv_bit_cast" if !self.declarations.is_function(&target)
+                && self.declarations.constructor_fields(&target).is_none() => {
+                check_arity("", "bit_cast", 1, n)?;
+                self.expect("(")?;
+                let start = self.words.pos;
+                let value = self.expression(scope, 0)?;
+                let input = self.expression_type(scope, start);
+                self.end_arguments()?;
+                let output = slots[0];
+                let code = super::integers::bit_cast_expression(&types[0], value)?;
+                let graph = &mut self.declarations.typing.graph;
+                graph.bit_cast(start, input, output);
+                graph.remember(pos, self.words.pos, output);
+                return Ok(code);
+            }
             "rv_some" | "rv_none" | "rv_ok" | "rv_err" => {
                 let name = &target[3..];
                 let option = matches!(name, "some" | "none");
@@ -2457,6 +2472,10 @@ impl Parser {
         }
         let pos = self.words.pos - 1;
         let target = self.qualified(token)?;
+        if target == "rv_bit_cast" && !self.declarations.is_function(&target)
+            && self.declarations.constructor_fields(&target).is_none() {
+            return Err("specify a destination type with bit_cast::<T>(value)".into());
+        }
         self.resolved_call(pos, target, "", &[], scope, loop_source)
     }
 

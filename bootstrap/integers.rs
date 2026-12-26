@@ -133,3 +133,39 @@ fn parse(token: &str, limit: u64) -> Magnitude {
         _ => Magnitude::v_Overflow,
     }
 }
+
+#[cfg(rv_scanner)]
+pub(super) fn check_bit_cast(target: &str, source: &str) -> Result<()> {
+    super::scanner::rv_check_bit_cast(target.into(), source.into())
+}
+
+#[cfg(not(rv_scanner))]
+pub(super) fn check_bit_cast(target: &str, source: &str) -> Result<()> {
+    let width = |name: &str| match name {
+        "f32" => 32,
+        "f64" => 64,
+        _ => Integer::named(name).map_or(0, |v| v.bits),
+    };
+    if width(target) == 0 {
+        return Err("bit_cast needs a concrete integer or float destination".into());
+    }
+    if width(source) == 0 {
+        return Err("bit_cast needs an integer or float with a known width".into());
+    }
+    if width(target) != width(source) {
+        return Err(format!("bit_cast needs equal widths, found {source} and {target}"));
+    }
+    Ok(())
+}
+
+#[cfg(rv_scanner)]
+pub(super) fn bit_cast_expression(target: &str, value: String) -> Result<String> {
+    super::scanner::rv_bit_cast_expression(target.into(), value)
+}
+
+#[cfg(not(rv_scanner))]
+pub(super) fn bit_cast_expression(target: &str, value: String) -> Result<String> {
+    let name = if target == "u64" { "int" } else { target };
+    check_bit_cast(name, name)?;
+    Ok(format!("{target}::from_ne_bytes(({value}).to_ne_bytes())"))
+}

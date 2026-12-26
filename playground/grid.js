@@ -55,7 +55,7 @@ function gridTraversal(vm, name, args, at) {
         const key = item instanceof Signed || item instanceof Double ? item.value : item;
         // Keep all 64 bits of integer keys. NaN compares unequal even to
         // another NaN, so its class contains only its own index.
-        if (!Number.isNaN(key) && !classes.has(key)) classes.set(key, i);
+        if (!(key instanceof SingleNaN) && !Number.isNaN(key) && !classes.has(key)) classes.set(key, i);
         input.setUint16(i * 2, classes.get(key) ?? i, true);
     }
 

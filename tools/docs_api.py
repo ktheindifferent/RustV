@@ -605,6 +605,7 @@ def collect(*, records=None, rustv_functions=None):
     add("core", (entry for entry in rust_exports(sorting) if entry[0] == "list_is_sorted"), "core")
     add("core", [
         ("print", ["message"], ["text"], "unit"), ("sleep", ["ms"], ["int"], "unit"),
+        ("bit_cast", ["value"], ["T"], "U"),
         ("embed_bytes", ["file"], ["text"], "bytes"),
         ("embed_text", ["file"], ["text"], "text"),
         ("some", ["value"], ["T"], "option<T>"), ("none", [], [], "option<T>"),

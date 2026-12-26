@@ -63,7 +63,7 @@ function joinText(items, separator, at) {
 }
 
 function floatText(value) {
-    if (Number.isNaN(value)) return "NaN";
+    if (value instanceof SingleNaN || Number.isNaN(value)) return "NaN";
     if (!Number.isFinite(value)) return value > 0 ? "inf" : "-inf";
     if (Object.is(value, -0)) return "-0.0";
     if (Math.abs(value) >= 1e16 || (value !== 0 && Math.abs(value) < 1e-4)) {
@@ -313,25 +313,61 @@ function standard(vm) {
         const r = n.value % base.value;
         return new Double(r < 0 ? r + Math.abs(base.value) : r);
     });
-    const saturate = (n, low, high) => Number.isNaN(n) ? 0n : n <= Number(low) ? low
+    const saturate = (n, low, high) => n instanceof SingleNaN || Number.isNaN(n) ? 0n : n <= Number(low) ? low
         : n >= Number(high) ? high : BigInt(Math.trunc(n));
     def("math.saturating_int", "f32", n => saturate(n, 0n, MAX_INT));
     def("math.saturating_i64", "f32", n => new Signed(saturate(n, MIN_I64, MAX_I64)));
     def("math.from_i64", "i64", n => Math.fround(Number(n.value)));
-    // Only primitive values escape these shared views. Avoid allocating a new
+    // Only values escape these shared views. Avoid allocating a new
     // ArrayBuffer for every conversion inside a tensor or audio loop.
     const f32Cell = new Float32Array(1), u32Cell = new Uint32Array(f32Cell.buffer);
     const f64Cell = new Float64Array(1), u64Cell = new BigUint64Array(f64Cell.buffer);
-    const singleWord = n => { f32Cell[0] = n; return u32Cell[0]; };
-    const asSingle = bits => { u32Cell[0] = bits; return f32Cell[0]; };
+    const singleWord = n => {
+        if (n instanceof SingleNaN) return n.word;
+        f32Cell[0] = n;
+        return u32Cell[0];
+    };
+    const asSingle = bits => {
+        u32Cell[0] = bits;
+        const n = f32Cell[0];
+        return Number.isNaN(n) ? new SingleNaN(bits) : n;
+    };
     const floatBits = n => BigInt(singleWord(n));
-    const doubleBits = n => { f64Cell[0] = n.value; return u64Cell[0]; };
+    const doubleBits = n => {
+        if (n.word !== undefined) return n.word;
+        f64Cell[0] = n.value;
+        return u64Cell[0];
+    };
+    const asDouble = bits => {
+        u64Cell[0] = bits;
+        const result = new Double(f64Cell[0]);
+        if (Number.isNaN(result.value)) result.word = bits;
+        return result;
+    };
+    const width = name => {
+        if (name === "int" || name === "i64" || name === "f64") return 64;
+        if (name === "f32") return 32;
+        return SMALL_INTEGERS.includes(name) ? Number(name.slice(1)) : 0;
+    };
+    def("bit_cast", "*", (input, at, output) => {
+        const to = output?.name, from = kind(input), bits = width(to);
+        if (!bits) throw new Diagnostic(at, "bit_cast needs a concrete integer or float destination");
+        if (!width(from)) throw new Diagnostic(at, "bit_cast needs an integer or float with a known width");
+        if (bits !== width(from)) throw new Diagnostic(at, "bit_cast needs equal widths, found " + from + " and " + to);
+        const word = from === "f32" ? floatBits(input) : from === "f64" ? doubleBits(input)
+            : from === "int" ? input : BigInt.asUintN(bits, input.value);
+        if (to === "int") return word;
+        if (to === "f32") return asSingle(Number(word));
+        if (to === "f64") return asDouble(word);
+        const value = to[0] === "i" ? BigInt.asIntN(bits, word) : word;
+        return to === "i64" ? new Signed(value, at) : new FixedInteger(value, at, to);
+    }, undefined, true);
     def("math.bits", "f32", floatBits);
     def("math.bits64", "f64", doubleBits);
     def("math.total_less", "f32 f32", (a, b) => Boolean(vm.wasm.math_total_less(a, b)));
     def("math.total_less64", "f64 f64", (a, b) => Boolean(vm.wasm.math_total_less64(a.value, b.value)));
     def("math.from_bits", "int", n => asSingle(Number(n & 0xffffffffn)));
-    def("math.from_bits64", "int", n => { u64Cell[0] = n; return new Double(f64Cell[0]); });
+    def("math.from_bits64", "int", asDouble);
     def("math.half_bits", "f32", n => vm.wasm.math_half_bits(n));
     def("math.from_half_bits", "int", n => vm.wasm.math_from_half_bits(n));
     def("math.bfloat_bits", "f32", n => vm.wasm.math_bfloat_bits(n));

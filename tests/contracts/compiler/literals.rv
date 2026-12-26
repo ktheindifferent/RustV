@@ -436,3 +436,29 @@ fn test_compiler_integer_bounds() -> result<unit> {
         ok(())
     })
 }
+
+fn test_compiler_bit_casts() -> result<unit> {
+    let groups = [["i8","u8"],["i16","u16"],["i32","u32","f32"],["i64","int","f64"]];
+    for target in ["bool","bytes","path","tuple","_","T","u64"] {
+        test.equal(representation_width(target),0);
+        test.equal(check_bit_cast(target,"int"),err("bit_cast needs a concrete integer or float destination"));
+        test.equal(check_bit_cast("int",target),err("bit_cast needs an integer or float with a known width"));
+    }
+    test.expect(is_err(bit_cast_expression("String","x")),"invalid destination");
+    trials(|n| {
+        let i = n % 4;
+        let j = draw(n,1) % 4;
+        for target in groups[i] {
+            test.equal(representation_width(target),8 << i);
+            let lowered = if target == "int" { "u64" } else { target };
+            let input = "choose(" + int_text(n) + ")";
+            test.equal(bit_cast_expression(lowered,input)?,lowered+"::from_ne_bytes(("+input+").to_ne_bytes())");
+            for source in groups[j] {
+                let result = check_bit_cast(target,source);
+                if i == j { result?; }
+                else { test.equal(result,err("bit_cast needs equal widths, found "+source+" and "+target)); }
+            }
+        }
+        ok(())
+    })
+}

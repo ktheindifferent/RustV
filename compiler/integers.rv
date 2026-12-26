@@ -149,3 +149,31 @@ fn read_integer(text word, bool negative) -> result<(int, text)> {
         Magnitude::Number(n) { ok((n, kind)) }
     }
 }
+
+// Integer and floating point bit casts preserve the entire value
+// representation. A number bound alone does not guarantee a width.
+fn representation_width(text name) -> int {
+    if name == "f32" { return 32; }
+    if name == "f64" { return 64; }
+    if integer_type(name) { return integer_width(name); }
+    0
+}
+
+fn check_bit_cast(text target, text source) -> result<unit> {
+    let width = representation_width(target);
+    if width == 0 { return err("bit_cast needs a concrete integer or float destination"); }
+    let size = representation_width(source);
+    if size == 0 { return err("bit_cast needs an integer or float with a known width"); }
+    if size != width {
+        return err("bit_cast needs equal widths, found " + source + " and " + target);
+    }
+    ok(())
+}
+
+// The input expression appears once. Both ends use the same byte
+// order, including on big-endian targets. No pointer casts or arithmetic.
+fn bit_cast_expression(text destination, text value) -> result<text> {
+    let name = if destination == "u64" { "int" } else { destination };
+    check_bit_cast(name,name)?;
+    ok(destination + "::from_ne_bytes((" + value + ").to_ne_bytes())")
+}

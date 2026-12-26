@@ -200,3 +200,34 @@ fn test_language_wide_words() -> result<unit> {
         ok(())
     })
 }
+
+fn test_language_bit_casts() -> result<unit> {
+    // Cover every byte, including the signed minimum and all negative words.
+    for i in 0..256 {
+        let some(byte) = to_u8(i) else { return err("byte"); };
+        let signed = bit_cast::<i8>(byte);
+        test.equal(bit_cast::<u8>(signed),byte);
+        test.equal(signed < 0i8, i >= 128);
+    }
+    for pattern in [0,1,0x80000000,0x7f800000,0xff800000,0x7fc00001,0x7f800001,0xffffffff] {
+        let some(word) = to_u32(pattern) else { return err("word"); };
+        let value = bit_cast::<f32>(word);
+        test.equal(bit_cast::<u32>(value),word);
+        test.equal(math.bits(value),pattern);
+        test.equal(bit_cast::<u32>(math.from_bits(pattern | 0xffffffff00000000)),word);
+    }
+    for pattern in [0,1,1<<63,0x7ff0000000000000,0x7ff0000000000001,0xfff8000000000001,0xffffffffffffffff] {
+        let value = bit_cast::<f64>(pattern);
+        test.equal(bit_cast::<int>(value),pattern);
+        test.equal(bit_cast::<int>(math.from_bits64(pattern)),pattern);
+    }
+    trials(|n| {
+        let some(pair) = to_u16(n & 65535) else { return err("pair"); };
+        test.equal(bit_cast::<u16>(bit_cast::<i16>(pair)),pair);
+        test.equal(bit_cast::<int>(bit_cast::<i64>(n)),n);
+        test.equal(bit_cast::<int>(bit_cast::<f64>(n)),n);
+        let some(word) = to_u32(draw(n,3) & 0xffffffff) else { return err("word"); };
+        test.equal(bit_cast::<u32>(bit_cast::<i32>(bit_cast::<f32>(word))),word);
+        ok(())
+    })
+}
