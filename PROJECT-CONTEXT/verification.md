@@ -1398,6 +1398,14 @@ plus `python3 tests/stages/method_checks.py`, `python3 tests/stages/invocations.
 `Integer::named` and the five columns in `compiler/targets.rv` aligned
 with `TARGETS` in `bootstrap/capabilities.rs`.
 
+Run `python3 tools/contracts.py compiler.expressions compiler.operators compiler.constants compiler.syntax --stage 2 --cases 512 --seed 1199137`
+for operator rendering and token boundaries. Keep literal expected
+fragments in `test_compiler_operator_fragments`. `binary_pair` uses the
+same three helpers as the general emitter. Comparing those two results
+alone would miss a shared spelling error. For the compiler rows in
+`tools/test_lab/checks.tsv`, verify each named target in the specific
+case's references and trial hits after a measured compiler run.
+
 Run `python3 tools/contracts.py compiler.expressions compiler.operators compiler.syntax --seed 582010 --cases 1024`
 and `python3 tests/stages/binary_expressions.py`. `binary_expression` returns
 empty text for invalid postorder plans. Reject forward references and

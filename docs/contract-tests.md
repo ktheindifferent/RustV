@@ -2968,6 +2968,21 @@ python3 tools/contracts.py language.conditions --stage 2 --cases 8192 --seed 419
 python3 tools/contracts.py language.conditions --stage 2 --replay 767
 ```
 
+The [expression tests](../tests/contracts/compiler/expressions.rv) give
+the exact opening, operator and closing text for each of 19 operations.
+They check each piece before checking the assembled expression. Prefixes
+include null bytes and Unicode so the test detects dropped or repeated
+bytes. The constant tests check signedness independently for each width.
+
+```sh
+python3 tools/contracts.py compiler.expressions compiler.operators compiler.constants compiler.syntax --stage 2 --cases 512 --seed 1199137
+```
+
+In **Test Lab**, search **Safety** for `test_compiler_operator_fragments`
+to see the five formatting functions this case checks. Try
+`test_compiler_stale_headers` to inspect a shortened input whose saved
+token indexes no longer fit.
+
 The [operator checks](../tests/contracts/compiler/operators.rv) predict the
 parentheses and checked operations for generated token sequences by recursively
 splitting at the weakest operator. They also generate assignments to

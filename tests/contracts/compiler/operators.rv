@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std test;
+use std encoding;
 use std math;
 use std text;
 
@@ -270,6 +271,20 @@ fn test_compiler_operator_tokens() -> result<unit> {
         if width==0 { test.expect(is_none(value), "condition boundary"); }
         else { test.expect(value==some((ops[index],width)), "binary operator"); }
         test.expect(decode_operator(token)==some((ops[index],false)), "expression opcode");
+        // Constant folding must preserve the value operation without
+        // accepting a store, an update or a longer token as its prefix.
+        let octets = encoding.bytes(name);
+        let second = if text.byte_len(name)==2 { octets[1] } else { 256 };
+        test.equal(token,(octets[0],second,256));
+        test.equal(operator_chars(name+"\0"),if second==256 { (octets[0],0,256) } else { (octets[0],second,0) });
+        test.equal(operator_chars(name+"雪"),(256,256,256));
+        let expression = if width == 0 { "" } else { name };
+        test.equal(constant_operator([name,suffix],0), (expression,width));
+        test.expect(constant_opcode(name)==ops[index], "constant opcode");
+        let compound = names[draw(n,2)%10]+"=";
+        for bad in ["=",compound,name+"\0"+sample_text(n),name+"雪"] {
+            test.expect(constant_opcode(bad)==Opcode::Store, "invalid constant operator");
+        }
         for update in [operator_chars("="),operator_chars(names[draw(n,1)%10]+"=")] {
             test.expect(is_none(read_operator(update,next)), "assignment in expression");
         }
