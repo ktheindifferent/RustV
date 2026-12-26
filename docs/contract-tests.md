@@ -3868,6 +3868,27 @@ select the stored local. A callback parameter takes precedence inside
 its function. The two functions return different high bits on every
 input, even when the other bits agree.
 
+## Check closure captures
+
+```sh
+python3 tools/contracts.py language.callbacks language.generics compiler.closures compiler.callbacks --stage 2 --cases 1024 --seed 1334137 --sdk-coverage --timeout 1200
+python3 tests/compiler/compiler_fuzz.py --callbacks --native --seed 1601600 --cases 3200
+```
+
+The [RustV tests](../tests/contracts/language/callbacks.rv) change a
+list after saving an indexer, then read both versions at valid and
+out-of-range positions. Another callback stops a traversal on an error.
+Only successful reads may produce a write, and both lists must still
+accept changes when the call returns. The worker test checks that
+each job gets an independent row with the original prefix.
+
+In the compiler fuzzer, each even seed gives a valid program. The next
+seed changes its captures, parameter types or call. The stages must
+agree on the error and its exact byte range, including after multibyte
+characters. Use `--seed 1601600 --cases 2` to compare a borrowed callback
+with an attempt to save it. The fuzzer compares emitted code and asks
+the native compiler to type-check the accepted programs.
+
 ## Check byte lengths of temporary strings
 
 Run `python3 tools/contracts.py compiler.borrowed --stage 2 --replay 0`

@@ -1,0 +1,99 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std task;
+use std test;
+
+// Keep the source and the stored indexer alive independently. A failed
+// lookup must leave both ready for another read.
+fn saved_index<T: send>(list<T> values) -> fn(int) -> option<T> {
+    |at| {
+        if at >= list_len(values) { return none(); }
+        some(values[at])
+    }
+}
+
+fn test_callback_snapshot() -> result<unit> {
+    trials(|n| {
+        let size = n%12;
+        let mut rows = [for i in 0..size { (i, draw(n,i)) }];
+        let prior = saved_index(rows);
+        let readers = [prior, prior];
+        if size > 0 {
+            rows[0] = (0, draw(n,0)^MAX_INT);
+            list_pop(rows);
+        }
+        push(rows,(size,n));
+        let later = saved_index(rows);
+        for at in [size,MAX_INT,0,draw(n,12)%(size+2),size/2] {
+            let old = if at < size { some((at,draw(n,at))) } else { none() };
+            let current = if at < list_len(rows) { some(rows[at]) } else { none() };
+            for read in readers { test.equal(read(at),old); }
+            test.equal(later(at),current);
+        }
+        ok(())
+    })
+}
+
+// Forward both callbacks through a second mutable call. Each successful
+// read leads to exactly one write. A failed read ends the walk immediately.
+fn capture_step(int index, mut fn(int) -> result<int,int> read, mut fn(int) -> unit write)
+    -> result<unit,int> {
+    write(read(index)?);
+    ok(())
+}
+
+fn capture_walk(int count, mut fn(int) -> result<int,int> next, mut fn(int) -> unit emit)
+    -> result<unit,int> {
+    for i in 0..count {
+        capture_step(i,|j| next(j),|value| emit(value))?;
+    }
+    ok(())
+}
+
+fn test_callback_loans() -> result<unit> {
+    trials(|n| {
+        let count = n%15;
+        let limit = draw(n,0)%16;
+        let mut visited = list<int>();
+        let mut output = list<int>();
+        let answer = capture_walk(count, |i| {
+            // The stored closure sees the prefix as it was on entry.
+            let before: fn() -> int = || list_len(visited);
+            push(visited,i);
+            test.equal(before(),i);
+            if i >= limit { return err(i); }
+            ok(draw(n,i+1))
+        }, |value| { push(output,value); });
+        let end = if limit < count { limit } else { count };
+        let attempts = if end < count { end+1 } else { count };
+        test.equal(visited,[for i in 0..attempts { i }]);
+        test.equal(output,[for i in 0..end { draw(n,i+1) }]);
+        if end < count { test.equal(answer,err(end)); }
+        else { test.equal(answer,ok(())); }
+        // Both loans are released even on the short path.
+        push(visited,MAX_INT);
+        push(output,n);
+        test.equal(visited[attempts],MAX_INT);
+        test.equal(output[end],n);
+        ok(())
+    })
+}
+
+fn test_callback_job_copies() -> result<unit> {
+    trials(|n| {
+        let count = n%9;
+        let mut prefix = [n,draw(n,0)];
+        let build: fn(int) -> list<int> = |v| {
+            let mut row = prefix;
+            push(row,v);
+            row
+        };
+        prefix[0] = n^MAX_INT;
+        let source = [for i in 0..count { draw(n,i+1) }];
+        let limit = 1+draw(n,10)%4;
+        let by_job = task.map_limit(source,limit,|v| build(v))?;
+        test.equal(by_job,[for v in source { [n,draw(n,0),v] }]);
+        test.equal(build(count),[n,draw(n,0),count]);
+        test.equal(prefix,[n^MAX_INT,draw(n,0)]);
+        ok(())
+    })
+}

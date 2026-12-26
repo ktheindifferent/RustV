@@ -357,6 +357,7 @@ check-bootstrap: compiler build/rustv2 check-scalar-roots build/sdl_slices.rs bu
 	python3 tests/compiler/compiler_fuzz.py --native --shapes
 	python3 tests/compiler/compiler_fuzz.py --native --constructors
 	python3 tests/compiler/compiler_fuzz.py --native --calls
+	python3 tests/compiler/compiler_fuzz.py --native --callbacks --cases 320
 	python3 tests/compiler/compiler_fuzz.py --native --inference
 	python3 tests/compiler/compiler_fuzz.py --native --collections
 	python3 tests/compiler/compiler_fuzz.py --native --patterns

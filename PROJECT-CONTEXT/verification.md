@@ -1713,6 +1713,15 @@ branches in `compiler/match_coverage.rv`. Checking a literal field alone
 misses the successful return after the positional loop. Reproduce with
 `python3 tools/contracts.py compiler.match_coverage --stage 2 --seed 1303137 --cases 512`.
 
+Run `python3 tests/compiler/compiler_fuzz.py --callbacks --native --seed 1601600 --cases 3200`
+and `python3 tools/contracts.py language.callbacks language.generics compiler.closures compiler.callbacks --stage 2 --cases 1024 --seed 1334137 --sdk-coverage --timeout 1200`.
+In `generate_callbacks` each 32 seeds exercise 16 valid and invalid pairs.
+Use at least 320 consecutive seeds for calls of every width from zero to
+nine. Preserve the type parameters after the sample name when grouping
+native checks. The `send` cases include generic functions. Keep the runtime
+tests in `tests/contracts/language/callbacks.rv` separate from the pure
+renderer checks in `tests/contracts/compiler/closures.rv`.
+
 Run `python3 tools/contracts.py compiler.parameters compiler.callbacks compiler.closures compiler.calls --seed 6136177 --cases 1024`
 and the `named_arguments`, `default_arguments`, `closure_types` and
 `function_values` scripts under `tests/stages/`. A missing slot is below the

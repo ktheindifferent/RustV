@@ -382,6 +382,101 @@ def pattern_partition(rng, family):
     return rows, rng.choice(rows)
 
 
+def generate_callbacks(seed):
+    """Compare one valid capture or call with a neighboring invalid form."""
+    # Keep identifiers, literals and Unicode column offsets stable across
+    # the pair. All diagnostics describe the program before host lowering.
+    pair = seed // 2
+    rng = random.Random(pair)
+    family = pair % 16
+    state = rng.choice(["cursor", "prior_", "total", "slot"]) + str(rng.randrange(100))
+    cb = rng.choice(["read_", "next_", "step_"]) + str(rng.randrange(100))
+    number = str(rng.getrandbits(64))
+    op = rng.choice(["^", "&", "|"])
+    lead = (f"// callback seed {seed}\nuse std task;\n"
+            "fn observe(fn(int) -> int f) -> int { f(5) }\n"
+            "fn change(mut fn(int) -> int f) -> int { f(2) }\n")
+    mark = rng.choice(['let mark = "雪"; ', 'let mark = "🪴";\n    ', 'let mark = "π 🌱"; '])
+
+    def case(signature, good, bad, message, code=None):
+        # The marker encloses the offending token, even if that token is
+        # the delimiter where the compiler can first check the captures.
+        source = good if seed % 2 == 0 else bad
+        head = lead + f"fn sample{signature} {{ " + mark
+        return marked_case(head, source, message if seed % 2 else "", code=code)
+
+    scalar = f"(mut int {state}) -> int"
+    reader = f"(fn(int) -> int {cb}) -> int"
+    writer = f"(mut fn(int) -> int {cb}) -> int"
+    immutable = f"cannot modify immutable binding {state}"
+    borrowed = f"stored function cannot capture borrowed callback {cb}"
+    readonly = f"cannot use mutable callback {cb} inside a read-only callback"
+    if family == 0:
+        return case(reader, f"observe(|x| {cb}(x {op} {number}))",
+                    f"let saved = |x| {{ {cb}(x {op} {number}) @}}@; saved(5)", borrowed)
+    if family == 1:
+        return case(reader, f"let value = {cb}({number}); let saved = || value; saved()",
+                    f"let saved = || {cb}({number}@)@; saved()", borrowed)
+    if family == 2:
+        return case(reader, f"observe({cb}) {op} {number}",
+                    f"let saved: fn(int) -> int = @{cb}@; saved({number})",
+                    f"call {cb} or pass it to a callback parameter")
+    if family == 3:
+        return case(writer, f"change({cb}) {op} {number}", f"observe(@{cb}@) {op} {number}",
+                    f"mutable callback {cb} requires a mut fn parameter")
+    if family == 4:
+        return case(writer, f"change(|x| {cb}(x {op} {number}))",
+                    f"observe(|x| @{cb}@(x {op} {number}))", readonly)
+    if family == 5:
+        return case(writer, f"change(|x| change(|y| {cb}(x {op} y)))",
+                    f"observe(|x| change(|y| @{cb}@(x {op} y)))", readonly)
+    if family == 6:
+        return case(scalar, f"change(|x| {{ {state} {op}= x; {state} }})",
+                    f"observe(|x| {{ @{state}@ {op}= x; {state} }})", immutable)
+    if family == 7:
+        return case(scalar, f"let saved = || {state}; {state} {op}= {number}; saved()",
+                    f"let saved = || {{ @{state}@ {op}= {number}; {state} }}; saved()", immutable)
+    if family == 8:
+        init = f"let mut {state} = [{number}]; "
+        return case("() -> int", init + f"change(|x| {{ push({state}, x); x }})",
+                    init + f"observe(|x| {{ push(@{state}@, x); x }})", immutable)
+    if family == 9:
+        return case(f"(mut int {state}) -> result<list<int>>",
+                    f"task.map_limit([{number}], 2, |x| {state} {op} x)",
+                    f"task.map_limit([{number}], 2, |x| {{ @{state}@ {op}= x; {state} }})", immutable)
+    if family == 10:
+        return case(f"(fn(int) -> int {cb}) -> result<list<int>>",
+                    f"let v = {cb}({number}); task.map_limit([v], 2, |x| x {op} v)",
+                    f"task.map_limit([{number}], 2, |x| {{ {cb}(x) @}}@)", borrowed)
+    if family == 11:
+        item = rng.choice(["T", "list<T>", "option<T>", "result<T,text>", "array<T,3>", "(bool,T)"])
+        decl = f"({item} {state}) -> fn() -> {item} {{ " + mark
+        if seed % 2:
+            return marked_case(lead + "fn sample<T>" + decl, f"|| @{state}@",
+                               "declare `T: send` in the type parameters", code="E0277")
+        return marked_case(lead + "fn sample<T: send>" + decl, f"|| {state}")
+    if family == 12:
+        return case(scalar, f"observe(|x| x {op} {state})", f"observe(|x,y@|@ x {op} y {op} {state})",
+                    "inline callback must take 1 argument, got 2")
+    if family == 13:
+        return case(scalar, f"change(|x| x {op} {state})", f"change(@||@ {state})",
+                    "inline callback must take 1 argument, got 0")
+    if family == 14:
+        return case(scalar, f"observe(|x| x {op} {state})", f"observe(|x| @x@ == {state})",
+                    "expected `int`, found `bool`", "E0308")
+    # Include calls on either side of the eight-field tuple boundary.
+    arity = (pair // 16) % 10
+    given = arity - 1 if arity and rng.getrandbits(1) else arity + 1
+    names = [f"x{i}" for i in range(arity)]
+    types = ",".join(["int"] * arity)
+    body = f" {op} ".join([state, *names])
+    keep = f"let saved: fn({types}) -> int = |{','.join(names)}| {body}; "
+    unit = "argument" if arity == 1 else "arguments"
+    return case(scalar, keep + "saved(" + ",".join([number] * arity) + ")",
+                keep + "@saved@(" + ",".join([number] * given) + ")",
+                f"function value expects {arity} {unit}, got {given}", "E0057")
+
+
 def generate_patterns(seed):
     """Tile a product, then remove, guard or restore exactly one cell."""
     # Four consecutive seeds compare the same partition before and after each edit.
@@ -870,10 +965,10 @@ def generate_shapes(seed):
 
 def exercise(root, drivers, seed, declarations=False, floats=False, records=False, arguments=False, modules=(),
              shapes=False, constructors=False, calls=False, imports=False, inference=False, collections=False,
-             patterns=False):
+             patterns=False, callbacks=False):
     expected = None
-    if patterns:
-        text, expected = generate_patterns(seed)
+    if patterns or callbacks:
+        text, expected = generate_patterns(seed) if patterns else generate_callbacks(seed)
         edits = expected is not None
     elif collections or inference:
         text, expected = generate_collections(seed) if collections else generate_inference(seed)
@@ -912,7 +1007,7 @@ def exercise(root, drivers, seed, declarations=False, floats=False, records=Fals
             rows = response["diagnostics"]
             assert response["ok"] == (not rows) == (proc.returncode == 0), response
             assert len(rows) <= 64 and (edits or not rows), rows
-            if (constructors or calls or imports or inference or collections or patterns) and expected:
+            if (constructors or calls or imports or inference or collections or patterns or callbacks) and expected:
                 wanted = expected if isinstance(expected, list) else [expected]
                 assert len(rows) == len(wanted), (driver, wanted, response)
                 for issue, target in zip(rows, wanted):
@@ -949,7 +1044,7 @@ def exercise(root, drivers, seed, declarations=False, floats=False, records=Fals
             assert baseline is None or baseline == response, (driver, baseline, response)
             baseline = response
             if response["ok"] and (floats or records or arguments or modules or shapes or constructors or calls
-                                   or inference or collections or patterns):
+                                   or inference or collections or patterns or callbacks):
                 # Compare lowering in addition to the frontend diagnostics.
                 emit = ["emit-sync", "--inline"] if floats else ["emit-module"]
                 subprocess.run([driver, *emit, path, *modules, "-o", output],
@@ -986,13 +1081,13 @@ def check_sample_groups(root, driver, programs, modules=()):
     groups = {}
     for seed, source in programs:
         comment, _, rest = source.partition("\n")
-        imports, marker, sample = rest.partition("fn sample(")
-        assert marker, source
+        imports, marker, sample = rest.partition("fn sample")
+        assert marker and sample.startswith(("(", "<")), source
         groups.setdefault(imports, []).append((seed, comment, sample))
     for imports, group in groups.items():
         for index in range(0, len(group), 16):
             batch = group[index:index + 16]
-            body = imports + "".join(f"{comment}\nfn sample_{i}({sample}"
+            body = imports + "".join(f"{comment}\nfn sample_{i}{sample}"
                                      for i, (_, comment, sample) in enumerate(batch))
             check_native(root, driver, batch[0][0], body, modules)
 
@@ -1009,6 +1104,7 @@ def main():
     corpus.add_argument("--shapes", action="store_true", help="check nested generic declarations and bound locations")
     corpus.add_argument("--constructors", action="store_true", help="check variant payloads, field hints and matches")
     corpus.add_argument("--calls", action="store_true", help="check labels, default arguments and call diagnostics")
+    corpus.add_argument("--callbacks", action="store_true", help="check closure captures, loans and call widths")
     corpus.add_argument("--patterns", action="store_true", help="check product matches and exact missing cases")
     corpus.add_argument("--collections", action="store_true", help="check collection keys, spreads and comprehensions")
     corpus.add_argument("--inference", action="store_true", help="check inferred types, holes and diagnostic limits")
@@ -1028,7 +1124,7 @@ def main():
         results = pool.map(lambda seed: exercise(root, args.drivers, seed, args.declarations, args.floats,
                                                  args.records, args.arguments, modules, args.shapes, args.constructors,
                                                  args.calls, args.imports, args.inference, args.collections,
-                                                 args.patterns), seeds)
+                                                 args.patterns, args.callbacks), seeds)
         total = 0
         distinct = {}
         for seed, text in zip(seeds, results):
@@ -1040,7 +1136,7 @@ def main():
                 # pristine samples. Keep the first seed for reproduction.
                 distinct.setdefault(text.partition("\n")[2], (seed, text))
         if (args.arguments or modules or args.shapes or args.constructors or args.calls or args.inference
-                or args.collections or args.patterns):
+                or args.collections or args.patterns or args.callbacks):
             check_sample_groups(root, args.drivers[-1], distinct.values(), modules)
         elif args.floats or args.records:
             # Each case declares a single item. Use unique names within
