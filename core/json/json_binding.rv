@@ -118,13 +118,21 @@ fn _bind_integer(Value value, text wanted) -> bool {
     }
 }
 
-// Normalize a numeric view while keeping unrequested integers exact.
-fn _bind_number(Value value) -> option<f64> {
+// Convert an exact integer straight to the requested width. An intermediate
+// binary64 value can round a nearby integer onto a binary32 midpoint.
+fn _bind_number(Value value, bool single) -> result<f64> {
     match value.node {
-        _Node::Unsigned(n) { some(math.real(n)) }
-        _Node::Negative(n) { some(math.real_i64(n)) }
-        _Node::Real(n) { some(n) }
-        _ { none() }
+        _Node::Unsigned(n) {
+            ok(if single { math.widen(math.from_int(n)) } else { math.real(n) })
+        }
+        _Node::Negative(n) {
+            ok(if single { math.widen(math.from_i64(n)) } else { math.real_i64(n) })
+        }
+        _Node::Real(n) {
+            if single { return ok(math.widen(_json_narrow(n)?)); }
+            ok(n)
+        }
+        _ { err("expected number") }
     }
 }
 
@@ -159,13 +167,10 @@ fn _bind_scalar(_Binding item, text wanted) -> _Bound {
     let found = _bind_found(value);
     let numeric = wanted == "f32" || wanted == "f64";
     if numeric && (found == "integer" || found == "float") {
-        let n = option_unwrap_or(_bind_number(value),0.0f64);
-        if wanted == "f32" {
-            let ok(single) = _json_narrow(n) else {
-                return _bind_bad(_bind_issue(token.end,"number out of range",false));
-            };
-            value = Value(_Node::Real(math.widen(single)));
-        } else { value = Value(_Node::Real(n)); }
+        match _bind_number(value,wanted == "f32") {
+            ok(number) { value = Value(_Node::Real(number)); }
+            err(issue) { return _bind_bad(_bind_issue(token.end,issue,false)); }
+        }
     } else if wanted != "value" && wanted != found &&
               !(wanted == "path string" && found == "text") && !_bind_integer(value,wanted) {
         return _bind_rejected(item,wanted,token,"expected "+wanted+", found "+found,false);

@@ -122,14 +122,14 @@ def compiled_web(driver, work, env=None):
     report = work / "inventory report.wasm"
     run = '''const {compiledProgram} = require(process.argv[1]);
 const result = compiledProgram(require("fs").readFileSync(0))({args: []});
-require("assert").strictEqual(result.status, 0, result.error);
+require("assert").strictEqual(result.status, 0, process.argv[2] + " " + (result.error || result.stderr));
 require("assert").strictEqual(result.frame, undefined);
 process.stdout.write(result.stdout);'''
 
     def compile_console(source):
         subprocess.run([driver, "web", "--console", source, "-o", report],
                        cwd=work, env=env, check=True, timeout=200)
-        return subprocess.check_output(["node", "-e", run, ROOT / "web/worker.js"],
+        return subprocess.check_output(["node", "-e", run, ROOT / "web/worker.js", source.name],
                                        input=report.read_bytes(), timeout=60)
 
     compare("compiled WebAssembly", compile_console)

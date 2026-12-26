@@ -874,6 +874,32 @@ fn binding_value(text raw) -> result<_Binding> {
     ok(_bind_tree(_parse_json(_source(raw))?))
 }
 
+// Test both neighbours and the tie itself without converting the input
+// to a floating-point number when computing the expected significand.
+fn test_binding_integer_rounding() -> result<unit> {
+    trials(|n| {
+        let power = 54 + draw(n,0)%10;
+        let fraction = draw(n,1) & 0x7fffff;
+        let shift = power - 23;
+        let middle = ((0x800000 + fraction) << shift) + (1 << (shift-1));
+        let negative = power < 63 && (n & 1) == 1;
+        let sign = if negative { 0x80000000 } else { 0 };
+        for offset in 0..3 {
+            let digits = int_text(middle-1+offset);
+            let raw = if negative { "-" + digits } else { digits };
+            let up = offset == 2 || (offset == 1 && (fraction & 1) == 1);
+            let bits = sign + ((power+127) << 23) + fraction + if up { 1 } else { 0 };
+            let expected = _Node::Real(math.widen(math.from_bits(bits)));
+            for input in [binding_bytes(raw),binding_value(raw)?] {
+                let bound = _bind_scalar(input,"f32");
+                test.equal(bound.report.issue,none());
+                test.expect(bound.value.node == expected,"integer rounding " + raw);
+            }
+        }
+        ok(())
+    })
+}
+
 fn test_binding_numbers() -> result<unit> {
     trials(|n| {
         let raw = int_text(n);
