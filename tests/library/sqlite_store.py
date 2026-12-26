@@ -135,6 +135,14 @@ def exercise(driver, root):
     high = root / "header"
     run(schema=SCHEMA, app=2**32-1, version=2**31, path=high)
     run(seed, app=2**32-1, version=2**31, path=high)
+    signed = root / "signed"
+    assert run(schema=SCHEMA, path=signed) == {"changes": [], "ids": [], "total": 0}
+    negative = change("INSERT INTO samples(id,label) VALUES(?,?)", -(2**63), "low")
+    assert run(negative, idle, path=signed) == {
+        "changes": [1, 0], "ids": [-(2**63), -(2**63)], "total": 1,
+    }
+    with closing(sqlite3.connect(signed)) as db:
+        assert db.execute("SELECT id FROM samples").fetchall() == [(-(2**63),)]
     empty = root / "keep empty"
     empty.touch()
     run(schema=SCHEMA, path=empty, reject=True)

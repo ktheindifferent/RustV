@@ -51,15 +51,6 @@ pub fn change(sql: String, parameters: RvList<Value>, expected: u64) -> Change {
     }
 }
 
-fn statement<'a>(
-    db: &'a Connection,
-    sql: &str,
-    remaining: &mut u64,
-) -> StoreResult<rusqlite::Statement<'a>> {
-    *remaining = policy::rv__sql_charge(*remaining, sql.len() as u64)?;
-    Ok(binding::statement(db, sql, false)?)
-}
-
 fn connect(path: &Path) -> StoreResult<Connection> {
     if !fs::symlink_metadata(path)?.is_file() {
         return Err("expected a regular SQLite file".into());
@@ -113,46 +104,69 @@ fn commit(
         db.authorizer(Some(move |ctx: AuthContext<'_>| {
             binding::authorize(ctx, Mode::v_Schema, Some(&check))
         }))?;
-        for sql in schema.elements() {
-            created.store(false, Ordering::Relaxed);
-            let mut ddl = statement(&db, &sql, &mut remaining)?;
-            if !created.load(Ordering::Relaxed) {
-                return Err("expected CREATE TABLE or CREATE INDEX".into());
-            }
-            ddl.execute([])?;
-        }
+        let schema = schema.as_slice();
+        remaining = policy::rv__sql_schema(
+            schema.len() as u64,
+            |i| schema[i as usize].len() as u64,
+            |i| {
+                created.store(false, Ordering::Relaxed);
+                let mut ddl = binding::statement(&db, &schema[i as usize], false)?;
+                if !created.load(Ordering::Relaxed) {
+                    return Err("expected CREATE TABLE or CREATE INDEX".into());
+                }
+                ddl.execute([]).map_err(|e| e.to_string())?;
+                Ok(())
+            },
+        )?;
     }
     db.authorizer(Some(|ctx: AuthContext<'_>| {
         binding::authorize(ctx, Mode::v_Write, None)
     }))?;
-    let mut counts = Vec::with_capacity(changes.len());
-    let mut ids = Vec::with_capacity(changes.len());
     let start = db.total_changes();
-    for (index, item) in changes.elements().enumerate() {
-        policy::rv__sql_bindings(item.bindings.len() as u64)?;
-        let values = item
-            .bindings
-            .elements()
-            .map(|v| binding::parameter(v, Some(&mut remaining)))
-            .collect::<Result<Vec<_>, _>>()?;
-        let mut stmt = statement(&db, &item.sql, &mut remaining)?;
-        let count = stmt.execute(params_from_iter(values))? as u64;
-        policy::rv__sql_change(
-            index as u64 + 1,
-            count,
-            item.expected,
-            db.total_changes() - start,
-        )?;
-        counts.push(count);
-        ids.push(Value::from(db.last_insert_rowid()));
-    }
-    let total = db.total_changes() - start;
+    let changes = changes.as_slice();
+    let receipt = policy::rv__sql_write(
+        changes.len() as u64,
+        remaining,
+        |i| {
+            let item = &changes[i as usize];
+            policy::rv__SqlInput {
+                p_bindings: item.bindings.len() as u64,
+                p_expected: item.expected,
+            }
+        },
+        |i, mut left| {
+            let item = &changes[i as usize];
+            let values = item
+                .bindings
+                .elements()
+                .map(|v| binding::parameter(v, Some(&mut left)))
+                .collect::<Result<Vec<_>, _>>()?;
+            left = policy::rv__sql_charge(left, item.sql.len() as u64)?;
+            let mut stmt = binding::statement(&db, &item.sql, false)?;
+            let count = stmt
+                .execute(params_from_iter(values))
+                .map_err(|e| e.to_string())?;
+            Ok(policy::rv__SqlUpdate {
+                p_remaining: left,
+                p_affected: count as u64,
+                p_total: db.total_changes() - start,
+                p_id: db.last_insert_rowid(),
+            })
+        },
+    )?;
     db.authorizer(None::<fn(AuthContext<'_>) -> Authorization>)?;
     db.execute_batch("COMMIT")?;
     Ok(Receipt {
-        p_changes: RvList::new(counts),
-        p_last_insert_ids: RvList::new(ids),
-        p_total_changes: total,
+        p_changes: RvList::new(receipt.p_counts.into_vec()),
+        p_last_insert_ids: RvList::new(
+            receipt
+                .p_ids
+                .into_vec()
+                .into_iter()
+                .map(Value::from)
+                .collect(),
+        ),
+        p_total_changes: receipt.p_total,
     })
 }
 
@@ -181,15 +195,15 @@ fn run(
     if schema.is_some() {
         // A database that lost its main file may still have recovery data.
         // Refuse to publish the staged database on top of that name.
-        for suffix in ["-journal", "-wal", "-shm"] {
+        policy::rv__sql_sidecars(|suffix| {
             let mut sibling = path.as_os_str().to_owned();
             sibling.push(suffix);
             match fs::symlink_metadata(sibling) {
-                Ok(_) => return Err("SQLite recovery files already exist".into()),
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
-                Err(e) => return Err(e.into()),
+                Ok(_) => Ok(true),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+                Err(e) => Err(e.to_string()),
             }
-        }
+        })?;
         let staged = rustv_temp::NamedFile::new_in(directory)?;
         let receipt = commit(connect(staged.path())?, app, version, schema, changes)?;
         staged.persist_noclobber(path)?;

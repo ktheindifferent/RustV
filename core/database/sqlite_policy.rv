@@ -163,3 +163,49 @@ fn _sql_scan(int max_rows, int max_bytes, mut fn(bool,int) -> result<_SqlStep> f
     }
     ok(())
 }
+
+// Recovery files may belong to a missing database. Stop on both a
+// positive match and an inspection error before staging the new file.
+fn _sql_sidecars(mut fn(text) -> result<bool> exists) -> result<unit> {
+    for suffix in ["-journal","-wal","-shm"] {
+        if exists(suffix)? { return err("SQLite recovery files already exist"); }
+    }
+    ok(())
+}
+
+// Charge every schema statement before preparing it. Carry the unused
+// portion of this same budget into the data changes.
+fn _sql_schema(int count, fn(int) -> int size, mut fn(int) -> result<unit> execute) -> result<int> {
+    let mut left = _sql_limit();
+    for index in 0..count {
+        left = _sql_charge(left,size(index))?;
+        execute(index)?;
+    }
+    ok(left)
+}
+
+struct _SqlInput(int bindings, int expected);
+struct _SqlUpdate(int remaining, int affected, int total, i64 id);
+struct _SqlReceipt(list<int> counts, list<i64> ids, int total);
+
+// Visit one operation at a time under the same write lock. Check its
+// direct and cumulative counts before touching the next parameter list.
+// Only a complete receipt lets the caller attempt to commit.
+fn _sql_write(int count, int budget, fn(int) -> _SqlInput describe,
+              mut fn(int,int) -> result<_SqlUpdate> execute) -> result<_SqlReceipt> {
+    let mut counts: list<int> = [];
+    let mut ids: list<i64> = [];
+    let mut remaining = budget;
+    let mut total = 0;
+    for index in 0..count {
+        let input = describe(index);
+        _sql_bindings(input.bindings)?;
+        let change = execute(index,remaining)?;
+        _sql_change(index+1,change.affected,input.expected,change.total)?;
+        push(counts,change.affected);
+        push(ids,change.id);
+        remaining = change.remaining;
+        total = change.total;
+    }
+    ok(_SqlReceipt(counts,ids,total))
+}

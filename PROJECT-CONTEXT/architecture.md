@@ -620,6 +620,11 @@ column names and drives the snapshot cursor. At the row limit, the host
 reports only whether the cursor reached EOF. It must not decode more cells.
 The first two bytes pay for both brackets. Charge a comma only after
 finding the next row, so an exact fit succeeds.
+For creation RustV checks the three recovery suffixes, charges the schema
+and passes the balance into the write loop. Validate one operation at a
+time so a later invalid binding cannot mask an earlier SQLite error. Keep
+signed insert IDs and the cumulative total (including cascades) separate
+from the direct counts. Only commit after receiving the full receipt.
 `stdlib/sqlite.rs` maps callbacks and borrowed scalar views into that policy.
 Keep string allocation after the byte check. The packages own the database
 connection, prepared statements, lock and rollback. Run

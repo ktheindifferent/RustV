@@ -207,3 +207,82 @@ fn test_sqlite_page() -> result<unit> {
         ok(())
     })
 }
+
+fn test_sqlite_creation_steps() -> result<unit> {
+    trials(|n| {
+        let names = ["-journal","-wal","-shm"];
+        let stop = n%4;
+        let mut probes = 0;
+        let check = _sql_sidecars(|suffix| {
+            test.equal(suffix,names[probes]);
+            probes += 1;
+            ok(probes == stop)
+        });
+        if stop == 0 {
+            test.equal(check,ok(()));
+            test.equal(probes,3);
+        } else {
+            test.equal(check,err("SQLite recovery files already exist"));
+            test.equal(probes,stop);
+        }
+        test.equal(_sql_sidecars(|suffix| err("stat")),err("stat"));
+        let count = n%8+1;
+        let cost = 1+n%4096;
+        let mut next = 0;
+        test.equal(_sql_schema(count,|i| cost,|i| {
+            test.equal(next,i);
+            next += 1;
+            ok(())
+        }),ok(_sql_limit()-count*cost));
+        test.equal(next,count);
+        let mut executed = 0;
+        let over = _sql_schema(2,|i| _sql_limit()-i,|i| {
+            executed += 1;
+            ok(())
+        });
+        test.equal(over,err("SQLite input exceeds byte limit"));
+        test.equal(executed,1);
+        test.equal(_sql_schema(1,|i| _sql_limit(),|i| err("ddl")),err("ddl"));
+        ok(())
+    })
+}
+
+fn test_sqlite_write_steps() -> result<unit> {
+    trials(|n| {
+        let count = n%7;
+        let id = -123456789i64;
+        let mut done = 0;
+        let budget = 100+n%1024;
+        let receipt = _sql_write(count,budget,|i| _SqlInput(128,i),|i,left| {
+            test.equal(done,i);
+            test.equal(left,budget-i);
+            done += 1;
+            ok(_SqlUpdate(left-1,i,(i+1)*10,id))
+        })?;
+        test.equal(done,count);
+        test.equal(receipt.total,count*10);
+        test.equal(list_len(receipt.counts),count);
+        test.equal(list_len(receipt.ids),count);
+        for i in 0..count {
+            test.equal(receipt.counts[i],i);
+            test.equal(receipt.ids[i],id);
+        }
+        let mut attempted = 0;
+        let too_many = _sql_write(4,budget,|i| _SqlInput(i+127,1),|i,left| {
+            attempted += 1;
+            ok(_SqlUpdate(left,1,i+1,id))
+        });
+        test.expect(is_err(too_many),"parameter limit");
+        test.equal(attempted,2);
+        let mut writes = 0;
+        let mismatch = _sql_write(4,budget,|i| _SqlInput(0,0),|i,left| {
+            writes += 1;
+            ok(_SqlUpdate(left,i,i,id))
+        });
+        test.expect(is_err(mismatch),"unexpected row count");
+        test.equal(writes,2);
+        let failed = _sql_write(1,budget,|i| _SqlInput(1,1),|i,left| err("execute"));
+        test.expect(is_err(failed),"execution error");
+        ok(())
+    })
+}
