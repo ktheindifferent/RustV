@@ -507,7 +507,7 @@ also checks rejection of a Unix source link with trailing separators.
 `core/time/time.rv` parses [RFC 3339](https://www.rfc-editor.org/rfc/rfc3339.html#section-5.6)
 and uses `core/time/utc.rv` and `core/time/calendar.rv` for formatting. Check the UTC
 date after adjusting the offset and truncate fractions to milliseconds.
-`stdlib/modules/time.rs` supplies seconds and fractional nanoseconds. `core/time/clock_read.rv` converts both clocks to milliseconds and multiplies 32-bit halves for the 16-byte nanosecond timestamp. Test overflow at the last representable millisecond with `python3 tools/contracts.py stdlib.clock_read`. Keep the formatter compatible
+`stdlib/modules/time.rs` supplies seconds and fractional nanoseconds. `core/time/clock_read.rv` converts both clocks to milliseconds and multiplies 32-bit halves for the 16-byte nanosecond timestamp. The reserved unqualified `sleep` is the scheduler primitive. `stdlib/modules/time.rs` exports `sleep_ms` as `time.sleep`. Cap each interval at a signed 32-bit millisecond count. For longer requests compute the remaining wait from the original monotonic instant, including submillisecond borrow. Run `python3 tools/contracts.py stdlib.clock_read` for overflow and `python3 tests/stages/task_deadlines.py` for virtual time. Keep the formatter compatible
 with 0.0.2 `emit-sync` for [file metadata](library.md#file-metadata).
 The helper takes a sign and a duration so that a nanosecond before the
 Unix epoch lands on the final second of 1969.

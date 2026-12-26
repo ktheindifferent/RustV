@@ -22,7 +22,7 @@ Return whole milliseconds since this process first called the monotonic clock. O
 
 ### `time.sleep`
 
-Suspend the current task for the requested number of milliseconds. Other runnable tasks can progress while it waits.
+Suspend the current task for the requested number of milliseconds. Other runnable tasks can progress while it waits. For waits longer than 2,147,483,647 milliseconds, RustV checks the monotonic clock between shorter waits so that a delayed wake or a large virtual clock advance counts toward the full duration.
 
 ## Convert a date to UTC
 

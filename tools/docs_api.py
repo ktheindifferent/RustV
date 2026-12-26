@@ -425,7 +425,9 @@ def rustv_exports(source, group=None, records=None):
                 continue
             if params:
                 result += "<" + ", ".join(params) + ">"
-        yield match[2], names, types, result
+        # time.rs re-exports sleep_ms under the reserved runtime name.
+        name = "sleep" if group == "time" and match[2] == "sleep_ms" else match[2]
+        yield name, names, types, result
 
 
 ATOMIC = {
@@ -593,8 +595,6 @@ def collect(*, records=None, rustv_functions=None):
             add_rustv(group, rustv_exports(path, group, records))
         for record in READ_ONLY.get(group, ()):
             del index[f"{group}.{record}"]
-        if group == "time":
-            add(group, [("sleep", ["ms"], ["int"], "unit")])
         if not any(item["module"] == group for item in index.values()):
             raise ValueError(f"no API entries for {group}")
     for part in ("runtime", "scalar", "pure", "collections", "maps", "sets", "system", "texture", "png", "glb"):

@@ -273,7 +273,9 @@ def main():
         assert not any(item["name"] == name for item in api)
     assert set(functions["time"]["rustv"]) == {
         "time.now_rfc3339", "time.format_utc", "time.format_rfc3339", "time.parse_rfc3339",
-        "time.zone_offset", "time.format_zoned", "time.monotonic_ms", "time.unix_ms", "time.unix_nanos_le"}
+        "time.zone_offset", "time.format_zoned", "time.monotonic_ms", "time.unix_ms",
+        "time.unix_nanos_le", "time.sleep"}
+    assert not functions["time"]["other"]
     assert {"task.deadline", "task.is_cancelled", "task.cancel", "task.cancellation", "task.child", "task.wait_cancelled"} <= set(functions["task"]["rustv"])
     assert {"task.wait_cancelled_timeout", "task.send_until"} <= set(functions["task"]["rustv"])
     assert {"task.timeout", "task.run_until"} <= set(functions["task"]["rustv"])
