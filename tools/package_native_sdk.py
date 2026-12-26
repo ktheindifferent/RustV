@@ -179,11 +179,15 @@ def native_build(stage, work, target, profile, compiler, version):
     scanner = work / "scanner.rs"
     subprocess.run([seed, "emit-sync", "--inline", *sources, "-o", scanner], check=True)
     env["RUSTV_SCANNER_RS"] = str(scanner)
+    embedded = work / "sdk_image.rs"
+    subprocess.run([seed, "--emit-embedded-sdk", "-o", embedded], check=True)
+    env["RUSTV_SDK_IMAGE_RS"] = str(embedded)
     for name, source in modules.items():
         emitted = work / (name + ".rs")
         subprocess.run([seed, "emit-module", source, "-o", emitted], check=True)
         env["RUSTV_" + name.upper() + "_RS"] = str(emitted)
-    subprocess.run([*common, "-Copt-level=2", "--cfg", "rv_scanner", ROOT / "bootstrap/compiler.rs",
+    subprocess.run([*common, "-Copt-level=2", "--cfg", "rv_scanner", "--cfg", "rv_prebuilt",
+                    ROOT / "bootstrap/compiler.rs",
                     "-o", stage / ("rustv1" + exe)], check=True, env=env)
     cargo = ["cargo", "build", "--locked", "--manifest-path", ROOT / "stdlib/Cargo.toml",
              "--target-dir", work / "cargo", "--message-format=json-render-diagnostics"]

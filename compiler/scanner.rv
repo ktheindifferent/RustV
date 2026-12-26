@@ -105,12 +105,10 @@ fn scan_tokens(bytes source) -> list<TokenSpan> {
     loop {
         let c = byte_at(source, pos);
         if c == 256 { break; }
-        if c == 32 {
+        if c == 32 || (c >= 9 && c <= 13) {
+            // Skip an indentation run without revisiting token dispatch.
             pos += 1;
-            continue;
-        }
-        if c >= 9 && c <= 13 {
-            pos += 1;
+            while byte_at(source, pos) == 32 { pos += 1; }
             continue;
         }
         if c > 127 {
@@ -127,7 +125,11 @@ fn scan_tokens(bytes source) -> list<TokenSpan> {
         // Dispatch while the source is already in scope. Most punctuation
         // needs at most one lookahead and no extra reference to the input.
         let span = if letter(c) {
-            word_span(source, pos)
+            // The first byte is known. Scan the hottest token in place so
+            // each identifier keeps borrowing the existing source buffer.
+            let mut end = pos + 1;
+            while word_byte(byte_at(source, end)) { end += 1; }
+            Span(2, end)
         } else if digit(c) {
             // A tuple index ends at the next dot, even in value.0.1.
             if after_dot { Span(2, digits_end(source, pos + 1)) }

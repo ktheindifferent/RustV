@@ -53,22 +53,31 @@ $(STAGE1): $(COMPONENTS) build/rustv0
 $(STAGE2): $(COMPONENTS) build/rustv1
 	$(call compile_staged,build/rustv1 emit-sync --inline $(COMPONENTS))
 
-build/rustv1: $(COMPILER_SOURCES) $(STAGE1)
+# The two stages independently lower the complete embedded library. Its
+# bodies are part of the compiler binary, never read from a user project.
+build/sdk_image.rs: build/rustv0
+	$(call compile_staged,build/rustv0 --emit-embedded-sdk)
+
+build/sdk_image-stage2.rs: build/rustv1
+	$(call compile_staged,build/rustv1 --emit-embedded-sdk)
+
+build/rustv1: $(COMPILER_SOURCES) $(STAGE1) build/sdk_image.rs
 	$(call compile_stage,)
 
 DRIVER_LIBS = $(foreach name,rustix,--extern $(name)=build/$(filter stdlib-deps/lib$(name)-%.rlib,$(file <build/sdk-deps.list)))
 build/rustv-linux-driver: export RUSTV_CORE_DIR := $(abspath build)
 build/rustv-linux-driver: $(COMPILER_SOURCES) bootstrap/build_reuse.rs bootstrap/sdk_digest.rs \
-    stdlib/modules/hash/sha256_stream.rs $(STAGE1) build/digests.rs build/sdk-deps.list
+    stdlib/modules/hash/sha256_stream.rs $(STAGE1) build/sdk_image.rs build/digests.rs build/sdk-deps.list
 	$(call compile_stage,, -C opt-level=2 -C target-feature=+crt-static --cfg bundled_driver -L dependency=build/stdlib-deps $(DRIVER_LIBS))
 
 build/rustv-linker: bootstrap/linux_linker.rs build/toolchain.id
 	$(call compile_staged,rustc --edition=2021 -C target-feature=+crt-static $<)
 
-build/rustv2: $(COMPILER_SOURCES) $(STAGE2)
+build/rustv2: $(COMPILER_SOURCES) $(STAGE2) build/sdk_image-stage2.rs
 	$(call compile_stage,-stage2)
 
 define compile_stage
 $(call compile_staged,RUSTV_SCANNER_RS="$(abspath build/scanner$(1).rs)" \
-rustc --edition=2021 $(2) --cfg rv_scanner bootstrap/compiler.rs)
+RUSTV_SDK_IMAGE_RS="$(abspath build/sdk_image$(1).rs)" \
+rustc --edition=2021 $(2) --cfg rv_scanner --cfg rv_prebuilt bootstrap/compiler.rs)
 endef

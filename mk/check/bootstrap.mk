@@ -24,6 +24,9 @@ check-project-tools: compiler build/rustv2
 	build/rustv1 run tests/stages/project/replies.rv -- "$$work/replies"
 
 check-bootstrap: compiler build/rustv2 build/sdl_slices.rs build/sound.rs build/light_pass.rs build/lantern_api.rs bootstrap-report check-project-tools
+	cmp build/sdk_image.rs build/sdk_image-stage2.rs
+	build/rustv2 --emit-embedded-sdk -o build/sdk_image-stage3.rs
+	cmp build/sdk_image-stage2.rs build/sdk_image-stage3.rs
 	python3 tests/sdk/release_consistency.py
 	build/rustv2 emit-module $(LANTERN_API) -o build/lantern_api-stage2.rs
 	cmp build/lantern_api.rs build/lantern_api-stage2.rs

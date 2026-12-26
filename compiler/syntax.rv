@@ -37,13 +37,20 @@ fn assignment_at(list<text> tokens, int start) -> bool {
                 pos += 1;
             }
         } else {
+            // Most expressions have a call, a closing delimiter or a simple
+            // value operator here. Inspect borrowed bytes before decoding
+            // an update. Only a bit or shift update can span several tokens.
+            if tokens[pos] == "=" { return true; }
+            let split = tokens[pos] == "&" || tokens[pos] == "|" || tokens[pos] == "^" ||
+                tokens[pos] == "<" || tokens[pos] == ">";
+            if !split && text_byte_at(tokens[pos], 1) != 61 { return false; }
             let first = operator_chars(tokens[pos]);
             if let some((op, true)) = decode_operator(first) {
                 // The scanner only joins ordinary arithmetic updates.
-                return op == Opcode::Store || op == Opcode::Add || op == Opcode::Subtract ||
+                return op == Opcode::Add || op == Opcode::Subtract ||
                     op == Opcode::Multiply || op == Opcode::Divide || op == Opcode::Remainder;
             }
-            if pos + 1 >= count { return false; }
+            if !split || pos + 1 >= count { return false; }
             let second = operator_chars(tokens[pos + 1]);
             let third = operator_chars(type_token(tokens, pos + 2));
             return is_some(bit_update(first, second, third));
@@ -81,13 +88,13 @@ fn parse_statement(list<text> tokens, int pos, bool in_loop) -> ParsedStatement 
     if tokens[pos] == "for" { return ParsedStatement(Statement::For, pos); }
     if tokens[pos] == "defer" { return ParsedStatement(Statement::Defer, pos + 1); }
     if tokens[pos] == "return" {
-        if type_token(tokens, pos + 1) == ";" {
+        if pos + 1 < list_len(tokens) && tokens[pos + 1] == ";" {
             return ParsedStatement(Statement::Return(false), pos + 2);
         }
         return ParsedStatement(Statement::Return(true), pos + 1);
     }
     if tokens[pos] == "while" { return ParsedStatement(Statement::While, pos + 1); }
-    if tokens[pos] == "loop" && type_token(tokens, pos + 1) == "{" {
+    if tokens[pos] == "loop" && pos + 1 < list_len(tokens) && tokens[pos + 1] == "{" {
         return ParsedStatement(Statement::Loop, pos + 1);
     }
     if tokens[pos] == "break" || tokens[pos] == "continue" {
@@ -132,20 +139,21 @@ struct ParsedPrimary(Primary form, int next);
 // full constructor before choosing list<T>() over the comparison list < n.
 // A bare bracket on a binding always remains an index or a slice.
 fn collection_at(list<text> tokens, int start, bool bound) -> bool {
-    if type_token(tokens, start) != "<" { return false; }
+    let count = list_len(tokens);
+    if start >= count || tokens[start] != "<" { return false; }
     if !bound { return true; }
     let mut depth = 0;
-    for i in start..list_len(tokens) {
-        let word = tokens[i];
-        if word == "<" {
+    for i in start..count {
+        if tokens[i] == "<" {
             depth += 1;
-        } else if word == ">" {
+        } else if tokens[i] == ">" {
             depth -= 1;
             if depth == 0 {
-                let after = type_token(tokens, i + 1);
-                return after == "[" || (after == "(" && type_token(tokens, i + 2) == ")");
+                return i + 1 < count && (tokens[i + 1] == "[" ||
+                    (tokens[i + 1] == "(" && i + 2 < count && tokens[i + 2] == ")"));
             }
-        } else if word != "," && word != "." && word != "(" && word != ")" && !letter(text_byte_at(word, 0)) {
+        } else if tokens[i] != "," && tokens[i] != "." && tokens[i] != "(" && tokens[i] != ")" &&
+                !letter(text_byte_at(tokens[i], 0)) {
             return false;
         }
     }
@@ -204,9 +212,12 @@ fn parse_primary(list<text> tokens, int pos, bool bound, bool external, bool syn
     if pos >= end { return ParsedPrimary(Primary::Failure("unexpected end of file"), pos); }
     let next = pos + 1;
     if tokens[pos] == "none" && next < end && tokens[next] == "(" {
-        let close = type_token(tokens, next + 1);
-        if close == "" { return ParsedPrimary(Primary::Failure("unexpected end of file"), next + 1); }
-        if close != ")" { return ParsedPrimary(Primary::Failure(required_token(close, ")")), next + 2); }
+        if next + 1 >= end || tokens[next + 1] == "" {
+            return ParsedPrimary(Primary::Failure("unexpected end of file"), next + 1);
+        }
+        if tokens[next + 1] != ")" {
+            return ParsedPrimary(Primary::Failure(required_token(tokens[next + 1], ")")), next + 2);
+        }
         return ParsedPrimary(Primary::Code("Option::None"), next + 2);
     }
     // The caller already has this token. Return a tag for numbers and names

@@ -1090,6 +1090,11 @@ fn write_info(message: impl std::fmt::Display) -> Result<()> {
 fn run() -> Result<()> {
     let args: Vec<_> = env::args_os().skip(1).collect();
     #[cfg(not(target_arch = "wasm32"))]
+    if args.len() == 3 && args[0] == "--emit-embedded-sdk" && args[1] == "-o" {
+        let image = synchronous::embedded_image()?;
+        return std::fs::write(&args[2], image).map_err(|e| format!("write embedded SDK: {e}"));
+    }
+    #[cfg(not(target_arch = "wasm32"))]
     if args.first().is_some_and(|a| a == "check") && args.iter().any(|a| a == "--json") {
         return source_diagnostics::run(&args[1..]);
     }
@@ -2408,6 +2413,10 @@ mod scanner {
     pub fn rebind_argument(words: Arc<Vec<String>>, first: usize) -> Option<usize> {
         let pos = rv_rebind_argument(RvList(words), first as u64) as usize;
         (pos != 0).then_some(pos)
+    }
+
+    pub fn comparison(words: Arc<Vec<String>>, start: usize, end: usize, bound: impl Fn(usize) -> bool) -> bool {
+        rv_read_comparison(RvList(words), start as u64, end as u64, |index| bound(index as usize))
     }
 
     pub fn local_list(words: Arc<Vec<String>>, name: usize, first: usize) -> Option<usize> {

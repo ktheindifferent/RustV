@@ -45,6 +45,11 @@ def startup_inputs(work):
         yield label, [path]
 
 
+def embedded_inputs():
+    for source in sorted((ROOT / "tools/kernels/embedded").glob("*.rv")):
+        yield source.stem, [source]
+
+
 def workloads(work, compiler_sources=ROOT / "compiler", links=0):
     files = sorted(compiler_sources.glob("*.rv"))
     if not files:
@@ -98,10 +103,13 @@ def translate(command, waiter, timeout=120):
             raise subprocess.CalledProcessError(code, command)
 
 
-def measure(inputs, drivers, repetitions, work, waiter, reference=None, *, startup=False):
+def measure(inputs, drivers, repetitions, work, waiter, reference=None, *, startup=False, embedded=False):
     # Warm the whole suite once. Rotate the first input and first driver
     # independently so each case spans the same changes in CPU frequency.
     cases = list(inputs)
+    if not cases:
+        raise SystemExit("No compiler benchmark inputs")
+    emission = "emit-sync" if embedded else "emit-module"
     entries = [(d.name, d) for d in drivers]
     if reference:
         entries.append(("reference", reference))
@@ -116,7 +124,7 @@ def measure(inputs, drivers, repetitions, work, waiter, reference=None, *, start
                 label, driver = entries[(iteration + index + step) % len(entries)]
                 output = work / f"{index}-{label}.rs"
                 command = ([driver, "check", "--fast", *sources] if startup else
-                           [driver, "emit-module", *sources, "-o", output])
+                           [driver, emission, *sources, "-o", output])
                 if not startup:
                     output.unlink(missing_ok=True)
                 before = child_cpu()
@@ -180,6 +188,8 @@ def main():
     mode = cli.add_mutually_exclusive_group()
     mode.add_argument("--startup", action="store_true",
                       help="measure fresh check --fast processes on five tiny complete programs")
+    mode.add_argument("--embedded", action="store_true",
+                      help="measure emit-sync on small libraries with transitive SDK imports")
     mode.add_argument("--links", type=int, default=0,
                      help="also check this many linked variables before resolving their element type")
     cli.add_argument("--repetitions", type=int, default=5)
@@ -197,10 +207,16 @@ def main():
     BUILD.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=BUILD) as tmp, ThreadPoolExecutor(max_workers=1) as waiter:
         work = Path(tmp)
-        inputs = startup_inputs(work) if args.startup else workloads(work, args.compiler_sources, args.links)
-        results = measure(inputs, drivers, args.repetitions, work, waiter, reference, startup=args.startup)
+        if args.embedded:
+            inputs = embedded_inputs()
+        elif args.startup:
+            inputs = startup_inputs(work)
+        else:
+            inputs = workloads(work, args.compiler_sources, args.links)
+        results = measure(inputs, drivers, args.repetitions, work, waiter, reference,
+                          startup=args.startup, embedded=args.embedded)
     report = dict(version=(ROOT / "VERSION").read_text().strip(), repetitions=args.repetitions,
-                  command="check --fast" if args.startup else "emit-module",
+                  command="check --fast" if args.startup else "emit-sync" if args.embedded else "emit-module",
                   runs=results, totals=totals(results))
     args.output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(args.output)

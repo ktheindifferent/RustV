@@ -70,6 +70,7 @@ def build_drivers(sdk, target, host, version, *, headless=False):
         env["RUSTV_" + name.upper() + "_RS"] = str(output)
 
     translate("scanner", sorted((ROOT / "compiler").glob("*.rv")), "emit-sync", "--inline")
+    translate("sdk_image", [], "--emit-embedded-sdk")
     calendar = [ROOT / "core/time/calendar.rv", ROOT / "core/time/utc.rv"]
     translate("file_time", calendar, "emit-sync")
     for name in ("file_identity", "tree_walk"):

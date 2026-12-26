@@ -116,7 +116,16 @@ fn bytes_module() -> String {
 
 // Shared by standalone, C and borrowed-slice backends. These algorithms
 // use only the scalar prelude unless a hosted caller requests fixed64.
-pub(super) fn math_algorithms(with_text: bool) -> Result<String> {
+#[cfg(not(rv_prebuilt))]
+pub(super) use translate_math as math_algorithms;
+
+#[cfg(rv_prebuilt)]
+pub(super) fn math_algorithms(with_text: bool) -> Result<&'static str> {
+    compiled(if with_text { "@math-text" } else { "@math" })
+        .map(|(_, body)| body).ok_or_else(|| "missing embedded math".into())
+}
+
+pub(super) fn translate_math(with_text: bool) -> Result<String> {
     let mut libraries = Libraries {
         synchronous: true,
         host_declarations: true,
@@ -362,7 +371,10 @@ embedded_modules! {
 // A RustV library can import other libraries. Follow their declarations
 // until no import is new. Compile each module once, including self-imports
 // for host functions. Emit by registry order, never by hash iteration.
-fn compile_imports(imports: &mut HashSet<String>) -> Result<HashMap<&'static str, String>> {
+fn compile_imports(
+    imports: &mut HashSet<String>,
+    mut remember: impl FnMut(&'static str, &HashSet<String>),
+) -> Result<HashMap<&'static str, String>> {
     let mut modules = HashMap::new();
     loop {
         let before = imports.len();
@@ -488,6 +500,7 @@ fn compile_imports(imports: &mut HashSet<String>) -> Result<HashMap<&'static str
             if name == "text" {
                 items.push_str(concat!("\n/*\n", include_str!("../core/unicode/LICENSE.unicode.txt"), "*/\n"));
             }
+            remember(name, &dependencies.standard);
             modules.insert(name, items);
             imports.extend(dependencies.standard);
         }
@@ -495,6 +508,92 @@ fn compile_imports(imports: &mut HashSet<String>) -> Result<HashMap<&'static str
             return Ok(modules);
         }
     }
+}
+
+// Only the bootstrap reads and translates the SDK sources for each
+// import. A staged driver includes an immutable snapshot from that exact
+// build. Generate from source on every stage so the bootstrap comparison
+// still exercises the full frontend and can catch a stale declaration.
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn embedded_image() -> Result<String> {
+    use std::fmt::Write as _;
+    let mut imports = EMBEDDED.iter().map(|&(name, _, _)| name.to_owned()).collect();
+    let mut graph = std::collections::BTreeMap::new();
+    let mut bodies = compile_imports(&mut imports, |name, dependencies| {
+        graph.insert(name, dependencies.clone());
+    })?;
+    let (lantern, libraries) = lantern_source()?;
+    graph.insert("@lantern", libraries);
+    bodies.insert("@lantern", lantern);
+    for (key, needs_text) in [("@math", false), ("@math-text", true)] {
+        graph.insert(key, HashSet::new());
+        bodies.insert(key, translate_math(needs_text)?);
+    }
+    // Encode all three fields as string literals. Source text and even
+    // quotes in generated output stay data until a program imports them.
+    let mut table = String::from("&[\n");
+    for (name, dependencies) in graph {
+        let mut deps: Vec<_> = dependencies.into_iter().collect();
+        deps.sort_unstable();
+        writeln!(table, "({name:?}, &{deps:?}, {:?}),", bodies[name]).unwrap();
+    }
+    table.push_str("]\n");
+    Ok(table)
+}
+
+#[cfg(rv_prebuilt)]
+fn compiled(name: &str) -> Option<(&'static [&'static str], &'static str)> {
+    static IMAGE: &[(&str, &[&str], &str)] = include!(env!("RUSTV_SDK_IMAGE_RS"));
+    let index = IMAGE.binary_search_by(|entry| entry.0.cmp(name)).ok()?;
+    let (_, dependencies, body) = IMAGE[index];
+    Some((dependencies, body))
+}
+
+#[cfg(rv_prebuilt)]
+fn prebuilt_imports(imports: &mut HashSet<String>) -> Result<HashMap<&'static str, &'static str>> {
+    if imports.is_empty() { return Ok(HashMap::new()); }
+    use super::scanner::{rv_embedded_imports, RvList};
+    let roots = RvList::new(imports.drain().collect());
+    imports.extend(rv_embedded_imports(roots, |name| {
+        let dependencies = compiled(&name).map_or(&[][..], |(deps, _)| deps);
+        RvList::new(dependencies.iter().map(|&dep| dep.to_owned()).collect())
+    }).into_vec());
+    let mut modules = HashMap::new();
+    for &(name, _, _) in EMBEDDED {
+        if imports.contains(name) {
+            let (_, body) = compiled(name).ok_or_else(|| format!("missing embedded module {name}"))?;
+            modules.insert(name, body);
+        }
+    }
+    Ok(modules)
+}
+
+fn lantern_source() -> Result<(String, HashSet<String>)> {
+    let mut core = Libraries {
+        synchronous: true,
+        ..Default::default()
+    };
+    let code = compile_sources(
+        &[
+            (Path::new("core/lantern/lantern_math.rv"), include_str!("../core/lantern/lantern_math.rv")),
+            (Path::new("core/lantern/lantern_collision.rv"), include_str!("../core/lantern/lantern_collision.rv")),
+            (Path::new("core/lantern/lantern_rect.rv"), include_str!("../core/lantern/lantern_rect.rv")),
+            (Path::new("core/lantern/lantern_camera.rv"), include_str!("../core/lantern/lantern_camera.rv")),
+            (Path::new("core/lantern/lantern_grid.rv"), include_str!("../core/lantern/lantern_grid.rv")),
+            (Path::new("core/lantern/lantern_mesh.rv"), include_str!("../core/lantern/lantern_mesh.rv")),
+            (Path::new("core/lantern/lantern_movement.rv"), include_str!("../core/lantern/lantern_movement.rv")),
+            (Path::new("core/lantern/lantern_clock.rv"), include_str!("../core/lantern/lantern_clock.rv")),
+            (Path::new("core/lantern/lantern_animation.rv"), include_str!("../core/lantern/lantern_animation.rv")),
+            (Path::new("core/lantern/lantern_scene.rv"), include_str!("../core/lantern/lantern_scene.rv")),
+            (Path::new("core/lantern/lantern_motion.rv"), include_str!("../core/lantern/lantern_motion.rv")),
+            (Path::new("core/lantern/lantern_terrain.rv"), include_str!("../core/lantern/lantern_terrain.rv")),
+            (Path::new("core/lantern/lantern_rhythm.rv"), include_str!("../core/lantern/lantern_rhythm.rv")),
+            (Path::new("core/lantern/lantern_burst.rv"), include_str!("../core/lantern/lantern_burst.rv")),
+            (Path::new("core/lantern/lantern_sparks.rv"), include_str!("../core/lantern/lantern_sparks.rv")),
+        ],
+        &mut core,
+    )?;
+    Ok((code, core.standard))
 }
 
 pub(super) fn module(items: &str, libraries: &Libraries, executable: bool) -> Result<String> {
@@ -552,31 +651,18 @@ pub(super) fn module(items: &str, libraries: &Libraries, executable: bool) -> Re
     }
     let mut imports = libraries.standard.clone();
     let lantern = if libraries.lantern {
-        let mut core = Libraries {
-            synchronous: true,
-            ..Default::default()
+        #[cfg(rv_prebuilt)]
+        let code = {
+            let (deps, code) = compiled("@lantern").ok_or("missing embedded Lantern")?;
+            imports.extend(deps.iter().map(|&dep| dep.to_owned()));
+            code
         };
-        let code = compile_sources(
-            &[
-                (Path::new("core/lantern/lantern_math.rv"), include_str!("../core/lantern/lantern_math.rv")),
-                (Path::new("core/lantern/lantern_collision.rv"), include_str!("../core/lantern/lantern_collision.rv")),
-                (Path::new("core/lantern/lantern_rect.rv"), include_str!("../core/lantern/lantern_rect.rv")),
-                (Path::new("core/lantern/lantern_camera.rv"), include_str!("../core/lantern/lantern_camera.rv")),
-                (Path::new("core/lantern/lantern_grid.rv"), include_str!("../core/lantern/lantern_grid.rv")),
-                (Path::new("core/lantern/lantern_mesh.rv"), include_str!("../core/lantern/lantern_mesh.rv")),
-                (Path::new("core/lantern/lantern_movement.rv"), include_str!("../core/lantern/lantern_movement.rv")),
-                (Path::new("core/lantern/lantern_clock.rv"), include_str!("../core/lantern/lantern_clock.rv")),
-                (Path::new("core/lantern/lantern_animation.rv"), include_str!("../core/lantern/lantern_animation.rv")),
-                (Path::new("core/lantern/lantern_scene.rv"), include_str!("../core/lantern/lantern_scene.rv")),
-                (Path::new("core/lantern/lantern_motion.rv"), include_str!("../core/lantern/lantern_motion.rv")),
-                (Path::new("core/lantern/lantern_terrain.rv"), include_str!("../core/lantern/lantern_terrain.rv")),
-                (Path::new("core/lantern/lantern_rhythm.rv"), include_str!("../core/lantern/lantern_rhythm.rv")),
-                (Path::new("core/lantern/lantern_burst.rv"), include_str!("../core/lantern/lantern_burst.rv")),
-                (Path::new("core/lantern/lantern_sparks.rv"), include_str!("../core/lantern/lantern_sparks.rv")),
-            ],
-            &mut core,
-        )?;
-        imports.extend(core.standard);
+        #[cfg(not(rv_prebuilt))]
+        let code = {
+            let (code, deps) = lantern_source()?;
+            imports.extend(deps);
+            code
+        };
         Some(code)
     } else { None };
     // Check the emitted program and its Lantern helpers after read
@@ -598,7 +684,10 @@ pub(super) fn module(items: &str, libraries: &Libraries, executable: bool) -> Re
             imports.remove("text");
         }
     }
-    let mut embedded = compile_imports(&mut imports)?;
+    #[cfg(rv_prebuilt)]
+    let mut embedded = prebuilt_imports(&mut imports)?;
+    #[cfg(not(rv_prebuilt))]
+    let mut embedded = compile_imports(&mut imports, |_, _| {})?;
     let text = imports.contains("text");
     let bytes = imports.contains("bytes");
     if text || bytes {

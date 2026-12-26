@@ -53,9 +53,9 @@ fn test_compiler_borrowed_reads() -> result<unit> {
 }
 
 fn test_compiler_joins_and_comparisons() -> result<unit> {
-    test.expect(read_left_edge("if") && !read_left_edge("."), "left boundary");
-    test.expect(read_right_edge("}") && !read_right_edge("["), "right boundary");
-    test.expect(read_comparator("!=") && !read_comparator("="), "comparison operator");
+    test.expect(read_left_edge(["if"], 0) && !read_left_edge(["."], 0), "left boundary");
+    test.expect(read_right_edge(["}"], 0) && !read_right_edge(["["], 0), "right boundary");
+    test.expect(read_comparator(["!="], 0) && !read_comparator(["="], 0), "comparison operator");
     test.expect(read_literal("true") && !read_literal("truth"), "literal boundary");
     test.expect(is_none(read_join([])), "empty operands");
     test.equal(read_join(binding_tokens(["s", ",", "\"-\""])), some("RvList::<String>::as_slice(&p_s).join(\"-\")"));
@@ -74,11 +74,10 @@ fn test_compiler_joins_and_comparisons() -> result<unit> {
         }
         let safe = n % 2 == 0;
         let right = if safe { ["==", "s", ".", "key", ";"] } else { ["==", "s", "(", ")", ";"] };
-        let left = ["return"];
-        test.equal(read_comparison(|i| type_token(left, i), |i| type_token(right, i), |w| w == "s"), safe);
-        let before = ["==", "]", "0", "[", "s", "return"];
-        test.expect(read_comparison(|i| type_token(before, i), |i| if i == 0 { ";" } else { "" },
-                                    |w| w == "s"), "already evaluated indexed operand");
+        let comparison = ["return", "local", ..right];
+        test.equal(read_comparison(comparison, 1, 2, |i| comparison[i] == "s"), safe);
+        let prior = ["return", "s", "[", "0", "]", "==", "local", ";"];
+        test.expect(read_comparison(prior, 6, 7, |i| prior[i] == "s"), "already evaluated indexed operand");
         ok(())
     })
 }
@@ -286,17 +285,10 @@ fn test_compiler_read_targets() -> result<unit> {
         } else {
             target
         };
-        test.equal(read_comparator(word), local);
-        test.equal(read_left_edge(if local {
-            "while"
-        } else {
-            word
-        }), local);
-        test.equal(read_right_edge(if local {
-            ";"
-        } else {
-            word
-        }), local);
+        let boundary = if local { ["while", word, ";"] } else { [word, word, word] };
+        test.equal(read_comparator(boundary, 1), local);
+        test.equal(read_left_edge(boundary, 0), local);
+        test.equal(read_right_edge(boundary, 2), local);
         test.expect(read_literal(value) && !read_literal(target), "literal classification");
         ok(())
     })
@@ -314,7 +306,11 @@ fn test_compiler_comparison_neighbors() -> result<unit> {
         (["unrelated"], [";"], false),
         (["==", "]", "?", "[", "s", ","], [";"], false)
     ] {
-        test.equal(read_comparison(|i| type_token(left, i), |i| type_token(right, i), |s| s == "s"), valid);
+        let mut prefix = left;
+        list_reverse(prefix);
+        let words = [..prefix, "value", ..right];
+        let start = list_len(prefix);
+        test.equal(read_comparison(words, start, start + 1, |i| words[i] == "s"), valid);
     }
     ok(())
 }
@@ -337,7 +333,7 @@ fn test_compiler_unsafe_reads_keep_snapshot() -> result<unit> {
     test.equal(read_buffer(false, "rv_text_contains", right), none());
     test.equal(read_pair(true, "rv_text_byte_at", binding_tokens(["]", ",", "0"]), "0"), none());
     test.equal(read_pair(false, "rv_list_contains", right, "x"), none());
-    test.expect(!read_comparison(|i| "(", |i| ["==", "unknown", ")"][i], |s| false), "unbound word");
+    test.expect(!read_comparison(["(", "value", "==", "unknown", ")"], 1, 2, |i| false), "unbound word");
     ok(())
 }
 
@@ -534,6 +530,39 @@ fn test_compiler_literal_byte_offsets() -> result<unit> {
         for words in [[literal],[literal,","],[literal,",","f","(",")"],
                       [literal,",","i","+","f","(",")"],[literal,",",index,",",index]] {
             test.equal(read_pair(true,"rv_text_byte_at",binding_tokens(words),argument),none());
+        }
+        ok(())
+    })
+}
+
+fn test_compiler_comparison_bounds() -> result<unit> {
+    let sample = ["return", "s", "==", "t", ";"];
+    for i in [5, 6, MAX_INT] {
+        test.expect(!read_left_edge(sample, i) && !read_right_edge(sample, i) &&
+                    !read_comparator(sample, i), "delimiter outside the file");
+    }
+    trials(|n| {
+        for (first, stop) in [(0, 1), (1, 1), (3, 2), (1, 5), (1, MAX_INT), (MAX_INT, n)] {
+            test.expect(!read_comparison(sample, first, stop, |i| {
+                test.expect(false, "invalid interval queried bindings");
+                false
+            }), "invalid operand interval");
+        }
+        let name = "item" + int_text(n);
+        let field = [name, "[", "0", "]", ".", "value"];
+        let file = ["return", ..field, ">", "=", name, "[", "1", "]", ".", "value", ";"];
+        // Cutting the file anywhere within the operator, receiver, index or
+        // projection removes the expression boundary and must keep ownership.
+        for end in 7..list_len(file) {
+            let parts = file[..end];
+            test.expect(!read_comparison(parts, 1, 7, |i| parts[i] == name), "truncated right operand");
+        }
+        test.expect(read_comparison(file, 1, 7, |i| file[i] == name), "complete right operand");
+        test.expect(read_comparison(file, 9, 15, |i| file[i] == name), "complete left operand");
+        for start in 1..7 {
+            let suffix = file[start..];
+            test.expect(!read_comparison(suffix, 9 - start, 15 - start, |i| suffix[i] == name),
+                        "incomplete left operand");
         }
         ok(())
     })

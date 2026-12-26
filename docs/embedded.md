@@ -6,6 +6,11 @@ Game engines call many small functions during an update. A synchronous RustV mod
 
 Use this mode when you already have an event loop. For a new program with a RustV-owned window, start with [lantern.run](lantern.md#open-a-window).
 
+The staged compiler carries translated standard modules. Each invocation
+selects the modules your program uses, including their dependencies. The
+generated source stays self-contained with the default runtime. When
+updating the SDK, regenerate the Rust source before rebuilding the host.
+
 ## Try a fixed time step
 
 The [RustV source](../examples/embedded/motion.rv) defines a copyable body. At four units per second, starting at x = 1, one quarter-second step ends at x = 2.

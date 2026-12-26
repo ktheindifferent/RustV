@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
 from bench_edits import replay
 from check_edit_latency import compare, misses
 import bench_project
-from bench_frontend import measure, startup_inputs, translate
+from bench_frontend import embedded_inputs, measure, startup_inputs, translate
 from compare_frontend import editor, timings
 
 wait = subprocess.Popen.wait
@@ -81,6 +81,14 @@ with TemporaryDirectory() as tmp, patch("bench_frontend.translate") as checked:
         assert "Inconsistent current output" in str(failure)
     else:
         raise AssertionError("different output from a current compiler went unnoticed")
+
+    checked.reset_mock()
+    cases = list(embedded_inputs())
+    assert {name for name, _ in cases} >= {"webapp", "ui", "math", "tensor", "text", "lantern"}
+    rows = measure(cases, [current], 1, work, None, earlier, embedded=True)
+    assert len(checked.call_args_list) == len(cases) * 4
+    assert all(call.args[0][1] == "emit-sync" for call in checked.call_args_list)
+    assert all(row["generated_bytes"] > 0 and row["reference"]["generated_bytes"] > 0 for row in rows)
 
     # A zero exit code without output must not count a stale warmup.
     written = set()

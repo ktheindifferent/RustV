@@ -6,6 +6,23 @@ RustV [0.0.9](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.9) is t
 
 Development builds use `0.1.0-dev`. Keep the public installers, downloads and published manual on 0.0.9 throughout development. [Verification](verification.md#language-and-offline-upgrade-checks) covers both the original upgrade fixture and the last stable SDK. Compare the 0.0.9 release using `python3 tools/check_compatibility.py --revision v0.0.9 --reference previous/rustv1 --lint`. Keep development commits separate from release publication.
 
+### Embedded compilation measurements
+
+With the same library sources and optimized stage-one builds on shared
+x86-64 Linux, [six embedded inputs](../tools/kernels/embedded/README.md)
+had identical output with and without the pretranslated SDK. Over 12
+rotations the sum of median elapsed times fell 91.6% and process CPU time
+fell 94.4%. Repeats pinned to two individual logical CPUs saved 93–95%
+elapsed time. The optimized driver grew from 14.1 to 16.9 MB. These
+measurements cover `emit-sync` through writing generated source. They
+exclude native compilation and linking.
+
+For ordinary translation use the same earlier compiler inputs with
+`tools/bench_frontend.py --compiler-sources previous/compiler --links 4000`.
+Callgrind counted 219.5 million instructions before and 209.0 million
+after for the same compiler input. Wall times varied in both directions
+under load. Recheck on an idle host before predicting project build times.
+
 ### 0.1.0 work and verification
 
 The numbered goals below track development. The six-host check is repeated

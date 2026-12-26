@@ -92,24 +92,27 @@ fn read_text(list<ReadToken> tokens, int start, int end) -> option<text> {
     some("String::as_str(" + read_reference(tokens, start, end)? + ")")
 }
 
-// The surrounding token streams can be arbitrarily large. Ask only for
-// neighbors of this operand, counting outwards on either side.
-fn read_left_edge(text token) -> bool {
-    match token {
+// Match boundaries in the file's shared token list. No callback needs
+// to manufacture a string for each neighbor of the current operand.
+fn read_left_edge(list<text> words, int index) -> bool {
+    if index >= list_len(words) { return false; }
+    match words[index] {
         "(" | "{" | "}" | ";" | "if" | "while" | "return" | "break" | "=" | "&&" | "||" | "," { true }
         _ { false }
     }
 }
 
-fn read_right_edge(text token) -> bool {
-    match token {
+fn read_right_edge(list<text> words, int index) -> bool {
+    if index >= list_len(words) { return false; }
+    match words[index] {
         ")" | "}" | "{" | "]" | ";" | "," | "&&" | "||" { true }
         _ { false }
     }
 }
 
-fn read_comparator(text token) -> bool {
-    match token {
+fn read_comparator(list<text> words, int index) -> bool {
+    if index >= list_len(words) { return false; }
+    match words[index] {
         "==" | "!=" | "<" | ">" | "<=" | ">=" { true }
         _ { false }
     }
@@ -121,42 +124,43 @@ fn read_literal(text word) -> bool {
 }
 
 // Preserve snapshots if computing the other side could change the local.
-fn read_comparison(fn(int) -> text before, fn(int) -> text after, fn(text) -> bool bound) -> bool {
-    let prev = before(0);
-    let next = after(0);
-    if read_left_edge(prev) && read_comparator(next) {
-        let mut pos = if next == ">" && after(1) == "=" { 2 } else { 1 };
-        let first = after(pos);
-        if first == "none" && after(pos + 1) == "(" && after(pos + 2) == ")" {
-            return read_right_edge(after(pos + 3));
+// Only ask the scope for binding identities at offsets in the input file.
+fn read_comparison(list<text> words, int start, int end, fn(int) -> bool bound) -> bool {
+    let count = list_len(words);
+    if start == 0 || start >= end || end >= count { return false; }
+    if read_comparator(words, end) && read_left_edge(words, start - 1) {
+        let mut first = end + 1;
+        if first < count && words[end] == ">" && words[first] == "=" { first += 1; }
+        if first >= count { return false; }
+        if count - first >= 3 && words[first] == "none" && words[first + 1] == "(" && words[first + 2] == ")" {
+            return read_right_edge(words, first + 3);
         }
-        if !read_literal(first) && !bound(first) { return false; }
-        pos += 1;
-        // An upcoming subscript cannot change the left operand if both
-        // the collection and its key are direct reads.
-        if after(pos) == "[" {
-            let key = after(pos + 1);
-            if !bound(first) || (!digit(text_byte_at(key, 0)) && !bound(key)) ||
-               after(pos + 2) != "]" { return false; }
+        let local = bound(first);
+        if !local && !read_literal(words[first]) { return false; }
+        let mut pos = first + 1;
+        // A simple index only reads its collection and key.
+        if pos < count && words[pos] == "[" {
+            if !local || count - pos < 3 || words[pos + 2] != "]" { return false; }
+            if !digit(text_byte_at(words[pos + 1], 0)) && !bound(pos + 1) { return false; }
             pos += 3;
         }
-        while after(pos) == "." { pos += 2; }
-        return read_right_edge(after(pos));
+        while pos < count && words[pos] == "." { pos += 2; }
+        return read_right_edge(words, pos);
     }
-    if !read_right_edge(next) { return false; }
-    let mut pos = if prev == "=" && before(1) == ">" { 2 }
-        else if read_comparator(prev) { 1 }
-        else { return false; };
-    if before(pos) == ")" && before(pos + 1) == "(" && before(pos + 2) == "none" {
-        return read_left_edge(before(pos + 3));
+    // Walk back from the exclusive end of the other operand. Require
+    // an opening boundary even when an index or field chain was found.
+    let mut stop = start - 1;
+    if stop > 0 && words[stop] == "=" && words[stop - 1] == ">" {
+        stop -= 1;
+    } else if !read_comparator(words, stop) { return false; }
+    if !read_right_edge(words, end) { return false; }
+    if stop >= 4 && words[stop - 1] == ")" && words[stop - 2] == "(" && words[stop - 3] == "none" {
+        return read_left_edge(words, stop - 4);
     }
-    while before(pos + 1) == "." { pos += 2; }
-    // Accept the same direct index when looking back at the left operand.
-    if before(pos) == "]" && before(pos + 2) == "[" && read_left_edge(before(pos + 4)) &&
-       bound(before(pos + 3)) {
-        let key = before(pos + 1);
-        if digit(text_byte_at(key, 0)) || bound(key) { return true; }
+    while stop >= 2 && words[stop - 2] == "." { stop -= 2; }
+    if stop >= 5 && words[stop - 1] == "]" && words[stop - 3] == "[" &&
+       read_left_edge(words, stop - 5) && bound(stop - 4) {
+        return digit(text_byte_at(words[stop - 2], 0)) || bound(stop - 2);
     }
-    let word = before(pos);
-    read_left_edge(before(pos + 1)) && (read_literal(word) || bound(word))
+    stop >= 2 && read_left_edge(words, stop - 2) && (bound(stop - 1) || read_literal(words[stop - 1]))
 }

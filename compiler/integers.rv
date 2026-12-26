@@ -132,6 +132,21 @@ fn integer_width(text name) -> int {
 // Keep the sign separate until the host can widen the magnitude to i128.
 // An unsuffixed literal uses the full unsigned word.
 fn read_integer(text word, bool negative) -> result<(int, text)> {
+    // Up to nineteen decimal digits always fit an unsigned word. Read
+    // those literals directly. Let the general parser handle separators,
+    // suffixes, base prefixes and every input requiring an overflow check.
+    let size = utf8.byte_len(word);
+    if !negative && size > 0 && size <= 19 {
+        let mut value = 0;
+        let mut pos = 0;
+        while pos < size {
+            let c = text_byte_at(word, pos);
+            if !digit(c) { break; }
+            value = value * 10 + (c - 48);
+            pos += 1;
+        }
+        if pos == size { return ok((value, "int")); }
+    }
     let suffix = integer_suffix(word);
     let signed = signed_integer_type(suffix);
     if negative && !signed {

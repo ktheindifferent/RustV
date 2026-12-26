@@ -455,6 +455,13 @@ After module binding and declaration discovery, `compiler/calls.rv` collects dir
 
 ## Comparison operands and imports
 
+`compiler/places.rv` receives the shared token list and the half-open
+range of the operand. The only callback asks if a binding exists at a
+checked index outside that range. This avoids allocating a string per
+neighbor. Never widen borrowing to an operand containing a call or
+computed index. `tests/contracts/compiler/{reads,borrowed}.rv` checks
+both operand orders, truncated paths and malformed ranges.
+
 `Parser::append_field` in `bootstrap/parser.rs` writes one field or tuple index and lends that suffix to the type checker for both reads and assignments. Keep the field token position for diagnostics. Run `python3 tests/compiler/index_writes.py` and `python3 tests/stages/inference.py`.
 
 `read_comparison` in `compiler/places.rv` allows Rust to borrow simple operands directly. Require full expression boundaries. Either operand can use a direct subscript with a bound receiver and a numeric or bound key. Reading an index that runs a callback still requires the original left value. Run `python3 tests/stages/indexed_reads.py` for both orders. `Parser::subscript` can borrow a known list element via `RvList::element_ref` when the receiver is a simple place, `read_offset` identifies a safe index and the other operand is also a simple read. Test both an index and another operand that mutate the list with `python3 tests/stages/borrowed_reads.py`. Keep snapshots for calls and other computed values. Check generated code and mutation order with `python3 tests/stages/binary_expressions.py` and `node tests/browser/tuples.cjs`. The driver also caches the RustV representation of each file's imports after its header and skips callback discovery for headers without `fn`. Verify with `python3 tests/compiler/signatures.py`, `python3 tests/compiler/value_calls.py` and `make bench-frontend`.
@@ -531,6 +538,26 @@ with the native compiler.
 `host fn` is a bodyless top-level declaration. Use the ordinary symbol, signature, bound and call passes. `Libraries::host_declarations` enables it for explicitly embedded targets, fast library checks and type inspection. `Parser::function` emits a crate-private forwarding function so Rust validates even unused host signatures. The synchronous wrapper imports its sibling `host` module. Async consumers bring `host` into scope themselves. Keep multi-source reexports crate-private. Check `tests/stages/host_functions.py` for all three stages and mismatched Rust definitions. Keep `use host;` for open-ended synchronous bindings.
 
 ## Libraries and targets
+
+### Embedded standard modules
+
+The bootstrap translates the entire embedded registry once per compiler
+stage with `--emit-embedded-sdk -o FILE`. `bootstrap/synchronous.rs`
+sorts the rows and direct imports, then encodes the source as string
+literals. `mk/compiler.mk` passes this snapshot to the next stage via
+`RUSTV_SDK_IMAGE_RS` and `--cfg rv_prebuilt`. Keep that filename distinct
+from `compiler/embedded.rv` and the web frontend's component paths.
+Rebuild the driver after changes to the registry, its dependencies or
+the compiler. Native and portable SDK builders do the same.
+
+`compiler/embedded.rv` walks the requested imports once per name. Emit
+bodies in registry order. Resolve text usage after lowering the program
+and Lantern. Math has two variants because fixed-point formatting needs
+text. Hosts using an imported runtime keep the original re-export path.
+Keep the seed independent and translate from source when regenerating
+the image, including in later stages. `make check-bootstrap` compares
+all three snapshots. `tests/stages/module_targets.py` compares individual
+and combined results against the independent seed.
 
 `bootstrap/synchronous.rs` declares RustV sources and host aliases in `embedded_modules!`. Its `supports` predicate drives both import checking and the CLI. `compiler/units.rv` checks direct text references and `math.fixed64` after read lowering. Keep the library for exported runtimes and let transitive imports restore it. Check type-only, borrowed, formatted and shared cases with `python3 tests/stages/decimal_text.py`. Test both the unused import and a `text.View` result with `python3 tests/stages/module_targets.py`. `compile_imports` expands actual imports from the embedded RustV sources, including Lantern helpers. Compile each module once even through a self-import, then emit in registry order to keep output deterministic. Native pack restrictions remain in `bootstrap/targets.rs` and compiled WebAssembly imports in `bootstrap/web.rs`.
 

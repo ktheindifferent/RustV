@@ -199,15 +199,17 @@ fn test_compiler_join_arity() -> result<unit> {
     })
 }
 
-fn safe_compare(list<text> left, list<text> right, text name, text key) -> bool {
-    // Both streams start at the token adjacent to the expression.
-    read_comparison(|i| {
-        test.expect(i <= list_len(left),"left lookahead");
-        option_unwrap_or(list_get(left,i),"")
-    },|i| {
-        test.expect(i <= list_len(right),"right lookahead");
-        option_unwrap_or(list_get(right,i),"")
-    },|word| word == name || word == key)
+fn safe_compare(mut list<text> left, list<text> right, text name, text key) -> bool {
+    // Fixtures put the nearest neighbor first on both sides. Restore file
+    // order around a multi-token operand before asking for binding offsets.
+    list_reverse(left);
+    let words = [..left, name, "[", key, "]", ..right];
+    let start = list_len(left);
+    read_comparison(words, start, start + 4, |i| {
+        test.expect(i < start || i >= start + 4, "no lookup inside the operand");
+        test.expect(i < list_len(words), "binding must be a source token");
+        words[i] == name || words[i] == key
+    })
 }
 
 fn test_compiler_comparison_order() -> result<unit> {

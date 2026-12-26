@@ -211,20 +211,16 @@ struct Scope {
 
 impl Scope {
     #[cfg(rv_scanner)]
-    fn comparison_operand(&self, before: &[String], after: &[String]) -> bool {
-        super::scanner::rv_read_comparison(
-            |i| before.len().checked_sub(i as usize + 1)
-                .map(|index| before[index].clone()).unwrap_or_default(),
-            |i| after.get(i as usize).cloned().unwrap_or_default(),
-            |name| self.bindings.contains_key(&name),
-        )
+    fn comparison_operand(&self, words: &std::sync::Arc<Vec<String>>, start: usize, end: usize) -> bool {
+        syntax::comparison(words.clone(), start, end, |pos| self.bindings.contains_key(&words[pos]))
     }
 
     // Rust comparisons read both places by reference. A call, indexing
     // operation with effects or larger expression can mutate a binding
     // before the comparison. Only elide snapshots for two complete reads.
     #[cfg(not(rv_scanner))]
-    fn comparison_operand(&self, before: &[String], after: &[String]) -> bool {
+    fn comparison_operand(&self, words: &std::sync::Arc<Vec<String>>, start: usize, end: usize) -> bool {
+        let (before, after) = (&words[..start], &words[end..]);
         let left = |s: &str| matches!(s, "(" | "{" | "}" | ";" | "if" | "while" | "return" | "break" | "=" | "&&" | "||" | ",");
         let right = |s: &str| matches!(s, ")" | "}" | "{" | "]" | ";" | "," | "&&" | "||");
         let comparison = |op: &str| matches!(op, "==" | "!=" | "<" | ">" | "<=" | ">=");
@@ -2159,7 +2155,7 @@ impl Parser {
             }
         } else if self.at("]")
             && matches!(self.declarations.typing.graph.parts(receiver), Some(("list", _)))
-            && scope.comparison_operand(&self.words.all[..first], &self.words.all[self.words.pos + 1..])
+            && scope.comparison_operand(&self.words.all, first, self.words.pos + 1)
             && scope.pure_offset(&self.words.all[pos + 1..self.words.pos])
             && scope.simple_place(&self.words.all[first..pos]).is_some()
         {
@@ -2842,7 +2838,7 @@ impl Parser {
                     format!("RvList::from_vec({place})")
                 } else if scalar || last || scope.transfer == Some(start)
                     || (self.at(".") && !self.external.is_empty() && !self.declarations.methods.enabled()) || self.simple_index()
-                    || scope.comparison_operand(&self.words.all[..start], self.words.as_slice())
+                    || scope.comparison_operand(&self.words.all, start, self.words.pos)
                 {
                     place
                 } else {

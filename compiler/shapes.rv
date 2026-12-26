@@ -28,11 +28,10 @@ fn shape_length(text word) -> bool {
 }
 
 fn shape_scalar(text name) -> bool {
-    if integer_type(name) { return true; }
     match name {
         "f32" | "f64" | "bool" | "unit" | "text" | "bytes" | "path" | "Mount" |
         "Space" | "image" | "model" { true }
-        _ { false }
+        _ { integer_type(name) }
     }
 }
 
@@ -58,7 +57,7 @@ fn read_shape_part(list<text> words, int start, ShapeScope scope, int depth) -> 
     if name == "_" { return some(ShapePart(TypeShape::Infer, pos)); }
     for index in 0..list_len(scope.parameters) {
         if scope.parameters[index] == name {
-            if type_token(words, pos) == ":" && type_token(words, pos + 1) == ":" {
+            if pos + 1 < end && words[pos] == ":" && words[pos + 1] == ":" {
                 if pos + 2 >= end { return none(); }
                 return some(ShapePart(TypeShape::Associated(index, words[pos + 2]), pos + 3));
             }
@@ -66,7 +65,7 @@ fn read_shape_part(list<text> words, int start, ShapeScope scope, int depth) -> 
         }
     }
     let mut library = list_len(scope.imports);
-    if type_token(words, pos) == "." {
+    if pos < end && words[pos] == "." {
         if pos + 1 >= end { return none(); }
         let field = words[pos + 1];
         pos += 2;
@@ -94,11 +93,11 @@ fn read_shape_part(list<text> words, int start, ShapeScope scope, int depth) -> 
     if name == "(" {
         kind = "tuple";
     } else if name == "fn" {
-        if type_token(words, pos) != "(" { return none(); }
+        if pos >= end || words[pos] != "(" { return none(); }
         pos += 1;
         kind = "fn";
     } else {
-        if type_token(words, pos) != "<" {
+        if pos >= end || words[pos] != "<" {
             if library != list_len(scope.imports) { return some(ShapePart(TypeShape::Library(library, true, []), pos)); }
             return some(ShapePart(TypeShape::Named(name, []), pos));
         }
@@ -117,11 +116,11 @@ fn read_shape_part(list<text> words, int start, ShapeScope scope, int depth) -> 
             push(parts, child.shape);
             pos = child.next;
         }
-        if type_token(words, pos) != "," { break; }
+        if pos >= end || words[pos] != "," { break; }
         pos += 1;
         comma = true;
     }
-    if type_token(words, pos) != close { return none(); }
+    if pos >= end || words[pos] != close { return none(); }
     pos += 1;
     if library != list_len(scope.imports) { return some(ShapePart(TypeShape::Library(library, false, parts), pos)); }
     if kind == "" { return some(ShapePart(TypeShape::Named(name, parts), pos)); }
@@ -130,7 +129,7 @@ fn read_shape_part(list<text> words, int start, ShapeScope scope, int depth) -> 
         return some(ShapePart(parts[0], pos));
     }
     if kind == "fn" {
-        if type_token(words, pos) != "-" || type_token(words, pos + 1) != ">" { return none(); }
+        if pos + 1 >= end || words[pos] != "-" || words[pos + 1] != ">" { return none(); }
         let output = read_shape_part(words, pos + 2, scope, depth + 1)?;
         push(parts, output.shape);
         pos = output.next;

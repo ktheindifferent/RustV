@@ -58,7 +58,7 @@ def sources(name):
 
 # Fail on new companion files even if they only repeat existing imports.
 registry = (ROOT / "bootstrap/synchronous.rs").read_text(encoding="utf-8")
-registry_body = registry.split("fn compile_imports(", 1)[1].split("pub(super) fn module(", 1)[0]
+registry_body = registry.split("fn compile_imports(", 1)[1].split("\n}\n", 1)[0]
 included = set(re.findall(r'include_str!\("\.\./((?:core|compiler)/(?:\w+/)*\w+\.rv)"\)', registry_body))
 companions = {CORE[stem].relative_to(ROOT).as_posix() for group in PARTS.values() for stem in group}
 companions.update(f"compiler/{stem}.rv" for stem in LEXER)
@@ -96,6 +96,7 @@ with TemporaryDirectory(prefix="RustV module inventories ") as tmp:
     path = work / "imports.rv"
     output = work / "library.rs"
     previous = None
+    by_module = {}
     for stage in STAGES:
         profiles = json.loads(command(stage, "--modules", "--json"))
         assert set(profiles) == {"native", "synchronous", "compiledWeb"}
@@ -126,7 +127,8 @@ with TemporaryDirectory(prefix="RustV module inventories ") as tmp:
                     path.write_text("use std text as t;\nfn probe(text s) -> t.View { t.view(s) }\n",
                                     encoding="utf-8")
                     command(stage, "emit-sync", path, "-o", output)
-                emitted(output, dependencies(name))
+                single = emitted(output, dependencies(name))
+                assert by_module.setdefault(name, single) == single, (stage, name, "embedded output differs")
             else:
                 error = translate([name], False)
                 assert f"use std {name};" in error and "--modules --sync" in error, (name, error)
@@ -139,7 +141,8 @@ with TemporaryDirectory(prefix="RustV module inventories ") as tmp:
 
         path.write_text("use lantern;\nfn probe() {}\n", encoding="utf-8")
         command(stage, "emit-sync", path, "-o", output)
-        emitted(output, ["lantern", "grid", "math", "random", "seq"])
+        lantern = emitted(output, ["lantern", "grid", "math", "random", "seq"])
+        assert by_module.setdefault("lantern", lantern) == lantern, (stage, "Lantern output differs")
 
     output.write_text(previous, encoding="utf-8")
     subprocess.run(["rustc", "--edition=2021", "--crate-type=lib", "--emit=metadata",
