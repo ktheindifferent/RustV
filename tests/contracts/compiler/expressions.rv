@@ -24,7 +24,7 @@ fn test_compiler_operation_rules() -> result<unit> {
             (Opcode::Remainder,9,"%",OperandRule::Arithmetic)] {
             let expected = "("+left+" "+mark+" "+right+")";
             test.equal(binary_operator(op),level);
-            test.equal(binary_pair(left,op,right),expected);
+            test.equal(binary_pair(left,op,right,0),expected);
             test.equal(binary_expression([right,left],[BinaryStep(op,1,0,0)]),expected);
             for tag in [false,true] {
                 let plan = plan_operation(op,update,tag,scalar);
@@ -66,12 +66,12 @@ fn test_compiler_boolean_operands() -> result<unit> {
         let missing = "Option::None";
         let item = "value"+int_text(n);
         for (op,word,method) in [(Opcode::Equal,"true","is_none"),(Opcode::Unequal,"false","is_some")] {
-            test.equal(binary_pair(missing,op,missing),word);
+            test.equal(binary_pair(missing,op,missing,0),word);
             let step = BinaryStep(op,0,1,0);
             test.equal(binary_expression([missing,missing],[step]),word);
             let code = "::core::option::Option::"+method+"(&("+item+"))";
             for (x,y) in [(item,missing),(missing,item)] {
-                test.equal(binary_pair(x,op,y),code);
+                test.equal(binary_pair(x,op,y,0),code);
                 test.equal(binary_expression([x,y],[step]),code);
             }
         }
@@ -149,11 +149,16 @@ fn test_compiler_operator_fragments() -> result<unit> {
         let prefix = left+"\0雪"+right;
         for (op,open,join,close) in operators {
             test.equal(binary_open(prefix,op),prefix+open);
-            test.equal(binary_middle(prefix,op),prefix+join);
-            test.equal(binary_close(prefix,op),prefix+close);
+            test.equal(binary_middle(prefix,op,0),prefix+join);
+            test.equal(binary_close(prefix,op,0),prefix+close);
             let want = open+left+join+right+close;
-            test.equal(binary_pair(left,op,right),want);
+            test.equal(binary_pair(left,op,right,0),want);
             test.equal(binary_expression([left,right],[BinaryStep(op,0,1,0)]),want);
+            let site = (n >> 1) + 1;
+            let at = "rustv_std::trace::located(&__RUSTV_SITES["+int_text(site-1)+"],";
+            let traced = open+left+join+at+right+")"+close;
+            test.equal(binary_pair(left,op,right,site),traced);
+            test.equal(binary_expression([left,right],[BinaryStep(op,0,1,site)]),traced);
         }
         ok(())
     })

@@ -84,6 +84,9 @@ pub fn fail() {
     sleep(1);
     test.expect(false, "child panic");
 }
+pub fn divide(int value) -> int {
+    17 / value
+}
 """)
     for driver in STAGES:
         for options in ([], ["-O"]) if driver == STAGES[-1] else ([],):
@@ -93,6 +96,8 @@ pub fn fail() {
             crash("bounds", raw=True)
             build(driver, "    print(int_text(metrics.count(18446744073709551615)));", *options)
             crash("metrics.rv:11:15", "metrics.count", "overflow", "called from main.rv:3:")
+            build(driver, "    print(int_text(metrics.divide(0)));", *options)
+            crash("metrics.rv:18:8", "metrics.divide", "zero", "called from main.rv:3:")
             build(driver, "    spawn metrics.fail();", *options)
             crash("metrics.rv:15:", "metrics.fail", "child panic", "spawned at main.rv:3:5")
             crash("child panic", raw=True)

@@ -240,10 +240,7 @@ impl Parser {
                     Some(x) => x.render(),
                     None => {
                         let site = self.arithmetic_site(op);
-                        let rhs = if site == 0 { rhs } else {
-                            format!("rustv_std::trace::located(&__RUSTV_SITES[{}],{rhs})", site - 1)
-                        };
-                        pair(text, checked.instruction.op, rhs)
+                        pair(text, checked.instruction.op, rhs, site)
                     }
                 });
             }
@@ -381,14 +378,14 @@ fn folding_bounds() {
 }
 
 #[cfg(not(rv_scanner))]
-fn pair(lhs: String, op: Op, rhs: String) -> String {
+fn pair(lhs: String, op: Op, rhs: String, site: u64) -> String {
     emit(
         vec![lhs, rhs],
         vec![Step {
             p_op: op,
             p_left: 0,
             p_right: 1,
-            p_site: 0,
+            p_site: site,
         }],
     )
 }

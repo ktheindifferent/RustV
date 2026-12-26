@@ -44,7 +44,7 @@ fn binary_open(mut text out, Opcode op) -> text {
     out
 }
 
-fn binary_middle(mut text out, Opcode op) -> text {
+fn binary_middle(mut text out, Opcode op, int site) -> text {
     match op {
         Opcode::Add | Opcode::ShiftLeft | Opcode::ShiftRight { text_append(out, ","); }
         Opcode::Subtract { text_append(out, " - "); }
@@ -64,10 +64,16 @@ fn binary_middle(mut text out, Opcode op) -> text {
         Opcode::GreaterEqual { text_append(out, " >= "); }
         Opcode::Store { text_append(out, " = "); }
     }
+    if site != 0 {
+        text_append(out, "rustv_std::trace::located(&__RUSTV_SITES[");
+        text_append(out, int_text(site - 1));
+        text_append(out, "],");
+    }
     out
 }
 
-fn binary_close(mut text out, Opcode op) -> text {
+fn binary_close(mut text out, Opcode op, int site) -> text {
+    if site != 0 { text_append(out, ")"); }
     match op {
         Opcode::BitAnd | Opcode::BitOr | Opcode::BitXor { text_append(out, "))"); }
         _ { text_append(out, ")"); }
@@ -75,7 +81,7 @@ fn binary_close(mut text out, Opcode op) -> text {
     out
 }
 
-fn binary_pair(text lhs, Opcode op, text rhs) -> text {
+fn binary_pair(text lhs, Opcode op, text rhs, int site) -> text {
     if (op == Opcode::Equal || op == Opcode::Unequal) && (lhs == "Option::None" || rhs == "Option::None") {
         if lhs == "Option::None" && rhs == "Option::None" {
             return if op == Opcode::Equal { "true" } else { "false" };
@@ -86,9 +92,9 @@ fn binary_pair(text lhs, Opcode op, text rhs) -> text {
     }
     let mut out = binary_open("", op);
     text_append(out, lhs);
-    out = binary_middle(out, op);
+    out = binary_middle(out, op, site);
     text_append(out, rhs);
-    binary_close(out, op)
+    binary_close(out, op, site)
 }
 
 // Leaves occupy slots 0..count. Every instruction adds one slot. Visit
@@ -121,18 +127,13 @@ fn binary_expression(list<text> values, list<BinaryStep> steps) -> text {
         }
         let step = steps[slot - count];
         let op = step.op;
+        let site = step.site;
         if phase == 3 {
             text_append(out, "))");
         } else if phase == 2 {
-            if step.site != 0 { text_append(out, ")"); }
-            out = binary_close(out, op);
+            out = binary_close(out, op, site);
         } else if phase == 1 {
-            out = binary_middle(out, op);
-            if step.site != 0 {
-                text_append(out, "rustv_std::trace::located(&__RUSTV_SITES[");
-                text_append(out, int_text(step.site - 1));
-                text_append(out, "],");
-            }
+            out = binary_middle(out, op, site);
             push(pending, (slot, 2));
             push(pending, (step.right, 0));
         } else {
