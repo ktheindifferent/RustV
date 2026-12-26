@@ -45,6 +45,17 @@ Run `make check-os` for the contracts and an OVMF boot from a raw disk. To check
 
 The reference targets are QEMU q35 with standard VGA and no video. The linker has one object’s symbol scope and no runtime loader. Calls to external math libraries are unsupported. Real firmware, device timing, multiprocessor startup and maskable interrupt handling are unverified.
 
+### Byte order in native records
+
+`_little_uint` in `core/native/native_fields.rv` reads ATA IDENTIFY, MBR,
+GPT and FAT fields and x64 fault records. These bytes retain their file
+or machine format on any host. Keep native word loads for private state
+and scratch indices that never leave the current process. Use `put_uint`
+with explicit little-endian order for x64 descriptor images. Run
+`python3 tests/sdk/kernel_byte_order.py kernel.ata kernel.partitions kernel.fat kernel.fault --stage 2 --cases 256 --seed 1149137`
+to check the layouts on big-endian PowerPC64 as well as the usual host
+and boot tests.
+
 ### Sector-by-sector partition discovery
 
 `core/uefi/disk_tables.rv` holds the header geometry and slot checks used in

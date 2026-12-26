@@ -6,9 +6,9 @@ use native;
 fn _fs_link(native.Buffer image, int cluster, int value) {
     for table in array[512,1024] {
         let pos = table + cluster * 3 / 2;
-        let old = native.u16(native.view(image),pos);
+        let old = fixture_le16(native.view(image),pos);
         let link = if cluster % 2 == 0 { (old & 0xf000) | value } else { (old & 15) | (value << 4) };
-        native.put_u16(image,pos,link);
+        fixture_put16(image,pos,link);
     }
 }
 
@@ -16,24 +16,24 @@ fn _fs_record(native.Buffer image, int pos, native.View alias, int flags, int cl
     native.fill_u8(image,pos,32,0);
     native.copy(image,pos,alias,0,11);
     native.put_u8(image,pos + 11,flags);
-    native.put_u16(image,pos + 26,cluster);
-    native.put_u32(image,pos + 28,size);
+    fixture_put16(image,pos + 26,cluster);
+    fixture_put32(image,pos + 28,size);
 }
 
 fn _fs_image(native.Buffer image, int n) -> int {
     native.fill_u8(image,0,4096,0);
     native.put_u8(image,0,0xeb);
-    native.put_u16(image,11,512);
+    fixture_put16(image,11,512);
     native.put_u8(image,13,1);
-    native.put_u16(image,14,1);
+    fixture_put16(image,14,1);
     native.put_u8(image,16,2);
-    native.put_u16(image,17,16);
-    native.put_u16(image,19,8);
+    fixture_put16(image,17,16);
+    fixture_put16(image,19,8);
     native.put_u8(image,21,0xf8);
-    native.put_u16(image,22,1);
+    fixture_put16(image,22,1);
     native.put_u8(image,38,41);
-    native.put_u32(image,39,0x12345678);
-    native.put_u16(image,510,0xaa55);
+    fixture_put32(image,39,0x12345678);
+    fixture_put16(image,510,0xaa55);
     _fs_link(image,0,0xff8);
     _fs_link(image,1,0xfff);
     _fs_link(image,2,4);
@@ -151,7 +151,7 @@ export fn test_kernel_fat_damage(int n, native.View data, native.Buffer out,
         return violation(report,b"last link should be EOC");
     }
     _fs_link(out,3,0xfff);
-    native.put_u32(out,3680 + 28,size - 1);
+    fixture_put32(out,3680 + 28,size - 1);
     if native.fat_read(image,item,0,dst) { return violation(report,b"changed entry"); }
     for i in 0..size {
         if native.u8(native.view(dst),i) != 165 { return violation(report,b"rejected read changed output"); }
@@ -171,7 +171,7 @@ fn _fs_long(native.Buffer out, int at, int seq, int sum) {
     native.put_u8(out,at + 11,15);
     native.put_u8(out,at + 12,0);
     native.put_u8(out,at + 13,sum);
-    native.put_u16(out,at + 26,0);
+    fixture_put16(out,at + 26,0);
 }
 
 export fn test_kernel_fat_long_names(int n, native.View data, native.Buffer out,
@@ -189,10 +189,10 @@ export fn test_kernel_fat_long_names(int n, native.View data, native.Buffer out,
     _fs_long(out,1664,1,sum);
     _fs_record(out,1696,alias,32,0,0);
     let offsets = array[1,3,5,7,9,14,16,18,20,22,24,28,30];
-    for i in 0..12 { native.put_u16(out,1664 + offsets[i],97 + i); }
-    native.put_u16(out,1694,0xd83c);
-    native.put_u16(out,1633,0xdf10);
-    native.put_u16(out,1635,0);
+    for i in 0..12 { fixture_put16(out,1664 + offsets[i],97 + i); }
+    fixture_put16(out,1694,0xd83c);
+    fixture_put16(out,1633,0xdf10);
+    fixture_put16(out,1635,0);
     let full = hex"6162636465666768696a6b6cf09f8c90";
     let some(item) = native.fat_open(image,full,scratch) else { return violation(report,b"split surrogate"); };
     if !item.long_name || !native.equal(native.fat_name(memory,item),full) ||
@@ -202,10 +202,10 @@ export fn test_kernel_fat_long_names(int n, native.View data, native.Buffer out,
     }
     if n % 6 == 0 { native.put_u8(out,1645,sum ^ 1); }
     else if n % 6 == 1 { native.put_u8(out,1664,2); }
-    else if n % 6 == 2 { native.put_u16(out,1633,0); }
-    else if n % 6 == 3 { native.put_u16(out,1637,99); }
-    else if n % 6 == 4 { native.put_u16(out,1665,47); }
-    else { native.put_u16(out,1658,3); }
+    else if n % 6 == 2 { fixture_put16(out,1633,0); }
+    else if n % 6 == 3 { fixture_put16(out,1637,99); }
+    else if n % 6 == 4 { fixture_put16(out,1665,47); }
+    else { fixture_put16(out,1658,3); }
     if native.fat_open(image,full,scratch) != none() { return violation(report,b"damaged VFAT accepted"); }
     let some(simple) = native.fat_open(image,b"GLOBE~1.TXT",scratch) else { return violation(report,b"fallback"); };
     if simple.long_name || !native.equal(native.fat_name(memory,simple),b"GLOBE~1.TXT") {
@@ -348,13 +348,13 @@ export fn test_kernel_fat_stream_errors(int n, native.View data, native.Buffer o
     _fs_record(out,3712,b"REPORT  DAT",32,2,size);
     if _fs_verify(image,work,path,0,1) != 6 { return violation(report,b"ambiguous file"); }
     native.put_u8(out,3712,0);
-    native.put_u16(out,3680+26,5);
+    fixture_put16(out,3680+26,5);
     if _fs_verify(image,work,path,0,1) != 5 { return violation(report,b"directory reused as file"); }
     native.put_u8(out,1024,0);
     if _fs_verify(image,work,path,0,1) != 4 { return violation(report,b"mirror mismatch"); }
     native.put_u8(out,512,0);
     if _fs_verify(image,work,path,0,1) != 4 { return violation(report,b"reserved entries"); }
-    native.put_u16(out,19,9);
+    fixture_put16(out,19,9);
     if _fs_verify(image,work,path,0,1) != 4 { return violation(report,b"volume crosses extent"); }
     0
 }
@@ -366,15 +366,15 @@ fn _fs_split_page(native.Buffer sector, int block, int size, int damage) -> bool
     native.fill_u8(sector,0,512,0);
     if block == 0 {
         native.put_u8(sector,0,0xe9);
-        native.put_u16(sector,11,512);
+        fixture_put16(sector,11,512);
         native.put_u8(sector,13,1);
-        native.put_u16(sector,14,1);
+        fixture_put16(sector,14,1);
         native.put_u8(sector,16,2);
-        native.put_u16(sector,17,32);
-        native.put_u16(sector,19,709);
+        fixture_put16(sector,17,32);
+        fixture_put16(sector,19,709);
         native.put_u8(sector,21,0xf8);
-        native.put_u16(sector,22,3);
-        native.put_u16(sector,510,0xaa55);
+        fixture_put16(sector,22,3);
+        fixture_put16(sector,510,0xaa55);
     } else if block < 7 {
         if (block-1)%3 == 0 {
             native.copy(sector,0,hex"f8ffffaa02",0,5);
@@ -394,13 +394,13 @@ fn _fs_split_page(native.Buffer sector, int block, int size, int damage) -> bool
         if block == 7 {
             for i in 0..15 { native.put_u8(sector,32*i,229); }
             _fs_long(sector,480,66,sum);
-            native.put_u16(sector,481,0xdf10);
-            native.put_u16(sector,483,0);
+            fixture_put16(sector,481,0xdf10);
+            fixture_put16(sector,483,0);
         } else {
             _fs_long(sector,0,1,if damage == 3 { sum^1 } else { sum });
             let positions = array[1,3,5,7,9,14,16,18,20,22,24,28];
-            for i in 0..12 { native.put_u16(sector,positions[i],97+i); }
-            native.put_u16(sector,30,0xd83c);
+            for i in 0..12 { fixture_put16(sector,positions[i],97+i); }
+            fixture_put16(sector,30,0xd83c);
             _fs_record(sector,32,alias,33,341,size);
         }
     } else if block == 348 || block == 9 || block == 689 {
@@ -580,45 +580,45 @@ fn _fs_wide_page(native.Buffer sector, _WideVolume v, int lba, bool bad) -> bool
     native.fill_u8(sector,0,1024,0);
     if lba == 0 {
         native.put_u8(sector,0,0xeb);
-        native.put_u16(sector,11,1024);
+        fixture_put16(sector,11,1024);
         native.put_u8(sector,13,4);
-        native.put_u16(sector,14,1);
+        fixture_put16(sector,14,1);
         native.put_u8(sector,16,2);
         native.put_u8(sector,21,0xff);
         if wide {
-            native.put_u32(sector,32,v.sectors);
-            native.put_u32(sector,36,v.blocks);
-            native.put_u16(sector,40,129);
-            native.put_u32(sector,44,2);
+            fixture_put32(sector,32,v.sectors);
+            fixture_put32(sector,36,v.blocks);
+            fixture_put16(sector,40,129);
+            fixture_put32(sector,44,2);
         } else {
-            native.put_u16(sector,17,32);
-            native.put_u16(sector,19,v.sectors);
-            native.put_u16(sector,22,v.blocks);
+            fixture_put16(sector,17,32);
+            fixture_put16(sector,19,v.sectors);
+            fixture_put16(sector,22,v.blocks);
         }
-        native.put_u16(sector,510,0xaa55);
+        fixture_put16(sector,510,0xaa55);
     } else if lba < root {
         if wide && lba <= v.blocks { return false; }
         let page = (lba-1)%v.blocks;
         if page == 0 {
             // Status flags are clear on the second reserved entry.
             if wide {
-                native.put_u32(sector,0,0xffffffff);
-                native.put_u32(sector,4,0xf3ffffff);
-                native.put_u32(sector,8,0xfffffff8);
-                native.put_u32(sector,36,0x0fffffff);
+                fixture_put32(sector,0,0xffffffff);
+                fixture_put32(sector,4,0xf3ffffff);
+                fixture_put32(sector,8,0xfffffff8);
+                fixture_put32(sector,36,0x0fffffff);
             } else {
-                native.put_u16(sector,0,0xffff);
-                native.put_u16(sector,2,0x3fff);
-                native.put_u16(sector,18,0xfffa);
+                fixture_put16(sector,0,0xffff);
+                fixture_put16(sector,2,0x3fff);
+                fixture_put16(sector,18,0xfffa);
             }
         } else if page == v.first*width/1024 {
             let at = v.first*width%1024;
-            if wide { native.put_u32(sector,at,if bad { 0x0ffffff7 } else { 0xc0000009 }); }
-            else { native.put_u16(sector,at,if bad && lba > v.blocks { 8 } else { 9 }); }
+            if wide { fixture_put32(sector,at,if bad { 0x0ffffff7 } else { 0xc0000009 }); }
+            else { fixture_put16(sector,at,if bad && lba > v.blocks { 8 } else { 9 }); }
         } else { return false; }
     } else if lba == root {
         _fs_record(sector,0,hex"4341469020202020545854",32,v.first & 65535,5200);
-        native.put_u16(sector,20,v.first >> 16);
+        fixture_put16(sector,20,v.first >> 16);
     } else if lba == v.start+(v.first-2)*4+3 {
         native.fill_u8(sector,0,1024,17);
     } else if lba == v.start+28 || lba == v.start+29 {

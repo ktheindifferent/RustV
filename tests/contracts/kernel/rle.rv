@@ -135,8 +135,8 @@ export fn test_kernel_rle_16(int n, native.View data, native.Buffer out,
     let first = rle_pack_expected(solid, wide);
     let second = rle_pack_expected(mixed, wide);
     if native.u64(runs, 0) != 24 || native.u64(runs, 8) != 46 || native.u64(runs, 16) != 46 ||
-        native.u32(runs, 24) != 1 || native.u32(runs, 28) != 1 || native.u16(runs, 32) != first ||
-        native.u32(runs, 34) != 2 || native.u32(runs, 38) != 0x80000001 ||
+        native.u64(runs, 24) != (1 | (1 << 32)) || native.u16(runs, 32) != first ||
+        native.u64(runs, 34) != (2 | (0x80000001 << 32)) ||
         native.u32(runs, 42) != ((opacity << 16) | second) {
         return violation(report, b"RLE 16-bit row offsets or pixel packing");
     }
@@ -173,9 +173,14 @@ export fn test_kernel_rle_key_fades(int n, native.View data, native.Buffer out,
     let old = (n >> 32) & mask;
     let fade = if n & 4 == 0 { 128 } else { (n >> 16) % 255 };
     native.fill_u8(src, 0, 2*bytes, 0);
-    for i in 0..bytes {
-        native.put_u8(src, i, (ink >> (8*i)) & 255);
-        native.put_u8(dst, i, (old >> (8*i)) & 255);
+    if bytes == 2 {
+        native.put_u16(src,0,ink);
+        native.put_u16(dst,0,old);
+    } else {
+        for i in 0..bytes {
+            native.put_u8(src, i, (ink >> (8*i)) & 255);
+            native.put_u8(dst, i, (old >> (8*i)) & 255);
+        }
     }
     let size = sdl_rle_encode(native.view(src), row, layout, layout, SdlCopy(1024, 0, 0), true, out);
     if size != 24 + bytes || !guard(out, size) {

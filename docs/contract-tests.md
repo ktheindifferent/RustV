@@ -2133,6 +2133,33 @@ python3 tools/contracts.py kernel --stage 2 --cases 1024
 python3 tools/contracts.py kernel.boot --replay 18446744073709551615
 ```
 
+### Check byte order on PowerPC64
+
+On Linux, install QEMU user-mode emulation with `qemu-ppc64` on the
+search path and the `powerpc64-unknown-linux-musl` standard library for
+your Rust toolchain. For a rustup installation use
+`rustup target add powerpc64-unknown-linux-musl`.
+
+```sh
+python3 tests/sdk/kernel_byte_order.py --stage 2 --cases 128 --seed 1154137
+python3 tests/sdk/kernel_byte_order.py kernel.ata kernel.partitions kernel.fat kernel.fault --replay 0
+```
+
+The [big-endian check](../tests/sdk/kernel_byte_order.py) runs the same
+RustV properties and edge inputs as the host. The compiler and record
+generator run locally. Only the statically linked test adapter runs under
+QEMU. Use `--emulator` for a different path to QEMU or `--sysroot` for
+a separate Rust sysroot containing the PowerPC64 target libraries.
+
+`test_kernel_mbr_raw_fields` and `test_kernel_ata_sector_bytes` read
+literal byte sequences at varying alignments. Disk and x64 records stay
+little-endian on both targets. SDL native pixel formats and private
+scratch storage follow the executing machine. Some interfaces, including
+the EFI boot handoff, require a little-endian host. Keep the host runs
+for those paths.
+
+### Check SDL inputs and WAVE streams
+
 Use the SDL groups to check input handling, text, file names and rendering
 without starting a window or opening devices.
 

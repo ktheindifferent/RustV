@@ -1132,7 +1132,16 @@ export fn test_kernel_probe(int n, native.View data, native.Buffer out,
     options.replay = None
 
     def exercise(command, directory, env, timeout, measurement=None):
+        # Simulate a cross compiler and emulator without installing either.
+        # Their arguments must not reach the RustV driver.
+        if command[0] == "rustc":
+            assert command[1] == "--target=probe"
+            command = [command[0], *command[2:]]
+        else:
+            assert "--target=probe" not in command
         if command[-1] == "test_kernel_probe":
+            assert command[0] == "probe-emulator"
+            command = command[1:]
             for first, count in [(0, 3), (contracts.MAX_INT, 1)]:
                 selected = dict(env, RUSTV_FROM_DRAW=str(first), RUSTV_CASES=str(count))
                 code, (rows, _) = contracts.invoke(command, directory, selected, timeout, measurement)
@@ -1148,7 +1157,8 @@ export fn test_kernel_probe(int n, native.View data, native.Buffer out,
         return contracts.invoke(command, directory, env, timeout, measurement)
 
     options.sdk_coverage = True
-    kernel = contract_kernels.run([suite], options, exercise, frozen)
+    kernel = contract_kernels.run([suite], options, exercise, frozen,
+                                  rustc_flags=("--target=probe",), runner=("probe-emulator",))
     assert not suite["passed"] and not suite["error"], suite
     assert suite["results"]["test_kernel_probe"]["trial"] == str(contracts.MAX_INT)
     assert suite["results"]["test_kernel_probe"]["hits"] == ["kernel.native.contains_range"]

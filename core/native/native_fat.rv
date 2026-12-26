@@ -9,14 +9,8 @@ copy struct FatEntry(int cluster, int size, int attributes, bool directory, bool
     int next, int name_size, int alias_size, bool long_name,
     private int record, private int start, private int check);
 
-fn _fat_word(native.View data, int pos, int width) -> int {
-    if width == 1 { return native.u8(data,pos); }
-    if width == 2 { return native.u16(data,pos); }
-    native.u32(data,pos)
-}
-
 fn _fat_layout(native.View data, bool mirror) -> option<_FatBpb> {
-    let b = _fat_bpb(native.length(data), |at, width| _fat_word(data,at,width));
+    let b = _fat_bpb(native.length(data), |at, width| _little_uint(data,at,width));
     if b.error != 0 { return none(); }
     if mirror && b.mirror && b.copies > 1 {
         let size = ((b.clusters + 2) * b.bits + 7) / 8;
@@ -30,7 +24,7 @@ fn _fat_layout(native.View data, bool mirror) -> option<_FatBpb> {
 }
 
 fn _fat_follow(native.View data, _FatBpb b, int cluster) -> int {
-    _fat_link(b.bits,b.table,cluster,|pos, n| _fat_word(data,pos,n))
+    _fat_link(b.bits,b.table,cluster,|pos, n| _little_uint(data,pos,n))
 }
 
 fn _fat_address(_FatBpb b, int cluster) -> int {
@@ -76,9 +70,9 @@ fn fat_mount(native.View data) -> option<FatVolume> {
     let some(b) = _fat_layout(data,true) else { return none(); };
     if _fat_chain_size(data,b,b.first,true,0) == none() { return none(); }
     let ext = if b.bits == 32 { 64 } else { 36 };
-    let serial = if native.u8(data,ext + 2) == 0x29 { native.u32(data,ext + 3) } else { 0 };
+    let serial = if native.u8(data,ext + 2) == 0x29 { _little_uint(data,ext + 3,4) } else { 0 };
     some(FatVolume(b.bits,b.sector,b.per_cluster * b.sector,b.total,b.clusters,
-        b.first,b.roots,serial,native.u32(data,28),b.table))
+        b.first,b.roots,serial,_little_uint(data,28,4),b.table))
 }
 
 fn _fat_root(_FatBpb b) -> FatEntry {
@@ -86,9 +80,9 @@ fn _fat_root(_FatBpb b) -> FatEntry {
 }
 
 fn _fat_cluster(native.View data, _FatBpb b, int at) -> int {
-    let low = native.u16(data,at + 26);
+    let low = _little_uint(data,at + 26,2);
     if b.bits != 32 { return low; }
-    low | ((native.u16(data,at + 20) & 4095) << 16)
+    low | ((_little_uint(data,at + 20,2) & 4095) << 16)
 }
 
 fn _fat_recheck(native.View data, _FatBpb b, FatEntry entry) -> bool {
@@ -99,7 +93,7 @@ fn _fat_recheck(native.View data, _FatBpb b, FatEntry entry) -> bool {
     let first = native.u8(data,at);
     first != 0 && first != 229 && native.u8(data,at + 11) == entry.attributes &&
         entry.directory == ((entry.attributes & 16) != 0) &&
-        entry.cluster == _fat_cluster(data,b,at) && entry.size == native.u32(data,at + 28) &&
+        entry.cluster == _fat_cluster(data,b,at) && entry.size == _little_uint(data,at + 28,4) &&
         entry.check == _fat_checksum(|i| native.u8(data,at + i))
 }
 
@@ -203,7 +197,7 @@ fn _fat_long(native.View data, array<int,20> pieces, int count, native.Buffer sc
         let part = i % 13;
         let at = pieces[count - 1 - i/13];
         let off = if part < 5 { 1 } else if part < 11 { 4 } else { 6 };
-        let unit16 = native.u16(data,at + off + part * 2);
+        let unit16 = _little_uint(data,at + off + part * 2,2);
         if ended {
             if unit16 != 65535 { return 0; }
             continue;
@@ -233,7 +227,7 @@ fn _fat_record(native.View data, _FatBpb b, int at, int start, int next,
     let attr = native.u8(data,at + 11);
     let dir = (attr & 16) != 0;
     let cluster = _fat_cluster(data,b,at);
-    let size = native.u32(data,at + 28);
+    let size = _little_uint(data,at + 28,4);
     if dir && size != 0 || size > b.clusters * b.sector * b.per_cluster ||
         ((dir || size != 0 || cluster != 0) && !_fat_valid(b.bits,b.clusters,cluster)) {
         return none();
@@ -263,7 +257,7 @@ fn _fat_piece(native.View data, int at, mut int count, mut int pending, mut int 
     }
     if seq == 0 || seq > 20 || code >= 128 || seq != pending ||
         check != native.u8(data,at+13) || native.u8(data,at+12) != 0 ||
-        native.u16(data,at+26) != 0 || count >= 20 {
+        _little_uint(data,at+26,2) != 0 || count >= 20 {
         return _FatPrefix(0,0,0);
     }
     _FatPrefix(count+1,pending-1,check)

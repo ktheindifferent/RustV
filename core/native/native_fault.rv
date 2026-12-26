@@ -14,23 +14,23 @@ fn x64_set_gate(native.Buffer table, int vector, Gate g) -> bool {
     if vector >= 256 || native.capacity(table) < 4096 || !_gate_valid(g) { return false; }
     let pos = vector * 16;
     let kind = if g.trap { 0x8f } else { 0x8e };
-    native.put_u16(table,pos,g.address & 65535);
-    native.put_u16(table,pos+2,g.selector);
+    put_uint(table,pos,g.address & 65535,2,true);
+    put_uint(table,pos+2,g.selector,2,true);
     native.put_u8(table,pos+4,g.stack);
     native.put_u8(table,pos+5,kind | (g.privilege << 5));
-    native.put_u16(table,pos+6,(g.address >> 16) & 65535);
-    native.put_u32(table,pos+8,g.address >> 32);
-    native.put_u32(table,pos+12,0)
+    put_uint(table,pos+6,(g.address >> 16) & 65535,2,true);
+    put_uint(table,pos+8,g.address >> 32,4,true);
+    put_uint(table,pos+12,0,4,true)
 }
 
 fn x64_gate(native.View table, int vector) -> option<Gate> {
     if vector >= 256 || native.length(table) < 4096 { return none(); }
     let pos = vector*16;
     let kind = native.u8(table,pos+5);
-    if (kind & 0x9e) != 0x8e || native.u32(table,pos+12) != 0 { return none(); }
-    let address = native.u16(table,pos) | (native.u16(table,pos+6) << 16) |
-                  (native.u32(table,pos+8) << 32);
-    let g = Gate(address,native.u16(table,pos+2),native.u8(table,pos+4),
+    if (kind & 0x9e) != 0x8e || _little_uint(table,pos+12,4) != 0 { return none(); }
+    let address = _little_uint(table,pos,2) | (_little_uint(table,pos+6,2) << 16) |
+                  (_little_uint(table,pos+8,4) << 32);
+    let g = Gate(address,_little_uint(table,pos+2,2),native.u8(table,pos+4),
         (kind >> 5) & 3,(kind & 1) == 1);
     if !_gate_valid(g) { return none(); }
     some(g)
@@ -56,21 +56,21 @@ fn x64_fault_tables(native.Buffer data, int address, int first, int stride,
         (stacks < end && first < top) { return false; }
 
     native.fill_u8(data,0,4096,0);
-    native.put_u64(data,8,0x00af9b000000ffff);  // 08  ring zero, long code
-    native.put_u64(data,16,0x00cf93000000ffff); // 10  writable data
+    put_uint(data,8,0x00af9b000000ffff,8,true);  // 08  ring zero, long code
+    put_uint(data,16,0x00cf93000000ffff,8,true); // 10  writable data
     let tss = address+128;
-    native.put_u16(data,24,103);
-    native.put_u16(data,26,tss & 65535);
+    put_uint(data,24,103,2,true);
+    put_uint(data,26,tss & 65535,2,true);
     native.put_u8(data,28,(tss >> 16) & 255);
     native.put_u8(data,29,0x89); // available 64-bit TSS
     native.put_u8(data,31,(tss >> 24) & 255);
-    native.put_u32(data,32,tss >> 32);
-    native.put_u16(data,48,39);
-    native.put_u64(data,50,address);
-    native.put_u16(data,64,4095);
-    native.put_u64(data,66,address+4096);
-    for i in 0..4 { native.put_u64(data,164+i*8,stacks+(i+1)*size); }
-    native.put_u16(data,230,104); // I/O bitmap outside the limit
+    put_uint(data,32,tss >> 32,4,true);
+    put_uint(data,48,39,2,true);
+    put_uint(data,50,address,8,true);
+    put_uint(data,64,4095,2,true);
+    put_uint(data,66,address+4096,8,true);
+    for i in 0..4 { put_uint(data,164+i*8,stacks+(i+1)*size,8,true); }
+    put_uint(data,230,104,2,true); // I/O bitmap outside the limit
 
     let idt = native.region(data,4096,4096);
     for i in 0..256 {
@@ -87,19 +87,19 @@ copy struct PageFault(int address, bool protection, bool write, bool user, bool 
     bool execute, bool key, bool shadow);
 
 fn x64_fault(native.View frame) -> option<Fault> {
-    if native.length(frame) != 192 || native.u64(frame,136) > 255 ||
-        native.u64(frame,160) > 65535 || native.u64(frame,184) > 65535 ||
-        (native.u64(frame,168) & 2) == 0 { return none(); }
-    some(Fault(native.u64(frame,136),native.u64(frame,144),native.u64(frame,152),
-        native.u64(frame,160),native.u64(frame,168),native.u64(frame,176),
-        native.u64(frame,184),native.u64(frame,0),native.u64(frame,8)))
+    if native.length(frame) != 192 || _little_uint(frame,136,8) > 255 ||
+        _little_uint(frame,160,8) > 65535 || _little_uint(frame,184,8) > 65535 ||
+        (_little_uint(frame,168,8) & 2) == 0 { return none(); }
+    some(Fault(_little_uint(frame,136,8),_little_uint(frame,144,8),_little_uint(frame,152,8),
+        _little_uint(frame,160,8),_little_uint(frame,168,8),_little_uint(frame,176,8),
+        _little_uint(frame,184,8),_little_uint(frame,0,8),_little_uint(frame,8,8)))
 }
 
 fn x64_register(native.View frame, int index) -> option<int> {
     if index >= 16 || x64_fault(frame) == none() { return none(); }
-    if index == 4 { return some(native.u64(frame,176)); }
+    if index == 4 { return some(_little_uint(frame,176,8)); }
     let first = if index < 4 { 16 } else { 8 };
-    some(native.u64(frame,first+8*index))
+    some(_little_uint(frame,first+8*index,8))
 }
 
 fn x64_page_fault(Fault event) -> option<PageFault> {

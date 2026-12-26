@@ -4,9 +4,9 @@ use native;
 fn gpt_protect(native.Buffer sector, int total) -> native.View {
     native.fill_u8(sector,0,512,0);
     native.put_u8(sector,450,0xee);
-    native.put_u32(sector,454,1);
-    native.put_u32(sector,458,if total-1 > 0xffffffff { 0xffffffff } else { total-1 });
-    native.put_u16(sector,510,0xaa55);
+    fixture_put32(sector,454,1);
+    fixture_put32(sector,458,if total-1 > 0xffffffff { 0xffffffff } else { total-1 });
+    fixture_put16(sector,510,0xaa55);
     native.view(sector)
 }
 
@@ -17,27 +17,27 @@ fn gpt_build_table(native.Buffer data, int seed, int mode) -> native.View {
         let offset = i*128;
         let start = 104+20*((seed%7+i*3)%7);
         native.copy(data,offset,hex"28732ac11ff8d211ba4b00a0c93ec93b",0,16);
-        native.put_u64(data,offset+16,seed);
-        native.put_u64(data,offset+24,i+1);
-        native.put_u64(data,offset+32,start);
-        native.put_u64(data,offset+40,start+7);
-        native.put_u64(data,offset+48,seed);
+        fixture_put64(data,offset+16,seed);
+        fixture_put64(data,offset+24,i+1);
+        fixture_put64(data,offset+32,start);
+        fixture_put64(data,offset+40,start+7);
+        fixture_put64(data,offset+48,seed);
         native.copy(data,offset+56,hex"41003dd880de",0,6);
     }
     let row = native.view(data);
-    if mode == 1 { native.put_u64(data,24,7); }
+    if mode == 1 { fixture_put64(data,24,7); }
     if mode == 2 {
-        let start = native.u64(row,160);
-        native.put_u64(data,32,start+7);
-        native.put_u64(data,40,start+12);
+        let start = fixture_le64(row,160);
+        fixture_put64(data,32,start+7);
+        fixture_put64(data,40,start+12);
     }
-    if mode == 3 { native.put_u16(data,60,0xd7ff); }
-    if mode == 4 { native.put_u64(data,32,33); }
-    if mode == 5 { native.put_u64(data,40,~0); }
+    if mode == 3 { fixture_put16(data,60,0xd7ff); }
+    if mode == 4 { fixture_put64(data,32,33); }
+    if mode == 5 { fixture_put64(data,40,~0); }
     if mode == 6 { native.fill_u8(data,16,16,0); }
-    if mode == 7 { native.put_u64(data,48,~seed); }
-    if mode == 8 { native.put_u16(data,56,0xdc00); }
-    if mode == 9 { native.put_u64(data,40,native.u64(row,32)-1); }
+    if mode == 7 { fixture_put64(data,48,~seed); }
+    if mode == 8 { fixture_put16(data,56,0xdc00); }
+    if mode == 9 { fixture_put64(data,40,fixture_le64(row,32)-1); }
     // Padding beyond the seventh entry is outside both the table CRC and
     // the copy comparison, even when the whole last sector was read.
     native.fill_u8(data,896,128,mode);
@@ -47,19 +47,47 @@ fn gpt_build_table(native.Buffer data, int seed, int mode) -> native.View {
 fn gpt_build_header(native.Buffer head, bool primary, int total, native.View raw) -> native.View {
     native.fill_u8(head,0,512,0);
     native.copy(head,0,b"EFI PART",0,8);
-    native.put_u32(head,8,0x10000);
-    native.put_u32(head,12,92);
-    native.put_u64(head,24,if primary { 1 } else { total-1 });
-    native.put_u64(head,32,if primary { total-1 } else { 1 });
-    native.put_u64(head,40,34);
-    native.put_u64(head,48,total-34);
-    native.put_u64(head,56,777);
-    native.put_u64(head,72,if primary { 2 } else { total-3 });
-    native.put_u32(head,80,7);
-    native.put_u32(head,84,128);
-    native.put_u32(head,88,native.crc32(native.slice(raw,0,896)));
-    native.put_u32(head,16,native.crc32(native.slice(native.view(head),0,92)));
+    fixture_put32(head,8,0x10000);
+    fixture_put32(head,12,92);
+    fixture_put64(head,24,if primary { 1 } else { total-1 });
+    fixture_put64(head,32,if primary { total-1 } else { 1 });
+    fixture_put64(head,40,34);
+    fixture_put64(head,48,total-34);
+    fixture_put64(head,56,777);
+    fixture_put64(head,72,if primary { 2 } else { total-3 });
+    fixture_put32(head,80,7);
+    fixture_put32(head,84,128);
+    fixture_put32(head,88,native.crc32(native.slice(raw,0,896)));
+    fixture_put32(head,16,native.crc32(native.slice(native.view(head),0,92)));
     native.view(head)
+}
+
+export fn test_kernel_mbr_raw_fields(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    // A literal record keeps both field widths independent of fixture
+    // writers. Vary the slot, the offset of the sector and the active bit.
+    let slot = 1+n%4;
+    let at = (n>>2)%8;
+    let block = native.region(out,at,512);
+    let start = 446+16*(slot-1);
+    let end = 0x12345678+0x01020304;
+    let active = (n&32) == 0;
+    native.fill_u8(block,0,512,0);
+    native.copy(block,start,hex"80000000830000007856341204030201",0,16);
+    if !active { native.put_u8(block,start,0); }
+    native.copy(block,510,hex"55aa",0,2);
+    let raw = native.view(block);
+    let some(part) = native.mbr_entry(raw,end,slot) else { return violation(report,b"literal MBR"); };
+    if part.kind != 0x83 || part.start != 0x12345678 || part.sectors != 0x01020304 ||
+        part.active != active || part.slot != slot || is_some(native.mbr_table(raw,end-1)) ||
+        is_some(native.mbr_entry(raw,end-1,slot)) || !guard(out,at+512) {
+        return violation(report,b"literal MBR bounds");
+    }
+    native.copy(block,510,hex"aa55",0,2);
+    if is_some(native.mbr_table(raw,end)) || is_some(native.mbr_entry(raw,end,slot)) {
+        return violation(report,b"reversed MBR signature");
+    }
+    return 0;
 }
 
 export fn test_kernel_partitions_mbr(int n, native.View data, native.Buffer out,
@@ -76,22 +104,22 @@ export fn test_kernel_partitions_mbr(int n, native.View data, native.Buffer out,
         return violation(report,b"MBR size or slot");
     }
     native.put_u8(block,450,0x0c);
-    native.put_u32(block,458,1);
+    fixture_put32(block,458,1);
     native.put_u8(block,494,128);
     native.put_u8(block,498,0x83);
-    native.put_u32(block,502,2);
-    native.put_u32(block,506,1);
+    fixture_put32(block,502,2);
+    fixture_put32(block,506,1);
     let some(mbr) = native.mbr_table(page,total) else { return violation(report,b"MBR holes"); };
     let some(entry) = native.mbr_entry(page,total,4) else { return violation(report,b"last MBR slot"); };
     if mbr.protective || mbr.count != 2 || entry.slot != 4 || entry.start != 2 ||
         entry.kind != 0x83 || entry.sectors != 1 || !entry.active || !guard(out,512) {
         return violation(report,b"MBR fields");
     }
-    native.put_u32(block,458,2);
+    fixture_put32(block,458,2);
     if is_some(native.mbr_table(page,total)) || is_some(native.mbr_entry(page,total,1)) {
         return violation(report,b"overlapping MBR");
     }
-    native.put_u32(block,458,1);
+    fixture_put32(block,458,1);
     native.put_u8(block,494,127);
     if is_some(native.mbr_entry(page,total,4)) { return violation(report,b"invalid MBR flag"); }
     return 0;
@@ -107,7 +135,7 @@ fn gpt_probe(native.Buffer work, native.Buffer out, int seed, int mode) -> nativ
     let mut step = native.gpt_begin(work,512,count);
     step = native.gpt_feed(work,step.lba,gpt_protect(page,count));
     let main = gpt_build_header(page,true,count,first);
-    if mode == 10 || mode == 13 { native.put_u32(page,12,91); }
+    if mode == 10 || mode == 13 { fixture_put32(page,12,91); }
     if mode == 11 { native.put_u8(page,16,native.u8(main,16)^1); }
     step = native.gpt_feed(work,step.lba,main);
     let other = gpt_build_header(page,false,count,last);
@@ -116,9 +144,9 @@ fn gpt_probe(native.Buffer work, native.Buffer out, int seed, int mode) -> nativ
     if mode == 15 { native.put_u8(b,104,1); }
     // Each copy is valid on its own in the conflict case.
     if mode == 16 {
-        native.put_u64(page,56,900);
-        native.put_u32(page,16,0);
-        native.put_u32(page,16,native.crc32(native.slice(other,0,92)));
+        fixture_put64(page,56,900);
+        fixture_put32(page,16,0);
+        fixture_put32(page,16,native.crc32(native.slice(other,0,92)));
     }
     step = native.gpt_feed(work,step.lba,other);
     for i in 0..4 {
@@ -157,7 +185,7 @@ export fn test_kernel_partitions_gpt(int n, native.View data, native.Buffer out,
     let backup = mode == 0 || mode == 10 || mode == 11 || mode == 14;
     if disk.sector_size != 512 || disk.sectors != count || disk.first != 34 || disk.last != count-34 ||
         disk.slots != 7 || disk.width != 128 || disk.count != 6 || disk.primary != primary ||
-        disk.backup != backup || !disk.protective || native.u64(native.gpt_disk_id(state,disk),0) != 777 {
+        disk.backup != backup || !disk.protective || fixture_le64(native.gpt_disk_id(state,disk),0) != 777 {
         return violation(report,b"copy selection or geometry");
     }
     if is_some(native.gpt_entry(state,disk,0)) || is_some(native.gpt_entry(state,disk,4)) ||
@@ -170,8 +198,8 @@ export fn test_kernel_partitions_gpt(int n, native.View data, native.Buffer out,
         let kind = native.gpt_type(state,part);
         let start = 104+20*((n%7+i*3)%7);
         if part.slot != i+1 || part.start != start || part.sectors != 8 || part.attributes != n ||
-            !part.system || native.u64(id,0) != n || native.u64(id,8) != i+1 ||
-            native.u32(kind,0) != 0xc12a7328 || native.gpt_lba(part,7) != some(start+7) ||
+            !part.system || fixture_le64(id,0) != n || fixture_le64(id,8) != i+1 ||
+            fixture_le32(kind,0) != 0xc12a7328 || native.gpt_lba(part,7) != some(start+7) ||
             is_some(native.gpt_lba(part,8)) || is_some(native.gpt_lba(part,~0)) {
             return violation(report,b"partition extent or identifier");
         }
@@ -203,7 +231,7 @@ export fn test_kernel_partitions_storage(int n, native.View data, native.Buffer 
     let page = native.region(out,0,512);
     let header = native.view(page);
     let blank = gpt_protect(page,count);
-    native.put_u16(page,510,0);
+    fixture_put16(page,510,0);
     let begin = native.gpt_begin(short,512,count);
     if begin.fault != 0 || begin.lba != 0 || begin.done ||
         native.gpt_feed(short,~0,blank).fault != 3 ||

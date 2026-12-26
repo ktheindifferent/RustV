@@ -60,3 +60,42 @@ fn boot_fixture(native.Buffer dst, int tag) {
     native.put_u64(dst, 240, 4);
     native.put_u64(dst, 248, 1 << 63);
 }
+
+// Wire examples use a fixed byte order even when the slice adapter
+// runs on a big-endian target. Construct and inspect fields one byte at
+// a time so these checks are independent of native integer loads.
+fn fixture_le16(native.View bytes, int at) -> int {
+    return native.u8(bytes,at) | (native.u8(bytes,at+1)<<8);
+}
+
+fn fixture_le32(native.View bytes, int at) -> int {
+    return fixture_le16(bytes,at) | (fixture_le16(bytes,at+2)<<16);
+}
+
+fn fixture_put32(native.Buffer bytes, int at, int value) {
+    for i in 0..4 { native.put_u8(bytes,at+i,(value>>(8*i))&255); }
+}
+
+fn fixture_put64(native.Buffer bytes, int at, int value) {
+    fixture_put32(bytes,at,value);
+    fixture_put32(bytes,at+4,value>>32);
+}
+
+fn fixture_le64(native.View bytes, int at) -> int {
+    return fixture_le32(bytes,at) | (fixture_le32(bytes,at+4)<<32);
+}
+
+fn fixture_put16(native.Buffer bytes, int at, int value) {
+    native.put_u8(bytes,at,value&255);
+    native.put_u8(bytes,at+1,(value>>8)&255);
+}
+
+// The IDENTIFY block for a 128-sector drive followed by a blank data sector.
+fn fixture_ata_pair(native.Buffer work) -> native.View {
+    native.fill_u8(work,0,1024,0);
+    fixture_put16(work,0,0x40);
+    fixture_put16(work,98,512);
+    fixture_put16(work,166,0x4000);
+    fixture_put32(work,120,128);
+    return native.slice(native.view(work),0,1024);
+}

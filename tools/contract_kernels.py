@@ -86,7 +86,7 @@ def declarations(cases, root):
     return f"const EDGES: &[u64] = &[{literals}];\nconst CASES: &[(&str, Case)] = &[\n{table}\n];\n"
 
 
-def build(work, suites, stage, invoke, timeout, root, names, sdk, sites):
+def build(work, suites, stage, invoke, timeout, root, names, sdk, sites, rustc_flags=()):
     driver = sdk / f"rustv{stage}"
     env = dict(os.environ, TMPDIR=str(work))
     env.pop("RUSTV_CONTRACT_SDK", None)
@@ -137,7 +137,7 @@ def build(work, suites, stage, invoke, timeout, root, names, sdk, sites):
     table = declarations((name for suite in suites for name in suite["cases"]), root)
     (work / "cases.rs").write_text(table, encoding="utf-8")
     shutil.copyfile(root / TESTS / "kernel_host.rs", work / "kernel_host.rs")
-    command = ["rustc", "--edition=2021", "-C", "overflow-checks=yes", "-C", "opt-level=1",
+    command = ["rustc", *rustc_flags, "--edition=2021", "-C", "overflow-checks=yes", "-C", "opt-level=1",
                "-C", "debug-assertions=yes", "kernel_host.rs",
                "-o", work / ("checks.exe" if os.name == "nt" else "checks")]
     code, (_, details) = invoke(command, work, env, timeout)
@@ -146,7 +146,9 @@ def build(work, suites, stage, invoke, timeout, root, names, sdk, sites):
     return ""
 
 
-def run(suites, args, invoke, root, sdk=ROOT / "build"):
+def run(suites, args, invoke, root, sdk=ROOT / "build", *, rustc_flags=(), runner=()):
+    # Only the slice adapter runs on the target. The compiler and the
+    # optional record generator both need the host SDK.
     names = functions(root)
     public = {"kernel." + name for name, exported in names.items() if exported}
     helpers = {"kernel." + name for name, exported in names.items() if not exported}
@@ -156,7 +158,7 @@ def run(suites, args, invoke, root, sdk=ROOT / "build"):
     with tempfile.TemporaryDirectory(dir=ROOT / "build/contracts") as tmp:
         work = Path(tmp)
         try:
-            problem = build(work, suites, args.stage, invoke, args.timeout, root, names, sdk, sites)
+            problem = build(work, suites, args.stage, invoke, args.timeout, root, names, sdk, sites, rustc_flags)
         except (OSError, ValueError) as error:
             problem = f"Kernel adapter build failed: {error}"
         hits = set()
@@ -169,7 +171,7 @@ def run(suites, args, invoke, root, sdk=ROOT / "build"):
                 continue
             for case in suite["cases"]:
                 observed = SimpleNamespace(hits=set(), sites=sites)
-                status, (rows, details) = invoke([program, case], work, env, args.timeout, observed)
+                status, (rows, details) = invoke([*runner, program, case], work, env, args.timeout, observed)
                 hits.update(observed.hits)
                 if set(rows) != {case} or (status and rows[case]["passed"]):
                     last = re.search(r"Last input (\d+)", details)

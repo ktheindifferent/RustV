@@ -3,15 +3,47 @@ use native;
 
 fn ata_fixture(native.Buffer work, bool extended, int sectors) -> native.View {
     native.fill_u8(work,0,512,0);
-    native.put_u16(work,0,0x40);
-    native.put_u16(work,98,0x200);
-    native.put_u16(work,166,if extended { 0x4400 } else { 0x4000 });
-    native.put_u32(work,120,if extended { 0xfffffff } else { sectors });
-    native.put_u64(work,200,if extended { sectors } else { ~0 });
+    fixture_put16(work,0,0x40);
+    fixture_put16(work,98,0x200);
+    fixture_put16(work,166,if extended { 0x4400 } else { 0x4000 });
+    fixture_put32(work,120,if extended { 0xfffffff } else { sectors });
+    fixture_put64(work,200,if extended { sectors } else { ~0 });
     native.copy(work,54,b"uRts V X  ",0,10);
     native.copy(work,20,b"1A 2",0,4);
     native.copy(work,46,b"10",0,2);
     native.slice(native.view(work),0,512)
+}
+
+export fn test_kernel_ata_sector_bytes(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    // Use the actual order of the IDENTIFY words. Start at an arbitrary
+    // byte alignment and vary the logical-to-physical sector ratio.
+    let offset = n%17;
+    let raw = native.region(work,offset,512);
+    native.fill_u8(raw,0,512,0);
+    native.copy(raw,0,hex"4000",0,2);
+    native.copy(raw,98,hex"0002",0,2);
+    native.copy(raw,120,hex"67452301",0,4);
+    native.copy(raw,200,hex"bc9a785634120000",0,8);
+    let page = native.view(raw);
+    let some(small) = native.ata_identify(page) else { return violation(report,b"LBA28 words"); };
+    if small.extended || small.sectors != 0x01234567 || small.logical != 512 ||
+        small.physical != 512 || small.checksum {
+        return violation(report,b"LBA28 sector values");
+    }
+    let power = (n>>4)%16;
+    native.copy(raw,166,hex"0044",0,2);
+    native.put_u8(raw,212,power);
+    native.put_u8(raw,213,0x70);
+    native.copy(raw,234,hex"00080000",0,4);
+    let some(large) = native.ata_identify(page) else { return violation(report,b"LBA48 words"); };
+    if !large.extended || large.sectors != 0x123456789abc || large.logical != 4096 ||
+        large.physical != (4096 << power) || large.checksum {
+        return violation(report,b"LBA48 sector values");
+    }
+    native.copy(raw,98,hex"0200",0,2);
+    if is_some(native.ata_identify(page)) { return violation(report,b"swapped LBA capability"); }
+    return 0;
 }
 
 export fn test_kernel_ata_identify(int n, native.View data, native.Buffer out,
@@ -39,8 +71,8 @@ export fn test_kernel_ata_identify(int n, native.View data, native.Buffer out,
         return violation(report,b"invalid text copied");
     }
     let power = n%9;
-    native.put_u16(work,212,0x7000+power);
-    native.put_u32(work,234,2048);
+    fixture_put16(work,212,0x7000+power);
+    fixture_put32(work,234,2048);
     native.put_u8(work,510,0xa5);
     let mut sum = 0;
     for i in 0..511 { sum += native.u8(page,i); }
@@ -114,12 +146,12 @@ export fn test_kernel_ata_invalid(int n, native.View data, native.Buffer out,
     let ext = n%2 == 1;
     let page = ata_fixture(work,ext,4096);
     let mode = n/2%6;
-    if mode == 0 { native.put_u16(work,0,0x8040); }
-    else if mode == 1 { native.put_u16(work,0,0x44); }
-    else if mode == 2 { native.put_u16(work,98,0); }
-    else if mode == 3 { native.put_u16(work,212,0x5000); native.put_u32(work,234,256); }
-    else if mode == 4 { native.put_u64(work,200,0); native.put_u32(work,120,0); }
-    else { native.put_u64(work,200,0x1000000000000); native.put_u32(work,120,0x10000000); }
+    if mode == 0 { fixture_put16(work,0,0x8040); }
+    else if mode == 1 { fixture_put16(work,0,0x44); }
+    else if mode == 2 { fixture_put16(work,98,0); }
+    else if mode == 3 { fixture_put16(work,212,0x5000); fixture_put32(work,234,256); }
+    else if mode == 4 { fixture_put64(work,200,0); fixture_put32(work,120,0); }
+    else { fixture_put64(work,200,0x1000000000000); fixture_put32(work,120,0x10000000); }
     let pair = native.slice(native.view(work),0,1024);
     let some(event) = native.ata_event(pair,native.ata_start(),0) else {
         return violation(report,b"bad IDENTIFY not reported");

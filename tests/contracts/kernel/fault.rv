@@ -30,18 +30,18 @@ export fn test_kernel_pages_faults(int n, native.View data, native.Buffer out,
         return violation(report,b"fault setup extent");
     }
     let v = native.view(table);
-    let tss = native.u16(v,26) | (native.u8(v,28)<<16) | (native.u8(v,31)<<24) |
-              (native.u32(v,32)<<32);
-    if native.u64(v,0) != 0 || native.u8(v,13) != 0x9b || native.u8(v,14) != 0xaf ||
-        native.u8(v,21) != 0x93 || native.u8(v,22) != 0xcf || native.u16(v,24) != 103 ||
+    let tss = fixture_le16(v,26) | (native.u8(v,28)<<16) | (native.u8(v,31)<<24) |
+              (fixture_le32(v,32)<<32);
+    if fixture_le64(v,0) != 0 || native.u8(v,13) != 0x9b || native.u8(v,14) != 0xaf ||
+        native.u8(v,21) != 0x93 || native.u8(v,22) != 0xcf || fixture_le16(v,24) != 103 ||
         tss != base+128 || native.u8(v,29) != 0x89 || native.u8(v,30) != 0 ||
-        native.u32(v,36) != 0 || native.u16(v,48) != 39 || native.u64(v,50) != base ||
-        native.u16(v,64) != 4095 || native.u64(v,66) != base+4096 ||
-        native.u16(v,230) != 104 || native.u64(v,196) != 0 {
+        fixture_le32(v,36) != 0 || fixture_le16(v,48) != 39 || fixture_le64(v,50) != base ||
+        fixture_le16(v,64) != 4095 || fixture_le64(v,66) != base+4096 ||
+        fixture_le16(v,230) != 104 || fixture_le64(v,196) != 0 {
         return violation(report,b"GDT, TSS, GDTR or IDTR");
     }
     for i in 0..4 {
-        if native.u64(v,164+8*i) != stacks+(1+i)*size {
+        if fixture_le64(v,164+8*i) != stacks+(1+i)*size {
             return violation(report,b"emergency stack top");
         }
     }
@@ -50,8 +50,8 @@ export fn test_kernel_pages_faults(int n, native.View data, native.Buffer out,
         let s = if i == 2 { 2 } else if i == 8 { 3 } else if i == 18 { 4 } else { 1 };
         let slot = i*16;
         if native.x64_gate(idt,i) != some(native.Gate(first+stride*i,8,s,0,false)) ||
-            native.u16(idt,slot+2) != 8 || native.u8(idt,slot+4) != s ||
-            native.u8(idt,slot+5) != 142 || native.u32(idt,slot+12) != 0 {
+            fixture_le16(idt,slot+2) != 8 || native.u8(idt,slot+4) != s ||
+            native.u8(idt,slot+5) != 142 || fixture_le32(idt,slot+12) != 0 {
             return violation(report,b"invalid vector layout");
         }
     }
@@ -74,15 +74,15 @@ export fn test_kernel_gate(int n, native.View data, native.Buffer out,
         native.x64_gate(v,256) != none() || native.x64_gate(native.slice(v,0,4095),i) != none() ||
         !native.x64_set_gate(out,i,g) || native.x64_gate(v,i) != some(g) ||
         !guard(native.region(out,0,at),0) || !guard(out,at+16) ||
-        native.u16(v,at) != (addr & 65535) || native.u16(v,at+6) != ((addr >> 16) & 65535) ||
-        native.u32(v,at+8) != addr >> 32 {
+        fixture_le16(v,at) != (addr & 65535) || fixture_le16(v,at+6) != ((addr >> 16) & 65535) ||
+        fixture_le32(v,at+8) != addr >> 32 {
         return violation(report,b"invalid gate or nonlocal write");
     }
     for j in 0..5 {
         if j == 0 { native.put_u8(out,at+4,8); }
         if j == 1 { native.put_u8(out,at+5,14); }
         if j == 2 { native.put_u8(out,at+5,0x9e); }
-        if j == 3 { native.put_u16(out,at+2,0); }
+        if j == 3 { fixture_put16(out,at+2,0); }
         if j == 4 { native.put_u8(out,at+12,1); }
         if native.x64_gate(v,i) != none() || !native.x64_set_gate(out,i,g) {
             return violation(report,b"accepted reserved descriptor bits");
@@ -99,16 +99,16 @@ export fn test_kernel_fault_frame(int n, native.View data, native.Buffer out,
     let code = _draw(n,0);
     let address = _draw(n,1);
     native.fill_u8(raw,0,192,0);
-    native.put_u64(raw,0,address);
-    native.put_u64(raw,8,0x4000);
-    for i in 0..15 { native.put_u64(raw,16+8*i,i+100); }
-    native.put_u64(raw,136,14);
-    native.put_u64(raw,144,code);
-    native.put_u64(raw,152,ip);
-    native.put_u64(raw,160,8);
-    native.put_u64(raw,168,514);
-    native.put_u64(raw,176,0x1234);
-    native.put_u64(raw,184,16);
+    fixture_put64(raw,0,address);
+    fixture_put64(raw,8,0x4000);
+    for i in 0..15 { fixture_put64(raw,16+8*i,i+100); }
+    fixture_put64(raw,136,14);
+    fixture_put64(raw,144,code);
+    fixture_put64(raw,152,ip);
+    fixture_put64(raw,160,8);
+    fixture_put64(raw,168,514);
+    fixture_put64(raw,176,0x1234);
+    fixture_put64(raw,184,16);
     let some(f) = native.x64_fault(v) else { return violation(report,b"valid exception frame"); };
     let some(p) = native.x64_page_fault(f) else { return violation(report,b"missing page fault"); };
     if f != native.Fault(14,code,ip,8,514,0x1234,16,address,0x4000) ||
@@ -131,7 +131,7 @@ export fn test_kernel_fault_frame(int n, native.View data, native.Buffer out,
     if len < 400 || len > 1024 || !guard(out,len) || native.u8(native.view(out),len-1) != 10 ||
         !guard(work,192) { return violation(report,b"report extent"); }
     let other = if n%256 == 14 { 3 } else { n%256 };
-    native.put_u64(raw,136,other);
+    fixture_put64(raw,136,other);
     let some(diff) = native.x64_fault(v) else { return violation(report,b"other vector"); };
     if native.x64_page_fault(diff) != none() || native.x64_report(out,v,0,0) == none() {
         return violation(report,b"unexpected page fault or no report");
@@ -139,13 +139,13 @@ export fn test_kernel_fault_frame(int n, native.View data, native.Buffer out,
     if native.x64_fault(native.slice(v,0,n%192)) != none() {
         return violation(report,b"short frame accepted");
     }
-    native.put_u64(raw,136,256);
+    fixture_put64(raw,136,256);
     if native.x64_fault(v) != none() { return violation(report,b"bad vector"); }
-    native.put_u64(raw,136,3);
-    native.put_u64(raw,168,0);
+    fixture_put64(raw,136,3);
+    fixture_put64(raw,168,0);
     if native.x64_fault(v) != none() { return violation(report,b"bad flags"); }
-    native.put_u64(raw,168,2);
-    native.put_u64(raw,160,65536);
+    fixture_put64(raw,168,2);
+    fixture_put64(raw,160,65536);
     if native.x64_fault(v) != none() { return violation(report,b"bad segment"); }
     return 0;
 }
@@ -277,10 +277,10 @@ export fn test_kernel_pages_fault_symbols(int n, native.View data, native.Buffer
     }
     let raw = native.region(work,336,192);
     native.fill_u8(raw,0,192,0);
-    native.put_u64(raw,136,2);
-    native.put_u64(raw,152,ip);
-    native.put_u64(raw,160,8);
-    native.put_u64(raw,168,2);
+    fixture_put64(raw,136,2);
+    fixture_put64(raw,152,ip);
+    fixture_put64(raw,160,8);
+    fixture_put64(raw,168,2);
     let frame = native.view(raw);
     let some(short) = native.x64_report(out,frame,base,24*4096) else {
         return violation(report,b"basic report");

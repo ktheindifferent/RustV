@@ -10,19 +10,13 @@ copy struct GptDisk(int sector_size, int sectors, int first, int last, int slots
 copy struct GptEntry(int slot, int start, int sectors, int attributes, bool system,
     private int record, private int limit);
 
-fn _disk_load(native.View block, int at, int size) -> int {
-    if size == 8 { return native.u64(block,at); }
-    if size == 4 { return native.u32(block,at); }
-    native.u8(block,at)
-}
-
 fn _mbr_read(native.View block, int count, int i) -> _MbrSlot {
-    _disk_slot(count,i,|at,n| _disk_load(block,at,n))
+    _disk_slot(count,i,|at,n| _little_uint(block,at,n))
 }
 
 fn mbr_table(native.View sector, int sectors) -> option<Mbr> {
     if !_disk_sector(native.length(sector)) || sectors == 0 ||
-        native.u16(sector,510) != 0xaa55 { return none(); }
+        _little_uint(sector,510,2) != 0xaa55 { return none(); }
     let mut count = 0;
     let mut protective = false;
     for i in 0..4 {
@@ -51,11 +45,11 @@ fn mbr_entry(native.View sector, int sectors, int slot) -> option<MbrEntry> {
 
 fn _gpt_header(native.View block, int count, bool primary) -> _GptLayout {
     let size = native.length(block);
-    let h = _gpt_layout(size,count,primary,|at,n| _disk_load(block,at,n));
+    let h = _gpt_layout(size,count,primary,|at,n| _little_uint(block,at,n));
     if h.error != 0 { return h; }
     let first = native.crc32(native.slice(block,0,16));
     let skip = native.crc32_append(first,b"\0\0\0\0");
-    if native.crc32_append(skip,native.slice(block,20,h.size-20)) != native.u32(block,16) {
+    if native.crc32_append(skip,native.slice(block,20,h.size-20)) != _little_uint(block,16,4) {
         return _gpt_bad(7);
     }
     h
@@ -68,12 +62,12 @@ fn _gpt_label(native.View record, native.Buffer out, bool writing) -> option<int
     let mut pos = 56;
     let mut length = 0;
     while pos < 128 {
-        let mut c = native.u16(record,pos);
+        let mut c = _little_uint(record,pos,2);
         pos += 2;
         if c == 0 { break; }
         if c >= 0xd800 && c <= 0xdbff {
             if pos == 128 { return none(); }
-            let low = native.u16(record,pos);
+            let low = _little_uint(record,pos,2);
             if low < 0xdc00 || low > 0xdfff { return none(); }
             pos += 2;
             c = 65536+(c-0xd800)*1024+low-0xdc00;
@@ -91,7 +85,7 @@ fn _gpt_label(native.View record, native.Buffer out, bool writing) -> option<int
 }
 
 fn _gpt_unused(native.View raw, int at) -> bool {
-    native.u64(raw,at) == 0 && native.u64(raw,at+8) == 0
+    _little_uint(raw,at,8) == 0 && _little_uint(raw,at+8,8) == 0
 }
 
 fn gpt_entry(native.View state, GptDisk disk, int slot) -> option<GptEntry> {
@@ -99,11 +93,11 @@ fn gpt_entry(native.View state, GptDisk disk, int slot) -> option<GptEntry> {
         disk.last >= disk.sectors { return none(); }
     let offset = native.record_offset(native.length(state),disk.table,slot-1,disk.width,128)?;
     if _gpt_unused(state,offset) || _gpt_unused(state,offset+16) { return none(); }
-    let first = native.u64(state,offset+32);
-    let last = native.u64(state,offset+40);
+    let first = _little_uint(state,offset+32,8);
+    let last = _little_uint(state,offset+40,8);
     if first < disk.first || last < first || last > disk.last { return none(); }
     let system = native.equal(native.slice(state,offset,16),hex"28732ac11ff8d211ba4b00a0c93ec93b");
-    some(GptEntry(slot,first,last-first+1,native.u64(state,offset+48),system,offset,disk.sectors))
+    some(GptEntry(slot,first,last-first+1,_little_uint(state,offset+48,8),system,offset,disk.sectors))
 }
 
 fn gpt_disk_id(native.View state, GptDisk disk) -> native.View {
@@ -136,11 +130,11 @@ fn gpt_lba(GptEntry entry, int index) -> option<int> {
 fn _gpt_less(native.View table, int width, int i, int j, bool ids) -> bool {
     let a = i*width;
     let b = j*width;
-    if !ids { return native.u64(table,a+32) < native.u64(table,b+32); }
-    let first = native.u64(table,a+16);
-    let next = native.u64(table,b+16);
+    if !ids { return _little_uint(table,a+32,8) < _little_uint(table,b+32,8); }
+    let first = _little_uint(table,a+16,8);
+    let next = _little_uint(table,b+16,8);
     if first != next { return first < next; }
-    native.u64(table,a+24) < native.u64(table,b+24)
+    _little_uint(table,a+24,8) < _little_uint(table,b+24,8)
 }
 
 fn _gpt_sink(native.View table, int width, native.Buffer order, int start, int n, bool ids) {
@@ -174,7 +168,7 @@ fn _gpt_disjoint(native.View table, int width, native.Buffer order, int n, bool 
         let left = native.u16(row,0);
         if ids {
             if !_gpt_less(table,width,left,largest,true) { return false; }
-        } else if native.u64(table,width*left+40) >= native.u64(table,width*largest+32) {
+        } else if _little_uint(table,width*left+40,8) >= _little_uint(table,width*largest+32,8) {
             return false;
         }
     }
@@ -188,8 +182,8 @@ fn _gpt_check(native.View table, _GptLayout h, native.Buffer order) -> option<in
     for slot in 0..h.slots {
         let at = slot*h.width;
         if _gpt_unused(table,at) { continue; }
-        let first = native.u64(table,at+32);
-        let last = native.u64(table,at+40);
+        let first = _little_uint(table,at+32,8);
+        let last = _little_uint(table,at+40,8);
         if first < h.first || last < first || last > h.last || _gpt_unused(table,at+16) ||
             _gpt_label(native.slice(table,at,128),order,false) == none() { return none(); }
         native.put_u16(order,n*2,slot);

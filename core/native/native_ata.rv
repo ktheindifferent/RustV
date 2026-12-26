@@ -13,24 +13,24 @@ copy struct AtaReply(private int value, private bool reading);
 fn ata_identify(native.View page) -> option<AtaDrive> {
     if native.length(page) != 512 { return none(); }
     // Reject packet devices, incomplete responses and CHS-only drives.
-    let config = native.u16(page, 0);
-    if (config & 0x8004) != 0 || (native.u16(page, 98) & 512) == 0 { return none(); }
+    let config = _little_uint(page, 0, 2);
+    if (config & 0x8004) != 0 || (_little_uint(page, 98, 2) & 512) == 0 { return none(); }
     let checksum = native.u8(page, 510) == 0xa5;
     if checksum {
         let mut total = 0;
         for i in 0..512 { total += native.u8(page, i); }
         if total % 256 != 0 { return none(); }
     }
-    let extended = (native.u16(page, 166) & 0xc400) == 0x4400;
-    let sectors = if extended { native.u64(page, 200) } else { native.u32(page, 120) };
+    let extended = (_little_uint(page, 166, 2) & 0xc400) == 0x4400;
+    let sectors = if extended { _little_uint(page, 200, 8) } else { _little_uint(page, 120, 4) };
     let limit = if extended { 0xffffffffffff } else { 0xfffffff };
     if sectors == 0 || sectors > limit { return none(); }
-    let sizes = native.u16(page, 212);
+    let sizes = _little_uint(page, 212, 2);
     let mut logical = 512;
     let mut power = 0;
     if (sizes & 0xc000) == 0x4000 {
         if (sizes & 0x1000) != 0 {
-            logical = 2 * native.u32(page, 234);
+            logical = 2 * _little_uint(page, 234, 4);
             if logical <= 512 { return none(); }
         }
         if (sizes & 0x2000) != 0 { power = sizes & 15; }

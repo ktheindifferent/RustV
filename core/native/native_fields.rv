@@ -35,6 +35,20 @@ fn put_uint(native.Buffer data, int offset, int value, int width, bool little) -
     true
 }
 
+// Disk records and x64 images use little-endian words even when a
+// different machine inspects them. Preserve the zero result of a native
+// load outside the view. On little-endian hosts keep single word loads.
+fn _little_uint(native.View data, int at, int width) -> int {
+    if width == 1 { return native.u8(data,at); }
+    if native.little_endian() {
+        if width == 2 { return native.u16(data,at); }
+        if width == 4 { return native.u32(data,at); }
+        if width == 8 { return native.u64(data,at); }
+    }
+    let some(value) = read_uint(data,at,width,true) else { return 0; };
+    value
+}
+
 fn read_bits(native.View data, int offset, int first, int count, bool lsb_first) -> option<int> {
     if first >= 8 || count == 0 || count > 64 ||
         !contains_range(native.length(data), offset, (first + count + 7) / 8) { return none(); }

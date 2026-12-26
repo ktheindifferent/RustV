@@ -1218,9 +1218,9 @@ Run `python3 tools/contracts.py kernel.channels kernel.samples --stage 2 --seed 
 `tests/contracts/kernel/channels.rv` records which speaker pairs should
 connect independently of the conversion code. It derives gain from
 isolated impulses, then predicts the generated mix. Keep the separate
-PCM rotation and half-gain checks for exact sample values. The opposite
-host byte order and internal sample failures after format validation
-are unobserved in local coverage.
+PCM rotation and half-gain checks for exact sample values. Run the same
+suites under PowerPC64 for the opposite host byte order. Internal sample
+failures after format validation remain unobserved.
 
 Run `python3 tools/contracts.py kernel.wave --stage 2 --cases 1024 --seed 1128177`.
 The directory fixture in `tests/contracts/kernel/wave.rv` ends its last
@@ -1237,8 +1237,14 @@ Run `python3 tools/contracts.py kernel.masks kernel.formats kernel.frames --stag
 `tests/contracts/kernel/masks.rv` models packed pixel words from the
 channel names. Use a different draw for unpacking so inverse mistakes
 cannot cancel. `rgb24`, `bgr24` and the four 32-bit aliases describe
-memory order. The big-endian cases in `sdl_pixel_masks` and
-`sdl_rgb_format` need a big-endian host for coverage.
+memory order. Check the big-endian cases in `sdl_pixel_masks` and
+`sdl_rgb_format` with `python3 tests/sdk/kernel_byte_order.py --stage 2 --cases 128 --seed 1154137`.
+The script needs the PowerPC64 musl Rust target and `qemu-ppc64`. Its
+compiler and packed record generator use the host SDK. Only the adapter
+receives cross-compilation flags. Keep byte-by-byte fixtures independent
+of the native load helpers so a reversed fixture and reader cannot agree
+on a broken layout. See the [byte order checks](../docs/contract-tests.md#check-byte-order-on-powerpc64).
+
 Run `python3 tools/contracts.py kernel --stage 2 --cases 256` after ABI
 changes. `make check-contracts CONTRACT_FLAGS=--require-all` also fails on
 helpers, compiler lines or branch outcomes missed by input trials. Keep the native

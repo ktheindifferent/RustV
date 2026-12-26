@@ -362,6 +362,8 @@
 - The [contrast](docs/api/color.md#check-a-label-on-translucent-paint) and [SDL brightness](docs/api/sdl.md#convert-color-channels-and-brightness) examples round their output so native and browser examples agree across floating-point implementations.
 - [`task.wait_cancelled_timeout`](docs/api/task.md) works as a stored function for polling and timed waits. Previously a direct call compiled while a stored reference failed the native sendability check.
 
+- Native ATA, MBR, GPT and FAT readers now decode little-endian disk fields on big-endian hosts. x64 descriptor tables and fault frames also retain x64 byte order. The [PowerPC64 check](docs/contract-tests.md#check-byte-order-on-powerpc64) runs kernel tests under QEMU.
+
 - The [WAVE reader](docs/contract-tests.md#check-native-and-sdl-kernels) rejects a RIFF header that leaves fewer than four bytes for the WAVE tag within the signed stream range. The native and portable builds use the same [RustV-SDL fix](https://github.com/ktheindifferent/RustV-SDL/commit/98723ff1fcd7119df4b9d0d62d8c9084ab4836e1).
 
 - [Binary decoders](docs/api/binary.md#binarypending) reject restored frames that exceed the saved decoder's payload limit. They check fragment sizes before joining a record. Keep the original limit and pending state together when restoring a decoder.
