@@ -1,6 +1,55 @@
 # Query PostgreSQL
 
-Use `std postgres` with a trusted PostgreSQL service bound to IPv4 loopback. The driver uses the [extended query protocol](https://www.postgresql.org/docs/current/protocol-flow.html) and UTF-8 text. It has no TLS layer. Read the [connection limits](../databases.md#choose-a-connection) before deploying.
+Use `std postgres` over verified TLS or with a trusted PostgreSQL service on IPv4 loopback. The driver uses the [extended query protocol](https://www.postgresql.org/docs/current/protocol-flow.html) and UTF-8 text. Read the [connection limits](../databases.md#choose-a-connection) before deploying.
+
+## Verify the server
+
+Use the name on the certificate as the connection target. For a private CA, pass a DER root to [`db.remote`](db.md#choose-a-tls-endpoint). The example builds the command offline. The `lookup` function takes a password from the caller so it can stay in the project's [local configuration](../databases.md#configure-a-local-project).
+
+```rustv
+use std db;
+use std postgres;
+
+fn batch(db.Remote peer, text password, list<db.Statement> commands) -> result<list<db.Table>> {
+    postgres.transaction_tls(peer, password, commands)
+}
+
+fn session(db.Remote peer, text password, db.Statement cmd) -> result<db.Table> {
+    let stream = postgres.connect_tls(peer, password)?;
+    let table = postgres.execute(stream, cmd, peer.config.timeout_ms);
+    postgres.close(stream);
+    table
+}
+
+fn lookup(db.Remote peer, text password, db.Statement cmd) -> result<db.Table> {
+    postgres.query_tls(peer, password, cmd)
+}
+
+fn main() -> result<unit> {
+    let peer = db.remote("sql.example.org", 5432, "reader", "catalog", 30000, none())?;
+    let cmd = db.statement("SELECT $1::text AS label", [some("Oak")])?;
+    print(peer.hostname);
+    print(cmd.sql);
+    ok(())
+}
+```
+
+```text
+sql.example.org
+SELECT $1::text AS label
+```
+
+### `postgres.connect_tls`
+
+Request TLS with the [PostgreSQL SSLRequest message](https://www.postgresql.org/docs/current/protocol-message-formats.html). Only a single `S` response starts the handshake. RustV sends the startup message after verification. The SCRAM-SHA-256 rules below still apply. SCRAM-SHA-256-PLUS and client certificates are unavailable. On success, use `postgres.execute` and `postgres.close` as with a local connection.
+
+### `postgres.query_tls`
+
+Run one bound statement on a fresh verified PostgreSQL session and close it. The deadline includes connection setup, TLS, authentication and the query. A failed TLS request never falls back to an unencrypted connection.
+
+### `postgres.transaction_tls`
+
+Run 1 to 128 statements on a new verified connection within a single deadline. The driver returns the result tables in order. As with `postgres.transaction`, check the outcome before retrying if the connection was lost during commit.
 
 ## Read one value
 

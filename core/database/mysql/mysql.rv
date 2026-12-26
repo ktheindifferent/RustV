@@ -12,7 +12,22 @@ struct _Reader(net.Connection stream, int sequence, int deadline, int remaining)
 // Open a trusted local MySQL or MariaDB connection. Do not enable local
 // file upload, multiple statements, compression or protocol downgrades.
 fn connect(db.Config server, text password) -> result<net.Connection> {
-    _db_open(server, password, _db_deadline(server.timeout_ms)?)
+    _db_open(server, none(), password, _db_deadline(server.timeout_ms)?)
+}
+
+// Open a session only after verifying the server's TLS certificate.
+fn connect_tls(db.Remote server, text password) -> result<net.Connection> {
+    _db_open(server.config, some(server), password, _db_deadline(server.config.timeout_ms)?)
+}
+
+// Share one deadline across TCP, TLS, authentication and the bound query.
+fn query_tls(db.Remote server, text password, db.Statement command) -> result<db.Table> {
+    _db_one(server.config, some(server), password, command)
+}
+
+// Run a validated batch on one verified session without automatic retries.
+fn transaction_tls(db.Remote server, text password, list<db.Statement> commands) -> result<list<db.Table>> {
+    _db_transaction(server.config, some(server), password, commands)
 }
 
 // Execute a prepared statement on an idle session. A protocol failure
@@ -26,12 +41,12 @@ fn close(net.Connection stream) { net.tcp_close(stream); }
 
 // Open a dedicated connection and release it after one bound statement.
 fn query(db.Config server, text password, db.Statement command) -> result<db.Table> {
-    _db_one(server, password, command)
+    _db_one(server, none(), password, command)
 }
 
 // Use transactional tables and statements without implicit commits.
 fn transaction(db.Config server, text password, list<db.Statement> commands) -> result<list<db.Table>> {
-    _db_transaction(server, password, commands, "START TRANSACTION", "COMMIT")
+    _db_transaction(server, none(), password, commands)
 }
 
 // Messages of exactly 0xffffff bytes continue in another packet. This
@@ -181,6 +196,22 @@ fn _result_set(_Reader reader) -> result<db.Table> {
         cursor = next;
     }
     ok(db.Table([for field in fields { field.name }], rows, list_len(rows)))
+}
+
+// MySQL 8.4 rejects a prepared START TRANSACTION. COM_QUERY is reserved
+// for these two fixed, argument-free messages. Every caller-supplied SQL
+// statement, including one with zero parameters, still uses COM_STMT_PREPARE.
+fn _transaction_boundary(net.Connection stream, bool begin, int deadline) -> result<unit> {
+    let message = if begin { b"START TRANSACTION" } else { b"COMMIT" };
+    _db_send(stream, _packet(buf.concat(hex"03",message), 0)?, deadline)?;
+    let (data, _) = _packet_read(_Reader(stream, 1, deadline, _DB_RESPONSE))?;
+    // Both counters must be zero. Check SERVER_STATUS_IN_TRANS before
+    // proceeding to a statement or returning the commit result.
+    if _affected(data)? != 0 || buf.index(data,1) != 0 || buf.index(data,2) != 0 ||
+       ((_little(data,3,2)? & 1) != 0) != begin {
+        return err("unexpected MySQL transaction status");
+    }
+    ok(())
 }
 
 // Validate the server's reported parameter count before binding. A

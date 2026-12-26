@@ -30,6 +30,37 @@ Validate a TCP port from 1 through 65535 and a timeout of 1 through 300000 milli
 
 Construct an unchecked record of port, user, database and timeout. The drivers validate it again before connecting.
 
+## Choose a TLS endpoint
+
+The following program validates the configuration offline. Use the resulting record with the [encrypted database calls](../databases.md#connect-with-verified-tls).
+
+```rustv
+use std db;
+
+fn main() -> result<unit> {
+    let peer = db.remote("sql.example.org", 5432, "reader", "catalog", 30000, none())?;
+    if peer != db.Remote("sql.example.org", peer.config, none()) { return err("unexpected endpoint"); }
+    print(peer.hostname);
+    print(peer.config.database);
+    ok(())
+}
+```
+
+```text
+sql.example.org
+catalog
+```
+
+### `db.remote`
+
+Pass a bare ASCII DNS name or IP literal, the four [local settings](#configure-a-loopback-endpoint) and an optional root certificate. Write IPv6 without brackets. Omit the URL scheme, credentials, port suffix and trailing dot. DNS names allow letters, digits and interior hyphens with a maximum of 63 bytes per label and 253 bytes overall. The last label cannot be all digits.
+
+`none()` uses the bundled trust roots. `some(bytes)` selects one DER CA certificate of 1 through 65536 bytes in their place. Configuration checks its length. The TLS client parses the certificate when connecting.
+
+### `db.Remote`
+
+Construct an unchecked record of `hostname`, `config` and `authority`. The driver validates the record again before opening a socket. A password is a separate argument.
+
 ## Keep values out of SQL
 
 Use a fixed SQL template for expressions. For identifiers chosen by an application, quote one segment at a time and check that the caller may access it. Provide the value separately for binding.

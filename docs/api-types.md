@@ -1690,6 +1690,10 @@ Choose `db.Dialect::Postgres`, `db.Dialect::MySql`, `db.Dialect::SqlServer` or `
 
 A trusted local endpoint stores `int port`, `text user`, `text database` and `int timeout_ms`. Use [`db.local`](api/db.md#configure-a-loopback-endpoint) to validate settings. Supply credentials separately when connecting.
 
+### `db.Remote`
+
+A TLS endpoint stores `text hostname`, `db.Config config` and `option<bytes> authority`. Use [`db.remote`](api/db.md#choose-a-tls-endpoint) to validate the name, port, account, database, timeout and trust anchor length. Supply a password only to the driver.
+
 ### `db.Statement`
 
 The SQL template is `text sql` and the ordered bindings are `list<option<text>> values`. An absent value represents SQL null. Avoid logging bound values.

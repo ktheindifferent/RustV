@@ -339,3 +339,35 @@ fn test_postgres_close_alias() -> result<unit> {
         ok(())
     })
 }
+
+// Before the secure handshake, a server can receive only the eight-byte
+// encryption request. Refusal, an unexpected response or a local CA error
+// must not reveal any startup parameters or trigger a plaintext retry.
+fn pg_tls_peer((net.Listener,bytes) fixture) -> result<unit> {
+    let (room,answer) = fixture;
+    let peer = option_ok_or(net.tcp_accept(room,PG_MS)?,"missing peer")?;
+    net.listener_close(room);
+    test.equal(net.tcp_read_exact(peer,8,PG_MS)?,some(hex"0000000804d2162f"));
+    net.tcp_write(peer,answer,PG_MS)?;
+    test.equal(net.tcp_read(peer,1024,PG_MS)?,some(b""));
+    net.tcp_close(peer);
+    ok(())
+}
+
+fn test_postgres_tls() -> result<unit> {
+    let sql = db.Statement("SELECT 1",[]);
+    trials(|n| {
+        let room = net.tcp_listen("127.0.0.1:0")?;
+        let reply = [b"N",b"E",b"S"][draw(n,1)%3];
+        let jobs = task.group();
+        task.submit(jobs,(room,reply),pg_tls_peer);
+        let peer = db.remote("127.0.0.1",room.port,"tenant","demo",PG_MS,some(b"invalid"))?;
+        let failed = if n%3 == 0 { is_err(postgres.connect_tls(peer,"fixture")) }
+            else if n%3 == 1 { is_err(postgres.query_tls(peer,"fixture",sql)) }
+            else { is_err(postgres.transaction_tls(peer,"fixture",[sql])) };
+        test.expect(failed,"missing verified channel");
+        let some(done) = task.next(jobs)? else { return err("missing server"); };
+        done?;
+        ok(())
+    })
+}

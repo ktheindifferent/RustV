@@ -1,6 +1,55 @@
 # Use MySQL prepared statements
 
-Use `std mysql` with a trusted MySQL or MariaDB service on IPv4 loopback. Parameters are text or null. The server prepares each statement and returns binary rows. Check [authentication and transport limits](../databases.md#choose-a-connection) before choosing this driver.
+Use `std mysql` over verified TLS or with a trusted MySQL or MariaDB service on IPv4 loopback. Parameters are text or null. The server prepares each statement and returns binary rows. Check [authentication and transport limits](../databases.md#choose-a-connection) before choosing this driver.
+
+## Verify the server
+
+Use the name on the certificate as the connection target. For a private CA, pass a DER root to [`db.remote`](db.md#choose-a-tls-endpoint). The example builds the command offline. The `lookup` function takes a password from the caller so it can stay in the project's [local configuration](../databases.md#configure-a-local-project).
+
+```rustv
+use std db;
+use std mysql;
+
+fn batch(db.Remote peer, text password, list<db.Statement> commands) -> result<list<db.Table>> {
+    mysql.transaction_tls(peer, password, commands)
+}
+
+fn session(db.Remote peer, text password, db.Statement cmd) -> result<db.Table> {
+    let stream = mysql.connect_tls(peer, password)?;
+    let table = mysql.execute(stream, cmd, peer.config.timeout_ms);
+    mysql.close(stream);
+    table
+}
+
+fn lookup(db.Remote peer, text password, db.Statement cmd) -> result<db.Table> {
+    mysql.query_tls(peer, password, cmd)
+}
+
+fn main() -> result<unit> {
+    let peer = db.remote("sql.example.org", 3306, "reader", "catalog", 30000, none())?;
+    let cmd = db.statement("SELECT ? AS label", [some("Oak")])?;
+    print(peer.hostname);
+    print(cmd.sql);
+    ok(())
+}
+```
+
+```text
+sql.example.org
+SELECT ? AS label
+```
+
+### `mysql.connect_tls`
+
+Read the server greeting and require the SSL capability. Send the [SSLRequest packet](https://dev.mysql.com/doc/dev/mysql-server/latest/page_protocol_connection_phase_packets_protocol_ssl_request.html), verify the certificate and then send the login. With `caching_sha2_password` a server may [request full authentication](https://dev.mysql.com/doc/dev/mysql-server/latest/page_caching_sha2_authentication_exchanges.html). The client sends a NUL-terminated password only through this verified channel. Plugin switches and client certificates are unavailable. On success, use `mysql.execute` and `mysql.close` as with a local connection.
+
+### `mysql.query_tls`
+
+Run one bound statement on a fresh verified MySQL session and close it. The deadline includes connection setup, TLS, authentication and the query. A failed TLS request never falls back to an unencrypted connection.
+
+### `mysql.transaction_tls`
+
+Run 1 to 128 statements on a new verified connection within a single deadline. The driver returns the result tables in order. As with `mysql.transaction`, check the outcome before retrying if the connection was lost during commit.
 
 ## Query a local service
 
@@ -67,7 +116,7 @@ SELECT `title` FROM `books` WHERE `id` = ?
 
 ### `mysql.connect`
 
-Negotiate MySQL protocol 4.1 on loopback. Supported plugins are `caching_sha2_password` with fast authentication and the legacy `mysql_native_password` used by some MariaDB installations. Full password exchange, plugin switches, compression, local file upload and multiple statements are unavailable. A cache miss can require full authentication and fail. This driver has no TLS layer.
+Negotiate MySQL protocol 4.1 on loopback. Supported plugins are `caching_sha2_password` with fast authentication and the legacy `mysql_native_password` used by some MariaDB installations. Full password exchange, plugin switches, compression, local file upload and multiple statements are unavailable. A cache miss can require full authentication. Use `mysql.connect_tls` when the server may require it.
 
 ### `mysql.execute`
 
@@ -79,7 +128,7 @@ Release the TCP connection and invalidate its aliases. Save the result of `execu
 
 ### `mysql.transaction`
 
-Execute 1 to 128 statements between `START TRANSACTION` and `COMMIT` on a fresh session. Return the tables in request order. Choose a transactional storage engine and exclude statements that cause implicit commits. Failure closes the connection. Check the outcome before retrying a lost commit reply.
+Execute 1 to 128 statements between `START TRANSACTION` and `COMMIT` on a fresh session. The driver sends only those two fixed control messages with [COM_QUERY](https://dev.mysql.com/doc/dev/mysql-server/latest/page_protocol_com_query.html). MySQL 8.4 rejects a prepared `START TRANSACTION`. Application statements use the prepared protocol even when the parameter list is empty. Return the tables in request order. Choose a transactional storage engine and exclude statements that cause implicit commits. Failure closes the connection. Check the outcome before retrying a lost commit reply.
 
 ## Encode a request and decode a row
 

@@ -1541,6 +1541,22 @@ or credentials.
 python3 tools/contracts.py stdlib.db stdlib.db_budget stdlib.postgres stdlib.mysql stdlib.mssql --stage 2 --seed 1168137 --cases 256 --sdk-coverage --timeout 1200
 ```
 
+The [PostgreSQL](../tests/contracts/stdlib/postgres.rv) and
+[MySQL](../tests/contracts/stdlib/mysql.rv) peers reject a TLS upgrade
+and check which bytes the client sent before disconnecting. The MySQL
+transaction test checks fixed boundaries and bound application statements.
+It rejects status flags that would allow a batch to start outside a
+transaction or report success while the transaction is still open.
+The [TCP checks](../tests/contracts/stdlib/net.rv) verify that old handles
+stay closed after a failed upgrade.
+
+```sh
+python3 tools/contracts.py stdlib.net stdlib.net_lifetime stdlib.tls_io stdlib.db stdlib.mysql stdlib.postgres --stage 2 --sdk-coverage --timeout 2400
+```
+
+Run the [optional database checks](../tests/stages/database/) separately
+for real server handshakes and SQL execution.
+
 The [SQLite trials](../tests/contracts/stdlib/sqlite.rv) check 132
 combinations of action, access mode, trigger origin and database origin.
 They compare signed integers and finite floating-point bindings by bit
@@ -1553,7 +1569,7 @@ python3 tools/contracts.py stdlib.sqlite --stage 2 --seed 1325137 --cases 768 --
 
 The [configuration tests](../tests/contracts/stdlib/db.rv) check port,
 timeout, parameter and UTF-8 name limits. They quote 63-byte identifiers
-with each dialect and reject a 64th byte. To review all 24 functions
+with each dialect and reject a 64th byte. To review the configuration functions
 alongside the [dotenv](../tests/contracts/stdlib/dotenv.rv) and
 [vault](../tests/contracts/stdlib/vault.rv) checks, run
 

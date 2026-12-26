@@ -163,7 +163,7 @@ Build on [database drivers](docs/databases.md), [SQLite batches](docs/api/sqlite
 | Proposed addition | First acceptance test |
 | --- | --- |
 | Versioned SQLite migration plans | Upgrade a database through two schema versions, fail halfway and reopen it. Check the original data and schema before retrying successfully. |
-| Authenticated database transports | Test remote PostgreSQL and MySQL over verified TLS, including a cold authentication cache, while rejecting the wrong host and untrusted service certificates. |
+| Database client certificates | Support mutual TLS for PostgreSQL and MySQL. Verify that a server requiring client authentication rejects an unrelated certificate and accepts an authorized one. Cover certificate rotation on a new session. |
 | Native SQL Server sessions | Negotiate an encrypted SQL Server connection and execute a bound statement on the server. Verify transaction rollback and multi-packet results against the existing TDS tests. |
 | Typed query bindings and paged cursors | Check named parameters and nullable row fields against a fixture schema. Cancel a large query between pages and verify that another writer can proceed. |
 | Bounded table processing | Filter and join CSV and Parquet inputs larger than memory. Spill intermediate rows to temporary files and compare ordering, nulls and aggregates with a small in-memory model. |

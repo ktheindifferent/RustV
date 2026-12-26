@@ -196,7 +196,13 @@ fn test_net_pending_close() -> result<unit> {
             });
             task.submit(jobs, client, |stream| -> result<text> {
                 task.send(ready.sender, "read")?;
-                let err(reason) = net.tcp_read(stream, 1 + n%64, 60000) else { return err("read ended early"); };
+                // All three paths must be usable in worker tasks, even
+                // when another reader already owns the input lock.
+                let size = 1 + n%64;
+                let pending = if i == 0 { net.tcp_read(stream, size, 60000) }
+                    else if i == 1 { net.tcp_read_exact(stream, size, 60000) }
+                    else { net.tcp_receive_frame(stream, size, 60000) };
+                let err(reason) = pending else { return err("read ended early"); };
                 if reason != "socket closed" { return err(reason); }
                 ok("read")
             });
@@ -238,4 +244,40 @@ fn test_net_pending_close() -> result<unit> {
         net.tcp_close(peer);
         ok(())
     })
+}
+
+// Every failed upgrade consumes the old plaintext handle. Test invalid
+// settings and a buffered frame without opening an external connection.
+fn test_net_start_tls() -> result<unit> {
+    let listener = net.tcp_listen("127.0.0.1:0")?;
+    trials(|n| {
+        let stream = net.tcp_connect(listener.address,SOCKET_MS)?;
+        let other = stream;
+        let server = option_ok_or(net.tcp_accept(listener,SOCKET_MS)?,"missing client")?;
+        let which = n % 7;
+        let delay = if which == 0 { 0 } else if which == 1 { 300001 } else { SOCKET_MS };
+        let host = if which == 2 { "a\0b" } else { "localhost" };
+        let mut root = none::<bytes>();
+        if which == 3 { root = some(b""); }
+        if which == 4 { root = some(b"not a certificate"); }
+        if which == 5 {
+            net.tcp_write(server,hex"00000008",SOCKET_MS)?;
+            test.expect(is_err(net.tcp_receive_frame(stream,4,SOCKET_MS)),"buffer an oversized header");
+        }
+        if which == 6 {
+            // An exact read ended early. The plaintext prefix belongs to
+            // the old reader and must never reach the TLS handshake.
+            net.tcp_write(server,b"p",SOCKET_MS)?;
+            net.tcp_finish(server,SOCKET_MS)?;
+            test.expect(is_err(net.tcp_read_exact(stream,2,SOCKET_MS)),"buffer a partial message");
+        }
+        test.expect(is_err(net.tcp_start_tls(stream,host,root,delay)),"invalid TLS setup");
+        test.expect(is_err(net.tcp_write(other,b"x",SOCKET_MS)),"old writer survived");
+        test.expect(is_err(net.tcp_read(other,1,SOCKET_MS)),"old reader survived");
+        test.equal(net.tcp_read(server,1,SOCKET_MS)?,some(b""));
+        net.tcp_close(server);
+        ok(())
+    })?;
+    net.listener_close(listener);
+    ok(())
 }

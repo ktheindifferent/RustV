@@ -28,6 +28,15 @@ fn _disconnect<T>(_Socket<T> socket) -> unit {
     }
 }
 
+// Retire all aliases before transferring an idle connection to TLS.
+// A competing close or upgrade wins the same revision check, never both.
+fn _claim<T>(_Socket<T> socket) -> option<T> {
+    let value = _current(socket)?;
+    if !task.slot_publish(socket.state, 1, none::<T>()) { return none(); }
+    task.cancel(socket.stop);
+    some(value)
+}
+
 // Close the listener state and cancel pending accepts.
 fn listener_close<T>(_Socket<T> listener) -> unit { _disconnect(listener); }
 // Disconnect the shared TCP stream and signal its active operations.

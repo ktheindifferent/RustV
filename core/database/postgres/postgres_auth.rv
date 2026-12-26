@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// PostgreSQL SCRAM-SHA-256 for trusted loopback sessions. Passwords are
+// PostgreSQL SCRAM-SHA-256 for local and verified TLS sessions. Passwords are
 // restricted to printable ASCII so that no partial SASLprep is applied.
 // Use the SDK HMAC implementation and its tag verifier.
 use std bytes as buf;
@@ -113,9 +113,27 @@ fn _pg_mechanisms(bytes data) -> result<unit> {
     }
 }
 
+// The SSLRequest precedes every StartupMessage on this path. Read just
+// the one-byte decision. A refusal or untrusted error cannot select
+// plaintext or become part of the later authenticated protocol stream.
+fn _login(mut net.Connection stream, option<db.Remote> peer, db.Config server,
+          text password, int deadline) -> result<net.Connection> {
+    if let some(remote) = peer {
+        let request = _pg_message(b"", encoding.uint_be(80877103,4)?)?;
+        _db_send(stream, request, deadline)?;
+        if _db_read(stream, 1, deadline)? != b"S" { return err("PostgreSQL did not accept TLS"); }
+        stream = net.tcp_start_tls(stream, remote.hostname, remote.authority, _db_remaining(deadline)?)?;
+    }
+    if let err(issue) = _pg_start(stream, server, password, deadline) {
+        net.tcp_close(stream);
+        return err(issue);
+    }
+    ok(stream)
+}
+
 // Request UTF-8 text results and consume startup frames through ReadyForQuery.
 // A trust-only endpoint is allowed only when explicitly given no password.
-fn _login(net.Connection stream, db.Config server, text password, int deadline) -> result<unit> {
+fn _pg_start(net.Connection stream, db.Config server, text password, int deadline) -> result<unit> {
     let body = buf.join([encoding.uint_be(196608, 4)?, b"user\0", encoding.bytes(server.user),
         b"\0database\0", encoding.bytes(server.database), b"\0client_encoding\0UTF8\0\0"], b"");
     _db_send(stream, _pg_message(b"", body)?, deadline)?;

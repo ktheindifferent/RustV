@@ -2,21 +2,49 @@
 // Explicit opt-in fixture. Only a session-local temporary table is created.
 use std db;
 use std dotenv;
+use std fs;
 use std mysql;
 
 // Check the native binary protocol against a disposable MySQL-compatible
 // server with prepared statements and transactions enabled.
 fn main() -> result<unit> {
     let files = args();
-    if list_len(files) != 1 { return err("expected a test settings file"); }
+    if list_len(files) != 1 && list_len(files) != 2 {
+        return err("expected a test settings file and optional localhost test CA");
+    }
     let settings = dotenv.load(files[0])?;
     let port = parse_int(option_unwrap_or(map_get(settings, "DB_PORT"), ""))?;
     let user = option_unwrap_or(map_get(settings, "DB_USER"), "");
     let database = option_unwrap_or(map_get(settings, "DB_NAME"), "");
     let some(password) = map_get(settings, "DB_PASSWORD") else { return err("missing password"); };
     let server = db.local(port, user, database, 30000)?;
+    let mut target = none::<db.Remote>();
+    if list_len(files) == 2 {
+        // The fixture is signed by a private CA for localhost only.
+        let ca = fs.read_regular_bounded(files[1],65536)?;
+        let ip = db.remote("127.0.0.1",port,user,database,30000,some(ca))?;
+        let untrusted = db.remote("localhost",port,user,database,30000,none())?;
+        for disallowed in [ip,untrusted] {
+            let err(issue) = mysql.connect_tls(disallowed,password) else {
+                return err("accepted a mismatched name or untrusted certificate");
+            };
+            if issue != "TLS handshake or certificate verification failed" {
+                return err("expected a certificate error, got " + issue);
+            }
+        }
+        target = some(db.remote("localhost",port,user,database,30000,some(ca))?);
+    }
     let sample = "á😺'); SELECT 0; --";
-    let stream = mysql.connect(server, password)?;
+    let stream = match target {
+        some(peer) { mysql.connect_tls(peer,password)? }
+        none() { mysql.connect(server,password)? }
+    };
+    if is_some(target) {
+        let status = db.statement("SHOW SESSION STATUS LIKE 'Ssl_cipher'",[])?;
+        let cipher = db.cell(mysql.execute(stream,status,5000)?,0,"Value")?;
+        if option_unwrap_or(cipher,"") == "" { return err("no negotiated cipher"); }
+        print("Verified TLS, certificate rejection and server transport status passed");
+    }
     let first = db.statement("SELECT ? AS label, ? AS absent, ? AS blank", [some(sample), none(), some("")])?;
     let reply = mysql.execute(stream, first, 5000)?;
     if db.cell(reply, 0, "label")? != some(sample) || db.cell(reply, 0, "absent")? != none() ||
@@ -33,15 +61,27 @@ fn main() -> result<unit> {
     let select = db.select_by(db.Dialect::MySql, "notes", ["label"], "id", "1")?;
     let change = db.update_by(db.Dialect::MySql, "notes", ["label"], [none()], "id", "1")?;
     let remove = db.delete_by(db.Dialect::MySql, "notes", "id", "1")?;
-    let tables = mysql.transaction(server, password, [create, insert, select, change, select, remove, select])?;
+    let commands = [create, insert, select, change, select, remove, select];
+    let tables = match target {
+        some(peer) { mysql.transaction_tls(peer,password,commands)? }
+        none() { mysql.transaction(server,password,commands)? }
+    };
     if list_len(tables) != 7 || tables[1].affected != 1 || db.scalar(tables[2])? != some(sample) ||
        db.scalar(tables[4])? != none() || tables[5].affected != 1 || list_len(tables[6].rows) != 0 {
         return err("MySQL transaction");
     }
     let missing = db.statement("SELECT ?", [])?;
-    if !is_err(mysql.query(server, password, missing)) { return err("unbound parameter"); }
+    let rejected = match target {
+        some(peer) { mysql.query_tls(peer,password,missing) }
+        none() { mysql.query(server,password,missing) }
+    };
+    if !is_err(rejected) { return err("unbound parameter"); }
     let good = db.statement("SELECT 42 AS answer", [])?;
-    if db.scalar(mysql.query(server, password, good)?)? != some("42") { return err("wrong scalar"); }
+    let answer = match target {
+        some(peer) { mysql.query_tls(peer,password,good)? }
+        none() { mysql.query(server,password,good)? }
+    };
+    if db.scalar(answer)? != some("42") { return err("wrong scalar"); }
     print("MySQL authentication, bound statements, reuse, integer, decimal, date, CRUD and NULL passed");
     ok(())
 }

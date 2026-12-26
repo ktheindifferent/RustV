@@ -7,15 +7,25 @@ Choose a driver by the service and transport available to your program. RustV su
 | Use case | Import | Requirements |
 | --- | --- | --- |
 | Build SQL, bind text and read results | [`use std db;`](api/db.md) | No connection needed. |
-| Local PostgreSQL | [`use std postgres;`](api/postgres.md) | Protocol 3.0, UTF-8, SCRAM-SHA-256 or explicitly configured passwordless access. |
-| Local MySQL or MariaDB | [`use std mysql;`](api/mysql.md) | Protocol 4.1, prepared statements, a supported plugin and a compatible server authentication state. |
+| PostgreSQL over TLS or trusted loopback | [`use std postgres;`](api/postgres.md) | Protocol 3.0, UTF-8, SCRAM-SHA-256 or explicitly configured passwordless access. |
+| MySQL or MariaDB over TLS or trusted loopback | [`use std mysql;`](api/mysql.md) | Protocol 4.1, prepared statements, a supported plugin and a compatible server authentication state. |
 | SQL Server or Azure SQL through REST | [`use std mssql;`](api/mssql.md) | Full SDK and a configured Data API builder service. Use HTTPS for bearer credentials. |
 | TDS 7.4 requests and replies | [`use std mssql;`](api/mssql.md#work-with-an-authenticated-tds-session) | Full SDK and an application-owned, authenticated session with its own transport. |
 | SQLite read or write | [`use sdk sqlite;`](api/sqlite.md), [`use sdk sqlite_store;`](api/sqlite_store.md) | An installed SDK package and a file path. Follow the package's value format. |
 
-The PostgreSQL and MySQL clients only open `127.0.0.1` and exchange unencrypted protocol data. Use a trusted local service on a host where other processes cannot impersonate that endpoint. A local address alone does not authenticate the server. For remote deployments use an appropriately secured service or a trusted local proxy that authenticates its upstream and protects the remote connection. Do not expose the local listener on the network.
+Use verified TLS whenever possible. The original `connect`, `query` and `transaction` calls use unencrypted TCP on `127.0.0.1`. Reserve these for a trusted local service on a host where other processes cannot impersonate that endpoint. A local address alone does not authenticate the server.
 
-The MySQL client supports the fast path of `caching_sha2_password` and the legacy `mysql_native_password` plugin for compatible installations. It refuses a request for a full password exchange. A server can require this after a restart or cache miss. Keep server authentication policy in place and use a compatible transport when required.
+The MySQL driver supports `caching_sha2_password` and the legacy `mysql_native_password` plugin. A cache miss with `caching_sha2_password` can require full authentication. RustV sends the password for this exchange only inside a verified TLS session. The unencrypted path refuses the request.
+
+## Connect with verified TLS
+
+Choose the expected DNS name or IP address from trusted project configuration. The driver uses that same name to connect and to verify the server certificate. Keep the password in the project [`.env`](toolchain.md#configure-project-settings). Never accept the destination or the trust anchor from a submitted form.
+
+1. Construct [`db.remote`](api/db.md#choose-a-tls-endpoint) with the address, port, user, database, timeout and trust policy. Use `none()` for the SDK's bundled roots. For an internal service, pass `some(ca)` with a single DER-encoded CA certificate. This replaces the root list for that connection. Keep the certificate separate from its private key.
+2. Call [`postgres.query_tls`](api/postgres.md#verify-the-server) or [`mysql.query_tls`](api/mysql.md#verify-the-server) for one bound statement. Choose `transaction_tls` for a group or `connect_tls` when you need to keep session state.
+3. Treat a refused upgrade, expired certificate, name mismatch or untrusted issuer as a connection failure. Check the configured endpoint, certificate chain and clock. The driver never retries a TLS request over plaintext.
+
+A PostgreSQL server must accept the protocol's SSLRequest. A MySQL server must advertise SSL support and accept the selected login plugin. The initial protocol negotiation is visible on the network. RustV waits for certificate verification before sending the database login. The connection timeout covers negotiation and authentication. The drivers do not offer client certificates or a way to turn off server verification.
 
 ## Configure a local project
 

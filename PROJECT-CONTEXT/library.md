@@ -1315,15 +1315,25 @@ through `sdk_packages.core_source`. Keep the helper order in `mk/library.mk`,
 and MySQL each compile `db_client.rv` privately. The SQL Server service client
 depends on `std http` inside the full SDK, so its module is excluded from
 portable targets. The TDS helpers require an authenticated session. Native
-SQL Server login, remote encrypted database sockets and full MySQL
-password exchange remain open. See [the driver limits](../docs/databases.md).
+SQL Server login remains open. See [the driver limits](../docs/databases.md).
+
+`db.remote` binds one destination to the verified certificate identity.
+`net.tcp_start_tls` claims the shared socket at revision one before I/O.
+The host adapter requires exclusive ownership and no buffered application
+input. The WebSocket client and TCP upgrade share the SDK TLS adapter.
+Keep the PostgreSQL SSLRequest and MySQL SSLRequest separate from the
+first authenticated message. A MySQL cache miss can send a full password
+only after TLS succeeds. MySQL 8.4 returns error 1295 when preparing
+`START TRANSACTION`. The two fixed boundaries use COM_QUERY and check the
+transaction flag. All application statements keep the prepared protocol.
 
 Run `python3 tools/contracts.py --stage 2 stdlib.db stdlib.postgres stdlib.mysql stdlib.mssql`.
 The loopback fixtures check binding, login refusals, commit sequencing,
 transport closure and redacted diagnostics. Run [the live checks](../tests/stages/database/)
-separately. PostgreSQL 17.12 and MariaDB 11.8.9 passed with disposable
-databases. Oracle MySQL, a deployed Data API builder service and live TDS
-interoperability remain unverified.
+separately. Disposable PostgreSQL 17.12, MariaDB 11.8.9 and MySQL 8.4.13
+servers passed verified TLS, wrong-name and untrusted-issuer checks.
+MySQL passed cold and warm logins, including a restart with secure transport
+required. Live Data API builder and direct SQL Server remain unverified.
 
 ## Networking
 
@@ -1544,7 +1554,7 @@ without using the SDK frame encoder. Run
 `python3 tools/contracts.py stdlib.websocket stdlib.websocket_io --sdk-coverage --stage 2`
 to measure both paths.
 
-The TCP read half owns a queue of incomplete bytes. `core/net/net_lifetime.rv` requests at most 8 KiB of missing input at a time. `_tcp_message` inspects the prefix before it asks to consume anything. `stdlib/modules/net/net_host.rs` keeps both steps under one lock and deadline. Run `python3 tools/contracts.py stdlib.net_lifetime stdlib.net --stage 2`. A raw read consumes the queue first. `tests/programs/network/net.rv` interrupts headers and payloads and retries the same stream.
+The TCP read half owns a queue of incomplete bytes. `core/net/net_lifetime.rv` requests at most 8 KiB of missing input at a time. `_tcp_message` inspects the prefix before it asks to consume anything. `stdlib/modules/net/net_host.rs` keeps both steps under one lock and deadline. Use named `RvAction` implementations on `Input` and `Fill` for these nested reads. Implicitly captured borrows on two async closures can prevent the backend from proving `Send` when a user calls either reader from `task.submit`. Run `python3 tools/contracts.py stdlib.net_lifetime stdlib.net --stage 2`. A raw read consumes the queue first. `tests/programs/network/net.rv` interrupts headers and payloads and retries the same stream.
 
 ## Files
 

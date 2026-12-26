@@ -10,7 +10,22 @@ use std text;
 // Connect to a trusted loopback endpoint. A nonempty password requires
 // SCRAM-SHA-256 and verification of the server's final signature.
 fn connect(db.Config server, text password) -> result<net.Connection> {
-    _db_open(server, password, _db_deadline(server.timeout_ms)?)
+    _db_open(server, none(), password, _db_deadline(server.timeout_ms)?)
+}
+
+// Open a session only after verifying the server's TLS certificate.
+fn connect_tls(db.Remote server, text password) -> result<net.Connection> {
+    _db_open(server.config, some(server), password, _db_deadline(server.config.timeout_ms)?)
+}
+
+// Share one deadline across TCP, TLS, authentication and the bound query.
+fn query_tls(db.Remote server, text password, db.Statement command) -> result<db.Table> {
+    _db_one(server.config, some(server), password, command)
+}
+
+// Run a validated batch on one verified session without automatic retries.
+fn transaction_tls(db.Remote server, text password, list<db.Statement> commands) -> result<list<db.Table>> {
+    _db_transaction(server.config, some(server), password, commands)
 }
 
 // Execute one statement on an idle session. Serialize accesses to a
@@ -24,13 +39,13 @@ fn close(net.Connection stream) { net.tcp_close(stream); }
 
 // Connect, execute a single statement and release the socket.
 fn query(db.Config server, text password, db.Statement command) -> result<db.Table> {
-    _db_one(server, password, command)
+    _db_one(server, none(), password, command)
 }
 
 // Send a bounded group of statements on one fresh connection. Use only
 // statements intended for the transaction, without transaction control.
 fn transaction(db.Config server, text password, list<db.Statement> commands) -> result<list<db.Table>> {
-    _db_transaction(server, password, commands, "BEGIN", "COMMIT")
+    _db_transaction(server, none(), password, commands)
 }
 
 // A frontend message includes the length word but excludes the type byte.
@@ -136,6 +151,13 @@ fn _pg_error(bytes body) -> text {
         at = next;
     }
     "PostgreSQL rejected the request"
+}
+
+// Use the extended protocol for fixed transaction messages as well.
+fn _transaction_boundary(net.Connection stream, bool begin, int deadline) -> result<unit> {
+    let message = if begin { "BEGIN" } else { "COMMIT" };
+    _exchange(stream, db.Statement(message, []), deadline)?;
+    ok(())
 }
 
 // Accept only the expected transition sequence. Notice, parameter change

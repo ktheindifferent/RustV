@@ -21,6 +21,7 @@ pub mod db {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/db.rs"));
     pub type Config = rv_Config;
     pub type Dialect = rv_Dialect;
+    pub type Remote = rv_Remote;
     pub type Statement = rv_Statement;
     pub type Table = rv_Table;
 }

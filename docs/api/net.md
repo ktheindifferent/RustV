@@ -63,6 +63,38 @@ Finish writing and keep reading the peer's response. This sends an end-of-stream
 
 Drop both halves of the connection. Other copies become unusable. Repeated calls are safe.
 
+## Upgrade TCP to verified TLS
+
+This example checks the ownership rule on loopback without an external service. Verify that an empty server name closes the old connection.
+
+```rustv
+use std net;
+
+fn main() -> result<unit> {
+    let room = net.tcp_listen("127.0.0.1:0")?;
+    let client = net.tcp_connect(room.address, 5000)?;
+    let alias = client;
+    let refused = is_err(net.tcp_start_tls(client, "", none(), 5000));
+    let closed = is_err(net.tcp_write(alias, b"!", 5000));
+    net.listener_close(room);
+    if !refused || !closed { return err("expected retired connection"); }
+    print("closed");
+    ok(())
+}
+```
+
+```text
+closed
+```
+
+### `net.tcp_start_tls`
+
+Pass an idle TCP connection, the expected DNS name or IP address, an optional trust anchor and a timeout from 1 through 300000 milliseconds. For immediate TLS, upgrade the new connection before sending application data. For protocols with a negotiation phase, read exactly the acceptance response first. The [database drivers](../databases.md#connect-with-verified-tls) handle their own negotiation.
+
+`none()` uses the SDK's bundled roots. `some(ca)` replaces them with one DER-encoded CA certificate of at most 65536 bytes. The client checks the certificate chain and server name. A private key is never required.
+
+The call consumes the plaintext connection, including its aliases, even if verification fails. Never continue on the old handle. Use the returned connection for all later TCP reads, writes and close operations. Overlapping I/O, unread data buffered by the SDK or a second upgrade can cause a failure.
+
 ## Exchange datagrams
 
 Each UDP datagram retains its boundary and the sender's address. Try sending two short messages to the same socket. They can arrive out of order or be lost, so the receiver always has a time limit.

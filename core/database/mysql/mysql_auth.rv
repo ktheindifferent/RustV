@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Restrict the handshake to protocol 4.1, negotiated database selection,
-// UTF-8 text and plugin authentication. Never send a plaintext password.
+// UTF-8 text and plugin authentication. Require verified TLS for full login.
 use std bytes as buf;
 use std db;
 use std encoding;
@@ -9,6 +9,7 @@ use std net;
 // Negotiate only long flags, initial database, protocol 4.1, transaction
 // status, secure challenge length and the plugin name.
 const _MYSQL_CAPS = 0x8a20d;
+const _MYSQL_SSL = 0x800;
 
 // Read the two challenge fragments from a version 10 greeting. Reject
 // older servers with a shorter challenge or unadvertised plugin fields.
@@ -19,7 +20,7 @@ fn _greeting(bytes data) -> result<(bytes, bytes, int)> {
     let (version, start) = _db_cstring(data, 1)?;
     let low = _little(data, start + 13, 2)?;
     let high = _little(data, start + 18, 2)?;
-    let flags = (low | (high << 16)) & _MYSQL_CAPS;
+    let flags = (low | (high << 16)) & (_MYSQL_CAPS | _MYSQL_SSL);
     if (flags & 0x88208) != 0x88208 || _little(data, start + 20, 1)? != 21 {
         return err("unsupported MySQL capabilities");
     }
@@ -56,26 +57,57 @@ fn _response(bytes plugin, bytes challenge, text password) -> result<bytes> {
     option_ok_or(buf.from_octets(octets), "invalid authentication response")
 }
 
-// A full authentication challenge needs a separate secure transport.
-// Fail closed on that request, a plugin switch or a local file request.
-fn _login(net.Connection stream, db.Config server, text password, int deadline) -> result<unit> {
+// The 32-byte SSLRequest is the fixed prefix of the handshake response.
+// Do not include user, schema or authentication data until TLS succeeds.
+fn _login(mut net.Connection stream, option<db.Remote> peer, db.Config server,
+          text password, int deadline) -> result<net.Connection> {
     let (greeting, next) = _packet_read(_Reader(stream, 0, deadline, 65536))?;
-    let (plugin, challenge, flags) = _greeting(greeting)?;
-    let auth = _response(plugin, challenge, password)?;
+    let (plugin, challenge, offered) = _greeting(greeting)?;
+    let mut flags = offered & _MYSQL_CAPS;
+    if is_some(peer) {
+        if (offered & _MYSQL_SSL) == 0 { return err("MySQL did not offer TLS"); }
+        flags = flags | _MYSQL_SSL;
+    }
     let zeros = encoding.u64_le(0);
-    let message = buf.join([encoding.uint_le(flags, 4)?, encoding.uint_le(_DB_RESPONSE, 4)?,
-        encoding.uint_le(45, 1)?, zeros, zeros, zeros[..7], encoding.bytes(server.user), b"\0",
-        encoding.uint_le(buf.len(auth), 1)?, auth, encoding.bytes(server.database), b"\0", plugin, b"\0"], b"");
-    _db_send(stream, _packet(message, 1)?, deadline)?;
-    let (answer, after) = _packet_read(_Reader(stream, 2, deadline, next.remaining))?;
-    if buf.index(answer, 0) == 0 { _affected(answer)?; return ok(()); }
-    if plugin == b"caching_sha2_password" && buf.len(answer) == 2 && buf.index(answer, 0) == 1 {
-        if buf.index(answer, 1) == 3 {
-            let (complete, ready) = _packet_read(after)?;
-            _affected(complete)?;
-            return ok(());
-        }
-        if buf.index(answer, 1) == 4 { return err("full MySQL password exchange requires secure transport"); }
+    let prefix = buf.join([encoding.uint_le(flags,4)?, encoding.uint_le(_DB_RESPONSE,4)?,
+        encoding.uint_le(45,1)?, zeros, zeros, zeros[..7]], b"");
+    let mut sequence = 1;
+    if let some(remote) = peer {
+        _db_send(stream, _packet(prefix,sequence)?, deadline)?;
+        stream = net.tcp_start_tls(stream, remote.hostname, remote.authority, _db_remaining(deadline)?)?;
+        sequence = sequence + 1;
+    }
+    let reader = _Reader(stream,sequence,deadline,next.remaining);
+    if let err(issue) = _authenticate(reader,server,password,plugin,challenge,prefix,is_some(peer)) {
+        net.tcp_close(stream);
+        return err(issue);
+    }
+    ok(stream)
+}
+
+// Accept a cache miss only on a connection returned by the verified TLS
+// handshake above. Do not honor plugin switches, file uploads or raw keys.
+fn _authenticate(_Reader reader, db.Config server, text password, bytes plugin,
+                 bytes challenge, bytes prefix, bool verified) -> result<unit> {
+    let auth = _response(plugin, challenge, password)?;
+    let message = buf.join([prefix, encoding.bytes(server.user), b"\0",
+        encoding.uint_le(buf.len(auth),1)?, auth, encoding.bytes(server.database), b"\0", plugin, b"\0"], b"");
+    _db_send(reader.stream, _packet(message,reader.sequence)?, reader.deadline)?;
+    let waiting = _Reader(reader.stream,reader.sequence+1,reader.deadline,reader.remaining);
+    let (answer, after) = _packet_read(waiting)?;
+    if buf.index(answer,0) == 0 { _affected(answer)?; return ok(()); }
+    if plugin == b"caching_sha2_password" && buf.len(answer) == 2 && buf.index(answer,0) == 1 {
+        let mode = buf.index(answer,1);
+        let mut final_reply = after;
+        if mode == 4 {
+            if !verified { return err("full MySQL password exchange requires secure transport"); }
+            let secret = buf.concat(encoding.bytes(password), b"\0");
+            _db_send(reader.stream, _packet(secret,after.sequence)?, reader.deadline)?;
+            final_reply.sequence = after.sequence + 1;
+        } else if mode != 3 { return err("unsupported MySQL authentication exchange"); }
+        let (complete, _) = _packet_read(final_reply)?;
+        _affected(complete)?;
+        return ok(());
     }
     err("unsupported MySQL authentication exchange")
 }

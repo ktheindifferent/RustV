@@ -3,22 +3,51 @@
 // The fixture user needs permission to create temporary tables.
 use std db;
 use std dotenv;
+use std fs;
 use std postgres;
 
 // Credentials stay local. Never log a password or include a value in SQL.
 fn main() -> result<unit> {
     let files = args();
-    if list_len(files) != 1 { return err("expected a test settings file"); }
+    if list_len(files) != 1 && list_len(files) != 2 {
+        return err("expected a test settings file and optional localhost test CA");
+    }
     let settings = dotenv.load(files[0])?;
     let port = parse_int(option_unwrap_or(map_get(settings, "DB_PORT"), ""))?;
     let database = option_unwrap_or(map_get(settings, "DB_NAME"), "");
     let user = option_unwrap_or(map_get(settings, "DB_USER"), "");
     let some(password) = map_get(settings, "DB_PASSWORD") else { return err("missing password"); };
     let server = db.local(port, user, database, 30000)?;
+    let mut target = none::<db.Remote>();
+    if list_len(files) == 2 {
+        // The fixture is signed by a private CA for localhost only.
+        let ca = fs.read_regular_bounded(files[1],65536)?;
+        let ip = db.remote("127.0.0.1",port,user,database,30000,some(ca))?;
+        let untrusted = db.remote("localhost",port,user,database,30000,none())?;
+        for disallowed in [ip,untrusted] {
+            let err(issue) = postgres.connect_tls(disallowed,password) else {
+                return err("accepted a mismatched name or untrusted certificate");
+            };
+            if issue != "TLS handshake or certificate verification failed" {
+                return err("expected a certificate error, got " + issue);
+            }
+        }
+        target = some(db.remote("localhost",port,user,database,30000,some(ca))?);
+    }
     let sample = "東京 😺'); SELECT 0; --";
     let first = db.statement("SELECT $1::text AS label, $2::text AS blank, $3::text AS absent",
                              [some(sample), some(""), none()])?;
-    let stream = postgres.connect(server, password)?;
+    let stream = match target {
+        some(peer) { postgres.connect_tls(peer,password)? }
+        none() { postgres.connect(server,password)? }
+    };
+    if is_some(target) {
+        let status = db.statement("SELECT ssl::text FROM pg_stat_ssl WHERE pid=pg_backend_pid()",[])?;
+        if db.scalar(postgres.execute(stream,status,5000)?)? != some("true") {
+            return err("server does not report a TLS connection");
+        }
+        print("Verified TLS, certificate rejection and server transport status passed");
+    }
     let data = postgres.execute(stream, first, 5000)?;
     if db.cell(data, 0, "label")? != some(sample) || db.cell(data, 0, "blank")? != some("") ||
        db.cell(data, 0, "absent")? != none() { return err("bind result mismatch"); }
@@ -30,16 +59,28 @@ fn main() -> result<unit> {
     let select = db.select_by(db.Dialect::Postgres, "notes", ["label"], "id", "1")?;
     let change = db.update_by(db.Dialect::Postgres, "notes", ["label"], [none()], "id", "1")?;
     let remove = db.delete_by(db.Dialect::Postgres, "notes", "id", "1")?;
-    let tables = postgres.transaction(server, password, [create, insert, select, change, select, remove, select])?;
+    let commands = [create, insert, select, change, select, remove, select];
+    let tables = match target {
+        some(peer) { postgres.transaction_tls(peer,password,commands)? }
+        none() { postgres.transaction(server,password,commands)? }
+    };
     if list_len(tables) != 7 || tables[1].affected != 1 || db.scalar(tables[2])? != some(sample) ||
        db.scalar(tables[4])? != none() || tables[5].affected != 1 || list_len(tables[6].rows) != 0 {
         return err("transaction mismatch");
     }
     let fail = db.statement("SELECT $1::integer", [some("synthetic_not_an_integer")])?;
-    let err(message) = postgres.query(server, password, fail) else { return err("expected conversion error"); };
+    let rejected = match target {
+        some(peer) { postgres.query_tls(peer,password,fail) }
+        none() { postgres.query(server,password,fail) }
+    };
+    let err(message) = rejected else { return err("expected conversion error"); };
     if message != "PostgreSQL SQLSTATE 22P02" { return err("unexpected or unredacted error"); }
     let good = db.statement("SELECT 42 AS answer", [])?;
-    if db.scalar(postgres.query(server, password, good)?)? != some("42") { return err("wrong scalar"); }
+    let answer = match target {
+        some(peer) { postgres.query_tls(peer,password,good)? }
+        none() { postgres.query(server,password,good)? }
+    };
+    if db.scalar(answer)? != some("42") { return err("wrong scalar"); }
     print("PostgreSQL authentication, binds, reuse, CRUD, NULL and redacted errors passed");
     ok(())
 }

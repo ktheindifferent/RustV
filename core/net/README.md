@@ -7,6 +7,7 @@ Connect with TCP, UDP and WebSockets. Import with `use std net;`.
 | Task | Start with |
 | --- | --- |
 | Send a byte over TCP | `net.resolve`, `net.tcp_listen`, `net.tcp_connect` |
+| [Upgrade an idle TCP stream](../../docs/api/net.md#upgrade-tcp-to-verified-tls) | `net.tcp_start_tls` |
 | Exchange datagrams | `net.udp_bind`, `net.udp_send`, `net.udp_receive` |
 | Exchange WebSocket messages | `net.ws_connect`, `net.ws_accept`, `net.ws_text` |
 | Exchange complete messages | `net.tcp_send_frame`, `net.tcp_receive_frame`, `net.tcp_read_exact` |
@@ -25,5 +26,5 @@ The [SDK adapter](../../stdlib/modules/net.rs) links the implementation to the n
 Run from the repository root after building stage 2.
 
 ```sh
-python3 tools/contracts.py stdlib.net stdlib.websocket --stage 2
+python3 tools/contracts.py stdlib.net stdlib.net_lifetime stdlib.tls_io stdlib.websocket --stage 2
 ```

@@ -1,15 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Shared SQL values, bounded local endpoints and parameterized statements.
+// Shared SQL values, bounded endpoints and parameterized statements.
 // A statement never derives SQL syntax from its bound values.
+use std bytes as buf;
 use std text;
+use std url;
 
 copy enum Dialect { Postgres, MySql, SqlServer, SQLite }
 eq struct Config(int port, text user, text database, int timeout_ms);
+eq struct Remote(text hostname, Config config, option<bytes> authority);
 eq struct Statement(text sql, list<option<text>> values);
 eq struct Table(list<text> columns, list<list<option<text>>> rows, int affected);
 
-// A port number can only select a local service. Credentials are supplied
-// separately to a driver and are never kept in the connection settings.
+// A bare Config selects a local service. Credentials are supplied
+// separately to a driver and never kept in the connection settings.
 fn local(int port, text user, text database, int timeout_ms) -> result<Config> {
     if port == 0 || port > 65535 { return err("database port out of range"); }
     if timeout_ms == 0 || timeout_ms > 300000 { return err("database timeout out of range"); }
@@ -20,6 +23,48 @@ fn local(int port, text user, text database, int timeout_ms) -> result<Config> {
         }
     }
     ok(Config(port, user, database, timeout_ms))
+}
+
+// Require a bare IP literal or an ASCII DNS name. The verified name is
+// also the connection target. Never accept a URL, port, zone or user info.
+fn _hostname(text hostname) -> bool {
+    let n = text.byte_len(hostname);
+    if n == 0 || n > 253 { return false; }
+    if is_some(url.ip(hostname)) { return true; }
+    let mut size = 0;
+    let mut hyphen = false;
+    let mut numeric = true;
+    for i in 0..n {
+        let c = text_byte_at(hostname,i);
+        if c == 46 {
+            if size == 0 || hyphen { return false; }
+            size = 0;
+            numeric = true;
+            continue;
+        }
+        hyphen = c == 45;
+        if hyphen && size == 0 { return false; }
+        if hyphen || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) {
+            numeric = false;
+        } else if c < 48 || c > 57 { return false; }
+        size = size + 1;
+        if size > 63 { return false; }
+    }
+    size > 0 && !hyphen && !numeric
+}
+
+// Configure a verified TLS endpoint. An optional private CA is one DER
+// certificate. The server name is never inferred from a password or URL.
+fn remote(text hostname, int port, text user, text database, int timeout_ms,
+          option<bytes> authority) -> result<Remote> {
+    let config = local(port,user,database,timeout_ms)?;
+    if !_hostname(hostname) { return err("expected a bare database hostname or IP address"); }
+    if let some(root) = authority {
+        if buf.len(root) == 0 || buf.len(root) > 65536 {
+            return err("expected one DER certificate of at most 65536 bytes");
+        }
+    }
+    ok(Remote(hostname,config,authority))
 }
 
 // Keep null distinct from an empty string. Limit the combined request

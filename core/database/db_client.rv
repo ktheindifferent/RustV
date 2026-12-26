@@ -65,19 +65,25 @@ fn _db_utf8(bytes bytes) -> result<text> {
     ok(value)
 }
 
-// Revalidate even manually constructed records. The numeric endpoint never
-// resolves through the network and passwords never appear in an address.
-fn _db_open(db.Config server, text password, int deadline) -> result<net.Connection> {
+// Revalidate constructed records before any lookup. Names and addresses
+// never contain credentials. A TLS request has no unencrypted fallback.
+fn _db_open(db.Config server, option<db.Remote> peer, text password, int deadline)
+        -> result<net.Connection> {
     db.local(server.port, server.user, server.database, server.timeout_ms)?;
     if text.byte_len(password) > 4096 || text_contains(password, "\0") {
         return err("invalid database password");
     }
-    let stream = net.tcp_connect("127.0.0.1:" + int_text(server.port), _db_remaining(deadline)?)?;
-    if let err(error) = _login(stream, server, password, deadline) {
-        net.tcp_close(stream);
-        return err(error);
+    let mut host = "127.0.0.1";
+    if let some(remote) = peer {
+        db.remote(remote.hostname, server.port, server.user, server.database,
+            server.timeout_ms, remote.authority)?;
+        host = remote.hostname;
+        if text_contains(host, ":") { host = "[" + host + "]"; }
     }
-    ok(stream)
+    let stream = net.tcp_connect(host + ":" + int_text(server.port), _db_remaining(deadline)?)?;
+    let outcome = _login(stream, peer, server, password, deadline);
+    if is_err(outcome) { net.tcp_close(stream); }
+    outcome
 }
 
 // Fail closed. A partially consumed response must never be mistaken for
@@ -90,10 +96,10 @@ fn _db_execute(net.Connection stream, db.Statement command, int timeout_ms) -> r
 }
 
 // Use a fresh connection for one statement and release it on every path.
-fn _db_one(db.Config server, text password, db.Statement command) -> result<db.Table> {
+fn _db_one(db.Config server, option<db.Remote> peer, text password, db.Statement command) -> result<db.Table> {
     let query = db.statement(command.sql, command.values)?;
     let deadline = _db_deadline(server.timeout_ms)?;
-    let stream = _db_open(server, password, deadline)?;
+    let stream = _db_open(server, peer, password, deadline)?;
     let outcome = _exchange(stream, query, deadline);
     net.tcp_close(stream);
     outcome
@@ -119,9 +125,8 @@ fn _db_charge(db.Table table, int budget) -> result<int> {
 // Only send COMMIT after every result has been decoded successfully.
 // Disconnection on error abandons the open transaction. There is no
 // automatic retry because losing a commit reply leaves its outcome unknown.
-fn _db_batch(net.Connection stream, list<db.Statement> commands, text begin, text commit,
-             int deadline) -> result<list<db.Table>> {
-    _exchange(stream, db.Statement(begin, []), deadline)?;
+fn _db_batch(net.Connection stream, list<db.Statement> commands, int deadline) -> result<list<db.Table>> {
+    _transaction_boundary(stream, true, deadline)?;
     let mut remaining = _DB_RESPONSE;
     let mut results = list<db.Table>();
     for command in commands {
@@ -129,19 +134,18 @@ fn _db_batch(net.Connection stream, list<db.Statement> commands, text begin, tex
         remaining = _db_charge(table, remaining)?;
         push(results, table);
     }
-    _exchange(stream, db.Statement(commit, []), deadline)?;
+    _transaction_boundary(stream, false, deadline)?;
     ok(results)
 }
 
 // Validate all requests before contacting the database. The transaction
-// is intended for transactional statements on a single local database.
-fn _db_transaction(db.Config server, text password, list<db.Statement> commands, text begin,
-                   text commit) -> result<list<db.Table>> {
+// is intended for transactional statements on a single database.
+fn _db_transaction(db.Config server, option<db.Remote> peer, text password, list<db.Statement> commands) -> result<list<db.Table>> {
     if list_len(commands) == 0 || list_len(commands) > 128 { return err("expected 1 to 128 statements"); }
     for command in commands { db.statement(command.sql, command.values)?; }
     let deadline = _db_deadline(server.timeout_ms)?;
-    let stream = _db_open(server, password, deadline)?;
-    let outcome = _db_batch(stream, commands, begin, commit, deadline);
+    let stream = _db_open(server, peer, password, deadline)?;
+    let outcome = _db_batch(stream, commands, deadline);
     net.tcp_close(stream);
     outcome
 }

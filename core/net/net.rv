@@ -18,6 +18,8 @@ host fn lookup(text name, int port, int delay) -> result<option<list<text>>>;
 host fn listen(_Endpoint local) -> result<net.Listener>;
 // Request a TCP connection under the supplied timeout.
 host fn connect(text name, int delay) -> result<option<net.Connection>,error.Error>;
+// Consume an idle socket and conduct a host-verified TLS handshake.
+host fn secure(net.Connection stream, text hostname, option<bytes> authority, int delay) -> result<net.Connection>;
 // Build a structured network failure from its operation, kind and detail.
 host fn issue(text operation, text kind, text detail) -> error.Error;
 // Request a bounded partial read with the caller's time limit.
@@ -109,6 +111,28 @@ fn tcp_connect_detailed(text address, int milliseconds) -> result<net.Connection
 // Connect to an address such as `localhost:9000`.
 fn tcp_connect(text address, int milliseconds) -> result<net.Connection> {
     _plain(tcp_connect_detailed(address, milliseconds))
+}
+
+// Upgrade one idle TCP connection using verified TLS. This consumes the
+// shared plaintext handle, including all of its aliases, even on failure.
+// A supplied DER certificate replaces the bundled list of trusted roots.
+fn tcp_start_tls(net.Connection stream, text hostname, option<bytes> authority, int milliseconds)
+        -> result<net.Connection> {
+    if milliseconds == 0 || milliseconds > 300000 {
+        net.tcp_close(stream);
+        return err("TLS timeout out of range");
+    }
+    if hostname == "" || utf8.byte_len(hostname) > 253 || text_contains(hostname, "\0") {
+        net.tcp_close(stream);
+        return err("invalid TLS server name");
+    }
+    if let some(root) = authority {
+        if buf.len(root) == 0 || buf.len(root) > 65536 {
+            net.tcp_close(stream);
+            return err("expected one DER certificate of at most 65536 bytes");
+        }
+    }
+    secure(stream, hostname, authority, milliseconds)
 }
 
 // Return `ok(some(bytes))` for data or end of stream and `ok(none())` for a read timeout.

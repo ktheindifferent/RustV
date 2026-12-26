@@ -248,10 +248,17 @@ impl WebSocket {
 
 pub type Message = protocol::rv_Decoded;
 
-fn tls() -> Result<Arc<rustls::ClientConfig>, String> {
+pub(super) fn tls(authority: Option<Arc<[u8]>>) -> Result<Arc<rustls::ClientConfig>, String> {
     // The full SDK can link multiple rustls providers. Choose one explicitly
     // here without changing the process default for the application's clients.
-    let roots = rustls::RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    let roots = if let Some(der) = authority {
+        let mut roots = rustls::RootCertStore::empty();
+        roots.add(rustls::pki_types::CertificateDer::from(der.as_ref()))
+            .map_err(|_| "invalid TLS root certificate")?;
+        roots
+    } else {
+        rustls::RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned())
+    };
     let provider = rustls::crypto::aws_lc_rs::default_provider();
     let client = rustls::ClientConfig::builder_with_provider(Arc::new(provider))
         .with_safe_default_protocol_versions()
@@ -308,7 +315,7 @@ pub(super) async fn rv_ws_open(
     let tcp = TcpStream::connect((host, port)).await.map_err(error)?;
     let socket: Wire = if secure {
         let name = ServerName::try_from(host.to_owned()).map_err(error)?;
-        Box::new(crate::tls_client::connect(tls()?, name, tcp).await.map_err(error)?)
+        Box::new(crate::tls_client::connect(tls(None)?, name, tcp).await.map_err(error)?)
     } else {
         Box::new(tcp)
     };

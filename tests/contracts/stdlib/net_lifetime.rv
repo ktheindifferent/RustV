@@ -133,3 +133,19 @@ fn test_tcp_message() -> result<unit> {
         ok(())
     })
 }
+
+// Plaintext ownership can be transferred once. Closing before an
+// upgrade or attempting two upgrades must leave the old aliases closed.
+fn test_socket_transfer() -> result<unit> {
+    trials(|n| {
+        let socket = _socket(n);
+        let alias = socket;
+        if n % 2 == 0 { tcp_close(alias); }
+        test.equal(_claim(socket),if n % 2 == 0 { none() } else { some(n) });
+        test.equal(_claim(alias),none());
+        test.equal(_current(socket),none());
+        test.expect(task.is_cancelled(socket.stop),"old operations still active");
+        test.equal(task.slot_read(alias.state).revision,2);
+        ok(())
+    })
+}

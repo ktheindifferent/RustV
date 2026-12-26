@@ -6,7 +6,7 @@ use rustv_std::RvList;
 use std::{future::Future, net::SocketAddr, sync::Arc, time::Duration};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
-    net::{lookup_host, tcp, TcpListener, TcpStream, UdpSocket},
+    net::{lookup_host, TcpListener, TcpStream, UdpSocket},
     sync::Mutex,
     time::timeout,
 };
@@ -31,7 +31,8 @@ mod protocol {
 }
 pub use protocol::{
     rv_resolve, rv_tcp_connect, rv_tcp_connect_detailed, rv_tcp_finish, rv_tcp_listen, rv_tcp_read,
-    rv_tcp_read_detailed, rv_tcp_read_exact, rv_tcp_receive_frame, rv_tcp_send_frame, rv_tcp_write,
+    rv_tcp_read_detailed, rv_tcp_read_exact, rv_tcp_receive_frame, rv_tcp_send_frame,
+    rv_tcp_start_tls, rv_tcp_write,
     rv_udp_bind, rv_udp_receive, rv_udp_send, rv_ws_binary, rv_ws_close, rv_ws_receive, rv_ws_text,
 };
 #[cfg(feature = "full")]
@@ -119,23 +120,33 @@ pub async fn rv_listener_close(listener: Listener) {
 // Hold incomplete messages on the connection. A timeout can cancel a future
 // during any read, so only drain after receiving the complete message.
 struct Input {
-    half: tcp::OwnedReadHalf,
+    half: Box<dyn tokio::io::AsyncRead + Unpin + Send>,
     pending: std::collections::VecDeque<u8>,
+}
+
+// Name the two lending callbacks so the generated RustV reads can be
+// awaited by Send worker tasks. The scratch area is local to one fill.
+struct Fill<'a> {
+    input: &'a mut Input,
+    buffer: Vec<u8>,
+}
+
+impl rustv_std::RvAction<(u64,), Result<u64, String>> for Fill<'_> {
+    async fn rv_invoke(&mut self, (limit,): (u64,)) -> Result<u64, String> {
+        let limit = limit as usize;
+        if self.buffer.len() < limit {
+            self.buffer.resize(limit, 0);
+        }
+        let count = self.input.half.read(&mut self.buffer[..limit]).await.map_err(error)?;
+        self.input.pending.extend(&self.buffer[..count]);
+        Ok(count as u64)
+    }
 }
 
 impl Input {
     async fn fill(&mut self, needed: u64) -> Result<(), String> {
         let pending = self.pending.len() as u64;
-        let mut buffer = Vec::new();
-        let read = rustv_std::RvDirect(async |(limit,): (u64,)| {
-            let limit = limit as usize;
-            if buffer.len() < limit {
-                buffer.resize(limit, 0);
-            }
-            let read = self.half.read(&mut buffer[..limit]).await.map_err(error)?;
-            self.pending.extend(&buffer[..read]);
-            Ok(read as u64)
-        });
+        let read = Fill { input: self, buffer: Vec::new() };
         protocol::rv__tcp_fill(pending, needed, read).await
     }
 
@@ -146,7 +157,8 @@ impl Input {
 
 struct Duplex {
     input: Mutex<Input>,
-    output: Mutex<tcp::OwnedWriteHalf>,
+    output: Mutex<Box<dyn tokio::io::AsyncWrite + Unpin + Send>>,
+    secure: bool,
 }
 
 #[derive(Clone)]
@@ -165,10 +177,11 @@ async fn connection(socket: TcpStream) -> std::io::Result<Connection> {
         p_peer: peer.to_string(),
         inner: Shared::new(Duplex {
             input: Mutex::new(Input {
-                half: input,
+                half: Box::new(input),
                 pending: Default::default(),
             }),
-            output: Mutex::new(output),
+            output: Mutex::new(Box::new(output)),
+            secure: false,
         })
         .await,
     })

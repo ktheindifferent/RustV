@@ -163,3 +163,33 @@ fn test_db_endpoint_limits() -> result<unit> {
         ok(())
     })
 }
+
+// A TLS database target has one bare name, an explicit port and a
+// separately supplied optional trust anchor. Parsing makes no DNS request.
+fn test_db_remote() -> result<unit> {
+    trials(|n| {
+        let p = n % 65535 + 1;
+        let size = 1 + draw(n,1) % 63;
+        let label = text.repeat("a",size) + ".test";
+        let host = ["localhost","127.0.0.1","::1","2001:db8::42","a-b.TEST",label][n%6];
+        let cfg = db.local(p,"me","demo",1000)?;
+        let peer = db.remote(host,p,"me","demo",1000,none())?;
+        test.equal(peer,db.Remote(host,cfg,none()));
+        let root = sample_bytes(n, size);
+        test.equal(db.remote(host,p,"me","demo",1000,some(root))?.authority,some(root));
+        let names = ["","user@host","-x.test","x-.test","x..test",".a","a.","a:123","db:9:10",
+            "db/socket","[::1]","a b","é","127.1","::1%3","1.2.3.999","a\0b","host?key",
+            text.repeat("a",64)+".test",text.repeat("aa.",85)+"z"];
+        let bad = names[draw(n,2)%list_len(names)];
+        test.expect(is_err(db.remote(bad,p,"me","demo",1000,none())),"invalid host");
+        test.expect(is_err(db.remote(host,p,"me","demo",1000,some(b""))),"empty root");
+        test.expect(is_err(db.remote(host,0,"me","demo",1000,none())),"missing port");
+        ok(())
+    })?;
+    let max = text.repeat("a",63);
+    let name = max+"."+max+"."+max+"."+text.repeat("b",61);
+    test.equal(db.remote(name,65535,"me","demo",300000,none())?.hostname,name);
+    test.expect(is_err(db.remote(name+"x",1,"me","demo",1,none())),"hostname too long");
+    test.expect(is_err(db.remote(name,1,"me","demo",1,some(sample_bytes(1,65537)))),"large root");
+    ok(())
+}

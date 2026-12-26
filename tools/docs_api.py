@@ -234,7 +234,7 @@ READ_ONLY = {"autodiff": ("Carry",),
              "parquet": ("Column", "FileInfo", "Page", "RowGroup"),
              "git": ("Entry", "Snapshot", "HistoryPaths", "HistoryEntry", "HistoryCommits", "GitText",
                      "GrepLine", "GrepResult", "VersionRefs", "StatusPath", "StatusReport"),
-             "net": ("Datagram",),
+             "net": ("Datagram", "Message"),
              "process": ("CapturedOutput",),
              "pcm": ("Level",),
              "sdl": ("DateTime", "DayInfo", "Roll", "Wave", "AudioSpec", "Rect", "Point", "Vertex",
@@ -609,6 +609,13 @@ def collect(*, records=None, rustv_functions=None):
                         ("trace", ["outcome", "message"], ["Result<T,Error>", "String"], "Result<T,Error>")])
         for path in sources.get(group, ()):
             add_rustv(group, rustv_exports(path, group, records))
+        if group == "net":
+            # The WebSocket codec is a private translation unit. Its Decoded
+            # result is re-exported as net.Message. Publish the field types
+            # from that declaration without exposing the codec or constructor.
+            codec = rustv_exports(ROOT / "core/net/websocket_frame.rv", group)
+            add_rustv(group, (("Message", args, types, "Message")
+                              for name, args, types, _ in codec if name == "Decoded"))
         for record in READ_ONLY.get(group, ()):
             del index[f"{group}.{record}"]
         if not any(item["module"] == group for item in index.values()):

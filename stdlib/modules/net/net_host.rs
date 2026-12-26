@@ -70,6 +70,40 @@ pub(super) async fn rv_connect(name: String, ms: u64) -> Result<Option<Connectio
         .map_err(|e| Error::native("connect TCP", e))
 }
 
+// The original slot has already been retired when a TLS byte is written.
+// Do not proceed if an old operation still owns the socket or buffered input.
+pub(super) async fn rv_secure(
+    stream: Connection,
+    hostname: String,
+    authority: Option<Arc<[u8]>>,
+    ms: u64,
+) -> Result<Connection, String> {
+    let socket = protocol::rv__claim(stream.inner.state).await.ok_or("socket closed")?;
+    let duplex = Arc::try_unwrap(socket).map_err(|_| "TLS requires an idle connection")?;
+    let input = duplex.input.into_inner();
+    if duplex.secure || !input.pending.is_empty() {
+        return Err("TLS requires a fresh plaintext boundary".into());
+    }
+    let name = rustls::pki_types::ServerName::try_from(hostname)
+        .map_err(|_| "invalid TLS server name")?;
+    let config = websocket::tls(authority)?;
+    let socket = tokio::io::join(input.half, duplex.output.into_inner());
+    let tls = deadline(ms, async {
+        crate::tls_client::connect(config, name, socket).await
+            .map_err(|_| "TLS handshake or certificate verification failed".to_owned())
+    }).await?;
+    let (reader, writer) = tokio::io::split(tls);
+    Ok(Connection {
+        p_address: stream.p_address,
+        p_peer: stream.p_peer,
+        inner: Shared::new(Duplex {
+            input: Mutex::new(Input { half: Box::new(reader), pending: Default::default() }),
+            output: Mutex::new(Box::new(writer)),
+            secure: true,
+        }).await,
+    })
+}
+
 pub(super) async fn rv_read_some(
     stream: Connection,
     size: u64,
@@ -98,6 +132,22 @@ pub(super) async fn rv_read_some(
         .await
 }
 
+impl rustv_std::RvAction<(Part,), Result<Arc<[u8]>, String>> for Input {
+    async fn rv_invoke(&mut self, (part,): (Part,)) -> Result<Arc<[u8]>, String> {
+        match part {
+            Part::v_Inspect(count) => {
+                self.fill(count).await?;
+                Ok(self.pending.iter().take(count as usize).copied().collect())
+            }
+            Part::v_Take(offset, count) => {
+                self.fill(offset + count).await?;
+                self.pending.drain(..offset as usize);
+                Ok(self.take(count as usize))
+            }
+        }
+    }
+}
+
 pub(super) async fn rv_receive(
     stream: Connection,
     framed: bool,
@@ -108,18 +158,7 @@ pub(super) async fn rv_receive(
         .inner
         .wait(ms, |socket| async move {
             let mut input = socket.input.lock().await;
-            let obtain = rustv_std::RvDirect(async |(part,): (Part,)| match part {
-                Part::v_Inspect(count) => {
-                    input.fill(count).await?;
-                    Ok(input.pending.iter().take(count as usize).copied().collect())
-                }
-                Part::v_Take(offset, count) => {
-                    input.fill(offset + count).await?;
-                    input.pending.drain(..offset as usize);
-                    Ok(input.take(count as usize))
-                }
-            });
-            protocol::rv__tcp_message(framed, size, obtain).await
+            protocol::rv__tcp_message(framed, size, &mut *input).await
         })
         .await
 }
@@ -138,7 +177,11 @@ pub(super) async fn rv_transmit(
                 output.write_all(&prefix).await.map_err(error)?;
             }
             match data {
-                Some(payload) => output.write_all(&payload).await.map_err(error),
+                Some(payload) => {
+                    output.write_all(&payload).await.map_err(error)?;
+                    if socket.secure { output.flush().await.map_err(error)?; }
+                    Ok(())
+                }
                 None => output.shutdown().await.map_err(error),
             }
         })
