@@ -9,6 +9,16 @@ use crate::net::{write_parts, WriteEnd};
 use tokio::io::AsyncReadExt;
 use tokio::net::TcpStream;
 
+// The optional client is compiled separately against this SDK.
+// Keep the transport's write modes private to rustv_modules.
+pub async fn write_request<W: tokio::io::AsyncWrite + Unpin + Send + ?Sized>(
+    stream: &mut W,
+    head: &[u8],
+    body: &[u8],
+) -> io::Result<()> {
+    write_parts(stream, head, body, WriteEnd::v_Flush).await
+}
+
 pub struct Input {
     pub request: Result<Request, u64>,
     pub head: bool,

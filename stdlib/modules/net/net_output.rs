@@ -81,7 +81,7 @@ mod tests {
     fn one_byte_writes_keep_order_and_preserve_native_errors() {
         tokio::runtime::Builder::new_current_thread().build().unwrap().block_on(async {
             let mut out = Short::default();
-            write_parts(&mut out, b"ab", b"cde", End::v_Flush).await.unwrap();
+            crate::http_listener::write_request(&mut out, b"ab", b"cde").await.unwrap();
             assert_eq!(out.data, b"abcde");
             assert_eq!(out.flushes, 1);
             out.stop = Some(8);

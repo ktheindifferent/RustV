@@ -160,7 +160,7 @@ async fn read(socket: &mut Connection) -> Result<Arc<[u8]>, String> {
 }
 
 async fn send(socket: &mut Connection, wire: &Wire) -> std::io::Result<()> {
-    crate::net::write_parts(socket, &wire.p_head, &wire.p_body, crate::net::WriteEnd::v_Flush).await
+    crate::http_listener::write_request(socket, &wire.p_head, &wire.p_body).await
 }
 
 // The RustV client chooses when an idle request may be replayed.

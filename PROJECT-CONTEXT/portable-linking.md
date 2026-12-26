@@ -161,9 +161,11 @@ graphical exports and the complete language fixtures after adding Lantern.
 
 The release kit builds `local_http` against the shared `rustv_modules`
 decoder. Include `local_page.rs` for page policy. The optional client
-uses the same RustV receiver, URL parser and request code as the full SDK. Keep the
-separate client build independent of the full server.
-
+uses the same RustV receiver, URL parser and request code as the full SDK.
+It links as a separate crate. Send requests via the shared
+`http_listener::write_request` adapter, which always flushes after the
+body. The lower-level `net` write modes are private to the base crate.
+Keep the separate client build independent of the full server.
 
 Use `python3 tools/build_http_component.py build/kit HOST --output build/dist`
 after the native portable release build. Run `python3 tests/sdk/http_component.py
