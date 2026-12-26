@@ -88,6 +88,14 @@ pub fn read_message<T: Decode>(bytes: &[u8]) -> Result<T, String> {
     read_bytes(std::sync::Arc::from(bytes))
 }
 
+#[cfg(all(feature = "full", not(feature = "serde-records")))]
+pub(crate) fn write_message<T: record::Pack>(
+    target: &mut dyn std::io::Write,
+    value: &T,
+) -> Result<(), String> {
+    value.write(target)
+}
+
 #[cfg(feature = "serde-records")]
 #[path = "json_output.rs"]
 mod output;

@@ -401,16 +401,15 @@ impl TypeParameters {
     }
 
     fn direct_writer(&self, name: &str, fields: &[(String, bool)]) -> String {
-        let mut out = format!("rustv_modules::__rustv_record! {{ direct const _: () = {{ use rustv_modules::json::record; impl{} record::Pack for rv_{name}{}{} {{ fn pack(&self) -> record::Written {{ let ",
-            self.declaration(), self.arguments(), self.direct_bounds());
-        if !fields.is_empty() { out.push_str("mut "); }
-        out.push_str("row = record::Object::new(); ");
+        let mut out = format!("rustv_modules::__rustv_record! {{ direct const _: () = {{ use rustv_modules::json::record; impl{} record::Visit for rv_{name}{}{} {{ fn visit(&self, {}: &mut dyn record::Row) -> Result<(),String> {{ ",
+            self.declaration(), self.arguments(), self.direct_bounds(),
+            if fields.is_empty() { "_row" } else { "row" });
         for (field, omit) in fields {
             if *omit { out.push_str(&format!("if self.p_{field}.is_some() {{ ")); }
             out.push_str(&format!("row.field(\"{field}\",&self.p_{field})?; "));
             if *omit { out.push_str("} "); }
         }
-        out.push_str("row.finish() } } }; }\n");
+        out.push_str("Ok(()) } } }; }\n");
         out
     }
 

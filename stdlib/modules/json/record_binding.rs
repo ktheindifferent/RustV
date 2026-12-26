@@ -20,8 +20,16 @@ mod snapshots;
 #[cfg(feature = "full")]
 pub(crate) use snapshots::read_pages;
 
+#[cfg(feature = "full")]
+use std::io::Write;
+
 pub trait Pack {
     fn pack(&self) -> Written;
+
+    #[cfg(feature = "full")]
+    fn write(&self, out: &mut dyn Write) -> Result<(), String> {
+        snapshots::scalar(out, self.pack()?)
+    }
 }
 
 pub trait Unpack: Sized {
@@ -43,20 +51,43 @@ pub fn layout(label: &str, fields: &[&str], keys: &[(&str, u64)], strict: bool) 
     )
 }
 
-pub struct Object(Vec<(String, Item)>);
+// A generated record visits its fields once in declaration order. JSON
+// and TOML can collect a tree, while a snapshot consumes fields as they
+// arrive. The selected output owns the separators and nested containers.
+pub trait Visit {
+    fn visit(&self, row: &mut dyn Row) -> Result<(), String>;
+}
 
-impl Object {
-    pub fn new() -> Self {
-        Self(Vec::new())
-    }
+pub trait Row {
+    fn field(&mut self, name: &str, field: &dyn Pack) -> Result<(), String>;
+}
 
-    pub fn field(&mut self, name: &str, field: &dyn Pack) -> Result<(), String> {
+#[derive(Default)]
+struct Object(Vec<(String, Item)>);
+
+impl Row for Object {
+    fn field(&mut self, name: &str, field: &dyn Pack) -> Result<(), String> {
         self.0.push((name.to_owned(), field.pack()?));
         Ok(())
     }
+}
 
-    pub fn finish(self) -> Written {
+impl Object {
+    fn finish(self) -> Written {
         Ok(Item::v_Table(RvList::new(self.0)))
+    }
+}
+
+impl<T: Visit> Pack for T {
+    fn pack(&self) -> Written {
+        let mut object = Object::default();
+        self.visit(&mut object)?;
+        object.finish()
+    }
+
+    #[cfg(feature = "full")]
+    fn write(&self, out: &mut dyn Write) -> Result<(), String> {
+        snapshots::object(out, self)
     }
 }
 
@@ -225,11 +256,17 @@ integer!(i32, "i32", v_Signed);
 integer!(i64, "i64", v_Signed);
 
 macro_rules! scalar {
-    ($kind:ty, $name:literal, $out:ident, $tag:ident, $convert:expr) => {
+    ($kind:ty, $name:literal, $out:ident, $tag:ident, $convert:expr $(, $send:expr)?) => {
         impl Pack for $kind {
             fn pack(&self) -> Written {
                 Ok(Item::$out(self.clone()))
             }
+            $(
+                #[cfg(feature = "full")]
+                fn write(&self,out:&mut dyn Write) -> Result<(),String> {
+                    $send(out,self)
+                }
+            )?
         }
         impl Unpack for $kind {
             fn unpack(input: Reader) -> Decoded<Self> {
@@ -244,7 +281,7 @@ macro_rules! scalar {
 }
 
 scalar!(bool, "bool", v_Flag, v_Flag, |v| v);
-scalar!(String, "text", v_String, v_String, |v| v);
+scalar!(String, "text", v_String, v_String, |v| v, snapshots::string);
 scalar!(f32, "f32", v_Single, v_Real, |v: f64| v as f32);
 scalar!(f64, "f64", v_Real, v_Real, |v| v);
 
@@ -255,6 +292,15 @@ impl Pack for PathBuf {
                 .ok_or("path contains invalid UTF-8 characters")?
                 .to_owned(),
         ))
+    }
+
+    #[cfg(feature = "full")]
+    fn write(&self, out: &mut dyn Write) -> Result<(), String> {
+        snapshots::string(
+            out,
+            self.to_str()
+                .ok_or("path contains invalid UTF-8 characters")?,
+        )
     }
 }
 
@@ -287,6 +333,14 @@ impl<T: Pack> Pack for Option<T> {
             None => Ok(Item::v_Absent),
         }
     }
+
+    #[cfg(feature = "full")]
+    fn write(&self, out: &mut dyn Write) -> Result<(), String> {
+        match self {
+            Some(value) => value.write(out),
+            None => ().write(out),
+        }
+    }
 }
 
 impl<T: Unpack> Unpack for Option<T> {
@@ -314,12 +368,28 @@ impl Pack for Value {
             Node::v_String(v) => v.pack(),
             Node::v_Array(items) => sequence(items.as_slice().iter()),
             Node::v_Object(fields) => {
-                let mut output = Object::new();
+                let mut output = Object::default();
                 for (name, value) in fields.as_map() {
                     output.field(name, value)?;
                 }
                 output.finish()
             }
+        }
+    }
+
+    #[cfg(feature = "full")]
+    fn write(&self, out: &mut dyn Write) -> Result<(), String> {
+        match &self.p_node {
+            Node::v_Array(items) => snapshots::array(out, items.as_slice().iter()),
+            Node::v_Object(fields) => {
+                let mut group = snapshots::Group::open(out, true)?;
+                for (name, item) in fields.as_map() {
+                    group.field(name, item)?;
+                }
+                group.finish()
+            }
+            Node::v_String(v) => snapshots::string(out, v),
+            _ => snapshots::scalar(out, self.pack()?),
         }
     }
 }

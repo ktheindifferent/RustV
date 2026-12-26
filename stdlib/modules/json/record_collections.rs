@@ -24,6 +24,11 @@ impl<T: Pack> Pack for RvList<T> {
     fn pack(&self) -> Written {
         sequence(self.as_slice().iter())
     }
+
+    #[cfg(feature = "full")]
+    fn write(&self, out: &mut dyn Write) -> Result<(), String> {
+        snapshots::array(out, self.as_slice().iter())
+    }
 }
 
 impl<T: Unpack> Unpack for RvList<T> {
@@ -37,6 +42,11 @@ impl<T: Pack> Pack for RvBox<T> {
     fn pack(&self) -> Written {
         self.as_ref().pack()
     }
+
+    #[cfg(feature = "full")]
+    fn write(&self, out: &mut dyn Write) -> Result<(), String> {
+        self.as_ref().write(out)
+    }
 }
 
 impl<T: Unpack> Unpack for RvBox<T> {
@@ -49,6 +59,11 @@ impl<T: Unpack> Unpack for RvBox<T> {
 impl<T: Pack, const N: usize> Pack for RvArray<T, N> {
     fn pack(&self) -> Written {
         sequence(self.0.iter())
+    }
+
+    #[cfg(feature = "full")]
+    fn write(&self, out: &mut dyn Write) -> Result<(), String> {
+        snapshots::array(out, self.0.iter())
     }
 }
 
@@ -70,6 +85,11 @@ impl<T: Pack + Ord> Pack for RvSet<T> {
     fn pack(&self) -> Written {
         sequence(self.as_set().iter())
     }
+
+    #[cfg(feature = "full")]
+    fn write(&self, out: &mut dyn Write) -> Result<(), String> {
+        snapshots::array(out, self.as_set().iter())
+    }
 }
 
 impl<T: Unpack + Ord> Unpack for RvSet<T> {
@@ -84,6 +104,11 @@ impl Pack for Arc<[u8]> {
     fn pack(&self) -> Written {
         sequence(self.iter())
     }
+
+    #[cfg(feature = "full")]
+    fn write(&self, out: &mut dyn Write) -> Result<(), String> {
+        snapshots::array(out, self.iter())
+    }
 }
 
 impl Unpack for Arc<[u8]> {
@@ -93,9 +118,8 @@ impl Unpack for Arc<[u8]> {
     }
 }
 
-impl<K: Ord + Pack, V: Pack> Pack for RvMap<K, V> {
-    fn pack(&self) -> Written {
-        let mut output = Object::new();
+impl<K: Ord + Pack, V: Pack> Visit for RvMap<K, V> {
+    fn visit(&self, row: &mut dyn Row) -> Result<(), String> {
         for (key, value) in self.as_map() {
             let name = match key.pack()? {
                 Item::v_String(key) => key,
@@ -104,9 +128,9 @@ impl<K: Ord + Pack, V: Pack> Pack for RvMap<K, V> {
                 Item::v_Signed(key) => key.to_string(),
                 _ => return Err("unsupported record key".into()),
             };
-            output.0.push((name, value.pack()?));
+            row.field(&name, value)?;
         }
-        output.finish()
+        Ok(())
     }
 }
 
@@ -133,14 +157,13 @@ impl<K: Ord + Unpack, V: Unpack> Unpack for RvMap<K, V> {
     }
 }
 
-impl<T: Pack, E: Pack> Pack for Result<T, E> {
-    fn pack(&self) -> Written {
-        let mut row = Object::new();
+impl<T: Pack, E: Pack> Visit for Result<T, E> {
+    fn visit(&self, row: &mut dyn Row) -> Result<(), String> {
         match self {
             Ok(v) => row.field("Ok", v)?,
             Err(e) => row.field("Err", e)?,
         }
-        row.finish()
+        Ok(())
     }
 }
 
@@ -167,6 +190,13 @@ macro_rules! tuple {
         impl<$($ty: Pack),+> Pack for ($($ty,)+) {
             fn pack(&self) -> Written {
                 Ok(Item::v_Array(RvList::new(vec![$(self.$i.pack()?),+])))
+            }
+
+            #[cfg(feature = "full")]
+            fn write(&self, out:&mut dyn Write) -> Result<(), String> {
+                let mut group=snapshots::Group::open(out,false)?;
+                $(group.element(&self.$i)?;)+
+                group.finish()
             }
         }
 

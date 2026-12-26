@@ -229,6 +229,43 @@ fn page_frame(text raw) -> result<bytes> {
     ok(bytes.join([hex"28b52ffda0",head,data],b""))
 }
 
+json struct SnapshotGroups(map<int,list<option<text>>> rows, (int,text) pair, json.Value tree, bytes icon, set<int> ids);
+
+// A child can finish on a different page from its key. Check that the
+// parent resumes on the child's page, even when the child is ignored.
+fn test_json_snapshot_groups() -> result<unit> {
+    let temp = fs.temporary()?;
+    let file = fs.join(temp.path,"groups.json.zst");
+    trials(|n| {
+        let blocks = ["\"ignored\":{\"tags\":[0,", "\"rows\":{\"9\":[null,",
+                      "\"tree\":[{\"fruit\":", "\"pair\":[0,",
+                      "\"icon\":[", "\"ids\":[0,"];
+        let tails = ["true]}", "\"雪\"]}", "\"🍒\"}]", "\"é\"]", "9,255]", "19]"];
+        let slot = match n { 7 { 3 } 8 { 4 } 15 { 5 } _ { n % 6 } };
+        let count = if n <= 15 { 65535-text.byte_len(blocks[slot]) } else { n%30 };
+        let mut raw = "{" + blocks[slot] + text.repeat(" ",count) + tails[slot];
+        for i,block in blocks {
+            if i != slot { raw += "," + block + tails[i]; }
+        }
+        raw += "}";
+        let frame = page_frame(raw)?;
+        io.with_writer(file,|out| io.write(out,frame))?;
+        let item = json.read_zstd::<SnapshotGroups>(file,bytes.len(frame),text.byte_len(raw))?;
+        let known = json.decode::<SnapshotGroups>(raw)?;
+        let expected = json.encode_record(known)?;
+        test.equal(json.encode_record(item)?,expected);
+        let payload = text.repeat("🪁\"\\\n",if n<=3 { 18000 } else { n%12 });
+        let saved = SnapshotGroups(item.rows,(n,payload),item.tree,item.icon,item.ids);
+        let body = json.encode_record(saved)?;
+        let size = text.byte_len(body);
+        json.store_zstd(file,saved,300000,size)?;
+        let again = json.read_zstd::<SnapshotGroups>(file,300000,size)?;
+        test.equal(again.pair,(n,payload));
+        test.equal(json.encode_record(again)?,body);
+        ok(())
+    })
+}
+
 fn test_json_snapshot_pages() -> result<unit> {
     let temp = fs.temporary()?;
     let file = fs.join(temp.path,"page.json.zst");

@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! The RustV snapshot policy supplies byte budgets, buffering and save order.
 //! Keep the codec and open handles on the worker to avoid copying large inputs.
+#[cfg(not(feature = "serde-records"))]
+use crate::json::record::{Pack as Encode, Unpack as Decode};
 use rustv_std::{prelude::TaskFuture, worker};
+#[cfg(feature = "serde-records")]
+use serde::{de::DeserializeOwned as Decode, Serialize as Encode};
 use std::{
     fs::File,
     io::{self, BufRead, BufReader, BufWriter, Read, Write},
@@ -88,7 +92,7 @@ fn read_snapshot(
     )
 }
 
-pub fn rv_read_zstd<T: serde::de::DeserializeOwned + Send + 'static>(
+pub fn rv_read_zstd<T: Decode + Send + 'static>(
     path: PathBuf,
     max_bytes: u64,
     max_decoded: u64,
@@ -141,7 +145,7 @@ fn write_snapshot(
     Ok(())
 }
 
-pub fn rv_store_zstd<T: serde::Serialize + Send + 'static>(
+pub fn rv_store_zstd<T: Encode + Send + 'static>(
     path: PathBuf,
     value: T,
     max_bytes: u64,

@@ -115,29 +115,11 @@ impl<'a> ser::Serializer for Emit<'a> {
     fn serialize_char(self, c: char) -> Result<(), Error> {
         self.serialize_str(c.encode_utf8(&mut [0; 4]))
     }
-    fn serialize_str(self, mut text: &str) -> Result<(), Error> {
+    fn serialize_str(self, text: &str) -> Result<(), Error> {
         if self.raw {
             return self.out.write_all(text.as_bytes()).map_err(Error::custom);
         }
-        let mut first = true;
-        loop {
-            // Bound both the owned input and the escaped output. A
-            // codepoint split across slices must be quoted only once.
-            let mut end = text.len().min(8192);
-            while !text.is_char_boundary(end) {
-                end -= 1;
-            }
-            let (part, rest) = text.split_at(end);
-            send(
-                self.out,
-                Ok(rv::rv__json_piece(part.to_owned(), first, rest.is_empty())),
-            )?;
-            if rest.is_empty() {
-                return Ok(());
-            }
-            first = false;
-            text = rest;
-        }
+        super::pages::string(self.out, text).map_err(Error::custom)
     }
     fn serialize_bytes(self, value: &[u8]) -> Result<(), Error> {
         self.collect_seq(value)

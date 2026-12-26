@@ -49,3 +49,23 @@ impl<'a> Pages<'a> {
         }
     }
 }
+
+// Use the same bounded pieces for host and directly bound strings.
+pub(super) fn string(out: &mut dyn std::io::Write, mut text: &str) -> std::io::Result<()> {
+    let mut first = true;
+    loop {
+        // Bound both the owned input and the escaped output. A
+        // codepoint split across slices must be quoted only once.
+        let mut end = text.len().min(8192);
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        let (part, rest) = text.split_at(end);
+        out.write_all(rv::rv__json_piece(part.to_owned(), first, rest.is_empty()).as_bytes())?;
+        if rest.is_empty() {
+            return Ok(());
+        }
+        first = false;
+        text = rest;
+    }
+}
