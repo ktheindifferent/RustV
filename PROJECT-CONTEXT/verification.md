@@ -2748,9 +2748,14 @@ values and reserves input 0 for the maximum width.
 Run `python3 tools/contracts.py stdlib.mssql --stage 2 --seed 1176137 --cases 256 --sdk-coverage --timeout 1200`.
 Keep the TDS response builders independent of the request encoder.
 The envelope budget includes packet headers. Table inputs 0 and 1 isolate
-the cell and row limits. The API fixture uses a local HTTP listener for a
-failed TLS handshake and requires the exact public transport error so
-a bearer value or a lower-level diagnostic cannot escape.
+the cell and row limits. In `tests/contracts/stdlib/mssql.rv`, send
+a successful request before measuring trials. Otherwise scheduling can
+put the listener's `http.serve` entry on either side of the trial start.
+For the failed HTTPS request in `test_mssql_request_bounds`, use a
+separate loopback peer that waits for input and closes. Join the worker
+and check the exact public transport error. The previous 50 ms timeout
+could expire before the handshake started. Compare `trial_hits` across
+stages with `--seed 1376137 --cases 64`.
 
 Run `python3 tools/contracts.py stdlib.wire --stage 2 --cases 512 --seed 1345137 --sdk-coverage --timeout 1200`.
 In `tests/contracts/stdlib/wire.rv`, `test_wire_discard_boundaries`

@@ -5,6 +5,7 @@ use std encoding;
 use std http;
 use std json;
 use std mssql;
+use std net;
 use std task;
 use std test;
 use std text;
@@ -194,8 +195,14 @@ fn test_mssql_packet_trials() -> result<unit> {
 fn test_mssql_request_trials() -> result<unit> {
     let server = http.listen("127.0.0.1:0", 512)?;
     let jobs: task.Group<result<unit>> = task.group();
-    task.submit(jobs, server, sql_api_serve);
     let root = "http://" + server.address + "/api";
+    let ready = mssql.client(root,none(),30000)?;
+    task.submit(jobs, server, sql_api_serve);
+    // Keep listener startup outside the measured input sequence.
+    if let err(problem) = mssql.get_row(ready,"Books","id","7") {
+        task.cancel_group(jobs);
+        return err(problem);
+    }
     let outcome = trials(|n| {
         let service = mssql.client(root, none(), 5000 + n % 1000)?;
         let value = json.value(sample_text(n))?;
@@ -629,11 +636,41 @@ fn sql_failure(result<mssql.Page> outcome) -> text {
     message
 }
 
+// The peer closes as soon as it sees the client start the connection.
+// The request must return a generic transport error. Join the worker
+// so the test cannot pass just because its task missed a short timeout.
+fn sql_close_peer(net.Listener room) -> result<unit> {
+    let peer = option_ok_or(net.tcp_accept(room,30000)?,"missing client")?;
+    net.listener_close(room);
+    let first = net.tcp_read(peer,4096,30000);
+    net.tcp_close(peer);
+    let data = option_ok_or(first?,"client never wrote")?;
+    test.expect(wire.len(data) > 0,"client closed before sending");
+    ok(())
+}
+
+fn sql_transport_failure() -> result<unit> {
+    let room = net.tcp_listen("127.0.0.1:0")?;
+    let root = "https://127.0.0.1:" + int_text(room.port) + "/api";
+    let client = mssql.client(root,some("test_only"),30000)?;
+    let jobs = task.group();
+    task.submit(jobs,room,sql_close_peer);
+    let message = sql_failure(mssql.select_rows(client,"Probe",[],1,none()));
+    let some(done) = task.next(jobs)? else { return err("missing client observation"); };
+    done?;
+    test.equal(message,"SQL API transport failed");
+    ok(())
+}
+
 fn test_mssql_request_bounds() -> result<unit> {
     let server = http.listen("127.0.0.1:0", 4194304)?;
     let service = mssql.client("http://" + server.address + "/api", none(), 30000)?;
     let jobs: task.Group<result<unit>> = task.group();
     task.submit(jobs, server, sql_policy_listen);
+    if let err(problem) = mssql.select_rows(service,"Probe",[],1000,some("x+/&=?ready")) {
+        task.cancel_group(jobs);
+        return err(problem);
+    }
     let result = trials(|n| {
         let after = "x+/&=?" + int_text(n);
         let page = mssql.select_rows(service, "Probe", [], 1000, some(after))?;
@@ -672,10 +709,7 @@ fn test_mssql_request_bounds() -> result<unit> {
         test.equal(sql_failure(mssql.update_row(service, "Probe", "id", "a_7.~z", array)),
                    "expected a bounded SQL API object");
         if n == 0 {
-            // This loopback fixture speaks plain HTTP. A TLS request cannot
-            // complete. Do not include the bearer or transport details in the error.
-            let private = mssql.client("https://" + server.address + "/api", some("test_only"), 50)?;
-            test.equal(sql_failure(mssql.select_rows(private, "Probe", [], 1, none())), "SQL API transport failed");
+            sql_transport_failure()?;
             let fields = [for i in 0..257 { "f" + int_text(i) }];
             test.equal(sql_failure(mssql.select_rows(service, "Denied", fields, 1, none())),
                        "invalid SQL API selection size");

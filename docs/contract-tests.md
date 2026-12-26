@@ -1667,6 +1667,9 @@ Replay input 0 of `test_mssql_table_limits` for 1,024 columns and
 Input 0 of `test_mssql_envelope_limits` checks the 32,768-packet and
 16 MiB limits separately. The API tests use a loopback listener to check
 escaped cursors, the 4 MiB request body limit and failures with a dummy token.
+Replay input `0` in `test_mssql_request_bounds` for the transport error.
+A separate local peer must receive data before closing the connection.
+The API must return exactly `SQL API transport failed`.
 
 ```sh
 python3 tools/contracts.py stdlib.mssql --stage 2 --seed 1176137 --cases 256 --sdk-coverage --timeout 1200
