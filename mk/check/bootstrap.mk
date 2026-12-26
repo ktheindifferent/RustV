@@ -109,7 +109,7 @@ check-bootstrap: compiler build/rustv2 check-scalar-roots build/sdl_slices.rs bu
 	cmp build/error.rs build/error-stage2.rs
 	build/rustv2 emit-sync --use-runtime crate::fs_read core/fs/fs_read.rv -o build/fs_read-stage2.rs
 	cmp build/fs_read.rs build/fs_read-stage2.rs
-	build/rustv2 emit-sync --use-runtime crate::io::read core/io/io_read.rv -o build/io_read-stage2.rs
+	build/rustv2 emit-sync --use-runtime crate::io::read $(IO_READ_SOURCES) -o build/io_read-stage2.rs
 	cmp build/io_read.rs build/io_read-stage2.rs
 	build/rustv2 emit-sync --use-runtime crate::io::publish core/io/io_write.rv -o build/io_write-stage2.rs
 	cmp build/io_write.rs build/io_write-stage2.rs

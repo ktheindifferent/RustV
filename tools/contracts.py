@@ -150,7 +150,7 @@ COMPANIONS = {
     "stdlib.tree_walk": ("tree_walk",),
     "stdlib.identity": ("file_identity",),
     "stdlib.inotify": ("inotify",),
-    "stdlib.io_policy": ("io_read",),
+    "stdlib.io_policy": ("io_read", "io_prefix"),
     "stdlib.library_archive": (
         *TARGET_SOURCES["stdlib.library_archive"], "zip_layout", "zip_writer", "zip_reader",
         "digest_blocks", "sha256", "sha256_api",

@@ -94,39 +94,9 @@ pub fn rv_read_chunk_detailed(reader: Reader, size: u64) -> TaskFuture<Result<Ar
     }))
 }
 
-// Supply one read at a time to the same RustV loop as buffered streams.
-// A temporary BufReader could consume bytes beyond the requested prefix.
-// Retain the OS error so detailed file operations can report its cause.
-pub(crate) fn read_prefix(
-    mut input: impl io::Read,
-    limit: u64,
-    output: &mut Vec<u8>,
-) -> io::Result<u64> {
-    let mut block = [0u8; 8192];
-    let mut cause = None;
-    let result = rustv::rv__collect_input(limit, block.len() as u64, false, |size| {
-        let window = &mut block[..size as usize];
-        match input.read(window) {
-            Ok(n) => {
-                // The collector rejects a count outside the requested window.
-                if let Some(data) = window.get(..n) {
-                    if output.try_reserve(n).is_err() {
-                        cause = Some(io::ErrorKind::OutOfMemory.into());
-                        return Err(String::new());
-                    }
-                    output.extend_from_slice(data);
-                }
-                Ok(Some(n as u64))
-            }
-            Err(error) if error.kind() == io::ErrorKind::Interrupted => Ok(None),
-            Err(error) => {
-                cause = Some(error);
-                Err(String::new())
-            }
-        }
-    });
-    result.map_err(|message| cause.unwrap_or_else(|| io::Error::other(message)))
-}
+#[path = "../../read_prefix.rs"]
+mod prefix;
+pub(crate) use prefix::read_prefix;
 
 // Visit one prefix of the current buffer. Search in place and leave
 // everything after the first delimiter available to the next operation.
@@ -135,7 +105,7 @@ fn visit(
     limit: u64,
     delimiter: Option<u8>,
     output: Option<&mut Vec<u8>>,
-) -> Result<Option<(u64, bool)>, String> {
+) -> Result<Option<rustv::rv__InputChunk>, String> {
     use crate::native_core::rustv::rustv_modules::bytes::rv__locate;
     let part = match input.fill_buf() {
         Ok(part) => part,
@@ -151,7 +121,7 @@ fn visit(
         bytes.extend_from_slice(&part[..count]);
     }
     input.consume(count);
-    Ok(Some((count as u64, found.is_some())))
+    Ok(Some(rustv::rv__InputChunk(count as u64, found.is_some())))
 }
 
 pub(super) fn next_part(
@@ -159,7 +129,7 @@ pub(super) fn next_part(
     limit: u64,
     output: Option<&mut Vec<u8>>,
 ) -> Result<Option<u64>, String> {
-    Ok(visit(input, limit, None, output)?.map(|(count, _)| count))
+    Ok(visit(input, limit, None, output)?.map(|part| part.p_count))
 }
 
 pub(crate) fn through(

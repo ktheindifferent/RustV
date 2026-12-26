@@ -95,7 +95,9 @@ TOML_TREE_SOURCES := core/time/calendar.rv core/toml/toml_scalars.rv core/toml/t
 TOML_SOURCES := $(TOML_TREE_SOURCES) core/runtime/record_adapter.rv core/toml/toml_records.rv
 build/toml.rs: $(TOML_SOURCES)
 FILE_TIME_SOURCES := $(UTC_SOURCES) core/fs/entry_times.rv
-DIRECTORY_SOURCES := core/fs/directory_batch.rv core/fs/entry_times.rv
+PREFIX_SOURCE := core/io/io_prefix.rv
+IO_READ_SOURCES := core/io/io_read.rv $(PREFIX_SOURCE)
+DIRECTORY_SOURCES := core/fs/directory_batch.rv core/fs/entry_times.rv $(PREFIX_SOURCE)
 build/file_time.rs: $(FILE_TIME_SOURCES) build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync $(FILE_TIME_SOURCES))
 
@@ -235,8 +237,8 @@ build/stats_series.rs: core/stats/stats_series.rv build/rustv0 $(GENERATOR_RULES
 build/fs_read.rs: core/fs/fs_read.rv build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync --use-runtime crate::fs_read $<)
 
-build/io_read.rs: core/io/io_read.rv build/rustv0 $(GENERATOR_RULES)
-	$(call emit_source,build/rustv0 emit-sync --use-runtime crate::io::read $<)
+build/io_read.rs: $(IO_READ_SOURCES) build/rustv0 $(GENERATOR_RULES)
+	$(call emit_source,build/rustv0 emit-sync --use-runtime crate::io::read $(IO_READ_SOURCES))
 
 build/io_write.rs: core/io/io_write.rv build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync --use-runtime crate::io::publish $<)

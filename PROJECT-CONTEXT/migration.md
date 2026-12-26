@@ -320,9 +320,12 @@ after concurrent configuration changes.
 
 `core/io/io_read.rv` checks read sizes and seek distances, retries interrupted
 chunks and opens, and chooses when to consume a non-seekable stream.
-`_collect_input` drives `read_exact`, `read_up_to`, `read_all`, non-seekable
-skips, `read_stdin` and `read_remaining`. The `read_prefix` adapter
-uses that same loop for raw file, private state, process and Git reads.
+`_collect_input` in `core/io/io_prefix.rv` drives `read_exact`, `read_up_to`, `read_all`, non-seekable
+skips, `read_stdin` and `read_remaining`. The adapter in `stdlib/read_prefix.rs`
+uses that loop for raw file, private state, process, Git and directory sample
+reads. Keep `_InputChunk` named for offline SDK 0.0.2, whose compiler
+does not accept a tuple inside the callback result. Check the package with
+`python3 tests/sdk/extend_portable_sdk.py KIT --package directory_reader`.
 Borrow at most the remaining limit on every OS read. Retain the native
 error for detailed file results. An extra buffered reader can otherwise
 advance a pipe past its limit. Run `python3 tests/stages/file_ops.py`

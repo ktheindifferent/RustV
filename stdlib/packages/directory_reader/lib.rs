@@ -11,6 +11,9 @@ include!(concat!(env!("RUSTV_CORE_DIR"), "/directory_batch.rs"));
 #[path = "../../entry_times.rs"]
 mod entry_times;
 
+#[path = "../../read_prefix.rs"]
+mod prefix;
+
 #[derive(Clone)]
 pub struct Reader(Arc<Mutex<Option<ReadDir>>>);
 
@@ -188,11 +191,7 @@ fn sample_file(path: &Path, maximum: u64) -> Result<Sample, String> {
 fn checked_bytes(mut file: impl Read, expected: u64) -> Result<Vec<u8>, String> {
     let mut data = Vec::new();
     rustv::rv__directory_sample(expected, |cap| {
-        (&mut file)
-            .take(cap)
-            .read_to_end(&mut data)
-            .map(|n| n as u64)
-            .map_err(|e| e.to_string())
+        prefix::read_prefix(&mut file, cap, &mut data).map_err(|e| e.to_string())
     })?;
     Ok(data)
 }
@@ -202,6 +201,34 @@ mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn sample_retries_short_reads_and_checks_one_extra_byte() {
+        use std::io;
+
+        struct Split(usize);
+        impl Read for Split {
+            fn read(&mut self, dst: &mut [u8]) -> io::Result<usize> {
+                self.0 += 1;
+                match self.0 {
+                    1 => Err(io::ErrorKind::Interrupted.into()),
+                    2 | 3 => {
+                        dst[0] = self.0 as u8;
+                        Ok(1)
+                    }
+                    4 => {
+                        assert_eq!(dst.len(), 1);
+                        Ok(0)
+                    }
+                    _ => panic!("read past the end of a sample"),
+                }
+            }
+        }
+
+        let mut split = Split(0);
+        assert_eq!(checked_bytes(&mut split, 2).unwrap(), [2, 3]);
+        assert_eq!(split.0, 4);
+    }
 
     struct Fixture(PathBuf);
     impl Fixture {

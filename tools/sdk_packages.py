@@ -35,7 +35,7 @@ def lantern_sources(root=ROOT):
 
 
 FILE_TIME_SOURCES = [core_source(name) for name in ("calendar", "utc", "entry_times")]
-DIRECTORY_SOURCES = [core_source(name) for name in ("directory_batch", "entry_times")]
+DIRECTORY_SOURCES = [core_source(name) for name in ("directory_batch", "entry_times", "io_prefix")]
 COMPRESSION_SOURCES = [core_source(name)
                        for name in ("checksum", "deflate", "inflate", "gzip_write", "gzip_read")]
 ZIP_SOURCES = [core_source("zip_" + part) for part in ("layout", "writer", "reader")]

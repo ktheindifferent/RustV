@@ -206,7 +206,7 @@ def generate_library(generated, translate, *, headless=False):
                         ("properties", "grapheme", "words", "sentences", "views", "width", "columns", "normalize")]
     translate("unicode_text", unicode_sources, "emit-sync", "--export-runtime")
     translate("fs_read", [ROOT / "core/fs/fs_read.rv"], "emit-sync", "--use-runtime", "crate::fs_read")
-    translate("io_read", [ROOT / "core/io/io_read.rv"], "emit-sync", "--use-runtime", "crate::io::read")
+    translate("io_read", [core_source("io_read"), core_source("io_prefix")], "emit-sync", "--use-runtime", "crate::io::read")
     translate("io_write", [ROOT / "core/io/io_write.rv"], "emit-sync", "--use-runtime", "crate::io::publish")
     translate("io_frame", [ROOT / "core/io/io_frame.rv"], "emit-sync", "--use-runtime", "crate::native_core::rustv")
     translate("error", [ROOT / "core/error/error.rv"], "emit-sync", "--use-runtime", "crate::error")
