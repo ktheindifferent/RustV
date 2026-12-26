@@ -97,3 +97,39 @@ fn test_parquet_group_boundary() -> result<unit> {
     test.equal(parquet.read_page(file,8192,1,[])?.rows,["{\"n\":8192}"]);
     ok(())
 }
+
+// The JSON row itself counts as one container. Compare the public
+// writer and reader before attempting to replace the file at depth 128.
+fn test_parquet_schema_depth() -> result<unit> {
+    let tmp = fs.temporary()?;
+    let file = fs.join(tmp.path,"depth.parquet");
+    trials(|n| {
+        let mut field = parquet.int64("v",false);
+        let number = math.i64_from_bits(n);
+        let mut value = f"{number}";
+        let depth = if n%64<=1 { 126 } else { 1+draw(n,0)%12 };
+        for level in 0..depth {
+            if n%64==0 || (n%64>1 && draw(n,level)%2==0) {
+                field = parquet.record("v",[field],false);
+                value = "{\"v\":"+value+"}";
+            } else {
+                field = parquet.large_list("v",field,false);
+                value = "["+value+"]";
+            }
+        }
+        let row = "{\"v\":"+value+"}";
+        parquet.write(file,[field],[row])?;
+        test.equal(parquet.inspect(file)?.rows,1);
+        test.equal(parquet.read_page(file,0,MAX_INT,["v"])?.rows,[row]);
+        let original = fs.read_bounded(file,1048576)?;
+        let duplicate = parquet.record("outer",[field,field],true);
+        test.equal(parquet.write(file,[duplicate],[]),err("duplicate column v"));
+        if depth==126 {
+            let over = parquet.large_list("outer",field,false);
+            test.equal(parquet.write_with_mode(file,[over],[],0o600),
+                       err("Parquet schema exceeds JSON nesting limit"));
+        }
+        test.equal(fs.read_bounded(file,1048576)?,original);
+        ok(())
+    })
+}

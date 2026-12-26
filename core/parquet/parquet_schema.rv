@@ -68,11 +68,14 @@ fn _composite(_Shape shape, list<_Branch> children, _Hint hint) -> result<text> 
     ok("Struct("+text_join(labels,", ")+")")
 }
 
-// Parse a bounded subtree and return the next unread schema index.
-fn _branch(list<_T> schema, int at, list<text> path, int definition, int repetition,
-           int first, _Shape parent, _Hint hint) -> result<(_Branch,int)> {
-    if at>=list_len(schema) || list_len(path)>=256 { return err("invalid Parquet schema depth"); }
-    let field = schema[at];
+// A pending group retains its child count and Arrow hints until all
+// of its children have been read from the flat schema.
+struct _BranchFrame(_Branch node, int count, _Hint own, _Hint nested, option<_Hint> implied);
+
+// Read one physical node. Only its parent name is needed to recognize
+// the special single-column LIST wrapper.
+fn _open_branch(_T field, int remaining, int definition, int repetition,
+                int first, _Shape parent, text outer, _Hint hint) -> result<_BranchFrame> {
     let name = _string(field,4)?;
     let mode = _size(field,3,5)?;
     if mode>2 { return err("invalid Parquet repetition"); }
@@ -83,7 +86,7 @@ fn _branch(list<_T> schema, int at, list<text> path, int definition, int repetit
     let width = _integer(field,2,0)?;
     let count = _integer(field,5,0)?;
     if field.tag!=12 || physical>8 || (physical==8 && count==0) ||
-        (physical!=8 && count!=0) || count>=list_len(schema)-at ||
+        (physical!=8 && count!=0) || count>=remaining ||
         (physical==7 && (width==0 || width>2147483647)) {
         return err("invalid Parquet schema element "+name);
     }
@@ -94,9 +97,7 @@ fn _branch(list<_T> schema, int at, list<text> path, int definition, int repetit
         logical = _choice(info)?;
         detail = info.members[0];
     }
-    let mut children = list<_Branch>();
-    let mut after = at+1;
-    let mut span = 1;
+    let mut nested = _absent();
     let mut shape = _Shape::Value;
     let mut item = _simple(_Format::Group,"");
     let mut implied = repeated;
@@ -107,13 +108,13 @@ fn _branch(list<_T> schema, int at, list<text> path, int definition, int repetit
     }
     let mut own = hint;
     if implied { own = _subfield(_link(hint,5)?,0)?; }
-    let mut title = if physical==8 {
+    let mut title = "";
+    if physical==8 {
         shape = _Shape::Record;
         if logical==3 || converted==3 { shape = _Shape::Sequence; }
         if logical==2 || converted==1 || (converted==2 && !repeated) { shape = _Shape::Map; }
         match parent {
             _Shape::Sequence {
-                let outer = path[list_len(path)-1];
                 if repeated && count==1 && name!="array" && name!=outer+"_tuple" {
                     shape = _Shape::Wrapper;
                 }
@@ -121,28 +122,52 @@ fn _branch(list<_T> schema, int at, list<text> path, int definition, int repetit
             _Shape::Map { shape = _Shape::Entry; }
             _ {}
         }
-        let nested = _link(own,5)?;
-        let mut route = path;
-        push(route,name);
-        span = 0;
-        for i in 0..count {
-            let next = match shape {
-                _Shape::Wrapper { own }
-                _ { _subfield(nested,i)? }
-            };
-            let (child,stop) = _branch(schema,after,route,def,rep,first+span,shape,next)?;
-            after = stop;
-            span += child.span;
-            push(children,child);
-        }
-        _composite(shape,children,own)?
+        nested = _link(own,5)?;
     } else {
         item = _atom(field,physical,width,converted,logical,detail,own)?;
         let index = _dict_key(own)?;
-        if index!="" { "Dictionary("+index+", "+item.title+")" } else { item.title }
-    };
-    if implied { title = _list_title(hint,name,"non-null "+title)?; }
-    ok((_Branch(name,mode==1,repeated,def,rep,first,span,physical,width,shape,item,title,children),after))
+        title = if index!="" { "Dictionary("+index+", "+item.title+")" } else { item.title };
+    }
+    let span = if physical==8 { 0 } else { 1 };
+    let node = _Branch(name,mode==1,repeated,def,rep,first,span,physical,width,shape,item,title,list<_Branch>());
+    ok(_BranchFrame(node,count,own,nested,bool_then_some(implied,hint)))
+}
+
+// Read each node once in preorder and complete groups from the leaves
+// up. A LIST can take two physical levels per JSON container. Keep the
+// 256-level physical limit independent of the worker's call stack.
+fn _branch(list<_T> schema, int at, int first, _Hint hint) -> result<(_Branch,int)> {
+    let size = list_len(schema);
+    if at>=size { return err("invalid Parquet schema depth"); }
+    let mut current = _open_branch(schema[at],size-at,0,0,first,_Shape::Record,"",hint)?;
+    let mut parents = list<_BranchFrame>();
+    let mut after = at+1;
+    loop {
+        let i = list_len(current.node.children);
+        if i<current.count {
+            if after>=size || list_len(parents)>=255 { return err("invalid Parquet schema depth"); }
+            let parent = current.node;
+            let next = match parent.shape {
+                _Shape::Wrapper { current.own }
+                _ { _subfield(current.nested,i)? }
+            };
+            let child = _open_branch(schema[after],size-after,parent.definition,parent.repetition,
+                                     parent.first+parent.span,parent.shape,parent.name,next)?;
+            push(parents,current);
+            current = child;
+            after += 1;
+            continue;
+        }
+        let mut done = current.node;
+        if current.count>0 { done.title = _composite(done.shape,done.children,current.own)?; }
+        if let some(outer) = current.implied {
+            done.title = _list_title(outer,done.name,"non-null "+done.title)?;
+        }
+        let some(frame) = list_pop(parents) else { return ok((done,after)); };
+        current = frame;
+        current.node.span += done.span;
+        push(current.node.children,done);
+    }
 }
 
 // Collect the paths and physical types of leaves in traversal order.
@@ -172,7 +197,7 @@ fn _columns(list<_T> schema, _Hint hints) -> result<list<_Branch>> {
     let mut leaves = 0;
     for i in 0..count {
         let hint = _subfield(hints,i)?;
-        let (column,stop) = _branch(schema,after,list<text>(),0,0,leaves,_Shape::Record,hint)?;
+        let (column,stop) = _branch(schema,after,leaves,hint)?;
         after = stop;
         leaves += column.span;
         push(columns,column);

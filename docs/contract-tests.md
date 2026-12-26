@@ -1258,6 +1258,14 @@ Run the reader against files built independently of the writer.
 python3 tools/contracts.py stdlib.parquet stdlib.parquet_pages --stage 2 --seed 759415 --cases 256
 ```
 
+Run `python3 tools/contracts.py stdlib.parquet stdlib.parquet_storage --stage 2 --seed 1293137 --cases 128 --sdk-coverage --timeout 1200`
+to exercise deeply nested files. The [row tests](../tests/contracts/stdlib/parquet.rv)
+write and read 127 JSON containers including the outer row. A duplicate
+field or an extra level must leave the previous file unchanged. Lists can
+use two physical levels, so the [schema tests](../tests/contracts/stdlib/parquet_storage.rv)
+also check the reader's separate limit of 256 nodes below the root.
+They check paths, leaf positions and the error at level 257.
+
 The [page tests](../tests/contracts/stdlib/parquet_pages.rv) build
 one-column files in memory. They compare finite float values bit for
 bit, including negative zero and subnormals. Infinities and NaNs must

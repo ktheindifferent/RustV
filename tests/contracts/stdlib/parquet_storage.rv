@@ -104,3 +104,37 @@ fn test_parquet_storage_cells() -> result<unit> {
         ok(())
     })
 }
+
+// A physical LIST wrapper can add a level without adding a JSON
+// container. Repeat just the one-child group to count physical levels
+// independently of the writer's separate logical nesting limit.
+fn test_parquet_physical_depth() -> result<unit> {
+    let schema = _layout([record("group",[int64("v",false)],true)])?.schema;
+    let (root,_) = _thrift(schema[0])?;
+    let (group,_) = _thrift(schema[1])?;
+    let (leaf,_) = _thrift(schema[2])?;
+    trials(|n| {
+        let depth = if n%32==0 { 256 } else { 1+draw(n,0)%31 };
+        let nodes = [root,..[group;depth-1],leaf];
+        let columns = _columns(nodes,_absent())?;
+        test.equal(list_len(columns),1);
+        test.equal((columns[0].first,columns[0].span),(0,1));
+        let path = _paths(columns);
+        test.equal(list_len(path),1);
+        test.equal(path[0].names,[..["group";depth-1],"v"]);
+        let mut node = columns[0];
+        for i in 1..depth {
+            test.equal(list_len(node.children),1);
+            node = node.children[0];
+            test.equal((node.name,node.definition,node.repetition),(path[0].names[i],if i+1==depth { i } else { i+1 },0));
+        }
+        test.equal((node.definition,node.repetition),(depth-1,0));
+        test.expect(is_err(_columns(nodes[..depth],_absent())),"missing leaf");
+        if depth==256 {
+            let over = [root,group,..nodes[1..]];
+            let err(problem) = _columns(over,_absent()) else { return err("257 physical levels"); };
+            test.equal(problem,"invalid Parquet schema depth");
+        }
+        ok(())
+    })
+}

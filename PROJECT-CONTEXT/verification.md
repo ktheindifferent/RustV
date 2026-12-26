@@ -1099,6 +1099,13 @@ count and data offsets separately from the page decoder. Compare
 `parquet.inspect` with `pyarrow.parquet.ParquetFile(path).metadata`
 including group byte sizes and nested fields.
 
+Run `python3 tools/contracts.py stdlib.parquet stdlib.parquet_storage --stage 2 --seed 1293137 --cases 128 --sdk-coverage --timeout 1200`
+when changing schema traversal. Replay 0 for records and 1 for lists in
+`test_parquet_schema_depth`. The former recursive reader passed ordinary
+round trips here but overflowed a worker stack with SDK probes enabled.
+`test_parquet_physical_depth` exercises the separate reader limit with
+a flat schema, including the first rejected depth and a missing leaf.
+
 The Parquet writer tests distinguish missing, empty and nested lists.
 Use `test_parquet_group_boundary` to check an invalid row after a complete
 group. For interoperability, write the example in `docs/api/parquet.md`
