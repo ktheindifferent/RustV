@@ -47,7 +47,7 @@ def verify(folder):
                      if path.is_file()} - {"SHA256SUMS"}
     assert {"notices/application/LICENSE", "notices/application/ATTRIBUTION.txt",
             "notices/dep-0001/LICENSE", "notices/sdk/LICENSE", "notices/sdk/LICENSE.color.txt",
-            "notices/sdk/LICENSE.syntax.txt", "notices/sdk/LICENSE.unicode.txt",
+            "notices/sdk/LICENSE.math.txt", "notices/sdk/LICENSE.syntax.txt", "notices/sdk/LICENSE.unicode.txt",
             "notices/sdk/LICENSE.zones.txt",
             "data/station.txt",
             "dependencies/dep-0001/cal.bin", NAME} <= names, names

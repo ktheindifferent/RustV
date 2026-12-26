@@ -235,6 +235,11 @@ impl Stage {
             false,
         )?;
         self.write(
+            "notices/sdk/LICENSE.math.txt",
+            include_bytes!("../core/math/LICENSE.math.txt"),
+            false,
+        )?;
+        self.write(
             "notices/sdk/LICENSE.syntax.txt",
             include_bytes!("../core/syntax/LICENSE.syntax.txt"),
             false,

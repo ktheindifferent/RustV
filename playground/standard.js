@@ -294,6 +294,10 @@ function standard(vm) {
     def("math.ln_1p", "f32", n => vm.wasm.math_ln_1p(n));
     def("math.exp", "f32", n => vm.wasm.math_exp(n));
     def("math.exp_m1", "f32", n => vm.wasm.math_exp_m1(n));
+    def("math.sin_cos", "f32", n =>
+        tupleValue([vm.wasm.math_sin_cos(n), vm.wasm.math_second_component()]));
+    def("math.sin_cos64", "f64", n =>
+        tupleValue([new Double(vm.wasm.math_sin_cos64(n.value)), new Double(vm.wasm.math_second_component())]));
     for (const name of ["sin", "cos", "tan", "asin", "acos"]) {
         def("math." + name, "f32", n => vm.wasm["math_" + name](n));
         def("math." + name + "64", "f64", n => new Double(vm.wasm["math_" + name + "64"](n.value)));
@@ -364,14 +368,14 @@ function standard(vm) {
     }, undefined, true);
     def("math.bits", "f32", floatBits);
     def("math.bits64", "f64", doubleBits);
-    def("math.total_less", "f32 f32", (a, b) => Boolean(vm.wasm.math_total_less(a, b)));
-    def("math.total_less64", "f64 f64", (a, b) => Boolean(vm.wasm.math_total_less64(a.value, b.value)));
+    def("math.total_less", "f32 f32", (a, b) => Boolean(vm.wasm.math_total_less(singleWord(a), singleWord(b))));
+    def("math.total_less64", "f64 f64", (a, b) => Boolean(vm.wasm.math_total_less64(doubleBits(a), doubleBits(b))));
     def("math.from_bits", "int", n => asSingle(Number(n & 0xffffffffn)));
     def("math.from_bits64", "int", asDouble);
-    def("math.half_bits", "f32", n => vm.wasm.math_half_bits(n));
-    def("math.from_half_bits", "int", n => vm.wasm.math_from_half_bits(n));
-    def("math.bfloat_bits", "f32", n => vm.wasm.math_bfloat_bits(n));
-    def("math.from_bfloat_bits", "int", n => vm.wasm.math_from_bfloat_bits(n));
+    def("math.half_bits", "f32", n => vm.wasm.math_half_bits(singleWord(n)));
+    def("math.from_half_bits", "int", n => asSingle(vm.wasm.math_from_half_bits(n) >>> 0));
+    def("math.bfloat_bits", "f32", n => vm.wasm.math_bfloat_bits(singleWord(n)));
+    def("math.from_bfloat_bits", "int", n => asSingle(vm.wasm.math_from_bfloat_bits(n) >>> 0));
     def("math.i64_bits", "i64", n => BigInt.asUintN(64, n.value));
     def("math.i64_from_bits", "int", n => new Signed(BigInt.asIntN(64, n)));
     def("math.swap_bytes16", "int", n => vm.wasm.math_swap_bytes16(n));

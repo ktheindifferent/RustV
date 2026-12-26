@@ -581,6 +581,7 @@ def main():
         shutil.copy2(ROOT / "examples/shape_classifier.rv", sdk / "examples")
         shutil.copy2(ROOT / "LICENSE", sdk)
         shutil.copy2(ROOT / "core/color/LICENSE.color.txt", sdk)
+        shutil.copy2(ROOT / "core/math/LICENSE.math.txt", sdk)
         shutil.copy2(ROOT / "core/syntax/LICENSE.syntax.txt", sdk)
         shutil.copy2(ROOT / "core/unicode/LICENSE.unicode.txt", sdk)
         shutil.copy2(ROOT / "core/time/LICENSE.zones.txt", sdk)

@@ -350,7 +350,16 @@ require("./pearlight.cjs")(options => {
         fn main() {
             if math.total_less(math.from_bits(0x80000000), 0.0) &&
                !math.total_less(2.0, 2.0) && math.total_less64(-3.0f64, -1.0f64) &&
-               math.total_less64(1.0f64, math.from_bits64(0x7ff8000000000000)) {
+               math.total_less64(1.0f64, math.from_bits64(0x7ff8000000000000)) &&
+               math.total_less(math.from_bits(0xffc00000), -1.0) &&
+               math.total_less(math.from_bits(0xff800002), math.from_bits(0xff800001)) &&
+               math.total_less(math.from_bits(0x7f800001), math.from_bits(0x7fc00001)) &&
+               math.total_less64(math.from_bits64(0xfff8000000000001), -1.0f64) &&
+               math.total_less64(math.from_bits64(0x7ff0000000000001), math.from_bits64(0x7ff0000000000002)) &&
+               math.half_bits(math.from_bits(0xffc12345)) == 0xfe00 &&
+               math.bfloat_bits(math.from_bits(0xff800001)) == 0xffc0 &&
+               math.bits(math.from_half_bits(0xfc01)) == 0xff802000 &&
+               math.bits(math.from_bfloat_bits(0xff89)) == 0xff890000 {
                 print("ordered");
             }
         }`);
@@ -369,6 +378,23 @@ require("./pearlight.cjs")(options => {
             }
         }`);
     assert.equal(roots.stdout, "roots\n", roots.error || roots.stderr);
+    const pairs = run(`use std math;
+        fn main() -> result<unit> {
+            let (s, c) = math.sin_cos(math.from_bits(0x3e4f8c3c));
+            let (a, b) = math.sin_cos64(-1e200f64);
+            let (zero, one) = math.sin_cos(-0.0);
+            let (x, y) = math.sin_cos64(math.from_bits64(0x7ff0000000000000));
+            if math.bits(s) != 0x3e4e2133 || math.bits(c) != 0x3f7ac279 ||
+               math.bits(zero) != 0x80000000 || one != 1.0 ||
+               a != math.sin64(-1e200f64) || b != math.cos64(-1e200f64) ||
+               !math.is_nan64(x) || !math.is_nan64(y) ||
+               math.bits(math.exp(math.from_bits(0x3f4b40d1))) != 0x400d939c {
+                return err("single-precision or paired values changed");
+            }
+            print("pairs");
+            ok(())
+        }`);
+    assert.equal(pairs.stdout, "pairs\n", pairs.error || pairs.stderr);
     const short = run(`use std math;
         fn main() {
             if math.half_bits(-0.0) == 0x8000 && math.bits(math.from_half_bits(0x18000)) == 0x80000000 &&

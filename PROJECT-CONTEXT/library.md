@@ -705,6 +705,26 @@ inverse sine and cosine to preserve the small factor near either endpoint.
 the quadrant and 156 fractional bits. Recompute the table and compare
 each exponent against host math with `python3 tests/stages/integer_math.py`.
 
+Use `sin_cos` and `sin_cos64` when both components are needed. The pairs
+share one reduction and preserve the bits of the scalar calls. The f32
+sine and cosine use a short polynomial on the reduced interval. The f32
+exponential splits powers of two into 32 cells. For cell i the table
+stores the 52 fraction bits of 2^(i/32) rounded to binary64. The
+coefficients and notice are in `core/math/`. Ship `LICENSE.math.txt`
+with SDK, embedded, browser and application outputs.
+
+Run `python3 tools/contracts.py stdlib.math_f32 --stage 2 --cases 2000`.
+The exact vectors include the first step around a 31-sided ring. The
+rounding trials compare against wider results independently of the fixed
+reference. These samples do not establish a bound for every input.
+Rebuild Lantern and the consuming application with the same compiler
+because both embed synchronous math. The manual build checks numeric
+examples by topic, including the sign-bit example for `bit_cast`.
+`playground/standard.js` passes words to `playground/math_calls.rs` for
+comparisons in total order and both 16-bit storage formats. JavaScript
+numbers can lose a NaN sign or payload at the Wasm boundary. Recheck
+`tests/browser/docs_worker.cjs` and the geometry case in `tests/sdk/docs.py`.
+
 For `pow64`, handle zero, sign, integer parity and nonfinite inputs
 before logarithms. Retain the low part of `y*ln(x)` during reduction.
 Even for powers of two, skip the logarithm only when the product of the

@@ -268,8 +268,68 @@ fn _exp(f64 value, f64 correction, bool subtract, bool halve) -> f64 {
 fn exp64(f64 value) -> f64 { _exp(value, 0f64, false, false) }
 // Compute the double-precision exponential minus one.
 fn exp_m1_64(f64 value) -> f64 { _exp(value, 0f64, true, false) }
-// Compute e raised to the supplied `f32` power.
-fn exp(f32 value) -> f32 { raw.narrow(exp64(raw.widen(value))) }
+// Fraction fields of 2^(i/32), rounded to binary64 for i = 0..31.
+// A match keeps scalar, embedded and freestanding calls allocation-free.
+fn _fraction32(int index) -> int {
+    match index {
+        0 { 0x0000000000000 }
+        1 { 0x059b0d3158574 }
+        2 { 0x0b5586cf9890f }
+        3 { 0x11301d0125b51 }
+        4 { 0x172b83c7d517b }
+        5 { 0x1d4873168b9aa }
+        6 { 0x2387a6e756238 }
+        7 { 0x29e9df51fdee1 }
+        8 { 0x306fe0a31b715 }
+        9 { 0x371a7373aa9cb }
+        10 { 0x3dea64c123422 }
+        11 { 0x44e086061892d }
+        12 { 0x4bfdad5362a27 }
+        13 { 0x5342b569d4f82 }
+        14 { 0x5ab07dd485429 }
+        15 { 0x6247eb03a5585 }
+        16 { 0x6a09e667f3bcd }
+        17 { 0x71f75e8ec5f74 }
+        18 { 0x7a11473eb0187 }
+        19 { 0x82589994cce13 }
+        20 { 0x8ace5422aa0db }
+        21 { 0x93737b0cdc5e5 }
+        22 { 0x9c49182a3f090 }
+        23 { 0xa5503b23e255d }
+        24 { 0xae89f995ad3ad }
+        25 { 0xb7f76f2fb5e47 }
+        26 { 0xc199bdd85529c }
+        27 { 0xcb720dcef9069 }
+        28 { 0xd5818dcfba487 }
+        29 { 0xdfc97337b9b5f }
+        30 { 0xea4afa2a490da }
+        _ { 0xf50765b6e4540 }
+    }
+}
+
+// Reduce to intervals of ln(2)/32. The 2^52 spacing makes adding the
+// offset round to an integer. Subtract the offset's bit pattern less
+// 1023 * 32 so negative exponents remain unsigned even for subnormals.
+// The cubic coefficients use Arm Optimized Routines (LICENSE.math.txt).
+fn _exp32(f64 value) -> f32 {
+    let scaled = value * 46.16624130844683f64;
+    let lifted = scaled + 6755399441055744f64;
+    let index = raw.bits64(lifted) - 0x4337ffffffff8020;
+    let power = raw.from_bits64(((index >> 5) << 52) | _fraction32(index & 31));
+    let r = scaled - (lifted - 6755399441055744f64);
+    let high = 0.0000016938359250920212f64 * r + 0.00023459809789509004f64;
+    let low = 0.021660849396613134f64 * r + 1f64;
+    raw.narrow(power * (low + (r * r) * high))
+}
+
+// Compute e raised to the supplied single-precision power. Bound the
+// reduction before converting the exponent and round at f32 spacing.
+fn exp(f32 value) -> f32 {
+    if raw.is_nan(value) { return value + value; }
+    if value > 89f32 { return raw.from_bits(0x7f800000); }
+    if value < -104f32 { return 0f32; }
+    _exp32(raw.widen(value))
+}
 // Compute the single-precision exponential minus one, retaining small changes near zero.
 fn exp_m1(f32 value) -> f32 { raw.narrow(exp_m1_64(raw.widen(value))) }
 

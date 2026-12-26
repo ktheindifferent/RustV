@@ -14,7 +14,7 @@ COMPILER_SOURCES += bootstrap/capabilities.rs bootstrap/capabilities.api
 COMPILER_SOURCES += bootstrap/console.rs tools/console.rv compiler/names.rv compiler/fields.rv
 COMPILER_SOURCES += bootstrap/project_tools.rs $(wildcard tools/project/*.rv)
 COMPILER_SOURCES += bootstrap/bundle.rs tools/application_image.rv tools/application_dependencies.rv \
-    tools/application_archive.rv core/compression/zip_layout.rv LICENSE core/color/LICENSE.color.txt \
+    tools/application_archive.rv core/compression/zip_layout.rv LICENSE core/color/LICENSE.color.txt core/math/LICENSE.math.txt \
     core/syntax/LICENSE.syntax.txt core/unicode/LICENSE.unicode.txt core/time/LICENSE.zones.txt
 COMPILER_SOURCES += bootstrap/api.rs tools/api_diff.rv compiler/scanner.rv compiler/integers.rv compiler/parameters.rv
 COMPILER_SOURCES += bootstrap/declarations.rs bootstrap/constructor_checks.rs bootstrap/flow.rs bootstrap/calls.rs \
@@ -140,7 +140,7 @@ STAGE2 := build/scanner-stage2.rs
 # Files shipped in the development SDK.
 LIBRARIES := librustv_std.rlib librustv_modules.rlib librustv_audio.rlib librustv_parquet.rlib
 SDK_LIBS := $(LIBRARIES) librustv_lantern.rlib librustv_visual_check.rmeta librustv_visual_check.rlib
-SDK_GUIDES := core/color/LICENSE.color.txt core/syntax/LICENSE.syntax.txt core/unicode/LICENSE.unicode.txt \
+SDK_GUIDES := core/color/LICENSE.color.txt core/math/LICENSE.math.txt core/syntax/LICENSE.syntax.txt core/unicode/LICENSE.unicode.txt \
     core/time/LICENSE.zones.txt stdlib/sdl.lock $(wildcard stdlib/sdl/LICENSE*.txt) $(sort $(wildcard docs/*.md \
     docs/api/*.md docs/assets/*.png docs/tutorials/*.rv docs/tutorials/*/* docs/tutorials/*.json examples/*.rv \
     examples/ai/*.rv examples/ai/*.safetensors examples/ai/*.json examples/arduino/*.rv examples/os/*.rv \

@@ -66,6 +66,7 @@ with TemporaryDirectory(prefix="RustV integer math ") as tmp:
     invalid(work, "fn f() { bit_cast::<bool>(1u8); }", "bit_cast needs a concrete integer")
     invalid(work, "fn f() { bit_cast::<u32>(false); }", "bit_cast needs an integer or float")
     invalid(work, "fn f() { bit_cast(1); }", "specify a destination type")
+    invalid(work, "fn f() { let cast: fn(f32) -> u32 = bit_cast; }", "unknown value bit_cast")
     invalid(work, "fn f(f32 x) -> int { bit_cast::<u32>(x) }", "expected `int`, found `u32`")
     invalid(work, "fn f(f32 x) { m.count_ones(x); }", "the `integer` bound requires an integer type")
     invalid(work, "fn f<T: number>(T x) -> T { m.saturating_add(x, x) }", "declare `T: integer`")

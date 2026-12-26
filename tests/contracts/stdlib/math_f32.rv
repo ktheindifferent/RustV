@@ -218,3 +218,98 @@ fn test_f32_scalar_root() -> result<unit> {
         f32_root_interval(pair>>32)
     })
 }
+
+// Fixed results from a Linux x86-64 single-precision reference, including
+// the first angle on a 31-sided ring and both sides of reduction cutoffs.
+// A change of one step can move a collider when a mesh is reconstructed.
+fn test_f32_game_replay_bits() -> result<unit> {
+    for (word, expected) in [
+        (0x80000000, 0x80000000), (0x00000001, 0x00000001),
+        (0x397fffff, 0x397fffff), (0x3e4f8c3c, 0x3e4e2133),
+        (0xc13eebc1, 0x3f179bda), (0xc07519e0, 0x3f229495),
+        (0x42efffff, 0x3f14a287), (0x42f00000, 0x3f14a2ef),
+        (0x42f00001, 0x3f14a357), (0x7f7fffff, 0xbf0599b3)
+    ] {
+        test.equal(m.bits(m.sin(m.from_bits(word))), expected);
+    }
+    for (word, expected) in [
+        (0x80000000, 0x3f800000), (0x39800000, 0x3f800000),
+        (0x3e4f8c3c, 0x3f7ac279), (0x3ff6b828, 0xbeb2c811),
+        (0x3fe15136, 0xbe40e21a), (0x7e8945c5, 0xbe86fe48),
+        (0x42f00000, 0x3f506e2a), (0x7f7fffff, 0x3f5a5f96)
+    ] {
+        test.equal(m.bits(m.cos(m.from_bits(word))), expected);
+    }
+    // Last finite exponential, first infinity, last subnormal and first zero.
+    for (word, expected) in [
+        (0x3f4b40d1, 0x400d939c), (0xc2a81e46, 0x02d40ec7),
+        (0xbeaaa415, 0x3f3770f5), (0x42b17217, 0x7f7fff84),
+        (0x42b17218, 0x7f800000), (0xc2cff1b4, 1), (0xc2cff1b5, 0),
+        (0x7f800000, 0x7f800000), (0xff800000, 0)
+    ] {
+        test.equal(m.bits(m.exp(m.from_bits(word))), expected);
+    }
+    ok(())
+}
+
+// Use the distance to the next larger magnitude as a unit of error.
+// Keep the comparison in f64 so a last-bit change remains visible.
+fn f32_ulp(f32 actual, f64 reference, f64 allowance) -> bool {
+    if !m.finite(actual) { return false; }
+    let magnitude = m.abs(actual);
+    let above = m.from_bits(m.bits(magnitude) + 1);
+    if !m.finite(above) { return false; }
+    let spacing = m.widen(above) - m.widen(magnitude);
+    m.abs64(m.widen(actual) - reference) <= allowance * spacing
+}
+
+// Probe every exponential table entry, subnormal outputs and broad rotations.
+// Independent series tests above also exercise the double-precision reference.
+fn test_f32_game_rounding() -> result<unit> {
+    for i in 0..32 {
+        let point = m.narrow(m.real(i) * (0.6931471805599453f64 / 32f64));
+        for x in [point, -point] {
+            test.expect(f32_ulp(m.exp(x), m.exp64(m.widen(x)), 0.503f64), "exp reduction cell");
+        }
+    }
+    trials(|n| {
+        let angle = m.from_bits(draw(n, 1) & 0xffffffff);
+        if m.finite(angle) {
+            test.expect(f32_ulp(m.sin(angle), m.sin64(m.widen(angle)), 0.57f64), "sine rounding");
+            test.expect(f32_ulp(m.cos(angle), m.cos64(m.widen(angle)), 0.57f64), "cosine rounding");
+        }
+        let input = m.narrow(m.real(draw(n, 2) % 192000) * 0.001f64 - 104f64);
+        test.expect(f32_ulp(m.exp(input), m.exp64(m.widen(input)), 0.503f64), "exp rounding");
+        ok(())
+    })
+}
+
+// Compare signs and payloads, including signed zero and both ends of the
+// exponent range. The pair is a drop-in replacement for separate calls.
+fn test_f32_shared_angle() -> result<unit> {
+    let edges = [0, 0x80000000, 1, 0x80000001, 0x397fffff, 0x39800000, 0x3f490fdb,
+                 0x42efffff, 0x42f00000, 0x7f7fffff, 0x7f800000, 0xff800000, 0x7fc00011];
+    for bits in edges {
+        let a = m.from_bits(bits);
+        let (s, c) = m.sin_cos(a);
+        test.equal(m.bits(s), m.bits(m.sin(a)));
+        test.equal(m.bits(c), m.bits(m.cos(a)));
+    }
+    for bits in [0, 1 << 63, 1, 0x7fefffffffffffff, 0x7ff0000000000000, 0x7ff8000000000001] {
+        let b = m.from_bits64(bits);
+        let (s, c) = m.sin_cos64(b);
+        test.equal(m.bits64(s), m.bits64(m.sin64(b)));
+        test.equal(m.bits64(c), m.bits64(m.cos64(b)));
+    }
+    trials(|n| {
+        let a = m.from_bits(draw(n, 6) & 0xffffffff);
+        let b = m.from_bits64(draw(n, 7));
+        let (small_sine, small_cosine) = m.sin_cos(a);
+        let (large_sine, large_cosine) = m.sin_cos64(b);
+        test.equal(m.bits(small_sine), m.bits(m.sin(a)));
+        test.equal(m.bits(small_cosine), m.bits(m.cos(a)));
+        test.equal(m.bits64(large_sine), m.bits64(m.sin64(b)));
+        test.equal(m.bits64(large_cosine), m.bits64(m.cos64(b)));
+        ok(())
+    })
+}

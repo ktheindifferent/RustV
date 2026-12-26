@@ -128,7 +128,8 @@ pub(super) fn math_algorithms(with_text: bool) -> Result<String> {
     if with_text {
         inputs.push((Path::new("core/text/math_text.rv"), include_str!("../core/text/math_text.rv")));
     }
-    let items = compile_sources(&inputs, &mut libraries)?;
+    let mut items = compile_sources(&inputs, &mut libraries)?;
+    items.push_str(concat!("\n/*\n", include_str!("../core/math/LICENSE.math.txt"), "*/\n"));
     Ok(format!("\nuse super::super::{{rustv_modules, rv_option_unwrap_or, rv_to_i64, rv_to_int, rv_to_u32, RvAdd, RvInteger}};\n{items}\n"))
 }
 

@@ -298,12 +298,19 @@ Convert to `i32` in the range −2,147,483,648 through 2,147,483,647.
 
 ## Read the same bits as another numeric type
 
-```rustv
+Build a single-precision negative zero from its sign bit. Reading the bits back
+distinguishes it from positive zero even though the two compare equal.
+
+```rustv playground
 fn main() {
     let negative_zero = bit_cast::<f32>(0x80000000u32);
     let sign = bit_cast::<u32>(negative_zero);
     if sign == 0x80000000u32 { print("sign bit set"); }
 }
+```
+
+```text
+sign bit set
 ```
 
 ### `bit_cast`

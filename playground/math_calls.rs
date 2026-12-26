@@ -70,12 +70,6 @@ scalar! {
     math_round(x: f32) -> f32 = rv_round;
     math_round64(x: f64) -> f64 = rv_round64;
     math_signum(x: f32) -> f32 = rv_signum;
-    math_total_less(x: f32, y: f32) -> bool = rv_total_less;
-    math_total_less64(x: f64, y: f64) -> bool = rv_total_less64;
-    math_half_bits(value: f32) -> u64 = rv_half_bits;
-    math_from_half_bits(bits: u64) -> f32 = rv_from_half_bits;
-    math_bfloat_bits(value: f32) -> u64 = rv_bfloat_bits;
-    math_from_bfloat_bits(bits: u64) -> f32 = rv_from_bfloat_bits;
     math_pi() -> f32 = rv_pi;
     math_pi64() -> f64 = rv_pi64;
     math_radians(degrees: f32) -> f32 = rv_radians;
@@ -83,6 +77,48 @@ scalar! {
     math_degrees(radians: f32) -> f32 = rv_degrees;
     math_degrees64(radians: f64) -> f64 = rv_degrees64;
 }
+
+// NaN payloads can be canonicalized by the JavaScript Number boundary.
+// Transport these operands as words. RustV still defines order and rounding.
+#[no_mangle]
+pub extern "C" fn math_total_less(x: u32, y: u32) -> bool {
+    ready(async { Ok(math::rv_total_less(f32::from_bits(x), f32::from_bits(y)).await) })
+        .expect("synchronous math")
+}
+
+#[no_mangle]
+pub extern "C" fn math_total_less64(x: u64, y: u64) -> bool {
+    ready(async { Ok(math::rv_total_less64(f64::from_bits(x), f64::from_bits(y)).await) })
+        .expect("synchronous math")
+}
+
+macro_rules! storage {
+    ($pack:ident, $encode:ident, $unpack:ident, $decode:ident) => {
+        #[no_mangle]
+        pub extern "C" fn $pack(value: u32) -> u64 {
+            ready(async { Ok(math::$encode(f32::from_bits(value)).await) })
+                .expect("synchronous math")
+        }
+
+        #[no_mangle]
+        pub extern "C" fn $unpack(bits: u64) -> u32 {
+            ready(async { Ok(math::$decode(bits).await.to_bits()) }).expect("synchronous math")
+        }
+    };
+}
+
+storage!(
+    math_half_bits,
+    rv_half_bits,
+    math_from_half_bits,
+    rv_from_half_bits
+);
+storage!(
+    math_bfloat_bits,
+    rv_bfloat_bits,
+    math_from_bfloat_bits,
+    rv_from_bfloat_bits
+);
 
 // Every integer bit pattern can be a valid result. Return presence
 // separately and let the caller read the value immediately on success.
@@ -94,6 +130,31 @@ thread_local! {
 #[no_mangle]
 pub extern "C" fn math_value() -> u64 {
     VALUE.get()
+}
+
+// The interpreter reads the second component immediately, before dispatching
+// any more RustV code. Widening the f32 cosine to f64 is exact.
+thread_local! {
+    static COSINE: Cell<f64> = const { Cell::new(0.0) };
+}
+
+#[no_mangle]
+pub extern "C" fn math_sin_cos(angle: f32) -> f32 {
+    let (s, c) = ready(async { Ok(math::rv_sin_cos(angle).await) }).expect("synchronous math");
+    COSINE.set(c.into());
+    s
+}
+
+#[no_mangle]
+pub extern "C" fn math_sin_cos64(angle: f64) -> f64 {
+    let (s, c) = ready(async { Ok(math::rv_sin_cos64(angle).await) }).expect("synchronous math");
+    COSINE.set(c);
+    s
+}
+
+#[no_mangle]
+pub extern "C" fn math_second_component() -> f64 {
+    COSINE.get()
 }
 
 macro_rules! optional {

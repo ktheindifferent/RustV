@@ -415,6 +415,7 @@ with zipfile.ZipFile(BUILD / "rustv-docs.zip") as archive:
                     b"unicode-width 0.2.3"):
         assert retired not in notices, retired
     assert (ROOT / "core/color/LICENSE.color.txt").read_bytes() in notices
+    assert (ROOT / "core/math/LICENSE.math.txt").read_bytes() in notices
     assert (ROOT / "core/unicode/LICENSE.unicode.txt").read_bytes() in notices
     assert b"RustV-SDL" in notices and (ROOT / "stdlib/sdl/LICENSE.txt").read_bytes() in notices
     assert (ROOT / "stdlib/sdl/LICENSE.rotate.txt").read_bytes() in notices
@@ -908,9 +909,12 @@ with tempfile.TemporaryDirectory() as temp:
                     tape = work / "replay.json"
                     tape.write_text(shot["replay"])
                     env["RUSTV_LANTERN_REPLAY"] = str(tape)
-                result = subprocess.run([program, *case.get("args", [])], env=env, cwd=work,
-                                        input=case.get("stdin", "").encode(),
-                                        capture_output=True, check=True, timeout=15)
+                try:
+                    result = subprocess.run([program, *case.get("args", [])], env=env, cwd=work,
+                                            input=case.get("stdin", "").encode(),
+                                            capture_output=True, check=True, timeout=15)
+                except subprocess.TimeoutExpired as error:
+                    raise AssertionError((case["id"], shot["index"], "native preview timed out")) from error
                 assert result.stdout == shot.get("stdout", output["stdout"]).encode() and not result.stderr, result
                 try:
                     pixels = rgba(image.read_bytes(), shot["width"], shot["height"])

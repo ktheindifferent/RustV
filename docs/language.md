@@ -2769,7 +2769,7 @@ combines a record update with a range inside `some`.
 
 ## Numeric precision
 
-Use [`bit_cast::<T>(value)`](api/core.md#bit_cast) to read the same bits as another integer or floating-point type of equal width. For example, `bit_cast::<i8>(255u8)` gives `-1i8`. Checked numeric conversion with `to_i8(255u8)` gives `none()`.
+Use [`bit_cast::<T>(value)`](api/core.md#read-the-same-bits-as-another-numeric-type) to read the same bits as another integer or floating-point type of equal width. For example, `bit_cast::<i8>(255u8)` gives `-1i8`. Checked numeric conversion with `to_i8(255u8)` gives `none()`.
 
 Use `f32` for single precision or `f64` for double precision. A decimal
 fraction or exponent defaults to `f32`. Either suffix can also follow a

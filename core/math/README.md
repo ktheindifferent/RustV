@@ -20,7 +20,7 @@ Calculate with integers and floats. Import with `use std math;`.
 | Convert coordinates to whole pixels | `math.saturating_int`, `math.saturating_i64`, `math.saturating_int64` |
 | Classify floating-point values | `math.is_nan`, `math.is_nan64`, `math.is_infinite` |
 | Round a sample and check its range | `math.finite`, `math.floor`, `math.ceil` |
-| Convert a direction between angles and components | `math.radians`, `math.degrees`, `math.pi` |
+| Convert a direction between angles and components | `math.radians`, `math.sin_cos`, `math.degrees`, `math.pi` |
 | Loop a clock in either direction | `math.rem_euclid64` |
 | Calculate powers and logarithms | `math.pow`, `math.exp`, `math.pow64` |
 | Keep small changes in a running calculation | `math.ln`, `math.log2`, `math.log10` |
@@ -28,13 +28,15 @@ Calculate with integers and floats. Import with `use std math;`.
 | Preserve the exact bit pattern | `math.bits`, `math.from_bits`, `math.bits64` |
 | Store a value in 16 bits | `math.half_bits`, `math.from_half_bits`, `math.bfloat_bits` |
 | Reverse byte order | `math.swap_bytes16`, `math.swap_bytes32`, `math.swap_bytes64` |
-| Place a point on a circle with double precision | `math.pi64`, `math.radians64`, `math.degrees64` |
+| Place a point on a circle with double precision | `math.pi64`, `math.radians64`, `math.sin_cos64`, `math.degrees64` |
 | Recover a latitude from a map projection | `math.tan64`, `math.sinh64` |
 | Separate whole units from a measurement | `math.integer`, `math.truncate_u64`, `math.fixed64` |
 
 ## Source files
 
 [`math.rv`](math.rv) [`angles.rv`](angles.rv) [`elementary.rv`](elementary.rv)
+
+The [coefficient notice](LICENSE.math.txt) accompanies the single-precision approximations.
 
 The [SDK adapter](../../stdlib/modules/math.rs) links the implementation to the native runtime.
 

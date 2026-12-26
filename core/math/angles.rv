@@ -277,6 +277,28 @@ fn sin64(f64 angle) -> f64 { _circle(angle, false) }
 // Compute the cosine of an angle in radians.
 fn cos64(f64 angle) -> f64 { _circle(angle, true) }
 
+// Rotate both components together and restore the sign of the input angle.
+// Negative zero changes only the sine.
+fn _orient(int turn, bool negative, f64 sine, f64 cosine) -> (f64,f64) {
+    let (s, c) = match turn {
+        0 { (sine, cosine) }
+        1 { (cosine, -sine) }
+        2 { (-sine, -cosine) }
+        _ { (-cosine, sine) }
+    };
+    (if negative { -s } else { s }, c)
+}
+
+// Return the double-precision sine and cosine in that order, reducing the angle once.
+fn sin_cos64(f64 angle) -> (f64,f64) {
+    if !raw.finite64(angle) {
+        let nan = raw.from_bits64(0x7ff8000000000000);
+        return (nan, nan);
+    }
+    let (turn, x, tail) = _angle(raw.abs64(angle));
+    _orient(turn, raw.bits64(angle) >> 63 != 0, _sine(x, tail), _cosine(x, tail))
+}
+
 // Compute the tangent of an angle in radians with binary64 precision.
 fn tan64(f64 angle) -> f64 {
     if !raw.finite64(angle) { return raw.from_bits64(0x7ff8000000000000); }
@@ -287,9 +309,68 @@ fn tan64(f64 angle) -> f64 {
     if (raw.bits64(angle) >> 63) != 0 { -result } else { result }
 }
 
-// Return the sine of an angle in radians.
-fn sin(f32 angle) -> f32 { raw.narrow(sin64(raw.widen(angle))) }
-// Return the cosine of an angle in radians.
-fn cos(f32 angle) -> f32 { raw.narrow(cos64(raw.widen(angle))) }
+// The polynomial coefficients use Arm Optimized Routines (LICENSE.math.txt).
+// Use a single-precision approximation on [-pi/4, pi/4]. Keep the
+// intermediate products wide and narrow only after restoring the sign.
+fn _wave32(f64 x, bool cosine) -> f64 {
+    let square = x * x;
+    if cosine {
+        let fourth = square * square;
+        let low = (1f64 - square * 0.49999999725108224f64) + fourth * 0.041666623324344516f64;
+        let high = -0.001388676379437604f64 + square * 0.000024390450703564542f64;
+        return low + (fourth * square) * high;
+    }
+    let cube = x * square;
+    let low = x - cube * 0.16666654943701084f64;
+    let high = 0.008332178146138854f64 - square * 0.00019517298981385725f64;
+    low + (cube * square) * high
+}
+
+// For small rotations, one subtraction leaves enough precision for f32.
+// Large rotations reuse the full reducer to avoid losing the quadrant.
+fn _turn32(int size) -> (int, f64) {
+    let magnitude = raw.widen(raw.from_bits(size));
+    if magnitude <= raw.pi64() * 0.25f64 { return (0, magnitude); }
+    if magnitude >= 120f64 {
+        let (quadrant, reduced, _) = _angle(magnitude);
+        return (quadrant, reduced);
+    }
+    let count = raw.round64(magnitude * raw.from_bits64(0x3fe45f306dc9c883));
+    (raw.saturating_int64(count) & 3, magnitude - count * (raw.pi64() * 0.5f64))
+}
+
+// Choose a single polynomial for callers that need only one component.
+fn _circle32(f32 angle, bool cosine) -> f32 {
+    let word = raw.bits(angle);
+    let size = word & 0x7fffffff;
+    if size >= 0x7f800000 { return raw.from_bits(0x7fc00000); }
+    // Below 2^-12 the nearest sine is the input, including negative zero.
+    if size < 0x39800000 { return if cosine { 1f32 } else { angle }; }
+    let (quadrant, x) = _turn32(size);
+    let turn = if cosine { (quadrant + 1) & 3 } else { quadrant };
+    let wave = _wave32(x, (turn & 1) != 0);
+    let negative = (turn >= 2) != (!cosine && (word >> 31) != 0);
+    raw.narrow(if negative { -wave } else { wave })
+}
+
+// Return the single-precision sine of an angle in radians.
+fn sin(f32 angle) -> f32 { _circle32(angle, false) }
+// Return the single-precision cosine of an angle in radians.
+fn cos(f32 angle) -> f32 { _circle32(angle, true) }
+
+// Return the single-precision sine and cosine in that order, reducing the angle once.
+fn sin_cos(f32 angle) -> (f32,f32) {
+    let word = raw.bits(angle);
+    let size = word & 0x7fffffff;
+    if size >= 0x7f800000 {
+        let nan = raw.from_bits(0x7fc00000);
+        return (nan, nan);
+    }
+    if size < 0x39800000 { return (angle, 1f32); }
+    let (turn, x) = _turn32(size);
+    let (s, c) = _orient(turn, word >> 31 != 0, _wave32(x, false), _wave32(x, true));
+    (raw.narrow(s), raw.narrow(c))
+}
+
 // Compute the tangent of a radian angle.
 fn tan(f32 angle) -> f32 { raw.narrow(tan64(raw.widen(angle))) }

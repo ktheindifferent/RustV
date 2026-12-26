@@ -11,7 +11,7 @@ from catalog_types import CSV_ROW, specialize
 ROOT = Path(__file__).resolve().parents[2]
 # Special forms, constructors and in-place operations require call syntax.
 CALL_ONLY = set("""
-await_rust borrow byte_replace embed_bytes embed_text err list list_dedup list_extend
+await_rust bit_cast borrow byte_replace embed_bytes embed_text err list list_dedup list_extend
 list_insert list_pop list_remove list_replace list_reverse list_sort list_sort_unstable
 list_split_off list_swap list_swap_remove list_truncate map map_clear map_set map_take
 none ok owned push put rust_result sdk_path set set_clear set_insert set_remove some

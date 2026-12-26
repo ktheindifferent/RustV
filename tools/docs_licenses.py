@@ -22,6 +22,9 @@ def write_notices(compiled, package_dir="playground"):
     data = add_text(texts, (ROOT / "core/unicode/LICENSE.unicode.txt").read_text())
     entries.append("Unicode Character Database 18.0.0    Unicode-3.0\n"
                    f"https://www.unicode.org/Public/18.0.0/ucd/    LICENSE.unicode.txt [{data}]")
+    math = add_text(texts, (ROOT / "core/math/LICENSE.math.txt").read_text())
+    entries.append("Arm Optimized Routines coefficients    MIT\n"
+                   f"LICENSE.math.txt [{math}]")
     if package_dir != "web/console":
         colors = add_text(texts, (ROOT / "core/color/LICENSE.color.txt").read_text())
         entries.append("RustV colors, adapted from pastel 0.12.0 and DeltaE    MIT\n"

@@ -599,8 +599,8 @@ use std math;
 
 fn main() {
     let angle = math.radians(30.0);
-    let x = math.cos(angle);
-    let y = math.sin(angle);
+    let (y, x) = math.sin_cos(angle);
+    if y != math.sin(angle) || x != math.cos(angle) { return; }
     print(f32_text(math.hypot(x, y)));
     print(f32_text(math.degrees(math.atan2(y, x))));
     print(f32_text(math.tan(angle)));
@@ -639,6 +639,12 @@ Return the sine of an angle in radians. For a unit vector measured from the posi
 ### `math.cos`
 
 Return the cosine of an angle in radians. It gives the x component of a unit vector measured from the positive x axis.
+
+### `math.sin_cos`
+
+Return `(sine, cosine)` for one `f32` angle in radians. A single reduction gives both components. The results agree with calling `math.sin` and `math.cos` separately, including the sign of zero. For a nonfinite angle both components are NaN.
+
+The single-precision functions use shorter polynomials than their double-precision counterparts. The final bit may differ from widening an angle, calling `math.sin64` or `math.cos64`, then narrowing. When saving or replaying a simulation, use the same precision and SDK version for both.
 
 ### `math.tan`
 
@@ -720,7 +726,7 @@ Raise a single-precision base to a single-precision exponent. A negative base wi
 
 ### `math.exp`
 
-Compute e raised to the supplied `f32` power. Large positive exponents can overflow to infinity.
+Compute e raised to the supplied `f32` power. Large positive exponents can overflow to infinity. The single-precision approximation can round differently from `math.narrow(math.exp64(math.widen(x)))`.
 
 ### `math.pow64`
 
@@ -989,8 +995,10 @@ use std math;
 
 fn main() {
     let turn = math.radians64(30.0f64);
-    let x = 10.0f64 * math.cos64(turn);
-    let y = 10.0f64 * math.sin64(turn);
+    let (sine, cosine) = math.sin_cos64(turn);
+    if sine != math.sin64(turn) || cosine != math.cos64(turn) { return; }
+    let x = 10.0f64 * cosine;
+    let y = 10.0f64 * sine;
     let bearing = math.atan2_64(y, x);
     let from_sine = math.asin64(y / 10f64);
     let from_cosine = math.acos64(x / 10f64);
@@ -1030,6 +1038,10 @@ Compute the sine of an angle in radians. On a unit circle this gives the vertica
 ### `math.cos64`
 
 Compute the cosine of an angle in radians. On a unit circle this gives the horizontal component.
+
+### `math.sin_cos64`
+
+Return `(sine, cosine)` for one `f64` angle in radians. Both components use the same reduced angle. The first preserves the sign of zero and the second equals one at either zero. Infinite and NaN inputs yield two NaNs.
 
 ### `math.asin64`
 

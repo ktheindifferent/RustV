@@ -98,6 +98,7 @@ files["rustv1"] = build / "rustv-linux-driver"
 files["rustv"] = files["rustv1"]
 sdl_pin = rustv_sdl.verify()
 files["LICENSE.color.txt"] = root / "core/color/LICENSE.color.txt"
+files["LICENSE.math.txt"] = root / "core/math/LICENSE.math.txt"
 files["LICENSE.syntax.txt"] = root / "core/syntax/LICENSE.syntax.txt"
 files["LICENSE.unicode.txt"] = root / "core/unicode/LICENSE.unicode.txt"
 files["LICENSE.zones.txt"] = root / "core/time/LICENSE.zones.txt"
