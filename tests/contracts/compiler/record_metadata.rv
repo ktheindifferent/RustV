@@ -5,7 +5,7 @@ use std test;
 // that limit even if one list belongs to an earlier declaration.
 fn test_compiler_record_parameter_prefix() -> result<unit> {
     let owned = "rv_A: Clone + rustv_modules::serde::de::DeserializeOwned";
-    let start = "#[derive(rustv_modules::serde::Serialize,rustv_modules::serde::Deserialize)] " +
+    let start = "#[derive(rustv_modules::serde::Deserialize)] " +
         "#[serde(crate = \"rustv_modules::serde\", bound(deserialize = \"";
     let end = "\"))] #[derive(Clone)] ";
     trials(|n| {
@@ -35,6 +35,42 @@ fn test_compiler_record_parameter_prefix() -> result<unit> {
         test.equal(record_attributes(false,true,false,declaration,names,extra,"Clone"),target);
         test.equal(record_attributes(false,true,false,declaration,names,[],"Clone"),start + end);
         test.equal(record_attributes(false,true,false,declaration,[],bounds,"Clone"),start + end);
+        ok(())
+    })
+}
+
+// Include omitted and ordinary fields, with empty and bounded records.
+fn test_compiler_record_writer() -> result<unit> {
+    let traits = ["rv_T: Clone", "const rv_N: usize",
+                  "rv_S: Clone + rustv_modules::serde::Serialize + rustv_modules::serde::de::DeserializeOwned"];
+    let names = ["rv_T", "rv_N", "rv_S"];
+    let declaration = "<" + text_join(traits, ",") + ">";
+    let applied = "<" + text_join(names, ",") + ">";
+    trials(|n| {
+        let count = n % 15;
+        let mut fields = list<(text,bool)>();
+        let mut size = int_text(count);
+        let mut writes = "";
+        for i in 0..count {
+            let name = "v" + int_text(i);
+            let omit = draw(n,i) % 2 == 0;
+            push(fields,(name,omit));
+            if omit {
+                text_append(size, " - usize::from(self.p_" + name + ".is_none())");
+                text_append(writes, "if self.p_" + name + ".is_none() { record.skip_field(\"" + name + "\")?; } else { ");
+            }
+            text_append(writes, "record.serialize_field(\"" + name + "\",&self.p_" + name + ")?; ");
+            if omit { text_append(writes, "} "); }
+        }
+        let code = render_record_writer("A", declaration, applied, names, traits, fields);
+        let bound = "rv_T: rustv_modules::serde::Serialize";
+        test.equal(record_bounds(names,traits,true),bound);
+        test.equal(record_bounds(names,[],true),"");
+        test.expect(text_contains(code, " for rv_A" + applied + " where " + bound + " {"),"writer bounds");
+        let output = "record = output.serialize_struct(\"rv_A\"," + size + ")?; " + writes + "record.end()";
+        test.expect(text_contains(code,output),"size and field order");
+        let plain = render_record_writer("B", "", "", [], [], []);
+        test.expect(text_contains(plain," for rv_B {") && text_contains(plain,"let record = "),"empty object");
         ok(())
     })
 }

@@ -46,6 +46,23 @@ fn main() -> result<unit> {
 }
 '''
 
+WRITERS = r"""use std json;
+use std csv;
+json struct Empty();
+type Tag = option<text>;
+json sparse struct Data<S: json, T>(alias("old") Tag first, S data, option<T> last);
+csv struct Row<T>(T value);
+fn main() -> result<unit> {
+    let data: Data<Empty,int> = json.decode("{\"old\":null,\"data\":{}}")?;
+    let row: Row<text> = json.decode("{\"value\":\"ok\"}")?;
+    print(json.encode_record(data)?);
+    print(json.encode_record(Data(some("x"),row,some(7)))?);
+    ok(())
+}
+"""
+WRITTEN = '{"data":{}}\n{"first":"x","data":{"value":"ok"},"last":7}\n'
+
+
 with TemporaryDirectory(prefix="RustV old records ") as tmp:
     work = Path(tmp)
     project = work / "app"
@@ -53,7 +70,17 @@ with TemporaryDirectory(prefix="RustV old records ") as tmp:
     (project / "records.rv").write_text(LIB, encoding="utf-8")
     (project / "main.rv").write_text(APP, encoding="utf-8")
     (work / "old.csv").write_bytes(b"rh\n0\n72\n")
+    records = work / "records.rv"
+    records.write_text(WRITERS, encoding="utf-8")
+    writers = []
     for driver in STAGES:
+        assert run(work, records, driver) == WRITTEN
+        host = work / "records.rs"
+        subprocess.run([driver, "emit-module", records, "-o", host], check=True, timeout=60)
+        generated = host.read_text(encoding="utf-8")
+        assert generated.count(" serde::Serialize for rv_") == 3
+        assert "skip_serializing_if" not in generated
+        writers.append(generated)
         source = work / "invalid.rv"
         for declaration, message in ERRORS:
             source.write_text(f"use std csv;\nuse std json;\n{declaration}\nfn main() {{}}\n", encoding="utf-8")
@@ -66,5 +93,7 @@ with TemporaryDirectory(prefix="RustV old records ") as tmp:
         subprocess.run([app], check=True, cwd=work, timeout=30)
         assert (work / "new.csv").read_bytes() == b"humidity_pct,calibrated\n0,9\n72,9\n"
         (work / "new.csv").unlink()
+
+    assert len(set(writers)) == 1
 
 print("JSON and CSV migrations, schema diagnostics and streaming upgrade passed")

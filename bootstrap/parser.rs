@@ -389,6 +389,41 @@ impl TypeParameters {
     }
 }
 
+#[cfg(not(rv_scanner))]
+impl TypeParameters {
+    fn record_bounds(&self, writing: bool) -> String {
+        let bound = if writing { "Serialize" } else { "Deserialize<'de>" };
+        self.names.iter().zip(&self.bounds)
+            .filter(|(_, bound)| !bound.contains("::DeserializeOwned") && !bound.starts_with("const "))
+            .map(|(name, _)| format!("{name}: rustv_modules::serde::{bound}"))
+            .collect::<Vec<_>>().join(",")
+    }
+
+    fn record_writer(&self, name: &str, fields: &[(String, bool)]) -> String {
+        let declaration = self.declaration();
+        let applied = self.arguments();
+        let mut out = format!("const _: () = {{ use rustv_modules::serde; use serde::ser::SerializeStruct; impl{declaration} serde::Serialize for rv_{name}{applied}");
+        let bounds = self.record_bounds(true);
+        if !bounds.is_empty() { out.push_str(&format!(" where {bounds}")); }
+        out.push_str(" { fn serialize<S: serde::Serializer>(&self, output: S) -> ::std::result::Result<S::Ok,S::Error> { let ");
+        if !fields.is_empty() { out.push_str("mut "); }
+        out.push_str(&format!("record = output.serialize_struct(\"rv_{name}\",{}", fields.len()));
+        for (field, omit) in fields {
+            if *omit { out.push_str(&format!(" - usize::from(self.p_{field}.is_none())")); }
+        }
+        out.push_str(")?; ");
+        for (field, omit) in fields {
+            if *omit {
+                out.push_str(&format!("if self.p_{field}.is_none() {{ record.skip_field({field:?})?; }} else {{ "));
+            }
+            out.push_str(&format!("record.serialize_field({field:?},&self.p_{field})?; "));
+            if *omit { out.push_str("} "); }
+        }
+        out.push_str("record.end() } } };\n");
+        out
+    }
+}
+
 pub(super) struct Tokens {
     all: std::sync::Arc<Vec<String>>,
     pos: usize,
@@ -1205,6 +1240,7 @@ impl Parser {
         let mut args = Vec::new();
         let mut init = Vec::new();
         let mut layout_fields = Vec::new();
+        let mut encoded = Vec::new();
         let mut columns = Vec::new();
         let mut cells = BTreeSet::new();
         let mut names = BTreeSet::new();
@@ -1275,19 +1311,21 @@ impl Parser {
                     fallback = helper;
                 }
             }
+            if format.is_some() {
+                encoded.push((field.clone(), sparse && optional));
+            }
             #[cfg(rv_scanner)]
             let rename = if format.is_some() {
                 let old = migration.map(|m| m.aliases.clone()).unwrap_or_default();
                 super::scanner::rv_field_attributes(
-                    field.clone(), sparse && optional, super::scanner::RvList::new(old), fallback.clone(),
+                    field.clone(), super::scanner::RvList::new(old), fallback.clone(),
                 )
             } else {
                 String::new()
             };
             #[cfg(not(rv_scanner))]
             let rename = if format.is_some() {
-                let skip = if sparse && optional { ", skip_serializing_if = \"Option::is_none\"" } else { "" };
-                format!("#[serde(rename = {:?}{skip}{attr})] ", field)
+                format!("#[serde(rename = {:?}{attr})] ", field)
             } else {
                 String::new()
             };
@@ -1319,6 +1357,21 @@ impl Parser {
         if let Some(abi) = abi {
             abi.record(&name, layout_fields)?;
         }
+        let writer = if format.is_some() {
+            #[cfg(rv_scanner)]
+            {
+                super::scanner::rv_render_record_writer(
+                    name.clone(), declaration.clone(), applied.clone(),
+                    super::scanner::RvList::new(parameters.names.clone()),
+                    super::scanner::RvList::new(parameters.bounds.clone()),
+                    super::scanner::RvList::new(encoded),
+                )
+            }
+            #[cfg(not(rv_scanner))]
+            { parameters.record_writer(&name, &encoded) }
+        } else {
+            String::new()
+        };
         #[cfg(rv_scanner)]
         let attrs = super::scanner::rv_record_attributes(
             layout, format.is_some(), rules.strict, declaration.clone(),
@@ -1333,16 +1386,13 @@ impl Parser {
                 // DeserializeOwned already covers every input lifetime. Asking
                 // Serde to infer a second bound on the same parameter is ambiguous.
                 let extra = if declaration.contains("::DeserializeOwned") {
-                    let bounds = parameters.names.iter().zip(&parameters.bounds)
-                        .filter(|(_, bound)| !bound.contains("::DeserializeOwned") && !bound.starts_with("const "))
-                        .map(|(name, _)| format!("{name}: rustv_modules::serde::Deserialize<'de>"))
-                        .collect::<Vec<_>>().join(",");
+                    let bounds = parameters.record_bounds(false);
                     format!(", bound(deserialize = {bounds:?})")
                 } else {
                     String::new()
                 };
                 let strict = if rules.strict { ", deny_unknown_fields" } else { "" };
-                format!("#[derive(rustv_modules::serde::Serialize,rustv_modules::serde::Deserialize)] #[serde(crate = \"rustv_modules::serde\"{extra}{strict})] ")
+                format!("#[derive(rustv_modules::serde::Deserialize)] #[serde(crate = \"rustv_modules::serde\"{extra}{strict})] ")
             } else {
                 String::new()
             };
@@ -1416,7 +1466,7 @@ impl Parser {
         #[cfg(not(rv_scanner))]
         let record = format!("{attrs}pub struct rv_{name}{declaration} {{ {} }}\n {visibility} {prefix}fn rv_{name}{declaration}({}) -> rv_{name}{applied} {{ rv_{name} {{ {} }} }}\n",
             fields.join(","), args.join(","), init.join(","));
-        Ok(record + &schema + &defaults)
+        Ok(record + &writer + &schema + &defaults)
     }
 
     fn enumeration(&mut self, data: DataProperties) -> Result<String> {

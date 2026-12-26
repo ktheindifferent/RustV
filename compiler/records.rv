@@ -102,30 +102,60 @@ fn render_enum(text name, text declaration, text traits, list<text> variants) ->
         " { ", text_join(variants, ", "), " }\n"], "")
 }
 
-// Serde must infer each lifetime bound once. An explicit json constraint
-// already covers all input lifetimes. Const parameters are never types.
+// A json bound already covers both directions. Pair names with bounds
+// by position and never attach a serialization trait to a const parameter.
+fn record_bounds(list<text> names, list<text> bounds, bool writing) -> text {
+    let constraint = if writing { ": rustv_modules::serde::Serialize" }
+                     else { ": rustv_modules::serde::Deserialize<'de>" };
+    let mut extra = list<text>();
+    for i, name in names {
+        if i >= list_len(bounds) { break; }
+        if utf8.starts_with(bounds[i], "const ") || text_contains(bounds[i], "::DeserializeOwned") {
+            continue;
+        }
+        push(extra, name + constraint);
+    }
+    text_join(extra, ",")
+}
+
+// Keep the host's struct protocol, including its exact size hint and a
+// skip notification for an omitted sparse field. Only emit current names.
+fn render_record_writer(text name, text declaration, text applied,
+                        list<text> names, list<text> bounds, list<(text, bool)> fields) -> text {
+    let extra = record_bounds(names, bounds, true);
+    let mut out = text_join(["const _: () = { use rustv_modules::serde; use serde::ser::SerializeStruct; impl",
+        declaration, " serde::Serialize for rv_", name, applied], "");
+    if extra != "" { text_append(out, " where " + extra); }
+    text_append(out, " { fn serialize<S: serde::Serializer>(&self, output: S) -> ::std::result::Result<S::Ok,S::Error> { let ");
+    if list_len(fields) != 0 { text_append(out, "mut "); }
+    text_append(out, "record = output.serialize_struct(\"rv_" + name + "\"," + int_text(list_len(fields)));
+    for field in fields {
+        if field.1 { text_append(out, " - usize::from(self.p_" + field.0 + ".is_none())"); }
+    }
+    text_append(out, ")?; ");
+    for field in fields {
+        let key = "\"" + field.0 + "\"";
+        if field.1 {
+            text_append(out, "if self.p_" + field.0 + ".is_none() { record.skip_field(" + key + ")?; } else { ");
+        }
+        text_append(out, "record.serialize_field(" + key + ",&self.p_" + field.0 + ")?; ");
+        if field.1 { text_append(out, "} "); }
+    }
+    text_append(out, "record.end() } } };\n");
+    out
+}
+
 fn record_attributes(bool layout, bool serial, bool strict, text declaration,
                      list<text> names, list<text> bounds, text traits) -> text {
     let mut out = "";
     if layout {
         text_append(out, "#[repr(C)] ");
     } else if serial {
-        text_append(out, "#[derive(rustv_modules::serde::Serialize,rustv_modules::serde::Deserialize)] ");
+        text_append(out, "#[derive(rustv_modules::serde::Deserialize)] ");
         text_append(out, "#[serde(crate = \"rustv_modules::serde\"");
         if text_contains(declaration, "::DeserializeOwned") {
             text_append(out, ", bound(deserialize = \"");
-            let mut comma = false;
-            for i in 0..list_len(names) {
-                // Match the seed's zip if only a prefix has paired metadata.
-                if i >= list_len(bounds) { break; }
-                if text_contains(bounds[i], "::DeserializeOwned") || utf8.starts_with(bounds[i], "const ") {
-                    continue;
-                }
-                if comma { text_append(out, ","); }
-                text_append(out, names[i]);
-                text_append(out, ": rustv_modules::serde::Deserialize<'de>");
-                comma = true;
-            }
+            text_append(out, record_bounds(names, bounds, false));
             text_append(out, "\")");
         }
         if strict { text_append(out, ", deny_unknown_fields"); }
@@ -139,11 +169,10 @@ fn record_attributes(bool layout, bool serial, bool strict, text declaration,
 
 // Fields and generated helpers are identifiers. Alias strings arrive as
 // checked literal tokens, including their quotes and escape sequences.
-fn field_attributes(text name, bool omit, list<text> aliases, text helper) -> text {
+fn field_attributes(text name, list<text> aliases, text helper) -> text {
     let mut out = "#[serde(rename = \"";
     text_append(out, name);
     text_append(out, "\"");
-    if omit { text_append(out, ", skip_serializing_if = \"Option::is_none\""); }
     for alias in aliases {
         text_append(out, ", alias = ");
         text_append(out, alias);
