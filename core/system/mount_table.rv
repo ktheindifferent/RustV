@@ -1,0 +1,103 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Linux mountinfo uses a text filesystem type, but may contain arbitrary
+// native bytes in each of the three paths.
+use std bytes as buf;
+use std encoding;
+
+struct _MountInfo(int id, int parent, int major, int minor, bytes root,
+                  bytes target, text kind, bytes source);
+
+// Accept unsigned decimal values, including a leading plus. Reject overflow
+// before multiplication so every compiler stage gives the same diagnosis.
+fn _mount_number(bytes line, int first, int stop) -> result<int> {
+    let mut pos = first;
+    if pos < stop && byte_at(line,pos) == 43 { pos += 1; }
+    if pos == stop { return err("invalid mountinfo number"); }
+    let mut value = 0;
+    while pos < stop {
+        let c = byte_at(line,pos);
+        if c < 48 || c > 57 { return err("invalid mountinfo number"); }
+        let digit = c-48;
+        if value > (18446744073709551615-digit)/10 { return err("invalid mountinfo number"); }
+        value = value*10 + digit;
+        pos += 1;
+    }
+    ok(value)
+}
+
+// Only the four escapes used by procfs have special meaning. A literal
+// backslash produced here cannot start a second escape.
+fn _mount_escape(int a, int b, int c) -> option<int> {
+    if a == 48 {
+        if b == 52 && c == 48 { return some(32); }
+        if b == 49 && c == 49 { return some(9); }
+        if b == 49 && c == 50 { return some(10); }
+    }
+    if a == 49 && b == 51 && c == 52 { return some(92); }
+    none()
+}
+
+// Compact each field in place after the first escape. Leave malformed and
+// incomplete escapes byte-for-byte intact.
+fn _mount_path(bytes line, (int,int) span) -> bytes {
+    let (start,stop) = span;
+    let mut field = line[start..stop];
+    let size = buf.len(field);
+    let mut read = 0;
+    let mut write = 0;
+    while read < size {
+        let c = byte_at(field,read);
+        if c == 92 && size-read >= 4 {
+            if let some(value) = _mount_escape(byte_at(field,read+1),byte_at(field,read+2),byte_at(field,read+3)) {
+                field[write] = value;
+                read += 4;
+                write += 1;
+                continue;
+            }
+        }
+        if write != read { field[write] = c; }
+        read += 1;
+        write += 1;
+    }
+    if write == size { return field; }
+    field[0..write]
+}
+
+// Store only the six fixed fields and the three after the separator.
+// Optional mount tags can vary across kernel versions.
+fn _mount_record(bytes line) -> result<_MountInfo> {
+    let mut fields = list<(int,int)>();
+    let mut past = false;
+    let size = buf.len(line);
+    let mut start = 0;
+    while start <= size {
+        let mut stop = start;
+        while stop < size && byte_at(line,stop) != 32 { stop += 1; }
+        if list_len(fields) < 6 || past {
+            if list_len(fields) == 9 { return err("incomplete mountinfo record"); }
+            push(fields,(start,stop));
+        } else if stop == start+1 && byte_at(line,start) == 45 {
+            past = true;
+        }
+        start = stop+1;
+    }
+    if !past { return err("missing mountinfo separator"); }
+    if list_len(fields) != 9 { return err("incomplete mountinfo record"); }
+    let (first,end) = fields[2];
+    let mut colon = first;
+    while colon < end && byte_at(line,colon) != 58 { colon += 1; }
+    if colon == end { return err("invalid device number"); }
+    let (a,b) = fields[0];
+    let id = _mount_number(line,a,b)?;
+    let (c,d) = fields[1];
+    let parent = _mount_number(line,c,d)?;
+    let major = _mount_number(line,first,colon)?;
+    let minor = _mount_number(line,colon+1,end)?;
+    let (kind_start,kind_stop) = fields[6];
+    let raw = line[kind_start..kind_stop];
+    if let ok(kind) = encoding.text(raw) {
+        return ok(_MountInfo(id,parent,major,minor,_mount_path(line,fields[3]),
+                             _mount_path(line,fields[4]),kind,_mount_path(line,fields[7])));
+    }
+    err("invalid filesystem type")
+}

@@ -433,6 +433,8 @@ check-bootstrap: compiler build/rustv2 build/sdl_slices.rs build/sound.rs build/
 	cmp build/volume_roots.rs build/volume_roots-stage2.rs
 	build/rustv2 emit-sync core/system/clock_state.rv -o build/clock_state-stage2.rs
 	cmp build/clock_state.rs build/clock_state-stage2.rs
+	build/rustv2 emit-sync core/system/mount_table.rv -o build/mount_table-stage2.rs
+	cmp build/mount_table.rs build/mount_table-stage2.rs
 	build/rustv2 emit-sync core/system/pressure_scope.rv -o build/pressure_scope-stage2.rs
 	cmp build/pressure_scope.rs build/pressure_scope-stage2.rs
 	build/rustv2 emit-sync core/database/sqlite_policy.rv -o build/sqlite_policy-stage2.rs

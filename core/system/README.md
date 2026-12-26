@@ -18,6 +18,9 @@ Use the clipboard and notifications. Import with `use std system;`.
 [`host_counters.rv`](host_counters.rv) checks memory, CPU time and processor
 topology for [host metrics](../../stdlib/packages/host_metrics/).
 
+[`mount_table.rv`](mount_table.rv) parses Linux mountinfo records for
+`mounts()` and volume metrics, retaining native path bytes.
+
 [`volume_roots.rv`](volume_roots.rv) selects local candidates for
 [volume metrics](../../stdlib/packages/volume_metrics/).
 
@@ -35,6 +38,7 @@ Run from the repository root after building stage 2.
 ```sh
 python3 tools/contracts.py stdlib.system --stage 2
 python3 tools/contracts.py stdlib.pressure_scope --stage 2
+python3 tools/contracts.py stdlib.mount_table --stage 2
 python3 tools/contracts.py stdlib.clock_state --stage 2
 python3 tools/contracts.py stdlib.volume_roots --stage 2
 python3 tools/contracts.py stdlib.host_counters --stage 2

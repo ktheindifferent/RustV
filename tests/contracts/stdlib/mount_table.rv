@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std bytes as buf;
+use std encoding;
+use std test;
+
+fn test_mount_fields() -> result<unit> {
+    trials(|n| {
+        let value = int_text(n);
+        let mut row = "+" + value + " 0 001:" + value + " /root / rw";
+        for i in 0..n%24 { row += " tag:"+int_text(i); }
+        let record = _mount_record(encoding.bytes(row+" - ext4 /dev/name rw"))?;
+        test.equal(record.id,n);
+        test.equal(record.parent,0);
+        test.equal(record.major,1);
+        test.equal(record.minor,n);
+        test.equal(record.root,b"/root");
+        test.equal(record.target,b"/");
+        test.equal(record.kind,"ext4");
+        test.equal(record.source,b"/dev/name");
+        let max = _mount_record(b"18446744073709551615 3 0:0 / / rw - nfs - ro")?;
+        test.equal(max.id,18446744073709551615);
+        test.equal(max.source,b"-");
+        ok(())
+    })
+}
+
+fn test_mount_bytes() -> result<unit> {
+    trials(|n| {
+        let raw = option_unwrap_or(buf.from_octets([128+n%128]),b"");
+        let line = buf.join([b"1 0 8:1 /\\040\\011\\012\\134 /",raw,b"\\040x rw - ext4 /\\134040\\x\\12 rw"],b"");
+        let record = _mount_record(line)?;
+        test.equal(record.root,hex"2f20090a5c");
+        test.equal(record.target,buf.join([b"/",raw,b" x"],b""));
+        test.equal(record.source,b"/\\040\\x\\12");
+        test.equal(_mount_path(b"\\000\\057\\r\\",(0,11)),b"\\000\\057\\r\\");
+        ok(())
+    })
+}
+
+fn test_mount_errors() -> result<unit> {
+    trials(|n| {
+        let prefix = int_text(n);
+        for tail in [""," 1 3:4 / / rw"," 1 3:4 / / rw -"," 1 3:4 / / rw - ext4 root",
+                     " 1 3:4 / / rw - ext4 root rw extra"," 1 3 / / rw - x s o"," 1 :4 / / rw - x s o",
+                     " 1 0:0:0 / / rw - x s o"," + 0:0 / / rw - x s o"," -1 0:0 / / rw - x s o",
+                     " 18446744073709551616 1:2 / / rw - x s o"] {
+            test.expect(is_err(_mount_record(encoding.bytes(prefix+tail))),"invalid mountinfo");
+        }
+        let line = buf.join([b"1 2 3:4 / / ro - ",hex"ff",b" root ro"],b"");
+        if let err(reason) = _mount_record(line) { test.equal(reason,"invalid filesystem type"); }
+        else { return err("invalid filesystem type accepted"); }
+        ok(())
+    })
+}

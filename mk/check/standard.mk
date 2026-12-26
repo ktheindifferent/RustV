@@ -1,6 +1,12 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Standard library and SDK conformance.
 
+.PHONY: check-local-http-package
+check-local-http-package: build/vendor.toml $(CORE_MODULES) $(SDK_SUPPORT)
+	RUSTV_CORE_DIR="$(abspath build)" RUSTV_GLOB_RS="$(abspath build/glob.rs)" \
+	    RUSTV_TIME_RS="$(abspath build/time.rs)" cargo test --locked --offline --config build/vendor.toml \
+	    --manifest-path stdlib/Cargo.toml --target-dir build/cargo -p local_http
+
 .PHONY: check-standard check-interop
 check-standard: compiler build/rustv0 build/rustv2 build/sdl_slices.rs
 	python3 tests/stages/seeded.py

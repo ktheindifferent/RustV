@@ -50,7 +50,8 @@ the [sample](../tests/programs/packages/host_metrics.rv). It checks ranges witho
 printing machine data.
 
 ```sh
-cargo test --manifest-path stdlib/Cargo.toml --locked -p host_metrics
+make build/host_counters.rs build/vendor.toml
+RUSTV_CORE_DIR="$PWD/build" cargo test --manifest-path stdlib/Cargo.toml --locked --offline --config build/vendor.toml --target-dir build/cargo -p host_metrics
 "$SDK/rustv1" build tests/programs/packages/host_metrics.rv -o build/host-metrics
 build/host-metrics
 ```

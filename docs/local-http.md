@@ -53,7 +53,7 @@ fn main() -> result<unit> {
 Run the package tests and then the end-to-end fixture with a native kit.
 
 ```sh
-cargo test --locked --manifest-path stdlib/Cargo.toml -p local_http
+make check-local-http-package
 python3 tests/library/local_http.py build/kit/rustv0 build/kit/rustv1
 ```
 

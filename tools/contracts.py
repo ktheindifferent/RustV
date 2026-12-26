@@ -186,6 +186,7 @@ COMPANIONS = {
     "stdlib.host_counters": ("host_counters",),
     "stdlib.volume_roots": ("volume_roots",),
     "stdlib.clock_state": ("clock_state",),
+    "stdlib.mount_table": ("mount_table",),
     "stdlib.pressure_scope": ("pressure_scope",),
     "stdlib.sqlite": ("sqlite_policy",),
     "stdlib.state_files": ("json_string", "json_scan", "json_raw", "json_typed",

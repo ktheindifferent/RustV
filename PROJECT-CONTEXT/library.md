@@ -834,7 +834,7 @@ The [calendar formatter](migration.md#timestamps) is generated before
 building the native package. Exercise it and the worker with
 
 ```sh
-make build/file_time.rs build/vendor.toml
+make build/mount_table.rs build/file_time.rs build/vendor.toml
 RUSTV_CORE_DIR="$PWD/build" cargo test --locked --offline --config build/vendor.toml --manifest-path stdlib/Cargo.toml --target-dir build/cargo -p file_metadata
 ```
 
@@ -897,7 +897,7 @@ validates counter statuses and limits overlapping calls. The [PDH adapter](../st
 owns the query and uses fixed English counter paths. See the [package guide](../docs/api/windows_metrics.md)
 for units and timeout behavior.
 
-After preparing the vendor mirror, run `cargo test --locked --offline --config build/vendor.toml --manifest-path stdlib/Cargo.toml --target-dir build/cargo -p windows_metrics`
+After preparing the vendor mirror, run `make build/mount_table.rs` then `RUSTV_CORE_DIR="$PWD/build" cargo test --locked --offline --config build/vendor.toml --manifest-path stdlib/Cargo.toml --target-dir build/cargo -p windows_metrics`
 for platform-independent query fixtures and the current host check.
 Compile `tests/programs/packages/windows_metrics.rv` with both portable drivers. It covers
 all eight group selections and reports how many yielded data. Only a
@@ -914,7 +914,7 @@ membership, decodes escaped mount paths once and ranks at most sixteen roots
 from the first 4,096 rows. Add a large member suffix only to retained paths.
 The [worker](../stdlib/packages/pressure_metrics/scope.rs) checks both sides
 of a sample for membership changes. Run `python3 tools/contracts.py stdlib.pressure_scope`
-and `make build/pressure_scope.rs` before testing the host package. The native reader only
+and `make build/pressure_scope.rs build/mount_table.rs` before testing the host package. The native reader only
 uses `rustix` to open fixed files relative to the selected directory and verify
 the filesystem at both ends. `pressure_metrics` forbids unsafe code. Linux
 exports the cgroup v2 filesystem identifier in `linux/magic.h`. The receipt
@@ -952,7 +952,7 @@ changing the declarations. Check the actual binding on all intended targets.
 with `fs.copy_tree`. Bound each batch, preserve native paths and report
 links without following them. On Unix, trim trailing separators
 before validating or traversing a root, so a link spelled with a slash is rejected.
-Run `make build/tree_walk.rs build/vendor.toml` and
+Run `make build/mount_table.rs build/tree_walk.rs build/vendor.toml` and
 `RUSTV_CORE_DIR="$PWD/build" cargo test --locked
 --offline --config build/vendor.toml --manifest-path stdlib/Cargo.toml
 --target-dir build/cargo -p directory_tree`, then build the manual and check
@@ -984,7 +984,7 @@ permissions, replacement entries and links back to moved originals.
 Replacement writers such as
 `fs.replace_text` and `io.stage`/`io.commit` install a new file, so a `File`
 handle skips cleanup. Use a path inside a retained `Directory`.
-Run `make build/file_identity.rs build/vendor.toml` and
+Run `make build/mount_table.rs build/file_identity.rs build/vendor.toml` and
 `RUSTV_CORE_DIR="$PWD/build" cargo test --locked --offline
 --config build/vendor.toml --manifest-path stdlib/Cargo.toml --target-dir
 build/cargo -p rustv_temp -p temp_space`, then check the
@@ -1022,8 +1022,19 @@ Run `python3 tests/compiler/test_runner.py` and, after
 
 [The package](../stdlib/packages/volume_metrics/lib.rs) returns native paths
 for the existing `space_with_timeout` call. Enumeration runs on the SDK worker
-pool and never probes capacity. Linux reuses the mount table parser in
-`bootstrap/system.rs`. macOS uses the cached local mount table. Windows
+pool and never probes capacity. Linux shares the RustV parser in
+[`core/system/mount_table.rv`](../core/system/mount_table.rv) with `mounts()`.
+The reader in `bootstrap/system.rs` passes each line as bytes and converts
+only the decoded path fields into native paths. Optional tags take constant
+extra space. Run `python3 tools/contracts.py stdlib.mount_table`. To compile
+`rustv_std` or one of its dependents with Cargo on Linux, generate
+`make build/mount_table.rs` first and set `RUSTV_CORE_DIR="$PWD/build"`.
+The SDK builders already do this, including the small native kit. Test the
+native path conversion with `cargo test --manifest-path stdlib/Cargo.toml --target-dir build/cargo -p rustv_std mount_preserves_each_native_path` using that environment.
+Use `make check-local-http-package` for the loopback server, which also
+needs the generated time and glob modules.
+
+macOS uses the cached local mount table. Windows
 selects fixed and RAM drives without opening removable media. Keep the
 filter flag when excluding paths so callers can distinguish a subset from
 the full table. See [the public contract](../docs/api/volume_metrics.md).
@@ -1033,7 +1044,7 @@ paths, including non-Unicode names. A duplicate omits every Linux layer
 at that path and rejects the whole macOS mount list. Pass the assigned
 Windows drive mask to the RustV walker before querying drive types.
 Run `python3 tools/contracts.py stdlib.volume_roots` on any host and
-`make build/volume_roots.rs` before the package tests.
+`make build/volume_roots.rs build/mount_table.rs` before the package tests.
 
 Test with `RUSTV_CORE_DIR="$PWD/build" cargo test --locked --offline --config build/vendor.toml --manifest-path stdlib/Cargo.toml --target-dir build/cargo -p volume_metrics`.
 Check `tests/programs/packages/volume_metrics.rv` with both installed SDK drivers for each
@@ -1083,7 +1094,7 @@ walk actual records and decode the DEFLATE bodies. Keep the input and
 output budgets independent. A repetitive member can fit after compression
 even when its input already exceeds the limit.
 
-Use `make build/zip_writer.rs build/compression.rs` before a standalone
+Use `make build/mount_table.rs build/zip_writer.rs build/compression.rs` before a standalone
 Cargo test. Run `RUSTV_CORE_DIR="$PWD/build" cargo test --offline --locked --config build/vendor.toml --manifest-path stdlib/Cargo.toml --target-dir build/cargo -p zip_writer`
 for synthetic 64-bit fields, limits and names. Run
 `python3 tests/sdk/zip_writer.py KIT` to verify both drivers, Python

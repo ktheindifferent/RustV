@@ -23,66 +23,38 @@ pub struct RvSpace {
 }
 
 #[cfg(target_os = "linux")]
-fn mount_path(raw: &[u8]) -> PathBuf {
-    use std::os::unix::ffi::OsStringExt;
-    let mut path = Vec::with_capacity(raw.len());
-    let mut i = 0;
-    while i < raw.len() {
-        if raw[i] == b'\\' && i + 4 <= raw.len() {
-            let escaped = match &raw[i + 1..i + 4] {
-                b"040" => Some(b' '),
-                b"011" => Some(b'\t'),
-                b"012" => Some(b'\n'),
-                b"134" => Some(b'\\'),
-                _ => None,
-            };
-            if let Some(ch) = escaped {
-                path.push(ch);
-                i += 4;
-                continue;
-            }
-        }
-        path.push(raw[i]);
-        i += 1;
-    }
-    PathBuf::from(std::ffi::OsString::from_vec(path))
+mod mount_table {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/mount_table.rs"));
 }
 
 #[cfg(target_os = "linux")]
-fn parse_mount(line: &[u8]) -> Result<RvMount, String> {
-    let f: Vec<_> = line.split(|&b| b == b' ').collect();
-    let sep = f
-        .iter()
-        .enumerate()
-        .skip(6)
-        .find(|(_, v)| **v == b"-")
-        .map(|(i, _)| i)
-        .ok_or("missing mountinfo separator")?;
-    if f.len() != sep + 4 {
-        return Err("incomplete mountinfo record".into());
-    }
-    let number = |b: &[u8]| {
-        std::str::from_utf8(b)
-            .ok()
-            .and_then(|s| s.parse::<u64>().ok())
-            .ok_or("invalid mountinfo number")
-    };
-    let colon = f[2]
-        .iter()
-        .position(|&b| b == b':')
-        .ok_or("invalid device number")?;
+fn parse_mount(line: Vec<u8>) -> Result<RvMount, String> {
+    use std::os::unix::ffi::OsStrExt;
+    let row = mount_table::rustv::rv__mount_record(line.into())?;
+    let path = |name: &[u8]| PathBuf::from(std::ffi::OsStr::from_bytes(name));
     Ok(RvMount {
-        p_id: number(f[0])?,
-        p_parent: number(f[1])?,
-        p_major: number(&f[2][..colon])?,
-        p_minor: number(&f[2][colon + 1..])?,
-        p_root: mount_path(f[3]),
-        p_target: mount_path(f[4]),
-        p_kind: std::str::from_utf8(f[sep + 1])
-            .map_err(|_| "invalid filesystem type")?
-            .into(),
-        p_source: mount_path(f[sep + 2]),
+        p_id: row.p_id,
+        p_parent: row.p_parent,
+        p_major: row.p_major,
+        p_minor: row.p_minor,
+        p_root: path(&row.p_root),
+        p_target: path(&row.p_target),
+        p_kind: row.p_kind,
+        p_source: path(&row.p_source),
     })
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn mount_preserves_each_native_path() {
+    use std::os::unix::ffi::OsStrExt;
+    let raw = b"18 3 8:2 /\xff /a\\040\xfe rw shared:5 - ext4 /\\134040\xfd rw";
+    let entry = parse_mount(raw.to_vec()).unwrap();
+    assert_eq!((entry.p_id, entry.p_parent, entry.p_major, entry.p_minor), (18, 3, 8, 2));
+    assert_eq!(entry.p_root.as_os_str().as_bytes(), b"/\xff");
+    assert_eq!(entry.p_target.as_os_str().as_bytes(), b"/a \xfe");
+    assert_eq!(entry.p_source.as_os_str().as_bytes(), b"/\\040\xfd");
+    assert_eq!(entry.p_kind, "ext4");
 }
 
 pub async fn rv_mounts() -> Result<RvList<RvMount>, String> {
@@ -93,7 +65,7 @@ pub async fn rv_mounts() -> Result<RvList<RvMount>, String> {
             let f = std::fs::File::open("/proc/self/mountinfo").map_err(|e| e.to_string())?;
             let mut mounts = Vec::new();
             for line in std::io::BufReader::new(f).split(b'\n') {
-                mounts.push(parse_mount(&line.map_err(|e| e.to_string())?)?);
+                mounts.push(parse_mount(line.map_err(|e| e.to_string())?)?);
             }
             Ok(RvList::new(mounts))
         })
