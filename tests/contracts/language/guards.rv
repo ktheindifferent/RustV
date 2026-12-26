@@ -170,3 +170,66 @@ fn test_language_checked_failures() -> result<unit> {
         require_guard(op, n, diagnostic)
     })
 }
+
+// A later operand must not run after an earlier checked operation fails.
+// Use observable calls so a duplicate or a reordered read cannot hide
+// behind an otherwise correct result.
+fn guard_operand(int index, int value) -> int {
+    print(f"operand {index}");
+    value
+}
+
+fn guard_expression(int n) {
+    let kind = n%9;
+    let d = 1 + draw(n,0)%(MAX_INT/2);
+    let base = if kind == 5 || kind == 8 { 0 }
+        else if kind == 3 { MAX_INT-d+1 } else { MAX_INT-d };
+    let a = if kind == 1 || kind == 7 { 1<<63 } else { d };
+    let divisor = if kind == 2 || kind == 7 { 0 } else { 2 };
+    let tail = if kind == 5 { d+1 } else { d };
+    let modulus = if kind == 4 { 0 } else { d+2 };
+    let last = if kind == 8 { 0 } else if kind == 6 { d+1 } else { d };
+    let result = guard_operand(0,base) + guard_operand(1,a) * guard_operand(2,2)
+        / guard_operand(3,divisor) - guard_operand(4,tail) % guard_operand(5,modulus)
+        + guard_operand(6,last);
+    print(f"answer {result}");
+}
+
+fn test_language_arithmetic_guards() -> result<unit> {
+    let argv = args();
+    if list_len(argv) == 1 {
+        guard_expression(parse_int(path_text(argv[0])?)?);
+        return ok(());
+    }
+    trials(|n| {
+        // Normally 2*d / 2 and d % (d+2) cancel. In case 7 both
+        // multiplication and division would fail. Only the first runs.
+        let (count,issue) = match n%9 {
+            1 | 7 { (3,"overflow") }
+            2 { (4,"divide by zero") }
+            3 { (4,"overflow") }
+            4 { (6,"remainder") }
+            5 { (6,"overflow") }
+            6 { (7,"overflow") }
+            _ { (7,"") }
+        };
+        let child = process.start_self([path(int_text(n))])?;
+        let mut lines = list<text>();
+        let mut visits = list<text>();
+        while let some(line) = process.next_line(child)? {
+            if text.starts_with(line,"operand ") { push(visits,line); }
+            push(lines,line);
+        }
+        let status = process.finish(child)?;
+        test.equal(visits,[for i in 0..count { f"operand {i}" }]);
+        let output = text_join(lines,"\n");
+        if issue == "" {
+            let value = if n%9 == 0 { MAX_INT } else { 0 };
+            test.equal(status,0);
+            test.equal(lines,[..visits,f"answer {value}"]);
+        } else if status != 101 || !text_contains(output,issue) || text_contains(output,"answer ") {
+            return err(f"expected {issue}, got exit {status}, {output}");
+        }
+        ok(())
+    })
+}

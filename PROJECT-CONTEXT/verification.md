@@ -2589,6 +2589,13 @@ prelude. Check accepted UTF-8 and rejection separately. The embedded
 decoder uses a fixed error while the native one reports a byte position.
 Run `python3 tools/contracts.py stdlib.adapters --cases 2048`.
 
+Run `python3 tools/contracts.py language.guards --stage 2 --from-input 0 --cases 9`.
+In `test_language_arithmetic_guards`, compare each child's ordered operand
+markers with the exact prefix for its first arithmetic error. Input 7
+would also divide by zero if evaluation continued after multiplication
+overflowed. Keep both calculations dynamic. Cases 0 and 8 complete all
+seven reads and return the largest and smallest unsigned results.
+
 The [guard cases](../tests/contracts/language/guards.rv) use
 `process.start_self` to exercise checked failures. Require both the
 diagnostic and exit code, with valid control runs for the same operations.

@@ -1240,6 +1240,12 @@ which operands overflow a generic eight-bit addition. Each check requires
 the expected exit status and diagnostic. A crash, timeout or unexpected success fails the
 case. Valid controls must continue normally.
 
+Run `python3 tools/contracts.py language.guards --stage 2 --from-input 0 --cases 9`
+for all nine arithmetic paths. The child prints a marker each time it
+reads an operand. The parent checks the exact order, which reads were
+skipped and whether the expression produced an answer. Replay `7` to
+check that a multiplication overflow prevents the next division.
+
 ## Mutate byte inputs
 
 ```sh
