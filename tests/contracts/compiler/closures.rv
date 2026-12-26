@@ -1,0 +1,61 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_closure_ownership() -> result<unit> {
+    trials(|n| {
+        let arg = "p_x"+int_text(n);
+        let body = "{ "+arg+" }";
+        let name = "let p_saved = Clone::clone(&p_saved); ";
+        let parts = ClosureParts(name,name,"","");
+        let empty = ClosureParts("","","","");
+        let ty = if n%2==0 { "u64" } else { "Vec<T>" };
+        let prefix = "{ "+name+"std::sync::Arc::new(move |"+arg+"| -> ";
+        test.equal(closure_owned(parts,arg,none(),body,true),prefix+"_ "+body+") }");
+        test.equal(closure_render(ClosureStyle::Stored,parts,arg,some(ty),body,true),prefix+ty+" "+body+") }");
+        let future = "std::pin::Pin<Box<dyn std::future::Future<Output="+ty+"> + Send>>";
+        test.equal(closure_owned(parts,arg,some(ty),body,false),
+            "{ "+name+"RvFunction(std::sync::Arc::new(move |"+arg+"| -> "+future+
+            " { "+name+"Box::pin(async move "+body+") })) }");
+        let job = "{ "+name+"move |"+arg+"| { "+name+"async move ";
+        test.equal(closure_render(ClosureStyle::Job,parts,arg,none(),body,false),job+body+" } }");
+        test.equal(closure_render(ClosureStyle::Job,parts,arg,some(ty),body,false),
+            job+"{ let output: "+ty+" = "+body+"; output } } }");
+        let borrowed = ClosureStyle::Borrowed;
+        test.equal(closure_render(borrowed,empty,arg,none(),body,true),"|"+arg+"| "+body);
+        test.equal(closure_render(borrowed,empty,arg,none(),body,false),"async |"+arg+"| "+body);
+        test.equal(closure_render(borrowed,parts,arg,some(ty),body,false),
+            "{ "+name+"async move |"+arg+"| -> "+ty+" "+body+" }");
+        test.equal(closure_render(ClosureStyle::Action,empty,"()",none(),body,false),
+            "{ RvDirect(async move |()| "+body+") }");
+        let loan = ClosureParts(name,"","p_count[mut]=&mut p_count,","p_count,");
+        test.equal(closure_render(ClosureStyle::Action,loan,arg,some(ty),body,false),
+            "{ "+name+"rv_borrow!(p_count[mut]=&mut p_count,=>async move |p_count,"+arg+"| -> "+ty+" "+body+") }");
+        ok(())
+    })
+}
+
+fn test_closure_references() -> result<unit> {
+    trials(|n| {
+        let arity = n%9;
+        let names = [for i in 0..arity { "arg"+int_text(i) }];
+        let types = [for i in 0..arity { if i==0 { "u64" } else { "_" } }];
+        let args = text_join(names,",");
+        let fields = text_join(types,",");
+        let tuple = if arity==0 { "()" } else { "("+args+",)" };
+        let inputs = if arity==0 { "()" } else { "("+fields+",)" };
+        let target = "rv_item"+int_text(n);
+        let call = target+"("+args+")";
+        test.equal(closure_reference(call,names,types,false),
+            "{ let callback: RvFunction<"+inputs+",_> = RvFunction(std::sync::Arc::new(move |"+
+            tuple+"| Box::pin("+call+"))); callback }");
+        test.equal(closure_reference(call,names,types,true),
+            "{ let callback: std::sync::Arc<dyn Fn("+fields+") -> _ + Send + Sync> = "+
+            "std::sync::Arc::new(move |"+args+"| -> _ { "+call+" }); callback }");
+        let start = "{ let __stored = "+target+"; move |"+args+"| __stored";
+        test.equal(closure_forward(target,arity,true),start+"("+args+") }");
+        test.equal(closure_forward(target,arity,false),start+".rv_call("+tuple+") }");
+        test.equal(closure_action(target,arity),
+            "{ let action = "+target+"; RvDirect(async move |"+tuple+"| action("+args+").await) }");
+        ok(())
+    })
+}

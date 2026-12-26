@@ -1,0 +1,70 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A stored value owns snapshots. Jobs copy them per invocation. An
+// action instead lends state for the duration of a single call.
+enum ClosureStyle { Stored, Borrowed, Action, Job }
+struct ClosureParts(text setup, text each, text states, text loans);
+
+// Keep the return annotation on an owned synchronous closure. An async
+// function value names the boxed future and restores each captured local
+// before transferring ownership into the future.
+fn closure_owned(ClosureParts parts, text args, option<text> output, text body, bool synchronous) -> text {
+    let result = if let some(ty) = output { ty } else { "_" };
+    let prefix = "std::sync::Arc::new(move |"+args+"| -> ";
+    if synchronous { return "{ "+parts.setup+prefix+result+" "+body+") }"; }
+    let future = "std::pin::Pin<Box<dyn std::future::Future<Output="+result+"> + Send>>";
+    "{ "+parts.setup+"RvFunction("+prefix+future+" { "+parts.each+"Box::pin(async move "+body+") })) }"
+}
+
+// A job keeps the concrete future type so spawning it requires no second
+// box. A stateful action uses the loan list built at capture time.
+fn closure_render(ClosureStyle style, ClosureParts parts, text args, option<text> output,
+                  text body, bool synchronous) -> text {
+    let annotation = if let some(ty) = output { " -> "+ty } else { "" };
+    match style {
+        ClosureStyle::Stored { closure_owned(parts,args,output,body,synchronous) }
+        ClosureStyle::Job {
+            let mut value = body;
+            if let some(ty) = output { value = "{ let output: "+ty+" = "+body+"; output }"; }
+            "{ "+parts.setup+"move |"+args+"| { "+parts.each+"async move "+value+" } }"
+        }
+        ClosureStyle::Action {
+            let call = "async move |"+parts.loans+args+"|"+annotation+" "+body;
+            if parts.states == "" { return "{ "+parts.setup+"RvDirect("+call+") }"; }
+            "{ "+parts.setup+"rv_borrow!("+parts.states+"=>"+call+") }"
+        }
+        ClosureStyle::Borrowed {
+            let call = "|"+args+"|"+annotation+" "+body;
+            if parts.setup != "" { return "{ "+parts.setup+"async move "+call+" }"; }
+            if synchronous { call } else { "async "+call }
+        }
+    }
+}
+
+// Keep an explicit function binding so inferred output types remain
+// available for field access. Use the original async future directly to
+// avoid borrowing callback arguments across an extra suspension.
+fn closure_reference(text call, list<text> params, list<text> inputs, bool synchronous) -> text {
+    if synchronous {
+        let value = "std::sync::Arc::new(move |"+text_join(params,",")+"| -> _ { "+call+" })";
+        return "{ let callback: std::sync::Arc<dyn Fn("+text_join(inputs,",")+
+            ") -> _ + Send + Sync> = "+value+"; callback }";
+    }
+    "{ let callback: RvFunction<"+tuple_type(inputs)+",_> = RvFunction(std::sync::Arc::new(move |"+
+        tuple_type(params)+"| Box::pin("+call+"))); callback }"
+}
+
+// A forwarded value is evaluated once. Native callbacks accept separate
+// arguments while the function value's asynchronous call takes a tuple.
+fn closure_forward(text value, int arity, bool synchronous) -> text {
+    let names = [for i in 0..arity { "arg"+int_text(i) }];
+    let args = text_join(names,",");
+    let call = if synchronous { "__stored("+args+")" } else { "__stored.rv_call("+tuple_type(names)+")" };
+    "{ let __stored = "+value+"; move |"+args+"| "+call+" }"
+}
+
+// Adapt a direct asynchronous callback to a mutable action.
+fn closure_action(text callback, int arity) -> text {
+    let names = [for i in 0..arity { "arg"+int_text(i) }];
+    "{ let action = "+callback+"; RvDirect(async move |"+tuple_type(names)+"| action("+
+        text_join(names,",")+").await) }"
+}

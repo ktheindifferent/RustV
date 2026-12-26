@@ -6,6 +6,10 @@ use super::{Binding, ClosureMode, Parser, Result, Scope};
 use std::collections::BTreeMap;
 use std::fmt::Write;
 
+#[cfg(rv_scanner)]
+use super::syntax;
+
+#[cfg(not(rv_scanner))]
 fn arguments(n: usize) -> Vec<String> {
     (0..n).map(|i| format!("arg{i}")).collect()
 }
@@ -207,6 +211,7 @@ impl Parser {
         Ok(captures)
     }
 
+    #[cfg(not(rv_scanner))]
     fn owned_function(
         &self, args: &str, body: &str, output: Option<&str>, captures: Captures,
     ) -> String {
@@ -259,16 +264,7 @@ impl Parser {
         } else {
             format!("{target}{suffix}({})", args.join(","))
         };
-        // Use the callee's future directly. A second async block forces
-        // the backend to prove Send across borrowed callback lifetimes.
-        if !self.synchronous {
-            let params = super::tuple_code(params);
-            let inputs = super::tuple_code(inputs);
-            return Ok(format!("{{ let callback: RvFunction<{inputs},_> = RvFunction(std::sync::Arc::new(move |{params}| Box::pin({call}))); callback }}"));
-        }
-        let params = params.join(",");
-        let value = format!("std::sync::Arc::new(move |{params}| -> _ {{ {call} }})");
-        if self.standard.contains("engine") {
+        if self.synchronous && self.standard.contains("engine") {
             // Canvas and Input borrow their host for just one call. Name
             // those types in Fn so each invocation gets fresh lifetimes.
             let graph = &self.declarations.typing.graph;
@@ -282,11 +278,29 @@ impl Parser {
                 }
             }
         }
-        let inputs = inputs.join(",");
-        // A typed binding keeps the inferred output available for field
-        // access, even when the caller gave no annotation. A cast to the
-        // same trait object leaves the result unresolved until too late.
-        Ok(format!("{{ let callback: std::sync::Arc<dyn Fn({inputs}) -> _ + Send + Sync> = {value}; callback }}"))
+        #[cfg(rv_scanner)]
+        {
+            Ok(syntax::rv_closure_reference(
+                call, syntax::RvList::new(params), syntax::RvList::new(inputs), self.synchronous,
+            ))
+        }
+        #[cfg(not(rv_scanner))]
+        {
+            // Use the callee's future directly. A second async block forces
+            // the backend to prove Send across borrowed callback lifetimes.
+            if !self.synchronous {
+                let params = super::tuple_code(params);
+                let inputs = super::tuple_code(inputs);
+                return Ok(format!("{{ let callback: RvFunction<{inputs},_> = RvFunction(std::sync::Arc::new(move |{params}| Box::pin({call}))); callback }}"));
+            }
+            let params = params.join(",");
+            let value = format!("std::sync::Arc::new(move |{params}| -> _ {{ {call} }})");
+            let inputs = inputs.join(",");
+            // A typed binding keeps the inferred output available for field
+            // access, even when the caller gave no annotation. A cast to the
+            // same trait object leaves the result unresolved until too late.
+            Ok(format!("{{ let callback: std::sync::Arc<dyn Fn({inputs}) -> _ + Send + Sync> = {value}; callback }}"))
+        }
     }
 
     pub(super) fn stored_argument(&self, scope: &Scope) -> bool {
@@ -302,11 +316,18 @@ impl Parser {
 
     pub(super) fn forward_value(&mut self, scope: &Scope, arity: usize) -> Result<String> {
         let value = self.expression(scope, 0)?;
-        let names = arguments(arity);
-        let args = names.join(",");
-        let call = if self.synchronous { format!("__stored({args})") }
-            else { format!("__stored.rv_call({})", super::tuple_code(names)) };
-        Ok(format!("{{ let __stored = {value}; move |{args}| {call} }}"))
+        #[cfg(rv_scanner)]
+        {
+            Ok(syntax::rv_closure_forward(value, arity as u64, self.synchronous))
+        }
+        #[cfg(not(rv_scanner))]
+        {
+            let names = arguments(arity);
+            let args = names.join(",");
+            let call = if self.synchronous { format!("__stored({args})") }
+                else { format!("__stored.rv_call({})", super::tuple_code(names)) };
+            Ok(format!("{{ let __stored = {value}; move |{args}| {call} }}"))
+        }
     }
 
     pub(super) fn invoke_value(&mut self, first: usize, value: &str, scope: &Scope) -> Result<String> {
@@ -411,28 +432,48 @@ impl Parser {
         result: Option<String>, body: String,
     ) -> Result<String> {
         let captures = self.captures(scope, uses, mode, true)?;
-        if matches!(mode, ClosureMode::Stored) {
-            return Ok(self.owned_function(&args, &body, result.as_deref(), captures));
-        }
-        let annotation = result.as_ref().map_or_else(String::new, |ty| format!(" -> {ty}"));
-        if let ClosureMode::Action { .. } = mode {
-            return Ok(self.action_closure(captures, &args, &annotation, &body));
-        }
-        let Captures { setup, each, .. } = captures;
-        if matches!(mode, ClosureMode::Job(_)) {
-            // Jobs own fresh copies. Keep the concrete future type so a
-            // worker can spawn it without allocating a second future.
-            let body = match result {
-                Some(ty) => format!("{{ let output: {ty} = {body}; output }}"),
-                None => body,
+        #[cfg(rv_scanner)]
+        {
+            use syntax::rv_ClosureStyle as Style;
+            let style = match mode {
+                ClosureMode::Stored => Style::v_Stored,
+                ClosureMode::Action { .. } => Style::v_Action,
+                ClosureMode::Job(_) => Style::v_Job,
+                ClosureMode::Borrowed { .. } => Style::v_Borrowed,
             };
-            return Ok(format!("{{ {setup}move |{args}| {{ {each}async move {body} }} }}"));
+            let parts = syntax::rv_ClosureParts {
+                p_setup: captures.setup,
+                p_each: captures.each,
+                p_states: captures.states,
+                p_loans: captures.args,
+            };
+            Ok(syntax::rv_closure_render(style, parts, args, result, body, self.synchronous))
         }
-        if !setup.is_empty() {
-            return Ok(format!("{{ {setup}async move |{args}|{annotation} {body} }}"));
+        #[cfg(not(rv_scanner))]
+        {
+            if matches!(mode, ClosureMode::Stored) {
+                return Ok(self.owned_function(&args, &body, result.as_deref(), captures));
+            }
+            let annotation = result.as_ref().map_or_else(String::new, |ty| format!(" -> {ty}"));
+            if let ClosureMode::Action { .. } = mode {
+                return Ok(self.action_closure(captures, &args, &annotation, &body));
+            }
+            let Captures { setup, each, .. } = captures;
+            if matches!(mode, ClosureMode::Job(_)) {
+                // Jobs own fresh copies. Keep the concrete future type so a
+                // worker can spawn it without allocating a second future.
+                let body = match result {
+                    Some(ty) => format!("{{ let output: {ty} = {body}; output }}"),
+                    None => body,
+                };
+                return Ok(format!("{{ {setup}move |{args}| {{ {each}async move {body} }} }}"));
+            }
+            if !setup.is_empty() {
+                return Ok(format!("{{ {setup}async move |{args}|{annotation} {body} }}"));
+            }
+            let prefix = if self.synchronous { "" } else { "async " };
+            Ok(format!("{prefix}|{args}|{annotation} {body}"))
         }
-        let prefix = if self.synchronous { "" } else { "async " };
-        Ok(format!("{prefix}|{args}|{annotation} {body}"))
     }
 
     pub(super) fn action_argument(
@@ -446,12 +487,20 @@ impl Parser {
         if stored { return self.expression(scope, 0); }
         let callback = self.callback_argument(scope, arity, true, true, true)?;
         if reborrow { return Ok(callback); }
-        let args = arguments(arity);
-        let values = args.join(",");
-        let pattern = super::tuple_code(args);
-        Ok(format!("{{ let action = {callback}; RvDirect(async move |{pattern}| action({values}).await) }}"))
+        #[cfg(rv_scanner)]
+        {
+            Ok(syntax::rv_closure_action(callback, arity as u64))
+        }
+        #[cfg(not(rv_scanner))]
+        {
+            let args = arguments(arity);
+            let values = args.join(",");
+            let pattern = super::tuple_code(args);
+            Ok(format!("{{ let action = {callback}; RvDirect(async move |{pattern}| action({values}).await) }}"))
+        }
     }
 
+    #[cfg(not(rv_scanner))]
     fn action_closure(
         &mut self, captures: Captures, pattern: &str, annotation: &str, body: &str,
     ) -> String {
