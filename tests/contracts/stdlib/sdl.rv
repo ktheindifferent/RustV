@@ -164,33 +164,52 @@ fn test_sdl_palettes() -> result<unit> {
     })
 }
 
+// Draw a generated row through independent adapters. Replay zero keeps
+// the original second-to-last row and color as a fixed regression case.
 fn test_sdl_drawing() -> result<unit> {
-    let white = 0xffffffff;
-    let ink = 0x123456ff;
-    let sheet = sdl.surface(4, 4, white)?;
-    let start = sdl.point(1.0, 2.0);
-    let stop = sdl.point(3.0, 2.0);
-    let line = sdl.draw_lines(sheet, [start, stop], ink, "none")?;
-    let dots = sdl.draw_points(sheet, [start, sdl.point(2.0, 2.0), stop], ink, "none")?;
-    let span = sdl.rect(1.0, 2.0, 3, 1);
-    let bar = sdl.fill_rects(sheet, [span], ink, "none")?;
-    test.equal(image_bytes(line), image_bytes(dots));
-    test.equal(image_bytes(line), image_bytes(bar));
-    let pixel = sdl.surface(1, 1, ink)?;
-    test.equal(image_bytes(sdl.blit(sheet, pixel, span, white, "none")?), image_bytes(bar));
-    let whole = sdl.rect(0.0, 0.0, 4, 4);
-    test.equal(image_bytes(sdl.blit_region(sheet, line, whole, whole, white, "none")?), image_bytes(line));
-    test.equal(image_pixel(sheet, 1, 2), white);
-    let a = sdl.vertex(0.0, 0.0, 0.0, 0.0, white);
-    let b = sdl.vertex(4.0, 0.0, 1.0, 0.0, white);
-    let c = sdl.vertex(4.0, 4.0, 1.0, 1.0, white);
-    let d = sdl.vertex(0.0, 4.0, 0.0, 1.0, white);
-    let mesh = sdl.geometry(sheet, pixel, [a, b, c, d], [0, 1, 2, 2, 3, 0])?;
-    test.equal(image_bytes(mesh), image_bytes(sdl.surface(4, 4, ink)?));
-    test.expect(is_err(sdl.geometry(sheet, pixel, [a, b, c], [0, 1, 3])), "index past mesh");
-    let half = sdl.rotate(line, 180.0, "nearest")?;
-    test.equal(image_bytes(half), image_bytes(sdl.flip(line, true, true)?));
-    let enlarged = sdl.nine_slice(line, 8, 8, 0, 0, 0, 0)?;
-    test.equal(image_bytes(enlarged), image_bytes(sdl.resize(line, 8, 8, "nearest")?));
-    ok(())
+    trials(|n| {
+        let white = 0xffffffff;
+        let ink = if n==0 { 0x123456ff } else { (draw(n,0)&0xffffffff)|255 };
+        let row = (n%4+2)%4;
+        let y = math.from_int(row);
+        let sheet = sdl.surface(4,4,white)?;
+        let start = sdl.point(1.0,y);
+        let stop = sdl.point(3.0,y);
+        let line = sdl.draw_lines(sheet,[start,stop],ink,"none")?;
+        let dots = sdl.draw_points(sheet,[start,sdl.point(2.0,y),stop],ink,"none")?;
+        let span = sdl.rect(1.0,y,3,1);
+        let bar = sdl.fill_rects(sheet,[span],ink,"none")?;
+        test.equal(image_bytes(line),image_bytes(dots));
+        test.equal(image_bytes(line),image_bytes(bar));
+        for j in 0..4 {
+            for i in 0..4 {
+                test.equal(image_pixel(line,i,j),if j==row && i!=0 { ink } else { white });
+            }
+        }
+        let pixel = sdl.surface(1,1,ink)?;
+        test.equal(image_bytes(sdl.blit(sheet,pixel,span,white,"none")?),image_bytes(bar));
+        let whole = sdl.rect(0.0,0.0,4,4);
+        test.equal(image_bytes(sdl.blit_region(sheet,line,whole,whole,white,"none")?),image_bytes(line));
+        test.equal(image_pixel(sheet,1,row),white);
+        let a = sdl.vertex(0.0,0.0,0.0,0.0,white);
+        let b = sdl.vertex(4.0,0.0,1.0,0.0,white);
+        let c = sdl.vertex(4.0,4.0,1.0,1.0,white);
+        let d = sdl.vertex(0.0,4.0,0.0,1.0,white);
+        let triangles = [0,1,2,2,3,0];
+        let mesh = sdl.geometry(sheet,pixel,[a,b,c,d],triangles)?;
+        test.equal(image_bytes(mesh),image_bytes(sdl.surface(4,4,ink)?));
+        test.expect(is_err(sdl.geometry(sheet,pixel,[a,b,c],[0,1,3])),"index past mesh");
+        // Painting red over opaque black must apply the opacity once
+        // on the shared diagonal as well as inside each triangle.
+        let black = sdl.surface(4,4,255)?;
+        let opacity = if n%2==0 { 85 } else { 170 };
+        let red = sdl.surface(1,1,0xff000000|opacity)?;
+        let blended = sdl.geometry(black,red,[a,b,c,d],triangles)?;
+        test.equal(image_bytes(blended),image_bytes(sdl.surface(4,4,(opacity<<24)|255)?));
+        let half = sdl.rotate(line,180.0,"nearest")?;
+        test.equal(image_bytes(half),image_bytes(sdl.flip(line,true,true)?));
+        let enlarged = sdl.nine_slice(line,8,8,0,0,0,0)?;
+        test.equal(image_bytes(enlarged),image_bytes(sdl.resize(line,8,8,"nearest")?));
+        ok(())
+    })
 }

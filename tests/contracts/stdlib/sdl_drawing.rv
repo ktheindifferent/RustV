@@ -174,3 +174,53 @@ fn test_sdl_textured_mesh() -> result<unit> {
         ok(())
     })
 }
+
+// The first sample of a 2 by 2 right triangle is half a pixel from
+// each axis. Its vertex weights are 1/2, 1/4, 1/4 in either winding.
+fn test_sdl_mesh_color_and_clip() -> result<unit> {
+    trials(|n| {
+        let k = 1+n%63;
+        let ink = sdl.surface(1,1,0xffffffff)?;
+        let canvas = sdl.surface(2,2,0x12345678)?;
+        let a = sdl.vertex(0.0,0.0,0.0,0.0,(4*k<<24)|255);
+        let b = sdl.vertex(2.0,0.0,0.0,0.0,(4*k<<16)|255);
+        let c = sdl.vertex(0.0,2.0,0.0,0.0,(4*k<<8)|255);
+        let d = sdl.vertex(-4.0,-4.0,0.0,0.0,0);
+        let e = sdl.vertex(-3.0,-4.0,0.0,0.0,0);
+        let f = sdl.vertex(-4.0,-3.0,0.0,0.0,0);
+        let expected = (2*k<<24)|(k<<16)|(k<<8)|255;
+        for order in [[0,1,2],[2,1,0]] {
+            // A degenerate face and one wholly outside the canvas
+            // must contribute no pixels to an otherwise visible batch.
+            let page = sdl.geometry(canvas,ink,[a,b,c,d,e,f],[0,0,0,3,4,5,..order])?;
+            test.equal(image_pixel(page,0,0),expected);
+            for (x,y) in [(1,0),(0,1),(1,1)] {
+                test.equal(image_pixel(page,x,y),0x12345678);
+            }
+        }
+
+        // Red over blue at partial opacity. Compute the two independent
+        // weights before normalizing the straight-alpha result.
+        let red = 1+n%254;
+        let blue = 1+draw(n,0)%254;
+        let back = 0xff00|blue;
+        let sheet = sdl.surface(2,2,back)?;
+        let p = sdl.vertex(0.0,0.0,0.0,0.0,0xffffffff);
+        let q = sdl.vertex(2.0,0.0,0.0,0.0,0xffffffff);
+        let r = sdl.vertex(0.0,2.0,0.0,0.0,0xffffffff);
+        let front = red*255;
+        let prior = blue*(255-red);
+        let combined = front+prior;
+        let rc = (2*255*front+combined)/(2*combined);
+        let bc = (2*255*prior+combined)/(2*combined);
+        let color = (rc<<24)|(bc<<8)|((combined+127)/255);
+        for (opacity,word) in [(0,back),(red,color),(255,0xff0000ff)] {
+            let brush = sdl.surface(1,1,0xff000000|opacity)?;
+            let page = sdl.geometry(sheet,brush,[p,q,r],[])?;
+            test.equal(image_pixel(page,0,0),word);
+            test.equal(image_pixel(page,1,1),back);
+        }
+        test.equal(image_pixel(sheet,0,0),back);
+        ok(())
+    })
+}

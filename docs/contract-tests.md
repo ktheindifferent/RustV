@@ -2451,12 +2451,13 @@ the same RustV sources with measurement enabled.
 
 ## Check SDL input and output limits
 
-The seven focused suites use memory buffers. No display or audio device is required.
+All eight suites use memory buffers. No display or audio device is required.
 
 ```sh
-python3 tools/contracts.py stdlib.sdl_stream stdlib.sdl_time stdlib.sdl_controls \
+python3 tools/contracts.py stdlib.sdl stdlib.sdl_stream stdlib.sdl_time stdlib.sdl_controls \
     stdlib.sdl_drawing stdlib.sdl_index stdlib.sdl_pixels stdlib.sdl_audio \
-    --stage 2 --seed 732951 --cases 512 --sdk-coverage --timeout 1200
+    --stage 2 --seed 732951 --cases 512 --sdk-coverage --timeout 1200 --report build/contracts/sdl.json
+build/contracts/test-lab --verify-checks stdlib.sdl build/contracts/sdl.json
 ```
 
 The [stream tests](../tests/contracts/stdlib/sdl_stream.rv) compare each
@@ -2468,6 +2469,8 @@ cover bindings, random rolls, byte checksums and color transfer.
 
 The [drawing tests](../tests/contracts/stdlib/sdl_drawing.rv) check
 individual pixels after clipping, copying, scaling and texture mapping.
+They calculate vertex colors in both windings. Where two triangles share
+an edge, every pixel must receive exactly one layer of translucent ink.
 [Indexed colors](../tests/contracts/stdlib/sdl_index.rv) and
 [pixel layouts](../tests/contracts/stdlib/sdl_pixels.rv) exercise
 non-byte-aligned rows, padded strides and odd-sized video planes.
@@ -2475,7 +2478,10 @@ Replay `0` for the drawing batch and mesh limits.
 
 The [audio tests](../tests/contracts/stdlib/sdl_audio.rv) check byte
 order, complete sample frames, channel maps, WAVE headers and streaming
-buffer limits in memory. To reproduce the partial-sample check, run
+buffer limits in memory. They compare PCM and float bytes, widen packed
+24-bit samples, and decode G.711 and ADPCM blocks against reference values.
+An invalid predictor after valid blocks must fail the entire read.
+To reproduce the partial-sample check, run
 `python3 tools/contracts.py stdlib.sdl_audio --stage 2 --replay 0`.
 A one-byte suffix is invalid for a 16-bit sample even at zero gain.
 

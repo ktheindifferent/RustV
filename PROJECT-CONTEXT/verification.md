@@ -1138,13 +1138,15 @@ and the pinned mixer. The slice kernel processes only whole words and
 returns early for zero gain. The public API requires complete samples.
 Run `make check-standard` for the two partial-sample cases in `tests/programs/media/sdl.rv`.
 
-Run the seven `stdlib.sdl_*` suites listed in
+Run `stdlib.sdl` and the seven `stdlib.sdl_*` suites listed in
 [SDL input and output limits](../docs/contract-tests.md#check-sdl-input-and-output-limits)
 with `--stage 2 --cases 512 --seed 732951 --sdk-coverage --timeout 1200`.
 The suites split the API by behavior. Keep them mapped to `sdl` in
 `EXTRA_MODULE_SUITES`. `tests/contract_runner.py` checks their combined
 direct calls against the public module and requires a property in every
-case. Check `trial_calls` in the report to verify execution.
+case. Verify the combined report with `--verify-checks stdlib.sdl`.
+Keep independent checks for the compressed sample order, 24-bit widening
+and alpha blending at the diagonal shared by two triangles.
 
 Run `python3 tools/contracts.py stdlib.log stdlib.tracing --stage 2 --cases 512 --seed 52961 --sdk-coverage --timeout 1200`.
 `test_log_levels` sends batches of up to 128 decimal inputs to a child

@@ -194,3 +194,85 @@ fn test_sdl_audio_window() -> result<unit> {
         ok(())
     })
 }
+
+// Construct the container independently of save_wav. Both chunks need
+// even alignment, but their sizes exclude the individual padding bytes.
+fn sdl_wave_sample(bytes format, bytes data) -> result<bytes> {
+    let mut pieces = [b"WAVE"];
+    for (tag,chunk) in [(b"fmt ",format),(b"data",data)] {
+        push(pieces,tag);
+        push(pieces,encoding.uint_le(bytes.len(chunk),4)?);
+        push(pieces,chunk);
+        if bytes.len(chunk)%2==1 { push(pieces,b"\0"); }
+    }
+    let body = bytes.join(pieces,b"");
+    ok(bytes.join([b"RIFF",encoding.uint_le(bytes.len(body),4)?,body],b""))
+}
+
+fn test_sdl_wave_sample_widths() -> result<unit> {
+    trials(|n| {
+        let count = 1+n%23;
+        // 24-bit PCM is widened to signed 32-bit little-endian samples
+        // by inserting a zero low byte. Keep every original high byte.
+        let packed = sample_bytes(n,3*count);
+        let input = sdl_wave_sample(hex"01000100401f0000c05d000003001800",packed)?;
+        let wide = sdl.load_wav(input)?;
+        test.equal((wide.spec.format,wide.bits,wide.encoding),("s32le",24,"pcm"));
+        test.equal((wide.frames,bytes.len(wide.samples)),(count,4*count));
+        for i in 0..count {
+            test.equal(wide.samples[4*i],0);
+            test.equal(wide.samples[4*i+1..4*i+4],packed[3*i..3*i+3]);
+        }
+        for (format,name,kind,width) in [
+            (hex"01000100401f0000803e000002001000","s16le","pcm",2),
+            (hex"01000100401f0000007d000004002000","s32le","pcm",4),
+            (hex"03000100401f0000007d000004002000","f32le","float",4)
+        ] {
+            let raw = sample_bytes(draw(n,width),width*count);
+            let clip = sdl.load_wav(sdl_wave_sample(format,raw)?)?;
+            test.equal((clip.spec.format,clip.spec.channels,clip.spec.rate),(name,1,8000));
+            test.equal((clip.bits,clip.frames,clip.encoding),(8*width,count,kind));
+            test.equal(clip.samples,raw);
+        }
+        // Declare only two bytes for a three-byte PCM sample.
+        let invalid = sdl_wave_sample(hex"01000100401f0000c05d000002001800",packed)?;
+        test.expect(is_err(sdl.load_wav(invalid)),"short PCM stride");
+        ok(())
+    })
+}
+
+fn test_sdl_wave_compressed_samples() -> result<unit> {
+    // Reference blocks from the kernel examples. Read each returned word
+    // in the advertised order so a mismatched format tag changes the result.
+    let a = hex"06000100401f0000401f000001000800";
+    let mu = hex"07000100401f0000401f000001000800";
+    let ima = hex"11000100401f0000000000000800040002000900";
+    let ms = hex"02000100401f0000000000000800040020000400070000010000000200ff00000000c0004000f0000000cc0130ff880118ff";
+    trials(|n| {
+        let repeats = 1 + n%9;
+        for (format,block,kind,bits,words) in [
+            (a,hex"d555","alaw",8,[8,65528]),
+            (mu,hex"8000","mulaw",8,[32124,33412]),
+            (ima,hex"0000000091000000","ima-adpcm",4,[0,1,0,0,0,0,0,0,0]),
+            (ms,hex"001000f9ff7b001f","ms-adpcm",4,[123,65529,9,65529])
+        ] {
+            let data = bytes.join([block;repeats],b"");
+            let clip = sdl.load_wav(sdl_wave_sample(format,data)?)?;
+            test.equal((clip.spec.channels,clip.spec.rate,clip.bits,clip.encoding),(1,8000,bits,kind));
+            test.equal(clip.frames,repeats*list_len(words));
+            test.equal(bytes.len(clip.samples),2*clip.frames);
+            test.expect(clip.spec.format=="s16le" || clip.spec.format=="s16be","decoded PCM format");
+            for i in 0..clip.frames {
+                let sample = if clip.spec.format=="s16le" { encoding.read_uint_le(clip.samples,2*i,2) }
+                             else { encoding.read_uint_be(clip.samples,2*i,2) };
+                test.equal(sample,some(words[i%list_len(words)]));
+            }
+        }
+        let good = hex"001000f9ff7b001f";
+        let bad = hex"071000f9ff7b001f";
+        let prefix = bytes.join([good;repeats],b"");
+        let corrupt = sdl_wave_sample(ms,bytes.concat(prefix,bad))?;
+        test.expect(is_err(sdl.load_wav(corrupt)),"ADPCM predictor past the coefficient table");
+        ok(())
+    })
+}
