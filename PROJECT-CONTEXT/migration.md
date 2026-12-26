@@ -325,7 +325,12 @@ skips, `read_stdin` and `read_remaining`. Only an exact request fails on
 early EOF. Subtract delivered bytes before sizing the next request.
 `stdlib/modules/io/io_stream.rs` lends one buffered slice at a time,
 optionally copies it and consumes just that prefix under the same lock.
-Check with `python3 tools/contracts.py stdlib.io_policy stdlib.io --stage 2`.
+For lines, prompts and delimited records, `_collect_parts` also stops
+on a delimiter. `core/bytes/bytes.rv` searches the borrowed prefix with
+the same `_locate` routine as `bytes.find_byte`. Recovery scans discard
+the oversized suffix without buffering a second copy. Leave the first
+byte of the next record in the buffer.
+Check with `python3 tools/contracts.py stdlib.io_policy stdlib.io stdlib.bytes --stage 2`.
 `io.open` and `io.open_text_file` return the same plain OS message.
 `io.open_detailed` retains the native cause. Only an interrupted attempt
 returns `none()` to the shared retry loop. Check missing paths with

@@ -461,3 +461,31 @@ fn test_stream_block_progress() -> result<unit> {
         ok(())
     })
 }
+
+fn test_stream_record_progress() -> result<unit> {
+    trials(|n| {
+        let capacity = 1 + n%127;
+        let delimiter = draw(n,1)%513 + 1;
+        let limit = draw(n,2)%521;
+        let mut calls = 0;
+        let mut offset = 0;
+        let count = _collect_parts(limit,capacity,|size| {
+            test.expect(offset < delimiter,"reader passed delimiter");
+            calls += 1;
+            if calls%3 == 2 { return ok(none()); }
+            let remaining = delimiter-offset;
+            if size >= remaining {
+                offset += remaining;
+                return ok(some((remaining,true)));
+            }
+            offset += size;
+            ok(some((size,false)))
+        })?;
+        test.equal(count,if limit < delimiter { limit } else { delimiter });
+        test.equal(offset,count);
+        test.equal(_collect_parts(MAX_INT,8,|size| ok(some((9,true)))),err("input exceeds requested size"));
+        test.equal(_collect_parts(1,8,|size| err("read error")),err("read error"));
+        test.equal(_collect_parts(9,8,|size| ok(some((0,false)))),ok(0));
+        ok(())
+    })
+}

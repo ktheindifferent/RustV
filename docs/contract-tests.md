@@ -2399,8 +2399,8 @@ to the same RustV functions used by the file and terminal drivers. They
 try short exact reads, oversized replies, interrupted requests and skips
 past the requested distance. The same loop handles exact reads and short
 final blocks, including a final request smaller than the available buffer.
-The tests also check whether the next record
-can be read after a failed one. Limits on UTF-8 lines count bytes.
+The tests also check for reads beyond the delimiter and whether the
+next record can be read after a failed one. Limits on UTF-8 lines count bytes.
 The [scoped file tests](../tests/contracts/stdlib/io.rv) check open failures,
 nested callback errors, recovery on the next write and aliases retained
 after close. The original file must survive a failed write, even when

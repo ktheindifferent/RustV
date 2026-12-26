@@ -5,7 +5,7 @@ use super::{handle::Handle, read::rustv};
 use crate::error::Error;
 use rustv_std::{prelude::TaskFuture, worker};
 use std::fs::File;
-use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
+use std::io::{self, BufRead, BufReader, Seek, SeekFrom};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -94,24 +94,55 @@ pub fn rv_read_chunk_detailed(reader: Reader, size: u64) -> TaskFuture<Result<Ar
     }))
 }
 
-// Expose one borrowed region of the existing buffer. The RustV loop
-// holds the same cursor across interruptions, short reads and EOF.
-pub(super) fn next_part(
+// Visit one prefix of the current buffer. Search in place and leave
+// everything after the first delimiter available to the next operation.
+fn visit(
     input: &mut dyn BufRead,
     limit: u64,
+    delimiter: Option<u8>,
     output: Option<&mut Vec<u8>>,
-) -> Result<Option<u64>, String> {
+) -> Result<Option<(u64, bool)>, String> {
+    use crate::native_core::rustv::rustv_modules::bytes::rv__locate;
     let part = match input.fill_buf() {
         Ok(part) => part,
         Err(e) if e.kind() == io::ErrorKind::Interrupted => return Ok(None),
         Err(e) => return Err(e.to_string()),
     };
-    let count = (part.len() as u64).min(limit) as usize;
+    let size = (part.len() as u64).min(limit);
+    let found = delimiter.and_then(|byte| {
+        rv__locate(size, 0, byte.into(), true, |i| part[i as usize].into())
+    });
+    let count = found.map_or(size, |i| i + 1) as usize;
     if let Some(bytes) = output {
         bytes.extend_from_slice(&part[..count]);
     }
     input.consume(count);
-    Ok(Some(count as u64))
+    Ok(Some((count as u64, found.is_some())))
+}
+
+pub(super) fn next_part(
+    input: &mut dyn BufRead,
+    limit: u64,
+    output: Option<&mut Vec<u8>>,
+) -> Result<Option<u64>, String> {
+    Ok(visit(input, limit, None, output)?.map(|(count, _)| count))
+}
+
+fn through(
+    input: &mut dyn BufRead,
+    limit: u64,
+    delimiter: u8,
+    mut output: Option<&mut Vec<u8>>,
+) -> Result<u64, String> {
+    rustv::rv__collect_parts(limit, 65536, |size| {
+        visit(input, size, Some(delimiter), output.as_deref_mut())
+    })
+}
+
+pub(super) fn line_bytes(input: &mut dyn BufRead, budget: u64) -> io::Result<String> {
+    let mut data = Vec::new();
+    through(input, budget, b'\n', Some(&mut data)).map_err(io::Error::other)?;
+    String::from_utf8(data).map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "stream did not contain valid UTF-8"))
 }
 
 fn pull(
@@ -208,8 +239,7 @@ fn suffix(data: &[u8]) -> rustv::rv__Suffix {
 }
 
 pub(super) fn read_line(input: &mut dyn BufRead) -> io::Result<Option<String>> {
-    let mut line = String::new();
-    input.read_line(&mut line)?;
+    let mut line = line_bytes(input, u64::MAX)?;
     Ok(rustv::rv_next_line(suffix(line.as_bytes())).map(|count| {
         line.truncate(count as usize);
         line
@@ -283,10 +313,9 @@ fn bounded_record(
     let mut data = Vec::new();
     let length = rustv::rv__record(delimiter.into(), limit as u64, line, recover, |budget| {
         match budget {
-            Some(n) => input.take(n).read_until(delimiter, &mut data),
-            None => input.skip_until(delimiter),
-        }
-        .map_err(|e| e.to_string())?;
+            Some(n) => through(input, n, delimiter, Some(&mut data)),
+            None => through(input, u64::MAX, delimiter, None),
+        }?;
         Ok(suffix(&data))
     })
     .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
@@ -335,6 +364,39 @@ pub fn rv_read_until(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use std::io::Read;
+
+    #[test]
+    fn delimiter_scans_respect_prefix_and_preserve_the_following_bytes() {
+        for length in [0, 1, 7, 8, 31, 32, 33, 63, 64, 65, 8191, 65535, 65536, 65537] {
+            let mut bytes = vec![0xff; length];
+            bytes.extend_from_slice(b"\0next\0after");
+            let mut input = io::Cursor::new(bytes);
+            let mut data = Vec::new();
+            assert_eq!(through(&mut input, length as u64, 0, None), Ok(length as u64));
+            assert_eq!(input.fill_buf().unwrap(), b"\0next\0after");
+            input.set_position(0);
+            assert_eq!(through(&mut input, u64::MAX, 0, Some(&mut data)), Ok(length as u64 + 1));
+            assert_eq!(data, &input.get_ref()[..=length]);
+            assert_eq!(through(&mut input, u64::MAX, 0, None), Ok(5));
+            assert_eq!(input.fill_buf().unwrap(), b"after");
+        }
+    }
+
+    #[test]
+    fn lines_cross_buffers_and_recover_after_bad_text() {
+        for width in 1..=9 {
+            let data = b"\xe9\x9b\xaa\r\nbad\xff\nnext\nfinal\r";
+            let mut input = BufReader::with_capacity(width, &data[..]);
+            assert_eq!(read_line(&mut input).unwrap().unwrap(), "雪");
+            let expected = (&data[5..]).read_line(&mut String::new()).unwrap_err();
+            assert_eq!(read_line(&mut input).unwrap_err().to_string(), expected.to_string());
+            assert_eq!(read_line(&mut input).unwrap().unwrap(), "next");
+            assert_eq!(read_line(&mut input).unwrap().unwrap(), "final\r");
+            assert_eq!(read_line(&mut input).unwrap(), None);
+        }
+    }
 
     struct Interrupted {
         next: u8,

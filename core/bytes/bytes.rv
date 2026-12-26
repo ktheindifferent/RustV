@@ -125,34 +125,34 @@ fn utf8_lossy(bytes value) -> text {
 }
 
 // Find the first byte from the start offset that passes the equality or inequality test.
-fn _locate(bytes data, int start, int byte, bool equal) -> option<int> {
-    let size = length(data);
+// The callback also supports a borrowed input buffer without allocation.
+fn _locate(int size, int start, int byte, bool equal, fn(int) -> int read) -> option<int> {
     if byte > 255 || start >= size { return none(); }
     let repeated = byte * 0x0101010101010101;
     let mut offset = start;
     if equal {
-        offset = _skip(start, size, repeated, |i| _word(i, |j| byte_at(data, j)));
+        offset = _skip(start, size, repeated, |i| _word(i, |j| read(j)));
     } else {
         while size - offset >= 8 {
-            let word = _word(offset, |i| byte_at(data, i));
+            let word = _word(offset, |i| read(i));
             if word != repeated { return some(offset + math.trailing_zeros(word ^ repeated) / 8); }
             offset += 8;
         }
     }
     for i in offset..size {
-        if (byte_at(data, i) == byte) == equal { return some(i); }
+        if (read(i) == byte) == equal { return some(i); }
     }
     none()
 }
 
 // Find the first matching byte at or after `start`.
 fn find_byte(bytes data, int start, int byte) -> option<int> {
-    _locate(data, start, byte, true)
+    _locate(length(data), start, byte, true, |i| byte_at(data, i))
 }
 
 // Find the first byte at or after `start` that differs from the requested octet.
 fn find_not(bytes data, int start, int byte) -> option<int> {
-    _locate(data, start, byte, false)
+    _locate(length(data), start, byte, false, |i| byte_at(data, i))
 }
 
 // Check for an exact byte value anywhere in a buffer.

@@ -1,6 +1,6 @@
 //! Bounded, line-oriented terminal input. Prompts are flushed before reading.
 use rustv_std::{prelude::TaskFuture, worker};
-use std::io::{self, BufRead, Read, Write};
+use std::io::{self, Write};
 
 #[path = "io/io_handle.rs"]
 mod handle;
@@ -31,12 +31,8 @@ fn prompted(prompt: String, secret: bool) -> Result<Option<String>, String> {
             };
             write.and_then(|_| out.flush()).map_err(|e| e.to_string())?;
         }
-        io::stdin()
-            .lock()
-            .take(budget)
-            .read_line(&mut line)
-            .map(|n| n as u64)
-            .map_err(|e| e.to_string())
+        line = stream::line_bytes(&mut io::stdin().lock(), budget).map_err(|e| e.to_string())?;
+        Ok(line.len() as u64)
     };
     let present = if secret {
         read::rustv::rv_secret_line(ask)?

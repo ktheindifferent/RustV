@@ -274,25 +274,34 @@ fn read_byte(int first, mut fn() -> unit advance) -> option<int> {
     some(byte)
 }
 
-// Hold one lock across every short read. A missing count is an
-// interruption. Only zero means EOF. Each request fits the remaining
-// budget, including when the caller supplies the maximum unsigned size.
-fn _collect_input(int limit, int capacity, bool exact,
-                  mut fn(int) -> result<option<int>> receive) -> result<int> {
+// Consume one record or prefix while the adapter owns the cursor.
+// A missing reply is an interruption. A zero count is EOF. A delimiter
+// ends the record even if the same buffer already holds the next one.
+fn _collect_parts(int limit, int capacity,
+                  mut fn(int) -> result<option<(int,bool)>> receive) -> result<int> {
     if capacity == 0 { return err("empty input buffer"); }
     let mut total = 0;
     while total < limit {
         let left = limit - total;
         let size = if left < capacity { left } else { capacity };
-        let some(count) = receive(size)? else { continue; };
-        if count == 0 {
-            if exact { return err("failed to fill whole buffer"); }
-            break;
-        }
+        let some(part) = receive(size)? else { continue; };
+        let (count,finished) = part;
         if count > size { return err("input exceeds requested size"); }
         total += count;
+        if count == 0 || finished { break; }
     }
     ok(total)
+}
+
+// A plain byte prefix has no delimiter. Only exact reads require a full block.
+fn _collect_input(int limit, int capacity, bool exact,
+                  mut fn(int) -> result<option<int>> receive) -> result<int> {
+    let count = _collect_parts(limit,capacity,|size| {
+        let some(n) = receive(size)? else { return ok(none()); };
+        ok(some((n,false)))
+    })?;
+    if exact && count < limit { return err("failed to fill whole buffer"); }
+    ok(count)
 }
 
 // Collect standard input under the supplied byte limit and capacity.
