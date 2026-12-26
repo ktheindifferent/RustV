@@ -232,10 +232,7 @@ impl Stream {
                 if *full {
                     return Ok(());
                 }
-                let step = capture(event);
-                step.check()?;
-                let mut raw = Vec::new();
-                rustv_modules::json::write_message(&mut raw, &step)?;
+                let raw = capture(event).encode()?;
                 if bytes.len() + raw.len() + 5 > BYTE_LIMIT || event.p_frame >= TICK_LIMIT {
                     *full = true;
                     eprintln!("Lantern recording limit reached after {} frames. Saving the recorded portion.", event.p_frame);
@@ -245,7 +242,7 @@ impl Stream {
                     bytes.push(b',');
                 }
                 bytes.push(b'\n');
-                bytes.extend_from_slice(&raw);
+                bytes.extend_from_slice(raw.as_bytes());
             }
             Self::Play {
                 tape,

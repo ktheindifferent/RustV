@@ -319,9 +319,9 @@ impl Step {
         }
     }
 
-    pub fn check(&self) -> Result<(), String> {
+    pub fn encode(&self) -> Result<String, String> {
         let (keys, buttons) = input_names();
-        input::check(self.sample(), keys, buttons)
+        input::record(self.sample(), keys, buttons)
     }
 }
 

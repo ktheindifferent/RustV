@@ -25,6 +25,10 @@ pub fn check() {
     let sample = r#"{"version":1,"width":10,"height":5,"frames":[{},{"ticks":2,"text":"é 🌿\n\u0000","dt":0.016,"pressed":["F6"],"contacts":[{"id":1,"kind":"pen","x":1.25,"y":-0.5,"pressure":0.3,"tiltY":12}],"pad":{"axes":[0.5,-1,1,0,0,0.125]}}]}"#;
     let (tape, ticks) = Tape::read(sample.as_bytes(), 10, 5).unwrap();
     assert_eq!(ticks, 3);
+    for step in &tape.frames {
+        assert_eq!(step.encode().unwrap().as_bytes(), serde_json::to_vec(step).unwrap());
+    }
+    assert!(Step { ticks: Some(0), ..Step::default() }.encode().is_err());
     let previous: Tape = serde_json::from_str(sample).unwrap();
     write_message(&mut encoded, &tape).unwrap();
     assert_eq!(encoded, serde_json::to_vec(&previous).unwrap());
@@ -56,6 +60,7 @@ pub fn check() {
     // scanner must keep the original digits until it knows the field width.
     for record in [
         r#"[1,10,5,[[1,0.125,["A"]],[]]]"#,
+        r#"{"version":1,"frames":[{"dx":1,"dy":2,"wheel":-1,"left":true,"right":true,"leftPressed":true,"leftReleased":true,"rightPressed":true,"rightReleased":true,"focused":false,"focusLost":true,"focusGained":true,"keys":["A"],"pressed":["A"],"released":["B"],"repeated":["B"],"pad":{"pressed":["South"],"released":["North"]},"contacts":[{"id":1,"pressed":true,"x":-0.0,"dx":1,"dy":-1}]}]}"#,
         r#"{"version":1,"frames":[{"ticks":null,"dt":null,"clickedAt":null,"pad":null}]}"#,
         r#"{"version":1,"frames":[{"ticks":36000,"x":1.000000059604644775390626}]}"#,
         r#"{"version":1,"frames":[{"clicked":true,"clickedAt":[-0.5,1],"pad":{"buttons":["South"]},"contacts":[{"id":4294967295,"kind":{"pen":null},"pressure":1,"tiltX":-90,"barrel":true,"canceled":true,"released":true}]}]}"#,
@@ -68,7 +73,9 @@ pub fn check() {
             assert_eq!(parsed.frames[0].x.to_bits(), 1.0f32.to_bits() + 1);
         }
         for step in parsed.frames {
-            step.check().unwrap();
+            encoded.clear();
+            write_message(&mut encoded, &step).unwrap();
+            assert_eq!(step.encode().unwrap().as_bytes(), encoded);
         }
     }
     for (record, part) in [
@@ -96,6 +103,7 @@ pub fn check() {
         let value = Step { x, ..Step::default() };
         encoded.clear();
         write_message(&mut encoded, &value).unwrap();
+        assert_eq!(value.encode().unwrap().as_bytes(), encoded);
         let native: Step = serde_json::from_slice(&encoded).unwrap();
         let parsed: Step = read_message(&serde_json::to_vec(&value).unwrap()).unwrap();
         assert_eq!(native.x.to_bits(), seed);

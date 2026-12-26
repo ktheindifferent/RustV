@@ -1,0 +1,95 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Write version 1 samples in field order. Keep null, absent and false
+// distinct for optional fields. A zero motion or an inactive edge is absent.
+use std math;
+
+// Use the single's bits directly to avoid printing binary64 digits.
+fn _frame_float(f32 value) -> text {
+    _number(math.bits(value),true)
+}
+
+// Keep key and gamepad button names in capture order.
+fn _frame_names(list<text> names) -> text {
+    let mut items = list<text>();
+    for name in names { push(items,_json_string(name)); }
+    "[" + text_join(items,",") + "]"
+}
+
+// A connected pad with no input still needs its own empty object.
+fn _frame_pad(_InputPad pad) -> text {
+    let mut parts = list<text>();
+    if list_len(pad.axes) != 0 {
+        let mut values = list<text>();
+        for axis in pad.axes { push(values,_frame_float(axis)); }
+        push(parts,"\"axes\":[" + text_join(values,",") + "]");
+    }
+    if list_len(pad.buttons) != 0 { push(parts,"\"buttons\":" + _frame_names(pad.buttons)); }
+    if list_len(pad.pressed) != 0 { push(parts,"\"pressed\":" + _frame_names(pad.pressed)); }
+    if list_len(pad.released) != 0 { push(parts,"\"released\":" + _frame_names(pad.released)); }
+    "{" + text_join(parts,",") + "}"
+}
+
+// Positions are required even at the origin. Motion, pen characteristics
+// and transition flags are sparse.
+fn _frame_contact(_InputContact item) -> text {
+    let kind = if item.pen { "\"pen\"" } else { "\"touch\"" };
+    let mut parts = ["\"id\":" + int_text(item.id),"\"kind\":" + kind,
+                     "\"x\":" + _frame_float(item.x),"\"y\":" + _frame_float(item.y)];
+    if item.dx != 0.0 { push(parts,"\"dx\":" + _frame_float(item.dx)); }
+    if item.dy != 0.0 { push(parts,"\"dy\":" + _frame_float(item.dy)); }
+    if item.pressure != 0.0 { push(parts,"\"pressure\":" + _frame_float(item.pressure)); }
+    if item.tilt_x != 0.0 { push(parts,"\"tiltX\":" + _frame_float(item.tilt_x)); }
+    if item.tilt_y != 0.0 { push(parts,"\"tiltY\":" + _frame_float(item.tilt_y)); }
+    if item.eraser { push(parts,"\"eraser\":true"); }
+    if item.barrel { push(parts,"\"barrel\":true"); }
+    if item.pressed { push(parts,"\"pressed\":true"); }
+    if item.released { push(parts,"\"released\":true"); }
+    if item.canceled { push(parts,"\"canceled\":true"); }
+    "{" + text_join(parts,",") + "}"
+}
+
+// Share the native recorder's compact sample with the browser worker.
+fn _frame_json(_InputStep row) -> text {
+    let mut parts = list<text>();
+    if let some(n) = row.ticks { push(parts,"\"ticks\":" + int_text(n)); }
+    if let some(n) = row.dt { push(parts,"\"dt\":" + _frame_float(n)); }
+    if list_len(row.keys) != 0 { push(parts,"\"keys\":" + _frame_names(row.keys)); }
+    if list_len(row.repeated) != 0 { push(parts,"\"repeated\":" + _frame_names(row.repeated)); }
+    if list_len(row.pressed) != 0 { push(parts,"\"pressed\":" + _frame_names(row.pressed)); }
+    if list_len(row.released) != 0 { push(parts,"\"released\":" + _frame_names(row.released)); }
+    if row.payload != "" { push(parts,"\"text\":" + _json_string(row.payload)); }
+    if row.x != 0.0 { push(parts,"\"x\":" + _frame_float(row.x)); }
+    if row.y != 0.0 { push(parts,"\"y\":" + _frame_float(row.y)); }
+    if row.dx != 0.0 { push(parts,"\"dx\":" + _frame_float(row.dx)); }
+    if row.dy != 0.0 { push(parts,"\"dy\":" + _frame_float(row.dy)); }
+    if row.wheel != 0.0 { push(parts,"\"wheel\":" + _frame_float(row.wheel)); }
+    if row.left { push(parts,"\"left\":true"); }
+    if row.right { push(parts,"\"right\":true"); }
+    if row.left_pressed { push(parts,"\"leftPressed\":true"); }
+    if row.right_pressed { push(parts,"\"rightPressed\":true"); }
+    if row.left_released { push(parts,"\"leftReleased\":true"); }
+    if row.right_released { push(parts,"\"rightReleased\":true"); }
+    if row.clicked { push(parts,"\"clicked\":true"); }
+    if let some((x,y)) = row.clicked_at {
+        push(parts,"\"clickedAt\":[" + _frame_float(x) + "," + _frame_float(y) + "]");
+    }
+    if let some(flag) = row.focused {
+        push(parts,if flag { "\"focused\":true" } else { "\"focused\":false" });
+    }
+    if row.focus_lost { push(parts,"\"focusLost\":true"); }
+    if row.focus_gained { push(parts,"\"focusGained\":true"); }
+    if list_len(row.contacts) != 0 {
+        let mut contacts = list<text>();
+        for item in row.contacts { push(contacts,_frame_contact(item)); }
+        push(parts,"\"contacts\":[" + text_join(contacts,",") + "]");
+    }
+    if let some(pad) = row.pad { push(parts,"\"pad\":" + _frame_pad(pad)); }
+    "{" + text_join(parts,",") + "}"
+}
+
+// Native capture can contain untrusted device samples. Reject the whole
+// sample before appending anything to the current file.
+fn _frame_record(_InputStep row, list<text> keys, list<text> buttons) -> result<text> {
+    _input_check(row,keys,buttons)?;
+    ok(_frame_json(row))
+}
