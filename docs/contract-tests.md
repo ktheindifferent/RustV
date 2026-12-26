@@ -4004,6 +4004,16 @@ the reported values, runs the search one step short of its budget and
 then fills the gap. Run
 `python3 tools/contracts.py compiler.match_products compiler.match_columns compiler.matrices language.patterns --stage 2 --seed 1314137 --cases 1024`.
 
+The nested test pairs `option<result<bool,bool>>` with a Boolean.
+Each input selects one subset of the ten possible pairs at a single
+byte value. The test checks the first missing pattern in declaration
+order, adds the missing cases and requires a complete match. Run all
+1,024 subsets with the following command.
+
+```sh
+python3 tools/contracts.py compiler.match_products compiler.match_product --stage 2 --from-input 0 --cases 1024
+```
+
 The [pattern cases](../tests/contracts/language/patterns.rv) record guard
 calls in order and compare the selected value with a left-to-right search.
 They also check list captures after mutation and compare signed ranges

@@ -1673,6 +1673,13 @@ RustV test `test_match_product_witness` in
 gap from the projected columns, checks the exact search budget and
 requires an inconclusive result for inconsistent row counts.
 
+Run `python3 tools/contracts.py compiler.match_products compiler.match_product --stage 2 --from-input 0 --cases 1024`
+for `test_match_nested_products`. Keep all constructors present even
+when the byte under test excludes them. This makes the expected
+witness precise. Each row in `compiler/match_product.rv` costs eleven
+projection cells for this shape, including the outer tuple. A layout
+one cell short and a search with zero budget both return `none()`.
+
 In `test_coverage_payload_positions`, keep a positional constructor with
 only bindings or wildcards. Unit variants and named fields take different
 branches in `compiler/match_coverage.rv`. Checking a literal field alone

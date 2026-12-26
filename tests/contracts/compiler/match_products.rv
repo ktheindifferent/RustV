@@ -57,3 +57,65 @@ fn test_match_product_witness() -> result<unit> {
         ok(())
     })
 }
+
+// An option of a Boolean result has five values. Pair each with a flag,
+// then vary which of those ten values a single byte can accompany.
+// The constructor order gives the first missing case independently of
+// the compiler's projection and of the order of the match arms.
+fn test_match_nested_products() -> result<unit> {
+    trials(|n| {
+        let mask = n%1024;
+        let point = match n%3 { 0 { 0 } 1 { 255 } _ { draw(n,0)%256 } };
+        let values = ["none()","some(ok(false))","some(ok(true))",
+                      "some(err(false))","some(err(true))"];
+        let mut first = "";
+        let mut rows = list<MatchTree>();
+        for i in 0..10 {
+            let tag = i/2;
+            let flag = i%2 == 1;
+            let covered = (mask & (1<<i)) != 0;
+            if !covered && first == "" {
+                let suffix = if flag { "true" } else { "false" };
+                first = "("+int_text(point)+"u8, "+values[tag]+", "+suffix+")";
+            }
+            let range = if covered { MatchPart::Range("0","255","u8") }
+                else if point == 0 { MatchPart::Range("1","255","u8") }
+                else { MatchPart::Range("0",int_text(point-1),"u8") };
+            if tag == 0 {
+                push(rows,MatchTree([range,MatchPart::Tag("Option::None"),MatchPart::Truth(flag),
+                    MatchPart::Tuple([0,1,2])],3));
+            } else {
+                let kind = if tag <= 2 { "Result::Ok" } else { "Result::Err" };
+                push(rows,MatchTree([range,MatchPart::Truth(tag%2 == 0),
+                    MatchPart::Payload(kind,[1]),MatchPart::Payload("Option::Some",[2]),
+                    MatchPart::Truth(flag),MatchPart::Tuple([0,3,4])],5));
+            }
+        }
+        if point > 0 && point < 255 {
+            push(rows,MatchTree([MatchPart::Range(int_text(point+1),"255","u8"),
+                MatchPart::Any,MatchPart::Tuple([0,1,1])],2));
+        }
+        if n%2 == 1 { list_reverse(rows); }
+        // Each row costs one tuple, three fields, four constructors
+        // and three payloads. The six axes include both result arms.
+        let cells = list_len(rows)*11;
+        let some(layout) = product_layout(rows,cells,|owner| none())
+            else { return err("nested layout boundary"); };
+        test.equal(list_len(layout.axes),6);
+        test.expect(is_none(product_layout(rows,cells-1,|owner| none())),"one cell short");
+        test.equal(product_check(rows,0,|owner| none()),none());
+        let outcome = product_check(rows,8192,|owner| none());
+        if mask == 1023 {
+            test.equal(outcome,some(ok(())));
+        } else {
+            test.equal(outcome,some(err("error[E0004]: pattern `"+first+
+                "` not covered. Add an unconditional arm for this case or a final _ arm")));
+        }
+        // Cover just the disputed point, for every tag and flag.
+        let byte = int_text(point);
+        push(rows,MatchTree([MatchPart::Range(byte,byte,"u8"),MatchPart::Any,
+            MatchPart::Tuple([0,1,1])],2));
+        test.equal(product_check(rows,8192,|owner| none()),some(ok(())));
+        ok(())
+    })
+}
