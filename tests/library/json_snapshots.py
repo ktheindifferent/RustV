@@ -20,7 +20,11 @@ def probe(sdk, work):
         command.extend(["--extern", f"{name}={sdk / f'lib{name}.rlib'}"])
     for name in ("serde", "serde_json"):
         command.extend(["--extern", f"{name}={sdk / 'stdlib-deps' / entries[name]}"])
-    subprocess.run(command, check=True, timeout=180)
+    records = work / "records.rs"
+    driver = sdk / ("rustv1.exe" if os.name == "nt" else "rustv1")
+    subprocess.run([driver, "emit-module", ROOT / "tests/programs/formats/record_wire.rv", "-o", records],
+                   check=True, timeout=60)
+    subprocess.run(command, env={**os.environ, "RUSTV_RECORDS": str(records)}, check=True, timeout=180)
     subprocess.run([app], cwd=work, check=True, timeout=180)
 
 
@@ -37,4 +41,4 @@ for project in ("web", "web/console", "playground"):
 for folder in sys.argv[1:] or [ROOT / "build"]:
     with tempfile.TemporaryDirectory() as directory:
         probe(Path(folder).resolve(), Path(directory))
-    print("Checked Lantern replays, JSON output, raw values, split tokens and bounded snapshots")
+    print("Checked host record fields, Lantern replays, JSON output, raw values, split tokens and bounded snapshots")

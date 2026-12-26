@@ -2614,6 +2614,22 @@ mod scanner {
         Some(fields.elements().map(|index| index as usize).collect())
     }
 
+    pub fn render_record_reader(
+        name: String,
+        applied: String,
+        names: Vec<String>,
+        bounds: Vec<String>,
+        columns: Vec<(String, Vec<String>, String)>,
+        strict: bool,
+    ) -> String {
+        let fields = columns.into_iter().map(|(name, spellings, fallback)| {
+            rv_RecordInput(name, RvList::new(spellings), fallback)
+        }).collect();
+        rv_render_record_reader(
+            name, applied, RvList::new(names), RvList::new(bounds), RvList::new(fields), strict,
+        )
+    }
+
     pub fn render_csv_schema(
         name: String,
         declaration: String,

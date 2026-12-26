@@ -399,6 +399,55 @@ impl TypeParameters {
             .collect::<Vec<_>>().join(",")
     }
 
+    fn record_reader(&self, name: &str, fields: &[(String, Vec<String>, String)], strict: bool) -> String {
+        let label = format!("rv_{name}");
+        let target = format!("{label}{}", self.arguments());
+        let count = fields.len();
+        let plural = if count == 1 { "" } else { "s" };
+        let expected = format!("struct {label} with {count} element{plural}");
+        let header = if self.bounds.is_empty() {
+            "impl<'de> ".to_owned()
+        } else {
+            format!("impl<'de,{}> ", self.bounds.join(","))
+        };
+        let mut extra = self.record_bounds(false);
+        if !extra.is_empty() { extra.insert_str(0, " where "); }
+        let mut keys = Vec::new();
+        let mut cases = String::new();
+        let mut slots = String::new();
+        let mut reads = String::new();
+        let mut named = Vec::new();
+        let mut positional = Vec::new();
+        for (index, (field, spellings, default)) in fields.iter().enumerate() {
+            keys.extend_from_slice(spellings);
+            cases.push_str(&format!("{} => Some({index}),", spellings.join("|")));
+            slots.push_str(&format!("let mut p_{field} = None; "));
+            reads.push_str(&format!("Some({index}) => {{ if p_{field}.is_some() {{ return Err(de::Error::duplicate_field({field:?})); }} p_{field} = Some(map.next_value()?); }} "));
+            let (missing, short) = if default.is_empty() {
+                (format!("record::missing::<_,A::Error>({field:?})?"),
+                 format!("return Err(de::Error::invalid_length({index},&{expected:?}))"))
+            } else {
+                (format!("{default}()"), format!("{default}()"))
+            };
+            named.push(format!("p_{field}: match p_{field} {{ Some(v) => v, None => {missing} }}"));
+            positional.push(format!("p_{field}: match seq.next_element()? {{ Some(v) => v, None => {short} }}"));
+        }
+        let source = if count == 0 { "_" } else { "mut seq" };
+        format!("const _: () = {{ use rustv_modules::{{json::record,serde::{{self,de}}}}; \
+            const NAMES: &[&str] = &[{}]; \
+            struct Reader<T>(::std::marker::PhantomData<fn() -> T>); \
+            {header}de::Visitor<'de> for Reader<{target}>{extra} {{ type Value = {target}; \
+            fn expecting(&self, out: &mut ::std::fmt::Formatter) -> ::std::fmt::Result {{ out.write_str(\"struct {label}\") }} \
+            fn visit_map<A: de::MapAccess<'de>>(self, mut map: A) -> ::std::result::Result<Self::Value,A::Error> {{ \
+            {slots}let key = record::Field {{ names: NAMES, count: {count}, strict: {strict}, lookup: |name| match name {{ {cases}_ => None }} }}; \
+            while let Some(index) = map.next_key_seed(key)? {{ match index {{ {reads}_ => {{ map.next_value::<de::IgnoredAny>()?; }} }} }} \
+            Ok({label} {{ {} }}) }} \
+            fn visit_seq<A: de::SeqAccess<'de>>(self, {source}: A) -> ::std::result::Result<Self::Value,A::Error> {{ Ok({label} {{ {} }}) }} }} \
+            {header}serde::Deserialize<'de> for {target}{extra} {{ fn deserialize<D: serde::Deserializer<'de>>(input: D) -> ::std::result::Result<Self,D::Error> {{ \
+            input.deserialize_struct(\"{label}\",NAMES,Reader::<Self>(::std::marker::PhantomData)) }} }} }};\n",
+            keys.join(","), named.join(","), positional.join(","))
+    }
+
     fn record_writer(&self, name: &str, fields: &[(String, bool)]) -> String {
         let declaration = self.declaration();
         let applied = self.arguments();
@@ -422,6 +471,23 @@ impl TypeParameters {
         out.push_str("record.end() } } };\n");
         out
     }
+}
+
+// Preserve host diagnostics that list each field's spellings in lexical
+// order. Compare decoded aliases, including escaped controls and quotes.
+fn record_spellings(field: &str, aliases: &[String]) -> Result<Vec<String>> {
+    if aliases.is_empty() { return Ok(vec![format!("{field:?}")]); }
+    let mut keys = vec![(field.to_owned(), format!("{field:?}"))];
+    for literal in aliases {
+        let mut value = String::new();
+        let mut chars = literal[1..literal.len() - 1].chars();
+        while let Some(ch) = chars.next() {
+            value.push(if ch == '\\' { super::literals::escape(&mut chars)? } else { ch });
+        }
+        keys.push((value, literal.clone()));
+    }
+    keys.sort_unstable();
+    Ok(keys.into_iter().map(|(_, token)| token).collect())
 }
 
 pub(super) struct Tokens {
@@ -1241,6 +1307,7 @@ impl Parser {
         let mut init = Vec::new();
         let mut layout_fields = Vec::new();
         let mut encoded = Vec::new();
+        let mut decoded = Vec::new();
         let mut columns = Vec::new();
         let mut cells = BTreeSet::new();
         let mut names = BTreeSet::new();
@@ -1256,12 +1323,8 @@ impl Parser {
             let default = migration.and_then(|m| m.default.as_deref());
             let optional = (sparse || default.is_some())
                 && self.declarations.optional_field(&self.words.all[start..type_end], &parameters.names);
-            #[cfg(not(rv_scanner))]
-            let mut attr = String::new();
             if let Some(migration) = migration {
                 for old in &migration.aliases {
-                    #[cfg(not(rv_scanner))]
-                    attr.push_str(&format!(", alias = {old}"));
                     aliases.push(format!("({old},{field:?})"));
                     #[cfg(browser_frontend)]
                     self.words.metadata.entry(start).or_default().push(format!("@alias{old}"));
@@ -1307,28 +1370,14 @@ impl Parser {
                     };
                     let helper = format!("__rv_default_{}_{name}_{}", name.len(), fields.len());
                     defaults.push_str(&format!("fn {helper}() -> {result} {{ {code} }}\n"));
-                    attr.push_str(&format!(", default = {helper:?}"));
                     fallback = helper;
                 }
             }
             if format.is_some() {
                 encoded.push((field.clone(), sparse && optional));
+                let old = migration.map(|m| m.aliases.as_slice()).unwrap_or_default();
+                decoded.push((field.clone(), record_spellings(&field, old)?, fallback.clone()));
             }
-            #[cfg(rv_scanner)]
-            let rename = if format.is_some() {
-                let old = migration.map(|m| m.aliases.clone()).unwrap_or_default();
-                super::scanner::rv_field_attributes(
-                    field.clone(), super::scanner::RvList::new(old), fallback.clone(),
-                )
-            } else {
-                String::new()
-            };
-            #[cfg(not(rv_scanner))]
-            let rename = if format.is_some() {
-                format!("#[serde(rename = {:?}{attr})] ", field)
-            } else {
-                String::new()
-            };
             if format == Some("csv") {
                 if ty.starts_with("RvArray<") || ty.starts_with("RvBox<") || ty.starts_with("RvList<") || ty.starts_with("RvSet<") || ty.starts_with("RvMap<")
                     || ty.starts_with("Option<Option<") || ty.starts_with('(')
@@ -1344,7 +1393,7 @@ impl Parser {
                 layout_fields.push((field.clone(), ty.clone()));
             }
             args.push(format!("{field}: {ty}"));
-            fields.push(format!("{rename}{visibility} {field}: {ty}"));
+            fields.push(format!("{visibility} {field}: {ty}"));
             init.push(field);
             if !self.at(",") {
                 break;
@@ -1372,32 +1421,24 @@ impl Parser {
         } else {
             String::new()
         };
+        let reader = if format.is_some() {
+            #[cfg(rv_scanner)]
+            {
+                super::scanner::render_record_reader(
+                    name.clone(), applied.clone(), parameters.names, parameters.bounds, decoded, rules.strict,
+                )
+            }
+            #[cfg(not(rv_scanner))]
+            { parameters.record_reader(&name, &decoded, rules.strict) }
+        } else {
+            String::new()
+        };
         #[cfg(rv_scanner)]
-        let attrs = super::scanner::rv_record_attributes(
-            layout, format.is_some(), rules.strict, declaration.clone(),
-            super::scanner::RvList::new(parameters.names), super::scanner::RvList::new(parameters.bounds),
-            data.traits(),
-        );
+        let attrs = super::scanner::rv_record_attributes(layout, data.traits());
         #[cfg(not(rv_scanner))]
         let attrs = {
-            let mut attrs = if layout {
-                String::from("#[repr(C)] ")
-            } else if format.is_some() {
-                // DeserializeOwned already covers every input lifetime. Asking
-                // Serde to infer a second bound on the same parameter is ambiguous.
-                let extra = if declaration.contains("::DeserializeOwned") {
-                    let bounds = parameters.record_bounds(false);
-                    format!(", bound(deserialize = {bounds:?})")
-                } else {
-                    String::new()
-                };
-                let strict = if rules.strict { ", deny_unknown_fields" } else { "" };
-                format!("#[derive(rustv_modules::serde::Deserialize)] #[serde(crate = \"rustv_modules::serde\"{extra}{strict})] ")
-            } else {
-                String::new()
-            };
-            attrs.push_str(&format!("#[derive({})] ", data.traits()));
-            attrs
+            let prefix = if layout { "#[repr(C)] " } else { "" };
+            format!("{prefix}#[derive({})] ", data.traits())
         };
         self.declarations.record(&name, names)?;
         if let Some(expected) = self.declarations.constructor_fields(&format!("rv_{name}")) {
@@ -1466,7 +1507,7 @@ impl Parser {
         #[cfg(not(rv_scanner))]
         let record = format!("{attrs}pub struct rv_{name}{declaration} {{ {} }}\n {visibility} {prefix}fn rv_{name}{declaration}({}) -> rv_{name}{applied} {{ rv_{name} {{ {} }} }}\n",
             fields.join(","), args.join(","), init.join(","));
-        Ok(record + &writer + &schema + &defaults)
+        Ok(record + &writer + &reader + &schema + &defaults)
     }
 
     fn enumeration(&mut self, data: DataProperties) -> Result<String> {

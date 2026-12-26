@@ -73,3 +73,27 @@ fn test_language_record_rejections() -> result<unit> {
         ok(())
     })
 }
+
+json struct MaybeRecord<T>(T value);
+json strict struct PairReading<T>(alias("old") T value, default(7) int extra);
+
+fn test_language_record_shapes() -> result<unit> {
+    trials(|n| {
+        let digits = int_text(n);
+        let empty: MaybeRecord<option<int>> = json.decode("{\"extra\":[true,{}]}")?;
+        let missing: PairReading<option<int>> = json.decode("{}")?;
+        test.equal(empty.value,none());
+        test.equal((missing.value,missing.extra),(none(),7));
+        let row: PairReading<int> = json.decode("[" + digits + "]")?;
+        let full: PairReading<int> = json.decode("[" + digits + ",0]")?;
+        test.equal((row.value,row.extra),(n,7));
+        test.equal((full.value,full.extra),(n,0));
+        let first = if n % 2 == 0 { "old" } else { "value" };
+        let second = if first == "old" { "value" } else { "old" };
+        let aliases = "{\"" + first + "\":" + digits + ",\"" + second + "\":1}";
+        for bad in [aliases,"[]","{}","[1,2,3]","[null]","{\"other\":1}"] {
+            test.expect(is_err(json.decode::<PairReading<int>>(bad)),"missing, excess or repeated input");
+        }
+        ok(())
+    })
+}

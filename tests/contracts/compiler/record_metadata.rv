@@ -5,9 +5,6 @@ use std test;
 // that limit even if one list belongs to an earlier declaration.
 fn test_compiler_record_parameter_prefix() -> result<unit> {
     let owned = "rv_A: Clone + rustv_modules::serde::de::DeserializeOwned";
-    let start = "#[derive(rustv_modules::serde::Deserialize)] " +
-        "#[serde(crate = \"rustv_modules::serde\", bound(deserialize = \"";
-    let end = "\"))] #[derive(Clone)] ";
     trials(|n| {
         let mut names = ["rv_A"];
         let mut bounds = [owned];
@@ -24,17 +21,16 @@ fn test_compiler_record_parameter_prefix() -> result<unit> {
                 }
             }
         }
-        let declaration = "<" + text_join(bounds,",") + ">";
-        let target = start + text_join(expected,",") + end;
-        test.equal(record_attributes(false,true,false,declaration,names,bounds,"Clone"),target);
+        let target = text_join(expected,",");
+        test.equal(record_bounds(names,bounds,false),target);
         let mut longer = names;
         push(longer,"rv_extra");
-        test.equal(record_attributes(false,true,false,declaration,longer,bounds,"Clone"),target);
+        test.equal(record_bounds(longer,bounds,false),target);
         let mut extra = bounds;
         push(extra,"rv_extra: Clone");
-        test.equal(record_attributes(false,true,false,declaration,names,extra,"Clone"),target);
-        test.equal(record_attributes(false,true,false,declaration,names,[],"Clone"),start + end);
-        test.equal(record_attributes(false,true,false,declaration,[],bounds,"Clone"),start + end);
+        test.equal(record_bounds(names,extra,false),target);
+        test.equal(record_bounds(names,[],false),"");
+        test.equal(record_bounds([],bounds,false),"");
         ok(())
     })
 }
@@ -71,6 +67,38 @@ fn test_compiler_record_writer() -> result<unit> {
         test.expect(text_contains(code,output),"size and field order");
         let plain = render_record_writer("B", "", "", [], [], []);
         test.expect(text_contains(plain," for rv_B {") && text_contains(plain,"let record = "),"empty object");
+        ok(())
+    })
+}
+
+// Unknown-field and positional errors use the concrete schema. Aliases
+// identify one slot and do not change the number of sequence elements.
+fn test_compiler_record_reader() -> result<unit> {
+    let aliases = ["\"before\"","\"value\"","\"旧\""];
+    let first = RecordInput("value",aliases,"");
+    let other = RecordInput("key",["\"key\""],"fallback");
+    trials(|n| {
+        let strict = n % 2 == 0;
+        let policy = if strict { "true" } else { "false" };
+        let label = "A" + int_text(n);
+        let fields = if n % 3 == 0 { [first] } else { [first,other] };
+        let inputs = if n % 3 == 0 { "1 element" } else { "2 elements" };
+        let header = "struct rv_" + label + " with " + inputs;
+        let code = render_record_reader(label,"<rv_T>",["rv_T"],["rv_T: Clone"],fields,strict);
+        test.expect(text_contains(code,"impl<'de,rv_T: Clone> de::Visitor<'de> for Reader<rv_" + label +
+            "<rv_T>> where rv_T: rustv_modules::serde::Deserialize<'de>"),"reader bounds");
+        test.expect(text_contains(code,"strict: " + policy),"field policy");
+        test.expect(text_contains(code,text_join(aliases,"|") + " => Some(0)"),"alternative spellings");
+        test.expect(text_contains(code,"duplicate_field(\"value\")"),"canonical errors");
+        let bad = record_missing(first,0,header,true);
+        test.equal(bad,"return Err(de::Error::invalid_length(0,&\"" + header + "\"))");
+        test.expect(text_contains(code,bad),"sequence length");
+        test.equal(record_missing(first,0,header,false),"record::missing::<_,A::Error>(\"value\")?");
+        test.equal(record_missing(other,1,header,strict),"fallback()");
+        test.equal(text_contains(code,"None => fallback()"),n % 3 != 0);
+        let empty = render_record_reader("B","",[],[],[],strict);
+        test.expect(text_contains(empty,"impl<'de> serde::Deserialize<'de> for rv_B {"),"no parameters");
+        test.expect(text_contains(empty,"self, _: A)"),"empty sequence");
         ok(())
     })
 }

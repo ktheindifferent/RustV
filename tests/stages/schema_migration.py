@@ -79,7 +79,9 @@ with TemporaryDirectory(prefix="RustV old records ") as tmp:
         subprocess.run([driver, "emit-module", records, "-o", host], check=True, timeout=60)
         generated = host.read_text(encoding="utf-8")
         assert generated.count(" serde::Serialize for rv_") == 3
-        assert "skip_serializing_if" not in generated
+        assert generated.count("serde::Deserialize<'de> for rv_") == 3
+        assert "#[serde(" not in generated
+        assert "#[derive(rustv_modules::serde" not in generated
         writers.append(generated)
         source = work / "invalid.rv"
         for declaration, message in ERRORS:

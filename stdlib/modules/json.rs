@@ -6,6 +6,10 @@ mod events;
 use crate::json_scan::rustv as syntax;
 
 #[doc(hidden)]
+#[path = "json/record_field.rs"]
+pub mod record;
+
+#[doc(hidden)]
 #[path = "json/replay.rs"]
 pub mod replay;
 

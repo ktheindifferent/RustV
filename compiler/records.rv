@@ -145,45 +145,77 @@ fn render_record_writer(text name, text declaration, text applied,
     out
 }
 
-fn record_attributes(bool layout, bool serial, bool strict, text declaration,
-                     list<text> names, list<text> bounds, text traits) -> text {
-    let mut out = "";
-    if layout {
-        text_append(out, "#[repr(C)] ");
-    } else if serial {
-        text_append(out, "#[derive(rustv_modules::serde::Deserialize)] ");
-        text_append(out, "#[serde(crate = \"rustv_modules::serde\"");
-        if text_contains(declaration, "::DeserializeOwned") {
-            text_append(out, ", bound(deserialize = \"");
-            text_append(out, record_bounds(names, bounds, false));
-            text_append(out, "\")");
-        }
-        if strict { text_append(out, ", deny_unknown_fields"); }
-        text_append(out, ")] ");
+// The parser supplies the accepted literal spellings for each field.
+// Use one logical slot per field even when more than one spelling is valid.
+struct RecordInput(text name, list<text> spellings, text fallback);
+
+// Maps can omit an optional field, including a generic T instantiated as
+// option<U>. A positional record needs a value or a declared default.
+fn record_missing(RecordInput field, int index, text expected, bool positional) -> text {
+    if field.fallback != "" { return field.fallback + "()"; }
+    if positional {
+        return "return Err(de::Error::invalid_length(" + int_text(index) + ",&\"" + expected + "\"))";
     }
-    text_append(out, "#[derive(");
-    text_append(out, traits);
-    text_append(out, ")] ");
-    out
+    "record::missing::<_,A::Error>(\"" + field.name + "\")?"
 }
 
-// Fields and generated helpers are identifiers. Alias strings arrive as
-// checked literal tokens, including their quotes and escape sequences.
-fn field_attributes(text name, list<text> aliases, text helper) -> text {
-    let mut out = "#[serde(rename = \"";
-    text_append(out, name);
-    text_append(out, "\"");
-    for alias in aliases {
-        text_append(out, ", alias = ");
-        text_append(out, alias);
+// Emit both Serde entry points from the same ordered field list. Decode
+// into each slot directly to preserve numeric precision and error paths.
+fn render_record_reader(text name, text applied, list<text> names, list<text> bounds,
+                        list<RecordInput> fields, bool strict) -> text {
+    let count = list_len(fields);
+    let label = "rv_" + name;
+    let expected = "struct " + label + " with " + int_text(count) +
+        if count == 1 { " element" } else { " elements" };
+    let mut header = "impl<'de";
+    if list_len(bounds) > 0 { text_append(header, "," + text_join(bounds, ",")); }
+    text_append(header, "> ");
+    let mut constraints = record_bounds(names, bounds, false);
+    if constraints != "" { constraints = " where " + constraints; }
+    let mut keys = list<text>();
+    let mut cases = "";
+    let mut slots = "";
+    let mut reads = "";
+    let mut named = list<text>();
+    let mut positional = list<text>();
+    for i, field in fields {
+        let slot = "p_" + field.name;
+        let index = int_text(i);
+        for key in field.spellings { push(keys,key); }
+        text_append(cases,text_join(field.spellings,"|") + " => Some(" + index + "),");
+        text_append(slots,"let mut " + slot + " = None; ");
+        text_append(reads,text_join(["Some(", index, ") => { if ", slot,
+            ".is_some() { return Err(de::Error::duplicate_field(\"", field.name,
+            "\")); } ", slot, " = Some(map.next_value()?); } "],""));
+        let from = slot + ": match ";
+        let value = " { Some(v) => v, None => ";
+        push(named,from + slot + value + record_missing(field,i,expected,false) + " }");
+        push(positional,from + "seq.next_element()?" + value + record_missing(field,i,expected,true) + " }");
     }
-    if helper != "" {
-        text_append(out, ", default = \"");
-        text_append(out, helper);
-        text_append(out, "\"");
-    }
-    text_append(out, ")] ");
-    out
+    let policy = if strict { "true" } else { "false" };
+    let source = if count == 0 { "_" } else { "mut seq" };
+    let target = label + applied;
+    return text_join(["const _: () = { use rustv_modules::{json::record,serde::{self,de}}; ",
+        "const NAMES: &[&str] = &[", text_join(keys,","), "]; ",
+        "struct Reader<T>(::std::marker::PhantomData<fn() -> T>); ",
+        header, "de::Visitor<'de> for Reader<", target, ">", constraints, " { type Value = ", target, "; ",
+        "fn expecting(&self, out: &mut ::std::fmt::Formatter) -> ::std::fmt::Result { out.write_str(\"struct ",
+        label, "\") } ",
+        "fn visit_map<A: de::MapAccess<'de>>(self, mut map: A) -> ::std::result::Result<Self::Value,A::Error> { ",
+        slots, "let key = record::Field { names: NAMES, count: ", int_text(count), ", strict: ", policy,
+        ", lookup: |name| match name { ", cases, "_ => None } }; ",
+        "while let Some(index) = map.next_key_seed(key)? { match index { ", reads,
+        "_ => { map.next_value::<de::IgnoredAny>()?; } } } Ok(", label, " { ", text_join(named,","), " }) } ",
+        "fn visit_seq<A: de::SeqAccess<'de>>(self, ", source, ": A) -> ::std::result::Result<Self::Value,A::Error> { Ok(",
+        label, " { ", text_join(positional,","), " }) } } ",
+        header, "serde::Deserialize<'de> for ", target, constraints, " { ",
+        "fn deserialize<D: serde::Deserializer<'de>>(input: D) -> ::std::result::Result<Self,D::Error> { ",
+        "input.deserialize_struct(\"", label, "\",NAMES,Reader::<Self>(::std::marker::PhantomData)) } } };\n"],"");
+}
+
+fn record_attributes(bool layout, text traits) -> text {
+    let prefix = if layout { "#[repr(C)] " } else { "" };
+    prefix + "#[derive(" + traits + ")] "
 }
 
 fn field_default(text record, int slot, text kind, text value, bool optional) -> (text, text) {

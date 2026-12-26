@@ -1,0 +1,43 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! Exercise the public host protocol without a JSON text intermediary.
+#![allow(nonstandard_style, dead_code)]
+use serde::de::{
+    value::{Error, MapDeserializer},
+    Deserialize, IntoDeserializer,
+};
+
+include!(env!("RUSTV_RECORDS"));
+
+fn read<K: IntoDeserializer<'static, Error>>(key: K) -> Result<rv_Wire<u64>, Error> {
+    rv_Wire::deserialize(MapDeserializer::new([(key, 42u64)].into_iter()))
+}
+
+pub fn check() {
+    for row in [read(0u64), read(b"old".as_slice()), read("a\n")] {
+        let row = row.unwrap();
+        assert_eq!((row.p_value, row.p_extra), (42, 7));
+        assert_eq!(
+            serde_json::to_string(&row).unwrap(),
+            r#"{"value":42,"extra":7}"#
+        );
+    }
+    assert!(read(2u64)
+        .err()
+        .unwrap()
+        .to_string()
+        .contains("field index 0 <= i < 2"));
+    assert!(read(b"\xff".as_slice())
+        .err()
+        .unwrap()
+        .to_string()
+        .contains("unknown field"));
+    let missing: rv_Wire<Option<u64>> = serde_json::from_str("{}").unwrap();
+    assert_eq!((missing.p_value, missing.p_extra), (None, 7));
+    assert!(serde_json::from_str::<rv_Wire<()>>("{}").is_err());
+    let short: rv_Wire<u64> = serde_json::from_str("[42]").unwrap();
+    assert_eq!(short.p_extra, 7);
+    let empty: rv_Blank = serde_json::from_str("[]").unwrap();
+    assert_eq!(serde_json::to_string(&empty).unwrap(), "{}");
+    let sparse: rv_ResultRow<bool> = serde_json::from_str(r#"{"data":null,"note":"ok"}"#).unwrap();
+    assert_eq!(serde_json::to_string(&sparse).unwrap(), r#"{"note":"ok"}"#);
+}
