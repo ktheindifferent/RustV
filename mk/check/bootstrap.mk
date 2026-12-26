@@ -433,6 +433,8 @@ check-bootstrap: compiler build/rustv2 build/sdl_slices.rs build/sound.rs build/
 	cmp build/host_counters.rs build/host_counters-stage2.rs
 	build/rustv2 emit-sync core/system/volume_roots.rv -o build/volume_roots-stage2.rs
 	cmp build/volume_roots.rs build/volume_roots-stage2.rs
+	build/rustv2 emit-sync core/system/windows_counters.rv -o build/windows_counters-stage2.rs
+	cmp build/windows_counters.rs build/windows_counters-stage2.rs
 	build/rustv2 emit-sync core/system/clock_state.rv -o build/clock_state-stage2.rs
 	cmp build/clock_state.rs build/clock_state-stage2.rs
 	build/rustv2 emit-sync core/system/mount_table.rv -o build/mount_table-stage2.rs

@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Keep one slot per field even when a group is disabled or its provider
+// is missing. These are literal local PDH paths, never wildcard queries.
+fn _counter_paths(bool cpu, bool memory, bool disk) -> list<option<text>> {
+    let mut paths = list<option<text>>();
+    for request in [
+        (cpu,"\\Processor(_Total)\\% Processor Time"),
+        (cpu,"\\System\\Processor Queue Length"),
+        (memory,"\\Memory\\Available MBytes"),
+        (memory,"\\Memory\\Pages/sec"),
+        (disk,"\\PhysicalDisk(_Total)\\Disk Reads/sec"),
+        (disk,"\\PhysicalDisk(_Total)\\Disk Writes/sec"),
+        (disk,"\\PhysicalDisk(_Total)\\Avg. Disk sec/Transfer")
+    ] {
+        if request.0 { push(paths,some(request.1)); }
+        else { push(paths,none()); }
+    }
+    paths
+}
+
+// Collect all active counters twice, sharing the same sampling interval.
+fn _counter_interval(bool active, mut fn() -> bool collect, mut fn() -> unit wait) -> bool {
+    if !active || !collect() { return false; }
+    wait();
+    collect()
+}
+
+// PDH_CSTATUS_VALID_DATA and PDH_CSTATUS_NEW_DATA are the two usable
+// statuses. The closed numeric range excludes NaN and both infinities.
+fn _counter_value(option<(int,f64)> reading, bool cpu) -> option<f64> {
+    let some(pair) = reading else { return none(); };
+    if pair.0 > 1 { return none(); }
+    let maximum = if cpu { 100f64 } else { 1.7976931348623157e308f64 };
+    if pair.1 >= 0f64 && pair.1 <= maximum { return some(pair.1); }
+    none()
+}
+
+// Preserve valid fields even if a neighbor failed. Only the processor
+// percentage is capped at 100. An entirely empty sample has no reading.
+fn _counter_values(list<option<(int,f64)>> readings) -> option<list<option<f64>>> {
+    if list_len(readings) != 7 { return none(); }
+    let mut values = list<option<f64>>();
+    let mut found = false;
+    for i,reading in readings {
+        let value = _counter_value(reading,i==0);
+        if is_some(value) { found = true; }
+        push(values,value);
+    }
+    if !found { return none(); }
+    some(values)
+}

@@ -234,6 +234,7 @@
 
 - [Assertions and fixture reads](docs/api/test.md) use RustV on native targets. Equality failures retain scalar values and caller locations. Approximate comparisons accept the tolerance boundary and reject nonfinite tolerances.
 
+- [Windows metrics](docs/api/windows_metrics.md) now use RustV for counter selection, sampling and validation. Missing readings preserve their own positions.
 - [Clock metrics](docs/api/clock_metrics.md) now interpret Linux leap states, clock faults and synchronization flags in RustV. Offline upgrades from 0.0.2 use the same checks.
 - [Volume metrics](docs/api/volume_metrics.md) select Linux and macOS mounts and Windows drives in RustV. Linux `mounts()` reads mount records and decodes path escapes in RustV as well. Unix paths retain their original bytes, and only the macOS build requires libc directly.
 - [Host metrics](docs/api/host_metrics.md) now use RustV to read Linux memory, CPU and uptime counters, count physical cores, validate Windows processor records and check memory totals across platforms.

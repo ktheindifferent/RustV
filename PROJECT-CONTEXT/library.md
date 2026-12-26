@@ -904,12 +904,16 @@ mirror ready, `make build/host_counters.rs` then
 
 The [Windows package](../stdlib/packages/windows_metrics/lib.rs) returns
 optional local measurements for three independently selected groups.
-[Sampling](../stdlib/packages/windows_metrics/sample.rs) shares one interval,
-validates counter statuses and limits overlapping calls. The [PDH adapter](../stdlib/packages/windows_metrics/windows.rs)
-owns the query and uses fixed English counter paths. See the [package guide](../docs/api/windows_metrics.md)
+[RustV sampling](../core/system/windows_counters.rv) selects fixed English
+paths, shares one interval and checks counter status and range. Preserve
+disabled and missing slots so later values cannot shift to another field.
+The [PDH adapter](../stdlib/packages/windows_metrics/windows.rs) owns the
+query. The [worker](../stdlib/packages/windows_metrics/sample.rs) keeps
+the timeout slot occupied until a stalled native call returns. See the [package guide](../docs/api/windows_metrics.md)
 for units and timeout behavior.
 
-After preparing the vendor mirror, run `make build/mount_table.rs` then `RUSTV_CORE_DIR="$PWD/build" cargo test --locked --offline --config build/vendor.toml --manifest-path stdlib/Cargo.toml --target-dir build/cargo -p windows_metrics`
+Run `python3 tools/contracts.py stdlib.windows_counters --stage 2`.
+After preparing the vendor mirror, run `make build/mount_table.rs build/windows_counters.rs` then `RUSTV_CORE_DIR="$PWD/build" cargo test --locked --offline --config build/vendor.toml --manifest-path stdlib/Cargo.toml --target-dir build/cargo -p windows_metrics`
 for platform-independent query fixtures and the current host check.
 Compile `tests/programs/packages/windows_metrics.rv` with both portable drivers. It covers
 all eight group selections and reports how many yielded data. Only a

@@ -163,3 +163,22 @@ fn timeout_holds_the_slot_until_the_worker_returns() {
     );
     assert!(!BUSY.load(Ordering::Acquire));
 }
+
+#[test]
+fn limits_apply_only_to_valid_finite_counters() {
+    for value in [f64::INFINITY, f64::NEG_INFINITY, f64::NAN, -f64::MIN_POSITIVE] {
+        let mut source = Fixture {
+            data: [Some((1, value)); 7],
+            ..Default::default()
+        };
+        assert_eq!(read(&mut source, true, true, true, || {}), None);
+    }
+    let mut source = Fixture {
+        data: [Some((0, f64::MAX)); 7],
+        ..Default::default()
+    };
+    let data = read(&mut source, true, true, true, || {}).unwrap();
+    assert_eq!(data.p_cpu_percent, None);
+    assert_eq!(data.p_queue_length, Some(f64::MAX));
+    assert_eq!(data.p_seconds_per_transfer, Some(f64::MAX));
+}

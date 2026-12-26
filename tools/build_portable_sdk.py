@@ -74,7 +74,7 @@ def build_drivers(sdk, target, host, version, *, headless=False):
     calendar = [ROOT / "core/time/calendar.rv", ROOT / "core/time/utc.rv"]
     translate("file_time", sdk_packages.FILE_TIME_SOURCES, "emit-sync")
     translate("directory_batch", sdk_packages.DIRECTORY_SOURCES, "emit-sync")
-    for name in ("file_identity", "tree_walk", "host_counters", "volume_roots", "clock_state", "mount_table", "pressure_scope"):
+    for name in ("file_identity", "tree_walk", "host_counters", "volume_roots", "windows_counters", "clock_state", "mount_table", "pressure_scope"):
         translate(name, [core_source(name)], "emit-sync")
     for name in CORE_MODULES:
         sources = [core_source(name)]

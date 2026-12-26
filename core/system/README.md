@@ -15,6 +15,9 @@ Use the clipboard and notifications. Import with `use std system;`.
 [`clock_state.rv`](clock_state.rv) interprets Linux clock state and status for
 [clock metrics](../../stdlib/packages/clock_metrics/).
 
+[`windows_counters.rv`](windows_counters.rv) selects and checks local CPU,
+memory and disk readings for [Windows metrics](../../stdlib/packages/windows_metrics/).
+
 [`host_counters.rv`](host_counters.rv) checks memory, CPU time and processor
 topology for [host metrics](../../stdlib/packages/host_metrics/).
 
@@ -42,4 +45,5 @@ python3 tools/contracts.py stdlib.mount_table --stage 2
 python3 tools/contracts.py stdlib.clock_state --stage 2
 python3 tools/contracts.py stdlib.volume_roots --stage 2
 python3 tools/contracts.py stdlib.host_counters --stage 2
+python3 tools/contracts.py stdlib.windows_counters --stage 2
 ```

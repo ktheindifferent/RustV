@@ -186,6 +186,7 @@ COMPANIONS = {
     "stdlib.service_state": ("service_policy", "service"),
     "stdlib.host_counters": ("host_counters",),
     "stdlib.volume_roots": ("volume_roots",),
+    "stdlib.windows_counters": ("windows_counters",),
     "stdlib.clock_state": ("clock_state",),
     "stdlib.mount_table": ("mount_table",),
     "stdlib.pressure_scope": ("pressure_scope",),

@@ -9,6 +9,8 @@ use std::{
     time::Duration,
 };
 
+include!(concat!(env!("RUSTV_CORE_DIR"), "/windows_counters.rs"));
+
 pub(super) trait Counters {
     type Handle;
     fn add(&mut self, path: &str) -> Option<Self::Handle>;
@@ -21,42 +23,36 @@ pub(super) fn read<Q: Counters>(
     cpu: bool,
     memory: bool,
     disk: bool,
-    wait: impl FnOnce(),
+    wait: impl FnMut(),
 ) -> Option<Performance> {
-    let requests = [
-        (cpu, r"\Processor(_Total)\% Processor Time"),
-        (cpu, r"\System\Processor Queue Length"),
-        (memory, r"\Memory\Available MBytes"),
-        (memory, r"\Memory\Pages/sec"),
-        (disk, r"\PhysicalDisk(_Total)\Disk Reads/sec"),
-        (disk, r"\PhysicalDisk(_Total)\Disk Writes/sec"),
-        (disk, r"\PhysicalDisk(_Total)\Avg. Disk sec/Transfer"),
-    ];
-    let handles = requests.map(|(enabled, path)| if enabled { query.add(path) } else { None });
-    if handles.iter().all(Option::is_none) || !query.collect() {
+    let handles: Vec<_> = rustv::rv__counter_paths(cpu, memory, disk)
+        .into_vec()
+        .into_iter()
+        .map(|path| path.and_then(|name| query.add(&name)))
+        .collect();
+    let active = handles.iter().any(Option::is_some);
+    if !rustv::rv__counter_interval(active, || query.collect(), wait) {
         return None;
     }
-    wait();
-    if !query.collect() {
-        return None;
-    }
-    let values = handles.map(|handle| {
-        let (status, value) = query.formatted(handle?)?;
-        // PDH_CSTATUS_VALID_DATA and PDH_CSTATUS_NEW_DATA. Checking the
-        // call alone can accept a placeholder from an unavailable counter.
-        (matches!(status, 0 | 1) && value.is_finite() && value >= 0.0).then_some(value)
-    });
-    let [cpu, queue, available, pages, reads, writes, latency] = values;
-    let result = Performance {
-        p_cpu_percent: cpu.filter(|n| *n <= 100.0),
+    let readings = handles
+        .into_iter()
+        .map(|handle| {
+            let (status, value) = query.formatted(handle?)?;
+            Some((u64::from(status), value))
+        })
+        .collect();
+    let values = rustv::rv__counter_values(rustv::RvList::new(readings))?;
+    let [cpu, queue, available, pages, reads, writes, latency]: [_; 7] =
+        values.into_vec().try_into().ok()?;
+    Some(Performance {
+        p_cpu_percent: cpu,
         p_queue_length: queue,
         p_available_mb: available,
         p_pages_per_second: pages,
         p_reads_per_second: reads,
         p_writes_per_second: writes,
         p_seconds_per_transfer: latency,
-    };
-    (result != Performance::default()).then_some(result)
+    })
 }
 
 // Some providers can stall inside a native call. Bound the caller's wait

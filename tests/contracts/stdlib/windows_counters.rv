@@ -1,0 +1,64 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_windows_groups() -> result<unit> {
+    trials(|n| {
+        let cpu = n%2==1;
+        let memory = (n/2)%2==1;
+        let disk = (n/4)%2==1;
+        let paths = _counter_paths(cpu,memory,disk);
+        test.equal(list_len(paths),7);
+        let groups = [cpu,cpu,memory,memory,disk,disk,disk];
+        for i,path in paths {
+            test.equal(is_some(path),groups[i]);
+        }
+        if cpu { test.equal(paths[1],some("\\System\\Processor Queue Length")); }
+        if memory { test.equal(paths[3],some("\\Memory\\Pages/sec")); }
+        if disk { test.equal(paths[4],some("\\PhysicalDisk(_Total)\\Disk Reads/sec")); }
+        ok(())
+    })
+}
+
+fn test_windows_interval() -> result<unit> {
+    trials(|n| {
+        let active = n%2==1;
+        let failed = (n/2)%3;
+        let mut calls = 0;
+        let mut waits = 0;
+        let finished = _counter_interval(active,|| {
+            calls += 1;
+            calls != failed
+        },|| { waits += 1; });
+        test.equal(finished,active && failed==0);
+        test.equal(waits,if active && failed!=1 { 1 } else { 0 });
+        test.equal(calls,if active { 1+waits } else { 0 });
+        ok(())
+    })
+}
+
+fn test_windows_values() -> result<unit> {
+    trials(|n| {
+        let status = n%4;
+        let slot = (n/4)%7;
+        let values = [-1f64,0f64,0.125f64,100f64,100.01f64,1.7976931348623157e308f64];
+        let value = values[(n/28)%list_len(values)];
+        let good = status<2 && value>=0f64 && (slot!=0 || value<=100f64);
+        let expected = if good { some(value) } else { none() };
+        let reading = some((status,value));
+        test.equal(_counter_value(reading,slot==0),expected);
+        let mut rows = list<option<(int,f64)>>();
+        test.expect(is_none(_counter_values(rows)),"incomplete sample");
+        for i in 0..7 {
+            push(rows,if i==slot { reading } else { none() });
+        }
+        let result = _counter_values(rows);
+        test.equal(is_some(result),good);
+        if let some(found) = result {
+            test.equal(list_len(found),7);
+            for i in 0..7 {
+                test.equal(found[i],if i==slot { expected } else { none() });
+            }
+        }
+        ok(())
+    })
+}
