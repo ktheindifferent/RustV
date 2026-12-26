@@ -1,105 +1,40 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Portable Lantern input. Both the native game loop and the browser worker
-//! check this schema. A row specifies a complete input state for one or more
-//! ticks. One-shot input belongs to the first tick in the row.
+//! The RustV scanner owns replay records. Only the device contact type
+//! has a distinct representation used by the engine's shared input state.
 #[cfg(target_arch = "wasm32")]
 use crate as rustv_modules;
-use serde::{Deserialize, Serialize};
+use rustv_modules::json::replay as input;
+pub use input::{List, Step, Tape};
+pub type Pad = input::Pad;
 
 pub const BYTE_LIMIT: usize = 2 * 1024 * 1024;
+#[cfg(not(target_arch = "wasm32"))]
 pub const TICK_LIMIT: u64 = 36000;
 
 include!("replay_keys.rs");
 
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Tape {
-    pub version: u32,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub width: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub height: Option<u64>,
-    #[serde(deserialize_with = "read_frames")]
-    pub frames: Vec<Step>,
-}
-
-fn read_frames<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Vec<Step>, D::Error> {
-    struct Entries;
-    impl<'de> serde::de::Visitor<'de> for Entries {
-        type Value = Vec<Step>;
-        fn expecting(&self, out: &mut std::fmt::Formatter) -> std::fmt::Result {
-            out.write_str("a list of Lantern inputs")
-        }
-        fn visit_seq<A: serde::de::SeqAccess<'de>>(
-            self,
-            mut items: A,
-        ) -> Result<Self::Value, A::Error> {
-            let mut steps = Vec::new();
-            while let Some(step) = items.next_element()? {
-                if steps.len() == TICK_LIMIT as usize {
-                    return Err(serde::de::Error::custom("too many replay entries"));
-                }
-                steps.push(step);
-            }
-            Ok(steps)
-        }
-    }
-    input.deserialize_seq(Entries)
-}
-
-#[derive(Default, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct Pad {
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub axes: Vec<f32>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub buttons: Vec<String>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub pressed: Vec<String>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub released: Vec<String>,
-}
-
-fn blank<T: PartialEq + Default>(value: &T) -> bool {
-    *value == T::default()
-}
-
-#[derive(Default, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[derive(Default, Clone, Copy, PartialEq)]
 pub enum Source {
     #[default]
     Touch,
     Pen,
 }
 
-/// The primary mouse is already present on Step. Each non-mouse contact
-/// appears for every tick of its lifetime, including a final release sample.
-#[derive(Default, Clone, Copy, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields, rename_all = "camelCase")]
+#[derive(Default, Clone, Copy)]
 pub struct Contact {
     pub id: u32,
     pub kind: Source,
     pub x: f32,
     pub y: f32,
-    #[serde(skip_serializing_if = "blank")]
     pub dx: f32,
-    #[serde(skip_serializing_if = "blank")]
     pub dy: f32,
-    #[serde(skip_serializing_if = "blank")]
     pub pressure: f32,
-    #[serde(skip_serializing_if = "blank")]
     pub tilt_x: f32,
-    #[serde(skip_serializing_if = "blank")]
     pub tilt_y: f32,
-    #[serde(skip_serializing_if = "blank")]
     pub eraser: bool,
-    #[serde(skip_serializing_if = "blank")]
     pub barrel: bool,
-    #[serde(skip_serializing_if = "blank")]
     pub pressed: bool,
-    #[serde(skip_serializing_if = "blank")]
     pub released: bool,
-    #[serde(skip_serializing_if = "blank")]
     pub canceled: bool,
 }
 
@@ -114,93 +49,12 @@ impl Contact {
     }
 }
 
-#[derive(Default, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields, rename_all = "camelCase")]
-pub struct Step {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub ticks: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub dt: Option<f32>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub keys: Vec<String>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub repeated: Vec<String>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub pressed: Vec<String>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub released: Vec<String>,
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub text: String,
-    #[serde(skip_serializing_if = "blank")]
-    pub x: f32,
-    #[serde(skip_serializing_if = "blank")]
-    pub y: f32,
-    #[serde(skip_serializing_if = "blank")]
-    pub dx: f32,
-    #[serde(skip_serializing_if = "blank")]
-    pub dy: f32,
-    #[serde(skip_serializing_if = "blank")]
-    pub wheel: f32,
-    #[serde(skip_serializing_if = "blank")]
-    pub left: bool,
-    #[serde(skip_serializing_if = "blank")]
-    pub right: bool,
-    #[serde(skip_serializing_if = "blank")]
-    pub left_pressed: bool,
-    #[serde(skip_serializing_if = "blank")]
-    pub right_pressed: bool,
-    #[serde(skip_serializing_if = "blank")]
-    pub left_released: bool,
-    #[serde(skip_serializing_if = "blank")]
-    pub right_released: bool,
-    #[serde(skip_serializing_if = "blank")]
-    pub clicked: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub clicked_at: Option<[f32; 2]>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub focused: Option<bool>,
-    #[serde(skip_serializing_if = "blank")]
-    pub focus_lost: bool,
-    #[serde(skip_serializing_if = "blank")]
-    pub focus_gained: bool,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub contacts: Vec<Contact>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub pad: Option<Pad>,
-}
-
-// The JSON runtime owns parsing and validation. Convert the generated
-// records here to retain the engine field names and recording format.
-use rustv_modules::json::replay::{self as input, List};
-
 fn input_names() -> (List<String>, List<String>) {
     static NAMES: std::sync::OnceLock<(List<String>, List<String>)> = std::sync::OnceLock::new();
     NAMES.get_or_init(|| {
         let names = |values: &[&str]| List::new(values.iter().map(|s| (*s).to_owned()).collect());
         (names(KEY_NAMES), names(&BUTTONS))
     }).clone()
-}
-
-impl From<input::Pad> for Pad {
-    fn from(row: input::Pad) -> Self {
-        Self {
-            axes: row.p_axes.into_vec(),
-            buttons: row.p_buttons.into_vec(),
-            pressed: row.p_pressed.into_vec(),
-            released: row.p_released.into_vec(),
-        }
-    }
-}
-
-impl Pad {
-    fn sample(&self) -> input::Pad {
-        input::Pad {
-            p_axes: List::new(self.axes.clone()),
-            p_buttons: List::new(self.buttons.clone()),
-            p_pressed: List::new(self.pressed.clone()),
-            p_released: List::new(self.released.clone()),
-        }
-    }
 }
 
 impl From<input::Contact> for Contact {
@@ -225,7 +79,7 @@ impl From<input::Contact> for Contact {
 }
 
 impl Contact {
-    fn sample(&self) -> input::Contact {
+    pub fn sample(&self) -> input::Contact {
         input::Contact {
             p_id: self.id.into(),
             p_pen: self.kind == Source::Pen,
@@ -245,102 +99,22 @@ impl Contact {
     }
 }
 
-impl From<input::Step> for Step {
-    fn from(row: input::Step) -> Self {
-        Self {
-            ticks: row.p_ticks,
-            dt: row.p_dt,
-            keys: row.p_keys.into_vec(),
-            repeated: row.p_repeated.into_vec(),
-            pressed: row.p_pressed.into_vec(),
-            released: row.p_released.into_vec(),
-            text: row.p_payload,
-            x: row.p_x,
-            y: row.p_y,
-            dx: row.p_dx,
-            dy: row.p_dy,
-            wheel: row.p_wheel,
-            left: row.p_left,
-            right: row.p_right,
-            left_pressed: row.p_left_pressed,
-            right_pressed: row.p_right_pressed,
-            left_released: row.p_left_released,
-            right_released: row.p_right_released,
-            clicked: row.p_clicked,
-            clicked_at: row.p_clicked_at.map(|(x, y)| [x, y]),
-            focused: row.p_focused,
-            focus_lost: row.p_focus_lost,
-            focus_gained: row.p_focus_gained,
-            contacts: row.p_contacts.into_vec().into_iter().map(Contact::from).collect(),
-            pad: row.p_pad.map(Pad::from),
-        }
-    }
-}
-
 #[cfg(target_arch = "wasm32")]
-impl Step {
-    pub fn live(source: &[u8]) -> Result<Self, String> {
-        let (keys, buttons) = input_names();
-        input::live(source.into(), keys, buttons).map(Self::from)
-    }
+pub fn live(source: &[u8]) -> Result<Step, String> {
+    let (keys, buttons) = input_names();
+    input::live(source.into(), keys, buttons)
 }
 
-impl Step {
-    pub fn sample(&self) -> input::Step {
-        input::Step {
-            p_ticks: self.ticks,
-            p_dt: self.dt,
-            p_keys: List::new(self.keys.clone()),
-            p_repeated: List::new(self.repeated.clone()),
-            p_pressed: List::new(self.pressed.clone()),
-            p_released: List::new(self.released.clone()),
-            p_payload: self.text.clone(),
-            p_x: self.x,
-            p_y: self.y,
-            p_dx: self.dx,
-            p_dy: self.dy,
-            p_wheel: self.wheel,
-            p_left: self.left,
-            p_right: self.right,
-            p_left_pressed: self.left_pressed,
-            p_right_pressed: self.right_pressed,
-            p_left_released: self.left_released,
-            p_right_released: self.right_released,
-            p_clicked: self.clicked,
-            p_clicked_at: self.clicked_at.map(|[x, y]| (x, y)),
-            p_focused: self.focused,
-            p_focus_lost: self.focus_lost,
-            p_focus_gained: self.focus_gained,
-            p_contacts: List::new(self.contacts.iter().map(Contact::sample).collect()),
-            p_pad: self.pad.as_ref().map(Pad::sample),
-        }
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    pub fn encode(&self) -> Result<String, String> {
-        let (keys, buttons) = input_names();
-        input::record(self.sample(), keys, buttons)
-    }
+#[cfg(not(target_arch = "wasm32"))]
+pub fn encode(step: Step) -> Result<String, String> {
+    let (keys, buttons) = input_names();
+    input::record(step, keys, buttons)
 }
 
-impl From<input::Tape> for Tape {
-    fn from(row: input::Tape) -> Self {
-        Self {
-            version: row.p_version as u32,
-            width: row.p_width,
-            height: row.p_height,
-            frames: row.p_frames.into_vec().into_iter().map(Step::from).collect(),
-        }
+pub fn read(source: &[u8], width: u64, height: u64) -> Result<(Tape, u64), String> {
+    if source.len() > BYTE_LIMIT {
+        return Err("replay exceeds 2 MiB".into());
     }
-}
-
-impl Tape {
-    pub fn read(source: &[u8], width: u64, height: u64) -> Result<(Self, u64), String> {
-        if source.len() > BYTE_LIMIT {
-            return Err("replay exceeds 2 MiB".into());
-        }
-        let (keys, buttons) = input_names();
-        let (tape, length) = input::read(source.into(), width, height, keys, buttons)?;
-        Ok((Self::from(tape), length))
-    }
+    let (keys, buttons) = input_names();
+    input::read(source.into(), width, height, keys, buttons)
 }

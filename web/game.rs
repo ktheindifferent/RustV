@@ -173,7 +173,7 @@ pub fn start<T: WebExit>(main: impl Future<Output = T> + 'static, console: bool)
     STATE.replace(Browser {
         options,
         #[cfg(not(feature = "console-only"))]
-        input: Some(Step::default()),
+        input: Some(messages::rv__input_empty()),
         reply: Response {
             p_console: console,
             #[cfg(not(feature = "console-only"))]
@@ -191,7 +191,7 @@ pub fn start<T: WebExit>(main: impl Future<Output = T> + 'static, console: bool)
 
 #[cfg(not(feature = "console-only"))]
 pub fn step() -> usize {
-    let input = STATE.with_borrow(|b| Step::live(&b.bytes));
+    let input = STATE.with_borrow(|b| super::replay_format::live(&b.bytes));
     let input = match input {
         Ok(value) => value,
         Err(error) => return respond(Err(error)),
@@ -358,7 +358,7 @@ where
         let elapsed = event.p_dt;
         seconds += f64::from(elapsed);
         if record {
-            STATE.with_borrow_mut(|b| b.reply.p_recorded = Some(replay::capture(&event).sample()));
+            STATE.with_borrow_mut(|b| b.reply.p_recorded = Some(replay::capture(&event)));
         }
         let next = callback(page.clone(), event, state).await;
         // Limit device catch-up without discarding the elapsed time seen by
