@@ -286,3 +286,36 @@ fn test_sqlite_write_steps() -> result<unit> {
         ok(())
     })
 }
+
+fn test_sqlite_command() -> result<unit> {
+    trials(|n| {
+        let count = n%7;
+        let command = _sql_command("é😀", [n,count], count, n);
+        test.equal(command.sql,"é😀");
+        test.equal(command.octets,6);
+        test.equal(command.values,[n,count]);
+        test.equal(command.input.bindings,count);
+        test.equal(command.input.expected,n);
+        let mut visits = 0;
+        let budget = count+6;
+        let exact = _sql_prepare(count,command.octets,budget,|i,left| {
+            test.equal(i,visits);
+            test.equal(left,budget-i);
+            visits+=1;
+            ok(left-1)
+        });
+        test.equal(exact,ok(0));
+        test.equal(visits,count);
+        test.equal(_sql_prepare(0,6,5,|i,left| err("unexpected")),err("SQLite input exceeds byte limit"));
+        let mut visited = 0;
+        let failed = _sql_prepare(3,~0,0,|i,left| {
+            visited+=1;
+            if i==1 { return err("invalid parameter"); }
+            ok(left)
+        });
+        test.equal(visited,2);
+        test.equal(failed,err("invalid parameter"));
+        test.equal(_sql_prepare(0,~0,~0,|i,left| err("unexpected")),ok(0));
+        ok(())
+    })
+}

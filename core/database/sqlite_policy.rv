@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use std text as utf8;
+
 // Shared by the SQLite snapshot reader and the immediate transaction writer.
 // Keep the scalar types compatible with the 0.0.2 offline extension driver.
 // For strings, check the borrowed UTF-8 length before copying the contents.
@@ -187,6 +189,25 @@ fn _sql_schema(int count, fn(int) -> int size, mut fn(int) -> result<unit> execu
 struct _SqlInput(int bindings, int expected);
 struct _SqlUpdate(int remaining, int affected, int total, i64 id);
 struct _SqlReceipt(list<int> counts, list<i64> ids, int total);
+
+// The writer owns its existing parameter list. Record the UTF-8 length
+// now, but charge it only after checking that statement's parameters.
+struct _SqlCommand<T>(text sql, T values, _SqlInput input, int octets);
+
+// Building a change never validates later statements ahead of execution.
+fn _sql_command<T>(text sql, T values, int count, int expected) -> _SqlCommand<T> {
+    let size = utf8.byte_len(sql);
+    _SqlCommand(sql, values, _SqlInput(count,expected), size)
+}
+
+// Bind one scalar at a time so a failure prevents every later conversion.
+// Charge the SQL bytes before the native driver prepares the statement.
+fn _sql_prepare(int count, int size, int budget, mut fn(int,int) -> result<int> bind)
+    -> result<int> {
+    let mut left = budget;
+    for index in 0..count { left = bind(index,left)?; }
+    _sql_charge(left,size)
+}
 
 // Visit one operation at a time under the same write lock. Check its
 // direct and cumulative counts before touching the next parameter list.

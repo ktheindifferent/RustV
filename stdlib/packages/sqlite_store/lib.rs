@@ -29,11 +29,7 @@ use std::{
 type StoreResult<T> = Result<T, Box<dyn Error>>;
 
 #[derive(Clone)]
-pub struct Change {
-    sql: String,
-    bindings: RvList<Value>,
-    expected: u64,
-}
+pub struct Change(policy::rv__SqlCommand<RvList<Value>>);
 
 #[derive(Clone)]
 pub struct Receipt {
@@ -44,11 +40,8 @@ pub struct Receipt {
 
 /// Describe one parameterized change and its exact expected affected row count.
 pub fn change(sql: String, parameters: RvList<Value>, expected: u64) -> Change {
-    Change {
-        sql,
-        bindings: parameters,
-        expected,
-    }
+    let count = parameters.len() as u64;
+    Change(policy::rv__sql_command(sql, parameters, count, expected))
 }
 
 fn connect(path: &Path) -> StoreResult<Connection> {
@@ -127,22 +120,22 @@ fn commit(
     let receipt = policy::rv__sql_write(
         changes.len() as u64,
         remaining,
-        |i| {
-            let item = &changes[i as usize];
-            policy::rv__SqlInput {
-                p_bindings: item.bindings.len() as u64,
-                p_expected: item.expected,
-            }
-        },
-        |i, mut left| {
-            let item = &changes[i as usize];
-            let values = item
-                .bindings
-                .elements()
-                .map(|v| binding::parameter(v, Some(&mut left)))
-                .collect::<Result<Vec<_>, _>>()?;
-            left = policy::rv__sql_charge(left, item.sql.len() as u64)?;
-            let mut stmt = binding::statement(&db, &item.sql, false)?;
+        |i| changes[i as usize].0.p_input.clone(),
+        |i, budget| {
+            let item = &changes[i as usize].0;
+            let params = item.p_values.as_slice();
+            let mut values = Vec::with_capacity(params.len());
+            let left = policy::rv__sql_prepare(
+                item.p_input.p_bindings,
+                item.p_octets,
+                budget,
+                |slot, mut left| {
+                    let arg = binding::parameter(params[slot as usize].clone(), Some(&mut left))?;
+                    values.push(arg);
+                    Ok(left)
+                },
+            )?;
+            let mut stmt = binding::statement(&db, &item.p_sql, false)?;
             let count = stmt
                 .execute(params_from_iter(values))
                 .map_err(|e| e.to_string())?;

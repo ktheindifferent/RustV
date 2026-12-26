@@ -641,7 +641,10 @@ reports only whether the cursor reached EOF. It must not decode more cells.
 The first two bytes pay for both brackets. Charge a comma only after
 finding the next row, so an exact fit succeeds.
 For creation RustV checks the three recovery suffixes, charges the schema
-and passes the balance into the write loop. Validate one operation at a
+and passes the balance into the write loop. `_sql_command` records the
+statement's UTF-8 length and retains the original package parameter list.
+`_sql_prepare` converts each value through the driver callback before
+charging the statement text. Validate one operation at a
 time so a later invalid binding cannot mask an earlier SQLite error. Keep
 signed insert IDs and the cumulative total (including cascades) separate
 from the direct counts. Only commit after receiving the full receipt.
