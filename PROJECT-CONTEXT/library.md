@@ -722,6 +722,17 @@ stores the 52 fraction bits of 2^(i/32) rounded to binary64. The
 coefficients and notice are in `core/math/`. Ship `LICENSE.math.txt`
 with SDK, embedded, browser and application outputs.
 
+In `_turn32`, both callers exclude infinities, NaNs and magnitudes below
+2^-12 before rebiasing the exponent. Translating by 2^52 rounds the
+positive count of quarter turns to a whole number. For every half-unit
+in the short reducer, `test_f32_angle_boundaries` verifies that adjacent
+binary32 inputs have products strictly on opposite sides. Keep the wide
+reducer from 120 radians on. In `narrow` the normal range discards 29
+bits. Adding one less than half a unit and the retained low bit rounds
+ties to even including carries to infinity. Subnormal outputs still need
+the variable shift. `test_f32_rounding_carries` covers both signs at
+every normal binary32 exponent.
+
 Run `python3 tools/contracts.py stdlib.math_f32 --stage 2 --cases 2000`.
 The exact vectors include the first step around a 31-sided ring. The
 rounding trials compare against wider results independently of the fixed

@@ -695,6 +695,14 @@ fn widen(f32 value) -> f64 {
 fn narrow(f64 value) -> f32 {
     let bits = raw.bits64(value);
     let sign = (bits >> 32) & 0x80000000;
+    // Adding half a discarded unit minus one and the low retained bit
+    // rounds normal values to nearest, breaking ties towards even.
+    let magnitude = bits & 0x7fffffffffffffff;
+    if magnitude >= 0x3810000000000000 && magnitude < 0x47f0000000000000 {
+        let keep = (magnitude >> 29) & 1;
+        let rounded = (magnitude + 0xfffffff + keep) >> 29;
+        return raw.from_bits(sign | (rounded - (896 << 23)));
+    }
     let exponent = (bits >> 52) & 2047;
     let tail = bits & 0xfffffffffffff;
     if exponent == 2047 && tail != 0 {
@@ -703,12 +711,9 @@ fn narrow(f64 value) -> f32 {
     if exponent > 1150 { return raw.from_bits(sign | 0x7f800000); }
     if exponent < 873 { return raw.from_bits(sign); }
     let digits = 0x10000000000000 | tail;
-    if exponent < 897 {
-        // Round once at the subnormal spacing. The rounded fraction
-        // can carry into the smallest normal number.
-        return raw.from_bits(sign | _nearest(digits, 926-exponent));
-    }
-    raw.from_bits(sign | (((exponent-897) << 23) + _nearest(digits, 29)))
+    // Round once at the subnormal spacing. The rounded fraction
+    // can carry into the smallest normal number.
+    raw.from_bits(sign | _nearest(digits, 926-exponent))
 }
 
 // Compute a nonnegative floating-point remainder for finite inputs and a nonzero divisor.

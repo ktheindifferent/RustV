@@ -289,6 +289,49 @@ fn f32_ulp(f32 actual, f64 reference, f64 allowance) -> bool {
     m.abs64(m.widen(actual) - reference) <= allowance * spacing
 }
 
+// In [pi/4, 120), multiplication by 2/pi is monotone. The adjacent
+// binary32 inputs straddling each half-integer determine whether the
+// rounded product can tie when translated into the binade at 2^52.
+fn test_f32_angle_boundaries() -> result<unit> {
+    let scale = m.from_bits64(0x3fe45f306dc9c883);
+    for k in 0..76 {
+        let tie = m.real(k) + 0.5f64;
+        let boundary = tie / scale;
+        let near = m.narrow(boundary);
+        let below = if m.widen(near) < boundary { m.bits(near) } else { m.bits(near) - 1 };
+        let low = m.widen(m.from_bits(below)) * scale;
+        let high = m.widen(m.from_bits(below + 1)) * scale;
+        test.expect(low < tie && tie < high, "adjacent angles straddle the rounding boundary");
+        for word in [below, below + 1] {
+            let x = m.from_bits(word);
+            for signed in [x, -x] {
+                let (s, c) = m.sin_cos(signed);
+                test.expect(f32_ulp(s, m.sin64(m.widen(signed)), 0.57f64), "sine at reduction boundary");
+                test.expect(f32_ulp(c, m.cos64(m.widen(signed)), 0.57f64), "cosine at reduction boundary");
+            }
+        }
+    }
+    ok(())
+}
+
+// Probe the retained low bit and a carry to the next exponent, including
+// overflow to infinity. Construct the midpoints independently of widen.
+fn test_f32_rounding_carries() -> result<unit> {
+    for exponent in 1..255 {
+        for fraction in [0, 1, 0x7ffffe, 0x7fffff] {
+            let floor = (exponent << 23) | fraction;
+            let midpoint = ((exponent + 896) << 52) | (fraction << 29) | 0x10000000;
+            for sign in [0, 0x80000000] {
+                let value = midpoint | (sign << 32);
+                test.equal(m.bits(m.narrow(m.from_bits64(value - 1))), sign | floor);
+                test.equal(m.bits(m.narrow(m.from_bits64(value))), sign | (floor + (floor & 1)));
+                test.equal(m.bits(m.narrow(m.from_bits64(value + 1))), sign | (floor + 1));
+            }
+        }
+    }
+    ok(())
+}
+
 // Probe every exponential table entry, subnormal outputs and broad rotations.
 // Independent series tests above also exercise the double-precision reference.
 fn test_f32_game_rounding() -> result<unit> {

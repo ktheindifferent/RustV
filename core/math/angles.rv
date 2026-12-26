@@ -329,14 +329,23 @@ fn _wave32(f64 x, bool cosine) -> f64 {
 // For small rotations, one subtraction leaves enough precision for f32.
 // Large rotations reuse the full reducer to avoid losing the quadrant.
 fn _turn32(int size) -> (int, f64) {
-    let magnitude = raw.widen(raw.from_bits(size));
+    // The callers already handled tiny values, infinities and NaNs.
+    // Every remaining magnitude is a positive normal single.
+    let magnitude = raw.from_bits64((size << 29) + (896 << 52));
     if magnitude <= raw.pi64() * 0.25f64 { return (0, magnitude); }
     if magnitude >= 120f64 {
         let (quadrant, reduced, _) = _angle(magnitude);
         return (quadrant, reduced);
     }
-    let count = raw.round64(magnitude * raw.from_bits64(0x3fe45f306dc9c883));
-    (raw.saturating_int64(count) & 3, magnitude - count * (raw.pi64() * 0.5f64))
+    // Translating into the binade starting at 2^52 rounds to units.
+    // No f32 in this interval maps to a tie. The contract checks the
+    // two adjacent inputs at each half-integer boundary.
+    let turns = magnitude * raw.from_bits64(0x3fe45f306dc9c883);
+    let unit = 4503599627370496f64;
+    let shifted = turns + unit;
+    let count = shifted - unit;
+    let quadrant = raw.bits64(shifted) & 3;
+    (quadrant, magnitude - count * (raw.pi64() * 0.5f64))
 }
 
 // Choose a single polynomial for callers that need only one component.
