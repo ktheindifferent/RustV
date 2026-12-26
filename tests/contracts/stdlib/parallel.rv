@@ -46,3 +46,30 @@ fn test_parallel_order() -> result<unit> {
     })?;
     task.close_pool(pool)
 }
+
+// Closing a pool before evaluation must report one error and stop.
+// In particular, a failing filter cannot turn the error into an empty
+// successful list or call a user predicate after closure.
+fn test_parallel_closed_pool() -> result<unit> {
+    let pool = task.pool(2)?;
+    let alias = pool;
+    task.close_pool(pool)?;
+    trials(|n| {
+        let size = 1+n%9;
+        let source = iter.range(0,size);
+        let seen = task.signals();
+        let rows = par.filter_map(alias,source,|x| {
+            task.mark(seen,"ran");
+            some(x)
+        });
+        let some((first,tail)) = iter.next(rows) else { return err("missing pool error"); };
+        test.expect(is_err(first) && is_none(iter.next(tail)),"filter after close");
+        test.expect(!task.marked(seen,"ran"),"job ran on closed pool");
+        test.expect(is_err(iter.try_collect(par.filter(alias,source,|x| false))),"lost error");
+        test.expect(is_err(iter.try_collect(par.map(alias,source,|x| x))),"map after close");
+        test.expect(is_err(par.try_for_each(alias,source,|x| ok(()))),"visit after close");
+        test.expect(is_err(par.reduce(alias,source,|x,y| x+y)),"nonempty reduction");
+        test.equal(par.reduce(alias,iter.range(0,0),|x,y| x+y)?,none());
+        ok(())
+    })
+}

@@ -2314,8 +2314,15 @@ by subtracting the gap, so the test never forms a sum beyond `MAX_INT`.
 For CSV verification include `stdlib.structured_text` for the mutated
 records check. Check each module using `--verify-checks stdlib.NAME`.
 
-In `stdlib/parallel.rv`
-check the first failing batch, since workers can finish in any order.
+Run [the history, file and worker checks](../docs/contract-tests.md#check-history-files-and-workers)
+with seed `1290137`. In `tests/contracts/stdlib/history.rv` the model
+keeps one list in chronological order. Compare both stacks after each
+of 32 actions. In `tests/contracts/stdlib/parallel.rv` check the first
+failing batch, since workers can finish in any order. After closing a
+pool, a filter must yield one error and run no predicate. Use the
+archive fixture to verify all shared writer handles close on failure.
+The Linux display fixture and headless clipboard tests need the runner's
+isolated environment for the entire group to verify.
 
 Run `python3 tools/contracts.py stdlib.task --stage 2 --cases 128 --seed 934100 --sdk-coverage`
 for `task.select_pair` and `task.send_timeout`. Start with a new pair

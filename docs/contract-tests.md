@@ -2128,6 +2128,38 @@ limit and the 66,000-byte text limit. Input `1` sends 4,096 packets
 in a single read. Adding a duplicate to that read exceeds the budget.
 Sending it in the next read succeeds and reports the duplicate.
 
+## Check history, files and workers
+
+Run these checks together on Linux to review 75 functions in 14 modules.
+The display uses a private test program. The clipboard test runs without
+a desktop session. Other platforms can run individual suites but skip
+the Linux display and clipboard cases.
+
+```sh
+python3 tools/contracts.py stdlib.history stdlib.editing stdlib.parallel stdlib.archive \
+    stdlib.xml stdlib.system stdlib.glob stdlib.document stdlib.lfs stdlib.docopt \
+    stdlib.log stdlib.terminal stdlib.service stdlib.desktop stdlib.platform \
+    stdlib.service_state --stage 2 --cases 128 --seed 1290137 --sdk-coverage \
+    --timeout 2400 --report build/contracts/workers.json
+build/contracts/test-lab --verify-checks stdlib.history stdlib.editing stdlib.parallel \
+    stdlib.archive stdlib.xml stdlib.system stdlib.glob stdlib.document stdlib.lfs \
+    stdlib.docopt stdlib.log stdlib.terminal stdlib.service stdlib.desktop \
+    build/contracts/workers.json
+```
+
+The [history test](../tests/contracts/stdlib/history.rv) moves a cursor
+through a list and compares it with both undo and redo stacks after
+each edit. The [editing test](../tests/contracts/stdlib/editing.rv)
+replaces a selection in both directions. A paste containing only control
+characters must leave the text and selection unchanged.
+
+The [archive test](../tests/contracts/stdlib/archive.rv) rejects a bad
+member after staging a valid one. Every copy of the writer must refuse
+further appends and publication, and the original file must survive.
+The [parallel iterator test](../tests/contracts/stdlib/parallel.rv)
+closes the worker pool before consuming a filter. It expects one error,
+an empty tail and no callback.
+
 ## Check standard streams and temporary paths
 
 ```sh

@@ -64,3 +64,30 @@ fn test_archive_publication() -> result<unit> {
         ok(())
     })
 }
+
+// A failed append must invalidate every copy of the writer, even after
+// a good entry was staged. No staged file may survive the failed finish.
+fn test_archive_aborted_alias() -> result<unit> {
+    let dir = fs.temporary()?;
+    let target = fs.join(dir.path,"fixed.tar.zst");
+    test.expect(fs.create_text(target,"original")?,"archive fixture");
+    trials(|n| {
+        let writer = if n%2==0 { a.create(target)? } else { a.create_with_mode(target,n&0o777)? };
+        let alias = writer;
+        let key = "entry"+int_text(n);
+        let payload = sample_bytes(n,draw(n,0)%513);
+        a.file(writer,key,payload,n)?;
+        let bad = ["/"+key,key+"/../out",key+"\0suffix","./"+key,"..",""][draw(n,1)%6];
+        if draw(n,2)%2==0 {
+            test.expect(is_err(a.file(writer,bad,payload,n)),"accepted unsafe file name");
+        } else {
+            test.expect(is_err(a.link(writer,bad,key)),"accepted unsafe link name");
+        }
+        test.expect(is_err(a.file(alias,"other",payload,0o600)),"alias still writable");
+        test.expect(is_err(a.link(alias,"ref",key)),"alias still accepts links");
+        test.expect(is_err(a.finish(alias)) && is_err(a.finish(writer)),"failed writer published");
+        test.equal(fs.read_text_bounded(target,8)?,"original");
+        test.equal(list_len(fs.entries(dir.path)?),1);
+        ok(())
+    })
+}

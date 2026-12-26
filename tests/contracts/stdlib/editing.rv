@@ -45,3 +45,34 @@ fn test_editing_unicode() -> result<unit> {
         ok(())
     })
 }
+
+// A selection around a combining mark spans two scalars but one
+// displayed grapheme. Control-only pastes must preserve the selection.
+fn test_editing_committed_controls() -> result<unit> {
+    trials(|n| {
+        let left = int_text(n);
+        let right = "🍵x";
+        let value = left+"e\u{301}"+right;
+        let start = text.char_count(left);
+        let end = start+2;
+        let line = if n%2==0 { ed.select(value,start,end) } else { ed.select(value,end,start) };
+        test.equal(ed.selected(line),"e\u{301}");
+        let low = ed.navigate(line,ed.Motion::Left,false);
+        let high = ed.navigate(line,ed.Motion::Right,false);
+        test.equal((low.anchor,low.caret,high.anchor,high.caret),(start,start,end,end));
+        let point = if n%2==0 { n%32 } else { 127+draw(n,0)%33 };
+        let control = option_ok_or(text.from_codepoint(point),"control")?+"\u{2028}\u{2029}";
+        let unchanged = ed.insert(line,control,MAX_INT);
+        test.equal((unchanged.value,unchanged.anchor,unchanged.caret),(value,line.anchor,line.caret));
+        let paste = control+"雪"+control+"🌱";
+        let clipped = ed.insert(line,paste,start+3);
+        let full = ed.insert(line,paste,MAX_INT);
+        test.equal((clipped.value,clipped.caret),(left+"雪"+right,start+1));
+        test.equal((full.value,full.caret),(left+"雪🌱"+right,start+2));
+        let edge = if n%2==0 { 0 } else { MAX_INT };
+        let kept = ed.erase(ed.Line(value,edge,edge),edge==0,n%3==0);
+        test.equal(kept.value,value);
+        test.equal(kept.caret,if edge==0 { 0 } else { end+2 });
+        ok(())
+    })
+}

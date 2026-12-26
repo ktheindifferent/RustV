@@ -38,3 +38,56 @@ fn test_history_timeline() -> result<unit> {
         ok(())
     })
 }
+
+// Model a timeline as one chronological list with a cursor. The SDK
+// instead stores a current value and two stacks in opposite directions.
+fn test_history_branches() -> result<unit> {
+    trials(|n| {
+        let limit = if n==MAX_INT { n } else { n%6 };
+        let mut line = h.start(n,limit);
+        let mut path = [n];
+        let mut at = 0;
+        for step in 0..32 {
+            let word = draw(n,step);
+            let op = word%12;
+            if op<3 {
+                line = h.undo(line);
+                if at>0 { at -= 1; }
+            } else if op<5 {
+                line = h.redo(line);
+                if at+1<list_len(path) { at += 1; }
+            } else if op==5 {
+                line = h.clear(line);
+                path = [path[at]];
+                at = 0;
+            } else if op==6 {
+                let error = int_text(word);
+                test.equal(h.try_edit(line,|x| err::<int>(error)),err(error));
+            } else {
+                let next = if op==7 { path[at] } else { word&15 };
+                if op<=8 {
+                    line = h.record_if_changed(line,next);
+                } else if op==9 {
+                    line = h.try_edit(line,|x| ok(next))?;
+                } else if op==10 {
+                    line = h.edit(line,|x| next);
+                } else {
+                    line = h.record(line,next);
+                }
+                if op>8 || next!=path[at] {
+                    path = path[..at+1];
+                    push(path,next);
+                    if at==limit { path = path[1..]; } else { at += 1; }
+                }
+            }
+            test.equal(line.current,path[at]);
+            test.equal(line.past,path[..at]);
+            test.equal(list_len(line.future),list_len(path)-at-1);
+            for i,item in line.future { test.equal(item,path[list_len(path)-1-i]); }
+            test.equal(h.can_undo(line),at!=0);
+            test.equal(h.can_redo(line),at+1<list_len(path));
+            test.expect(line.limit==limit && list_len(path)-1<=limit,"retained too many edits");
+        }
+        ok(())
+    })
+}
