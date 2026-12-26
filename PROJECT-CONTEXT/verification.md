@@ -827,6 +827,13 @@ so a step changes the velocity by exactly one unit. Reuse the saved
 half tick after a failed step. The disc centers differ by 6 and 8 along
 the two axes at tangency. Moving one by another 1/8 must clear contact.
 
+In `test_physics_corner_casts`, use a 3-4-5 triangle for both the
+surface normal and the travel fraction. A square expansion of the box
+would incorrectly hit on the shorter cast. Keep the clipped edges
+on a binary grid. The rotated square uses sine 3/5 and cosine 4/5,
+so its lowest vertex is 7/5 below the center and 1/5 to one side.
+Check the contact in both orders against these coordinates.
+
 Run `python3 tools/contracts.py stdlib.navigation --stage 2 --seed 1108117 --cases 512 --sdk-coverage --timeout 1200`.
 In `test_navigation_sight_lines`, keep `navigation_touches` independent
 of the stepping algorithm in `core/navigation/navigation.rv`. Test overlaps on

@@ -1175,6 +1175,14 @@ world on the second half of a tick, reversing the velocity and retrying
 that half must advance exactly one tick. Two discs with overlapping
 bounds must produce no contact until their centers are ten units apart.
 
+The face tests start a disc inside each side of a box and end a sweep
+exactly on its boundary. A sweep that stops an eighth of a unit short
+must miss. In `test_physics_corner_casts`, the disc touches a rounded
+corner at the same point as a stationary tangent disc. For two boxes,
+the reported point must be the midpoint of the shared edge, even when
+only the ends touch. The rotated cases press one vertex into the floor
+and check that swapping the boxes reverses the normal.
+
 Run `python3 tools/contracts.py stdlib.navigation --stage 2 --seed 1108117 --cases 512`.
 Replay `0` in `test_navigation_bounds` for the last allowed cell and a
 board one cell over the limit. A malformed route must also fail when

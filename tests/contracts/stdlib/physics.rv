@@ -2,6 +2,7 @@
 use std physics as p;
 use std math;
 use std random;
+use std test;
 
 fn ph_xy(f64 x, f64 y) -> p.Point { p.Point(x, y) }
 fn ph_origin() -> p.Point { ph_xy(0f64, 0f64) }
@@ -766,6 +767,129 @@ fn test_physics_integrated_limits() -> result<unit> {
             list_len(p.contacts(touch)) != 1 || p.contacts(touch)[0].depth != 0f64 {
             return err("a bounding-box overlap was treated as a disc collision");
         }
+        ok(())
+    })
+}
+
+// Choose a face first, then place a disc center just inside it.
+// The midpoint of the overlap is half a penetration from that face.
+fn test_physics_interior_faces() -> result<unit> {
+    trials(|n| {
+        let x = math.real(n%97)-48f64;
+        let y = math.real(draw(n,0)%97)-48f64;
+        let hx = 2f64+math.real(draw(n,1)%17);
+        let hy = 2f64+math.real(draw(n,2)%17);
+        let gap = math.real(draw(n,3)%9)/8f64;
+        let radius = (1f64+math.real(draw(n,4)%16))/8f64;
+        let wall = p.block(10,ph_xy(x,y),2f64*hx,2f64*hy,0f64)?;
+        let world = p.insert(p.world(ph_origin(),60)?,wall)?;
+        for axis in [ph_xy(1f64,0f64),ph_xy(0f64,1f64),ph_xy(-1f64,0f64),ph_xy(0f64,-1f64)] {
+            let face = ph_xy(x+hx*axis.x,y+hy*axis.y);
+            let center = ph_xy(face.x-gap*axis.x,face.y-gap*axis.y);
+            let mut ball = p.disc(11,center,radius,1f64)?;
+            ball.sensor = n%2 == 0;
+            let depth = radius+gap;
+            let middle = ph_xy(face.x-0.5f64*depth*axis.x,face.y-0.5f64*depth*axis.y);
+            let contact = option_ok_or(p.contact(wall,ball)?,"no interior contact")?;
+            let reverse = option_ok_or(p.contact(ball,wall)?,"no reversed contact")?;
+            test.equal((contact.a,contact.b,contact.sensor),(10,11,ball.sensor));
+            test.equal((reverse.a,reverse.b,reverse.sensor),(11,10,ball.sensor));
+            test.equal((contact.point,contact.depth,contact.normal),(middle,depth,axis));
+            test.equal((reverse.point,reverse.depth,reverse.normal),(middle,depth,ph_xy(-axis.x,-axis.y)));
+            let inside = option_ok_or(p.cast(world,center,center,radius,~0,none())?,"interior cast")?;
+            test.equal((inside.id,inside.fraction,inside.center,inside.normal,inside.point),
+                (10,0f64,center,axis,face));
+            let touch = ph_xy(face.x+radius*axis.x,face.y+radius*axis.y);
+            let start = ph_xy(touch.x+8f64*axis.x,touch.y+8f64*axis.y);
+            let short = ph_xy(touch.x+0.125f64*axis.x,touch.y+0.125f64*axis.y);
+            test.equal(p.cast(world,start,short,radius,~0,none())?,none());
+            let hit = option_ok_or(p.cast(world,start,touch,radius,~0,none())?,"closed endpoint")?;
+            test.equal((hit.id,hit.fraction,hit.center,hit.normal,hit.point),(10,1f64,touch,axis,face));
+        }
+        ok(())
+    })
+}
+
+// A 3-4-5 triangle reaches the rounded arc of an expanded corner.
+// A square expansion would report a hit even on the shorter segment.
+fn test_physics_corner_casts() -> result<unit> {
+    trials(|n| {
+        let sx = if n&1 == 0 { 1f64 } else { -1f64 };
+        let sy = if n&2 == 0 { 1f64 } else { -1f64 };
+        let r = 1f64+math.real(draw(n,1)%12);
+        let extra = 1f64+math.real(draw(n,2)%20);
+        let radius = 5f64*r;
+        let hx = 1f64+math.real(draw(n,3)%32);
+        let hy = 1f64+math.real(draw(n,4)%32);
+        let wall = p.block(21,ph_origin(),2f64*hx,2f64*hy,0f64)?;
+        let world = p.insert(p.world(ph_origin(),60)?,wall)?;
+        let corner = ph_xy(sx*hx,sy*hy);
+        let normal = ph_xy(0.6f64*sx,0.8f64*sy);
+        let center = ph_xy(corner.x+3f64*r*sx,corner.y+4f64*r*sy);
+        let start = ph_xy(center.x+3f64*extra*sx,center.y+4f64*extra*sy);
+        let short = ph_xy(center.x+0.125f64*sx,center.y+0.125f64*sy);
+        test.equal(p.cast(world,start,short,radius,~0,none())?,none());
+        test.equal(p.cast(world,start,corner,radius,~0,some(21))?,none());
+        let hit = option_ok_or(p.cast(world,start,corner,radius,~0,none())?,"corner sweep")?;
+        test.equal(hit.id,21);
+        test.expect(hit.fraction >= 0f64 && hit.fraction <= 1f64 &&
+            ph_close(hit.fraction,extra/(r+extra)) && ph_same(hit.normal,normal) &&
+            ph_same(hit.center,center) && ph_same(hit.point,corner),"rounded corner geometry");
+        let ball = p.disc(22,center,radius,1f64)?;
+        let touch = option_ok_or(p.contact(wall,ball)?,"tangent at corner")?;
+        test.expect(touch.depth == 0f64 && ph_same(touch.normal,normal) &&
+            ph_same(touch.point,corner),"contact differs from sweep");
+        ok(())
+    })
+}
+
+// A unit half-width square rotated by atan(3/4) has one vertex
+// 7/5 below its center and 1/5 to one side. Keep all other vertices
+// above the top face and reverse the bodies to swap reference faces.
+fn test_physics_rotated_faces() -> result<unit> {
+    trials(|n| {
+        let x = math.real(n%129)/8f64-8f64;
+        let depth = math.real(1+draw(n,0)%16)/32f64;
+        let floor = p.block(31,ph_origin(),20f64,2f64,0f64)?;
+        for sign in [-1f64,1f64] {
+            let mut box = p.block(32,ph_xy(x,2.4f64-depth),2f64,2f64,1f64)?;
+            box.angle = sign*math.atan2_64(3f64,4f64);
+            let point = ph_xy(x-sign*0.2f64,1f64-depth*0.5f64);
+            let a = option_ok_or(p.contact(floor,box)?,"rotated vertex")?;
+            let b = option_ok_or(p.contact(box,floor)?,"reversed rotated vertex")?;
+            test.expect(ph_close(a.depth,depth) && ph_close(b.depth,depth) &&
+                        ph_same(a.point,point) && ph_same(b.point,point) &&
+                        ph_same(a.normal,ph_xy(0f64,1f64)) && ph_same(b.normal,ph_xy(0f64,-1f64)),
+                        "clipped vertex or reference face");
+            box.position = ph_xy(x,2.4f64+depth);
+            test.equal(p.contact(floor,box)?,none());
+            test.equal(p.contact(box,floor)?,none());
+        }
+        ok(())
+    })
+}
+
+// One end of the moving side extends beyond the wall. Only the
+// interval shared by the two faces contributes to the contact point.
+fn test_physics_clipped_edges() -> result<unit> {
+    trials(|n| {
+        let side = if n&1 == 0 { 1f64 } else { -1f64 };
+        let end = if n&2 == 0 { 1f64 } else { -1f64 };
+        let span = math.real(1+draw(n,0)%31)/8f64;
+        let depth = math.real(draw(n,1)%16)/16f64*math.min64(1f64,span);
+        let wall = p.block(41,ph_origin(),2f64,12f64,0f64)?;
+        let mut box = p.block(42,ph_xy(side*(2f64-depth),end*(8f64-span)),2f64,4f64,1f64)?;
+        let middle = ph_xy(side*(1f64-depth/2f64),end*(6f64-span/2f64));
+        let a = option_ok_or(p.contact(wall,box)?,"missing short edge")?;
+        let b = option_ok_or(p.contact(box,wall)?,"missing reversed edge")?;
+        test.equal((a.normal,a.point,a.depth),(ph_xy(side,0f64),middle,depth));
+        test.equal((b.normal,b.point,b.depth),(ph_xy(-side,0f64),middle,depth));
+        box.position.x = side*2f64;
+        box.position.y = end*8f64;
+        let tip = option_ok_or(p.contact(wall,box)?,"touching endpoints")?;
+        test.equal((tip.point,tip.depth),(ph_xy(side,end*6f64),0f64));
+        box.position.y = end*8.125f64;
+        test.equal(p.contact(wall,box)?,none());
         ok(())
     })
 }
