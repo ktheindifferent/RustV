@@ -129,3 +129,44 @@ fn column_variants(list<text> tags, list<option<text>> rows) -> option<MatchColu
     }
     some(MatchColumn(PatternAxis(size,low,high),labels))
 }
+
+// Translate canonical bounds into unsigned distances from the type's
+// minimum. Keep the sign separate so neither end of i64 needs widening.
+fn column_offset(text value, int zero, int maximum) -> option<int> {
+    if zero > maximum { return none(); }
+    if utf8.starts_with(value,"-") {
+        if let Magnitude::Number(n) = parse_magnitude(value[1..],zero) {
+            return some(zero-n);
+        }
+    } else if let Magnitude::Number(n) = parse_magnitude(value,maximum-zero) {
+        return some(zero+n);
+    }
+    none()
+}
+
+// An unrestricted row spans the entire axis. A list that tests a literal
+// item cannot be represented by a length interval alone.
+fn column_numeric(list<option<MatchTree>> rows, text kind) -> option<MatchColumn> {
+    let width = integer_width(kind);
+    let maximum = integer_bound(width,false,false);
+    let zero = integer_bound(width,signed_integer_type(kind),true);
+    let mut bounds = list<option<(int,int)>>();
+    for row in rows {
+        let some(tree) = row else {
+            push(bounds,none());
+            continue;
+        };
+        if kind == "list" {
+            let (low,high,unrestricted) = coverage_lengths(tree)?;
+            if !unrestricted { return none(); }
+            push(bounds,some((low,high)));
+        } else {
+            if coverage_family(tree)? != kind { return none(); }
+            let MatchPart::Range(first,last,_) = coverage_part(tree) else { return none(); };
+            let low = column_offset(first,zero,maximum)?;
+            let high = column_offset(last,zero,maximum)?;
+            push(bounds,some((low,high)));
+        }
+    }
+    column_ranges(bounds,maximum,zero,kind)
+}

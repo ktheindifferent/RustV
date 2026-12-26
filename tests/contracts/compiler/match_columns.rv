@@ -119,3 +119,71 @@ fn test_column_builtin_tags() -> result<unit> {
         ok(())
     })
 }
+
+fn test_column_offsets() -> result<unit> {
+    trials(|n| {
+        let last = 18446744073709551615;
+        let half = 9223372036854775808;
+        test.equal(column_offset("-9223372036854775808",half,last),some(0));
+        test.equal(column_offset("9223372036854775807",half,last),some(last));
+        test.equal(column_offset(int_text(n),0,last),some(n));
+        test.equal(column_offset("-"+int_text(n%129),128,255),some(128-n%129));
+        test.equal(column_offset(int_text(n%128),128,255),some(128+n%128));
+        test.expect(is_none(column_offset("-129",128,255)),"below minimum");
+        test.expect(is_none(column_offset("128",128,255)),"above maximum");
+        test.expect(is_none(column_offset("0",6,5)),"invalid domain");
+        test.expect(is_none(column_offset("-1",0,last)),"unsigned");
+        test.expect(is_none(column_offset("bad",0,last)),"invalid spelling");
+        ok(())
+    })
+}
+
+fn test_column_numeric() -> result<unit> {
+    trials(|n| {
+        let cut = n%127+1;
+        let low = MatchTree([MatchPart::Range("-128","-"+int_text(cut),"i8")],0);
+        let high = MatchTree([MatchPart::Range("0","127","i8"),MatchPart::Capture("field",0)],1);
+        let some(col) = column_numeric([some(low),none(),some(high)],"i8")
+            else { return err("signed axis"); };
+        let end = if cut == 1 { 1 } else { 2 };
+        test.equal(col.axis.low,[0,0,end]);
+        test.equal(col.axis.high,[1,end+1,end+1]);
+        test.equal(col.labels[0],"-128i8");
+        test.equal(col.labels[end],"0i8");
+        if cut > 1 { test.equal(col.labels[1],"-"+int_text(cut-1)+"i8"); }
+        let word = MatchTree([MatchPart::Range("1","18446744073709551615","u64")],0);
+        let some(unsigned) = column_numeric([some(word)],"int")
+            else { return err("word axis"); };
+        test.equal(unsigned.labels,["0","1"]);
+        test.expect(is_none(column_numeric([some(word)],"u32")),"mixed widths");
+        test.expect(is_none(column_numeric([some(word)],"list")),"a number has no length");
+        for pair in [("-129","0"),("0","128")] {
+            let invalid = MatchTree([MatchPart::Range(pair.0,pair.1,"i8")],0);
+            test.expect(is_none(column_numeric([some(invalid)],"i8")),"invalid endpoint");
+        }
+        test.expect(is_none(column_numeric([some(MatchTree([MatchPart::Truth(true)],0))],"bool")),
+            "a boolean has no range");
+        test.expect(is_none(column_numeric([some(MatchTree([MatchPart::Any],0))],"u8")),
+            "wildcards must already be excluded");
+        ok(())
+    })
+}
+
+fn test_column_lengths() -> result<unit> {
+    trials(|n| {
+        let length = 1+n%32;
+        let slots = [for i in 0..length { 0 }];
+        let items = MatchPart::Slice(slots,some("tail"),[]);
+        let open = MatchTree([MatchPart::Local("head"),items],1);
+        let exact = MatchTree([MatchPart::Any,MatchPart::Slice([],none(),[])],1);
+        let some(col) = column_numeric([some(open),some(exact),none()],"list")
+            else { return err("length axis"); };
+        let end = if length==1 { 1 } else { 2 };
+        test.equal(col.axis.low,[end,0,0]);
+        test.equal(col.axis.high,[end+1,1,end+1]);
+        test.equal(col.labels[end],"["+text_join([for i in slots { "_" }],", ")+"]");
+        let narrow = MatchTree([MatchPart::Truth(false),items],1);
+        test.expect(is_none(column_numeric([some(narrow)],"list")),"literal items need more than lengths");
+        ok(())
+    })
+}

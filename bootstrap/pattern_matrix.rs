@@ -3,7 +3,9 @@
 //! across all their fields. A variant's payload is unconstrained on rows
 //! testing other variants. Only the selected payload appears in a witness.
 use super::super::super::coverage::{pattern_gap, Axis, Decision};
-use super::{Arm, Case, Declarations, Fields, Result, Width};
+use super::{Arm, Case, Declarations, Fields, Result};
+#[cfg(not(rv_scanner))]
+use super::Width;
 #[cfg(rv_scanner)]
 use super::syntax;
 #[cfg(not(rv_scanner))]
@@ -217,7 +219,14 @@ impl Matrix<'_> {
                     if fields.len() == 1 { ",)" } else { ")" },
                 ))
             }
+            #[cfg(rv_scanner)]
+            Case::Integer { .. } | Case::List(_) => {
+                let trees = rows.iter().map(|row| row.map(Case::match_tree)).collect();
+                self.column(syntax::rv_column_numeric(syntax::RvList::new(trees), family?)?)
+            }
+            #[cfg(not(rv_scanner))]
             Case::Integer { width, .. } => self.ranges(&rows, *width, false),
+            #[cfg(not(rv_scanner))]
             Case::List(_) => self.ranges(&rows, Width::WORD, true),
             #[cfg(rv_scanner)]
             Case::Text(_) => {
@@ -359,31 +368,6 @@ impl Matrix<'_> {
             });
         }
         Some(Sample::Choice(index, choices))
-    }
-
-    #[cfg(rv_scanner)]
-    fn ranges(&mut self, rows: &[Row<'_>], width: Width, list: bool) -> Option<Sample> {
-        let (base, last) = width.bounds();
-        let mut bounds = Vec::with_capacity(rows.len());
-        for row in rows {
-            bounds.push(match row {
-                None => None,
-                Some(Case::Integer { start, end, .. }) => {
-                    Some(((start - base) as u64, (end - base) as u64))
-                }
-                Some(case @ Case::List(_)) => {
-                    let (lo, hi, true) = syntax::rv_coverage_lengths(case.match_tree())? else {
-                        return None;
-                    };
-                    Some((lo, hi))
-                }
-                _ => return None,
-            });
-        }
-        let kind = if list { "list" } else { width.name };
-        self.column(syntax::rv_column_ranges(
-            syntax::RvList::new(bounds), (last - base) as u64, (-base) as u64, kind.into(),
-        )?)
     }
 
     #[cfg(not(rv_scanner))]
