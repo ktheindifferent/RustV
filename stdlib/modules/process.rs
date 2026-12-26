@@ -2,7 +2,7 @@
 //! Execute an explicitly requested program with its argument vector intact.
 use rustv_std::{prelude::TaskFuture, worker, RvList};
 use std::{
-    io::{BufRead, Read, Write},
+    io::Write,
     path::PathBuf,
     process::{Command, Stdio},
     sync::Arc,
@@ -201,17 +201,18 @@ fn merged(plan: rustv::rv__Launch) -> TaskFuture<Result<Invocation, String>> {
         })))
     }))
 }
+fn invocation_line(input: &mut dyn std::io::BufRead) -> Result<Option<String>, String> {
+    let mut data = Vec::new();
+    crate::io::through(input, rustv::rv__line_limit(), b'\n', Some(&mut data))?;
+    rustv::rv_next_line(data.into(), || {
+        crate::io::through(input, u64::MAX, b'\n', None).map(|_| ())
+    })
+}
+
 pub fn rv_next_line(job: Invocation) -> TaskFuture<Result<Option<String>, String>> {
     Box::pin(worker(move || {
         let mut job = job.lock().map_err(error)?;
-        let mut data = Vec::new();
-        (&mut job.reader)
-            .take(rustv::rv__line_limit())
-            .read_until(b'\n', &mut data)
-            .map_err(error)?;
-        rustv::rv_next_line(data.into(), || {
-            job.reader.skip_until(b'\n').map(|_| ()).map_err(error)
-        })
+        invocation_line(&mut job.reader)
     }))
 }
 
@@ -347,12 +348,8 @@ pub fn rv_pipe_write(job: Duplex, line: String) -> TaskFuture<Result<(), String>
 
 pub fn rv_pipe_read(job: Duplex) -> TaskFuture<Result<Option<String>, String>> {
     Box::pin(worker(move || {
-        let mut line = String::new();
-        job.lock()
-            .map_err(error)?
-            .stdout
-            .read_line(&mut line)
-            .map_err(error)?;
+        let mut job = job.lock().map_err(error)?;
+        let line = crate::io::line_bytes(&mut job.stdout, u64::MAX).map_err(error)?;
         rustv::rv_pipe_read(line)
     }))
 }
@@ -368,4 +365,40 @@ pub fn rv_pipe_wait(job: Duplex) -> TaskFuture<Result<bool, String>> {
             || child.wait().map(|s| s.success()).map_err(error),
         )
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::BufReader;
+
+    #[test]
+    fn merged_output_resumes_after_a_clipped_line() {
+        let limit = rustv::rv__line_limit() as usize;
+        for capacity in [1, 7, 8192, 65537] {
+            let mut data = vec![b'a'; limit - 1];
+            data.push(b'\n');
+            data.extend(vec![b'b'; limit + 9]);
+            data.extend_from_slice(b"\r\nok\r\n\xff\0\n");
+            data.extend(vec![b'c'; limit]);
+            let mut input = BufReader::with_capacity(capacity, &data[..]);
+            let mut next = || invocation_line(&mut input).unwrap();
+            assert_eq!(next(), Some("a".repeat(limit - 1)));
+            assert_eq!(next(), Some("b".repeat(limit) + " [truncated]"));
+            assert_eq!(next().as_deref(), Some("ok"));
+            assert_eq!(next().as_deref(), Some("��"));
+            assert_eq!(next(), Some("c".repeat(limit) + " [truncated]"));
+            assert_eq!(next(), None);
+        }
+    }
+
+    #[test]
+    fn duplex_records_keep_newlines_and_stop_after_bad_text() {
+        let mut input = BufReader::with_capacity(1, &b"\xff\n\xe9\x9b\xaa\r\nlast"[..]);
+        let mut next = || crate::io::line_bytes(&mut input, u64::MAX);
+        assert_eq!(next().unwrap_err().kind(), std::io::ErrorKind::InvalidData);
+        assert_eq!(rustv::rv_pipe_read(next().unwrap()).unwrap().as_deref(), Some("雪\r\n"));
+        assert_eq!(rustv::rv_pipe_read(next().unwrap()).unwrap().as_deref(), Some("last"));
+        assert_eq!(rustv::rv_pipe_read(next().unwrap()).unwrap(), None);
+    }
 }

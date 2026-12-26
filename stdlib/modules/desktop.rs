@@ -3,7 +3,7 @@
 use rustv_std::{prelude::TaskFuture, worker};
 use std::{
     fs,
-    io::{self, BufRead, BufReader, Read, Write},
+    io::{self, BufRead, BufReader, Write},
     path::{Path, PathBuf},
     process::{Child, ChildStdin, ChildStdout, Command, Stdio},
     sync::{Arc, Mutex},
@@ -186,8 +186,7 @@ fn command(
     Ok(c)
 }
 fn line(reader: &mut impl BufRead) -> io::Result<Option<String>> {
-    let mut line = String::new();
-    reader.take(rustv::rv__event_limit()).read_line(&mut line)?;
+    let line = crate::io::line_bytes(reader, rustv::rv__event_limit())?;
     rustv::rv_next(line).map_err(io::Error::other)
 }
 pub fn rv_open(

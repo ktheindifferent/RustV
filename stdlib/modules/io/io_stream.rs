@@ -162,7 +162,7 @@ pub(super) fn next_part(
     Ok(visit(input, limit, None, output)?.map(|(count, _)| count))
 }
 
-fn through(
+pub(crate) fn through(
     input: &mut dyn BufRead,
     limit: u64,
     delimiter: u8,
@@ -173,7 +173,7 @@ fn through(
     })
 }
 
-pub(super) fn line_bytes(input: &mut dyn BufRead, budget: u64) -> io::Result<String> {
+pub(crate) fn line_bytes(input: &mut dyn BufRead, budget: u64) -> io::Result<String> {
     let mut data = Vec::new();
     through(input, budget, b'\n', Some(&mut data)).map_err(io::Error::other)?;
     String::from_utf8(data).map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "stream did not contain valid UTF-8"))

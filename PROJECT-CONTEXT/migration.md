@@ -334,7 +334,11 @@ For lines, prompts and delimited records, `_collect_parts` also stops
 on a delimiter. `core/bytes/bytes.rv` searches the borrowed prefix with
 the same `_locate` routine as `bytes.find_byte`. Recovery scans discard
 the oversized suffix without buffering a second copy. Leave the first
-byte of the next record in the buffer.
+byte of the next record in the buffer. `process.next_line` clips a merged
+line after 64 KiB, skips the rest through LF and uses lossy text. Duplex
+pipes keep the LF and require valid UTF-8. Desktop events use this same
+strict reader with their own limit. Check `python3 tools/contracts.py
+stdlib.process stdlib.desktop --stage 2`.
 Check with `python3 tools/contracts.py stdlib.io_policy stdlib.io stdlib.bytes --stage 2`.
 `io.open` and `io.open_text_file` return the same plain OS message.
 `io.open_detailed` retains the native cause. Only an interrupted attempt
