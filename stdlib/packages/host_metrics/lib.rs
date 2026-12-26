@@ -113,14 +113,9 @@ pub fn load() -> Option<Load> {
     let mut loads = [0.0; 3];
     // SAFETY: getloadavg receives a writable array of exactly three doubles.
     let count = unsafe { libc::getloadavg(loads.as_mut_ptr(), 3) };
-    if count != 3 || !loads.iter().all(|x| x.is_finite() && *x >= 0.0) {
-        return None;
-    }
-    Some(Load {
-        p_one: loads[0],
-        p_five: loads[1],
-        p_fifteen: loads[2],
-    })
+    let (one, five, fifteen) =
+        rustv::rv__host_load(count.try_into().ok()?, loads[0], loads[1], loads[2])?;
+    Some(Load { p_one: one, p_five: five, p_fifteen: fifteen })
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
@@ -202,6 +197,15 @@ mod tests {
                 .p_swap_available,
             Some(0)
         );
+    }
+
+    #[test]
+    fn invalid_load_windows_do_not_escape() {
+        for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -1.0] {
+            assert!(rustv::rv__host_load(3, 0.0, 1.0, value).is_none());
+        }
+        assert_eq!(rustv::rv__host_load(3, 0.0, 1.0, 2.0), Some((0.0, 1.0, 2.0)));
+        assert!(rustv::rv__host_load(2, 0.0, 1.0, 2.0).is_none());
     }
 
     #[test]

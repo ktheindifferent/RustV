@@ -894,6 +894,10 @@ unit tests and `tests/programs/packages/host_metrics.rv` for the data contract.
 
 [`core/system/host_counters.rv`](../core/system/host_counters.rv) interprets
 the bounded Linux text and checks memory and topology across platforms.
+Linux sums ordered, disjoint online CPU ranges in RustV before falling back
+to sysconf. Keep this independent of process affinity. The Unix load adapter
+passes the count and three values to RustV. Reject partial samples, negative
+readings and nonfinite values.
 The Windows adapter gives the record walker a byte callback over the aligned
 allocation, keeping a second copy out of the sampling path.
 Run `python3 tools/contracts.py stdlib.host_counters` and, with the vendor

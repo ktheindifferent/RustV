@@ -66,6 +66,11 @@ pub fn uptime() -> Option<u64> {
 
 #[cfg(target_os = "linux")]
 pub fn logical_processors() -> Option<u64> {
+    // A cpulist can contain holes when processors have been taken offline.
+    if let Some(n) = read("/sys/devices/system/cpu/online", true).and_then(rustv::rv__host_online) {
+        return Some(n);
+    }
+    // Minimal containers can omit sysfs.
     // SAFETY: this constant selects a scalar count, with no pointer arguments.
     u64::try_from(unsafe { libc::sysconf(libc::_SC_NPROCESSORS_ONLN) }).ok()
 }

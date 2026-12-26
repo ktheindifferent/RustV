@@ -170,3 +170,29 @@ fn _host_core_records(int size, int relation, int minimum, fn(int) -> int read) 
     if count == 0 { return none(); }
     some(count)
 }
+
+// Linux reports online logical CPUs as increasing single IDs and closed
+// ranges. Count the IDs without allocating a slot for each possible CPU.
+fn _host_online(text raw) -> option<int> {
+    let mut count = 0;
+    let mut next = 0;
+    for group in text_split(text.trim(raw),",") {
+        let ends = text_split(group,"-");
+        if list_len(ends) == 0 || list_len(ends) > 2 { return none(); }
+        let low = _host_unsigned(ends[0])?;
+        let high = if list_len(ends) == 1 { low } else { _host_unsigned(ends[1])? };
+        if low < next || high < low || high > 4294967295 { return none(); }
+        count += high-low+1;
+        next = high+1;
+    }
+    if count == 0 { none() } else { some(count) }
+}
+
+// A partial or nonfinite sample does not describe all three load windows.
+fn _host_load(int count, f64 one, f64 five, f64 fifteen) -> option<(f64,f64,f64)> {
+    if count != 3 { return none(); }
+    for sample in [one,five,fifteen] {
+        if !(sample >= 0f64 && sample <= 1.7976931348623157e308f64) { return none(); }
+    }
+    some((one,five,fifteen))
+}

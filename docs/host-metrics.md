@@ -22,6 +22,9 @@ from one to compute busy time. Avoid adding idle to the total. A process
 can have less parallelism than the machine has processors.
 
 - Linux reads bounded procfs memory, uptime and aggregate CPU data.
+  The logical processor count includes only the listed IDs in
+  `/sys/devices/system/cpu/online`. If that list is unavailable or invalid,
+  the SDK falls back to the operating system's online count.
   Topology reads up to 4 MiB from `/proc/cpuinfo`. A physical count requires
   unique processor IDs for every online logical processor and a socket
   and core ID for each. Threads sharing a socket and core count once.

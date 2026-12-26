@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std test;
 use std text;
+use std math;
 
 fn test_host_meminfo() -> result<unit> {
     trials(|n| {
@@ -89,6 +90,39 @@ fn test_host_core_boundaries() -> result<unit> {
         test.equal(_host_core_records(8,0,0,|_| 0),none());
         test.equal(_host_core_records(8,0,8,|at| { if at == 4 { return 8; } 1 }),none());
         test.equal(_host_core_records(8,0,8,|at| { if at >= 4 { return 255; } 0 }),none());
+        ok(())
+    })
+}
+
+fn test_host_online_counts() -> result<unit> {
+    trials(|n| {
+        let k = n%8192;
+        let a = int_text(k);
+        let b = int_text(k+2);
+        let c = int_text(k+4);
+        test.equal(_host_online(a+"\n"),some(1));
+        test.equal(_host_online(a+"-"+b+","+c),some(4));
+        test.equal(_host_online("0-"+a+","+b+"-"+c+"\n"),some(k+4));
+        test.equal(_host_online(a+","+b+"-"+b+","+c),some(3));
+        test.equal(_host_online("0-4294967295"),some(4294967296));
+        for bad in ["","-1","0-","0--1","1,","0,,2",",3","1, 2","NaN","0-4294967296",
+            "18446744073709551615",a+"-"+b+","+b,b+"-"+a,c+","+a,a+","+a] {
+            test.equal(_host_online(bad),none());
+        }
+        ok(())
+    })
+}
+
+fn test_host_load_windows() -> result<unit> {
+    trials(|n| {
+        let value = math.real(n%2048) / 16f64;
+        test.equal(_host_load(3,0f64,value,value+1f64),some((0f64,value,value+1f64)));
+        test.equal(_host_load(n%3,value,value,value),none());
+        for bad in [-1f64,math.from_bits64(9218868437227405312),math.from_bits64(9221120237041090560)] {
+            test.equal(_host_load(3,bad,value,value),none());
+            test.equal(_host_load(3,value,bad,value),none());
+            test.equal(_host_load(3,value,value,bad),none());
+        }
         ok(())
     })
 }
