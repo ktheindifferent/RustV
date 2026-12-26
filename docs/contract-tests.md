@@ -2610,11 +2610,27 @@ python3 tests/sdk/kernel_byte_order.py kernel.png kernel.png_deflate kernel.phot
   broken checksums reach the decompressor.
 - [JPEG color tests](../tests/contracts/kernel/photo_color.rv) check
   subsampled chroma, all seven lossless predictors and a reversible
-  nine-bit color transform.
+  nine-bit color transform. The [scan tests](../tests/contracts/kernel/photo_scans.rv)
+  check prediction after a restart counter wraps, interleaved RGB,
+  reversible RGBA, YCbCr, CMYK and YCCK. They check 9- to 16-bit Huffman
+  codes and progressive scans that skip whole bands of coefficients.
+  Repeated components, out-of-range samples, zero quantizers and
+  short scans must fail.
 - [WebP tests](../tests/contracts/kernel/photo_transform.rv) check cropped
   VP8 blocks, packed palette rows, signed color multipliers and the
-  fourteen VP8L predictors. Reserved modes must fail within the supplied
-  buffers.
+  fourteen VP8L predictors. Raw and compressed opacity planes must
+  agree with the expected filter output without changing RGB. The
+  [VP8 grid](../tests/contracts/kernel/photo_grid.rv) compares all 48
+  crops with reference checksums from libwebp.
+
+Run both groups on x64 and PowerPC64, or replay the complete crop set
+in input order.
+
+```sh
+python3 tools/contracts.py kernel.photo kernel.photo_color kernel.photo_transform kernel.photo_grid kernel.photo_scans --stage 2 --seed 1329137 --cases 256 --sdk-coverage --timeout 1200
+python3 tests/sdk/kernel_byte_order.py kernel.photo kernel.photo_color kernel.photo_transform kernel.photo_grid kernel.photo_scans --stage 2 --seed 1329137 --cases 256
+python3 tools/contracts.py kernel.photo_grid --stage 2 --from-input 0 --cases 48
+```
 
 The [QOI trials](../tests/contracts/stdlib/raster_qoi.rv) predict
 individual samples from the opcodes, including color differences

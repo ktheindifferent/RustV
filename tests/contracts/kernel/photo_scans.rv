@@ -1,0 +1,295 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use native;
+
+// One byte per four-pixel row. A zero Huffman bit selects category one,
+// then the sign bit selects +1 or -1. Each restart resets the predictor
+// to 128, even across the transition from RST7 back to RST0.
+export fn test_kernel_photo_restart_rows(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let header = hex"ffd8ffc3000b080001000101011100ffc40014000100000000000000000000000000000001ffdd00040004ffda0008010100010000";
+    let height = 10 + _draw(n, 0)%9;
+    native.copy(work, 0, header, 0, 53);
+    native.put_u8(work, 8, height);
+    native.put_u8(work, 10, 4);
+    native.put_u8(work, 50, 1+n%7);
+    for y in 0..height {
+        native.put_u8(work, 53+3*y, _draw(n, y+1) & 0x55);
+        native.put_u8(work, 54+3*y, 255);
+        native.put_u8(work, 55+3*y, if y+1 == height { 0xd9 } else { 0xd0+y%8 });
+    }
+    let size = 53+3*height;
+    let file = native.slice(native.view(work), 0, size);
+    let some(info) = native.photo_layout(file) else { return violation(report, b"DRI layout"); };
+    let count = 16*height;
+    let need = 9728+8*height;
+    let dst = native.region(work, 128, count);
+    let start = 1+_draw(n, 20)%31;
+    let pool = native.region(out, start, need);
+    if info.width != 4 || info.height != height || !info.jpeg || info.depth != 8 ||
+        !info.predictive || !info.grayscale || info.pixels != count || info.scratch != need ||
+        native.photo_decode(file, native.region(dst, 0, count-1), pool) != none() ||
+        native.photo_decode(file, dst, native.region(pool, 0, need-1)) != some(need) ||
+        !guard(work, size) || !guard(out, 0) || native.photo_decode(file, dst, pool) != some(0) {
+        return violation(report, b"DRI geometry, window or decode");
+    }
+    let pixels = native.view(dst);
+    for y in 0..height {
+        let mut value = 128;
+        let signs = _draw(n, y+1);
+        for x in 0..4 {
+            if (signs & (64 >> (2*x))) == 0 { value -= 1; } else { value += 1; }
+            if fixture_le32(pixels, 16*y+4*x) != 0xff000000 + value*0x010101 {
+                return violation(report, b"predictor failed to restart");
+            }
+        }
+    }
+    match n%9 {
+        0 { native.put_u8(work, 55+3*8, 0xd1); } // Expected the second RST0.
+        1 { native.put_u8(work, 42, 3); } // Interval ends inside a row.
+        2 { native.put_u8(work, 48, 2); } // Unknown component.
+        3 { native.put_u8(work, 49, 0x10); } // Missing DC table.
+        4 { native.put_u8(work, 47, 0); }
+        5 { native.put_u8(work, 49, 1); } // AC selector on a predictive scan.
+        6 { native.put_u8(work, 54, 0); } // Extra entropy before a restart.
+        7 {
+            native.put_u8(work, 55, 255);
+            native.put_u8(work, 56, 0); // Invalid marker after a fill byte.
+        }
+        _ {
+            native.put_u8(work, 6, 2);
+            native.put_u8(work, 53, 0x55); // 2 + 1 + 1 exceeds two-bit precision.
+        }
+    }
+    if native.photo_decode(file, dst, pool) != none() || !guard(work, 128+count) ||
+        !guard(native.region(work, size, 128-size), 0) || !guard(out, start+need) ||
+        !guard(native.region(out, 0, start), 0) {
+        return violation(report, b"invalid predictive scan or guards");
+    }
+    0
+}
+
+// A single interleaved SOF3 unit. Choose the target pixels first and
+// encode their component values. These six formats share the scan code
+// but disagree about channel order, polarity and the fourth component.
+export fn test_kernel_photo_channels(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let mode = n%6;
+    let r = _draw(n, 0)%256;
+    let g = _draw(n, 1)%256;
+    let b = _draw(n, 2)%256;
+    let k = _draw(n, 3)%256;
+    let count = if mode < 2 { 3 } else { 4 };
+    let depth = if mode == 2 { 9 } else { 8 };
+    let samples = match mode {
+        0 { array[r, 128, 128, 0] } // Neutral chroma.
+        1 { array[r, g, b, 0] } // Explicit RGB identifiers.
+        2 { array[(r+2*g+b)/4, 256+b-g, 256+r-g, 256+k] } // Reversible RGBA.
+        3 { array[255-r, 255-g, 255-b, 255-k] } // CMYK.
+        4 { array[r, g, b, k] } // Inverted CMYK.
+        _ { array[255-r, 128, 128, k] } // YCCK with neutral chroma.
+    };
+    native.copy(work, 0, hex"ffd8", 0, 2);
+    let frame = if mode < 4 { 2 } else {
+        native.copy(work, 2, hex"ffee000e41646f626500640000000000", 0, 16);
+        if mode == 5 { native.put_u8(work, 17, 2); }
+        18
+    };
+    native.copy(work, frame, hex"ffc30000000001000100", 0, 10);
+    native.put_u8(work, frame+3, 8+3*count);
+    native.put_u8(work, frame+4, depth);
+    native.put_u8(work, frame+9, count);
+    // A four-bit DC code is the bit width of the unsigned magnitude.
+    let table = frame+10+3*count;
+    native.copy(work, table, hex"ffc4001d000000000a00000000000000000000000000010203040506070809", 0, 31);
+    let scan = table+31;
+    native.copy(work, scan, hex"ffda000000", 0, 5);
+    native.put_u8(work, scan+3, 6+2*count);
+    native.put_u8(work, scan+4, count);
+    let middle = 1 << (depth-1);
+    let mut stream = 0;
+    let mut bits = 0;
+    for i in 0..count {
+        let id = if mode == 1 { native.u8(b"RGB", i) } else { i+1 };
+        native.put_u8(work, frame+10+3*i, id);
+        native.put_u8(work, frame+11+3*i, 0x11);
+        native.put_u8(work, frame+12+3*i, 0);
+        native.put_u8(work, scan+5+2*i, id);
+        native.put_u8(work, scan+6+2*i, 0);
+        let s = samples[i];
+        let delta = if s < middle { middle-s } else { s-middle };
+        let mut width = 0;
+        while (1<<width) <= delta { width += 1; }
+        let field = if s < middle { (1<<width)-1-delta } else { delta };
+        stream = (((stream<<4) | width)<<width) | field;
+        bits += 4+width;
+    }
+    let mut pos = scan+8+2*count;
+    native.put_u8(work, pos-3, 1+n%7);
+    native.fill_u8(work, pos-2, 2, 0);
+    while bits%8 != 0 { stream = (stream<<1) | 1; bits += 1; }
+    while bits > 0 {
+        bits -= 8;
+        let byte = (stream>>bits) & 255;
+        native.put_u8(work, pos, byte);
+        pos += 1;
+        if byte == 255 { native.put_u8(work, pos, 0); pos += 1; }
+    }
+    native.copy(work, pos, hex"ffd9", 0, 2);
+    let file = native.slice(native.view(work), 0, pos+2);
+    let some(info) = native.photo_layout(file) else { return violation(report, b"component layout"); };
+    let need = 9728+2*count;
+    let offset = 1+_draw(n, 4)%31;
+    let dst = native.region(work, 128, 4);
+    let pool = native.region(out, offset, need);
+    if info.width != 1 || info.height != 1 || info.pixels != 4 || info.scratch != need ||
+        info.depth != depth || !info.jpeg || !info.predictive || info.grayscale || info.alpha != (mode == 2) ||
+        native.photo_decode(file, native.region(work, 128, 5), pool) != none() ||
+        native.photo_decode(file, dst, native.region(pool, 0, need-1)) != some(need) ||
+        !guard(work, pos+2) || !guard(out, 0) || native.photo_decode(file, dst, pool) != some(0) {
+        return violation(report, b"component sizing or decode");
+    }
+    let alpha = if mode == 2 { k } else { 255 };
+    let scale = if mode >= 3 { k } else { 255 };
+    let rgb = if mode == 0 || mode == 5 { array[r, r, r] } else { array[r, g, b] };
+    for i in 0..3 {
+        if native.u8(native.view(dst), i) != (rgb[i]*scale+127)/255 {
+            return violation(report, b"component color");
+        }
+    }
+    if native.u8(native.view(dst), 3) != alpha ||
+        native.photo_decode(native.slice(file, 0, pos+1), dst, pool) != none() {
+        return violation(report, b"alpha or missing EOI");
+    }
+    native.put_u8(work, scan+7, native.u8(file, scan+5));
+    if native.photo_decode(file, dst, pool) != none() || !guard(work, 132) ||
+        !guard(native.region(work, pos+2, 126-pos), 0) || !guard(out, offset+need) ||
+        !guard(native.region(out, 0, offset), 0) {
+        return violation(report, b"repeated component or output guard");
+    }
+    0
+}
+
+// One short DC symbol and one symbol beyond the eight-bit lookup table.
+// The long code is a one followed by zeros. The sign bit selects 127 or
+// 129. At width 16 the sign occupies a separate, possibly stuffed byte.
+export fn test_kernel_photo_long_codes(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let header = hex"ffd8ffc3000b080001000101011100ffc4001500010000000000000000000000000000000001ffda0008010100010000";
+    let width = 9+n%8;
+    let sign = (n/8)%2;
+    native.copy(work, 0, header, 0, 48);
+    native.put_u8(work, 19+width, 1);
+    let bytes_used = (width+8)/8;
+    let padding = bytes_used*8-width-1;
+    let bits = (((1<<width) | sign)<<padding) | ((1<<padding)-1);
+    let mut at = 48;
+    for i in 0..bytes_used {
+        let byte = (bits>>(8*(bytes_used-i-1)))&255;
+        native.put_u8(work, at, byte);
+        at += 1;
+        if byte == 255 { native.put_u8(work, at, 0); at += 1; }
+    }
+    native.copy(work, at, hex"ffd9", 0, 2);
+    let file = native.slice(native.view(work), 0, at+2);
+    let some(info) = native.photo_layout(file) else { return violation(report, b"long DC layout"); };
+    let dst = native.region(work, 64, 4);
+    let pool = native.region(out, 0, 9730);
+    if !info.jpeg || !info.predictive || info.pixels != 4 || info.scratch != 9730 ||
+        native.photo_decode(file, dst, pool) != some(0) ||
+        fixture_le32(native.view(dst), 0) != 0xff000000+(127+2*sign)*0x010101 {
+        return violation(report, b"long DC symbol");
+    }
+    match (n/16)%8 {
+        0 { native.put_u8(work, 48, 0x81); } // No such prefix.
+        1 { native.copy(work, 49, hex"ffd9", 0, 2); } // Only eight bits.
+        2 { native.put_u8(work, 20, 2); } // Oversubscribed tree.
+        3 { native.put_u8(work, 20, 0); native.put_u8(work, 19+width, 0); }
+        4 { native.put_u8(work, 48, 0); } // Short code leaves a whole byte.
+        5 { native.put_u8(work, 37, 17); } // Out-of-range magnitude.
+        6 { native.put_u8(work, 19, 4); } // Undefined table number.
+        _ { native.put_u8(work, 18, 20); } // Missing symbol.
+    }
+    if native.photo_decode(file, dst, pool) != none() || !guard(out, 9730) ||
+        !guard(native.region(work, at+2, 62-at), 0) || !guard(work, 68) {
+        return violation(report, b"malformed DC table, code or guards");
+    }
+    0
+}
+
+// All codes here start with zero. Write one such bit per block,
+// then fill the last byte with ones up to the next marker.
+fn photo_zero_codes(native.Buffer work, int at, int blocks) -> int {
+    let count = (blocks+7)/8;
+    native.fill_u8(work, at, count, 0);
+    native.put_u8(work, at+count-1, (1<<(8*count-blocks))-1);
+    at+count
+}
+
+// A progressive gray strip with zero DC and a band of sixteen AC
+// coefficients. One end-of-band run spans all blocks in the first
+// pass. The refinement uses that run or exactly sixteen zeros per
+// block. Both forms must leave every sample at the midpoint.
+export fn test_kernel_photo_bands(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let blocks = 2+n%15;
+    let width = 8*blocks;
+    let unit_size = 1+(n/15)%2;
+    let separate = (n/30)%2 == 0;
+    native.copy(work, 0, hex"ffd8ffc2000b080001000801011100ffdb000000", 0, 20);
+    native.put_u8(work, 10, width);
+    native.put_u8(work, 18, 3+64*unit_size);
+    native.put_u8(work, 19, (unit_size-1)<<4);
+    for i in 0..64 {
+        let divisor = 1+_draw(n, i)%((1<<(8*unit_size))-1);
+        native.put_uint(work, 20+i*unit_size, divisor, unit_size, false);
+    }
+    let table = 20+64*unit_size;
+    let codes = hex"ffc40026000100000000000000000000000000000000100100000000000000000000000000000000";
+    native.copy(work, table, codes, 0, 40);
+    let mut bits = 1;
+    while (2<<bits) <= blocks { bits += 1; }
+    native.put_u8(work, table+39, bits<<4);
+    native.copy(work, table+40, hex"ffda0008010100000000", 0, 10);
+    let first = photo_zero_codes(work, table+50, blocks);
+    native.copy(work, first, hex"ffda0008010100011001", 0, 10);
+    let pad = 7-bits;
+    let run = ((blocks-(1<<bits))<<pad) | ((1<<pad)-1);
+    native.put_u8(work, first+10, run);
+    let mut next = first+11;
+    if separate {
+        native.copy(work, next, hex"ffc400141001000000000000000000000000000000f0", 0, 22);
+        next += 22;
+    }
+    native.copy(work, next, hex"ffda0008010100011010", 0, 10);
+    let end = if separate { photo_zero_codes(work, next+10, blocks) } else {
+        native.put_u8(work, next+10, run);
+        next+11
+    };
+    native.copy(work, end, hex"ffd9", 0, 2);
+    let file = native.slice(native.view(work), 0, end+2);
+    let some(info) = native.photo_layout(file) else { return violation(report, b"progressive layout"); };
+    let count = 4*width;
+    let need = 9728+128*blocks;
+    let dst = native.region(work, 512, count);
+    let pool = native.region(out, 0, need);
+    if !info.progressive || !info.grayscale || info.width != width || info.height != 1 ||
+        info.pixels != count || info.scratch != need || native.photo_decode(file, dst, pool) != some(0) {
+        return violation(report, b"progressive band or workspace");
+    }
+    for i in 0..width {
+        if fixture_le32(native.view(dst), 4*i) != 0xff808080 {
+            return violation(report, b"zero band altered gray");
+        }
+    }
+    match (n/60)%4 {
+        0 { native.put_u8(work, 19, 32); }
+        1 { native.fill_u8(work, 20+unit_size*(_draw(n, 64)%64), unit_size, 0); }
+        2 { native.put_u8(work, first+8, 0); }
+        _ { native.put_u8(work, next+9, 0x21); }
+    }
+    if native.photo_decode(file, dst, pool) != none() || !guard(out, need) ||
+        !guard(native.region(work, end+2, 510-end), 0) || !guard(work, 512+count) {
+        return violation(report, b"invalid quantizer, band order or buffer guard");
+    }
+    0
+}

@@ -1,0 +1,63 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use native;
+
+// Six macroblocks of diagonal ramps, solid blocks with varying chroma
+// and high-frequency luma. Encoded with cwebp 1.5.0, qualities 83/52/14.
+// For each frame libwebp decoded 16 different visible rectangles to
+// RGBA. Each little-endian CRC below covers exactly one such rectangle.
+export fn test_kernel_photo_vp8_grid(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let which = n%3;
+    let encoded = match which {
+        0 { hex"52494646f60000005745425056503820ea0000009009009d012a300020003e59248f44a3a2219aaa04003b0584b48008525c9cbc0066965a00fd27fccfdaafb02f847fdcea807e8033033985ccf50db24722c3a2ab5929ce0ab78ee8e0e5d4acd3e85301ce13c5bd0000feff405d5d0576cae83b67dbf6f9c421b5816941cede22d50fa174be86bd38bd6b196b27cb4c8beca81c12165ec53fc662a30de9bddbb527353ece7f641fb5953da5c42168bf2917b6dbfba1aa6dfb7cf56d0e7ce6a7ceafa5046b12386fcc7fb73ba848ba4e04cdc9314b19b41aa9a82a7ceeeb6311e59be3aa9f3bba9264d18cd9d31917d950b985cbc48d459125e8e64be000" }
+        1 { hex"52494646b40000005745425056503820a8000000b205009d012a300020003ebd4c9e4b272422a1b00d54e017896c009d3941537e1b4dcf17110cf5003d003a4f0311cc9dacbcff30878000fef369913f6efcda0f1f9b7af90df16045fff65942cf90c7e2caba14c56a1027ae01aa7fde10a4d71670de9ad75dee6e77f26955b67c20f62a0ebfd3c628ad7473bde856b2e6c916dccaf1ee32ce38e6a97ba60b7e89bc83f71910059ff2eb0e78aba9ba0022915454045446eb95800000" }
+        _ { hex"524946464802000057454250565038203c0200009009009d012a3000200006588a25a4005181d20f8f6f83b40e97bbc1940f003891ff4fe00de41d2abfe3789afa77d81fcb33d868f5c6b94bfa4b196d9e4aae760ef7b62124c3b8c14f4b2bf667d85ff1359177f80000cd3fafe4d8dd740fa0c6a1a1e3902fc7b321adae33e5ca732c0bc5e8648c3438e90dab3360ea3342126f1d1afdb49de673830fa00d9a1c49b3bf5bcdb2d7b59784e97eef9d9f614b1b036826efdd790da60e52c122cb61a1ce8c8af7a07f89ab93f48a8b82bb402d8e7457876970f61bb53e2f31808ac13bf505ef8744004ea4723ace767cc1124556ba09747ccf4508b3c8b8421a07e0cd6569049a9744d3c26e2899a5eb099efc27af9a22d0ec620692109a73e4dbb7149dc6c6e89ebe34d9f2cc000c3205f79686af7017ec4078ea73e9795768e629341de083c8a8b55705f775c16957a4ad3f520836d122ea1dd8869f43f1e8ba698c224d3c8a187c495eb0a44b84808eb94ec5d29941813e96d32d929c590ebe6fdcb61fa75c4578279b7e7eda0d1e7962e6e761760941c5faf1624d1f2487425530b1db10fce24c571ff0b0bdce61eb4679afb7d2f18cec038468ee94ceffd91b74b8e0142046119cda07ed0fb38d7d0c8aabf6ad6a4f8ac26e72ead838481abd53f0c531156dd0891085e773fc4309c3a2ad7b7b462daa0c3a03f05a1681f898cac11a64eaffddbcdab58bfd17c514d39db710eed50bca3eb1fce71135819be5218dbc2163b0db430655d4c1a83f95edcb5581f9be21ca52a91fd6cb28ae4c0882a7e85c853294754ba5b44fba4000" }
+    };
+    let checks = match which {
+        0 { hex"4924ea29966f76eb4e8c07456b86b6fff29d3d0e2b709e0289c0e68c8c4bf29879dc1d90a62a52b17adbdc85615601d5165f941574c8af2e17666f98ac2538e3" }
+        1 { hex"d7a0d8b0f1a4e42acaa55b32859d39711b98abc3f46a6cc97cf0fff82203ea5e1394bd54a678a8a43d4fb84ae39e01e637933e6e2140d2e978f276aa97a232e8" }
+        _ { hex"17113f674c97c8797b30530a279e7f803781473cc2a3bc3ad2dd53ad3223712bb384f0e8edd8765d31b93f3c7c06965bf73bf81395a0e70fdc71ae61d0cbce4e" }
+    };
+    let index = (n/3)%16;
+    let w = 48-index;
+    let h = 32-(index*7)%16;
+    let length = native.length(encoded);
+    if !native.copy(work, 0, encoded, 0, length) { return violation(report, b"fixture capacity"); }
+    fixture_put16(work, 26, w);
+    fixture_put16(work, 28, h);
+    let file = native.slice(native.view(work), 0, length);
+    let some(info) = native.photo_layout(file) else { return violation(report, b"VP8 key frame"); };
+    let pixels = 4*w*h;
+    let need = 4096 + 3*16 + 6*386;
+    let at = 1+_draw(n, 0)%31;
+    let start = at+pixels+17;
+    let dst = native.region(out, at, pixels);
+    let pool = native.region(out, start, need);
+    if info.jpeg || info.alpha || info.animated || info.width != w || info.height != h ||
+        info.pixels != pixels || info.scratch != need ||
+        native.photo_decode(file, dst, native.region(pool, 0, need-1)) != some(need) ||
+        native.photo_decode(file, native.region(dst, 0, pixels-1), pool) != none() ||
+        !guard(native.region(out, 0, start+need), 0) {
+        return violation(report, b"multi-block layout or short window");
+    }
+    if native.photo_decode(file, dst, pool) != some(0) {
+        return violation(report, b"multi-block decode");
+    }
+    if native.crc32(native.view(dst)) != fixture_le32(checks, 4*index) {
+        return violation(report, b"VP8 pixel checksum");
+    }
+    // Damaged frame type, reserved version, hidden frame or a partition
+    // running past the end of the chunk. Keep the RIFF lengths intact.
+    let tag = native.u8(file, 20);
+    match ((n/48) ^ index)%4 {
+        0 { native.put_u8(work, 20, tag | 1); }
+        1 { native.put_u8(work, 20, tag | 8); }
+        2 { native.put_u8(work, 20, tag & ~16); }
+        _ { native.put_u8(work, 22, 255); }
+    }
+    if native.photo_decode(file, dst, pool) != none() || !guard(native.region(out, 0, at), 0) ||
+        !guard(native.region(out, at+pixels, 17), 0) || !guard(out, start+need) || !guard(work, length) {
+        return violation(report, b"VP8 frame tag or buffer guards");
+    }
+    0
+}

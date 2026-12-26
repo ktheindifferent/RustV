@@ -181,3 +181,64 @@ export fn test_kernel_photo_multipliers(int n, native.View data, native.Buffer o
     }
     0
 }
+
+// In an ALPH chunk, a raw residual takes one byte. A compressed plane
+// takes its residuals from green only. Use the same VP8 color payload
+// in both cases so no filter may leak into a color channel.
+export fn test_kernel_photo_opacity(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let header = hex"524946465000000057454250565038580a00000010000000020000020000414c50480a000000";
+    let frame = hex"56503820200000009001009d012a03000300020030259c0002e759b60000fefe5a6fc57def170000";
+    let rgb = hex"0000000001000506000a0c040e0f0813140d14150e1718111c1d16";
+    let packed = (n&1) != 0;
+    let mode = (n/2)%4;
+    let delta = _draw(n, 0)%256;
+    native.copy(work, 0, header, 0, 38);
+    native.copy(work, 48, frame, 0, 40);
+    native.put_u8(work, 38, 4*mode + n%2);
+    if packed {
+        native.put_u8(work, 34, 9);
+        native.put_uint(work, 39, photo_literals(83, delta, 17, 255)<<3, 8, true);
+        native.put_u8(work, 47, 0);
+    }
+    let mut alpha = array[0; 9];
+    for i in 0..9 {
+        let step = if packed { delta } else { _draw(n, i+1)%256 };
+        if !packed { native.put_u8(work, 39+i, step); }
+        let prior = if mode == 0 || i == 0 { 0 }
+            else if i < 3 { alpha[i-1] }
+            else if i%3 == 0 || mode == 2 { alpha[i-3] }
+            else if mode == 1 { alpha[i-1] }
+            else {
+                let biased = 255 + alpha[i-1] + alpha[i-3] - alpha[i-4];
+                if biased < 255 { 0 } else if biased > 510 { 255 } else { biased-255 }
+            };
+        alpha[i] = (prior+step)%256;
+    }
+    let file = native.slice(native.view(work), 0, 88);
+    let some(info) = native.photo_layout(file) else { return violation(report, b"ALPH header"); };
+    let dst = native.region(work, 96, 36);
+    let pool = native.region(out, 0, 24828);
+    if info.jpeg || info.width != 3 || info.height != 3 || !info.alpha || info.pixels != 36 ||
+        info.scratch != 24828 || native.photo_decode(file, dst, native.region(pool, 0, 24827)) != some(24828) ||
+        !guard(work, 88) || !guard(out, 0) || native.photo_decode(file, dst, pool) != some(0) {
+        return violation(report, b"ALPH workspace or decode");
+    }
+    for i in 0..9 {
+        if native.u8(native.view(dst), 4*i+3) != alpha[i] ||
+            !native.equal(native.slice(native.view(dst), 4*i, 3), native.slice(rgb, 3*i, 3)) {
+            return violation(report, b"filtered opacity or VP8 color");
+        }
+    }
+    // Preserve the chunk boundary. A size of nine leaves one pad byte.
+    match (n/8)%3 {
+        0 { native.put_u8(work, 38, 2); }
+        1 { native.put_u8(work, 38, 32); }
+        _ { native.put_u8(work, 34, 9); native.put_u8(work, 38, 0); }
+    }
+    if native.photo_decode(file, dst, pool) != none() || !guard(work, 132) ||
+        !guard(native.region(work, 88, 8), 0) || !guard(out, 24828) {
+        return violation(report, b"reserved ALPH fields, short plane or guards");
+    }
+    0
+}

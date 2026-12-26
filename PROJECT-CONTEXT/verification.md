@@ -1445,6 +1445,19 @@ address or a second read while the first is pending. Try 511, 512 and
 [ring byte order](kernels.md#virtio-block-reads), compare the raw request
 and completion on both x64 and PowerPC64.
 
+Run `python3 tools/contracts.py kernel.photo kernel.photo_color kernel.photo_transform kernel.photo_grid kernel.photo_scans --stage 2 --cases 256 --seed 1329137 --sdk-coverage --timeout 1200`.
+In `tests/contracts/kernel/photo_scans.rv`, construct predictive JPEG
+rows from unit differences and reconstruct single-pixel channel layouts
+from the intended output. The band fixture uses two to sixteen blocks.
+Run `python3 tools/contracts.py kernel.photo_scans --stage 2 --from-input 0 --cases 240` to cross those widths
+with 8- and 16-bit tables, both refinement methods and all four edits.
+In `photo_transform.rv`, compressed ALPH reads only green. The short
+uncompressed plane has a pad byte outside its chunk.
+In `photo_grid.rv`, keep the VP8 grid at three columns and two rows.
+Vary the visible width and height at offsets 26 and 28. Each table stores
+16 little-endian CRCs of libwebp 1.5.0 `WebPDecodeRGBA` results. Read those
+and the RGBA bytes using `fixture_le32` on both test architectures.
+
 The manifest uses `kernel.native.` for native entries and `kernel.`
 for the other kernels. Link a function to the case that checks its
 result. For example, `kernel.fields` checks `put_uint` directly while
