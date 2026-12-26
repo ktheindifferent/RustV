@@ -4,7 +4,7 @@ from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
 
-from module_examples import ROOT, STAGES, program
+from module_examples import ROOT, STAGES, SUFFIX, program
 
 
 with TemporaryDirectory(prefix="RustV functions ") as folder:
@@ -13,6 +13,45 @@ with TemporaryDirectory(prefix="RustV functions ") as folder:
     program(work, source, "42 start increment 7\n")
     program(work, ROOT / "tests/programs/language/nested_callbacks.rv", "nested callbacks\n")
     sample = work / "main.rv"
+    # The native entry point has a separate asynchronous callback ABI.
+    # Instantiate direct and mutual recursion in a synchronous Rust host.
+    sample.write_text("""fn total(int n, fn(int) -> int f) -> int {
+    if n == 0 { return 0; }
+    f(n) + total(n-1,f)
+}
+fn left(int n, mut fn(int,int) -> int visit) -> int {
+    if n == 0 { return visit(0,1); }
+    right(n-1,visit) + visit(n,2)
+}
+fn right(int n, mut fn(int,int) -> int visit) -> int {
+    left(n,visit)
+}
+fn count(int n, fn() -> int unit_value) -> int {
+    if n == 0 { return unit_value(); }
+    count(n-1,unit_value) + 1
+}
+""", encoding="utf-8")
+    host = work / "recursive.rs"
+    emitted = []
+    for stage in STAGES:
+        subprocess.run([stage, "emit-sync", sample, "-o", host], check=True, timeout=45)
+        emitted.append(host.read_bytes())
+    assert len(set(emitted)) == 1
+    with host.open("a", encoding="utf-8") as file:
+        file.write("""\nfn main() {
+    let factor = 3;
+    assert_eq!(rustv::rv_total(9, |n| n * factor), 135);
+    let mut seen = Vec::new();
+    assert_eq!(rustv::rv_left(5, |n, step| { seen.push(n); step }), 11);
+    assert_eq!(seen, vec![0, 1, 2, 3, 4, 5]);
+    assert_eq!(rustv::rv_count(11, || factor), 14);
+}
+""")
+    app = work / ("recursive" + SUFFIX)
+    subprocess.run(["rustc", "--edition=2021", "-A", "warnings", host, "-o", app],
+                   check=True, timeout=120)
+    subprocess.run([app], check=True, timeout=30)
+
     funcs = work / "helpers.rv"
     funcs.write_text("""module numbers;
 pub fn plus(int n) -> fn(int) -> int { |v| v + n }

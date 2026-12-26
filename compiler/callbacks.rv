@@ -117,11 +117,23 @@ fn callback_loan(text name, bool action) -> text {
     if action { "&mut *p_" + name } else { "&mut p_" + name }
 }
 
+// A recursive call must see a stable type. Forward a borrowed trait
+// object so each edge can reuse the callback without another generic
+// layer, including cycles through another synchronous function.
+fn sync_callback(text name, int arity, bool stateful) -> text {
+    let mut args = list<text>();
+    for i in 0..arity { push(args,"_"); }
+    let signature = "(" + text_join(args,",") + ") -> _";
+    if stateful { return "&mut p_" + name + " as &mut dyn FnMut" + signature; }
+    "&p_" + name + " as &dyn Fn" + signature
+}
+
 // Only a forwarded asynchronous read-only callback needs a use scan.
 // Return the emitted expression and whether the declaration must share
 // its owner. A native handler takes a closure returning the future.
 fn callback_pass(text name, int arity, bool stateful, bool synchronous, bool forward,
                  bool action, fn() -> bool movable) -> (text,bool) {
+    if synchronous && forward { return (sync_callback(name,arity,stateful),false); }
     if stateful {
         if synchronous || forward { return (callback_loan(name,!synchronous && action),false); }
         return (native_callback(name,arity),false);

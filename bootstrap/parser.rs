@@ -1823,6 +1823,14 @@ impl Parser {
                             super::declarations::arguments(*count)
                         ));
                     }
+                    if self.synchronous && forward && (!*stateful || writable) {
+                        let args = vec!["_"; arity].join(",");
+                        return Ok(if *stateful {
+                            format!("&mut p_{name} as &mut dyn FnMut({args}) -> _")
+                        } else {
+                            format!("&p_{name} as &dyn Fn({args}) -> _")
+                        });
+                    }
                     if *stateful {
                         if !writable {
                             return Err(format!("mutable callback {name} requires a mut fn parameter"));

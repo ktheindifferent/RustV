@@ -160,7 +160,10 @@ fn test_callback_pass() -> result<unit> {
         });
         test.equal(shared,can_scan && !movable);
         let parameter = "p_" + name;
-        let expected = if stateful {
+        let expected = if synchronous && forward {
+            if stateful { "&mut " + parameter + " as &mut dyn FnMut(_) -> _" }
+            else { "&" + parameter + " as &dyn Fn(_) -> _" }
+        } else if stateful {
             if synchronous { "&mut " + parameter }
             else if !forward { "async |arg0| " + parameter + ".rv_invoke((arg0,)).await" }
             else if action { "&mut *" + parameter }
@@ -188,6 +191,11 @@ fn test_callback_emission_ranges() -> result<unit> {
         let call = "async |"+args+"| "+p+".rv_invoke("+tuple+").await";
         let no_scan = || { test.expect(false,"scanned a callback without forwarding it"); false };
         test.equal(_callback_names(arity),args);
+        let mut inputs = list<text>();
+        for i in 0..arity { push(inputs,"_"); }
+        let shape = "(" + text_join(inputs,",") + ") -> _";
+        test.equal(sync_callback(name,arity,true),"&mut "+p+" as &mut dyn FnMut"+shape);
+        test.equal(sync_callback(name,arity,false),"&"+p+" as &dyn Fn"+shape);
         test.equal(native_callback(name,arity),call);
         test.equal(callback_pass(name,arity,true,false,false,false,no_scan),(call,false));
         test.equal(callback_pass(name,arity,false,false,false,false,no_scan),
