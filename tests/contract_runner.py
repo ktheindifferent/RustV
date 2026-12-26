@@ -195,6 +195,9 @@ assert {"core/csv/csv.rv", "core/csv/csv_input.rv", "core/csv/csv_output.rv",
 csv_records, = contracts.select(report["suites"], ["stdlib.csv_records"])
 assert "test_csv_typed_cursor" in csv_records["properties"]
 assert {"csv.headers", "csv.read_record"} <= set(csv_records["calls"])
+qr_payload, = contracts.select(report["suites"], ["stdlib.qr_payload"])
+assert {"test_qr_bit_ranges", "test_qr_mixed_payload"} <= set(qr_payload["properties"])
+assert {"core/qr/qr_data.rv", "core/qr/qr_decode.rv"} <= set(qr_payload["input_files"])
 listener, = contracts.select(report["suites"], ["stdlib.http_listener"])
 assert {"test_listener_limits", "test_local_listener_authority", "test_local_page_bounds",
         "test_buffered_protocol_flags", "test_loopback_queue", "test_loopback_serve",

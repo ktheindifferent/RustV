@@ -562,6 +562,14 @@ paths to measure `_bmp_decode` and `_bmp_encode` in `core/sdl/sdl_image.rv`.
 Inspect the file bytes before decoding to distinguish errors that
 cancel each other on a round trip.
 
+Run `python3 tools/contracts.py stdlib.qr_payload --stage 2 --from-input 0 --cases 4096`.
+In `test_qr_mixed_payload`, pack segments by hand so an encoder cannot
+hide a decoder error by changing the segment layout. The decoder consumes
+ECI designators and preserves the original bytes. Use versions on each
+side of 9/10 and 26/27, where the count widths change. In
+`test_qr_bit_ranges`, compare reads against a list of individual bits,
+including zero-width reads at and past the end.
+
 Run `python3 tools/contracts.py stdlib.qr --stage 1 --cases 128 --seed 923670 --sdk-coverage --timeout 1200`.
 The [graphics and geometry run](../docs/contract-tests.md#review-graphics-and-geometry-together)
 covers all ten modules with a single report. In `test_algorithm_repeated_splits`

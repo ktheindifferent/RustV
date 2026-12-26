@@ -176,6 +176,7 @@ COMPANIONS = {
     "stdlib.platform": ("archive", "glob_walk", "glob_cursor"),
     "stdlib.output_steps": ("io_write",),
     "stdlib.io_frame": ("io_frame", "io"),
+    "stdlib.qr_payload": ("qr_data", "qr_decode"),
     "stdlib.raster_svg_pixels": (
         "raster_svg_numbers", "raster_svg_colors", "raster_svg_paint", "raster_svg_filter_pixels",
         "raster_svg_matrix", "raster_svg_curve",
@@ -286,6 +287,8 @@ FRAGMENTS = {
     "raster_svg_paint": (("fn _sv_fraction(", "fn _sv_blend("),),
     "raster_svg_filter_pixels": (("use std math;", "copy struct _SvGrid("),
                                  ("copy struct _SvPixel(", "fn _sv_lut(")),
+    "qr_data": (("fn _count_bits(", "fn _cost("),),
+    "qr_decode": (("use std bytes as buf;", "fn _sample("), ("fn _read_bits(", "fn _decode(")),
     "regex_api": (("use std bytes ", "host fn text_data("), ("struct Pattern(", None)),
     "service": (("use std text as utf8;", "host fn directory("), ("fn _location(", None)),
     "system": (("use std text;", "host fn session("), ("fn _tools(", None)),

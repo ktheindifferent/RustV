@@ -1,0 +1,119 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Build payloads directly, without the encoder's choice of segments,
+// version, interleaving or error correction.
+use std bytes as buf;
+use std test;
+
+fn qr_field(int value, int width) -> list<int> {
+    [for i in 0..width { (value>>(width-1-i)) & 1 }]
+}
+
+fn qr_words(list<int> bits) -> list<int> {
+    let mut words = list<int>();
+    let mut value = 0;
+    for i,bit in bits {
+        value = 2*value+bit;
+        if i%8 == 7 {
+            push(words,value);
+            value = 0;
+        }
+    }
+    let extra = list_len(bits)%8;
+    if extra != 0 { push(words,value<<(8-extra)); }
+    words
+}
+
+fn test_qr_bit_ranges() -> result<unit> {
+    trials(|n| {
+        let bits = [for i in 0..96 { draw(n,i)&1 }];
+        let words = qr_words(bits);
+        let width = n%65;
+        for start in [0,draw(n,96)%(97-width),96-width] {
+            let mut expected = 0;
+            for bit in bits[start..start+width] { expected = 2*expected+bit; }
+            test.equal(_read_bits(words,start,width),ok(expected));
+        }
+        let short = "DataUnderflow(Expected more bits to decode)";
+        test.equal(_read_bits(words,97-width,width),err(short));
+        test.equal(_read_bits(words,96,0),ok(0));
+        for version in [1,9,10,26,27,40] {
+            for (mode,counts) in [(1,[10,12,14]),(2,[9,11,13]),(4,[8,16,16]),(8,[8,10,12])] {
+                let index = if version < 10 { 0 } else if version < 27 { 1 } else { 2 };
+                let size = counts[index];
+                test.equal(_count_bits(mode,version),size);
+                let mut header = list<int>();
+                list_extend(header,qr_field(mode,4));
+                list_extend(header,qr_field((1<<size)-1,size));
+                test.equal(_payload(qr_words(header),version),err(short));
+            }
+        }
+        let mode = [3,5,6,9,10,11,12,13,14,15][n%10];
+        test.equal(_payload([mode<<4],1),err("UnknownDataType(DataType not known or not implemented)"));
+        for partial in [[0x70],[0x78,0],[0x7c,0,0]] {
+            test.equal(_payload(partial,1),err(short));
+        }
+        ok(())
+    })
+}
+
+fn test_qr_mixed_payload() -> result<unit> {
+    trials(|n| {
+        let slot = n%6;
+        let version = [1,9,10,26,27,40][slot];
+        let mut bits = list<int>();
+        let mut plain = list<int>();
+        // Numeric mode with leading zeroes and a final group of one,
+        // two or three digits.
+        list_extend(bits,qr_field(1,4));
+        let count = 4+draw(n,0)%9;
+        list_extend(bits,qr_field(count,[10,12,14][slot/2]));
+        let mut group = 0;
+        for i in 0..count {
+            let digit = if i == 0 { 0 } else { draw(n,i)%10 };
+            group = 10*group+digit;
+            push(plain,48+digit);
+            if i%3 == 2 || i+1 == count {
+                list_extend(bits,qr_field(group,[4,7,10][i%3]));
+                group = 0;
+            }
+        }
+        // Alphanumeric pairs and a final unpaired symbol.
+        list_extend(bits,qr_field(2,4));
+        list_extend(bits,qr_field(3,[9,11,13][slot/2]));
+        let letter = draw(n,20)%26;
+        let digit = draw(n,21)%10;
+        list_extend(bits,qr_field((letter+10)*45+digit,11));
+        list_extend(bits,qr_field(44,6));
+        list_extend(plain,[65+letter,48+digit,58]);
+
+        // Last representable pair of the first Shift JIS range,
+        // first of the second, and both ends of the 13-bit field.
+        list_extend(bits,qr_field(8,4));
+        list_extend(bits,qr_field(4,[8,10,12][slot/2]));
+        for code in [0,30*192+188,31*192,8191] { list_extend(bits,qr_field(code,13)); }
+        list_extend(plain,[0x81,0x40,0x9f,0xfc,0xe0,0x40,0xeb,0xbf]);
+
+        // ECI designators take one, two or three bytes. The byte-mode
+        // result preserves every original octet regardless of the tag.
+        list_extend(bits,qr_field(7,4));
+        match n/6%3 {
+            0 { list_extend(bits,qr_field(26,8)); }
+            1 { list_extend(bits,qr_field(0x8000 | (128+draw(n,22)%16256),16)); }
+            _ { list_extend(bits,qr_field(0xc00000 | (16384+draw(n,22)%983616),24)); }
+        }
+        list_extend(bits,qr_field(4,4));
+        let raw = [0,255,..[for i in 0..n%17 { draw(n,24+i)&255 }]];
+        list_extend(bits,qr_field(list_len(raw),[8,16,16][slot/2]));
+        for item in raw { list_extend(bits,qr_field(item,8)); }
+        list_extend(plain,raw);
+        let words = qr_words(bits);
+        let expected = option_ok_or(buf.from_octets(plain),"expected bytes")?;
+        test.equal(_payload(words,version)?,expected);
+        test.equal(_payload(words[..list_len(words)-1],version),
+                   err("DataUnderflow(Expected more bits to decode)"));
+        list_extend(bits,qr_field(0,4));
+        list_extend(bits,qr_field(255,8));
+        test.equal(_payload(qr_words(bits),version)?,expected);
+        ok(())
+    })
+}

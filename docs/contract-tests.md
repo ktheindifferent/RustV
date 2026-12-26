@@ -2799,6 +2799,13 @@ varies the module size across the page. Some inputs also rotate the
 page by a quarter turn. The reader must return the original bytes and
 find no symbols in a crop only 20 pixels wide or high.
 
+The [payload tests](../tests/contracts/stdlib/qr_payload.rv) combine
+numeric groups, alphanumeric pairs, Shift JIS pairs, ECI designators and
+raw bytes. They compare the decoded bytes before and after a terminator,
+then check the exact errors for missing bits and unsupported modes.
+Run `python3 tools/contracts.py stdlib.qr_payload --stage 2 --from-input 0 --cases 65`
+to check every read width from 0 through 64 bits.
+
 The capacity tests check 7,089 digits and 2,953 binary bytes at the
 lowest correction level, then one extra in each case. They also vary
 the last payload that fits version 1 at each correction level, inspect
