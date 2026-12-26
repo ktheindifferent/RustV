@@ -123,3 +123,35 @@ fn test_pattern_wrapper() -> result<unit> {
         ok(())
     })
 }
+
+
+fn test_named_pattern_fields() -> result<unit> {
+    trials(|n| {
+        let name = "f"+int_text(n);
+        let words = ["{",name,":","some","(","x",")",",","flag",",","..","}","as"];
+        let mut calls = list<(int,text,int,bool)>();
+        let parsed = pattern_fields(words,1,|start,label,next,explicit| {
+            push(calls,(start,label,next,explicit));
+            ok(some(if explicit { next+4 } else { next }))
+        });
+        test.equal(parsed,ok((12,true)));
+        test.equal(calls,[(1,name,3,true),(8,"flag",9,false)]);
+        test.equal(pattern_fields(["}"],0,|at,key,next,explicit| err((at,key))),ok((1,false)));
+        test.equal(pattern_fields([name,"}"],0,|at,key,next,explicit| ok(some(next))),ok((2,false)));
+        test.equal(pattern_fields([name,",","}"],0,|at,key,next,explicit| ok(some(next))),ok((3,false)));
+        let duplicate = [name,",",name,":","_","}"];
+        test.equal(pattern_fields(duplicate,0,|at,key,next,explicit| {
+            if at>0 { return ok(none::<int>()); }
+            ok(some(next))
+        }),err((3,"duplicate field "+name)));
+        test.equal(pattern_fields(["..",",",name,"}"],0,|at,key,next,explicit| err((at,key))),
+            err((1,".. must be last in a field pattern")));
+        test.equal(pattern_fields([name,":",")"],0,|at,key,next,explicit| err((next+1,key))),
+            err((3,name)));
+        test.equal(pattern_fields([name,"]"],0,|at,key,next,explicit| ok(some(next))),
+            err((2,"expected }, got ]")));
+        test.equal(pattern_fields([],0,|at,key,next,explicit| err((at,key))),
+            err((0,"unexpected end of file")));
+        ok(())
+    })
+}

@@ -2406,11 +2406,6 @@ mod scanner {
         (parsed.p_form, parsed.p_next as usize)
     }
 
-    pub fn pattern_field(words: Arc<Vec<String>>, pos: usize) -> (rv_PatternField, usize) {
-        let parsed = rv_parse_pattern_field(RvList(words), pos as u64);
-        (parsed.p_form, parsed.p_next as usize)
-    }
-
     pub fn callback_once(words: Arc<Vec<String>>, body: usize, at: usize, name: &str) -> bool {
         rv_callback_once(RvList(words), body as u64, at as u64, name.to_owned())
     }

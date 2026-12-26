@@ -103,3 +103,35 @@ fn binding_conflict(text name, bool constant) -> result<unit> {
     if constant { return err("binding " + name + " conflicts with a constant"); }
     ok(())
 }
+
+
+// Parse the members of a record or a named variant after its opening
+// brace. The type checker records field positions and returns no cursor
+// for a repeated field. Diagnose that field even if it has a colon.
+fn pattern_fields(list<text> tokens, int start,
+                  mut fn(int,text,int,bool) -> result<option<int>,(int,text)> read)
+    -> result<(int,bool),(int,text)> {
+    let mut pos = start;
+    let mut rest = false;
+    while type_token(tokens,pos) != "}" {
+        let field = parse_pattern_field(tokens,pos);
+        let (name,explicit) = match field.form {
+            PatternField::Rest {
+                rest = true;
+                pos = field.next;
+                break;
+            }
+            PatternField::Named(label) { (label,true) }
+            PatternField::Short(label) { (label,false) }
+            PatternField::Failure(message) { return err((field.next,message)); }
+        };
+        let some(next) = read(pos,name,field.next,explicit)? else {
+            return err((pos+1,"duplicate field "+name));
+        };
+        pos = next;
+        if type_token(tokens,pos) != "," { break; }
+        pos += 1;
+    }
+    let next = pattern_close(tokens,pos,"}")?;
+    ok((next,rest))
+}

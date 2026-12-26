@@ -895,38 +895,74 @@ impl Parser {
         }
         let mut fields = BTreeMap::new();
         let mut positions = BTreeMap::new();
-        let mut rest = false;
-        while !self.at("}") {
-            use syntax::rv_PatternField::*;
-            let start = self.words.pos;
-            let (form, next) = syntax::pattern_field(self.words.all.clone(), start);
-            self.words.pos = next;
-            let (name, explicit) = match form {
-                v_Rest => { rest = true; break; }
-                v_Failure(message) => return Err(message),
-                v_Named(name) => (name, true),
-                v_Short(name) => (name, false),
-            };
-            self.declarations.typing.pattern_field(start, &tag, &name);
-            if positions.insert(name.clone(), start).is_some() {
-                self.words.pos = start + 1;
-                return Err(format!("duplicate field {name}"));
+        #[cfg(rv_scanner)]
+        let rest = {
+            let result = syntax::rv_pattern_fields(
+                syntax::pattern_tokens(self.words.all.clone()),
+                self.words.pos as u64,
+                |start, name, next, explicit| {
+                    let start = start as usize;
+                    self.words.pos = next as usize;
+                    self.declarations.typing.pattern_field(start, &tag, &name);
+                    if positions.insert(name.clone(), start).is_some() {
+                        return Ok(None);
+                    }
+                    let case = self.field_case(start, &name, explicit, names, depth)
+                        .map_err(|error| (self.words.pos as u64, error))?;
+                    fields.insert(name, case);
+                    Ok(Some(self.words.pos as u64))
+                },
+            );
+            self.pattern_result(result)?
+        };
+        #[cfg(not(rv_scanner))]
+        let rest = {
+            let mut rest = false;
+            while !self.at("}") {
+                use syntax::rv_PatternField::*;
+                let start = self.words.pos;
+                let (form, next) = syntax::pattern_field(self.words.all.clone(), start);
+                self.words.pos = next;
+                let (name, explicit) = match form {
+                    v_Rest => { rest = true; break; }
+                    v_Failure(message) => return Err(message),
+                    v_Named(name) => (name, true),
+                    v_Short(name) => (name, false),
+                };
+                self.declarations.typing.pattern_field(start, &tag, &name);
+                if positions.insert(name.clone(), start).is_some() {
+                    self.words.pos = start + 1;
+                    return Err(format!("duplicate field {name}"));
+                }
+                let case = self.field_case(start, &name, explicit, names, depth)?;
+                fields.insert(name, case);
+                if !self.at(",") { break; }
+                self.discard()?;
             }
-            let case = if explicit {
-                self.pattern(names, depth + 1)?
-            } else if self.declarations.constants.contains_key(&name) {
-                self.pattern_from(name.clone(), names, depth + 1)?
-            } else {
-                self.declarations.typing.graph.local(start, 0);
-                bind(names, name.clone())?
-            };
-            fields.insert(name, case);
-            if !self.at(",") { break; }
-            self.discard()?;
-        }
-        self.expect("}")?;
+            self.expect("}")?;
+            rest
+        };
         self.declarations.shape(pos, &tag, Fields::Named(positions), rest);
         Ok(Case::Named(tag, fields, rest))
+    }
+
+    // A short field may name a constant instead of introducing a local.
+    fn field_case(
+        &mut self,
+        start: usize,
+        name: &str,
+        explicit: bool,
+        names: &mut BTreeSet<String>,
+        depth: usize,
+    ) -> Result<Case> {
+        if explicit {
+            self.pattern(names, depth + 1)
+        } else if self.declarations.constants.contains_key(name) {
+            self.pattern_from(name.into(), names, depth + 1)
+        } else {
+            self.declarations.typing.graph.local(start, 0);
+            bind(names, name.into())
+        }
     }
 
     // Conditional alternatives all publish the same names. Use the borrowed
