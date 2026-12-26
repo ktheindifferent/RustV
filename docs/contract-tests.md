@@ -706,6 +706,10 @@ Use `python3 tools/contracts.py stdlib.seq stdlib.iter --cases 1024`
 for unequal inputs, stable ordering of tied keys and callbacks that
 must stop at the first error. The lazy iterator tests count input
 requests, including requests that return the end of a stream.
+In `test_iterator_decisive_value`, a read past the answer fails even if
+the final result is right. In `test_sequence_run_order`, distinct values
+share keys in separate runs. The tests compare `chunk_by` with adjacent
+slices and `group_by` with every matching position in the full input.
 
 Run `python3 tools/contracts.py language.iteration --stage 2 --cases 4096 --seed 1086239`.
 In `test_language_iterator_lifetime`, replay 0 for an empty source and

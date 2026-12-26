@@ -243,3 +243,43 @@ fn test_iterator_unequal_inputs() -> result<unit> {
         ok(())
     })
 }
+
+// Stop immediately after the decisive value. Guard the source and the
+// callbacks separately so prefetch and repeated visits are both visible.
+fn test_iterator_decisive_value() -> result<unit> {
+    trials(|n| {
+        let stop = 1 + n % 23;
+        let values = it.range(0, stop + 3);
+        let seen: task.Slot<int> = task.slot();
+        it.for_each(values, |x| iter_visit(seen, x));
+        test.equal(task.slot_read(seen).revision, stop + 3);
+        let guarded = it.inspect(values, |x| test.expect(x <= stop, "pulled after stop"));
+        let attempts: task.Slot<int> = task.slot();
+        let combined = it.try_reduce(guarded, |sum,x| {
+            iter_visit(attempts, x-1);
+            test.equal(sum, x * (x-1) / 2);
+            if x == stop { err::<int,int>(n) } else { ok(sum+x) }
+        });
+        test.equal(combined, err(n));
+        test.equal(task.slot_read(attempts).revision, stop);
+        test.equal(it.try_reduce(it.empty::<int>(), |a,b| err::<int,int>(n)), ok(none()));
+        test.equal(it.try_reduce(it.once(n), |a,b| err::<int,int>(n)), ok(some(n)));
+
+        let visits: task.Slot<int> = task.slot();
+        let found = it.find_map(guarded, |x| {
+            iter_visit(visits, x);
+            bool_then_some(x == stop, n)
+        });
+        test.equal(found, some(n));
+        test.equal(task.slot_read(visits).revision, stop + 1);
+        test.equal(it.any(guarded, |x| x == stop), true);
+        test.equal(it.all(guarded, |x| x < stop), false);
+        test.equal(it.find(guarded, |x| x == stop), some(stop));
+        test.equal(it.position(guarded, |x| x == stop), some(stop));
+        test.equal(it.nth(guarded, stop), some(stop));
+        let (head,tail) = it.split_at(values, MAX_INT);
+        test.equal(head, [for i in 0..stop+3 { i }]);
+        test.equal(it.count(tail), 0);
+        ok(())
+    })
+}

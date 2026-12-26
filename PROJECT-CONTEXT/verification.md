@@ -1670,6 +1670,10 @@ For changes to lazy iterators and ordered list transforms, run
 `python3 tools/contracts.py stdlib.iter stdlib.seq --cases 1024`. Distinct
 payloads expose swapped operands. Slots count key evaluations, extra
 lookahead and repeated requests after the end of an iterator.
+Keep the guarded source separate from the callback counter in
+`test_iterator_decisive_value`. In `test_sequence_run_order` a repeated
+key must appear in separated runs. Verify both modules with
+`--seed 1217137 --sdk-coverage --timeout 1200` and check the report with Test Lab.
 Run `python3 tools/contracts.py stdlib.option stdlib.result --seed 1223605 --cases 4096`
 to check which callbacks run and in what order. Include all five outcomes
 of `result.using` when changing cleanup. Acquisition failure skips both

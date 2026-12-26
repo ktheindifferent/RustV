@@ -236,3 +236,49 @@ fn test_sequence_first_failure() -> result<unit> {
         ok(())
     })
 }
+
+// Use distinct payloads even when keys repeat. Adjacent runs and
+// groups over the whole input have different boundaries.
+fn test_sequence_run_order() -> result<unit> {
+    trials(|n| {
+        let size = 6 + n % 27;
+        let mut keys = [0, 0, 1, 1, 0, 1];
+        for i in 6..size { push(keys, draw(n, i) % 4); }
+        let xs = [for i in 0..size { i }];
+        let mut first = list<int>();
+        let mut runs = list<list<int>>();
+        let mut begin = 0;
+        for i in xs {
+            if !list_contains(keys[..i], keys[i]) { push(first, i); }
+            if i + 1 == size || keys[i+1] != keys[i] {
+                push(runs, xs[begin..i+1]);
+                begin = i + 1;
+            }
+        }
+        let history: task.Slot<int> = task.slot();
+        let actual = seq.chunk_by(xs, |x| {
+            let index = task.slot_read(history).revision;
+            test.equal(x, index);
+            test.expect(task.slot_publish(history,index,x), "repeated visit");
+            keys[x]
+        });
+        test.equal(actual, runs);
+        test.equal(task.slot_read(history).revision, size);
+        test.equal(seq.unique_by(xs, |x| keys[x]), first);
+        let buckets = seq.group_by(xs, |x| keys[x]);
+        let counts = seq.count_by(xs, |x| keys[x]);
+        test.equal(map_len(buckets), list_len(first));
+        test.equal(map_len(counts), list_len(first));
+        for i in first {
+            let expected = [for x in xs if keys[x] == keys[i] { x }];
+            test.equal(map_get(buckets, keys[i]), some(expected));
+            test.equal(map_get(counts, keys[i]), some(list_len(expected)));
+        }
+        // Make indices observably different from values on every call.
+        let input = [for i in xs { 100 + i }];
+        test.equal(seq.map_indexed(input, |i,x| x-i), [100; size]);
+        test.equal(seq.filter_map_indexed(input, |i,x| bool_then_some(i%2 == 0, x-i)),
+                   [100; (size+1)/2]);
+        ok(())
+    })
+}
