@@ -19,7 +19,7 @@ Use --profile core for the compiler and core language without the Gitbox librari
 To assemble on another host supply --toolchain, --prebuilt and the same profile.
 The prebuilt directory must contain driver, SDK rlibs, stdlib-deps, toolchain.id,
 and, for Gitbox, rustv-import, sources and packages. Cross builds must provide
-target-host proc macros that match the target rlibs' compiler metadata. Execute
+target-host proc macros for Gitbox that match the target rlibs' compiler metadata. Execute
 tests/sdk/native_sdk.py on the resulting package to check this and run the actual CLI.
 """
 
@@ -34,14 +34,14 @@ import subprocess
 import tarfile
 import tempfile
 
-import sdk_packages
+import build_portable_sdk
+from sdk_packages import core_source
 from prepare_libgit2 import prepare
 
 ROOT = Path(__file__).resolve().parents[1]
 WINDOWS = "x86_64-pc-windows-gnu"
 MACOS = "aarch64-apple-darwin"
 LIBRARIES = ("rustv_std", "rustv_modules", "rustv_parquet", "rustv_audio", "rustv_lantern")
-COMPILER_MODULES = tuple(path.stem for path in sorted((ROOT / "compiler").glob("*.rv")))
 
 
 def sha(path):
@@ -141,12 +141,37 @@ def collect_cargo(cmd, env, stage, patched=None):
                     libdir = stage / "packages" if name == "gitbox_storage" else stage
                     copy(artifact, libdir / f"lib{name}.rlib")
                 elif artifact.suffix == ".rlib" or ("proc-macro" in target["kind"]
-                                                     and artifact.suffix in (".dll", ".dylib")):
+                                                     and artifact.suffix in (".dll", ".dylib", ".so")):
                     copy(artifact, stage / "stdlib-deps" / artifact.name)
         if child.wait():
             raise subprocess.CalledProcessError(child.returncode, cmd)
     if patched and not saw_patch:
         raise ValueError("Cargo did not report the patched SDK libgit2")
+
+
+def generate_native(work, translate, profile):
+    """Generate all sources required by the selected Cargo packages."""
+    build_portable_sdk.generate_frontend(translate)
+    if profile == "core":
+        return
+    build_portable_sdk.generate_library(work, translate)
+    translate("audio", [core_source("audio"), core_source("audio_device")], "emit-sync")
+    for name, extra in (
+        ("http", ("http_store", "http_serve")),
+        ("mssql", ("tds_rpc", "tds_rows")),
+    ):
+        translate(name, [core_source(x) for x in (name, *extra)], "emit-module")
+    for name, parts in (
+        ("git_tree", ("git_tree", "git_transport", "git_update", "git_status")),
+        ("git_history", ("git_records", "git_history")),
+        ("lfs_checkout", ("lfs_checkout",)),
+    ):
+        translate(name, [core_source(x) for x in parts], "emit-sync",
+                  "--use-runtime", "crate::native_core::rustv")
+    port = ROOT / "ports/gitbox"
+    for name in ("research", "binary", "checkouts", "metadata", "receipts"):
+        translate("gitbox_" + name, [port / "storage" / f"{name}.rv"], "emit-module")
+    translate("gitbox_training_text", [port / "training_text.rv"], "emit-module")
 
 
 def native_build(stage, work, target, profile, compiler, version):
@@ -160,37 +185,10 @@ def native_build(stage, work, target, profile, compiler, version):
     seed = work / ("rustv0" + exe)
     common = [compiler, "--edition=2021"]
     subprocess.run([*common, ROOT / "bootstrap/compiler.rs", "-o", seed], check=True)
-    sources = [ROOT / "compiler" / (name + ".rv") for name in COMPILER_MODULES]
-    modules = {}
-    if profile == "gitbox":
-        modules.update({name: sdk_packages.core_source(name) for name in ("csv", "glob", "time")})
-        modules["gitbox_research"] = ROOT / "ports/gitbox/storage/research.rv"
-        lantern = work / "lantern.rv"
-        lantern.write_bytes(b"\n".join(f.read_bytes() for f in sdk_packages.lantern_sources()))
-        modules["lantern"] = lantern
     env = {**os.environ, "RUSTC": str(compiler), "RUSTV_LIBGIT2_WORKTREE_MODES": "1"}
     env.pop("LIBGIT2_NO_VENDOR", None)
-    env["RUSTV_CORE_DIR"] = str(work)
-    subprocess.run([seed, "emit-sync", sdk_packages.core_source("mount_table"),
-                    "-o", work / "mount_table.rs"], check=True)
-    if profile == "gitbox":
-        subprocess.run([seed, "emit-sync", *sdk_packages.LIBRARY_ARCHIVE_SOURCES,
-                        "-o", work / "library_archive.rs"], check=True)
-        for stem in ("directory_batch", "host_counters", "volume_roots", "clock_state", "pressure_scope"):
-            subprocess.run([seed, "emit-sync", sdk_packages.core_source(stem),
-                            "-o", work / f"{stem}.rs"], check=True)
-        subprocess.run([seed, "emit-sync", "--slices", *sdk_packages.COMPRESSION_SOURCES,
-                        "-o", work / "compression.rs"], check=True)
-    scanner = work / "scanner.rs"
-    subprocess.run([seed, "emit-sync", "--inline", *sources, "-o", scanner], check=True)
-    env["RUSTV_SCANNER_RS"] = str(scanner)
-    embedded = work / "sdk_image.rs"
-    subprocess.run([seed, "--emit-embedded-sdk", "-o", embedded], check=True)
-    env["RUSTV_SDK_IMAGE_RS"] = str(embedded)
-    for name, source in modules.items():
-        emitted = work / (name + ".rs")
-        subprocess.run([seed, "emit-module", source, "-o", emitted], check=True)
-        env["RUSTV_" + name.upper() + "_RS"] = str(emitted)
+    translate = build_portable_sdk.source_emitter(seed, work, env)
+    generate_native(work, translate, profile)
     subprocess.run([*common, "-Copt-level=2", "--cfg", "rv_scanner", "--cfg", "rv_prebuilt",
                     ROOT / "bootstrap/compiler.rs",
                     "-o", stage / ("rustv1" + exe)], check=True, env=env)
@@ -206,12 +204,11 @@ def native_build(stage, work, target, profile, compiler, version):
         cargo.extend(["-p", "rustv_std"])
     collect_cargo(cargo, env, stage, patched)
     if profile == "gitbox":
-        lantern = work / "lantern.rs"
-        generated = work / "with_prelude.rs"
-        generated.write_bytes(b"use rustv_std::prelude::*;\n" + lantern.read_bytes())
         subprocess.run([*common, "-Aunused", "-Anonstandard_style", "--crate-type=rlib",
                         "--crate-name", "rustv_lantern", "--extern", f"rustv_std={stage / 'librustv_std.rlib'}",
-                        "-L", f"dependency={stage / 'stdlib-deps'}", generated,
+                        "--extern", f"rustv_modules={stage / 'librustv_modules.rlib'}",
+                        "-L", f"dependency={stage}",
+                        "-L", f"dependency={stage / 'stdlib-deps'}", work / "lantern.rs",
                         "-o", stage / "librustv_lantern.rlib"], env=env, check=True)
         subprocess.run(["cargo", "build", "--locked", "--release", "--manifest-path",
                         ROOT / "tools/rust-import/Cargo.toml", "--target-dir", work / "importer"], env=env, check=True)
@@ -257,7 +254,7 @@ def bundle(args, stage):
             macros.append(dep.name)
         elif not dep.is_file() or dep.suffix != ".rlib":
             raise ValueError(f"unexpected target dependency {dep.name}")
-    if not any("serde_derive" in macro for macro in macros):
+    if not core and not any("serde_derive" in macro for macro in macros):
         raise ValueError("missing target-host serde_derive proc macro")
     if not core:
         shutil.copytree(ROOT / "ports/gitbox", stage / "ports/gitbox",

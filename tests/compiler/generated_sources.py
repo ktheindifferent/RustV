@@ -11,6 +11,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
 import build_portable_sdk
+import package_native_sdk
 
 ENV = {k: v for k, v in os.environ.items() if k not in ("MAKEFLAGS", "MFLAGS", "MAKELEVEL")}
 
@@ -40,19 +41,38 @@ def source_inputs():
                     child = folder / name / "mod.rs"
             queue.append(child.resolve())
     expected = {str(p.relative_to(ROOT)) for p in found if p.parent == ROOT / "bootstrap"}
-    runtime, core, adapters, outputs = subprocess.check_output(
+    runtime, core, adapters, outputs, support = subprocess.check_output(
         ["make", "-s", "-f", "Makefile", "-f", "-", "source-inputs"],
         cwd=ROOT, env=ENV, text=True, input=(
             "source-inputs:\n"
             "\t$(info $(RUNTIME_SOURCES))\n"
             "\t$(info $(CORE_FILES))\n"
             "\t$(info $(filter stdlib/modules/%.rs,$(SDK_INPUTS)))\n"
-            "\t$(info $(CORE_MODULES))\n")).splitlines()
+            "\t$(info $(CORE_MODULES))\n"
+            "\t$(info $(SDK_SUPPORT))\n")).splitlines()
     assert set(runtime.split()) == expected, set(runtime.split()) ^ expected
     native = {Path(output).stem for output in outputs.split()}
     portable = set(build_portable_sdk.CORE_MODULES)
     assert len(portable) == len(build_portable_sdk.CORE_MODULES)
     assert native - portable == {"http", "mssql"} and not portable - native, native ^ portable
+
+    with tempfile.TemporaryDirectory(prefix="RustV native SDK ") as temp:
+        work = Path(temp)
+        generated = set()
+
+        def record(name, sources, *options):
+            assert name not in generated, name
+            for source in sources:
+                assert source.is_file(), source
+            generated.add(name)
+            (work / (name + ".rs")).touch()
+
+        package_native_sdk.generate_native(work, record, "core")
+        assert generated == {"scanner", "sdk_image", "mount_table"}, generated
+        generated.clear()
+        package_native_sdk.generate_native(work, record, "gitbox")
+        required = native | {Path(output).stem for output in support.split()}
+        assert required <= generated, required - generated
 
     # A new subdirectory must still participate in incremental builds.
     files = {p.relative_to(ROOT).as_posix() for p in (ROOT / "core").rglob("*.rv")}

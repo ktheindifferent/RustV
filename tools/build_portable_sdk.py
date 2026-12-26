@@ -62,6 +62,16 @@ def build_drivers(sdk, target, host, version, *, headless=False):
     # Stable paths keep Cargo's tracking of the generated modules useful.
     generated = BUILD / "portable-generated" / host
     generated.mkdir(parents=True, exist_ok=True)
+    translate = source_emitter(seed, generated, env)
+    generate_frontend(translate)
+    generate_library(generated, translate, headless=headless)
+    build_driver(sdk / ("rustv1" + SUFFIX), env, host, "--no-default-features", "--features", "stage1")
+    shutil.copy2(sdk / ("rustv1" + SUFFIX), sdk / ("rustv" + SUFFIX))
+    return env
+
+
+def source_emitter(seed, generated, env):
+    """Generate modules beside one another and expose their paths to Cargo."""
     env["RUSTV_CORE_DIR"] = str(generated)
 
     def translate(name, sources, *mode):
@@ -69,12 +79,22 @@ def build_drivers(sdk, target, host, version, *, headless=False):
         subprocess.run([seed, *mode, *sources, "-o", output], cwd=ROOT, env=env, check=True)
         env["RUSTV_" + name.upper() + "_RS"] = str(output)
 
+    return translate
+
+
+def generate_frontend(translate):
+    """Sources used by the compiler and the minimal native runtime."""
     translate("scanner", sorted((ROOT / "compiler").glob("*.rv")), "emit-sync", "--inline")
     translate("sdk_image", [], "--emit-embedded-sdk")
+    translate("mount_table", [core_source("mount_table")], "emit-sync")
+
+
+def generate_library(generated, translate, *, headless=False):
+    """Shared portable and native library inputs, in dependency order."""
     calendar = [ROOT / "core/time/calendar.rv", ROOT / "core/time/utc.rv"]
     translate("file_time", sdk_packages.FILE_TIME_SOURCES, "emit-sync")
     translate("directory_batch", sdk_packages.DIRECTORY_SOURCES, "emit-sync")
-    for name in ("file_identity", "tree_walk", "host_counters", "volume_roots", "windows_counters", "clock_state", "mount_table", "pressure_scope"):
+    for name in ("file_identity", "tree_walk", "host_counters", "volume_roots", "windows_counters", "clock_state", "pressure_scope"):
         translate(name, [core_source(name)], "emit-sync")
     for name in CORE_MODULES:
         sources = [core_source(name)]
@@ -260,9 +280,6 @@ def build_drivers(sdk, target, host, version, *, headless=False):
                   "crate::native_core::rustv")
     if not headless:
         generate_graphics(generated, translate)
-    build_driver(sdk / ("rustv1" + SUFFIX), env, host, "--no-default-features", "--features", "stage1")
-    shutil.copy2(sdk / ("rustv1" + SUFFIX), sdk / ("rustv" + SUFFIX))
-    return env
 
 
 def generate_graphics(generated, translate):

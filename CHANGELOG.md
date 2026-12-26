@@ -391,6 +391,7 @@
 
 ### Fixed
 
+- Native Windows GNU and macOS SDK packaging now generates the RustV sources required by the full library and accepts core kits without a Serde derive plug-in.
 - Freestanding libraries can name `native.Symbol`, `native.JsonIndex` and `native.JsonToken` in function signatures. Embedded kernel helpers can test a computed option or result directly.
 - `check --fast` now rejects unordered keys in map and set literals, comprehensions and empty constructors. This includes floating-point keys nested inside tuples, lists, arrays and options. Floating-point values remain valid in maps. The [collection fuzzer](docs/contract-tests.md#check-collection-readers-and-callback-names) checks the error location and compares emitted code across all three compiler stages.
 - Synchronous RustV modules can pass a read-only or mutable callback through recursive calls without exceeding the backend's type recursion limit.
