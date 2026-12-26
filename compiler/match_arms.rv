@@ -1,0 +1,257 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A checked pattern is a tree of child indices. The driver supplies the
+// normalized integer bounds and visits named fields in declaration-table
+// order. The RustV compiler decides how to borrow, test and bind the input.
+enum MatchPart {
+    Any,
+    Local(text),
+    Capture(text,int),
+    Quoted(text),
+    Slice(list<int>,option<text>,list<int>),
+    Truth(bool),
+    Range(text,text,text),
+    Tag(text),
+    Tuple(list<int>),
+    Payload(text,list<int>),
+    Named(text,list<(text,int)>,bool),
+}
+struct MatchTree(list<MatchPart> nodes, int root);
+struct MatchArm(list<MatchTree> choices, list<text> names, option<text> guard, text body);
+
+// Render one shape. Text and list tests need the caller to supply a
+// temporary or wildcard. Visit fields left to right to keep slots stable.
+fn match_piece(list<MatchPart> nodes, int at, mut fn(int) -> text special) -> text {
+    match nodes[at] {
+        MatchPart::Any { "_" }
+        MatchPart::Local(name) { "p_" + name }
+        MatchPart::Capture(name,inner) {
+            "p_" + name + " @ " + match_piece(nodes,inner,special)
+        }
+        MatchPart::Quoted(_) { special(at) }
+        MatchPart::Slice(_,_,_) { special(at) }
+        MatchPart::Truth(value) { if value { "true" } else { "false" } }
+        MatchPart::Range(first,last,width) {
+            if first == last { first + width }
+            else { first + width + "..=" + last + width }
+        }
+        MatchPart::Tag(tag) { tag }
+        MatchPart::Tuple(items) {
+            let mut tuple = "(";
+            for item in items {
+                text_append(tuple,match_piece(nodes,item,special));
+                text_append(tuple,",");
+            }
+            tuple + ")"
+        }
+        MatchPart::Payload(tag,items) {
+            let mut fields = list<text>();
+            for item in items { push(fields,match_piece(nodes,item,special)); }
+            tag + "(" + text_join(fields,", ") + ")"
+        }
+        MatchPart::Named(tag,items,rest) {
+            let mut fields = list<text>();
+            for item in items {
+                let field = "p_" + item.0;
+                let code = match_piece(nodes,item.1,special);
+                push(fields,if field == code { field } else { field + ": " + code });
+            }
+            if rest { push(fields,".."); }
+            tag + " { " + text_join(fields,", ") + " }"
+        }
+    }
+}
+
+// A string at the root already has a borrowed subject. Check nested
+// strings against their own fields before evaluating an explicit guard.
+fn match_checks(MatchTree tree) -> (text,list<text>) {
+    if let MatchPart::Quoted(literal) = tree.nodes[tree.root] { return (literal,[]); }
+    let mut checks = list<text>();
+    let shape = match_piece(tree.nodes,tree.root,|at| {
+        let name = "pattern_text_" + int_text(list_len(checks));
+        if let MatchPart::Quoted(value) = tree.nodes[at] {
+            push(checks,"String::as_str(&" + name + ") == " + value);
+        }
+        name
+    });
+    (shape,checks)
+}
+
+// Use the same binding order for every alternative, including singleton
+// and empty tuples.
+fn match_bindings(list<text> names) -> text {
+    let mut tuple = "(";
+    for name in names { text_append(tuple,"p_" + name + ","); }
+    tuple + ")"
+}
+
+// Turn list prefixes and suffixes into one slice pattern.
+fn match_slice(list<MatchPart> nodes, list<int> leading, option<text> middle, list<int> trailing,
+               mut fn(int) -> text capture) -> text {
+    let mut items = list<text>();
+    for item in leading { push(items,match_piece(nodes,item,capture)); }
+    if let some(name) = middle {
+        push(items,if name == "_" { ".." } else { "p_" + name + " @ .." });
+    }
+    for item in trailing { push(items,match_piece(nodes,item,capture)); }
+    "[" + text_join(items,",") + "]"
+}
+
+// Borrow the complete subject and postpone cloning captures until all
+// the nested slice and string checks have succeeded.
+fn match_extract(MatchTree tree, list<text> names, text subject) -> text {
+    let mut pending = list<int>();
+    let mut rest = set<text>();
+    let shape = match_piece(tree.nodes,tree.root,|part| {
+        let name = "part_" + int_text(list_len(pending));
+        push(pending,part);
+        name
+    });
+    let prefix = "#[allow(irrefutable_let_patterns)] let ";
+    let failure = " else { break 'rv_pattern Option::None; }; ";
+    let mut code = "'rv_pattern: { " + prefix + shape + " = " + subject + failure;
+    let mut index = 0;
+    while index < list_len(pending) {
+        let name = "part_" + int_text(index);
+        let at = pending[index];
+        index += 1;
+        match tree.nodes[at] {
+            MatchPart::Quoted(literal) {
+                text_append(code,"if String::as_str(" + name + ") != " + literal +
+                    " { break 'rv_pattern Option::None; }; ");
+            }
+            MatchPart::Slice(leading,middle,trailing) {
+                if let some(key) = middle {
+                    if key != "_" { set_insert(rest,key); }
+                }
+                let part = match_slice(tree.nodes,leading,middle,trailing,|child| {
+                    let slot = "part_" + int_text(list_len(pending));
+                    push(pending,child);
+                    slot
+                });
+                text_append(code,prefix + part + " = RvList::as_slice(" + name + ")" + failure);
+            }
+            _ {}
+        }
+    }
+    text_append(code,"Option::Some((");
+    for name in names {
+        if set_contains(rest,name) {
+            text_append(code,"RvList::from_vec(p_" + name + ".to_vec()),");
+        } else { text_append(code,"Clone::clone(p_" + name + "),"); }
+    }
+    code + ")) }"
+}
+
+// A conditional binding evaluates the subject exactly once. Alternatives
+// return the first complete tuple, including captures of whole values.
+fn match_binding(list<MatchTree> choices, list<text> names, text value, bool extract) -> text {
+    let tuple = match_bindings(names);
+    if list_len(choices) != 1 {
+        let mut code = "Option::Some(" + tuple + ") = ('rv_choice: { let subject = &(" + value + "); ";
+        for tree in choices {
+            let test = match_extract(tree,names,"subject");
+            text_append(code,"if let Option::Some(found) = " + test +
+                " { break 'rv_choice Option::Some(found); } ");
+        }
+        return code + "Option::None })";
+    }
+    let tree = choices[0];
+    if extract {
+        let test = match_extract(tree,names,"pattern_subject");
+        return "Option::Some(" + tuple + ") = ({ let pattern_subject = &(" + value + "); " + test + " })";
+    }
+    let (shape,checks) = match_checks(tree);
+    if let MatchPart::Quoted(_) = tree.nodes[tree.root] {
+        return shape + " = String::as_str(&(" + value + "))";
+    }
+    if list_len(checks) == 0 { return shape + " = (" + value + ")"; }
+    let guard = text_join(checks," && ");
+    "Option::Some(" + tuple + ") = (match " + value + " { " + shape + " if " + guard +
+        " => Option::Some(" + tuple + "), _ => Option::None })"
+}
+
+// Keep one flag per alternative that tests nested strings. A false guard
+// can then retry the next choice without duplicating the guard or body.
+fn match_direct(text value, list<MatchArm> arms) -> text {
+    let mut tests = list<text>();
+    let mut rows = list<(list<(text,option<text>)>,list<text>,text)>();
+    for arm in arms {
+        let mut shapes = list<(text,option<text>)>();
+        let mut conditions = list<text>();
+        for tree in arm.choices {
+            let (shape,checks) = match_checks(tree);
+            if list_len(arm.choices) > 1 && list_len(checks) != 0 {
+                let name = "test_" + int_text(list_len(tests));
+                let guard = text_join(checks," && ");
+                push(tests,name + ": matches!(&pattern_value, " + shape + " if " + guard + ")");
+                let hidden = match_piece(tree.nodes,tree.root,|at| "_");
+                push(shapes,(hidden,some(name)));
+            } else {
+                push(shapes,(shape,none::<text>()));
+                for test in checks { push(conditions,test); }
+            }
+        }
+        if let some(guard) = arm.guard { push(conditions,guard); }
+        push(rows,(shapes,conditions,arm.body));
+    }
+    let flags = list_len(tests) != 0;
+    let mut code = "";
+    if flags {
+        let mut fields = "";
+        for i in 0..list_len(tests) { text_append(fields,"test_" + int_text(i) + ": bool,"); }
+        code = "{ let pattern_value = " + value + "; struct PatternTests { " + fields +
+            " }\n            let pattern_tests = PatternTests { " + text_join(tests,", ") +
+            " };\n            match (pattern_value, pattern_tests) {\n";
+    } else { code = "match " + value + " {\n"; }
+    for row in rows {
+        let mut choices = list<text>();
+        for entry in row.0 {
+            if let some(name) = entry.1 {
+                push(choices,"(" + entry.0 + ", PatternTests { " + name + ": true, .. })");
+            } else if flags { push(choices,"(" + entry.0 + ", _)"); }
+            else { push(choices,entry.0); }
+        }
+        text_append(code,text_join(choices," | "));
+        if list_len(row.1) != 0 { text_append(code," if " + text_join(row.1," && ")); }
+        text_append(code," => ");
+        text_append(code,row.2);
+    }
+    if flags { code + "} }\n" } else { code + "}\n" }
+}
+
+// Keep a single user guard on an or-pattern of extracted tuples. Rust
+// retries alternatives in declaration order when that guard is false.
+fn match_projected(text value, list<MatchArm> arms) -> text {
+    let mut code = "{ let pattern_subject = &(" + value + "); ";
+    for arm in arms {
+        let bindings = match_bindings(arm.names);
+        let mut test = "";
+        if list_len(arm.choices) > 1 {
+            let mut fields = "";
+            let mut items = "";
+            let mut patterns = list<text>();
+            for index, tree in arm.choices {
+                let name = "a" + int_text(index);
+                let attempt = match_extract(tree,arm.names,"pattern_subject");
+                text_append(fields,name + ": T,");
+                text_append(items,name + ": " + attempt + ",");
+                push(patterns,"Alternatives { " + name + ": Option::Some(" + bindings + "), .. }");
+            }
+            let mut when = "";
+            if let some(guard) = arm.guard { when = " if " + guard; }
+            test = "{ struct Alternatives<T> { " + fields + " } match (Alternatives { " + items +
+                " }) {\n                " + text_join(patterns," | ") + when + " => Option::Some(" +
+                bindings + "), _ => Option::None } }";
+        } else {
+            test = match_extract(arm.choices[0],arm.names,"pattern_subject");
+            if let some(guard) = arm.guard {
+                test = "match (" + test + ") { Option::Some(" + bindings + ") if " + guard +
+                    " => Option::Some(" + bindings + "), _ => Option::None }";
+            }
+        }
+        text_append(code,"if let Option::Some(" + bindings + ") = (" + test + ") ");
+        text_append(code,arm.body);
+        text_append(code," else ");
+    }
+    code + "{ unreachable!() } }"
+}

@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Decompose a RustV list through its borrowed slice. Only published bindings
 //! become owned RustV values. A skipped middle never needs a new buffer.
-use super::{bind, Arm, Case, Coverage, Parser, Result, UNREACHABLE};
+#[cfg(not(rv_scanner))]
+use super::Arm;
+use super::{bind, Case, Coverage, Parser, Result, UNREACHABLE};
 use std::collections::BTreeSet;
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -165,6 +167,7 @@ impl Coverage {
     }
 }
 
+#[cfg(not(rv_scanner))]
 pub(super) fn tuple(names: &BTreeSet<String>) -> String {
     let fields: String = names.iter().map(|name| format!("p_{name},")).collect();
     format!("({fields})")
@@ -183,6 +186,7 @@ impl Case {
     // Match lists against slices and borrow aliased records or variants so
     // the whole and individual fields can coexist. Materialize the tuple
     // only after every length, literal and variant check has succeeded.
+    #[cfg(not(rv_scanner))]
     pub(super) fn extract(&self, names: &BTreeSet<String>, subject: &str) -> String {
         let mut todo = Vec::new();
         let mut rest = BTreeSet::new();
@@ -250,6 +254,7 @@ impl Case {
 
 // An alternative with a false guard must retry the next pattern. Matching
 // one field at a time also keeps the user's guard and body single-copy.
+#[cfg(not(rv_scanner))]
 pub(super) fn lower_match(value: String, arms: Vec<Arm>) -> String {
     let mut code = format!("{{ let pattern_subject = &({value}); ");
     for arm in arms {

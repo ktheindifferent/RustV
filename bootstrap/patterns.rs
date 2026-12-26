@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Shared pattern syntax and coverage for match, conditional bindings and let-else.
+#[cfg(rv_scanner)]
+use super::syntax;
 use super::{integer_value, Binding, Declarations, Fields, FlowOp, Parser, Result, Scope};
 use super::super::{constants::Value, inference::Id, integers::Integer as Width};
 use std::collections::{BTreeMap, BTreeSet};
@@ -107,6 +109,14 @@ impl Case {
         }
     }
 
+    fn argument_pattern(&self) -> String {
+        #[cfg(rv_scanner)]
+        { syntax::rv_match_checks(self.match_tree()).0 }
+        #[cfg(not(rv_scanner))]
+        { self.lower().0 }
+    }
+
+    #[cfg(not(rv_scanner))]
     fn render<'a>(&'a self, special: &mut impl FnMut(&'a Case) -> String) -> String {
         match self {
             Self::Any => "_".into(),
@@ -152,6 +162,7 @@ impl Case {
 
     // A top-level String can be matched through as_str. Nested strings
     // require an equality test before evaluating the caller's guard.
+    #[cfg(not(rv_scanner))]
     fn lower(&self) -> (String, Vec<String>) {
         if let Self::Text(literal) = self {
             return (literal.clone(), Vec::new());
@@ -166,6 +177,7 @@ impl Case {
         (pattern, tests)
     }
 
+    #[cfg(not(rv_scanner))]
     fn test(&self, names: &BTreeSet<String>, value: String) -> String {
         if self.needs_extraction() {
             let bindings = lists::tuple(names);
@@ -460,11 +472,83 @@ struct Arm {
     body: String,
 }
 
+// Keep coverage and inferred types on the checked cases. Give the
+// self-hosted renderer only ordered child indices and literal spellings.
+#[cfg(rv_scanner)]
+impl Case {
+    fn push_part(&self, parts: &mut Vec<syntax::rv_MatchPart>) -> u64 {
+        use syntax::rv_MatchPart::*;
+        let part = match self {
+            Self::Any => v_Any,
+            Self::Binding(name) => v_Local(name.clone()),
+            Self::Capture(name, inner) => v_Capture(name.clone(), inner.push_part(parts)),
+            Self::Text(value) => v_Quoted(value.clone()),
+            Self::Bool(bit) => v_Truth(*bit),
+            Self::Integer { width, start, end } => {
+                v_Range(start.to_string(), end.to_string(), width.host().into())
+            }
+            Self::Unit(tag) => v_Tag(tag.clone()),
+            Self::List(list) => v_Slice(
+                Self::push_items(&list.before, parts),
+                list.rest.clone(),
+                Self::push_items(&list.after, parts),
+            ),
+            Self::Tuple(items) => v_Tuple(Self::push_items(items, parts)),
+            Self::Positional(tag, items) => v_Payload(tag.clone(), Self::push_items(items, parts)),
+            Self::Named(tag, fields, rest) => {
+                let items = fields.iter()
+                    .map(|(name, item)| (name.clone(), item.push_part(parts)))
+                    .collect();
+                v_Named(tag.clone(), syntax::RvList::new(items), *rest)
+            }
+        };
+        let index = parts.len() as u64;
+        parts.push(part);
+        index
+    }
+
+    fn push_items(items: &[Self], parts: &mut Vec<syntax::rv_MatchPart>) -> syntax::RvList<u64> {
+        syntax::RvList::new(items.iter().map(|part| part.push_part(parts)).collect())
+    }
+
+    fn match_tree(&self) -> syntax::rv_MatchTree {
+        let mut nodes = Vec::new();
+        let root = self.push_part(&mut nodes);
+        syntax::rv_MatchTree { p_nodes: syntax::RvList::new(nodes), p_root: root }
+    }
+
+    fn test(&self, names: &BTreeSet<String>, value: String) -> String {
+        Parser::binding_test(std::slice::from_ref(self), names, value)
+    }
+}
+
+#[cfg(rv_scanner)]
+fn match_choices(choices: &[Case]) -> syntax::RvList<syntax::rv_MatchTree> {
+    syntax::RvList::new(choices.iter().map(Case::match_tree).collect())
+}
+
+#[cfg(rv_scanner)]
+fn lower_match(value: String, arms: Vec<Arm>, projected: bool) -> String {
+    let rows = arms.into_iter().map(|arm| syntax::rv_MatchArm {
+        p_choices: match_choices(&arm.choices),
+        p_names: syntax::RvList::new(arm.names.into_iter().collect()),
+        p_guard: arm.guard,
+        p_body: arm.body,
+    }).collect();
+    if projected {
+        syntax::rv_match_projected(value, syntax::RvList::new(rows))
+    } else {
+        syntax::rv_match_direct(value, syntax::RvList::new(rows))
+    }
+}
+
 // An or-pattern shares one guard and body. For alternatives that test
 // different nested strings, compute a flag per test on the borrowed input.
 // Pairing each shape with its flag preserves left-to-right retries without
 // copying a (potentially nested) guard or body into every alternative.
-fn lower_match(value: String, arms: Vec<Arm>) -> String {
+#[cfg(not(rv_scanner))]
+fn lower_match(value: String, arms: Vec<Arm>, projected: bool) -> String {
+    if projected { return lists::lower_match(value, arms); }
     let mut tests = Vec::new();
     let mut lowered = Vec::new();
     for arm in arms {
@@ -737,6 +821,17 @@ impl Parser {
         Ok(choices)
     }
 
+    #[cfg(rv_scanner)]
+    fn binding_test(choices: &[Case], names: &BTreeSet<String>, value: String) -> String {
+        syntax::rv_match_binding(
+            match_choices(choices),
+            syntax::RvList::new(names.iter().cloned().collect()),
+            value,
+            choices.iter().any(Case::needs_extraction),
+        )
+    }
+
+    #[cfg(not(rv_scanner))]
     fn binding_test(choices: &[Case], names: &BTreeSet<String>, value: String) -> String {
         if let [only] = choices {
             return only.test(names, value);
@@ -798,7 +893,7 @@ impl Parser {
             setup.push_str(&format!("let {test} else {{ unreachable!() }};\n"));
             slot
         } else {
-            case.lower().0
+            case.argument_pattern()
         };
         bind_locals(scope, names)?;
         case.bind_types(self, scope, pos, input);
@@ -818,7 +913,7 @@ impl Parser {
         // Bare names bind just as they do inside a payload.
         let case = self.pattern(&mut names, 1)?;
         let binding = if case.irrefutable() && !case.needs_extraction() {
-            case.lower().0
+            case.argument_pattern()
         } else if filter || case.irrefutable() {
             // Reuse the same pattern tests as let-else, including nested
             // strings. Skip the current item before entering the user's body.
@@ -1023,10 +1118,7 @@ impl Parser {
             let fallback = if projected { coverage.check_projected().err() } else { None };
             matrix::queue(&mut self.declarations, pos, &arms, fallback)?;
         }
-        if projected {
-            return Ok(lists::lower_match(value, arms));
-        }
-        if coverage.family == Some("text") {
+        if !projected && coverage.family == Some("text") {
             // A guard can change the subject before a later arm sees it.
             // Literal tests without captures finish before any body runs.
             let borrowed = if arms.iter().all(|arm| arm.guard.is_none() && arm.names.is_empty()) {
@@ -1035,6 +1127,6 @@ impl Parser {
             } else { None };
             value = borrowed.unwrap_or_else(|| format!("String::as_str(&({value}))"));
         }
-        Ok(lower_match(value, arms))
+        Ok(lower_match(value, arms, projected))
     }
 }

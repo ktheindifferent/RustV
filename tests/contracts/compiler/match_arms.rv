@@ -1,0 +1,97 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+use std text;
+
+// A conditional match borrows the subject once. A text field can be
+// replaced by a wildcard when a separate flag records the comparison.
+fn test_match_checked_fields() -> result<unit> {
+    trials(|n| {
+        let label = "label" + int_text(n);
+        let literal = "\"" + label + "\"";
+        let tail = n%2 == 0;
+        let nodes = [MatchPart::Local(label),MatchPart::Quoted(literal),
+            MatchPart::Named("rv_Item",[(label,0),("name",1)],tail)];
+        let tree = MatchTree(nodes,2);
+        let suffix = if tail { ", .. }" } else { " }" };
+        let prefix = "rv_Item { p_" + label + ", p_name: ";
+        let pattern = prefix + "pattern_text_0" + suffix;
+        let check = "String::as_str(&pattern_text_0) == " + literal;
+        test.equal(match_piece(nodes,2,|at| "_"),prefix + "_" + suffix);
+        test.equal(match_checks(tree),(pattern,[check]));
+        let tuple = "(p_" + label + ",)";
+        test.equal(match_bindings([label]),tuple);
+        let subject = "p_source" + int_text(n);
+        test.equal(match_binding([tree],[label],subject,false),
+            "Option::Some(" + tuple + ") = (match " + subject + " { " + pattern + " if " +
+            check + " => Option::Some(" + tuple + "), _ => Option::None })");
+        test.equal(match_binding([MatchTree(nodes,1)],[],subject,false),
+            literal + " = String::as_str(&(" + subject + "))");
+        test.equal(match_binding([MatchTree(nodes,0)],[label],subject,false),
+            "p_" + label + " = (" + subject + ")");
+        ok(())
+    })
+}
+
+fn test_match_direct_arms() -> result<unit> {
+    trials(|n| {
+        let first = int_text(n - n%2);
+        let second = int_text(n);
+        let width = if n <= 9223372036854775807 && n%3 == 0 { "i64" } else { "u64" };
+        let literal = if first == second { first + width } else { first + width + "..=" + second + width };
+        let bit = n%2 == 0;
+        let flag = if bit { "true" } else { "false" };
+        let parts = [MatchPart::Range(first,second,width),MatchPart::Truth(bit),
+            MatchPart::Tuple([0,1]),MatchPart::Tag("None"),MatchPart::Payload("Some",[2]),
+            MatchPart::Quoted("\"ok\""),MatchPart::Payload("Some",[5]),MatchPart::Any];
+        let number = MatchTree(parts,4);
+        let word = MatchTree(parts,6);
+        let any = MatchTree(parts,7);
+        let pattern = "Some((" + literal + "," + flag + ",))";
+        test.equal(match_checks(number),(pattern,[]));
+        let no = MatchArm([any],[],none(),"{0}");
+        let ordinary = MatchArm([number,MatchTree(parts,3)],[],some("guard()"),"{1}");
+        test.equal(match_direct("call()",[ordinary,no]),
+            "match call() {\n" + pattern + " | None if guard() => {1}_ => {0}}\n");
+        let guard = MatchArm([word,word],[],some("retry()"),"{7}");
+        let code = match_direct("take()",[guard,no]);
+        test.expect(text_contains(code,"test_0: bool,test_1: bool,"),"one flag per string alternative");
+        test.expect(text_contains(code,"test_1: matches!(&pattern_value, Some(pattern_text_0)"),"borrowed");
+        test.expect(text_contains(code,"(Some(_), PatternTests { test_0: true, .. }) | " +
+            "(Some(_), PatternTests { test_1: true, .. }) if retry() => {7}(_, _) => {0}"),"one guard");
+        let single = match_direct("p",[MatchArm([word],[],some("accept()"),"{0}")]);
+        test.expect(text_contains(single," == \"ok\" && accept() => {0}"),"literal before guard");
+        ok(())
+    })
+}
+
+fn test_match_list_captures() -> result<unit> {
+    trials(|n| {
+        let middle = "mid" + int_text(n);
+        let parts = [MatchPart::Local("x"),MatchPart::Quoted("\"a\""),MatchPart::Any,
+            MatchPart::Slice([0],some(middle),[1]),MatchPart::Capture("all",3),
+            MatchPart::Slice([4],some("_"),[2])];
+        let tree = MatchTree(parts,5);
+        let names = ["all",middle,"x"];
+        let tuple = match_bindings(names);
+        test.equal(match_slice(parts,[0],none(),[2],|at| "_"),"[p_x,_]");
+        let attempt = match_extract(tree,names,"pattern_subject");
+        test.expect(text_contains(attempt,"let [p_all @ part_1,..,_] = RvList::as_slice(part_0)"),"capture");
+        test.expect(text_contains(attempt,"let [p_x,p_" + middle + " @ ..,part_2] = RvList::as_slice(part_1)"),"slice");
+        test.expect(text_contains(attempt,"if String::as_str(part_2) != \"a\""),"deferred text");
+        test.expect(text_contains(attempt,"Clone::clone(p_all),RvList::from_vec(p_" + middle +
+            ".to_vec()),Clone::clone(p_x),"),"own the outputs");
+        test.equal(match_binding([tree],names,"take()",true),
+            "Option::Some(" + tuple + ") = ({ let pattern_subject = &(take()); " + attempt + " })");
+        let tries = match_binding([tree,tree],names,"take()",true);
+        test.expect(text_contains(tries,"let subject = &(take()); if let Option::Some(found)"),"evaluate once");
+        let guard = if n%2 == 0 { some("allow()") } else { none() };
+        let when = if is_some(guard) { " if allow()" } else { "" };
+        let code = match_projected("take()",[MatchArm([tree,tree],names,guard,"{yes}"),
+            MatchArm([tree],names,guard,"{no}")]);
+        test.expect(text_contains(code,"a0: T,a1: T,"),"alternative slots");
+        test.expect(text_contains(code,"a1: Option::Some(" + tuple + "), .. }" + when +
+            " => Option::Some(" + tuple + ")"),"guarded tuple");
+        test.expect(text_contains(code,"{no} else { unreachable!() } }"),"exhaustive");
+        ok(())
+    })
+}
