@@ -59,6 +59,7 @@ def build_drivers(sdk, target, host, version, *, headless=False):
     env.pop("RUSTV_INCREMENTAL_DIR", None)
     seed = sdk / ("rustv0" + SUFFIX)
     build_driver(seed, env, host)
+    install_importer(sdk, host, env)
     # Stable paths keep Cargo's tracking of the generated modules useful.
     generated = BUILD / "portable-generated" / host
     generated.mkdir(parents=True, exist_ok=True)
@@ -76,7 +77,11 @@ def source_emitter(seed, generated, env):
 
     def translate(name, sources, *mode):
         output = generated / (name + ".rs")
-        subprocess.run([seed, *mode, *sources, "-o", output], cwd=ROOT, env=env, check=True)
+        if mode == ("project", "lower"):
+            with output.open("wb") as target:
+                subprocess.run([seed, *mode, *sources], cwd=ROOT, env=env, stdout=target, check=True)
+        else:
+            subprocess.run([seed, *mode, *sources, "-o", output], cwd=ROOT, env=env, check=True)
         env["RUSTV_" + name.upper() + "_RS"] = str(output)
 
     return translate
@@ -132,6 +137,7 @@ def generate_library(generated, translate, *, headless=False):
             sources.append(ROOT / "core/net/net_socket.rv")
             sources.append(ROOT / "core/net/net_lifetime.rv")
             sources.append(ROOT / "core/net/websocket_io.rv")
+            sources.append(ROOT / "core/net/net_tds.rv")
         if name == "tensor":
             sources.append(ROOT / "core/tensor/tensor_quantized.rv")
             sources.append(ROOT / "core/tensor/tensor_spatial.rv")
@@ -197,7 +203,7 @@ def generate_library(generated, translate, *, headless=False):
             sources.append(ROOT / "core/math/angles.rv")
             sources.append(ROOT / "core/text/math_text.rv")
         if name in ("mysql", "postgres"):
-            sources.extend([core_source("db_client"), core_source(f"{name}_auth")])
+            sources.extend([core_source("db_client"), core_source("db_text_protocol"), core_source(f"{name}_auth")])
         if name == "mysql":
             sources.append(core_source("mysql_rows"))
         if name == "music":
@@ -217,6 +223,9 @@ def generate_library(generated, translate, *, headless=False):
     translate("url_scope", [core_source(name) for name in urls], "emit-sync", "--use-runtime",
               "crate::unicode::shared::rustv")
     translate("tls_io", [core_source("tls_io")], "emit-sync", "--inline")
+    translate("hash_compare", [ROOT / "stdlib/modules/hash/hash_compare.rv"], "project", "lower")
+    for name in ("net_host", "tls_client"):
+        translate(name, [ROOT / "stdlib/modules/net" / (name + ".rv")], "project", "lower")
     websocket = ("digest_blocks", "sha1", "websocket_upgrade", "websocket_frame")
     translate("websocket", [core_source(name) for name in websocket], "emit-sync")
     translate("stats_series", [ROOT / "core/stats/stats_series.rv"], "emit-sync", "--use-runtime",
@@ -604,7 +613,6 @@ def main():
         sdk.mkdir()
         vendor_sdk.prepare(BUILD)
         base = build_drivers(sdk, default, host, version, headless=args.headless)
-        install_importer(sdk, host, base)
         for name in ("native_pack.py", "native_pack.rv", "native_libraries.py", "native_test.rv"):
             shutil.copy2(ROOT / "tools" / name, sdk / name)
         for folder in ("ai", "arduino", "iot", "os", "web"):

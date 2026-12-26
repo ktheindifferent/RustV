@@ -1324,10 +1324,12 @@ Run `build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/regex.r
 The source manifest resolves the primary RustV file by its unique stem
 through `sdk_packages.core_source`. Keep the helper order in `mk/library.mk`,
 `mk/check/bootstrap.mk` and `tools/build_portable_sdk.py` aligned. PostgreSQL
-and MySQL each compile `db_client.rv` privately. The SQL Server service client
-depends on `std http` inside the full SDK, so its module is excluded from
-portable targets. The TDS helpers require an authenticated session. Native
-SQL Server login remains open. See [the driver limits](../docs/databases.md).
+and MySQL each compile `db_client.rv` and `db_text_protocol.rv` privately.
+SQL Server uses the same socket and deadline helpers but supplies its own
+transaction loop in `tds_session.rv`. List its sources in
+`tools/package_native_sdk.py` too. The REST interface depends on full
+`std http`, so `std mssql` is excluded from the portable profiles.
+See [the driver limits](../docs/databases.md).
 
 `db.remote` binds one destination to the verified certificate identity.
 Run `python3 tests/compiler/stdlib_sources.py` to check the RustV sources
@@ -1341,13 +1343,25 @@ only after TLS succeeds. MySQL 8.4 returns error 1295 when preparing
 `START TRANSACTION`. The two fixed boundaries use COM_QUERY and check the
 transaction flag. All application statements keep the prepared protocol.
 
-Run `python3 tools/contracts.py --stage 2 stdlib.db stdlib.postgres stdlib.mysql stdlib.mssql`.
+For TDS 7.4, keep PRELOGIN framing in `core/net/net_tds.rv`. The existing
+rustls adapter validates the name and issuer before `tds_login.rv` can send
+credentials. The driver requests one 4096-byte connection without redirection.
+Use the descriptor in the SQL Server ENVCHANGE tokens on both boundaries.
+SQL Server 2022 can return a successful BEGIN with DONE_INXACT clear.
+Unexpected changes in ordinary RPCs close the stream. Never replay COMMIT.
+
+Run `python3 tools/contracts.py --stage 2 stdlib.db stdlib.postgres stdlib.mysql stdlib.mssql stdlib.net_tls stdlib.net_tds stdlib.tds_session`.
 The loopback fixtures check binding, login refusals, commit sequencing,
 transport closure and redacted diagnostics. Run [the live checks](../tests/stages/database/)
 separately. Disposable PostgreSQL 17.12, MariaDB 11.8.9 and MySQL 8.4.13
 servers passed verified TLS, wrong-name and untrusted-issuer checks.
 MySQL passed cold and warm logins, including a restart with secure transport
-required. Live Data API builder and direct SQL Server remain unverified.
+required. SQL Server 2022 Developer (16.0.4335.5) accepted verified TDS 7.4
+logins, bound requests, a rollback after a duplicate key and successful
+transactions. Each stage matched 5,760 server-formatted values in 1,440 rows.
+Send each 4096-byte client packet separately. Give UTF-16 result fields a
+UTF-8 decoding budget of three bytes per code unit, including CJK text.
+Live Data API builder remains unverified. Strict TDS 8.0 is outside the driver.
 
 ## Networking
 
@@ -1570,7 +1584,7 @@ to measure both paths.
 
 `_tcp_output` in `core/net/net_lifetime.rv` drains prefix and payload in order before any flush or shutdown. TCP frames, WebSocket upgrades, HTTP requests, interim replies and final responses share this loop. `stdlib/modules/net/net_output.rs` borrows both slices and keeps the original I/O error. WebSocket data frames use `_ws_output` because they also need to resume pending replies across cancellation. Check `python3 tools/contracts.py stdlib.net_lifetime` and the native short writer test.
 
-The TCP read half owns a queue of incomplete bytes. `core/net/net_lifetime.rv` requests at most 8 KiB of missing input at a time. `_tcp_message` inspects the prefix before it asks to consume anything. `stdlib/modules/net/net_host.rs` keeps both steps under one lock and deadline. Use named `RvAction` implementations on `Input` and `Fill` for these nested reads. Implicitly captured borrows on two async closures can prevent the backend from proving `Send` when a user calls either reader from `task.submit`. Run `python3 tools/contracts.py stdlib.net_lifetime stdlib.net --stage 2`. A raw read consumes the queue first. `tests/programs/network/net.rv` interrupts headers and payloads and retries the same stream.
+The TCP read half owns a queue of incomplete bytes. `core/net/net_lifetime.rv` requests at most 8 KiB of missing input at a time. `_tcp_message` inspects the prefix before it asks to consume anything. `stdlib/modules/net/net_host.rv` keeps both steps under one lock and deadline. Use named `RvAction` implementations on `Input` and `Fill` for these nested reads. Implicitly captured borrows on two async closures can prevent the backend from proving `Send` when a user calls either reader from `task.submit`. Run `python3 tools/contracts.py stdlib.net_lifetime stdlib.net --stage 2`. A raw read consumes the queue first. `tests/programs/network/net.rv` interrupts headers and payloads and retries the same stream.
 
 ## Files
 

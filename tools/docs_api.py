@@ -256,6 +256,7 @@ def rustv_sources():
         yield module, sdk_packages.core_source(module)
     yield "mysql", sdk_packages.core_source("mysql_rows")
     yield "mssql", sdk_packages.core_source("tds_rpc")
+    yield "mssql", sdk_packages.core_source("tds_session")
     yield "time", ROOT / "core/time/clock_read.rv"
     yield "fs", ROOT / "core/fs/watch_queue.rv"
     yield "fs", ROOT / "core/fs/fs_lexical.rv"
@@ -276,6 +277,7 @@ def rustv_sources():
     yield "net", ROOT / "core/net/net_socket.rv"
     yield "net", ROOT / "core/net/net_lifetime.rv"
     yield "net", ROOT / "core/net/websocket_io.rv"
+    yield "net", ROOT / "core/net/net_tds.rv"
     yield "http", ROOT / "core/http/http_client.rv"
     yield "http", ROOT / "core/http/http_cursor.rv"
     yield "http", ROOT / "core/http/http_request.rv"

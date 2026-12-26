@@ -65,6 +65,12 @@ check-bootstrap: compiler build/rustv2 check-scalar-roots build/sdl_slices.rs bu
 	cmp build/local_listener.rs build/local_listener-stage2.rs
 	build/rustv2 emit-sync --inline core/net/tls_io.rv -o build/tls-io-stage2.rs
 	cmp build/tls_io.rs build/tls-io-stage2.rs
+	build/rustv2 project lower stdlib/modules/hash/hash_compare.rv >build/hash_compare-stage2.rs
+	cmp build/hash_compare.rs build/hash_compare-stage2.rs
+	build/rustv2 project lower stdlib/modules/net/net_host.rv >build/net_host-stage2.rs
+	cmp build/net_host.rs build/net_host-stage2.rs
+	build/rustv2 project lower stdlib/modules/net/tls_client.rv >build/tls_client-stage2.rs
+	cmp build/tls_client.rs build/tls_client-stage2.rs
 	build/rustv2 emit-sync $(WEBSOCKET_SOURCES) -o build/websocket-stage2.rs
 	cmp build/websocket.rs build/websocket-stage2.rs
 	build/rustv2 emit-module core/encoding/encoding.rv -o build/encoding-stage2.rs
@@ -154,11 +160,11 @@ check-bootstrap: compiler build/rustv2 check-scalar-roots build/sdl_slices.rs bu
 	cmp build/datagrid.rs build/datagrid-stage2.rs
 	build/rustv2 emit-module core/database/db.rv -o build/db-stage2.rs
 	cmp build/db.rs build/db-stage2.rs
-	build/rustv2 emit-module core/database/mssql/mssql.rv core/database/mssql/tds_rpc.rv core/database/mssql/tds_rows.rv -o build/mssql-stage2.rs
+	build/rustv2 emit-module core/database/mssql/mssql.rv core/database/mssql/tds_rpc.rv core/database/mssql/tds_rows.rv core/database/db_client.rv core/database/mssql/tds_session.rv core/database/mssql/tds_login.rv core/database/mssql/tds_values.rv -o build/mssql-stage2.rs
 	cmp build/mssql.rs build/mssql-stage2.rs
-	build/rustv2 emit-module core/database/mysql/mysql.rv core/database/db_client.rv core/database/mysql/mysql_auth.rv core/database/mysql/mysql_rows.rv -o build/mysql-stage2.rs
+	build/rustv2 emit-module core/database/mysql/mysql.rv core/database/db_client.rv core/database/db_text_protocol.rv core/database/mysql/mysql_auth.rv core/database/mysql/mysql_rows.rv -o build/mysql-stage2.rs
 	cmp build/mysql.rs build/mysql-stage2.rs
-	build/rustv2 emit-module core/database/postgres/postgres.rv core/database/db_client.rv core/database/postgres/postgres_auth.rv -o build/postgres-stage2.rs
+	build/rustv2 emit-module core/database/postgres/postgres.rv core/database/db_client.rv core/database/db_text_protocol.rv core/database/postgres/postgres_auth.rv -o build/postgres-stage2.rs
 	cmp build/postgres.rs build/postgres-stage2.rs
 	build/rustv2 emit-module --sdk-module sse core/sse/sse.rv -o build/sse-stage2.rs
 	cmp build/sse.rs build/sse-stage2.rs
@@ -208,7 +214,7 @@ check-bootstrap: compiler build/rustv2 check-scalar-roots build/sdl_slices.rs bu
 	cmp build/forms.rs build/forms-stage2.rs
 	build/rustv2 emit-module --sdk-module navigation core/navigation/navigation.rv -o build/navigation-stage2.rs
 	cmp build/navigation.rs build/navigation-stage2.rs
-	build/rustv2 emit-module core/net/net.rv core/net/net_socket.rv core/net/net_lifetime.rv core/net/websocket_io.rv -o build/net-stage2.rs
+	build/rustv2 emit-module core/net/net.rv core/net/net_socket.rv core/net/net_lifetime.rv core/net/websocket_io.rv core/net/net_tds.rv -o build/net-stage2.rs
 	cmp build/net.rs build/net-stage2.rs
 	build/rustv2 emit-module --sdk-module neural core/neural/neural.rv -o build/neural-stage2.rs
 	cmp build/neural.rs build/neural-stage2.rs

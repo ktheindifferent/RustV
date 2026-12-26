@@ -55,6 +55,7 @@ FIXTURES = {
     "network/url_segments": "URL segments ok\n",
     "text/text_storage": "text storage ok\n",
     "text/unicode": "é 5 9\n",
+    "formats/byte_comparison": "byte comparison ok\n",
     "formats/csv_bytes": "CSV bytes ok\n",
     "formats/csv_typed": 'CSV record 3 field "count": expected an integer\ntyped CSV ok\n',
     "storage/schema_migration": '{"humidity_pct":0,"site":"field"}\nmigration ok\n',
@@ -99,7 +100,7 @@ def playground():
     # Use the exact transcripts from the native and compiled WebAssembly runs.
     names = ("language/arrays", "language/const_lengths", "types/methods", "language/default_arguments", "language/function_values", "language/nested_callbacks",
              "language/widths", "language/bit_updates", "math/integer_math", "math/numeric_bounds", "formats/csv_bytes", "formats/json_numbers",
-             "network/url_segments", "language/format_fields")
+             "network/url_segments", "language/format_fields", "formats/byte_comparison")
     programs = {str(ROOT / f"tests/programs/{name}.rv"): FIXTURES[name] for name in names}
     programs[str(SENSOR)] = PEAKS
     subprocess.run(["node", ROOT / "tests/browser/modern_playground.cjs"], check=True, timeout=120,

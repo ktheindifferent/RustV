@@ -62,8 +62,9 @@ pub mod hash;
 pub mod ids;
 pub mod music;
 pub mod net;
-#[path = "net/tls_client.rs"]
-mod tls_client;
+mod tls_client {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/tls_client.rs"));
+}
 pub mod pcm;
 #[cfg(feature = "graphics")]
 pub mod qr;

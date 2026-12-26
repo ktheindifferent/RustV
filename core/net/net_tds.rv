@@ -1,0 +1,120 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// MS-TDS 2.2.6.5 and 3.2.5. TDS 7.x wraps the handshake in PRELOGIN
+// packets. After the handshake each encrypted record carries ordinary TDS
+// packets. Never accept a session that would revert to plaintext at login.
+use std bytes as buf;
+
+enum _Handshake { Send(bytes), Receive(int), Exchange(bytes) }
+
+// The network headers and PRELOGIN directory use big-endian 16-bit words.
+fn _tds_word(bytes data, int at) -> int {
+    (buf.index(data, at) << 8) | buf.index(data, at + 1)
+}
+
+// Require one VERSION first, a single ENCRYPTION field, and well-formed,
+// non-overlapping spans. Future server options may be ignored only after
+// their extents have been checked against the complete option table.
+fn _tds_encrypted(bytes data) -> bool {
+    let length = buf.len(data);
+    if length < 18 || length > 4088 || buf.index(data, 0) != 0 { return false; }
+    let mut fields = list<(int,int)>();
+    let mut seen = set<int>();
+    let mut pos = 0;
+    let mut secure = false;
+    while pos < length {
+        let key = buf.index(data, pos);
+        if key == 255 {
+            for field in fields {
+                let (at,end) = field;
+                if at <= pos && at != end { return false; }
+            }
+            return secure;
+        }
+        if pos + 5 > length || set_contains(seen, key) || list_len(fields) >= 32 { return false; }
+        set_insert(seen, key);
+        let start = _tds_word(data, pos + 1);
+        let size = _tds_word(data, pos + 3);
+        let stop = start + size;
+        if stop > length || (key == 0 && size != 6) { return false; }
+        if size != 0 {
+            for field in fields {
+                let (at,end) = field;
+                if start < end && stop > at { return false; }
+            }
+        }
+        if key == 1 {
+            if size != 1 { return false; }
+            let mode = buf.index(data, start);
+            secure = mode == 1 || mode == 3;
+        }
+        if size != 0 { push(fields, (start, stop)); }
+        pos += 5;
+    }
+    false
+}
+
+// Packet size before LOGIN7 is 4096, including the eight-byte header.
+// Keep each flight together and mark only its last packet as complete.
+fn _tds_flight(bytes data) -> result<bytes> {
+    let size = buf.len(data);
+    if size == 0 || size > 1048576 { return err("invalid TLS flight size"); }
+    let mut parts = list<bytes>();
+    let mut pos = 0;
+    let mut serial = 1;
+    while pos < size {
+        let stop = if size - pos > 4088 { pos + 4088 } else { size };
+        let n = stop - pos + 8;
+        let status = if stop == size { 1 } else { 0 };
+        let head = option_ok_or(buf.from_octets([18, status, n >> 8, n & 255, 0, 0, serial, 0]),
+                                "invalid TLS packet")?;
+        push(parts, head);
+        push(parts, data[pos..stop]);
+        serial = (serial + 1) & 255;
+        pos = stop;
+    }
+    ok(buf.join(parts, b""))
+}
+
+// The callback supplies exact reads, complete writes, and one step of
+// the verified TLS client. It never receives a LOGIN7 or SQL statement.
+fn _framed_handshake(mut fn(_Handshake) -> result<(bytes,bool)> transport) -> result<unit> {
+    // VERSION (six bytes) followed by ENCRYPT_ON.
+    let offer = _tds_flight(hex"00000b00060100110001ff10000000000001")?;
+    transport(_Handshake::Send(offer))?;
+    let mut budget = 1048576;
+    let mut packets = 0;
+    for turn in 0..32 {
+        let mut parts = list<bytes>();
+        let mut serial = 0;
+        let mut first = true;
+        loop {
+            if packets == 512 || budget < 9 { return err("TDS negotiation limit"); }
+            let (head,_) = transport(_Handshake::Receive(8))?;
+            let expected = if turn == 0 { 4 } else { 18 };
+            if buf.len(head) != 8 || buf.index(head, 0) != expected ||
+               buf.index(head, 1) > 1 || buf.index(head, 7) != 0 {
+                return err("invalid TDS negotiation header");
+            }
+            let n = _tds_word(head, 2);
+            let id = buf.index(head, 6);
+            if n <= 8 || n > 4096 || n > budget || (!first && id != serial) {
+                return err("invalid TDS negotiation packet");
+            }
+            first = false;
+            serial = (id + 1) & 255;
+            budget -= n;
+            packets += 1;
+            let (payload,_) = transport(_Handshake::Receive(n - 8))?;
+            if buf.len(payload) != n - 8 { return err("short TDS negotiation packet"); }
+            push(parts, payload);
+            if buf.index(head, 1) == 1 { break; }
+        }
+        let input = buf.join(parts, b"");
+        if turn == 0 && !_tds_encrypted(input) { return err("SQL Server requires full session TLS"); }
+        let data = if turn == 0 { b"" } else { input };
+        let (output,done) = transport(_Handshake::Exchange(data))?;
+        if buf.len(output) != 0 { transport(_Handshake::Send(_tds_flight(output)?))?; }
+        if done { return ok(()); }
+    }
+    err("too many TLS negotiation messages")
+}

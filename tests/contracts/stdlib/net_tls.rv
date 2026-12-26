@@ -1,0 +1,67 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A disposable local CA signs a leaf with an IPv4 subject alternative name.
+// Verify ordinary TLS and SQL Server PRELOGIN on the same loopback peer.
+use std env;
+use std fs;
+use std net;
+use std encoding;
+use std bytes as wire;
+use std text;
+use std test;
+
+const PEER_TIMEOUT = 10000;
+
+// Retire every alias before returning either a verified stream or an error.
+fn peer_upgrade(net.Connection socket, bool tds, text host, option<bytes> authority)
+        -> result<net.Connection> {
+    if tds { return net.tcp_start_tds_tls(socket,host,authority,PEER_TIMEOUT); }
+    net.tcp_start_tls(socket,host,authority,PEER_TIMEOUT)
+}
+
+// Transfer a full frame, finish the writer and read through the TLS close notification.
+fn test_tls_local_transfer() -> result<unit> {
+    let address = option_ok_or(env.get("RUSTV_CONTRACT_TLS_ADDRESS"),"missing loopback peer")?;
+    let cert = option_ok_or(env.get("RUSTV_CONTRACT_TLS_CA"),"missing local authority")?;
+    let root = fs.read_regular_bounded(path(cert),8192)?;
+    trials(|n| {
+        let size = match n % 9 {
+            0 { 0 } 1 { 16383 } 2 { 16384 } 3 { 16385 } 4 { 65536 }
+            _ { draw(n,1) % 65537 }
+        };
+        let fixed = sample_bytes(n,size % 97);
+        let data = wire.concat(fixed,encoding.bytes(text.repeat("x",size - wire.len(fixed))));
+        for tds in [false,true] {
+            let plain = net.tcp_connect(address,PEER_TIMEOUT)?;
+            let stream = peer_upgrade(plain,tds,"127.0.0.1",some(root))?;
+            test.expect(is_err(net.tcp_write(plain,b"x",PEER_TIMEOUT)),"plaintext writer");
+            test.expect(is_err(net.tcp_read(plain,1,PEER_TIMEOUT)),"plaintext reader");
+            net.tcp_send_frame(stream,data,PEER_TIMEOUT)?;
+            net.tcp_finish(stream,PEER_TIMEOUT)?;
+            test.equal(net.tcp_receive_frame(stream,65536,PEER_TIMEOUT)?,some(data));
+            test.equal(net.tcp_read(stream,1,PEER_TIMEOUT)?,some(b""));
+            net.tcp_close(stream);
+        }
+        ok(())
+    })
+}
+
+// Reject the wrong server identity and the right identity under an untrusted root.
+fn test_tls_local_identity() -> result<unit> {
+    let address = option_ok_or(env.get("RUSTV_CONTRACT_TLS_ADDRESS"),"missing loopback peer")?;
+    let cert = option_ok_or(env.get("RUSTV_CONTRACT_TLS_CA"),"missing local authority")?;
+    let root = fs.read_regular_bounded(path(cert),8192)?;
+    trials(|n| {
+        let bad = if n % 2 == 0 { "localhost" } else { "127.0.0.2" };
+        for tds in [false,true] {
+            for trusted in [false,true] {
+                let host = if trusted { bad } else { "127.0.0.1" };
+                let ca = if trusted { some(root) } else { none::<bytes>() };
+                let plain = net.tcp_connect(address,PEER_TIMEOUT)?;
+                test.expect(is_err(peer_upgrade(plain,tds,host,ca)),"wrong TLS identity or issuer");
+                test.expect(is_err(net.tcp_write(plain,b"x",PEER_TIMEOUT)),"failed upgrade kept a writer");
+                test.expect(is_err(net.tcp_read(plain,1,PEER_TIMEOUT)),"failed upgrade kept a reader");
+            }
+        }
+        ok(())
+    })
+}

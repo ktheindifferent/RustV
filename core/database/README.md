@@ -5,11 +5,12 @@ Import [`std db`](../../docs/api/db.md) for checked identifiers, SQL templates, 
 | Source | Responsibility |
 | --- | --- |
 | [db.rv](db.rv) | Validate settings and construct parameterized statements. Check row shape and result column names. |
-| [db_client.rv](db_client.rv) | Shared transport for PostgreSQL and MySQL with [verified TLS or trusted loopback](../../docs/databases.md#choose-a-connection). Charge reads to the same deadline and cap result sizes. |
+| [db_client.rv](db_client.rv) | Shared [connection checks](../../docs/databases.md#choose-a-connection), deadlines, reads and result limits for all three wire clients. |
+| [db_text_protocol.rv](db_text_protocol.rv) | PostgreSQL and MySQL UTF-8 fields and transactions without TDS descriptors. |
 | [sqlite_policy.rv](sqlite_policy.rv) | Check SQLite scalar bindings, operation permissions and byte and row limits for both SDK packages. |
 | [postgres](postgres/) | PostgreSQL startup, SCRAM and extended text queries. |
 | [mysql](mysql/) | MySQL and MariaDB authentication, statement preparation and binary rows. |
-| [mssql](mssql/) | SQL Server through a REST service or a caller-managed TDS session. |
+| [mssql](mssql/) | SQL Server over verified TLS, Data API builder and standalone TDS packets. |
 
 The native SDK translates each driver with its private fragments in [mk/library.mk](../../mk/library.mk). Keep public names in the compiler registry and distinguish them from the private helpers beginning with `_`. SQLite file access lives in [the SDK packages](../../stdlib/packages/).
 

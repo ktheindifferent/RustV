@@ -299,6 +299,10 @@ fn test_mssql_variable_fields() -> result<unit> {
         for kind in [hex"e7", hex"ef"] {
             let info = wire.concat(kind, hex"401f0904d00034");
             test.equal(tds_value(info, value)?, some(text.repeat("😺", count)));
+            // Three UTF-8 bytes per code point from just one UTF-16 unit.
+            let cjk = wire.join([for _ in 0..count { hex"ee689767" }],b"");
+            test.equal(tds_value(info,wire.concat(encoding.uint_le(count*4,2)?,cjk))?,
+                       some(text.repeat("森林",count)));
             test.equal(tds_value(info, hex"ffff")?, none());
             test.equal(tds_value(info, hex"0000")?, some(""));
             test.equal(tds_value(info, hex"010041"), err("truncated TDS string"));
@@ -729,4 +733,228 @@ fn test_mssql_request_bounds() -> result<unit> {
     });
     task.cancel_group(jobs);
     result
+}
+
+
+// A refusal must stop before LOGIN7. The server sees just the documented
+// encryption request, even when a session is opened for a batch.
+fn mssql_prelogin_peer((net.Listener,bytes) pair) -> result<unit> {
+    let (listener,reply) = pair;
+    let stream = option_ok_or(net.tcp_accept(listener,10000)?,"missing TDS client")?;
+    net.listener_close(listener);
+    let offer = hex"1201001a0000010000000b00060100110001ff10000000000001";
+    test.equal(net.tcp_read_exact(stream,wire.len(offer),10000)?,some(offer));
+    net.tcp_write(stream,reply,10000)?;
+    test.equal(net.tcp_read(stream,512,10000)?,some(b""));
+    net.tcp_close(stream);
+    ok(())
+}
+
+// Cover the public wrappers using ephemeral listeners and no database.
+fn test_mssql_tls_policy() -> result<unit> {
+    trials(|n| {
+        let listener = net.tcp_listen("127.0.0.1:0")?;
+        let peer = db.remote("127.0.0.1",listener.port,"guest","demo",10000,none())?;
+        let mode = [0,2,4,128,255][n%5];
+        let reply = wire.concat(hex"0401001a0000010000000b00060100110001ff100000000000",encoding.uint_le(mode,1)?);
+        let jobs = task.group();
+        task.submit(jobs,(listener,reply),mssql_prelogin_peer);
+        let sql = db.Statement("SELECT 1",[]);
+        let failed = match n%4 {
+            0 { is_err(mssql.connect_tls(peer,"synthetic")) }
+            1 { is_err(mssql.query_tls(peer,"synthetic",sql)) }
+            2 { is_err(mssql.transaction_tls(peer,"synthetic",[sql])) }
+            _ {
+                let connection = net.tcp_connect(listener.address,10000)?;
+                let upgraded = net.tcp_start_tds_tls(connection,"localhost",none(),10000);
+                test.expect(is_err(net.tcp_write(connection,b"x",10000)),"old connection usable");
+                is_err(upgraded)
+            }
+        };
+        test.expect(failed,"server refused full encryption");
+        let some(done) = task.next(jobs)? else { return err("missing prelogin result"); };
+        done?;
+        test.expect(is_err(mssql.transaction_tls(peer,"synthetic",[])),"empty SQL Server transaction");
+        ok(())
+    })
+}
+
+// Check that a rejected RPC consumes the shared connection. The loopback
+// socket starts at the authenticated message boundary with synthetic data.
+fn test_mssql_exchange() -> result<unit> {
+    trials(|n| {
+        if n%16 > 4 { return ok(()); }
+        let room = net.tcp_listen("127.0.0.1:0")?;
+        let client = net.tcp_connect(room.address,10000)?;
+        let server = option_ok_or(net.tcp_accept(room,10000)?,"missing SQL Server peer")?;
+        net.listener_close(room);
+        let first = tds_piece(1,0,hex"81010000000000000030017800d1")?;
+        let second = tds_piece(2,1,wire.concat(encoding.uint_le(n&255,1)?,hex"fd000000000000000000000000"))?;
+        let sql = db.Statement("SELECT @p1",[some("x")]);
+        net.tcp_write(server,wire.concat(first,second),10000)?;
+        let response = mssql.execute(client,sql,10000)?;
+        test.equal(db.scalar(response)?,some(int_text(n&255)));
+        let request = wire.join(mssql.rpc(sql,4096)?,b"");
+        test.equal(net.tcp_read_exact(server,wire.len(request),10000)?,some(request));
+        let wrong = match n%5 {
+            0 { hex"0401000900000100aa" }
+            1 { hex"0401000800000100" }
+            2 { hex"0401100100000100" }
+            3 { hex"0401000a00000200" }
+            _ { tds_piece(1,1,hex"fd040000000000000000000000")? }
+        };
+        net.tcp_write(server,wrong,10000)?;
+        test.expect(is_err(mssql.execute(client,sql,10000)),"invalid SQL response");
+        test.expect(is_err(net.tcp_write(client,b"!",10000)),"failed session still usable");
+        mssql.close(client);
+        net.tcp_close(server);
+        ok(())
+    })
+}
+
+
+// Exercise all four decimal widths without passing through binary float.
+// The largest magnitude and its successor differ by one unit in the last place.
+fn test_mssql_decimal_results() -> result<unit> {
+    trials(|n| {
+        let amount = n % 1000000000;
+        let sign = if n % 2 == 0 { 0 } else { 1 };
+        let prefix = if sign == 0 && amount != 0 { "-" } else { "" };
+        for (width,precision) in [(5,9),(9,19),(13,28),(17,38)] {
+            let raw = wire.join([encoding.uint_le(width,1)?,encoding.uint_le(sign,1)?,
+                encoding.uint_le(amount,4)?,encoding.bytes(text.repeat("\0",width-5))],b"");
+            for kind in [106,108] {
+                let meta = option_ok_or(wire.from_octets([kind,width,precision,0]),"metadata")?;
+                test.equal(tds_value(meta,raw)?,some(prefix+int_text(amount)));
+                test.equal(tds_value(meta,b"\0")?,none());
+                test.expect(is_err(tds_value(meta,raw[..wire.len(raw)-1])),"truncated decimal");
+            }
+        }
+        test.equal(tds_value(hex"6a112604",hex"1100ffffffff3f228a097ac4865aa84c3b4b")?,
+                   some("-9999999999999999999999999999999999.9999"));
+        test.equal(tds_value(hex"6c050909",hex"050101000000")?,some("0.000000001"));
+        test.expect(is_err(tds_value(hex"6a112604",hex"11010000000040228a097ac4865aa84c3b4b")),"precision overflow");
+        for meta in [hex"6a110001",hex"6a052600",hex"6c05090a",hex"6c112700"] {
+            test.expect(is_err(tds_value(meta,b"\0")),"invalid decimal descriptor");
+        }
+        test.expect(is_err(tds_value(hex"6a050900",hex"050201000000")),"decimal sign");
+        ok(())
+    })
+}
+
+// Date zero is the first day of year one. Check the last day, the
+// midnight boundary in each offset direction and every time scale.
+fn test_mssql_temporal_results() -> result<unit> {
+    trials(|n| {
+        let scale = n % 8;
+        let width = if scale < 3 { 3 } else if scale < 5 { 4 } else { 5 };
+        let mut power = 1;
+        for i in 0..scale { power = power * 10; }
+        let fraction = if scale == 0 { "" } else { "." + text.repeat("9",scale) };
+        let info = option_ok_or(wire.from_octets([41,scale]),"time type")?;
+        let size = encoding.uint_le(width,1)?;
+        let last = wire.concat(size,encoding.uint_le(86400 * power - 1,width)?);
+        test.equal(tds_value(info,last)?,some("23:59:59"+fraction));
+        test.equal(tds_value(info,b"\0")?,none());
+        let extra = wire.concat(size,encoding.uint_le(86400 * power,width)?);
+        test.expect(is_err(tds_value(info,extra)),"time outside day");
+        test.equal(tds_value(hex"28",hex"03000000")?,some("0001-01-01"));
+        test.equal(tds_value(hex"28",hex"03dab937")?,some("9999-12-31"));
+        test.equal(tds_value(hex"2a00",hex"06100e0042240b")?,some("2000-02-29T01:00:00"));
+        test.equal(tds_value(hex"2b00",hex"08100e0081460b88ff")?,
+                   some("2024-02-29T23:00:00-02:00"));
+        test.equal(tds_value(hex"2b00",hex"0870430144460b7800")?,
+                   some("2024-01-01T01:00:00+02:00"));
+        test.expect(is_err(tds_value(hex"28",hex"03dbb937")),"date after maximum");
+        test.expect(is_err(tds_value(hex"2908",b"\0")),"scale above seven");
+        for raw in [hex"08000000000000ffff",hex"080000000000004903",hex"087f5101dab9370100"] {
+            test.expect(is_err(tds_value(hex"2b00",raw)),"invalid local date or offset");
+        }
+        ok(())
+    })
+}
+
+// A PLP chunk may end between bytes of a Unicode scalar. Check declared,
+// unknown, empty and NULL lengths, plus values encoded using collations.
+fn test_mssql_chunked_results() -> result<unit> {
+    let note = hex"41003cd83fdf";
+    let meta = hex"e7ffff0904d00034";
+    trials(|n| {
+        let part = 1 + n%5;
+        let length = if n%2 == 0 { 6 } else { ~1 };
+        let chunks = wire.join([encoding.uint_le(part,4)?,note[..part],
+            encoding.uint_le(6-part,4)?,note[part..],hex"00000000"],b"");
+        test.equal(tds_value(meta,wire.concat(encoding.uint_le(length,8)?,chunks))?,some("A🌿"));
+        test.equal(tds_value(meta,hex"ffffffffffffffff")?,none());
+        test.equal(tds_value(meta,hex"000000000000000000000000")?,some(""));
+        test.equal(tds_value(hex"a5ffff",wire.concat(encoding.uint_le(6,8)?,chunks))?,some("0x41003cd83fdf"));
+        for bad in [5,7,16777217,~2] {
+            test.expect(is_err(tds_value(meta,wire.concat(encoding.uint_le(bad,8)?,chunks))),"PLP length");
+        }
+        test.expect(is_err(tds_value(meta,hex"feffffffffffffffffffffff")),"PLP chunk over limit");
+        test.equal(tds_value(hex"a704000904d00034",hex"04008061e962")?,some("€aéb"));
+        test.equal(tds_value(hex"af03000904d00400",hex"0300e78cab")?,some("猫"));
+        test.expect(is_err(tds_value(hex"a702000904d00400",hex"0200c080")),"malformed UTF-8");
+        test.expect(is_err(tds_value(hex"a701000904d00034",hex"010081")),"undefined code point");
+        test.expect(is_err(tds_value(hex"a701000000000000",hex"010080")),"unknown code page");
+        test.equal(tds_value(hex"2410",hex"1033221100554477668899aabbccddeeff")?,
+                   some("00112233-4455-6677-8899-aabbccddeeff"));
+        test.expect(is_err(tds_value(hex"240f",b"\0")),"GUID width");
+        ok(())
+    })
+}
+
+// Decode the signed high word before the unsigned low word. Preserve four
+// fractional digits, even at both ends of the signed integer range.
+fn test_mssql_money_results() -> result<unit> {
+    trials(|n| {
+        let fraction = n % 10000;
+        let whole = n % 200000;
+        let units = whole * 10000 + fraction;
+        let value = encoding.uint_le(units,4)?;
+        let amount = int_text(whole) + "." + int_text(fraction / 1000) + int_text(fraction / 100 % 10)
+                   + int_text(fraction / 10 % 10) + int_text(fraction % 10);
+        let wide = wire.concat(hex"00000000",value);
+        test.equal(tds_value(hex"7a",value)?,some(amount));
+        test.equal(tds_value(hex"6e04",wire.concat(hex"04",value))?,some(amount));
+        test.equal(tds_value(hex"3c",wide)?,some(amount));
+        test.equal(tds_value(hex"6e08",wire.concat(hex"08",wide))?,some(amount));
+        test.equal(tds_value(hex"7a",hex"00000080")?,some("-214748.3648"));
+        test.equal(tds_value(hex"7a",hex"ffffff7f")?,some("214748.3647"));
+        test.equal(tds_value(hex"3c",hex"0000008000000000")?,some("-922337203685477.5808"));
+        test.equal(tds_value(hex"3c",hex"ffffff7fffffffff")?,some("922337203685477.5807"));
+        test.equal(tds_value(hex"3c",hex"ffffffffffffffff")?,some("-0.0001"));
+        test.equal(tds_value(hex"3c",hex"0100000000000000")?,some("429496.7296"));
+        test.equal(tds_value(hex"6e04",b"\0")?,none());
+        test.expect(is_err(tds_value(hex"6e02",b"\0")),"money metadata");
+        test.expect(is_err(tds_value(hex"6e08",hex"0400000000")),"money width");
+        ok(())
+    })
+}
+
+// Check minute and 1/300 second resolution, including pre-epoch dates,
+// both calendar endpoints and the first illegal tick after the last day.
+fn test_mssql_legacy_clock() -> result<unit> {
+    trials(|n| {
+        let minute = n % 1440;
+        let short = wire.concat(hex"0000", encoding.uint_le(minute,2)?);
+        let full = wire.concat(hex"00000000", encoding.uint_le(minute * 18000,4)?);
+        let clock = option_ok_or(tds_value(hex"3a",short)?,"missing date")?;
+        test.equal(tds_value(hex"6f04",wire.concat(hex"04",short))?,some(clock));
+        test.equal(tds_value(hex"3d",full)?,some(clock + ".000"));
+        test.equal(tds_value(hex"6f08",wire.concat(hex"08",full))?,some(clock + ".000"));
+        test.equal(tds_value(hex"3a",hex"ffff9f05")?,some("2079-06-06T23:59:00"));
+        test.equal(tds_value(hex"3d",hex"462effff00000000")?,some("1753-01-01T00:00:00.000"));
+        test.equal(tds_value(hex"3d",hex"ffffffff01000000")?,some("1899-12-31T00:00:00.003"));
+        test.equal(tds_value(hex"3d",hex"0000000002000000")?,some("1900-01-01T00:00:00.007"));
+        test.equal(tds_value(hex"3d",hex"7f242d00ff818b01")?,some("9999-12-31T23:59:59.997"));
+        for raw in [hex"452effff00000000",hex"80242d0000000000",hex"0000000000828b01"] {
+            test.expect(is_err(tds_value(hex"3d",raw)),"datetime range");
+        }
+        test.equal(tds_value(hex"6f08",b"\0")?,none());
+        test.expect(is_err(tds_value(hex"3a",hex"0000a005")),"minute range");
+        test.expect(is_err(tds_value(hex"6f01",b"\0")),"datetime metadata");
+        test.expect(is_err(tds_value(hex"6f04",hex"080000000000000000")),"datetime width");
+        ok(())
+    })
 }

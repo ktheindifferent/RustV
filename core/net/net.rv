@@ -19,7 +19,7 @@ host fn listen(_Endpoint local) -> result<net.Listener>;
 // Request a TCP connection under the supplied timeout.
 host fn connect(text name, int delay) -> result<option<net.Connection>,error.Error>;
 // Consume an idle socket and conduct a host-verified TLS handshake.
-host fn secure(net.Connection stream, text hostname, option<bytes> authority, int delay) -> result<net.Connection>;
+host fn secure(net.Connection stream, text hostname, option<bytes> authority, int delay, bool framed) -> result<net.Connection>;
 // Build a structured network failure from its operation, kind and detail.
 host fn issue(text operation, text kind, text detail) -> error.Error;
 // Request a bounded partial read with the caller's time limit.
@@ -118,6 +118,19 @@ fn tcp_connect(text address, int milliseconds) -> result<net.Connection> {
 // A supplied DER certificate replaces the bundled list of trusted roots.
 fn tcp_start_tls(net.Connection stream, text hostname, option<bytes> authority, int milliseconds)
         -> result<net.Connection> {
+    _start_tls(stream, hostname, authority, milliseconds, false)
+}
+
+// Send a TDS 7.x PRELOGIN and require encryption for the whole session.
+// Verify the certificate before returning a stream ready to send LOGIN7.
+fn tcp_start_tds_tls(net.Connection stream, text hostname, option<bytes> authority, int milliseconds)
+        -> result<net.Connection> {
+    _start_tls(stream, hostname, authority, milliseconds, true)
+}
+
+// All upgrades consume the same idle plaintext slot, even on invalid input.
+fn _start_tls(net.Connection stream, text hostname, option<bytes> authority, int milliseconds, bool framed)
+        -> result<net.Connection> {
     if milliseconds == 0 || milliseconds > 300000 {
         net.tcp_close(stream);
         return err("TLS timeout out of range");
@@ -132,7 +145,7 @@ fn tcp_start_tls(net.Connection stream, text hostname, option<bytes> authority, 
             return err("expected one DER certificate of at most 65536 bytes");
         }
     }
-    secure(stream, hostname, authority, milliseconds)
+    secure(stream, hostname, authority, milliseconds, framed)
 }
 
 // Return `ok(some(bytes))` for data or end of stream and `ok(none())` for a read timeout.

@@ -23,8 +23,9 @@ fn error(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 
-#[path = "net/net_host.rs"]
-mod host;
+mod host {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/net_host.rs"));
+}
 
 #[allow(unused, nonstandard_style)]
 mod protocol {
@@ -36,7 +37,7 @@ mod protocol {
 pub use protocol::{
     rv_resolve, rv_tcp_connect, rv_tcp_connect_detailed, rv_tcp_finish, rv_tcp_listen, rv_tcp_read,
     rv_tcp_read_detailed, rv_tcp_read_exact, rv_tcp_receive_frame, rv_tcp_send_frame,
-    rv_tcp_start_tls, rv_tcp_write,
+    rv_tcp_start_tds_tls, rv_tcp_start_tls, rv_tcp_write,
     rv_udp_bind, rv_udp_receive, rv_udp_send, rv_ws_binary, rv_ws_close, rv_ws_receive, rv_ws_text,
 };
 #[cfg(feature = "full")]

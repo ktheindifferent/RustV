@@ -1,0 +1,132 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Directly exercise the same RustV wire helpers as the SDK. All server
+// messages and login values in this file are synthetic loopback fixtures.
+use std bytes as wire;
+use std encoding;
+use std db;
+use std net;
+use std test;
+use std text;
+
+// A complete LOGINACK with an empty server name and a final DONE.
+fn acknowledgement() -> bytes {
+    hex"ad0a0001740000040010000000fd000000000000000000000000"
+}
+
+// Independently verify byte offsets, UTF-16 lengths and empty options.
+fn test_tds_login_layout() -> result<unit> {
+    let server = db.remote("localhost",1433,"guest","demo",15000,none())?;
+    trials(|n| {
+        let size = n % 64 + 1;
+        let sample = text.repeat("🌿",size);
+        let data = _login_packet(server,sample)?;
+        test.equal(encoding.read_uint_le(data,0,4),some(wire.len(data)));
+        test.equal(data[4..12],hex"0400007400100000");
+        test.equal(wire.index(data,24) & 64,64);
+        let mut pos = 94;
+        for i, count in [5,5,2*size,5,9,0,5,0,4] {
+            let base = 36 + i * 4;
+            test.equal(encoding.read_uint_le(data,base,2),some(pos));
+            test.equal(encoding.read_uint_le(data,base+2,2),some(count));
+            pos += 2*count;
+        }
+        test.equal(pos,wire.len(data));
+        test.equal(data[72..78],hex"000000000000");
+        test.equal(data[90..94],hex"00000000");
+        test.expect(is_err(_login_packet(server,text.repeat("x",129+n%24))),"overlong login");
+        ok(())
+    })
+}
+
+// A DONE by itself is insufficient. Reject version changes, duplicate
+// acknowledgements, wire errors, routing and unsupported packet sizes.
+fn test_tds_login_result() -> result<unit> {
+    let ack = acknowledgement();
+    let packet = hex"e30b000404340030003900360000";
+    let collation = hex"e3080007050904d0003400";
+    let database = hex"e30b000104640065006d006f0000";
+    trials(|n| {
+        let body = sample_bytes(n,n%88);
+        let note = wire.join([hex"ab",encoding.uint_le(wire.len(body),2)?,body],b"");
+        let good = wire.join([database,note,packet,collation,ack],b"");
+        test.equal(_login_result(good),ok(()));
+        let end = n % wire.len(good);
+        test.expect(is_err(_login_result(good[..end])),"incomplete login");
+        for invalid in [ack[13..],wire.concat(ack,hex"00"),wire.concat(ack[..13],ack),
+                        wire.concat(hex"ad0a000173",ack[5..]),wire.concat(hex"ad0a000074",ack[5..]),
+                        wire.concat(ack[..14],hex"020000000000000000000000"),
+                        wire.concat(hex"e30b000404380031003900320000",ack),
+                        wire.concat(hex"e3010014",ack),wire.concat(hex"e3070007040000000000",ack),
+                        wire.concat(hex"e30300010300",ack),wire.concat(hex"ae0000",ack)] {
+            test.expect(is_err(_login_result(invalid)),"invalid login reply");
+        }
+        test.equal(_login_result(wire.concat(hex"aa",body)),err("SQL Server rejected the login"));
+        ok(())
+    })
+}
+
+// Build the server environment change without consulting the driver.
+fn transaction_change(int id, bool begin) -> result<bytes> {
+    let raw = encoding.uint_le(id,8)?;
+    let payload = if begin { wire.join([hex"0808",raw,b"\0"],b"") }
+                  else { wire.concat(hex"090008",raw) };
+    ok(wire.join([hex"e30b00",payload,hex"fd000000000000000000000000"],b""))
+}
+
+// The returned descriptor must be nonzero, identical on COMMIT and part
+// of each RPC, even when the server leaves DONE_INXACT unset.
+fn test_tds_transaction_descriptor() -> result<unit> {
+    trials(|n| {
+        let id = n | 1;
+        let start = transaction_change(id,true)?;
+        let end = transaction_change(id,false)?;
+        test.equal(_transition(start,0)?,id);
+        test.equal(_transition(end,id)?,id);
+        test.expect(is_err(_transition(start,id)),"duplicate begin");
+        test.expect(is_err(_transition(end,id ^ 2)),"changed transaction");
+        test.expect(is_err(_transition(transaction_change(0,true)?,0)),"zero transaction");
+        test.expect(is_err(_transition(start[..n%27],0)),"truncated transaction");
+        test.expect(is_err(_transition(wire.concat(end[..15],hex"040000000000000000000000"),id)),
+                    "still inside transaction");
+        let call = _rpc(db.Statement("SELECT @p1",[some("λ")]),512,id)?;
+        test.equal(call[0][18..26],encoding.uint_le(id,8)?);
+        test.equal(call[0][26..30],hex"01000000");
+        ok(())
+    })
+}
+
+// The test connection carries only synthetic data. Preload replies to
+// exercise complete requests, including the actual framed socket reads.
+fn test_tds_session_io() -> result<unit> {
+    trials(|n| {
+        if n%16 > 3 { return ok(()); }
+        let room = net.tcp_listen("127.0.0.1:0")?;
+        let stream = net.tcp_connect(room.address,10000)?;
+        let server = option_ok_or(net.tcp_accept(room,10000)?,"missing test connection")?;
+        net.listener_close(room);
+        let deadline = _db_deadline(10000)?;
+        let done = hex"fd100000000100000000000000";
+        let peer = db.remote("localhost",1433,"guest","demo",10000,none())?;
+        let answer = _packets(4,acknowledgement(),4096)?;
+        _db_send(server,answer[0],deadline)?;
+        _authenticate(stream,peer,"synthetic",deadline)?;
+        let id = n | 1;
+        let last = transaction_change(id,false)?;
+        for message in [transaction_change(id,true)?,done,last] {
+            let packets = _packets(4,message,4096)?;
+            _db_send(server,packets[0],deadline)?;
+        }
+        let tables = _db_batch(stream,[db.Statement("SELECT 1",[])],deadline)?;
+        test.equal(tables,[db.Table([],[],1)]);
+        for kind in [16,1,3,1] {
+            let head = _db_read(server,8,deadline)?;
+            test.equal(wire.index(head,0),kind);
+            let bytes = option_ok_or(encoding.read_uint_be(head,2,2),"short request")?;
+            let body = _db_read(server,bytes - 8,deadline)?;
+            if kind == 3 { test.equal(encoding.read_uint_le(body,10,8),some(id)); }
+        }
+        net.tcp_close(stream);
+        net.tcp_close(server);
+        ok(())
+    })
+}

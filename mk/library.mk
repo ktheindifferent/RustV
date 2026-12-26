@@ -16,7 +16,7 @@ trap 'rm -rf "$$work"' EXIT; \
 trap 'exit 1' HUP INT TERM; \
 : > "$$work/started"; \
 $(if $(2),$(2); )\
-$(1) -o "$$work/$(@F)"; \
+$(1) $(if $(filter stdout,$(4)),>,-o) "$$work/$(@F)"; \
 $(if $(3),$(3); )\
 if ! cmp -s "$$work/$(@F)" "$@"; then \
     touch -r "$$work/started" "$$work/$(@F)"; \
@@ -46,15 +46,15 @@ $(CORE_MODULES): build/rustv0 $(GENERATOR_RULES)
 build/crypto.rs: core/crypto/encoding_aes.rv
 build/math.rs: core/math/elementary.rv core/math/angles.rv core/text/math_text.rv
 build/sensors.rs: core/arduino/sensors_trace.rv
-build/mssql.rs: core/database/mssql/tds_rpc.rv core/database/mssql/tds_rows.rv
-build/mysql.rs: core/database/db_client.rv core/database/mysql/mysql_auth.rv core/database/mysql/mysql_rows.rv
-build/postgres.rs: core/database/db_client.rv core/database/postgres/postgres_auth.rv
+build/mssql.rs: core/database/mssql/tds_rpc.rv core/database/mssql/tds_rows.rv core/database/db_client.rv core/database/mssql/tds_session.rv core/database/mssql/tds_login.rv core/database/mssql/tds_values.rv
+build/mysql.rs: core/database/db_client.rv core/database/db_text_protocol.rv core/database/mysql/mysql_auth.rv core/database/mysql/mysql_rows.rv
+build/postgres.rs: core/database/db_client.rv core/database/db_text_protocol.rv core/database/postgres/postgres_auth.rv
 build/music.rs: core/music/notes.rv
 build/json.rs: core/runtime/record_values.rv core/runtime/record_adapter.rv core/json/json_encode.rv
 build/source.rs: compiler/scanner.rv compiler/integers.rv compiler/escapes.rv compiler/names.rv
 build/arduino.rs: core/arduino/arduino_records.rv core/arduino/arduino_blocks.rv core/arduino/arduino_control.rv \
     core/arduino/arduino_avr.rv
-build/net.rs: core/net/net_socket.rv core/net/net_lifetime.rv core/net/websocket_io.rv
+build/net.rs: core/net/net_socket.rv core/net/net_lifetime.rv core/net/websocket_io.rv core/net/net_tds.rv
 build/http.rs: core/http/http_store.rv core/http/http_serve.rv
 build/http_client.rs: core/http/http_cursor.rv
 build/http_stream.rs: core/time/calendar.rv core/time/utc.rv core/http/http_date.rv core/http/http_content.rv \
@@ -219,6 +219,14 @@ URL_SOURCES := core/unicode/unicode_properties.rv core/url/url_address.rv core/u
     core/url/url_value.rv core/url/url_transport.rv core/url/url_scope.rv
 build/url_scope.rs: $(URL_SOURCES) core/url/url_idna.bin core/url/url_mappings.bin build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync --use-runtime crate::unicode::shared::rustv $(URL_SOURCES))
+
+# Native RustV implements the comparison, socket and TLS adapters. Lowering writes
+# to stdout, so use the same staging and change detection as emit-module.
+NATIVE_ADAPTERS := build/hash_compare.rs build/net_host.rs build/tls_client.rs
+build/hash_compare.rs: stdlib/modules/hash/hash_compare.rv
+build/net_host.rs build/tls_client.rs: build/%.rs: stdlib/modules/net/%.rv
+$(NATIVE_ADAPTERS): build/rustv-import $(GENERATOR_RULES)
+	$(call emit_source,build/rustv-import --project lower $(filter %.rv,$^),,,stdout)
 
 build/tls_io.rs: core/net/tls_io.rv build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync --inline core/net/tls_io.rv)
@@ -407,6 +415,7 @@ SDK_SUPPORT := build/git_tree.rs build/git_history.rs build/lfs_checkout.rs buil
     build/file_identity.rs build/tree_walk.rs build/directory_batch.rs build/http_policy.rs
 SDK_SUPPORT += build/sdl_api.rs build/bytes.rs build/checksum.rs build/hash.rs build/compression.rs \
     build/zstandard.rs build/snappy.rs build/digests.rs build/native_core.rs
+SDK_SUPPORT += $(NATIVE_ADAPTERS)
 SDK_SUPPORT += build/syntax_machine.rs build/parquet_number.rs build/local_page.rs build/local_listener.rs build/websocket.rs build/tls_io.rs \
     build/url_scope.rs build/task_state.rs build/host_counters.rs build/volume_roots.rs build/windows_counters.rs build/clock_state.rs build/mount_table.rs build/pressure_scope.rs build/sqlite_policy.rs build/zip_writer.rs build/stats_columns.rs build/glob_walk.rs \
     $(NATIVE_CORE) $(GITBOX_STORAGE_RS) build/gitbox_training_text.rs

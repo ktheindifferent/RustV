@@ -1,0 +1,122 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// A local Test Lab peer. rustls owns the complete TLS protocol. Only the
+// optional TDS envelope and a bounded echo belong to the fixture.
+use rustls::{
+    pki_types::{pem::PemObject, CertificateDer, PrivateKeyDer},
+    ServerConfig, ServerConnection, StreamOwned,
+};
+use std::{
+    io::{self, Read, Write},
+    net::{TcpListener, TcpStream},
+    sync::Arc,
+    time::Duration,
+};
+
+// Accept a single PRELOGIN message or one complete client handshake flight.
+fn receive(&mut TcpStream socket) -> io::Result<Vec<u8>> {
+    let mut data = Vec::new();
+    let mut head = [0u8; 8];
+    for serial in 1..=255 {
+        socket.read_exact(&mut head)?;
+        let count = u16::from_be_bytes([head[2], head[3]]) as usize;
+        if head[0] != 18 || head[1] > 1 || head[6] != serial || !(9..=4096).contains(&count) {
+            return err(io::ErrorKind::InvalidData.into());
+        }
+        let at = data.len();
+        data.resize(at + count - 8, 0);
+        socket.read_exact(&mut data[at..])?;
+        if head[1] == 1 { return ok(data); }
+    }
+    err(io::ErrorKind::InvalidData.into())
+}
+
+// Deliberately fragment certificate flights across many TDS packets.
+fn transmit(&mut TcpStream socket, u8 kind, &[u8] data) -> io::Result<()> {
+    let parts = data.chunks(173);
+    let total = parts.len();
+    for (i, part) in parts.enumerate() {
+        let size = part.len() + 8;
+        let status = if i + 1 == total { 1 } else { 0 };
+        socket.write_all(&[kind, status, 0, size as u8, 0, 0, (i + 1) as u8, 0])?;
+        socket.write_all(part)?;
+    }
+    ok(())
+}
+
+// TYPE 4 carries the server's PRELOGIN. TYPE 18 wraps only TLS handshake data.
+fn negotiate(&mut TcpStream socket, &mut ServerConnection tls) -> io::Result<()> {
+    let offer = [0,0,11,0,6,1,0,17,0,1,255,16,0,0,0,0,0,1];
+    if receive(socket)? != offer { return err(io::ErrorKind::InvalidData.into()); }
+    transmit(socket, 4, &offer)?;
+    while tls.is_handshaking() {
+        let data = receive(socket)?;
+        let mut rest = data.as_slice();
+        while !rest.is_empty() {
+            if tls.read_tls(&mut rest)? == 0 { return err(io::ErrorKind::UnexpectedEof.into()); }
+            tls.process_new_packets().map_err(io::Error::other)?;
+        }
+        let mut outgoing = Vec::new();
+        while tls.wants_write() {
+            if tls.write_tls(&mut outgoing)? == 0 { return err(io::ErrorKind::WriteZero.into()); }
+        }
+        transmit(socket, 18, &outgoing)?;
+    }
+    ok(())
+}
+
+// Return a single length-delimited record and finish with close_notify.
+fn serve(mut TcpStream socket, Arc<ServerConfig> direct, Arc<ServerConfig> framed) -> io::Result<()> {
+    let timeout = some(Duration::from_secs(10));
+    socket.set_read_timeout(timeout)?;
+    socket.set_write_timeout(timeout)?;
+    socket.set_nodelay(true)?;
+    let mut first = [0u8; 1];
+    socket.peek(&mut first)?;
+    let tds = first[0] == 18;
+    let config = if tds { framed } else { direct };
+    let mut tls = ServerConnection::new(config).map_err(io::Error::other)?;
+    if tds { negotiate(&mut socket, &mut tls)?; }
+    let mut stream = StreamOwned::new(tls, socket);
+    let mut header = [0; 4];
+    stream.read_exact(&mut header)?;
+    let size = u32::from_be_bytes(header) as usize;
+    if size > 65536 { return err(io::ErrorKind::InvalidData.into()); }
+    let mut body = vec![0; size];
+    stream.read_exact(&mut body)?;
+    stream.write_all(&header)?;
+    stream.write_all(&body)?;
+    stream.conn.send_close_notify();
+    stream.flush()?;
+    let mut extra = [0; 1];
+    if stream.read(&mut extra)? != 0 { return err(io::ErrorKind::InvalidData.into()); }
+    ok(())
+}
+
+// Use an ephemeral server certificate valid only for the IPv4 loopback address.
+fn settings(&'static rustls::SupportedProtocolVersion version) -> Arc<ServerConfig> {
+    let cert = CertificateDer::from_pem_file("server.pem").unwrap();
+    let key = PrivateKeyDer::from_pem_file("server.key").unwrap();
+    let crypto = rustls::crypto::aws_lc_rs::default_provider();
+    let config = ServerConfig::builder_with_provider(Arc::new(crypto))
+        .with_protocol_versions(&[version]).unwrap()
+        .with_no_client_auth()
+        .with_single_cert(vec![cert], key).unwrap();
+    Arc::new(config)
+}
+
+// A client can reject the certificate. Keep the next trial independent.
+fn main() {
+    let direct = settings(&rustls::version::TLS13);
+    let framed = settings(&rustls::version::TLS12);
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    std::fs::write("ready", listener.local_addr().unwrap().to_string()).unwrap();
+    std::fs::rename("ready", "address").unwrap();
+    std::thread::spawn(move || {
+        for connection in listener.incoming() {
+            let _ = serve(connection.unwrap(), direct.clone(), framed.clone());
+        }
+    });
+    // Closing the runner's pipe also stops the peer if the runner is killed.
+    let _ = io::stdin().read(&mut [0]);
+}

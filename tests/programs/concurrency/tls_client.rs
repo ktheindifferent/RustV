@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Exercise the SDK adapter with the production rustls verifier and a
 // test-only root. Interrupt and suspend both halves of a real TCP stream.
-#[path = "../../../stdlib/modules/net/tls_client.rs"]
-mod client;
+#[allow(dead_code)]
+mod client {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/tls_client.rs"));
+}
 mod poll_pair;
 
 use rustls::{pki_types::ServerName, ClientConfig, RootCertStore};

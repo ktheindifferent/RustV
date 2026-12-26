@@ -1593,8 +1593,18 @@ transaction or report success while the transaction is still open.
 The [TCP checks](../tests/contracts/stdlib/net.rv) verify that old handles
 stay closed after a failed upgrade.
 
+[Local TLS trials](../tests/contracts/stdlib/net_tls.rv) require the OpenSSL
+command to create a one-day test certificate. The runner starts a
+[RustV server](../tests/contracts/tls_peer.rv) on IPv4 loopback, gives the
+client a disposable trust anchor and removes the files after the batch.
+It leaves the machine's trust settings alone. Tests exchange up to 64 KiB
+over direct TLS 1.3 and the TDS 7.4 handshake with TLS 1.2, reject a wrong
+name or unknown issuer, and read the final frame after closing the writer.
+The two native RustV socket adapters have per-trial function probes. Their
+lowering supplies no line or branch counters, so those totals exclude them.
+
 ```sh
-python3 tools/contracts.py stdlib.net stdlib.net_lifetime stdlib.tls_io stdlib.db stdlib.mysql stdlib.postgres --stage 2 --sdk-coverage --timeout 2400
+python3 tools/contracts.py stdlib.net stdlib.net_lifetime stdlib.tls_io stdlib.net_tls stdlib.net_tds stdlib.tds_session stdlib.db stdlib.mysql stdlib.postgres stdlib.mssql --stage 2 --sdk-coverage --timeout 2400
 ```
 
 Run the [optional database checks](../tests/stages/database/) separately
@@ -1671,6 +1681,12 @@ python3 tools/contracts.py stdlib.mysql --stage 2 --seed 1190137 --cases 512
 
 The [SQL Server tests](../tests/contracts/stdlib/mssql.rv) build TDS packets
 and check decoded numbers, null cells, UTF-16 values and packet order.
+The [negotiation tests](../tests/contracts/stdlib/net_tds.rv) simulate PRELOGIN
+directories and fragmented TLS flights. A refusing loopback peer checks that
+no LOGIN7 follows a failed upgrade. The [session tests](../tests/contracts/stdlib/tds_session.rv)
+check UTF-16 login offsets, acknowledgements, transaction changes and socket reads.
+Use [the opt-in database fixtures](../tests/stages/database/) to test a real
+certificate, parameter binding, large values, commit and rollback.
 Replay input 0 of `test_mssql_table_limits` for 1,024 columns and
 262,144 cells, or input 1 for 65,536 rows. Both cases try one extra row.
 Input 0 of `test_mssql_envelope_limits` checks the 32,768-packet and
@@ -1681,7 +1697,7 @@ A separate local peer must receive data before closing the connection.
 The API must return exactly `SQL API transport failed`.
 
 ```sh
-python3 tools/contracts.py stdlib.mssql --stage 2 --seed 1176137 --cases 256 --sdk-coverage --timeout 1200
+python3 tools/contracts.py stdlib.mssql stdlib.net_tds stdlib.tds_session --stage 2 --seed 1176137 --cases 256 --sdk-coverage --timeout 1200
 ```
 
 ## Check HTTP response boundaries

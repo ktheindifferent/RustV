@@ -7,50 +7,89 @@ use std encoding;
 use std math;
 use std text;
 
-struct _TdsField(text label, int kind, int width, int prefix);
+struct _TdsField(text label, int kind, int width, int prefix,
+                 int precision, int scale, int page);
 
 // Fail before any offset arithmetic involving a server-supplied width.
 fn _number(bytes data, int at, int width) -> result<int> {
     option_ok_or(encoding.read_uint_le(data, at, width), "truncated TDS integer")
 }
 
-// Decode only complete UTF-16 sequences and never substitute characters.
+// Decode only complete UTF-16 sequences. The decoder's budget counts UTF-8
+// bytes. A BMP code point can need three bytes for one two-byte unit. A
+// surrogate pair needs only four bytes for the two units combined.
 fn _string(bytes data, int at, int width) -> result<text> {
     if width % 2 != 0 || at > buf.len(data) || width > buf.len(data) - at { return err("truncated TDS string"); }
-    option_ok_or(encoding.decode_utf16(data[at..at + width], true, width), "invalid TDS UTF-16")
+    option_ok_or(encoding.decode_utf16(data[at..at + width], true, width / 2 * 3), "invalid TDS UTF-16")
 }
 
 // UserType and Flags occupy six bytes in TDS 7.4. Reject encrypted or
-// large-value columns whose extra metadata is not part of this codec.
+// malformed columns before advancing into row data.
 fn _metadata(bytes data, int at) -> result<(_TdsField, int)> {
     let flags = _number(data, at + 4, 2)?;
     if (flags & 0x800) != 0 { return err("unsupported encrypted TDS column"); }
     let kind = _number(data, at + 6, 1)?;
     let mut pos = at + 7;
     let mut prefix = 0;
+    let mut precision = 0;
+    let mut scale = 0;
+    let mut page = 0;
     let mut width = match kind {
-        48 { 1 } 50 { 1 } 52 { 2 } 56 { 4 } 59 { 4 } 62 { 8 } 127 { 8 }
+        48 { 1 } 50 { 1 } 52 { 2 } 56 { 4 } 58 { 4 } 59 { 4 }
+        60 { 8 } 61 { 8 } 62 { 8 } 122 { 4 } 127 { 8 }
         _ { 0 }
     };
-    if kind == 38 || kind == 104 || kind == 109 {
+    if kind == 38 || kind == 104 || kind == 109 || kind == 110 || kind == 111 {
         width = _number(data, pos, 1)?;
-        if !list_contains([1, 2, 4, 8], width) || (kind == 104 && width != 1) || (kind == 109 && width < 4) {
+        if !list_contains([1, 2, 4, 8], width) || (kind == 104 && width != 1) || (kind >= 109 && width < 4) {
             return err("invalid TDS numeric width");
         }
         pos += 1;
         prefix = 1;
-    } else if kind == 231 || kind == 239 || kind == 165 || kind == 173 {
+    } else if kind == 36 {
+        width = _number(data,pos,1)?;
+        if width != 16 { return err("invalid TDS uniqueidentifier width"); }
+        pos += 1;
+        prefix = 1;
+    } else if kind == 106 || kind == 108 {
+        width = _number(data,pos,1)?;
+        precision = _number(data,pos+1,1)?;
+        scale = _number(data,pos+2,1)?;
+        if width == 0 || width != _decimal_width(precision) || scale > precision {
+            return err("invalid TDS decimal metadata");
+        }
+        pos += 3;
+        prefix = 1;
+    } else if kind >= 40 && kind <= 43 {
+        width = 3;
+        if kind != 40 {
+            scale = _number(data,pos,1)?;
+            if scale > 7 { return err("invalid TDS time scale"); }
+            width = _time_width(scale);
+            if kind == 42 { width += 3; }
+            if kind == 43 { width += 5; }
+            pos += 1;
+        }
+        prefix = 1;
+    } else if kind == 231 || kind == 239 || kind == 165 || kind == 173 || kind == 167 || kind == 175 {
         width = _number(data, pos, 2)?;
-        if width > 8000 || ((kind == 231 || kind == 239) && width % 2 != 0) {
+        let large = width == 65535 && (kind == 231 || kind == 165 || kind == 167);
+        if !large && (width > 8000 || ((kind == 231 || kind == 239) && width % 2 != 0)) {
             return err("unsupported TDS field width");
         }
         pos += 2;
-        if kind == 231 || kind == 239 { pos += 5; }
-        prefix = 2;
+        if kind == 167 || kind == 175 {
+            let locale = _number(data,pos,4)?;
+            let sort = _number(data,pos+4,1)?;
+            if (locale & 0x4000000) != 0 { page = 65001; }
+            else if (locale & 0xfffff) == 1033 && (sort == 0 || sort == 52) { page = 1252; }
+        }
+        if kind == 231 || kind == 239 || kind == 167 || kind == 175 { pos += 5; }
+        prefix = if large { 8 } else { 2 };
     } else if width == 0 { return err("unsupported TDS column type"); }
     let length = 2 * _number(data, pos, 1)?;
     let name = _string(data, pos + 1, length)?;
-    ok((_TdsField(name, kind, width, prefix), pos + 1 + length))
+    ok((_TdsField(name, kind, width, prefix, precision, scale, page), pos + 1 + length))
 }
 
 // Only TINYINT is unsigned. Finite decimal formatting keeps text results
@@ -80,6 +119,11 @@ fn _numeric(int value, int bytes, int kind) -> result<text> {
 // The nullable numeric length zero and character length 0xffff represent
 // NULL. A zero-length NVARCHAR is an ordinary empty string.
 fn _cell_value(bytes data, int at, _TdsField field) -> result<(option<text>, int)> {
+    if field.prefix == 8 {
+        let (payload,next) = _plp(data,at)?;
+        let some(raw) = payload else { return ok((none(),next)); };
+        return ok((some(_variable_value(raw,field)?),next));
+    }
     let mut width = field.width;
     let pos = at + field.prefix;
     if field.prefix > 0 {
@@ -92,9 +136,17 @@ fn _cell_value(bytes data, int at, _TdsField field) -> result<(option<text>, int
         }
     }
     if pos > buf.len(data) || width > buf.len(data) - pos { return err("short TDS row"); }
-    let value = if field.kind == 231 || field.kind == 239 { _string(data, pos, width)? }
-        else if field.kind == 165 || field.kind == 173 { "0x" + encoding.hex(data[pos..pos + width]) }
-        else { _numeric(_number(data, pos, width)?, width, field.kind)? };
+    let value = if field.prefix == 2 { _variable_value(data[pos..pos + width],field)? }
+        else if field.kind == 36 { _guid(data[pos..pos + width])? }
+        else if field.kind == 60 || field.kind == 110 || field.kind == 122 {
+            _money(data[pos..pos + width])?
+        } else if field.kind == 58 || field.kind == 61 || field.kind == 111 {
+            _legacy_datetime(data[pos..pos + width])?
+        } else if field.kind == 106 || field.kind == 108 {
+            _decimal_cell(data[pos..pos + width],field.precision,field.scale)?
+        } else if field.kind >= 40 && field.kind <= 43 {
+            _temporal(data[pos..pos + width],field.kind,field.scale)?
+        } else { _numeric(_number(data,pos,width)?,width,field.kind)? };
     ok((some(value), pos + width))
 }
 

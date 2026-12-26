@@ -1,0 +1,114 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Opt-in SQL Server fixture. Use a dedicated, disposable database with a
+// dbo.sample table, a localhost-only test certificate and a limited user.
+use std db;
+use std dotenv;
+use std fs;
+use std mssql;
+use std net;
+use std text;
+
+// Exercise the private CA, host check and SQL authentication separately.
+fn main() -> result<unit> {
+    let files = args();
+    if list_len(files) != 2 { return err("expected a test settings file and a localhost test CA"); }
+    let settings = dotenv.load(files[0])?;
+    let port = parse_int(option_unwrap_or(map_get(settings,"DB_PORT"),""))?;
+    let user = option_unwrap_or(map_get(settings,"DB_USER"),"");
+    let database = option_unwrap_or(map_get(settings,"DB_NAME"),"");
+    let some(password) = map_get(settings,"DB_PASSWORD") else { return err("missing password"); };
+    let ca = fs.read_regular_bounded(files[1],65536)?;
+    let valid = db.remote("localhost",port,user,database,30000,some(ca))?;
+    let wrong = db.remote("127.0.0.1",port,user,database,30000,some(ca))?;
+    let unknown = db.remote("localhost",port,user,database,30000,none())?;
+    for target in [wrong,unknown] {
+        let err(issue) = mssql.connect_tls(target,password) else { return err("accepted invalid certificate"); };
+        if issue != "TLS handshake or certificate verification failed" { return err("expected certificate error"); }
+    }
+    let stream = mssql.connect_tls(valid,password)?;
+    let sample = "O'Brien 猫 🌿";
+    let first = db.statement("SELECT @p1 AS label, @p2 AS absent, @p3 AS blank",
+                             [some(sample),none(),some("")])?;
+    let reply = mssql.execute(stream,first,10000)?;
+    if db.cell(reply,0,"label")? != some(sample) || db.cell(reply,0,"absent")? != none() ||
+       db.cell(reply,0,"blank")? != some("") { return err("SQL Server bound values"); }
+    typed_values(stream)?;
+    legacy_values(stream)?;
+    let mut long = text.repeat("森林",1999);
+    text_append(long,"🌿");
+    let large = db.statement("SELECT CONVERT(nvarchar(max),@p1) + @p1 AS note",[some(long)])?;
+    if db.scalar(mssql.execute(stream,large,30000)?)? != some(long+long) {
+        return err("SQL Server fragmented RPC or MAX response");
+    }
+    mssql.close(stream);
+    if !is_err(mssql.execute(stream,first,1000)) { return err("closed session still usable"); }
+    transaction(valid,password,sample)?;
+    print("SQL Server TLS, login, reuse, typed values, MAX, CRUD, commit and rollback passed");
+    ok(())
+}
+
+// Preserve every decimal digit and the supplied offset across midnight.
+fn typed_values(net.Connection stream) -> result<unit> {
+    let sql = "SELECT CAST(-1234567890123456789012345678901234.5678 AS decimal(38,4)) AS amount, " +
+              "CAST('0001-01-01' AS date) AS early, CAST('23:59:59.1234567' AS time(7)) AS tick, " +
+              "CAST('2024-02-29T23:25:40.9999999-08:00' AS datetimeoffset(7)) AS localtime, " +
+              "CAST('98888007-a6d4-4455-bff1-0213f36aadce' AS uniqueidentifier) AS id, " +
+              "CAST(0xABCD AS varbinary(max)) AS raw, CAST(N'café' AS varchar(25)) AS label";
+    let table = mssql.execute(stream,db.statement(sql,[])?,10000)?;
+    for (field,expected) in [("amount","-1234567890123456789012345678901234.5678"),("early","0001-01-01"),
+        ("tick","23:59:59.1234567"),("localtime","2024-02-29T23:25:40.9999999-08:00"),
+        ("id","98888007-a6d4-4455-bff1-0213f36aadce"),("raw","0xabcd"),("label","café")] {
+        if db.cell(table,0,field)? != some(expected) { return err("SQL Server field " + field); }
+    }
+    ok(())
+}
+
+// Ask the server for both the binary value and its formatted equivalent.
+// This exercises all 300 clock fractions and every minute of the last
+// SMALLDATETIME day. Currency values cross zero and multiple high words.
+fn legacy_values(net.Connection stream) -> result<unit> {
+    let sql = "WITH ticks(n) AS (SELECT 0 UNION ALL SELECT n+1 FROM ticks WHERE n < 1439), " +
+              "examples AS (SELECT " +
+              "DATEADD(millisecond, (n % 300 * 10 + 1) / 3, CAST('18991231' AS datetime)) AS d, " +
+              "DATEADD(minute, n, CAST('20790606' AS smalldatetime)) AS m, " +
+              "CAST((n - 720) * 1000000000.1234 AS money) AS a, " +
+              "CAST((n - 720) * 100.1234 AS smallmoney) AS b FROM ticks) " +
+              "SELECT d, m, a, b, " +
+              "STUFF(CONVERT(char(23), d, 121),11,1,'T') AS refd, " +
+              "STUFF(CONVERT(char(19), m, 120),11,1,'T') AS refm, " +
+              "CONVERT(varchar(32), a, 2) AS refa, CONVERT(varchar(32), b, 2) AS refb " +
+              "FROM examples OPTION (MAXRECURSION 1440)";
+    let table = mssql.execute(stream,db.statement(sql,[])?,30000)?;
+    if list_len(table.rows) != 1440 { return err("missing SQL Server time cases"); }
+    for row in table.rows {
+        if list_len(row) != 8 { return err("unexpected SQL Server reference columns"); }
+        for i in 0..4 {
+            if row[i] == none() || row[i] != row[i+4] {
+                return err("SQL Server reference mismatch at column " + int_text(i));
+            }
+        }
+    }
+    ok(())
+}
+
+// Start with a failed batch. On the next connection there must be no row.
+// A second batch changes and removes its own row before committing.
+fn transaction(db.Remote target, text password, text sample) -> result<unit> {
+    let kind = db.Dialect::SqlServer;
+    let insert = db.insert_row(kind,"sample",["id","label"],[some("51403"),some(sample)])?;
+    let select = db.select_by(kind,"sample",["label"],"id","51403")?;
+    let change = db.update_by(kind,"sample",["label"],[none()],"id","51403")?;
+    let remove = db.delete_by(kind,"sample","id","51403")?;
+    let err(issue) = mssql.transaction_tls(target,password,[insert,insert]) else {
+        return err("SQL Server duplicate key accepted");
+    };
+    if issue != "SQL Server rejected the request" { return err("unexpected SQL Server failure"); }
+    let check = mssql.query_tls(target,password,select)?;
+    if list_len(check.rows) != 0 { return err("SQL Server rollback"); }
+    let tables = mssql.transaction_tls(target,password,[insert,select,change,select,remove,select])?;
+    if list_len(tables) != 6 || tables[0].affected != 1 || db.scalar(tables[1])? != some(sample) ||
+       db.scalar(tables[3])? != none() || tables[4].affected != 1 || list_len(tables[5].rows) != 0 {
+        return err("SQL Server transaction");
+    }
+    ok(())
+}

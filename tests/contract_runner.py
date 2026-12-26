@@ -32,6 +32,7 @@ for inputs in inputs_by_suite.values():
 for suite_name, required in {
     "stdlib.math_f32": {"core/math/angles.rv", "core/math/elementary.rv"},
     "compiler.operations": {"compiler/operations.rv"},
+    "stdlib.net_tls": {"tests/contracts/tls_peer.rv"},
     "stdlib.io_frame": {"core/io/io_frame.rv", "core/io/io.rv"},
     "stdlib.playback": {"tests/contracts/playback_host.rv"},
     "stdlib.tree_walk": {"core/fs/tree_walk.rv", "tests/contracts/tree_host.rv"},
@@ -65,6 +66,39 @@ assert contract_kernels.source_hits(contracts.ROOT, partial) == {
     "core/native/native_checksum.rv/adler32", "core/compression/checksum.rv/crc32_append",
 }
 outputs = {output.name: sources for output, sources in contract_coverage.inputs()}
+assert outputs["hash_compare.rs"] == ["stdlib/modules/hash/hash_compare.rv"]
+assert outputs["net_host.rs"] == ["stdlib/modules/net/net_host.rv"]
+assert outputs["tls_client.rs"] == ["stdlib/modules/net/tls_client.rv"]
+# Method names repeat across callback implementations. Lowering changes
+# parameter order but must preserve each qualified method and its body.
+native = """use rust native;
+// fn misleading() { }
+impl<T: Read> Action<(u8,), T>
+    for Source<T>
+{
+    async fn rv_invoke(&mut self, u8 n) -> result<T, text> {
+        log("}");
+        self.get(n)
+    }
+}
+impl Action<(u8,), usize> for Count {
+    async fn rv_invoke(&mut self, u8 n) -> result<usize, text> { ok(0) }
+}
+pub(super) async fn process<T: Read>(&mut [u8; 4] data) -> T { load(data) }
+"""
+native_names = {name: "stdlib/modules/test.rv/" + name for name in
+                ("Source.rv_invoke", "Count.rv_invoke", "process")}
+lowered = native.split("\n", 1)[1].replace("u8 n", "n: u8").replace("&mut [u8; 4] data", "data: &mut [u8; 4]")
+assert [name for name, _, _ in contract_coverage.native_functions(native)] == list(native_names)
+probed = contract_coverage.instrument_native(lowered, native_names)
+assert all(probed.count(contract_coverage.MARK + key + '"') == 1 for key in native_names.values())
+for bad in (lowered.replace("Count", "Source"), lowered.replace("process", "other")):
+    try:
+        contract_coverage.instrument_native(bad, native_names)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("accepted duplicate or stale native methods")
 for target, group in contract_coverage.CODEC_MODULES.items():
     assert outputs[target] == [contracts.CORE_PATHS[stem] for stem in group]
     suite, = contracts.select(report["suites"], ["kernel." + Path(target).stem])

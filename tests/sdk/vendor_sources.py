@@ -45,6 +45,12 @@ with tempfile.TemporaryDirectory() as td:
     # may be reached through /var while Cargo reports /private/var.
     build = Path(td).resolve()
     listed = list(vendor_sdk.inventory())
+    # Native verification shares AWS-LC. All three browser builds must
+    # retain the same comparison provider in the offline mirror.
+    assert "constant_time_eq" not in {p["name"] for p in vendor_sdk.packages(ROOT / "stdlib")}
+    browser = [[(p["version"], p["checksum"]) for p in vendor_sdk.packages(ROOT / path)
+                if p["name"] == "constant_time_eq"] for path in ("playground", "web", "web/console")]
+    assert len(browser[0]) == 1 and browser[0] == browser[1] == browser[2], browser
     assert vendor_sdk.graphics_pins(vendor_sdk.GRAPHICS) == vendor_sdk.GRAPHICS.read_bytes()
     # Detached checkout builds accept only an immutable commit identity.
     for value in ("HEAD", "0" * 39, "A" * 40, "0" * 40 + ":src", "--all"):

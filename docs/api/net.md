@@ -95,6 +95,38 @@ Pass an idle TCP connection, the expected DNS name or IP address, an optional tr
 
 The call consumes the plaintext connection, including its aliases, even if verification fails. Never continue on the old handle. Use the returned connection for all later TCP reads, writes and close operations. Overlapping I/O, unread data buffered by the SDK or a second upgrade can cause a failure.
 
+## Start a SQL Server connection
+
+The example uses an invalid timeout to exercise the boundary on loopback
+without credentials or an external server.
+
+```rustv
+use std net;
+
+fn main() -> result<unit> {
+    let listener = net.tcp_listen("127.0.0.1:0")?;
+    let client = net.tcp_connect(listener.address, 5000)?;
+    let refused = is_err(net.tcp_start_tds_tls(client, "localhost", none(), 0));
+    net.listener_close(listener);
+    if refused { print("invalid timeout"); }
+    ok(())
+}
+```
+
+```text
+invalid timeout
+```
+
+### `net.tcp_start_tds_tls`
+
+Upgrade an idle TCP connection to a SQL Server TDS 7.x connection with
+full-session TLS. Supply the same server name, trust anchor and timeout
+as for `net.tcp_start_tls`. The upgrade consumes every plaintext alias on
+success or failure. RustV sends a PRELOGIN offer and handles the framed TLS
+exchange within one deadline. The result is ready for LOGIN7 and has no
+database login yet. Prefer [`mssql.connect_tls`](mssql.md#query-sql-server-directly)
+for SQL queries.
+
 ## Exchange datagrams
 
 Each UDP datagram retains its boundary and the sender's address. Try sending two short messages to the same socket. They can arrive out of order or be lost, so the receiver always has a time limit.

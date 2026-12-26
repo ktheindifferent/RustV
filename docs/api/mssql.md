@@ -1,6 +1,93 @@
 # Access SQL Server
 
-Use `std mssql` with [Microsoft Data API builder](https://learn.microsoft.com/en-us/azure/data-api-builder/concept/rest/overview) for SQL Server or Azure SQL. It requires a configured REST service. The module also provides a separate [TDS packet codec](#work-with-an-authenticated-tds-session) for applications that already own a database session.
+Connect directly with SQL Server authentication and TDS 7.4 over verified TLS.
+For HTTP services, use [Microsoft Data API builder](https://learn.microsoft.com/en-us/azure/data-api-builder/concept/rest/overview)
+with SQL Server or Azure SQL. Both paths require the full SDK. If you already own a
+database connection, you can use the [TDS packet codec](#work-with-an-authenticated-tds-session).
+
+## Query SQL Server directly
+
+Use [project settings](../databases.md#connect-with-verified-tls) for the address,
+trust anchor and password. Bind each value separately. The example prepares a query
+offline. Call `lookup`, `on_session` or `save_and_read` with your own endpoint and
+password to use a server.
+
+```rustv
+use std db;
+use std mssql;
+
+fn book(text id) -> result<db.Statement> {
+    db.select_by(db.Dialect::SqlServer, "books", ["title"], "id", id)
+}
+
+fn lookup(db.Remote server, text password, text id) -> result<db.Table> {
+    mssql.query_tls(server, password, book(id)?)
+}
+
+fn on_session(db.Remote server, text password, text id) -> result<db.Table> {
+    let query = book(id)?;
+    let stream = mssql.connect_tls(server, password)?;
+    let answer = mssql.execute(stream, query, 10000);
+    mssql.close(stream);
+    answer
+}
+
+fn save_and_read(db.Remote server, text password, text id, text title)
+        -> result<list<db.Table>> {
+    let edit = db.update_by(db.Dialect::SqlServer, "books", ["title"], [some(title)], "id", id)?;
+    mssql.transaction_tls(server, password, [edit, book(id)?])
+}
+
+fn main() -> result<unit> {
+    let query = book("7")?;
+    print(query.sql);
+    ok(())
+}
+```
+
+```text
+SELECT [title] FROM [books] WHERE [id] = @p1
+```
+
+### `mssql.query_tls`
+
+Connect, bind one statement, read its result and disconnect under the timeout
+in [`db.remote`](db.md#choose-a-tls-endpoint). Send up to 128 nullable text parameters
+named `@p1` through `@p128`. SQL text and each value have a limit of 4000 UTF-16
+code units. Use explicit SQL casts for other parameter types.
+
+### `mssql.connect_tls`
+
+Open a reusable connection with SQL Server authentication. The driver asks for
+full-session encryption during [PRELOGIN](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-tds/60f56408-0188-4cd5-8b90-25c6f2423868).
+It verifies the certificate chain and name before sending [LOGIN7](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-tds/773a62b6-ee89-4c02-9e5e-344882630aac).
+Provide a nonempty password and a server name of at most 128 UTF-16 units each.
+The driver requires 4096-byte packets, one active request, and a successful login
+to the requested database. It rejects redirection, login-only encryption and
+version changes. Windows integrated authentication, federated login and strict
+TDS 8.0 are outside this interface.
+
+### `mssql.execute`
+
+Use a connection from `mssql.connect_tls`. Wait for each result before starting
+the next request, including through copies of the same handle. Pass a timeout
+of 1 through 300000 milliseconds. A protocol failure or incomplete response
+closes the connection. Use [`db.cell`](db.md) to distinguish SQL NULL from
+a missing row or column. See [result types](#work-with-an-authenticated-tds-session) for conversion rules.
+
+### `mssql.close`
+
+Close an idle connection and invalidate all its copies. The example stores the
+result before closing so an error also reaches the cleanup path.
+
+### `mssql.transaction_tls`
+
+Run 1 through 128 statements on a new connection. Each RPC includes the
+transaction descriptor returned by SQL Server. Use statements that support
+transactions and leave transaction control to the driver. It checks every
+response and the aggregate result budget before sending COMMIT. On an earlier
+failure it disconnects to abandon the transaction. A lost COMMIT reply leaves
+the outcome uncertain. Check the database before retrying.
 
 ## Read a page and continue
 
@@ -135,4 +222,23 @@ Encode [TDS 7.4](https://learn.microsoft.com/en-us/openspecs/windows_protocols/m
 
 ### `mssql.reply`
 
-Check the order, session ID, lengths and end marker of a complete response, up to 16 MiB in 32768 packets. Decode at most one row set with integer, bit, finite floating-point, bounded Unicode or bounded binary fields. Binary values use hexadecimal. Errors, unsupported tokens or field types, missing completion and trailing data fail.
+Check packet order, session ID, lengths and final completion. Accept up to 16 MiB
+in 32768 packets, 1024 columns, 65536 rows and 262144 cells in one result set.
+Return nullable text values. Errors, unsupported types, incomplete data and
+extra result sets fail.
+
+| SQL Server type | Result |
+| --- | --- |
+| Integer, bit, finite real and float | Decimal text. Bits are `0` or `1`. |
+| Decimal and numeric | Up to 38 significant digits with the declared scale, including trailing zeros. |
+| Money and smallmoney | Exact signed decimal with four fractional digits. |
+| Datetime and smalldatetime | Date and time separated by `T`. Datetime uses the nearest millisecond. Smalldatetime has whole minutes and displays zero seconds. |
+| Date, time, datetime2 and datetimeoffset | ISO calendar date or clock with the declared fractional precision. A combined value uses `T`. The local offset is retained. |
+| Uniqueidentifier | Lowercase hexadecimal groups separated by hyphens. |
+| Binary and varbinary | Hexadecimal prefixed by `0x`. |
+| Nchar and nvarchar | Strict Unicode, including surrogate pairs split across packets. |
+| Char and varchar | Explicit UTF-8 or US English Windows-1252 with sort ID 0 or 52. Other collations require ASCII. |
+
+`nvarchar(max)`, `varchar(max)` and `varbinary(max)` may contain up to 32768 chunks
+per value within the same response budget. An empty value and SQL NULL remain
+distinct. Cast other server types to a supported type in the query.

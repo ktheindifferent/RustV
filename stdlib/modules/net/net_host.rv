@@ -1,0 +1,297 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Native socket primitives. A shared RustV slot owns each connection.
+// Hold its read or write lock across a complete operation.
+pub(super) use super::websocket::{
+    rv_ws_disconnect, rv_ws_handshake, rv_ws_headers, rv_ws_next, rv_ws_open, rv_ws_rejection,
+    rv_ws_request, rv_ws_response, rv_ws_send, rv_ws_validate,
+};
+use super::{
+    protocol::{rv__Endpoint as Endpoint, rv__Handshake as Operation, rv__TcpPart as Part},
+    *,
+};
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddrV6};
+use tokio::io::AsyncWriteExt;
+
+// Convert validated IPv4 or IPv6 octets, port and scope to the host socket type.
+pub(super) fn address(Endpoint value) -> result<SocketAddr, text> {
+    let port = u16::try_from(value.p_port).map_err(error)?;
+    let bytes = value.p_address.as_ref();
+    if let ok(v4) = <[u8; 4]>::try_from(bytes) {
+        ok(SocketAddr::new(Ipv4Addr::from(v4).into(), port))
+    } else {
+        let v6 = <[u8; 16]>::try_from(bytes).map_err(error)?;
+        let scope = u32::try_from(value.p_scope).map_err(error)?;
+        ok(SocketAddrV6::new(Ipv6Addr::from(v6), port, 0, scope).into())
+    }
+}
+
+// Resolve the host within the requested timeout and retain the resolver's order.
+pub(super) async fn rv_lookup(
+    text name,
+    int port,
+    int ms,
+) -> result<option<RvList<text>>, text> {
+    let port = u16::try_from(port).map_err(error)?;
+    let ok(result) = timeout(
+        Duration::from_millis(ms),
+        lookup_host((name.as_str(), port)),
+    )
+    .await
+    else {
+        return ok(none());
+    };
+    let addresses = result
+        .map_err(error)?
+        .map(|addr| addr.to_string())
+        .collect();
+    ok(some(RvList::from_vec(addresses)))
+}
+
+// Bind a TCP listener and report the actual port, including an ephemeral one.
+pub(super) async fn rv_listen(Endpoint bind) -> result<Listener, text> {
+    let socket = await_rust(TcpListener::bind(address(bind)?)).map_err(error)?;
+    let local = socket.local_addr().map_err(error)?;
+    ok(Listener {
+        p_address: local.to_string(),
+        p_port: u64::from(local.port()),
+        inner: await_rust(Shared::new(socket)),
+    })
+}
+
+// Carry the operation, kind and safe detail into a structured network error.
+pub(super) async fn rv_issue(text operation, text kind, text detail) -> Error {
+    Error::failure(&operation, &kind, detail)
+}
+
+// Return none on timeout. Keep host connection failures distinct from timeouts.
+pub(super) async fn rv_connect(text name, int ms) -> result<option<Connection>, Error> {
+    let result = await_rust(timeout(Duration::from_millis(ms), TcpStream::connect(name)));
+    let ok(stream) = result else {
+        return ok(none());
+    };
+    let socket = stream.map_err(|e| Error::native("connect TCP", e))?;
+    connection(socket)
+        .await
+        .map(Some)
+        .map_err(|e| Error::native("connect TCP", e))
+}
+
+// This callback owns the verified session and its socket throughout the
+// handshake. RustV decides framing, lengths and when to read or write.
+// No TLS session or plaintext handle is exposed to application callbacks.
+struct Negotiation<T> {
+    T socket,
+    rustls::ClientConnection session,
+}
+
+type Flight = (Arc<[u8]>, bool);
+
+impl<T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin> rustv_std::RvAction<(Operation,), result<Flight, text>>
+    for Negotiation<T>
+{
+    // Run one TLS handshake operation while the retiring slot owns the socket.
+    async fn rv_invoke(&mut self, (op,): (Operation,)) -> result<Flight, text> {
+        match op {
+            Operation::v_Send(wire) => {
+                await_rust(self.socket.write_all(&wire)).map_err(error)?;
+                await_rust(self.socket.flush()).map_err(error)?;
+                ok((Arc::from([]), false))
+            }
+            Operation::v_Receive(size) => {
+                let mut data = list![0; size as usize];
+                await_rust(self.socket.read_exact(&mut data)).map_err(error)?;
+                ok((data.into(), false))
+            }
+            Operation::v_Exchange(data) => {
+                let mut input = &data[..];
+                let mut out = Vec::new();
+                while !is_empty(input) {
+                    if self.session.read_tls(&mut input).map_err(error)? == 0 {
+                        return err("incomplete TLS handshake".into());
+                    }
+                    let state = self.session.process_new_packets()
+                        .map_err(|_| "TLS handshake or certificate verification failed")?;
+                    if state.peer_has_closed() || state.plaintext_bytes_to_read() != 0 {
+                        return err("unexpected application data during TLS handshake".into());
+                    }
+                }
+                while self.session.wants_write() {
+                    if self.session.write_tls(&mut out).map_err(error)? == 0 {
+                        return err("incomplete TLS handshake".into());
+                    }
+                }
+                ok((out.into(), !self.session.is_handshaking()))
+            }
+        }
+    }
+}
+
+// The original slot has already been retired when a TLS byte is written.
+// Do not proceed if an old operation still owns the socket or buffered input.
+pub(super) async fn rv_secure(
+    Connection stream,
+    text hostname,
+    option<Arc<[u8]>> authority,
+    int ms,
+    bool framed,
+) -> result<Connection, text> {
+    let socket = ok_or(await_rust(protocol::rv__claim(stream.inner.state)), "socket closed")?;
+    let duplex = Arc::try_unwrap(socket).map_err(|_| "TLS requires an idle connection")?;
+    let input = duplex.input.into_inner();
+    if duplex.secure || !is_empty(input.pending) {
+        return err("TLS requires a fresh plaintext boundary".into());
+    }
+    let name = rustls::pki_types::ServerName::try_from(hostname)
+        .map_err(|_| "invalid TLS server name")?;
+    let config = websocket::tls(authority)?;
+    let socket = tokio::io::join(input.half, duplex.output.into_inner());
+    let tls = await_rust(deadline(ms, async {
+        if framed {
+            let session = rustls::ClientConnection::new(config, name).map_err(error)?;
+            let mut transport = Negotiation { socket, session };
+            await_rust(protocol::rv__framed_handshake(&mut transport))?;
+            return crate::tls_client::authenticated(transport.session, transport.socket);
+        }
+        await_rust(crate::tls_client::connect(config, name, socket))
+            .map_err(|_| "TLS handshake or certificate verification failed".to_owned())
+    }))?;
+    let (reader, writer) = tokio::io::split(tls);
+    ok(Connection {
+        p_address: stream.p_address,
+        p_peer: stream.p_peer,
+        inner: await_rust(Shared::new(Duplex {
+            input: Mutex::new(Input { half: Box::new(reader), pending: Default::default() }),
+            output: Mutex::new(Box::new(writer)),
+            secure: true,
+        })),
+    })
+}
+
+// Drain queued bytes first, then read at most the requested number from the socket.
+pub(super) async fn rv_read_some(
+    Connection stream,
+    int size,
+    int ms,
+) -> result<option<Arc<[u8]>>, Error> {
+    stream
+        .inner
+        .wait_with(
+            ms,
+            |socket| async move {
+                let mut input = await_rust(socket.input.lock());
+                let pending = len(input.pending) as int;
+                if let some(n) = await_rust(protocol::rv__tcp_buffered(pending, size)) {
+                    return ok(input.take(n as usize));
+                }
+                let mut buf = list![0; size as usize];
+                let count = input
+                    .half
+                    .read(&mut buf)
+                    .await
+                    .map_err(|e| Error::native("read TCP", e))?;
+                ok(Arc::from(&buf[..count]))
+            },
+            || Error::failure("read TCP", "closed", "socket closed"),
+        )
+        .await
+}
+
+impl rustv_std::RvAction<(Part,), result<Arc<[u8]>, text>> for Input {
+    // Read into the pending queue first and consume bytes only on a complete request.
+    async fn rv_invoke(&mut self, (part,): (Part,)) -> result<Arc<[u8]>, text> {
+        match part {
+            Part::v_Inspect(count) => {
+                await_rust(self.fill(count))?;
+                ok(self.pending.iter().take(count as usize).copied().collect())
+            }
+            Part::v_Take(offset, count) => {
+                await_rust(self.fill(offset + count))?;
+                self.pending.drain(..offset as usize);
+                ok(self.take(count as usize))
+            }
+        }
+    }
+}
+
+// Keep the read lock across the full framed or exact-length receive.
+pub(super) async fn rv_receive(
+    Connection stream,
+    bool framed,
+    int size,
+    int ms,
+) -> result<option<Arc<[u8]>>, text> {
+    stream
+        .inner
+        .wait(ms, |socket| async move {
+            let mut input = await_rust(socket.input.lock());
+            await_rust(protocol::rv__tcp_message(framed, size, &mut *input))
+        })
+        .await
+}
+
+// Serialize header and body writes. A missing body shuts down the write half.
+pub(super) async fn rv_transmit(
+    Connection stream,
+    Arc<[u8]> prefix,
+    option<Arc<[u8]>> data,
+    int ms,
+) -> result<bool, text> {
+    let result = stream
+        .inner
+        .wait(ms, |socket| async move {
+            let mut output = await_rust(socket.output.lock());
+            let end = match &data {
+                none() => WriteEnd::v_Shutdown,
+                some(_) if socket.secure => WriteEnd::v_Flush,
+                some(_) => WriteEnd::v_Keep,
+            };
+            await_rust(write_parts(&mut **output, &prefix, data.as_deref().unwrap_or_default(), end))
+                .map_err(error)
+        })
+        .await?;
+    ok(is_some(result))
+}
+
+// Bind the UDP endpoint and share its lifetime across copies of the handle.
+pub(super) async fn rv_bind_datagram(Endpoint bind) -> result<DatagramSocket, text> {
+    let socket = await_rust(UdpSocket::bind(address(bind)?)).map_err(error)?;
+    let local = socket.local_addr().map_err(error)?;
+    ok(DatagramSocket {
+        p_address: local.to_string(),
+        p_port: u64::from(local.port()),
+        inner: await_rust(Shared::new(socket)),
+    })
+}
+
+// Submit a single packet to a validated destination within the socket deadline.
+pub(super) async fn rv_send_datagram(
+    DatagramSocket socket,
+    result<Endpoint, text> peer,
+    Arc<[u8]> data,
+    int ms,
+) -> result<option<int>, text> {
+    socket
+        .inner
+        .wait(ms, |udp| async move {
+            let count = await_rust(udp.send_to(&data, address(peer?)?)).map_err(error)?;
+            ok(count as int)
+        })
+        .await
+}
+
+// Receive one bounded datagram together with its source address.
+pub(super) async fn rv_read_datagram(
+    DatagramSocket socket,
+    int size,
+    int ms,
+) -> result<option<(text, Arc<[u8]>)>, text> {
+    socket
+        .inner
+        .wait(ms, |udp| async move {
+            let mut buffer = list![0; size as usize];
+            let (count, peer) = await_rust(udp.recv_from(&mut buffer)).map_err(error)?;
+            ok((peer.to_string(), Arc::from(&buffer[..count])))
+        })
+        .await
+}

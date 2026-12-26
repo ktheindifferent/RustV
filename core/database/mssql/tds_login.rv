@@ -1,0 +1,108 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// MS-TDS 2.2.6.4 LOGIN7. Keep the packet private to the driver. Its
+// reversible password representation is only ever sent inside verified TLS.
+use std bytes as buf;
+use std db;
+use std encoding;
+use std net;
+use std unicode;
+
+// Build a complete 7.4 SQL login. The variable fields use byte offsets
+// but character counts in UTF-16 code units. No SSPI, extensions or MARS.
+fn _login_packet(db.Remote server, text password) -> result<bytes> {
+    let mut pos = 94;
+    let mut fields = list<bytes>();
+    let mut values = list<bytes>();
+    let names = ["RustV", server.config.user, password, "RustV", server.hostname, "", "RustV", "",
+                 server.config.database];
+    for i, name in names {
+        if unicode.utf16_len(name) > 128 { return err("SQL Server login field too long"); }
+        let value = _wide(name)?;
+        push(fields, encoding.uint_le(pos, 2)?);
+        push(fields, encoding.uint_le(buf.len(value) / 2, 2)?);
+        if i == 2 {
+            let mut octets = list<int>();
+            for at in 0..buf.len(value) {
+                let b = buf.index(value, at);
+                push(octets, (((b & 15) << 4) | (b >> 4)) ^ 165);
+            }
+            push(values, option_ok_or(buf.from_octets(octets), "invalid SQL Server login")?);
+        } else { push(values, value); }
+        pos += buf.len(value);
+    }
+    // ClientID, SSPI, attach database, password change, and long SSPI size.
+    push(fields, hex"000000000000");
+    for i in 0..3 {
+        push(fields, encoding.uint_le(pos, 2)?);
+        push(fields, hex"0000");
+    }
+    push(fields, hex"00000000");
+    // Request 4096-byte packets and fail login if the selected database
+    // is unavailable. Never substitute a user's default database.
+    let prefix = hex"0400007400100000000100000000000000000000e00300000000000009040000";
+    ok(buf.join([encoding.uint_le(pos,4)?,prefix,buf.join(fields,b""),buf.join(values,b"")],b""))
+}
+
+// Validate both length-prefixed environment values. No redirects,
+// connection resets, or transaction changes are accepted during login.
+fn _login_environment(bytes data) -> result<unit> {
+    let kind = _number(data,0,1)?;
+    if kind != 1 && kind != 2 && kind != 3 && kind != 4 && kind != 7 {
+        return err("unsupported SQL Server login environment");
+    }
+    let scale = if kind == 7 { 1 } else { 2 };
+    let size = scale * _number(data,1,1)?;
+    let previous = scale * _number(data,2 + size,1)?;
+    if buf.len(data) != 3 + size + previous { return err("invalid SQL Server environment"); }
+    if kind == 4 && _string(data,2,size)? != "4096" { return err("unexpected SQL Server packet size"); }
+    if kind == 7 && size != 5 { return err("invalid SQL Server collation"); }
+    ok(())
+}
+
+// Accept only a single LOGINACK for the requested version and a final
+// successful DONE. Never forward text from an INFO or ERROR token.
+fn _login_result(bytes data) -> result<unit> {
+    let mut at = 0;
+    let mut accepted = false;
+    while at < buf.len(data) {
+        let token = buf.index(data, at);
+        if token == 253 {
+            if !accepted || buf.len(data) - at != 13 || (_number(data,at+1,2)? & ~16) != 0 {
+                return err("incomplete SQL Server login");
+            }
+            return ok(());
+        }
+        if token == 170 { return err("SQL Server rejected the login"); }
+        let size = _number(data, at + 1, 2)?;
+        let body = _db_field(data, at + 3, size)?;
+        at += size + 3;
+        if token == 173 {
+            if accepted || size < 10 || buf.index(body, 0) != 1 ||
+               body[1..5] != hex"74000004" || size != 10 + 2 * buf.index(body, 5) {
+                return err("unexpected SQL Server login acknowledgment");
+            }
+            accepted = true;
+        } else if token == 227 { _login_environment(body)?; }
+        else if token != 171 { return err("unsupported SQL Server login reply"); }
+    }
+    err("missing SQL Server login completion")
+}
+
+// Upgrade the transport before encoding a password or starting a session.
+fn _login(net.Connection stream, option<db.Remote> peer, db.Config server, text password, int deadline)
+        -> result<net.Connection> {
+    let some(remote) = peer else { return err("SQL Server requires TLS"); };
+    if server != remote.config || password == "" || unicode.utf16_len(password) > 128 ||
+       unicode.utf16_len(remote.hostname) > 128 { return err("invalid SQL Server login"); }
+    let tls = net.tcp_start_tds_tls(stream, remote.hostname, remote.authority, _db_remaining(deadline)?)?;
+    let outcome = _authenticate(tls, remote, password, deadline);
+    if is_err(outcome) { net.tcp_close(tls); }
+    outcome
+}
+
+// Keep all failure exits inside the caller's secure connection lifetime.
+fn _authenticate(net.Connection tls, db.Remote server, text password, int deadline) -> result<net.Connection> {
+    let packets = _packets(16, _login_packet(server, password)?, 4096)?;
+    _login_result(_request(tls, packets, deadline, 65536)?)?;
+    ok(tls)
+}

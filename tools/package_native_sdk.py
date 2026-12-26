@@ -209,7 +209,7 @@ def generate_native(work, translate, profile):
     translate("audio", [core_source("audio"), core_source("audio_device")], "emit-sync")
     for name, extra in (
         ("http", ("http_store", "http_serve")),
-        ("mssql", ("tds_rpc", "tds_rows")),
+        ("mssql", ("tds_rpc", "tds_rows", "db_client", "tds_session", "tds_login", "tds_values")),
     ):
         translate(name, [core_source(x) for x in (name, *extra)], "emit-module")
     for name, parts in (
@@ -238,6 +238,10 @@ def native_build(stage, work, target, profile, compiler, version, records="direc
     subprocess.run([*common, ROOT / "bootstrap/compiler.rs", "-o", seed], check=True)
     env = {**os.environ, "RUSTC": str(compiler), "RUSTV_LIBGIT2_WORKTREE_MODES": "1"}
     env.pop("LIBGIT2_NO_VENDOR", None)
+    if profile == "gitbox":
+        subprocess.run(["cargo", "build", "--locked", "--release", "--manifest-path",
+                        ROOT / "tools/rust-import/Cargo.toml", "--target-dir", work / "importer"], env=env, check=True)
+        copy(work / "importer/release" / ("rustv-import" + exe), work / ("rustv-import" + exe))
     translate = build_portable_sdk.source_emitter(seed, work, env)
     generate_native(work, translate, profile)
     subprocess.run([*common, "-Copt-level=2", "--cfg", "rv_scanner", "--cfg", "rv_prebuilt",
@@ -265,9 +269,7 @@ def native_build(stage, work, target, profile, compiler, version, records="direc
                         "-L", f"dependency={stage}",
                         "-L", f"dependency={stage / 'stdlib-deps'}", work / "lantern.rs",
                         "-o", stage / "librustv_lantern.rlib"], env=env, check=True)
-        subprocess.run(["cargo", "build", "--locked", "--release", "--manifest-path",
-                        ROOT / "tools/rust-import/Cargo.toml", "--target-dir", work / "importer"], env=env, check=True)
-        copy(work / "importer/release" / ("rustv-import" + exe), stage / ("rustv-import" + exe))
+        copy(work / ("rustv-import" + exe), stage / ("rustv-import" + exe))
 
 
 def bundle(args, stage):

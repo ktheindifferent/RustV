@@ -1,0 +1,235 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// MS-TDS 2.2.5.5.1. Preserve exact decimal and fractional time values.
+// Formatting is independent of process locale and server date settings.
+use std bytes as buf;
+use std encoding;
+use std math;
+use std text;
+use std time;
+
+// Precision determines the unsigned little-endian storage plus a sign byte.
+fn _decimal_width(int precision) -> int {
+    if precision == 0 || precision > 38 { return 0; }
+    if precision <= 9 { return 5; }
+    if precision <= 19 { return 9; }
+    if precision <= 28 { return 13; }
+    17
+}
+
+// Multiply five base-1e9 limbs by 256 for each input byte. Each intermediate
+// fits in a RustV integer, including the largest DECIMAL(38, s) magnitude.
+fn _decimal_cell(bytes data, int precision, int scale) -> result<text> {
+    if buf.len(data) == 0 || buf.len(data) != _decimal_width(precision) ||
+       scale > precision || buf.index(data,0) > 1 { return err("invalid TDS decimal"); }
+    let mut limbs = [0,0,0,0,0];
+    let mut count = 1;
+    for j in 1..buf.len(data) {
+        let mut carry = buf.index(data,buf.len(data)-j);
+        for i in 0..count {
+            let value = limbs[i] * 256 + carry;
+            limbs[i] = value % 1000000000;
+            carry = value / 1000000000;
+        }
+        if carry > 0 {
+            if count == 5 { return err("TDS decimal overflow"); }
+            limbs[count] = carry;
+            count += 1;
+        }
+    }
+    let mut digits = int_text(limbs[count - 1]);
+    for i in 1..count { text_append(digits, _digits(limbs[count - i - 1],9)); }
+    if text.byte_len(digits) > precision { return err("TDS decimal exceeds precision"); }
+    let negative = buf.index(data,0) == 0 && digits != "0";
+    while text.byte_len(digits) <= scale { digits = "0" + digits; }
+    if scale != 0 {
+        let n = text.byte_len(digits);
+        let at = n - scale;
+        digits = option_ok_or(text.slice_chars(digits,0,at),"invalid TDS decimal")? + "." +
+                 option_ok_or(text.slice_chars(digits,at,n),"invalid TDS decimal")?;
+    }
+    if negative { return ok("-" + digits); }
+    ok(digits)
+}
+
+// Left-pad an unsigned clock component, fraction or decimal limb.
+fn _digits(int value, int width) -> text {
+    let mut digits = int_text(value);
+    while text.byte_len(digits) < width { digits = "0" + digits; }
+    digits
+}
+
+// Scale 0..7 selects three, four or five bytes of sub-day ticks.
+fn _time_width(int scale) -> int {
+    if scale > 7 { return 0; }
+    if scale <= 2 { return 3; }
+    if scale <= 4 { return 4; }
+    5
+}
+
+// Reuse the standard Gregorian calendar, including dates before Unix time.
+// TDS numbers days starting at 0001-01-01 with zero.
+fn _calendar(int days) -> result<text> {
+    if days > 3652058 { return err("TDS date out of range"); }
+    let seconds = math.i64_from_bits(days * 86400) - 62135596800i64;
+    let stamp = time.format_zoned("UTC",seconds,0)?;
+    option_ok_or(text.slice_chars(stamp,0,10),"invalid TDS calendar")
+}
+
+// MONEY sends the high signed word first. Each word is little-endian.
+// Keep the magnitude unsigned so the most negative value remains exact.
+fn _money(bytes data) -> result<text> {
+    let small = buf.len(data) == 4;
+    let first = _number(data,0,4)?;
+    let negative = first >= 2147483648;
+    let raw = if small { first } else { (first << 32) | _number(data,4,4)? };
+    let mask = if small { 4294967295 } else { ~0 };
+    let magnitude = if negative { (mask - raw) + 1 } else { raw };
+    let sign = if negative { "-" } else { "" };
+    ok(sign + int_text(magnitude / 10000) + "." + _digits(magnitude % 10000,4))
+}
+
+// These two legacy types count days from 1900-01-01. SMALLDATETIME uses
+// unsigned days and minutes. DATETIME uses signed days and 300 ticks per
+// second. Round the latter once to the millisecond printed by SQL Server.
+fn _legacy_datetime(bytes data) -> result<text> {
+    let small = buf.len(data) == 4;
+    let width = if small { 2 } else { 4 };
+    let raw = _number(data,0,width)?;
+    let ticks = _number(data,width,width)?;
+    let mut days = 693595;
+    let mut seconds = 0;
+    let mut fraction = "";
+    if small {
+        if ticks >= 1440 { return err("TDS smalldatetime minute out of range"); }
+        days += raw;
+        seconds = ticks * 60;
+    } else {
+        if raw >= 2147483648 {
+            let back = 4294967296 - raw;
+            if back > 53690 { return err("TDS datetime before 1753"); }
+            days -= back;
+        } else {
+            if raw > 2958463 { return err("TDS datetime after 9999"); }
+            days += raw;
+        }
+        if ticks >= 25920000 { return err("TDS datetime tick out of range"); }
+        seconds = ticks / 300;
+        fraction = "." + _digits((ticks % 300 * 10 + 1) / 3,3);
+    }
+    ok(_calendar(days)? + "T" + _wall_clock(seconds) + fraction)
+}
+
+// Render checked whole seconds within a day without applying a time zone.
+fn _wall_clock(int seconds) -> text {
+    _digits(seconds / 3600,2) + ":" + _digits(seconds / 60 % 60,2) + ":" + _digits(seconds % 60,2)
+}
+
+// DATETIMEOFFSET stores UTC date and clock fields plus a signed offset.
+// Shift the date as well as the clock at an offset crossing midnight.
+fn _temporal(bytes data, int kind, int scale) -> result<text> {
+    if kind == 40 { return _calendar(_number(data,0,3)?); }
+    let width = _time_width(scale);
+    let ticks = _number(data,0,width)?;
+    let mut base = 1;
+    for i in 0..scale { base = base * 10; }
+    let mut seconds = ticks / base;
+    if seconds >= 86400 { return err("TDS time out of range"); }
+    let mut days = 0;
+    if kind != 41 {
+        days = _number(data,width,3)?;
+        if days > 3652058 { return err("TDS date out of range"); }
+    }
+    let mut suffix = "";
+    if kind == 43 {
+        let raw = _number(data,width+3,2)?;
+        let negative = raw >= 32768;
+        let minutes = if negative { 65536 - raw } else { raw };
+        if minutes > 840 { return err("TDS offset out of range"); }
+        let shift = minutes * 60;
+        if negative {
+            if seconds < shift {
+                if days == 0 { return err("TDS local date out of range"); }
+                days -= 1;
+                seconds += 86400;
+            }
+            seconds -= shift;
+        } else {
+            seconds += shift;
+            if seconds >= 86400 { days += 1; seconds -= 86400; }
+        }
+        let sign = if negative { "-" } else { "+" };
+        suffix = sign + _digits(minutes / 60,2) + ":" + _digits(minutes % 60,2);
+    }
+    let mut clock = _wall_clock(seconds);
+    if scale != 0 { clock = clock + "." + _digits(ticks % base,scale); }
+    if kind == 41 { return ok(clock); }
+    ok(_calendar(days)? + "T" + clock + suffix)
+}
+
+// SQL Server sends the first three GUID components in little-endian order.
+fn _guid(bytes data) -> result<text> {
+    if buf.len(data) != 16 { return err("invalid TDS uniqueidentifier"); }
+    let mut parts = list<text>();
+    for (at,n) in [(0,4),(4,2),(6,2)] {
+        push(parts,encoding.hex(encoding.uint_be(_number(data,at,n)?,n)?));
+    }
+    push(parts,encoding.hex(data[8..10]));
+    push(parts,encoding.hex(data[10..16]));
+    ok(text_join(parts,"-"))
+}
+
+
+// Read the declared MAX length, then bounded little-endian chunks. NULL
+// is distinct from an empty value. Decode text after joining all pieces
+// so surrogate pairs may cross chunk and packet boundaries.
+fn _plp(bytes data, int at) -> result<(option<bytes>,int)> {
+    let expected = _number(data,at,8)?;
+    let mut pos = at + 8;
+    if expected == ~0 { return ok((none(),pos)); }
+    let known = expected != ~1;
+    if known && expected > _DB_RESPONSE { return err("TDS large value limit"); }
+    let mut chunks = list<bytes>();
+    let mut size = 0;
+    loop {
+        let n = _number(data,pos,4)?;
+        pos += 4;
+        if n == 0 { break; }
+        if n > _DB_RESPONSE - size || list_len(chunks) >= 32768 ||
+           (known && size + n > expected) { return err("invalid TDS large value chunk"); }
+        push(chunks,_db_field(data,pos,n)?);
+        pos += n;
+        size += n;
+    }
+    if known && size != expected { return err("incomplete TDS large value"); }
+    ok((some(buf.join(chunks,b"")),pos))
+}
+
+// Honor explicit UTF-8 and common US English Windows-1252 collations.
+// For other code pages require ASCII instead of guessing an encoding.
+fn _varchar(bytes data, int page) -> result<text> {
+    if page == 65001 {
+        let ok(value) = encoding.text(data) else { return err("invalid TDS UTF-8"); };
+        return ok(value);
+    }
+    let upper = [8364,0,8218,402,8222,8230,8224,8225,710,8240,352,8249,338,0,381,0,
+                 0,8216,8217,8220,8221,8226,8211,8212,732,8482,353,8250,339,0,382,376];
+    let mut value = "";
+    for i in 0..buf.len(data) {
+        let byte = buf.index(data,i);
+        if byte >= 128 && page != 1252 { return err("unsupported TDS code page"); }
+        let mut point = byte;
+        if byte >= 128 && byte < 160 {
+            point = upper[byte - 128];
+            if point == 0 { return err("undefined Windows-1252 byte"); }
+        }
+        text_append(value,option_ok_or(text.from_codepoint(point),"invalid TDS character")?);
+    }
+    ok(value)
+}
+
+// Text and binary fields use the same codec for short and MAX lengths.
+fn _variable_value(bytes data, _TdsField field) -> result<text> {
+    if field.kind == 231 || field.kind == 239 { return _string(data,0,buf.len(data)); }
+    if field.kind == 167 || field.kind == 175 { return _varchar(data,field.page); }
+    ok("0x" + encoding.hex(data))
+}

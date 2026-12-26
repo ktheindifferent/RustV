@@ -1,0 +1,36 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// PostgreSQL and MySQL share UTF-8 fields and a batch loop with no
+// transaction descriptor. TDS carries a separate descriptor on each RPC.
+use std bytes as buf;
+use std db;
+use std encoding;
+use std net;
+
+// Return the first byte after a terminated field. Reject a missing marker.
+fn _db_cstring(bytes data, int offset) -> result<(bytes, int)> {
+    if offset >= buf.len(data) { return err("missing database string"); }
+    let some(end) = buf.find_byte(data, offset, 0) else { return err("unterminated database string"); };
+    ok((data[offset..end], end + 1))
+}
+
+// Avoid placing raw data or a failed decoder's input into diagnostics.
+fn _db_utf8(bytes bytes) -> result<text> {
+    let ok(value) = encoding.text(bytes) else { return err("expected UTF-8 database text"); };
+    ok(value)
+}
+
+// Only send COMMIT after every result has been decoded successfully.
+// Disconnection on error abandons the open transaction. There is no
+// automatic retry because losing a commit reply leaves its outcome unknown.
+fn _db_batch(net.Connection stream, list<db.Statement> commands, int deadline) -> result<list<db.Table>> {
+    _transaction_boundary(stream, true, deadline)?;
+    let mut remaining = _DB_RESPONSE;
+    let mut results = list<db.Table>();
+    for command in commands {
+        let table = _exchange(stream, command, deadline)?;
+        remaining = _db_charge(table, remaining)?;
+        push(results, table);
+    }
+    _transaction_boundary(stream, false, deadline)?;
+    ok(results)
+}

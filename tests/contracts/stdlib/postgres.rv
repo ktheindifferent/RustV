@@ -10,6 +10,10 @@ use std test;
 use std text;
 
 const PG_MS = 10000;
+// The one valid challenge runs the full authentication exchange under
+// debug SDK probes. Allow this fixture extra time on shared builders.
+// Keep ordinary query and transport timeout tests on their own limits.
+const PG_AUTH_MS = 150000;
 
 // Include the message length but exclude the type byte from that length.
 fn pg_message(bytes tag, bytes data) -> result<bytes> {
@@ -207,10 +211,10 @@ fn test_postgres_transactions() -> result<unit> {
 
 // Read one short frontend authentication message from the local peer.
 fn pg_input(net.Connection peer) -> result<bytes> {
-    let some(head) = net.tcp_read_exact(peer, 5, 60000)? else { return err("missing auth header"); };
+    let some(head) = net.tcp_read_exact(peer, 5, PG_AUTH_MS)? else { return err("missing auth header"); };
     let size = option_unwrap_or(encoding.read_uint_be(head, 1, 4), 0);
     if wire.index(head, 0) != 112 || size < 5 || size > 512 { return err("invalid auth frame"); }
-    option_ok_or(net.tcp_read_exact(peer, size - 4, 60000)?, "missing auth data")
+    option_ok_or(net.tcp_read_exact(peer, size - 4, PG_AUTH_MS)?, "missing auth data")
 }
 
 struct PgChallenge(net.Listener listener, int input);
@@ -255,9 +259,11 @@ fn test_postgres_authentication() -> result<unit> {
         let room = net.tcp_listen("127.0.0.1:0")?;
         let jobs = task.group();
         task.submit(jobs, PgChallenge(room, n), pg_auth_fixture);
-        let config = db.local(parse_int(text_split(room.address, ":")[1])?, "me", "demo", 60000)?;
+        let config = db.local(parse_int(text_split(room.address, ":")[1])?, "me", "demo", PG_AUTH_MS)?;
         let err(message) = postgres.connect(config, "synthetic") else { return err("unexpected login"); };
         let some(done) = task.next(jobs)? else { return err("missing authentication fixture"); };
+        // Report the client deadline before any secondary peer EOF.
+        if message == "database deadline reached" { return err("authentication fixture deadline"); }
         done?;
         let want = if n == 0 { "unverified PostgreSQL server" }
                    else if n % 3 == 2 { "missing server nonce" }

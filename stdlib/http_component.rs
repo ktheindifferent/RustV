@@ -4,8 +4,9 @@
 pub use rustv_modules::*;
 use rustv_modules::task as task_channels;
 
-#[path = "modules/net/tls_client.rs"]
-mod tls_client;
+mod tls_client {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/tls_client.rs"));
+}
 
 #[path = "modules/http.rs"]
 pub mod http;

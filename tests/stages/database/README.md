@@ -25,3 +25,32 @@ build/rustv2 run tests/stages/database/mysql_live.rv -- "$TEST_PROJECT/.env" "$T
 Both checks require rejection of the IP address with that CA and rejection of the DNS name with only the bundled roots. They then connect to `localhost` with the CA and read the server session status to confirm encryption. The same CRUD, transaction and error checks run over TLS.
 
 For MySQL 8.4, use a new `caching_sha2_password` test account. Request a verified connection first to exercise full authentication, then repeat with the same account for the fast path. Repeat on a freshly started disposable server with `require_secure_transport=ON`. A cold connection without TLS must stop before sending a full password. The fixture uses a temporary table and needs no permanent table privileges.
+
+## Test SQL Server
+
+Use a disposable local SQL Server with SQL authentication and a certificate
+issued for the DNS name `localhost` by a test CA. Configure the endpoint
+for encrypted TDS 7.4. Supply `DB_PORT`, `DB_NAME`, `DB_USER` and `DB_PASSWORD`
+in the test project's ignored `.env`. Reserve a dedicated empty database
+for this fixture. In it, create the following table and grant the test user
+only SELECT, INSERT, UPDATE and DELETE on the table.
+
+```sql
+CREATE TABLE dbo.sample (
+    id bigint PRIMARY KEY,
+    label nvarchar(max)
+);
+```
+
+```sh
+build/rustv2 run tests/stages/database/mssql_live.rv -- "$TEST_PROJECT/.env" "$TEST_PROJECT/ca.der"
+```
+
+[The RustV program](mssql_live.rv) first checks that a mismatched name and
+an unknown issuer fail. It verifies connection reuse, typed bound values,
+fragmented packets and MAX chunks. A second result compares all 300 datetime
+ticks per second and all 1,440 minutes in a day with the server's own date
+and currency formatting. A duplicate key in the second statement
+must discard the first insert. A successful transaction removes its own
+test row. The fixture reserves ID 51403. Remove the disposable database,
+test login and temporary CA after testing.

@@ -7,7 +7,7 @@ Connect with TCP, UDP and WebSockets. Import with `use std net;`.
 | Task | Start with |
 | --- | --- |
 | Send a byte over TCP | `net.resolve`, `net.tcp_listen`, `net.tcp_connect` |
-| [Upgrade an idle TCP stream](../../docs/api/net.md#upgrade-tcp-to-verified-tls) | `net.tcp_start_tls` |
+| [Upgrade an idle TCP stream](../../docs/api/net.md#upgrade-tcp-to-verified-tls) | `net.tcp_start_tls`, `net.tcp_start_tds_tls` |
 | Exchange datagrams | `net.udp_bind`, `net.udp_send`, `net.udp_receive` |
 | Exchange WebSocket messages | `net.ws_connect`, `net.ws_accept`, `net.ws_text` |
 | Exchange complete messages | `net.tcp_send_frame`, `net.tcp_receive_frame`, `net.tcp_read_exact` |
@@ -15,16 +15,16 @@ Connect with TCP, UDP and WebSockets. Import with `use std net;`.
 
 ## Source files
 
-[`net.rv`](net.rv) [`net_lifetime.rv`](net_lifetime.rv) [`net_socket.rv`](net_socket.rv) [`tls_io.rv`](tls_io.rv) [`websocket_frame.rv`](websocket_frame.rv) [`websocket_io.rv`](websocket_io.rv) [View all sources](.)
+[`net.rv`](net.rv) [`net_lifetime.rv`](net_lifetime.rv) [`net_socket.rv`](net_socket.rv) [`net_tds.rv`](net_tds.rv) [`tls_io.rv`](tls_io.rv) [`websocket_frame.rv`](websocket_frame.rv) [`websocket_io.rv`](websocket_io.rv) [View all sources](.)
 
 The [SDK adapter](../../stdlib/modules/net.rs) links the implementation to the native runtime.
 
 ## Tests
 
-[`stdlib.net`](../../tests/contracts/stdlib/net.rv) · [`stdlib.websocket`](../../tests/contracts/stdlib/websocket.rv) · [`stdlib.websocket_io`](../../tests/contracts/stdlib/websocket_io.rv)
+[`stdlib.net`](../../tests/contracts/stdlib/net.rv) · [`stdlib.net_tds`](../../tests/contracts/stdlib/net_tds.rv) · [`stdlib.websocket`](../../tests/contracts/stdlib/websocket.rv) · [`stdlib.websocket_io`](../../tests/contracts/stdlib/websocket_io.rv)
 
 Run from the repository root after building stage 2.
 
 ```sh
-python3 tools/contracts.py stdlib.net stdlib.net_lifetime stdlib.tls_io stdlib.websocket --stage 2
+python3 tools/contracts.py stdlib.net stdlib.net_lifetime stdlib.net_tds stdlib.tls_io stdlib.websocket --stage 2
 ```

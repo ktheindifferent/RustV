@@ -1,0 +1,114 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std bytes as wire;
+use std encoding;
+use std test;
+use std text;
+
+// Only full-session encryption modes may reach a client handshake.
+fn test_tds_prelogin_directory() -> result<unit> {
+    let fields = hex"00000b00060100110001ff100000000000";
+    trials(|n| {
+        let mode = n % 256;
+        let data = wire.concat(fields,encoding.uint_le(mode,1)?);
+        test.equal(_tds_encrypted(data),mode == 1 || mode == 3);
+        for end in 0..wire.len(data) { test.expect(!_tds_encrypted(data[..end]),"truncated PRELOGIN"); }
+        for bad in [hex"00000b000601000f0001ff10000000010001",
+                    hex"010011000100000b0006ff10000000000001",
+                    hex"00000b00060100110001fe10000000000001",
+                    hex"00000b00060100020001ff10000000000001",
+                    hex"00000b000601ffff0001ff10000000000001",
+                    hex"000010000601001600010100170001ff1000000000000101"] {
+            test.expect(!_tds_encrypted(bad),"ambiguous PRELOGIN directory");
+        }
+        ok(())
+    })
+}
+
+// Independently walk packet boundaries, including sequence wrap.
+fn test_tds_tls_flight() -> result<unit> {
+    trials(|n| {
+        let size = match n % 128 {
+            0 { 1048576 } 1 { 4088 } 2 { 4089 } _ { 1 + (n % 8051) }
+        };
+        let bytes = encoding.bytes(text.repeat("x",size));
+        let data = _tds_flight(bytes)?;
+        let mut pos = 0;
+        let mut count = 0;
+        let mut number = 1;
+        while pos < wire.len(data) {
+            let length = option_ok_or(encoding.read_uint_be(data,pos + 2,2),"short packet")?;
+            test.expect(length > 8 && length <= 4096 && length <= wire.len(data)-pos,"handshake size");
+            let final = pos + length == wire.len(data);
+            test.equal(wire.index(data,pos),18);
+            test.equal(wire.index(data,pos+1),if final { 1 } else { 0 });
+            test.equal(wire.index(data,pos+6),number);
+            test.equal(data[pos+8..pos+length],bytes[count..count+length-8]);
+            count += length - 8;
+            pos += length;
+            number = (number + 1) & 255;
+        }
+        test.equal(count,size);
+        if n % 128 == 0 {
+            test.expect(is_err(_tds_flight(b"")),"empty flight");
+            test.expect(is_err(_tds_flight(wire.concat(bytes,b"x"))),"oversized flight");
+        }
+        ok(())
+    })
+}
+
+// Simulate two fragments of one server flight and an optional final write.
+// No keys or TLS implementation are needed to exercise packet handling.
+fn test_tds_tls_transport() -> result<unit> {
+    trials(|n| {
+        let mode = n%10;
+        let mut reads = [hex"0401001a00000100",hex"00000b00060100110001ff10000000000003",
+                         hex"1200000a0000ff00",b"AB",hex"1201000900000000",b"C"];
+        match mode {
+            1 { reads[0] = hex"0401000800000100"; }
+            2 { reads[1] = hex"00000b00060100110001ff10000000000000"; }
+            3 { reads[2] = hex"0400000a0000ff00"; }
+            4 { reads[2] = hex"1200000a0000ff01"; }
+            5 { reads[3] = b"A"; }
+            6 { reads[4] = hex"1201000900000100"; }
+            7 { reads[4] = hex"1203100100000000"; }
+            8 { reads[5] = b""; }
+            _ {}
+        }
+        let mut index = 0;
+        let mut writes = list<bytes>();
+        let mut exchanges = 0;
+        let outcome = _framed_handshake(|op| -> result<(bytes,bool)> {
+            match op {
+                _Handshake::Send(value) {
+                    push(writes,value);
+                    ok((b"",false))
+                }
+                _Handshake::Receive(size) {
+                    if index >= list_len(reads) { return err("extra read"); }
+                    let data = reads[index];
+                    index += 1;
+                    ok((data,false))
+                }
+                _Handshake::Exchange(chunk) {
+                    exchanges += 1;
+                    if exchanges == 1 {
+                        test.equal(chunk,b"");
+                        return ok((b"HI",false));
+                    }
+                    test.equal(chunk,b"ABC");
+                    ok((if mode == 9 { b"end" } else { b"" },true))
+                }
+            }
+        });
+        let good = mode == 0 || mode == 9;
+        test.equal(is_err(outcome),!good);
+        test.equal(writes[0],hex"1201001a0000010000000b00060100110001ff10000000000001");
+        if good {
+            test.equal(index,6);
+            test.equal(exchanges,2);
+            test.equal(writes[1],hex"1201000a000001004849");
+            if mode == 9 { test.equal(writes[2],hex"1201000b00000100656e64"); }
+        } else { test.expect(exchanges < 2,"incomplete server bytes reached TLS"); }
+        ok(())
+    })
+}

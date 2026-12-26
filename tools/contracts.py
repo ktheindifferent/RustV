@@ -2,7 +2,7 @@
 """Discover and run RustV contract suites against a source SDK."""
 import argparse
 from collections import Counter, defaultdict
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from datetime import datetime, timezone
 from functools import lru_cache
 import hashlib
@@ -45,6 +45,7 @@ EXTRA_MODULE_SUITES = {
     "stdlib.fs_lexical": ("fs",),
     "stdlib.watch_queue": ("fs",),
     "stdlib.fs_stream": ("fs",),
+    "stdlib.net_tls": ("net",),
     "stdlib.http_content": ("http", "http_stream"),
     "stdlib.http_fetch": ("http",),
     "stdlib.http_service": ("http",),
@@ -126,10 +127,15 @@ TARGET_SOURCES = {
 # Link pure sources for helpers which normally run behind platform
 # adapters or require very large files. Keep these out of the SDK tally.
 PARQUET_METADATA = ("parquet_compact", "parquet_hint", "parquet_types")
+# Compile the same transport and token readers for offline transaction
+# tests and the aggregate budget check. No host or wire functions are stubbed.
+TDS_CLIENT = ("db_client", "tds_rpc", "tds_rows", "tds_session", "tds_login", "tds_values")
 COMPANIONS = {
     **TARGET_SOURCES,
     "stdlib.adapters": (*TARGET_SOURCES["stdlib.adapters"], "utf8_decode", "utf8_text"),
-    "stdlib.db_budget": ("db_client",),
+    "stdlib.db_budget": TDS_CLIENT,
+    "stdlib.tds_session": TDS_CLIENT,
+    "stdlib.net_tds": ("net_tds",),
     "stdlib.document": ("document",),
     "stdlib.desktop": ("desktop",),
     "stdlib.desktop_input": ("system",),
@@ -239,8 +245,6 @@ FRAGMENTS = {
     "archive": (("use std bytes ", "host fn zeroes("), ("struct _Field(", "struct Writer(")),
     "audio": (("fn _interpolate(", None),),
     "color_palette": (("use std math;", "host fn entropy("), ("copy struct _Neighbor(", "fn _arrange(")),
-    "db_client": (("use std db;", "use std encoding;"), ("use std text;", "use std time;"),
-                  ("fn _db_charge(", "fn _db_batch(")),
     "dsp": (("fn _frames(", "fn process("),),
     # Freestanding sqrt calls _sqrt_single. The native prelude uses
     # its host intrinsic, so link the RustV implementation directly.
@@ -506,6 +510,8 @@ def suite_sources(root, name, calls, owners):
     """Direct declarations and linked test inputs, not transitive dependencies."""
     paths = {owners[call] for call in calls}
     paths.add("tests/contracts/support.rv")
+    if name == "stdlib.net_tls":
+        paths.add("tests/contracts/tls_peer.rv")
     for stem in COMPANIONS.get(name, ()):
         paths.add(core_source(stem, root).relative_to(root).as_posix())
         if stem in HOST_MODULES:
@@ -1053,6 +1059,54 @@ def eeprom_directory(suites, fallback):
     return nullcontext(fallback)
 
 
+@contextmanager
+def local_tls(suites, parent, root, env):
+    """Give only the selected test batch a fresh loopback identity and address."""
+    if not any(suite["name"] == "stdlib.net_tls" for suite in suites):
+        yield
+        return
+    import runpy
+    import ssl
+
+    work = parent / "tls"
+    work.mkdir(mode=0o700)
+    build = ROOT / "build"
+    _, ca = runpy.run_path(str(ROOT / "tests/sdk/http_component.py"))["tls_peer"](work)
+    authority = work / "authority.der"
+    authority.write_bytes(ssl.PEM_cert_to_DER_cert(Path(ca).read_text(encoding="ascii")))
+    # Use the SDK's already built TLS implementation. The peer links neither
+    # the client transport nor the TDS parser under test.
+    deps = (build / "sdk-deps.list").read_text(encoding="utf-8").splitlines()
+    library, = [build / line for line in deps if re.fullmatch(r"stdlib-deps/librustls-[\da-f]+\.rlib", line)]
+    app = work / ("peer.exe" if os.name == "nt" else "peer")
+    source = work / "peer.rs"
+    with source.open("wb") as out:
+        subprocess.run([build / "rustv-import", "--project", "lower", root / "tests/contracts/tls_peer.rv"],
+                       stdout=out, check=True, timeout=60)
+    subprocess.run(["rustc", "--edition=2021", "-Funsafe-code", source, "-L",
+                    f"dependency={library.parent}", "--extern", f"rustls={library}", "-o", app],
+                   stdout=sys.stderr, check=True, timeout=150)
+    with subprocess.Popen([app], cwd=work, stdin=subprocess.PIPE, stdout=sys.stderr) as peer:
+        try:
+            ready = work / "address"
+            deadline = time.monotonic() + 15
+            while not ready.exists():
+                if peer.poll() is not None or time.monotonic() >= deadline:
+                    raise ValueError("TLS loopback peer did not start")
+                time.sleep(0.01)
+            env.update(RUSTV_CONTRACT_TLS_ADDRESS=ready.read_text(encoding="ascii"),
+                       RUSTV_CONTRACT_TLS_CA=str(authority))
+            yield
+            if peer.poll() is not None:
+                raise ValueError("TLS loopback peer exited during the tests")
+        finally:
+            peer.stdin.close()
+            try:
+                peer.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                peer.kill()
+
+
 def run_batch(suites, args, measurement=None, root=ROOT):
     sdk = measurement.sdk if measurement is not None else ROOT / "build"
     driver = sdk / f"rustv{args.stage}"
@@ -1151,7 +1205,8 @@ def run_batch(suites, args, measurement=None, root=ROOT):
             command.extend(["--coverage-by-test", "--lcov", lcov])
             if measurement is not None and measurement.trial_probes:
                 env["RUSTV_CONTRACT_PROBES"] = "1"
-        code, (results, details) = invoke(command, work, env, args.timeout, measurement, traces)
+        with local_tls(suites, work, root, env):
+            code, (results, details) = invoke(command, work, env, args.timeout, measurement, traces)
         coverage_error = ""
         if measure and not lcov.is_file():
             coverage_error = "Missing coverage report"

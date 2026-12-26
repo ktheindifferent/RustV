@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Transport shared by PostgreSQL and MySQL. Only this file opens their
+// Transport shared by PostgreSQL, MySQL and SQL Server. This file opens their
 // sockets. One operation has one monotonic deadline even when
 // its input is delivered in many little packets.
 use std bytes as buf;
@@ -50,19 +50,6 @@ fn _db_send(net.Connection stream, bytes data, int deadline) -> result<unit> {
 fn _db_field(bytes data, int offset, int length) -> result<bytes> {
     if offset > buf.len(data) || length > buf.len(data) - offset { return err("truncated database field"); }
     ok(data[offset..offset + length])
-}
-
-// Return the first byte after a terminated field. Reject a missing marker.
-fn _db_cstring(bytes data, int offset) -> result<(bytes, int)> {
-    if offset >= buf.len(data) { return err("missing database string"); }
-    let some(end) = buf.find_byte(data, offset, 0) else { return err("unterminated database string"); };
-    ok((data[offset..end], end + 1))
-}
-
-// Avoid placing raw data or a failed decoder's input into diagnostics.
-fn _db_utf8(bytes bytes) -> result<text> {
-    let ok(value) = encoding.text(bytes) else { return err("expected UTF-8 database text"); };
-    ok(value)
 }
 
 // Revalidate constructed records before any lookup. Names and addresses
@@ -120,22 +107,6 @@ fn _db_charge(db.Table table, int budget) -> result<int> {
         }
     }
     ok(remaining)
-}
-
-// Only send COMMIT after every result has been decoded successfully.
-// Disconnection on error abandons the open transaction. There is no
-// automatic retry because losing a commit reply leaves its outcome unknown.
-fn _db_batch(net.Connection stream, list<db.Statement> commands, int deadline) -> result<list<db.Table>> {
-    _transaction_boundary(stream, true, deadline)?;
-    let mut remaining = _DB_RESPONSE;
-    let mut results = list<db.Table>();
-    for command in commands {
-        let table = _exchange(stream, command, deadline)?;
-        remaining = _db_charge(table, remaining)?;
-        push(results, table);
-    }
-    _transaction_boundary(stream, false, deadline)?;
-    ok(results)
 }
 
 // Validate all requests before contacting the database. The transaction

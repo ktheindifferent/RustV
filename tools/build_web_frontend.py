@@ -38,7 +38,7 @@ def worker_provider():
     name = f"{package}-{version}"
     archive = vendor_sdk.VENDOR / f"{name}.crate"
     digest = vendor_sdk.registry()[archive]
-    for manifest in (ROOT / "web", ROOT / "web/console"):
+    for manifest in (ROOT / "playground", ROOT / "web", ROOT / "web/console"):
         pins = [(p["version"], p["checksum"]) for p in vendor_sdk.packages(manifest)
                 if p["name"] == package]
         if pins != [(version, digest)]:

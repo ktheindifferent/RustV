@@ -1,0 +1,116 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// TDS 7.4 over full-session TLS. Send exactly one request at a time.
+use std bytes as buf;
+use std db;
+use std encoding;
+use std net;
+
+// Verify the server before transmitting any login fields. The negotiated
+// packet size is fixed for this connection and concurrent requests are off.
+fn connect_tls(db.Remote server, text password) -> result<net.Connection> {
+    _db_open(server.config, some(server), password, _db_deadline(server.config.timeout_ms)?)
+}
+
+// Execute one parameterized request on an idle connection. A wire error
+// closes every copy of the connection before returning.
+fn execute(net.Connection stream, db.Statement command, int timeout_ms) -> result<db.Table> {
+    _db_execute(stream, command, timeout_ms)
+}
+
+// Release the connection and wake any pending read on an alias.
+fn close(net.Connection stream) { net.tcp_close(stream); }
+
+// Connect, execute and disconnect under one deadline.
+fn query_tls(db.Remote server, text password, db.Statement command) -> result<db.Table> {
+    _db_one(server.config, some(server), password, command)
+}
+
+// Commit a nonempty list of statements only after reading every result.
+// Use transaction-compatible SQL without its own transaction control.
+fn transaction_tls(db.Remote server, text password, list<db.Statement> commands) -> result<list<db.Table>> {
+    _db_transaction(server.config, some(server), password, commands)
+}
+
+// Validate lengths and order before reading the next body. Reuse the
+// public packet validator for SPID consistency and the final message.
+fn _response(net.Connection stream, int deadline, int limit) -> result<bytes> {
+    let mut packets = list<bytes>();
+    let mut budget = limit;
+    while list_len(packets) < 32768 && budget >= 9 {
+        let head = _db_read(stream, 8, deadline)?;
+        let n = option_ok_or(encoding.read_uint_be(head, 2, 2), "missing packet length")?;
+        if n > budget || n > 4096 || n < 9 || buf.index(head, 0) != 4 ||
+           buf.index(head, 1) > 1 || buf.index(head, 7) != 0 ||
+           buf.index(head, 6) != ((list_len(packets) + 1) & 255) {
+            return err("invalid SQL Server packet");
+        }
+        budget -= n;
+        push(packets, buf.concat(head, _db_read(stream, n - 8, deadline)?));
+        if buf.index(head, 1) == 1 { return _payload(packets); }
+    }
+    err("SQL Server response limit")
+}
+
+// SQL Server 2022 reset the connection when consecutive TDS packets
+// shared one TLS record. Avoid coalescing them into a single write.
+// Flush each packet separately while sharing the original request deadline.
+fn _request(net.Connection stream, list<bytes> packets, int deadline, int limit) -> result<bytes> {
+    for packet in packets { _db_send(stream, packet, deadline)?; }
+    _response(stream, deadline, limit)
+}
+
+// An auto-commit RPC must leave no untracked transaction on the connection.
+fn _exchange(net.Connection stream, db.Statement command, int deadline) -> result<db.Table> {
+    _run_rpc(stream, command, deadline, 0)
+}
+
+// SQL Server does not always set DONE_INXACT after a successful BEGIN.
+// The transaction descriptor is authoritative. Reject unexpected changes
+// through the token reader, including any ENVCHANGE in an ordinary RPC.
+fn _run_rpc(net.Connection stream, db.Statement command, int deadline, int transaction) -> result<db.Table> {
+    let data = _request(stream, _rpc(command, 4096, transaction)?, deadline, _DB_RESPONSE)?;
+    let table = _tokens(data)?;
+    let flags = _number(data, buf.len(data) - 12, 2)?;
+    if transaction == 0 && (flags & 4) != 0 { return err("unexpected SQL Server transaction state"); }
+    ok(table)
+}
+
+// SQLBatch with fixed text avoids executing user-controlled SQL outside
+// the parameterized RPC path. The server issues the transaction identifier.
+fn _boundary(net.Connection stream, int deadline, int transaction) -> result<int> {
+    let sql = if transaction == 0 { "BEGIN TRANSACTION" } else { "COMMIT TRANSACTION" };
+    let data = buf.concat(_headers(transaction)?, _wide(sql)?);
+    let response = _request(stream, _packets(1, data, 4096)?, deadline, 65536)?;
+    _transition(response, transaction)
+}
+
+// Require exactly the matching BEGIN or COMMIT change and a final DONE.
+fn _transition(bytes data, int transaction) -> result<int> {
+    let begin = transaction == 0;
+    let expected = if begin { 8 } else { 9 };
+    let allowed = if begin { 20 } else { 16 };
+    if buf.len(data) != 27 || buf.index(data, 0) != 227 || _number(data,1,2)? != 11 ||
+       buf.index(data, 3) != expected || buf.index(data, 14) != 253 ||
+       (_number(data,15,2)? & ~allowed) != 0 { return err("unexpected SQL Server transaction response"); }
+    let current = if begin { 4 } else { 5 };
+    let empty = if begin { 13 } else { 4 };
+    let id = _number(data, current + 1, 8)?;
+    if buf.index(data, current) != 8 || buf.index(data, empty) != 0 || id == 0 ||
+       (!begin && transaction != id) { return err("unexpected SQL Server transaction identifier"); }
+    ok(id)
+}
+
+// A failure returns to the shared close path. Never automatically retry a
+// transaction whose COMMIT may already have reached the server.
+fn _db_batch(net.Connection stream, list<db.Statement> commands, int deadline) -> result<list<db.Table>> {
+    let id = _boundary(stream, deadline, 0)?;
+    let mut remaining = _DB_RESPONSE;
+    let mut tables = list<db.Table>();
+    for command in commands {
+        let table = _run_rpc(stream, command, deadline, id)?;
+        remaining = _db_charge(table, remaining)?;
+        push(tables, table);
+    }
+    _boundary(stream, deadline, id)?;
+    ok(tables)
+}

@@ -1,0 +1,32 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Run the same comparisons on native, compiled WebAssembly and the playground.
+use std bytes;
+use std crypto;
+use std hash;
+
+// Compare complete messages and the public HMAC-SHA256 vector in RFC 4231 case 2.
+fn main() -> result<unit> {
+    let key = b"Jefe";
+    let message = b"what do ya want for nothing?";
+    let tag = hex"5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843";
+    if !hash.equal(b"",b"") || hash.equal(b"",b"\0") || hash.equal(b"\0",b"") ||
+       !hash.equal(crypto.hmac_sha256(key,message),tag) ||
+       !crypto.verify_hmac_sha256(key,message,tag) {
+        return err("empty buffer or reference tag mismatch");
+    }
+    for pos in 0..32 {
+        let value = bytes.index(tag,pos) ^ 1;
+        let one = option_ok_or(bytes.from_octets([value]),"tag byte")?;
+        let changed = bytes.join([tag[..pos],one,tag[pos+1..]],b"");
+        if hash.equal(changed,tag) || hash.equal(tag,changed) ||
+           crypto.verify_hmac_sha256(key,message,changed) ||
+           crypto.verify_hmac_sha256(key,message,tag[..pos]) {
+            return err("changed or shortened tag accepted");
+        }
+    }
+    if crypto.verify_hmac_sha256(key,message,bytes.concat(tag,b"\0")) {
+        return err("long tag accepted");
+    }
+    print("byte comparison ok");
+    ok(())
+}

@@ -70,6 +70,28 @@ fn test_hash_vectors() -> result<unit> {
     ok(())
 }
 
+// Check the complete, empty, truncated and changed buffers in both orders.
+fn test_hash_equal_buffers() -> result<unit> {
+    let input = hash_input(4097);
+    trials(|n| {
+        let size = [0,1,15,16,17,31,32,33,127,255,256,257,4095,4096,4097][n%15];
+        let data = input[..size];
+        let split = draw(n,2) % (size+1);
+        let copy = bytes.concat(data[..split],data[split..]);
+        let long = bytes.concat(data,b"\0");
+        test.expect(hash.equal(data,copy) && hash.equal(copy,data),"whole input");
+        test.expect(!hash.equal(long,data) && !hash.equal(data,long),"different lengths");
+        if size > 0 {
+            let at = draw(n,1) % size;
+            let next = bytes.index(data,at) ^ (1 << (draw(n,3) % 8));
+            let one = option_ok_or(bytes.from_octets([next]),"changed byte")?;
+            let changed = bytes.join([data[..at],one,data[at+1..]],b"");
+            test.expect(!hash.equal(data,changed) && !hash.equal(changed,data),"changed byte");
+        }
+        ok(())
+    })
+}
+
 fn test_hash_snapshots() -> result<unit> {
     let data = hash_input(8193);
     let base = hash.keyed(hash_input(32))?;

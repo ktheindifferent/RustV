@@ -1,6 +1,6 @@
 # Connect to databases
 
-Choose a driver by the service and transport available to your program. RustV supplies SQL builders, PostgreSQL and MySQL clients, a SQL Server service client and TDS codecs. A server or REST service runs separately. The [SQLite packages](sqlite.md) work with local files.
+Choose a driver by the service and transport available to your program. RustV supplies SQL builders, PostgreSQL, MySQL and SQL Server clients, and a separate REST client for Data API builder. A server or REST service runs separately. The [SQLite packages](sqlite.md) work with local files.
 
 ## Choose a connection
 
@@ -9,11 +9,12 @@ Choose a driver by the service and transport available to your program. RustV su
 | Build SQL, bind text and read results | [`use std db;`](api/db.md) | No connection needed. |
 | PostgreSQL over TLS or trusted loopback | [`use std postgres;`](api/postgres.md) | Protocol 3.0, UTF-8, SCRAM-SHA-256 or explicitly configured passwordless access. |
 | MySQL or MariaDB over TLS or trusted loopback | [`use std mysql;`](api/mysql.md) | Protocol 4.1, prepared statements, a supported plugin and a compatible server authentication state. |
+| SQL Server over verified TLS | [`use std mssql;`](api/mssql.md#query-sql-server-directly) | Full SDK, SQL Server authentication, TDS 7.4 and a server certificate valid for your endpoint. |
 | SQL Server or Azure SQL through REST | [`use std mssql;`](api/mssql.md) | Full SDK and a configured Data API builder service. Use HTTPS for bearer credentials. |
 | TDS 7.4 requests and replies | [`use std mssql;`](api/mssql.md#work-with-an-authenticated-tds-session) | Full SDK and an application-owned, authenticated session with its own transport. |
 | SQLite read or write | [`use sdk sqlite;`](api/sqlite.md), [`use sdk sqlite_store;`](api/sqlite_store.md) | An installed SDK package and a file path. Follow the package's value format. |
 
-Use verified TLS whenever possible. The original `connect`, `query` and `transaction` calls use unencrypted TCP on `127.0.0.1`. Reserve these for a trusted local service on a host where other processes cannot impersonate that endpoint. A local address alone does not authenticate the server.
+Use verified TLS whenever possible. The PostgreSQL and MySQL `connect`, `query` and `transaction` calls use unencrypted TCP on `127.0.0.1`. Reserve these for a trusted local service on a host where other processes cannot impersonate that endpoint. A local address alone does not authenticate the server.
 
 The MySQL driver supports `caching_sha2_password` and the legacy `mysql_native_password` plugin. A cache miss with `caching_sha2_password` can require full authentication. RustV sends the password for this exchange only inside a verified TLS session. The unencrypted path refuses the request.
 
@@ -22,10 +23,10 @@ The MySQL driver supports `caching_sha2_password` and the legacy `mysql_native_p
 Choose the expected DNS name or IP address from trusted project configuration. The driver uses that same name to connect and to verify the server certificate. Keep the password in the project [`.env`](toolchain.md#configure-project-settings). Never accept the destination or the trust anchor from a submitted form.
 
 1. Construct [`db.remote`](api/db.md#choose-a-tls-endpoint) with the address, port, user, database, timeout and trust policy. Use `none()` for the SDK's bundled roots. For an internal service, pass `some(ca)` with a single DER-encoded CA certificate. This replaces the root list for that connection. Keep the certificate separate from its private key.
-2. Call [`postgres.query_tls`](api/postgres.md#verify-the-server) or [`mysql.query_tls`](api/mysql.md#verify-the-server) for one bound statement. Choose `transaction_tls` for a group or `connect_tls` when you need to keep session state.
+2. Call [`postgres.query_tls`](api/postgres.md#verify-the-server), [`mysql.query_tls`](api/mysql.md#verify-the-server) or [`mssql.query_tls`](api/mssql.md#query-sql-server-directly) for one bound statement. Choose `transaction_tls` for a group or `connect_tls` when you need to keep session state.
 3. Treat a refused upgrade, expired certificate, name mismatch or untrusted issuer as a connection failure. Check the configured endpoint, certificate chain and clock. The driver never retries a TLS request over plaintext.
 
-A PostgreSQL server must accept the protocol's SSLRequest. A MySQL server must advertise SSL support and accept the selected login plugin. The initial protocol negotiation is visible on the network. RustV waits for certificate verification before sending the database login. The connection timeout covers negotiation and authentication. The drivers do not offer client certificates or a way to turn off server verification.
+A PostgreSQL server must accept the protocol's SSLRequest. A MySQL server must advertise SSL support and accept the selected login plugin. A SQL Server must accept full-session encryption, a verified TLS handshake and SQL logins. The initial protocol negotiation is visible on the network. RustV waits for certificate verification before sending the database login. The connection timeout covers negotiation and authentication. The drivers do not offer client certificates or a way to turn off server verification.
 
 ## Configure a local project
 
@@ -85,7 +86,7 @@ The result is `SELECT "title", "author" FROM "books" WHERE "id" = $1` with one s
 ## Set limits and handle failures
 
 - Use `query` for one request or serialize access to a reused connection. Close the handle on every path. Reconnect after an exchange error.
-- Bound results in SQL. One PostgreSQL or MySQL exchange accepts up to 16 MiB of response frames, 1024 columns, 65536 rows and 262144 cells. These wire limits do not specify the memory size of the decoded table.
+- Bound results in SQL. One PostgreSQL, MySQL or SQL Server exchange accepts up to 16 MiB of response frames, 1024 columns, 65536 rows and 262144 cells. These wire limits do not specify the memory size of the decoded table.
 - A transaction accepts up to 128 commands with one shared deadline and an additional aggregate result budget. Use transactional statements and storage. Some database operations commit implicitly. A failed connection while committing can leave the outcome unknown. Confirm the outcome before retrying.
 - Bind plain text or null. Explicit casts help the server resolve types. Use SQL conversion functions for other encodings. In the MySQL binary protocol, select arbitrary binary columns as `HEX(column)` when their contents may be invalid UTF-8.
-- For SQL Server, configure the service to expose only the necessary entities and operations. Pass a trusted service root to `mssql.client`. The REST client uses HTTP paths and JSON, while `mssql.rpc` emits TDS packets for an existing session. Neither API implements native SQL Server login.
+- For SQL Server, choose `mssql.query_tls` for a native SQL login. For a Data API builder deployment, configure the service to expose only the necessary entities and operations and pass a trusted service root to `mssql.client`. The standalone `mssql.rpc` encoder is for callers managing their own TDS connection.

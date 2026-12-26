@@ -27,10 +27,16 @@ mod host {
         out.into()
     }
 
-    pub(super) fn rv__secure_compare(first: Arc<[u8]>, second: Arc<[u8]>) -> bool {
+    #[cfg(not(target_family = "wasm"))]
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/hash_compare.rs"));
+
+    #[cfg(target_family = "wasm")]
+    pub(crate) fn rv__secure_compare(first: Arc<[u8]>, second: Arc<[u8]>) -> bool {
         constant_time_eq::constant_time_eq(&first, &second)
     }
 }
+
+pub(crate) use host::rv__secure_compare;
 
 pub async fn rv_adler32(data: Arc<[u8]>) -> u64 {
     engine::rv_adler32(data)

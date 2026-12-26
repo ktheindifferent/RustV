@@ -40,6 +40,17 @@ fn _parameter(text name, option<text> value) -> result<bytes> {
 // contain the statement and declarations. Bind @p1, @p2, ... by name.
 // Use the packet size negotiated by the session, including each header.
 fn rpc(db.Statement command, int packet_size) -> result<list<bytes>> {
+    _rpc(command, packet_size, 0)
+}
+
+// The descriptor returned by BEGIN travels with every request in that
+// transaction. A new auto-commit request always uses eight zero bytes.
+fn _headers(int transaction) -> result<bytes> {
+    ok(buf.join([hex"16000000120000000200", encoding.uint_le(transaction,8)?, hex"01000000"],b""))
+}
+
+// Encode the same parameterized procedure for an active transaction.
+fn _rpc(db.Statement command, int packet_size, int transaction) -> result<list<bytes>> {
     let query = db.statement(command.sql, command.values)?;
     if packet_size < 512 || packet_size > 32767 { return err("invalid TDS packet size"); }
     if list_len(query.values) > 128 { return err("too many TDS parameters"); }
@@ -50,12 +61,19 @@ fn rpc(db.Statement command, int packet_size) -> result<list<bytes>> {
         push(declarations, name + " nvarchar(4000)");
         push(parameters, _parameter(name, value)?);
     }
-    // ALL_HEADERS contains the auto-commit transaction descriptor and one
-    // outstanding request. The numeric procedure id for sp_executesql is 10.
-    let prefix = hex"16000000120000000200000000000000000001000000ffff0a000000";
+    // One outstanding request. The procedure id for sp_executesql is 10.
+    let prefix = buf.concat(_headers(transaction)?, hex"ffff0a000000");
     let sql = _parameter("", some(query.sql))?;
     let signature = _parameter("", some(text_join(declarations, ", ")))?;
     let data = buf.join([prefix, sql, signature, buf.join(parameters, b"")], b"");
+    _packets(3, data, packet_size)
+}
+
+// Fragment one bounded message. Header lengths include their eight bytes.
+fn _packets(int kind, bytes data, int packet_size) -> result<list<bytes>> {
+    if buf.len(data) == 0 || buf.len(data) > 8388608 || packet_size < 512 || packet_size > 32767 {
+        return err("invalid TDS request size");
+    }
     let mut packets = list<bytes>();
     let mut start = 0;
     while start < buf.len(data) {
@@ -64,7 +82,7 @@ fn rpc(db.Statement command, int packet_size) -> result<list<bytes>> {
         let n = if left > room { room } else { left };
         let flags = if left == n { 1 } else { 0 };
         let sequence = (list_len(packets) + 1) & 255;
-        let packet = buf.join([encoding.uint_be(3, 1)?, encoding.uint_be(flags, 1)?,
+        let packet = buf.join([encoding.uint_be(kind, 1)?, encoding.uint_be(flags, 1)?,
             encoding.uint_be(n + 8, 2)?, b"\0\0", encoding.uint_be(sequence, 1)?,
             b"\0", data[start..start + n]], b"");
         push(packets, packet);
@@ -76,6 +94,11 @@ fn rpc(db.Statement command, int packet_size) -> result<list<bytes>> {
 // Validate the complete response envelope before reading column metadata.
 // Packet identifiers wrap at 256 and the final packet alone must carry EOM.
 fn reply(list<bytes> packets) -> result<db.Table> {
+    _tokens(_payload(packets)?)
+}
+
+// Never expose part of a reply to the token reader.
+fn _payload(list<bytes> packets) -> result<bytes> {
     let count = list_len(packets);
     if count == 0 || count > 32768 { return err("invalid TDS packet count"); }
     let mut budget = 16777216;
@@ -96,5 +119,5 @@ fn reply(list<bytes> packets) -> result<db.Table> {
         budget -= n;
         push(data, packet[8..]);
     }
-    _tokens(buf.join(data, b""))
+    ok(buf.join(data, b""))
 }

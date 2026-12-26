@@ -72,10 +72,49 @@ def trial_environment(args):
     return env
 
 
+# Native SDK adapters keep their spelling when lowered. Both the RustV
+# source and the lowered module must name the same methods, even when two
+# implementations provide rv_invoke. Bodies use ordinary block syntax.
+NATIVE_ADAPTER = "stdlib/modules/"
+NATIVE_ITEM = re.compile(
+    r"^impl(?=[\s<])([^{;]*)\{|^(\})|"
+    r"^[ \t]*(?:pub(?:\([^)]+\))?[ \t]+)?(?:(?:async|unsafe|const)[ \t]+)*"
+    r"fn[ \t]+(\w+)\b(?:[^{;\[]|\[[^\]]*\])*\{", re.M)
+
+
+def native_functions(code):
+    """Yield qualified method names and original byte-independent character spans."""
+    # Keep offsets, including blank lines and multibyte characters, while
+    # shielding braces and illustrative snippets in strings and comments.
+    masked = NON_CODE.sub(lambda m: re.sub(r"[^\n]", " ", m[0]), code)
+    owner = ""
+    seen = set()
+    for item in NATIVE_ITEM.finditer(masked):
+        header, end, name = item.groups("")
+        if header:
+            receiver = re.search(r"(?:^|\s)(\w+)(?:<[^<>{}]*>)?\s*$", header)
+            if not receiver:
+                raise ValueError(f"Cannot identify native adapter implementation {header.strip()}")
+            owner = receiver[1]
+        elif end:
+            owner = ""
+        else:
+            symbol = f"{owner}.{name}" if owner else name
+            if symbol in seen:
+                raise ValueError(f"Duplicate native adapter body {symbol}")
+            seen.add(symbol)
+            yield symbol, item.start(), item.end()
+
+
 def declaration_lines(path):
     """Keep methods distinct and preserve line numbers through quoted text."""
     owner = ""
-    code = NON_CODE.sub(lambda m: '""' + "\n" * m[0].count("\n"), path.read_text(encoding="utf-8"))
+    raw = path.read_text(encoding="utf-8")
+    if raw.startswith("use rust native;"):
+        for name, start, _ in native_functions(raw):
+            yield name, raw.count("\n", 0, start) + 1
+        return
+    code = NON_CODE.sub(lambda m: '""' + "\n" * m[0].count("\n"), raw)
     last, line = 0, 1
     for match in DEFINITION.finditer(code):
         trait, impl, end, name = match.groups("")
@@ -116,7 +155,7 @@ def inputs(root=ROOT):
         raise ValueError("No generated SDK modules in Makefile")
     for target in sorted(targets):
         sources = [name for name in rules[target].split()
-                   if name.startswith("core/") and name.endswith(".rv")]
+                   if name.startswith(("core/", NATIVE_ADAPTER)) and name.endswith(".rv")]
         # The pinned SDL kernels have their own test build.
         if target == "build/sdl_api.rs":
             sources = [name for name in sources if name.startswith("core/sdl/")]
@@ -130,13 +169,15 @@ def emit_modules(root, targets, sites=None):
     build = root / "build"
     build.mkdir()
     shutil.copy2(BUILD / "rustv0", build / "rustv0")
+    if any(target.name in ("net_host.rs", "tls_client.rs", "hash_compare.rs") for target in targets):
+        shutil.copy2(BUILD / "rustv-import", build / "rustv-import")
     env = worker_environment(os.environ)
     env.pop("RUSTV_CONTRACT_SDK", None)
 
     def emit(outputs):
         if outputs:
             # Keep build diagnostics out of --json and --progress-json.
-            subprocess.run(["make", "--no-print-directory", "-o", "build/rustv0",
+            subprocess.run(["make", "--no-print-directory", "-o", "build/rustv0", "-o", "build/rustv-import",
                             *(target.relative_to(root) for target in outputs)], cwd=root, env=env,
                            stdout=sys.stderr, check=True)
 
@@ -147,6 +188,26 @@ def emit_modules(root, targets, sites=None):
         targets = [target for target in targets if target.name not in CODEC_MODULES]
         env["RUSTV_CONTRACT_SDK"] = " ".join(sorted(sites.files))
     emit(targets)
+
+
+def entry_probe(key):
+    """Record execution in the same trial sink for native and translated methods."""
+    return (
+        ' { static SEEN: ::std::sync::atomic::AtomicU8 = ::std::sync::atomic::AtomicU8::new(0);'
+        f' ::rustv_std::prelude::contract_probes::body(&SEEN, "{MARK}{key}"); }}\n')
+
+
+def instrument_native(generated, names):
+    """Fail closed if native lowering adds, removes or changes any body."""
+    spans = list(native_functions(generated))
+    if {name for name, _, _ in spans} != names.keys():
+        raise ValueError("Native adapter declarations and lowered methods differ")
+    parts = []
+    pos = 0
+    for name, _, end in spans:
+        parts.extend((generated[pos:end], entry_probe(names[name])))
+        pos = end
+    return "".join([*parts, generated[pos:]])
 
 
 def instrument(generated, names):
@@ -162,9 +223,7 @@ def instrument(generated, names):
             return match[0]
         found.add(name)
         # The SDK and the standalone slice adapter each supply a sink.
-        return match[0] + (
-            ' { static SEEN: ::std::sync::atomic::AtomicU8 = ::std::sync::atomic::AtomicU8::new(0);'
-            f' ::rustv_std::prelude::contract_probes::body(&SEEN, "{MARK}{names[name]}"); }}\n')
+        return match[0] + entry_probe(names[name])
 
     body = EMITTED.sub(lambda m: mark(m, m[1]), generated[start:])
     if any("." in name for name in names):
@@ -305,7 +364,7 @@ class Measurement:
         inputs_text.extend(["core/bytes/byte_search.rv", "core/text/decimal.rv", "core/text/decimal_shortest.rv"])
         if self.detailed:
             files = {path for output, sources in modules if output.name not in CODEC_MODULES
-                     for path in sources}
+                     for path in sources if not path.startswith(NATIVE_ADAPTER)}
             files.update(inputs_text)
             files.update(path.relative_to(self.root).as_posix() for path in docs_api.lantern_sources(self.root))
             self.sites = contract_sites.SdkCoverage(files)
@@ -314,7 +373,9 @@ class Measurement:
             names = {} if output.name in CODEC_MODULES else symbols(sources)
             dest = self.sdk / output.name
             if names:
-                code = instrument(output.read_text(encoding="utf-8"), names)
+                raw = output.read_text(encoding="utf-8")
+                code = (instrument_native(raw, names) if sources[0].startswith(NATIVE_ADAPTER)
+                        else instrument(raw, names))
                 if output.name == "unicode_text.rs":
                     # wrap and _word have namesakes in the outer Unicode module.
                     code = instrument_text(code, symbols(inputs_text), len(inputs_text))
@@ -331,7 +392,10 @@ class Measurement:
         code = lantern.read_text(encoding="utf-8")
         if self.sites is not None:
             self.sites.register(code)
-            names = self.origins.copy()
+            # Native adapters have body probes. Only the ordinary RustV
+            # translator supplies source line and decision markers.
+            names = {key: source for key, source in self.origins.items()
+                     if not source.startswith(NATIVE_ADAPTER)}
             for file in docs_api.lantern_sources(self.root):
                 for name in definitions(file):
                     names["lantern." + name] = f"{file.relative_to(self.root).as_posix()}/{name}"

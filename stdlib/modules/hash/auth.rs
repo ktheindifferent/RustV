@@ -16,12 +16,7 @@ pub async fn rv_hmac_sha256(key: Arc<[u8]>, data: Arc<[u8]>) -> Arc<[u8]> {
 }
 
 pub async fn rv_verify_hmac_sha256(key: Arc<[u8]>, data: Arc<[u8]>, tag: Arc<[u8]>) -> bool {
-    worker(move || {
-        rustv::rv_verify_hmac_sha256(key, data, tag, |x, y| {
-            constant_time_eq::constant_time_eq(&x, &y)
-        })
-    })
-    .await
+    worker(move || rustv::rv_verify_hmac_sha256(key, data, tag, crate::hash::rv__secure_compare)).await
 }
 
 pub async fn rv_hkdf_sha256(
