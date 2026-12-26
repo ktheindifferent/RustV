@@ -1,0 +1,64 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std task;
+use std test;
+use std time;
+
+const TIMER_SPAN = 0x7fffffff;
+
+fn test_virtual_timer_intervals() -> result<unit> {
+    // Check for a paused scheduler before every wait. A direct run without
+    // --virtual-time must stop before requesting a multiweek delay.
+    trials(|n| {
+        test.event(f"timer-{n}")?;
+        let delay = match n {
+            0 { 0 }
+            1 { TIMER_SPAN-1 }
+            2 { TIMER_SPAN }
+            7 { TIMER_SPAN+1 }
+            8 { TIMER_SPAN+2 }
+            15 { 2*TIMER_SPAN-1 }
+            16 { 2*TIMER_SPAN }
+            31 { 2*TIMER_SPAN+1 }
+            32 { 2*TIMER_SPAN+17 }
+            0xffffffff { 3*TIMER_SPAN+draw(n,0)%1000 }
+            _ { draw(n,0)%3600000 }
+        };
+        let start = time.monotonic_ms();
+        time.sleep(delay);
+        let elapsed = time.monotonic_ms()-start;
+        test.expect(elapsed >= delay,"early virtual wake");
+        // The paused scheduler rounds up at timer ticks. Allow for all
+        // four intervals, including a possibly rounded final millisecond.
+        test.expect(elapsed-delay <= 8,"timer rounding accumulated");
+        ok(())
+    })
+}
+
+fn test_virtual_timer_jumps() -> result<unit> {
+    trials(|n| {
+        test.event(f"jump-{n}")?;
+        let tail = 10+draw(n,0)%60000;
+        let (delay,jump) = match n {
+            0 { (TIMER_SPAN+tail,TIMER_SPAN) }
+            1 { (TIMER_SPAN+tail,TIMER_SPAN+tail-1) }
+            2 { (TIMER_SPAN+tail,TIMER_SPAN+tail) }
+            7 { (TIMER_SPAN+tail,TIMER_SPAN+tail+1) }
+            8 { (3*TIMER_SPAN+tail,2*TIMER_SPAN+tail) }
+            15 { (3*TIMER_SPAN+tail,4*TIMER_SPAN) }
+            _ { (tail,draw(n,1)%120000) }
+        };
+        // This job runs when sleep yields. Advancing across the deadline
+        // must not schedule another interval after we have already woken.
+        let jobs: task.Group<result<unit>> = task.group();
+        let start = time.monotonic_ms();
+        task.submit(jobs,jump,|step| test.advance(step));
+        time.sleep(delay);
+        test.equal(task.next(jobs)?,some(ok(())));
+        let elapsed = time.monotonic_ms()-start;
+        let expected = if jump > delay { jump } else { delay };
+        test.expect(elapsed >= expected,"wake before the final deadline");
+        test.expect(elapsed-expected <= 3,"late wake counted twice");
+        if jump > delay { test.equal(elapsed,jump); }
+        ok(())
+    })
+}

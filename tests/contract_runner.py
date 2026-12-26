@@ -148,9 +148,11 @@ assert {"test_stream_reply_limits", "test_record_budget_limits", "test_stream_re
 assert contracts.COMPANIONS[streams["name"]] == ("io_read",)
 listener, = contracts.select(report["suites"], ["stdlib.http_listener"])
 assert {"test_listener_limits", "test_local_listener_authority", "test_local_page_bounds",
-        "test_buffered_protocol_flags"} <= set(listener["properties"])
+        "test_buffered_protocol_flags", "test_loopback_queue", "test_loopback_serve",
+        "test_loopback_poll_order"} <= set(listener["properties"])
 retry, = contracts.select(report["suites"], ["stdlib.http_retry"])
-assert {"http_stream", "local_page", "utc", "calendar"} == set(contracts.COMPANIONS[listener["name"]])
+assert {"http_stream", "local_page", "local_listener", "utc", "calendar"} == set(contracts.COMPANIONS[listener["name"]])
+assert "core/http/local_listener.rv" in listener["input_files"]
 # Even selection around the usual eight-program boundary links the
 # calendar only once, with the formatting and parsing tests together.
 digest, = contracts.select(report["suites"], ["stdlib.digest_bytes"])
@@ -189,6 +191,9 @@ calendar, = contracts.select(report["suites"], ["stdlib.time"])
 assert {"test_time_millisecond_offsets", "test_time_invalid_instants",
         "test_time_pre_epoch_fractions"} <= set(calendar["properties"])
 assert [calendar, retry, listener] in list(contracts.batches([calendar, files, retry, listener], "stdlib"))
+paused, = contracts.select(report["suites"], ["stdlib.clock_virtual"])
+assert {"test_virtual_timer_intervals", "test_virtual_timer_jumps"} <= set(paused["properties"])
+assert [paused] in list(contracts.batches([calendar, paused, listener], "stdlib"))
 tasks, = contracts.select(report["suites"], ["stdlib.task_policy"])
 assert {"test_worker_and_channel_limits", "test_cache_slot_ownership", "test_capped_delays",
         "test_collector_drains_after_failure", "test_queue_rotation_and_revisions"} <= set(tasks["properties"])
@@ -1091,9 +1096,14 @@ fn test_fixed() -> bool { "trials(" != "" }
     assert runtime.is_file() and runtime not in contract_kernels.native_sources(frozen)
     assert runtime in set(contracts.source_files(frozen))
     native = (ROOT / "bootstrap/synchronous.rs").read_text(encoding="utf-8")
-    native = native.split("fn native_algorithms(", 1)[1].split("let items =", 1)[0]
-    assert set(contract_kernels.native_sources(frozen)) == {
-        frozen / p for p in re.findall(r'Path::new\("(core/(?:\w+/)*\w+\.rv)"\)', native)}
+    # Scope the inventory to the Rust function, independent of local
+    # variable names or whether compiled items need a mutable binding.
+    native, end, _ = native.split("fn native_algorithms(", 1)[1].partition("\n}")
+    assert end, "missing end of native_algorithms"
+    paths = re.findall(r'Path::new\("(core/[^"]+\.rv)"\)', native)
+    embedded = re.findall(r'include_str!\("\.\./(core/[^"]+\.rv)"\)', native)
+    assert paths == embedded and len(paths) == len(set(paths))
+    assert set(contract_kernels.native_sources(frozen)) == {frozen / p for p in paths}
     # The slice prelude also embeds codec helpers. Keep their hit counters
     # separate from the SDK, without expanding the public native API.
     kernels = contract_kernels.functions(frozen)

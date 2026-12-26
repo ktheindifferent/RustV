@@ -492,6 +492,15 @@ search only at input zero. Its unfixed swatch depends on host entropy.
 Check scores and checkpoint indices independently of that choice.
 
 Run `python3 tools/contracts.py stdlib.time stdlib.time_zones stdlib.url stdlib.url_inputs stdlib.url_policy --stage 2 --cases 256 --seed 449122 --sdk-coverage --timeout 1200`.
+Run `python3 tools/contracts.py stdlib.clock_virtual stdlib.clock_read stdlib.time stdlib.time_zones stdlib.test --stage 2 --seed 1339137 --cases 512 --sdk-coverage --timeout 1200`.
+Keep `stdlib.clock_virtual` in its own `--virtual-time` batch in
+`tools/contracts.py`. The event at the start of each trial prevents
+multiweek waits on a real clock. Check full intervals through the SDK's
+`time.sleep` in `core/time/clock_read.rv`. The direct companion uses a
+fixed elapsed clock, so it only sleeps for zero milliseconds. The
+`stdlib.clock_read` suite also checks short real waits and simulated
+backward clock changes. `stdlib.test` expects a real scheduler.
+
 Run `python3 tools/contracts.py stdlib.clock_read stdlib.time stdlib.time_zones stdlib.http_retry stdlib.http_listener --stage 2 --seed 1228137 --cases 512 --sdk-coverage --timeout 1200`.
 Link `calendar.rv` and `utc.rv` in `stdlib.time` for pre-epoch
 durations. Keep that suite in the HTTP date batch so the counters for
@@ -1429,6 +1438,11 @@ and audio sources and the `native_algorithms` prelude. `core/native/native_core.
 imports the shared runtime for `emit-sync --export-runtime`. Retain it
 in snapshots but omit it from the native algorithm list. Run
 `python3 tests/contract_runner.py` to compare the two inventories.
+Limit that comparison to the body of `native_algorithms`. Check that
+each embedded path has the matching label. The earlier search for
+`let items =` ran into unrelated SDK modules after the binding became
+mutable. The same test checks that the listener suite carries
+`core/http/local_listener.rv` into the frozen tree.
 Keep `NATIVE_HELPERS` aligned with the conditional codec sources in
 `native_algorithms`. The contract build includes all of them even in a
 focused run. Their compression exports belong to the SDK. Attribute the

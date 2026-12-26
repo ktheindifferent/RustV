@@ -1647,6 +1647,16 @@ calls `time.sleep` with a zero, one or two millisecond delay inside the
 generated trial. It checks for early wakeups without imposing an upper
 bound on scheduler latency.
 
+Run `python3 tools/contracts.py stdlib.clock_virtual stdlib.clock_read --stage 2 --cases 512 --seed 1339137`.
+The [virtual timer tests](../tests/contracts/stdlib/clock_virtual.rv)
+run in a separate process with a paused scheduler. Input `7` requests
+one millisecond beyond the largest signed 32-bit timer interval. In the
+second test, the clock advances to one millisecond past the deadline.
+Input `15` advances across four complete intervals. The sleeper must
+return without adding the missed intervals again. Use `--replay 15`
+to repeat that pair of cases. A direct `rustv test` invocation needs
+`--virtual-time`. Each trial checks for the paused clock before waiting.
+
 ## Check time zone boundaries
 
 ```sh

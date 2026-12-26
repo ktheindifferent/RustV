@@ -100,6 +100,7 @@ EXTRA_MODULE_SUITES = {
     "stdlib.spatial": ("tensor", "autodiff"),
     "stdlib.text_decimal": ("text",),
     "stdlib.clock_read": ("time",),
+    "stdlib.clock_virtual": ("time", "test"),
     "stdlib.time_zones": ("time",),
     "stdlib.ui_input": ("ui",),
     "stdlib.forms_review": ("forms",),
@@ -1053,6 +1054,8 @@ def run_batch(suites, args, measurement=None, root=ROOT):
     driver = sdk / f"rustv{args.stage}"
     tests = root / "tests/contracts"
     command = [driver, "test", tests / "support.rv"]
+    if suites[0]["name"] == "stdlib.clock_virtual":
+        command.append("--virtual-time")
     compiler = suites[0]["name"].startswith("compiler.")
     if compiler:
         command.extend(sorted((root / "compiler").glob("*.rv")))
@@ -1221,9 +1224,9 @@ def batches(group, area):
         modules = COMPANIONS.get(name, ())
         if name in owners:
             shared[owners[name]].append(suite)
-        # The environment suite deliberately inherits non-Unicode
-        # values. Keep them out of every other program.
-        elif name == "stdlib.env" or name in STORAGE_SUITES or name in TARGET_SOURCES or any(
+        # Environment trials inherit non-Unicode values. Virtual timers
+        # pause the entire scheduler. Isolate both from other programs.
+        elif name in {"stdlib.env", "stdlib.clock_virtual"} or name in STORAGE_SUITES or name in TARGET_SOURCES or any(
                 module in FRAGMENTS or module in HOST_MODULES for module in modules):
             yield [suite]
         else:
