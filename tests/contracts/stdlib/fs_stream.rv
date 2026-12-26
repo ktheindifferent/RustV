@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use std bytes;
 use std fs;
 use std io;
 use std task;
@@ -47,6 +48,35 @@ fn test_fs_line_queue() -> result<unit> {
         let extra = task.receive(prefix);
         test.expect(is_none(extra) || extra == some(ok("")),"bounded queue");
         test.equal(task.receive(prefix),none());
+        ok(())
+    })
+}
+
+fn test_fs_stream_limits() -> result<unit> {
+    let temp = fs.temporary()?;
+    let file = fs.join(temp.path, "limits");
+    trials(|n| {
+        let some(data) = bytes.from_octets([97, 10, 0x80 + n % 64, 10, 98, 10])
+            else { return err("invalid fixture"); };
+        io.with_writer(file, |w| io.write(w, data))?;
+        for bad in [0, 16777217 + n % 64, MAX_INT] {
+            test.expect(is_err(fs.lines(file, bad, 1)), "unbounded line");
+            test.expect(is_err(fs.chunks(file, bad, 1)), "unbounded chunk");
+        }
+        for invalid in [0, MAX_INT] {
+            test.expect(is_err(fs.lines(file, 1, invalid)), "invalid line queue");
+            test.expect(is_err(fs.chunks(file, 1, invalid)), "invalid chunk queue");
+        }
+        let width = if n == 0 { 16777216 } else { 1 + n % 64 };
+        let rows = fs.lines(file, width, 1)?;
+        test.equal(task.receive(rows), some(ok("a")));
+        let some(err(_)) = task.receive(rows) else { return err("invalid UTF-8 accepted"); };
+        test.equal(task.receive(rows), none());
+        if n == 0 {
+            let chunks = fs.chunks(file, width, 1)?;
+            test.equal(task.receive(chunks), some(ok(data)));
+            test.equal(task.receive(chunks), none());
+        }
         ok(())
     })
 }

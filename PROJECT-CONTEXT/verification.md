@@ -324,7 +324,10 @@ tests cover failure ordering but cannot exercise the public SDK handles.
 Use different lengths for successive file versions to avoid relying on
 timestamp resolution.
 
-Run `python3 tools/contracts.py stdlib.fs_bounds stdlib.fs --seed 81294 --cases 256 --sdk-coverage --timeout 1200`.
+Run `python3 tools/contracts.py stdlib.fs stdlib.fs_bounds stdlib.fs_stream stdlib.fs_lexical stdlib.filesystem --seed 1221137 --cases 128 --sdk-coverage --timeout 1200`.
+Use all five suites to verify `stdlib.fs` in Test Lab. In `test_resolved_paths`
+keep the zero byte after an existing file name so truncation is observable.
+Replay `0` in `test_fs_stream_limits` for a 16 MiB block request on a short file.
 Vary the limit in bytes, test stale stamps and put repeated markers across
 the 64 KiB read boundaries. Run `python3 tools/contracts.py stdlib.fs_policy --stage 2 --seed 72342 --cases 1024 --sdk-coverage`
 to exercise the same RustV code with deterministic callbacks. The previous

@@ -1480,9 +1480,17 @@ suites run without a network connection.
 ## Check file limits and replacement
 
 ```sh
-python3 tools/contracts.py stdlib.fs_bounds stdlib.fs --stage 2 --seed 81294 --cases 256 --sdk-coverage --timeout 1200
+python3 tools/contracts.py stdlib.fs stdlib.fs_bounds stdlib.fs_stream stdlib.fs_lexical stdlib.filesystem --stage 2 --seed 1221137 --cases 128 --sdk-coverage --timeout 1200 --report build/contracts/files.json
+build/contracts/test-lab --verify-checks stdlib.fs build/contracts/files.json
 python3 tools/contracts.py stdlib.fs_policy --stage 2 --seed 72342 --cases 1024 --sdk-coverage
 ```
+
+Build Test Lab with `make build/contracts/test-lab` before checking the report.
+In `test_resolved_paths`, the prefix before a zero byte names a real file.
+The malformed name must fail to resolve and leave that file intact.
+The [stream tests](../tests/contracts/stdlib/fs_stream.rv) check empty and
+oversized queues, the 16 MiB block limit and an invalid UTF-8 line between two
+valid ones. The reader must stop after returning the error.
 
 The [file tests](../tests/contracts/stdlib/fs_bounds.rv) create temporary
 directories, compare native paths with UTF-8 listings and read files at

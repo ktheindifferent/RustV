@@ -211,19 +211,29 @@ fn test_file_lock_lifetime() -> result<unit> {
 }
 
 fn test_resolved_paths() -> result<unit> {
-    let tmp = fs.temporary()?;
-    let file = fs.join(tmp.path,"target");
-    test.expect(!fs.exists(file)?,"missing target");
-    test.expect(is_err(fs.is_directory(file)) && is_err(fs.canonical(file)),"missing path accepted");
-    test.expect(is_err(fs.remove_file(file)),"missing deletion");
-    test.expect(fs.create_text(file,"content")?,"create target");
-    test.expect(fs.exists(file)? && !fs.is_directory(file)?,"regular target");
-    let resolved = fs.canonical(file)?;
-    test.expect(fs.os_equal(fs.canonical(resolved)?,resolved),"canonical path is unstable");
-    fs.remove_file(file)?;
-    test.expect(!fs.exists(resolved)?,"removed target");
-    test.expect(is_err(fs.remove_file(tmp.path)) && fs.is_directory(tmp.path)?,"removed directory");
-    ok(())
+    trials(|n| {
+        let tmp = fs.temporary()?;
+        let leaf = "雪_" + int_text(n);
+        let file = fs.checked_join(tmp.path, leaf)?;
+        let alias = fs.join(tmp.path, "./" + leaf);
+        test.expect(!fs.exists(file)?, "missing target");
+        test.expect(is_err(fs.is_directory(alias)) && is_err(fs.canonical(file)), "missing path accepted");
+        test.expect(is_err(fs.remove_file(file)), "missing deletion");
+        test.expect(fs.create_text(file, "content")?, "create target");
+        test.expect(fs.exists(alias)? && !fs.is_directory(file)?, "regular target");
+        let resolved = fs.canonical(file)?;
+        test.expect(fs.os_equal(fs.canonical(resolved)?, resolved), "canonical path is unstable");
+        test.expect(fs.os_equal(fs.canonical(alias)?, resolved), "component alias");
+        // Native adapters must reject a zero byte instead of treating
+        // the prefix as the complete name of an existing file.
+        let bad = fs.join(tmp.path, leaf + "\0suffix");
+        test.expect(is_err(fs.canonical(bad)) && is_err(fs.remove_file(bad)), "truncated native name");
+        test.equal(fs.read_text_bounded(alias, 7)?, "content");
+        fs.remove_file(alias)?;
+        test.expect(!fs.exists(resolved)? && is_err(fs.canonical(file)), "removed target");
+        test.expect(is_err(fs.remove_file(tmp.path)) && fs.is_directory(tmp.path)?, "removed directory");
+        ok(())
+    })
 }
 
 fn test_missing_directory_prefixes() -> result<unit> {
