@@ -49,3 +49,28 @@ fn _footer(_Layout layout, int rows, list<bytes> groups, list<(text,text)> entri
     if buf.len(footer)>_metadata_nodes() { _thrift(footer)?; }
     ok(buf.join([footer,_word32(buf.len(footer))?,b"PAR1"],b""))
 }
+
+enum _PageOp { Pack(bytes), Emit(bytes) }
+
+// Keep a single compressed page in the adapter across Pack and Emit.
+// Check all totals before issuing the next write or recording metadata.
+fn _write_group(_Layout layout, int start, int total, list<_Cell> rows,
+                mut fn(_PageOp) -> result<int> write) -> result<(int,int,bytes)> {
+    let count = list_len(rows);
+    if count>(~0)-total { return err("row count overflow"); }
+    let mut offset = start;
+    let mut plain = 0;
+    let mut chunks = list<bytes>();
+    for leaf in layout.leaves {
+        let page = _plain(leaf,rows)?;
+        let packed = write(_PageOp::Pack(page.data))?;
+        let chunk = _chunk(leaf,offset,page.count,buf.len(page.data),packed)?;
+        if chunk.stored>(~0)-offset { return err("file offset overflow"); }
+        if chunk.plain>(~0)-plain { return err("row group too large"); }
+        write(_PageOp::Emit(chunk.header))?;
+        offset += chunk.stored;
+        plain += chunk.plain;
+        push(chunks,chunk.metadata);
+    }
+    ok((offset,total+count,_row_group(chunks,plain,count,offset-start)))
+}

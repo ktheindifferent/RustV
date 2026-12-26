@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std fs;
+use std bytes as buf;
+use std encoding as enc;
+use std io;
 use std math;
 use std parquet;
 use std test;
@@ -153,6 +156,32 @@ fn test_parquet_projection_order() -> result<unit> {
         parquet.write(file,fields,[row,row])?;
         test.expect(is_err(parquet.required_text_row(file,["a"])),"accepted multiple rows");
         test.equal(parquet.read_page(file,1,1,["n"])?.rows,["{\"n\":3}"]);
+        ok(())
+    })
+}
+
+// Read the raw footer length independently. The sum of reported column
+// chunks must consume the complete area between the signature and footer.
+fn test_parquet_chunk_totals() -> result<unit> {
+    let tmp = fs.temporary()?;
+    let file = fs.join(tmp.path,"totals.parquet");
+    let fields = [parquet.utf8("z",false),parquet.int64("n",false),parquet.boolean("b",false)];
+    trials(|n| {
+        let rows = [for i in 0..(1+n%23) {
+            "{\"z\":\"λ"+int_text(draw(n,i))+"\",\"n\":"+int_text(i)+",\"b\":true}"
+        }];
+        parquet.write(file,fields,rows)?;
+        let info = parquet.inspect(file)?;
+        let raw = io.read_all(io.open(file)?,65536)?;
+        let end = buf.len(raw)-8;
+        let length = option_ok_or(enc.read_uint_le(raw,end,4),"missing footer length")?;
+        test.equal(list_len(info.groups),1);
+        let group = info.groups[0];
+        test.equal(group.start,0);
+        test.equal(group.rows,list_len(rows));
+        test.equal(group.compressed_bytes+4+length,end);
+        test.expect(group.uncompressed_bytes>=list_len(rows)*8,"missing plain integer bytes");
+        test.equal(parquet.read_page(file,0,MAX_INT,[])?.rows,rows);
         ok(())
     })
 }

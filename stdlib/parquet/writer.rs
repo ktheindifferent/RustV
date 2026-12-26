@@ -2,8 +2,8 @@
 //! Staged file I/O for the RustV Parquet writer. Keep only the current
 //! group and a single compressed page in addition to the file metadata.
 use crate::{
-    rv__Cell as Cell, rv__Layout as Layout, rv__chunk, rv__footer, rv__layout, rv__plain, rv__row,
-    rv__row_group, Failure, Field,
+    rv__Cell as Cell, rv__Layout as Layout, rv__PageOp as PageOp, rv__footer, rv__layout, rv__row,
+    rv__write_group, Failure, Field,
 };
 use rustv_std::{block_on, RvList};
 use std::{
@@ -20,6 +20,26 @@ pub(super) struct Writer<W> {
     groups: Vec<Arc<[u8]>>,
     encoder: Compressor<'static>,
     buffer: Vec<u8>,
+}
+
+impl<W: Write> rustv_std::RvAction<(PageOp,), Result<u64, String>> for Writer<W> {
+    async fn rv_invoke(&mut self, (op,): (PageOp,)) -> Result<u64, String> {
+        match op {
+            PageOp::v_Pack(data) => {
+                self.buffer.clear();
+                self.buffer.try_reserve(compress_bound(data.len())).map_err(|e| e.to_string())?;
+                self.encoder
+                    .compress_to_buffer(&data, &mut Cursor::new(&mut self.buffer))
+                    .map_err(|e| e.to_string())?;
+                Ok(self.buffer.len() as u64)
+            }
+            PageOp::v_Emit(header) => {
+                self.output.write_all(&header).map_err(|e| e.to_string())?;
+                self.output.write_all(&self.buffer).map_err(|e| e.to_string())?;
+                Ok(0)
+            }
+        }
+    }
 }
 
 impl<W: Write> Writer<W> {
@@ -41,43 +61,16 @@ impl<W: Write> Writer<W> {
         if cells.is_empty() {
             return Ok(());
         }
-        let count = cells.len() as u64;
-        let rows = RvList::from_vec(cells);
-        let mut chunks = Vec::with_capacity(self.layout.p_leaves.as_slice().len());
-        let start = self.offset;
-        let mut plain = 0u64;
-        for leaf in self.layout.p_leaves.as_slice() {
-            let page = block_on(rv__plain(leaf.clone(), rows.clone()))?;
-            let data = &page.p_data;
-            self.buffer.clear();
-            self.buffer.try_reserve(compress_bound(data.len()))?;
-            self.encoder
-                .compress_to_buffer(data, &mut Cursor::new(&mut self.buffer))?;
-            let chunk = block_on(rv__chunk(
-                leaf.clone(),
-                self.offset,
-                page.p_count,
-                data.len() as u64,
-                self.buffer.len() as u64,
-            ))?;
-            self.output.write_all(&chunk.p_header)?;
-            self.output.write_all(&self.buffer)?;
-            self.offset = self
-                .offset
-                .checked_add(chunk.p_stored)
-                .ok_or("file offset overflow")?;
-            plain = plain
-                .checked_add(chunk.p_plain)
-                .ok_or("row group too large")?;
-            chunks.push(chunk.p_metadata);
-        }
-        self.groups.push(block_on(rv__row_group(
-            RvList::from_vec(chunks),
-            plain,
-            count,
-            self.offset - start,
-        )));
-        self.rows = self.rows.checked_add(count).ok_or("row count overflow")?;
+        let (offset, rows, metadata) = block_on(rv__write_group(
+            self.layout.clone(),
+            self.offset,
+            self.rows,
+            RvList::from_vec(cells),
+            &mut *self,
+        ))?;
+        self.offset = offset;
+        self.rows = rows;
+        self.groups.push(metadata);
         Ok(())
     }
 
