@@ -183,6 +183,7 @@ pub(super) fn tuple(names: &BTreeSet<String>) -> String {
 }
 
 impl Case {
+    #[cfg(not(rv_scanner))]
     pub(super) fn needs_extraction(&self) -> bool {
         match self {
             Self::List(_) | Self::Capture(..) => true,

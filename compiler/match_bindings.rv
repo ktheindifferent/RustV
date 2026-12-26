@@ -1,0 +1,79 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A slice borrows its elements and a capture borrows the whole value.
+// Only visit the requested subtree, since several roots can share nodes.
+fn binding_projected(MatchTree tree) -> bool {
+    match tree.nodes[tree.root] {
+        MatchPart::Capture(_,_) | MatchPart::Slice(_,_,_) { return true; }
+        MatchPart::Tuple(items) | MatchPart::Payload(_,items) {
+            for at in items {
+                if binding_projected(MatchTree(tree.nodes,at)) { return true; }
+            }
+        }
+        MatchPart::Named(_,fields,_) {
+            for field in fields {
+                if binding_projected(MatchTree(tree.nodes,field.1)) { return true; }
+            }
+        }
+        _ {}
+    }
+    false
+}
+
+// Patterns for a loop or a callback belong in the signature when the
+// backend can bind every input. Otherwise extract once from a fresh slot.
+// Only a filtering loop may skip an item that fails its pattern.
+fn binding_parameter(MatchTree tree, list<text> names, text slot, bool callback, bool filter)
+    -> result<(text,text)> {
+    let total = coverage_total(tree);
+    if !total {
+        if callback {
+            return err("a callback pattern must always match. Use if let or match inside the callback");
+        }
+        if !filter {
+            return err("a for pattern must always match. Use for let to skip unmatched items");
+        }
+    }
+    let project = binding_projected(tree);
+    if total && !project { return ok((match_checks(tree).0,"")); }
+    let test = match_binding([tree],names,slot,project);
+    let failure = if callback { "unreachable!()" } else { "continue;" };
+    ok((slot,"let "+test+" else { "+failure+" };\n"))
+}
+
+// Multiple alternatives always share a temporary. Only a single pattern
+// needs to choose between a direct binding and a borrowed projection.
+fn binding_test(list<MatchTree> choices, list<text> names, text value) -> (text,bool) {
+    let project = list_len(choices)==1 && binding_projected(choices[0]);
+    (match_binding(choices,names,value,project),project)
+}
+
+struct BindingLocal(text prefix, bool fallback, text rebind);
+
+// The initializer and any failure block see the previous scope. Make
+// writable locals only after a successful irrefutable binding.
+fn binding_local(list<MatchTree> choices, list<text> names, text value, bool writable,
+                 bool otherwise) -> result<BindingLocal> {
+    let fallback = list_len(choices)>1 || !coverage_total(choices[0]) || otherwise;
+    if writable && fallback { return err("let-else bindings are immutable"); }
+    let (test,project) = binding_test(choices,names,value);
+    let mut prefix = "let "+test;
+    if !fallback && project { text_append(prefix," else { unreachable!() }"); }
+    let mut rebind = "";
+    if writable {
+        for name in names { text_append(rebind,"let mut p_"+name+" = p_"+name+";\n"); }
+    }
+    ok(BindingLocal(prefix,fallback,rebind))
+}
+
+// Nest a nonempty chain for backends without chained let expressions.
+// The body and failure path each appear once. Return, propagation, break
+// and continue stay in the original scope.
+fn binding_chain(list<text> tests, list<text> names) -> text {
+    if list_len(tests)==1 { return tests[0]; }
+    let tuple = match_bindings(names);
+    let mut code = "let Option::Some("+tuple+") = (";
+    for test in tests { text_append(code,"if "+test+" { "); }
+    text_append(code,"Option::Some("+tuple+")");
+    for _ in tests { text_append(code," } else { Option::None }"); }
+    code+")"
+}

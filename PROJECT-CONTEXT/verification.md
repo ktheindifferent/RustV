@@ -1665,7 +1665,7 @@ helpers directly because normal scanning can reject malformed tokens
 first. Rebuild the three stages and run `python3 tests/stages/literals.py`,
 `python3 tests/stages/integer_math.py` and `python3 tests/interop/native_library.py`.
 
-Run `python3 tools/contracts.py compiler.match_product compiler.match_columns compiler.match_ranges compiler.match_history compiler.match_coverage compiler.match_arms language.patterns --stage 2 --seed 1276137 --cases 512 --timeout 1200`
+Run `python3 tools/contracts.py compiler.match_product compiler.match_columns compiler.match_ranges compiler.match_history compiler.match_bindings compiler.match_coverage compiler.match_arms language.patterns --stage 2 --seed 1276137 --cases 512 --timeout 1200`
 after rebuilding the compiler. Repeat with stages 0 and 1 and run
 `python3 tests/stages/pattern_coverage.py`. The helper test deliberately
 sends a list to the direct renderer to check its false guard. The language

@@ -60,11 +60,6 @@ impl Case {
         }.into())
     }
 
-    #[cfg(rv_scanner)]
-    fn irrefutable(&self) -> bool {
-        syntax::rv_coverage_total(self.match_tree())
-    }
-
     #[cfg(not(rv_scanner))]
     fn irrefutable(&self) -> bool {
         match self {
@@ -115,13 +110,6 @@ impl Case {
             }
             (a, b) => a == b,
         }
-    }
-
-    fn argument_pattern(&self) -> String {
-        #[cfg(rv_scanner)]
-        { syntax::rv_match_checks(self.match_tree()).0 }
-        #[cfg(not(rv_scanner))]
-        { self.lower().0 }
     }
 
     #[cfg(not(rv_scanner))]
@@ -216,13 +204,16 @@ struct Coverage {
     family: Option<String>,
     complete: bool,
     levels: Option<syntax::RvList<syntax::rv_MatchLevel>>,
+    projected: bool,
 }
 
 #[cfg(rv_scanner)]
 impl Coverage {
     fn observe(&mut self, case: &Case, guarded: bool) -> Result<()> {
         let levels = self.levels.take().unwrap_or_else(|| syntax::RvList::new(Vec::new()));
-        let levels = syntax::rv_history_observe(levels, case.match_tree(), guarded)?;
+        let tree = case.match_tree();
+        self.projected = self.projected || syntax::rv_binding_projected(tree.clone());
+        let levels = syntax::rv_history_observe(levels, tree, guarded)?;
         let root = &levels.as_slice()[0];
         self.complete = root.p_complete;
         self.family = Some(root.p_family.clone());
@@ -567,10 +558,6 @@ impl Case {
         let root = self.push_part(&mut nodes);
         syntax::rv_MatchTree { p_nodes: syntax::RvList::new(nodes), p_root: root }
     }
-
-    fn test(&self, names: &BTreeSet<String>, value: String) -> String {
-        Parser::binding_test(std::slice::from_ref(self), names, value)
-    }
 }
 
 #[cfg(rv_scanner)]
@@ -874,12 +861,11 @@ impl Parser {
 
     #[cfg(rv_scanner)]
     fn binding_test(choices: &[Case], names: &BTreeSet<String>, value: String) -> String {
-        syntax::rv_match_binding(
+        syntax::rv_binding_test(
             match_choices(choices),
             syntax::RvList::new(names.iter().cloned().collect()),
             value,
-            choices.iter().any(Case::needs_extraction),
-        )
+        ).0
     }
 
     #[cfg(not(rv_scanner))]
@@ -935,16 +921,28 @@ impl Parser {
         let pos = self.words.pos;
         let mut names = BTreeSet::new();
         let case = self.pattern(&mut names, 1)?;
-        if !case.irrefutable() {
-            return Err("a callback pattern must always match. Use if let or match inside the callback".into());
-        }
-        let pattern = if case.needs_extraction() {
-            let slot = format!("callback_arg_{index}");
-            let test = case.test(&names, slot.clone());
-            setup.push_str(&format!("let {test} else {{ unreachable!() }};\n"));
-            slot
-        } else {
-            case.argument_pattern()
+        #[cfg(rv_scanner)]
+        let pattern = {
+            let (parameter, prefix) = syntax::rv_binding_parameter(
+                case.match_tree(), syntax::RvList::new(names.iter().cloned().collect()),
+                format!("callback_arg_{index}"), true, false,
+            )?;
+            setup.push_str(&prefix);
+            parameter
+        };
+        #[cfg(not(rv_scanner))]
+        let pattern = {
+            if !case.irrefutable() {
+                return Err("a callback pattern must always match. Use if let or match inside the callback".into());
+            }
+            if case.needs_extraction() {
+                let slot = format!("callback_arg_{index}");
+                let test = case.test(&names, slot.clone());
+                setup.push_str(&format!("let {test} else {{ unreachable!() }};\n"));
+                slot
+            } else {
+                case.lower().0
+            }
         };
         bind_locals(scope, names)?;
         case.bind_types(self, scope, pos, input);
@@ -963,16 +961,28 @@ impl Parser {
         let mut names = BTreeSet::new();
         // Bare names bind just as they do inside a payload.
         let case = self.pattern(&mut names, 1)?;
-        let binding = if case.irrefutable() && !case.needs_extraction() {
-            case.argument_pattern()
-        } else if filter || case.irrefutable() {
-            // Reuse the same pattern tests as let-else, including nested
-            // strings. Skip the current item before entering the user's body.
-            let test = case.test(&names, slot.into());
-            prefix.push_str(&format!("let {test} else {{ continue; }};\n"));
-            slot.into()
-        } else {
-            return Err("a for pattern must always match. Use for let to skip unmatched items".into());
+        #[cfg(rv_scanner)]
+        let binding = {
+            let (parameter, setup) = syntax::rv_binding_parameter(
+                case.match_tree(), syntax::RvList::new(names.iter().cloned().collect()),
+                slot.into(), false, filter,
+            )?;
+            prefix.push_str(&setup);
+            parameter
+        };
+        #[cfg(not(rv_scanner))]
+        let binding = {
+            if case.irrefutable() && !case.needs_extraction() {
+                case.lower().0
+            } else if filter || case.irrefutable() {
+                // Reuse the same pattern tests as let-else, including nested
+                // strings. Skip the current item before entering the user's body.
+                let test = case.test(&names, slot.into());
+                prefix.push_str(&format!("let {test} else {{ continue; }};\n"));
+                slot.into()
+            } else {
+                return Err("a for pattern must always match. Use for let to skip unmatched items".into());
+            }
         };
         bind_locals(scope, names)?;
         Ok(LoopBinding { position, end: self.words.pos, case, code: binding })
@@ -1028,21 +1038,31 @@ impl Parser {
             if !self.at("&&") { break; }
             self.discard()?;
         }
-        if tests.len() == 1 {
-            return Ok((tests.pop().unwrap(), success));
+        #[cfg(rv_scanner)]
+        {
+            let text = syntax::rv_binding_chain(
+                syntax::RvList::new(tests), syntax::RvList::new(bound.into_iter().collect()),
+            );
+            Ok((text, success))
         }
-        // The SDK also targets Rust 2021. Nest tests and move all the
-        // successful bindings out together. The body and the failure path
-        // each appear once and return, ?, break and continue keep their scope.
-        let tuple = bound.iter().map(|name| format!("p_{name},")).collect::<String>();
-        let mut code = format!("let Option::Some(({tuple})) = (");
-        for test in &tests {
-            code.push_str(&format!("if {test} {{ "));
+        #[cfg(not(rv_scanner))]
+        {
+            if tests.len() == 1 {
+                return Ok((tests.pop().unwrap(), success));
+            }
+            // The SDK also targets Rust 2021. Nest tests and move all the
+            // successful bindings out together. The body and the failure path
+            // each appear once and return, ?, break and continue keep their scope.
+            let tuple = bound.iter().map(|name| format!("p_{name},")).collect::<String>();
+            let mut code = format!("let Option::Some(({tuple})) = (");
+            for test in &tests {
+                code.push_str(&format!("if {test} {{ "));
+            }
+            code.push_str(&format!("Option::Some(({tuple}))"));
+            code.push_str(&" } else { Option::None }".repeat(tests.len()));
+            code.push(')');
+            Ok((code, success))
         }
-        code.push_str(&format!("Option::Some(({tuple}))"));
-        code.push_str(&" } else { Option::None }".repeat(tests.len()));
-        code.push(')');
-        Ok((code, success))
     }
 
     pub(super) fn let_pattern(
@@ -1058,10 +1078,23 @@ impl Parser {
         let choices = self.binding_alternatives(case, &names)?;
         let end = self.words.pos;
         let (value, input) = self.pattern_subject(scope, 0)?;
-        let needs_else = choices.len() > 1 || !choices[0].irrefutable() || self.at("else");
-        if writable && needs_else { return Err("let-else bindings are immutable".into()); }
-        code.push_str("let ");
-        code.push_str(&Self::binding_test(&choices, &names, value));
+        #[cfg(rv_scanner)]
+        let (needs_else, rebind) = {
+            let binding = syntax::rv_binding_local(
+                match_choices(&choices), syntax::RvList::new(names.iter().cloned().collect()),
+                value, writable, self.at("else"),
+            )?;
+            code.push_str(&binding.p_prefix);
+            (binding.p_fallback, binding.p_rebind)
+        };
+        #[cfg(not(rv_scanner))]
+        let needs_else = {
+            let needs_else = choices.len() > 1 || !choices[0].irrefutable() || self.at("else");
+            if writable && needs_else { return Err("let-else bindings are immutable".into()); }
+            code.push_str("let ");
+            code.push_str(&Self::binding_test(&choices, &names, value));
+            needs_else
+        };
         if needs_else {
             self.expect("else")?;
             code.push_str(" else ");
@@ -1069,7 +1102,9 @@ impl Parser {
             self.flow.push(FlowOp::v_Fallback);
             self.block_with_prefix(scope.clone(), code, "", 0)?;
             self.flow.fallback(self.words.pos - 1);
-        } else if choices[0].needs_extraction() {
+        }
+        #[cfg(not(rv_scanner))]
+        if !needs_else && choices[0].needs_extraction() {
             code.push_str(" else { unreachable!() }");
         }
         self.expect(";")?;
@@ -1081,8 +1116,11 @@ impl Parser {
                 if scope.bindings.bind(name.clone(), Binding::Mutable).is_some() {
                     return Err(format!("duplicate binding {name}"));
                 }
+                #[cfg(not(rv_scanner))]
                 code.push_str(&format!("let mut p_{name} = p_{name};\n"));
             }
+            #[cfg(rv_scanner)]
+            code.push_str(&rebind);
             Ok(())
         } else {
             bind_locals(scope, names)
@@ -1164,6 +1202,9 @@ impl Parser {
         }
         self.declarations.typing.graph.remember(pos, self.words.pos, output);
         coverage.check(&mut self.declarations, pos)?;
+        #[cfg(rv_scanner)]
+        let projected = coverage.projected;
+        #[cfg(not(rv_scanner))]
         let projected = arms.iter().any(|arm| arm.choices.iter().any(Case::needs_extraction));
         if !coverage.complete {
             let fallback = if projected { coverage.check_projected().err() } else { None };

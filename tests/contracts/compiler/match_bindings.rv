@@ -1,0 +1,96 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_binding_parameters() -> result<unit> {
+    trials(|n| {
+        let name = "arg"+int_text(n);
+        let slot = "temp_"+name;
+        let nodes = [MatchPart::Local(name),MatchPart::Slice([],some(name),[]),
+                     MatchPart::Capture(name,0),MatchPart::Tuple([0,0]),
+                     MatchPart::Tuple([0,1]),MatchPart::Payload("Some",[2]),
+                     MatchPart::Named("rv_Pair",[("x",0)],true),
+                     MatchPart::Named("rv_Pair",[("x",2)],false),
+                     MatchPart::Payload("Some",[0])];
+        for at in [0,3,6,8] {
+            test.expect(!binding_projected(MatchTree(nodes,at)),"ordinary fields");
+        }
+        for at in [1,2,4,5,7] {
+            test.expect(binding_projected(MatchTree(nodes,at)),"borrowed field");
+        }
+        let local = MatchTree(nodes,0);
+        test.equal(binding_parameter(local,[name],slot,true,false)?,("p_"+name,""));
+        test.equal(binding_parameter(local,[name],slot,false,true)?,("p_"+name,""));
+        let view = MatchTree(nodes,1);
+        let test_code = match_binding([view],[name],slot,true);
+        test.equal(binding_parameter(view,[name],slot,true,false)?,
+            (slot,"let "+test_code+" else { unreachable!() };\n"));
+        test.equal(binding_parameter(view,[name],slot,false,false)?,
+            (slot,"let "+test_code+" else { continue; };\n"));
+        let literal = MatchTree([MatchPart::Truth(n%2==0)],0);
+        test.equal(binding_parameter(literal,[],slot,false,false),
+            err("a for pattern must always match. Use for let to skip unmatched items"));
+        test.equal(binding_parameter(literal,[],slot,true,false),
+            err("a callback pattern must always match. Use if let or match inside the callback"));
+        let expected = match_binding([literal],[],slot,false);
+        test.equal(binding_parameter(literal,[],slot,false,true)?,
+            (slot,"let "+expected+" else { continue; };\n"));
+        ok(())
+    })
+}
+
+fn test_binding_declarations() -> result<unit> {
+    trials(|n| {
+        let name = "x"+int_text(n);
+        let value = "load_"+name+"()";
+        let local = MatchTree([MatchPart::Local(name)],0);
+        let any = MatchTree([MatchPart::Any],0);
+        let truth = MatchTree([MatchPart::Truth(n%2==1)],0);
+        let whole = MatchTree([MatchPart::Any,MatchPart::Capture(name,0)],1);
+        let (plain,borrowed) = binding_test([local],[name],value);
+        test.equal((plain,borrowed),("p_"+name+" = ("+value+")",false));
+        let declaration = binding_local([local],[name],value,true,false)?;
+        test.equal(declaration.prefix,"let "+plain);
+        test.expect(!declaration.fallback,"direct local");
+        test.equal(declaration.rebind,"let mut p_"+name+" = p_"+name+";\n");
+        let (capture,project) = binding_test([whole],[name],value);
+        test.expect(project,"capture");
+        let view = binding_local([whole],[name],value,false,false)?;
+        test.equal(view.prefix,"let "+capture+" else { unreachable!() }");
+        test.equal(view.rebind,"");
+        let explicit = binding_local([whole],[name],value,false,true)?;
+        test.equal((explicit.prefix,explicit.fallback),("let "+capture,true));
+        let choices = [truth,any];
+        test.expect(binding_local([truth],[],value,false,false)?.fallback,"refutable");
+        let multi = binding_local(choices,[],value,false,false)?;
+        test.expect(multi.fallback,"alternatives");
+        test.equal(multi.prefix,"let "+match_binding(choices,[],value,false));
+        let err(why) = binding_local([local],[name],value,true,true) else {
+            return err("mutable let-else");
+        };
+        test.equal(why,"let-else bindings are immutable");
+        test.expect(is_err(binding_local(choices,[],value,true,false)),"mutable alternatives");
+        ok(())
+    })
+}
+
+fn test_binding_chains() -> result<unit> {
+    trials(|n| {
+        let name = "field"+int_text(n);
+        let first = "let p_"+name+" = load()?";
+        test.equal(binding_chain([first],[name]),first);
+        let mut tests = [first];
+        let mut prefix = "if "+first+" { ";
+        let mut suffix = " } else { Option::None }";
+        for i in 0..(1+n%12) {
+            let term = "ready_"+int_text(i)+"(p_"+name+")";
+            push(tests,term);
+            text_append(prefix,"if "+term+" { ");
+            text_append(suffix," } else { Option::None }");
+        }
+        let output = "Option::Some((p_"+name+",))";
+        test.equal(binding_chain(tests,[name]),"let "+output+" = ("+prefix+output+suffix+")");
+        test.equal(binding_chain(["a","b"],[]),
+            "let Option::Some(()) = (if a { if b { Option::Some(()) } else { Option::None } } else { Option::None })");
+        ok(())
+    })
+}
