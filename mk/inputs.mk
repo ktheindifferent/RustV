@@ -182,5 +182,5 @@ CORE_MODULES := $(addprefix build/,$(addsuffix .rs,algorithms arduino atlas auto
     fs_stream geo glob graph grid history html http http_client http_stream ids initrd io iter json json_records \
     layout log math matrix modbus mqtt mssql multipart music mysql navigation net neural numeric object_id option packed \
     parallel parquet pcm pe physics plot postgres random random_native ranges regex resample result safetensors sensors seq \
-    source sse stats stats_table streams strokes syntax_tree system task tensor terminal test time tokenizer toml \
+    source sse stats stats_table streams strokes syntax_tree task tensor terminal test time tokenizer toml \
     tracing transformer tween uefi ui unicode url uuid uuid_native vision webapp wire))

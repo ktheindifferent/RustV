@@ -226,7 +226,7 @@ check-bootstrap: compiler build/rustv2 build/sdl_slices.rs build/sound.rs build/
 	cmp build/task.rs build/task-stage2.rs
 	build/rustv2 emit-sync --inline $(TASK_STATE) -o build/task_state-stage2.rs
 	cmp build/task_state.rs build/task_state-stage2.rs
-	build/rustv2 emit-module core/system.rv -o build/system-stage2.rs
+	build/rustv2 emit-sync --use-runtime crate::native_core::rustv core/system.rv -o build/system-stage2.rs
 	cmp build/system.rs build/system-stage2.rs
 	build/rustv2 emit-module core/stats.rv -o build/stats-stage2.rs
 	cmp build/stats.rs build/stats-stage2.rs

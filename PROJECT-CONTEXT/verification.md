@@ -2165,7 +2165,7 @@ installs a private loader for the runner. Keep the device paths as
 arguments to that loader. Assert the final event, EOF, the previous
 capture after a failed signature check and the new bytes on success.
 
-Keep `stdlib.system` desktop requests on the rejected side of validation.
+Keep `stdlib.system` desktop requests on the rejected side of validation. The runner clears both Linux display variables before the no-session clipboard test. The test checks them again when run independently.
 `stdlib.desktop_input` links the checks from `core/system.rv` directly to
 in-memory stand-ins through `COMPANIONS` and `FRAGMENTS` in
 `tools/contracts.py`. This checks valid forwarding and host errors without

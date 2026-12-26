@@ -36,7 +36,7 @@ def linux(work, exe):
         assert (result.returncode != 0) == fail, (args, result.stderr)
         if fail:
             assert result.stderr, args
-        return result.stdout
+        return result.stderr if fail else result.stdout
 
     def install(*tools):
         for program in tools:
@@ -47,7 +47,7 @@ def linux(work, exe):
     def check(*expected):
         assert json.loads((work / "request").read_text()) == list(expected), expected
 
-    request("paste", fail=True)
+    assert b"clipboard needs a Wayland or X11 desktop session" in request("paste", fail=True)
     env["DISPLAY"] = ":isolated"
     request("copy", "no helper", fail=True)
     request("notice", "no helper", "test", fail=True)
@@ -78,14 +78,19 @@ def linux(work, exe):
     assert request("paste") == value.encode() + b"\n"
     check("wl-paste", "--no-newline", "--type", "text")
     clip = work / "clip"
-    for invalid in (b"\xff", b"x" * (1024 * 1024 + 1)):
+    limit = "🍵".encode() * 262144
+    clip.write_bytes(limit)
+    assert request("paste") == limit + b"\n"
+    for invalid in (b"\xff", limit[:-1]):
         clip.write_bytes(invalid)
-        request("paste", fail=True)
+        assert b"clipboard via wl-paste: expected UTF-8 clipboard text" in request("paste", fail=True)
+    clip.write_bytes(limit + b"\xff")
+    assert b"clipboard via wl-paste: clipboard text exceeds 1 MiB" in request("paste", fail=True)
     # A helper that is installed but reports an error must not silently
     # fall through to a different desktop's clipboard.
     (folder / "wl-paste").write_text("#!/bin/sh\nexit 2\n")
     clip.write_bytes(b"other")
-    request("paste", fail=True)
+    assert b"clipboard via wl-paste: desktop helper exited" in request("paste", fail=True)
     for path in folder.iterdir():
         path.unlink()
 

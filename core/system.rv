@@ -1,15 +1,86 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Check caller text before the host starts a desktop helper.
+// Run an entire request on one blocking worker. Only the fixed desktop
+// helpers below are eligible. Clipboard contents always travel by pipe.
 use std text;
+use std encoding;
+use std bytes as buf;
 
-host fn write_clipboard(text value) -> result<unit>;
+eq enum _Session { Linux(bool,bool), Mac, Windows, Other }
+eq struct _Helper(text program, list<text> args);
+
+host fn session() -> _Session;
+// An outer error means setup failed. Only a missing Linux executable
+// returns none. Once a helper runs, its result is final.
+host fn attempt(_Helper tool, option<text> input, int budget,
+                fn(bytes) -> result<text> decode) -> result<option<result<text>>>;
 host fn send_notice(text title, text body) -> result<unit>;
+
+fn _tools(_Session desktop, bool read) -> result<list<_Helper>> {
+    let mut choices = list<_Helper>();
+    match desktop {
+        _Session::Linux(wayland,x11) {
+            if wayland {
+                if read {
+                    push(choices,_Helper("wl-paste",["--no-newline","--type","text"]));
+                } else {
+                    push(choices,_Helper("wl-copy",["--type","text/plain;charset=utf-8"]));
+                }
+            }
+            if x11 {
+                push(choices,_Helper("xclip",["-selection","clipboard",if read { "-out" } else { "-in" }]));
+                push(choices,_Helper("xsel",["--clipboard",if read { "--output" } else { "--input" }]));
+            }
+            if list_len(choices) == 0 {
+                return err("clipboard needs a Wayland or X11 desktop session");
+            }
+        }
+        _Session::Mac {
+            push(choices,_Helper(if read { "/usr/bin/pbpaste" } else { "/usr/bin/pbcopy" },list<text>()));
+        }
+        _Session::Windows {
+            // The host resolves the absolute PowerShell path under SystemRoot.
+            push(choices,_Helper("powershell",list<text>()));
+        }
+        _Session::Other { return err("clipboard unavailable on this target"); }
+    }
+    ok(choices)
+}
+
+fn _clip_text(bytes data) -> result<text> {
+    if buf.len(data) > 1048576 { return err("clipboard text exceeds 1 MiB"); }
+    let ok(value) = encoding.text(data) else { return err("expected UTF-8 clipboard text"); };
+    ok(value)
+}
+
+fn _clipboard(_Session desktop, option<text> value) -> result<text> {
+    let read = !is_some(value);
+    let budget = if read { 1048577 } else { 0 };
+    let choices = _tools(desktop,read)?;
+    for tool in choices {
+        let some(reply) = attempt(tool,value,budget,_clip_text)? else { continue; };
+        match reply {
+            ok(output) { return ok(output); }
+            err(reason) {
+                if let _Session::Linux(w,x) = desktop {
+                    return err("clipboard via " + tool.program + ": " + reason);
+                }
+                return err("clipboard: " + reason);
+            }
+        }
+    }
+    err("clipboard needs wl-clipboard on Wayland or xclip or xsel on X11")
+}
+
+fn clipboard_text() -> result<text> {
+    _clipboard(session(),none())
+}
 
 fn copy_text(text value) -> result<unit> {
     if text.byte_len(value) > 1048576 || text_contains(value, "\0") {
         return err("clipboard text must fit in 1 MiB and contain no NUL");
     }
-    write_clipboard(value)
+    _clipboard(session(),some(value))?;
+    ok(())
 }
 
 fn notify(text title, text body) -> result<unit> {

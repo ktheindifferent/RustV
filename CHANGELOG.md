@@ -247,7 +247,7 @@
 
 - Passing a list to a RustV implementation of text, bytes, CSV, JSON and other SDK operations can reuse its storage even when the caller keeps a copy. The first write still isolates the modified list. Reassigning a local with a call such as `rows = append(rows, i + 1)` can reuse its storage when the other arguments calculate values without reading it.
 
-- RustV checks [clipboard writes and notifications](docs/api/system.md) and formats desktop messages. The helper protocols preserve the same byte limits, Unicode text and escaping.
+- RustV selects [clipboard helpers](docs/api/system.md), checks clipboard reads and writes, validates notifications and formats desktop messages. The helper protocols preserve the same byte limits, Unicode text and escaping.
 
 - Native and compiled web programs read and record [Lantern](docs/lantern.md) replays through the RustV JSON codec. Browser startup options, inputs and frame replies use the same codec. Invalid records now report the field or array index where decoding failed. The console and Lantern Web targets no longer build `serde_json`, `itoa` or `zmij`. The native `--data-libs` option is unchanged.
 - The [HTTP client](docs/api/http.md#httpjson_body) uses RustV to encode typed JSON requests and to decode the remaining response text with `json.decode`. Generic callers need the `json` bound. Rust hosts calling `rv_json_body` or `rv_read_json` directly need `Clone + Serialize + DeserializeOwned`.

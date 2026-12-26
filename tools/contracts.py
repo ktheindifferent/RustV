@@ -249,7 +249,7 @@ FRAGMENTS = {
                                  ("copy struct _SvPixel(", "fn _sv_lut(")),
     "regex_api": (("use std bytes ", "host fn text_data("), ("struct Pattern(", None)),
     "service": (("use std text as utf8;", "host fn directory("), ("fn _location(", None)),
-    "system": (("use std text;", "host fn write_clipboard("), ("fn copy_text(", None)),
+    "system": (("use std text;", "host fn session("), ("fn _tools(", None)),
     "task": (("fn _worker_limit(", None),),
     "url_idna": (("use std text as utf8;", "host fn nfc("), ("fn _idna_entry(", None)),
     "glob": (("fn paths(text pattern)", None),),
@@ -1036,6 +1036,10 @@ def run_batch(suites, args, measurement=None, root=ROOT):
         if any(suite["name"] == "stdlib.test" for suite in suites):
             assertion_fixtures(work)
             env["RUSTV_CONTRACT_FIXTURES"] = os.name
+        if sys.platform.startswith("linux") and any(suite["name"] == "stdlib.system" for suite in suites):
+            # Exercise the no-session path without reading a real clipboard.
+            for name in ("WAYLAND_DISPLAY", "DISPLAY"):
+                env.pop(name, None)
         if any(suite["name"] == "stdlib.desktop" for suite in suites):
             env.pop("RUSTV_CONTRACT_DISPLAY", None)
             if sys.platform == "linux":

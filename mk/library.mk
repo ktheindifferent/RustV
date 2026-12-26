@@ -284,7 +284,7 @@ build/audio.rs: core/audio.rv core/audio/audio_device.rv build/rustv0 $(GENERATO
 
 # Export one private runtime for synchronous standard library modules.
 NATIVE_CORE := build/archive.rs build/csv_index.rs build/fsevents.rs build/fs_lexical.rs build/fs_paths.rs build/fs_write.rs \
-    build/inotify.rs build/json_snapshot.rs build/random_stream.rs build/vault.rs build/wav.rs \
+    build/inotify.rs build/json_snapshot.rs build/random_stream.rs build/system.rs build/vault.rs build/wav.rs \
     build/watch_queue.rs build/watch_snapshot.rs build/watch_windows.rs build/windows_arguments.rs build/xml.rs
 GIT_TREE := core/git/git_tree.rv core/git/git_transport.rv core/git/git_update.rv core/git/git_status.rv
 build/git_tree.rs: $(GIT_TREE) build/rustv0 $(GENERATOR_RULES)

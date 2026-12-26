@@ -10,49 +10,55 @@ use std::{
     time::{Duration, Instant},
 };
 
-const CLIP_LIMIT: usize = 1024 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(8);
 
 // Use only one pipe at a time. Do not wait for a background clipboard
 // owner to close inherited stdout after the foreground writer exits.
-fn helper(mut command: Command, input: Option<&str>, read: bool) -> io::Result<String> {
+fn helper(
+    mut command: Command,
+    input: Option<String>,
+    budget: u64,
+    decode: impl FnOnce(std::sync::Arc<[u8]>) -> Result<String, String>,
+) -> io::Result<String> {
     let mut child = command
         .stdin(if input.is_some() {
             Stdio::piped()
         } else {
             Stdio::null()
         })
-        .stdout(if read { Stdio::piped() } else { Stdio::null() })
+        .stdout(if budget != 0 { Stdio::piped() } else { Stdio::null() })
         .stderr(Stdio::null())
         .spawn()?;
     let deadline = Instant::now() + TIMEOUT;
-    let mut operation = || -> io::Result<String> {
+    let operation = || -> io::Result<String> {
         let (sender, receiver) = mpsc::sync_channel(1);
         let mut stdin = child.stdin.take();
         let stdout = child.stdout.take();
-        let data = input.map(str::to_owned);
         thread::Builder::new()
             .name("rustv-desktop".into())
             .spawn(move || {
-                let io = || -> io::Result<String> {
-                    if let (Some(mut stream), Some(bytes)) = (stdin.take(), data) {
+                let io = || -> io::Result<Vec<u8>> {
+                    if let (Some(mut stream), Some(bytes)) = (stdin.take(), input) {
                         stream.write_all(bytes.as_bytes())?;
                     }
                     let mut bytes = Vec::new();
                     if let Some(out) = stdout {
-                        out.take((CLIP_LIMIT + 1) as u64).read_to_end(&mut bytes)?;
-                        if bytes.len() > CLIP_LIMIT {
-                            return Err(io::Error::other("clipboard text exceeds 1 MiB"));
-                        }
+                        out.take(budget).read_to_end(&mut bytes)?;
                     }
-                    String::from_utf8(bytes)
-                        .map_err(|_| io::Error::other("expected UTF-8 clipboard text"))
+                    Ok(bytes)
                 };
                 let _ = sender.send(io());
             })?;
         let output = receiver
             .recv_timeout(TIMEOUT)
             .map_err(|_| io::ErrorKind::TimedOut)??;
+        // Decode before waiting. Oversized output can leave the child
+        // blocked on the pipe. An error follows the same reap path as a timeout.
+        let output = if budget == 0 {
+            String::new()
+        } else {
+            decode(output.into()).map_err(io::Error::other)?
+        };
         loop {
             if let Some(result) = child.try_wait()? {
                 return if result.success() {
@@ -77,47 +83,9 @@ fn helper(mut command: Command, input: Option<&str>, read: bool) -> io::Result<S
     result
 }
 
-#[cfg(target_os = "linux")]
-fn clipboard(input: Option<String>) -> Result<String, String> {
-    let read = input.is_none();
-    let mut choices = Vec::<(&str, &[&str])>::new();
-    if std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty()) {
-        choices.push(if read {
-            ("wl-paste", &["--no-newline", "--type", "text"])
-        } else {
-            ("wl-copy", &["--type", "text/plain;charset=utf-8"])
-        });
-    }
-    if std::env::var_os("DISPLAY").is_some_and(|v| !v.is_empty()) {
-        choices.push((
-            "xclip",
-            if read {
-                &["-selection", "clipboard", "-out"]
-            } else {
-                &["-selection", "clipboard", "-in"]
-            },
-        ));
-        choices.push((
-            "xsel",
-            if read {
-                &["--clipboard", "--output"]
-            } else {
-                &["--clipboard", "--input"]
-            },
-        ));
-    }
-    if choices.is_empty() {
-        return Err("clipboard needs a Wayland or X11 desktop session".into());
-    }
-    for (program, args) in choices {
-        let mut command = Command::new(program);
-        command.args(args);
-        match helper(command, input.as_deref(), read) {
-            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
-            result => return result.map_err(|e| format!("clipboard via {program}: {e}")),
-        }
-    }
-    Err("clipboard needs wl-clipboard on Wayland or xclip or xsel on X11".into())
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+fn send(command: Command, input: Option<String>) -> io::Result<()> {
+    helper(command, input, 0, |_| Ok(String::new())).map(drop)
 }
 
 #[cfg(target_os = "linux")]
@@ -125,20 +93,8 @@ fn notify(title: String, body: String) -> Result<(), String> {
     let plain = crate::json_scan::rustv::rv__notice_text(body);
     let mut command = Command::new("notify-send");
     command.args(["--app-name=RustV", "--", &title, &plain]);
-    helper(command, None, false)
-        .map(|_| ())
+    send(command, None)
         .map_err(|e| format!("notification via notify-send: {e}"))
-}
-
-#[cfg(target_os = "macos")]
-fn clipboard(input: Option<String>) -> Result<String, String> {
-    let mut command = Command::new(if input.is_some() {
-        "/usr/bin/pbcopy"
-    } else {
-        "/usr/bin/pbpaste"
-    });
-    command.env("LC_ALL", "en_US.UTF-8");
-    helper(command, input.as_deref(), input.is_none()).map_err(|e| format!("clipboard: {e}"))
 }
 
 #[cfg(target_os = "macos")]
@@ -151,8 +107,7 @@ fn notify(title: String, body: String) -> Result<(), String> {
         &title,
         &body,
     ]);
-    helper(command, None, false)
-        .map(|_| ())
+    send(command, None)
         .map_err(|e| format!("notification: {e}"))
 }
 
@@ -172,18 +127,6 @@ fn windows_helper(script: &str) -> Result<Command, String> {
 }
 
 #[cfg(windows)]
-fn clipboard(input: Option<String>) -> Result<String, String> {
-    let command = windows_helper(if input.is_some() {
-        r"$value=[Console]::In.ReadToEnd()
-if ($value.Length) { [Windows.Forms.Clipboard]::SetText($value) }
-else { [Windows.Forms.Clipboard]::Clear() }"
-    } else {
-        "[Console]::Write([Windows.Forms.Clipboard]::GetText())"
-    })?;
-    helper(command, input.as_deref(), input.is_none()).map_err(|e| format!("clipboard: {e}"))
-}
-
-#[cfg(windows)]
 fn notify(title: String, body: String) -> Result<(), String> {
     let command = windows_helper(
         r"
@@ -198,14 +141,8 @@ try {
 } finally { $icon.Dispose() }",
     )?;
     let data = crate::json_scan::rustv::rv__notice_json(title, body);
-    helper(command, Some(&data), false)
-        .map(|_| ())
+    send(command, Some(data))
         .map_err(|e| format!("notification: {e}"))
-}
-
-#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
-fn clipboard(_: Option<String>) -> Result<String, String> {
-    Err("clipboard unavailable on this target".into())
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
@@ -213,28 +150,73 @@ fn notify(_: String, _: String) -> Result<(), String> {
     Err("notifications unavailable on this target".into())
 }
 
-pub async fn rv_clipboard_text() -> Result<String, String> {
-    worker(move || clipboard(None)).await
-}
+include!(concat!(env!("RUSTV_CORE_DIR"), "/system.rs"));
 
-#[allow(unused, nonstandard_style)]
-mod actions {
-    use crate as rustv_modules;
-    use rustv_std::prelude::*;
+mod host {
+    use super::*;
+    use rustv::rv__Session as Session;
 
-    mod host {
-        use super::super::{clipboard, notify, worker};
-
-        pub(super) async fn rv_write_clipboard(value: String) -> Result<(), String> {
-            worker(move || clipboard(Some(value)).map(|_| ())).await
+    pub(super) fn rv_session() -> Session {
+        #[cfg(target_os = "linux")]
+        {
+            let active = |name: &str| std::env::var_os(name).is_some_and(|v| !v.is_empty());
+            Session::v_Linux(active("WAYLAND_DISPLAY"), active("DISPLAY"))
         }
-
-        pub(super) async fn rv_send_notice(title: String, body: String) -> Result<(), String> {
-            worker(move || notify(title, body)).await
-        }
+        #[cfg(target_os = "macos")]
+        { Session::v_Mac }
+        #[cfg(windows)]
+        { Session::v_Windows }
+        #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+        { Session::v_Other }
     }
 
-    include!(concat!(env!("RUSTV_CORE_DIR"), "/system.rs"));
+    pub(super) fn rv_attempt(
+        tool: rustv::rv__Helper,
+        input: Option<String>,
+        budget: u64,
+        decode: impl Fn(std::sync::Arc<[u8]>) -> Result<String, String>,
+    ) -> Result<Option<Result<String, String>>, String> {
+        #[cfg(not(windows))]
+        let command = {
+            let mut command = Command::new(tool.p_program);
+            command.args(tool.p_args.elements());
+            #[cfg(target_os = "macos")]
+            command.env("LC_ALL", "en_US.UTF-8");
+            command
+        };
+        #[cfg(windows)]
+        let command = {
+            let _ = tool;
+            windows_helper(if input.is_some() {
+                r"$value=[Console]::In.ReadToEnd()
+if ($value.Length) { [Windows.Forms.Clipboard]::SetText($value) }
+else { [Windows.Forms.Clipboard]::Clear() }"
+            } else {
+                "[Console]::Write([Windows.Forms.Clipboard]::GetText())"
+            })?
+        };
+
+        let output = helper(command, input, budget, decode);
+        #[cfg(target_os = "linux")]
+        if matches!(&output, Err(e) if e.kind() == io::ErrorKind::NotFound) {
+            return Ok(None);
+        }
+        Ok(Some(output.map_err(|e| e.to_string())))
+    }
+
+    pub(super) fn rv_send_notice(title: String, body: String) -> Result<(), String> {
+        notify(title, body)
+    }
 }
 
-pub use actions::{rv_copy_text, rv_notify};
+pub async fn rv_clipboard_text() -> Result<String, String> {
+    worker(rustv::rv_clipboard_text).await
+}
+
+pub async fn rv_copy_text(value: String) -> Result<(), String> {
+    worker(move || rustv::rv_copy_text(value)).await
+}
+
+pub async fn rv_notify(title: String, body: String) -> Result<(), String> {
+    worker(move || rustv::rv_notify(title, body)).await
+}

@@ -139,8 +139,8 @@ def main():
             "json.get", "json.keys", "json.with_field", "json.pointer", "json.remove_at", "json.replace_at",
             "json.redact_keys"} <= set(functions["json"]["rustv"])
     assert not any(item["name"] in {"json.Stream", "json.Value"} for item in api)
-    assert functions["system"]["rustv"] == ["system.copy_text", "system.notify"]
-    assert functions["system"]["other"] == ["system.clipboard_text"]
+    assert functions["system"]["rustv"] == ["system.clipboard_text", "system.copy_text", "system.notify"]
+    assert not functions["system"]["other"]
     assert not functions["storage"]["other"]
     assert "storage.keys" in functions["storage"]["rustv"]
     root = docs_api.ROOT / "core"

@@ -3,11 +3,63 @@
 // distinctive errors let us compare the exact arguments and verify
 // propagation without calling any desktop service.
 use std test;
+use std bytes;
+use std encoding;
 use std text;
 
-fn write_clipboard(text value) -> result<unit> {
-    if value == "" { return ok(()); }
-    err("copy " + value)
+fn session() -> _Session { _Session::Mac }
+
+fn attempt(_Helper tool, option<text> input, int budget,
+           fn(bytes) -> result<text> decode) -> result<option<result<text>>> {
+    if let some(value) = input {
+        test.equal(budget,0);
+        if value == "" { return ok(some(ok(""))); }
+        return err("copy " + value);
+    }
+    test.equal(budget,1048577);
+    if tool.program == "wl-paste" { return ok(some(err("no text"))); }
+    if tool.program == "xclip" { return ok(none()); }
+    if tool.program == "powershell" { return ok(some(err("busy"))); }
+    ok(some(decode(b"first\nsecond\n\n")))
+}
+
+fn test_clipboard_sessions() -> result<unit> {
+    let paste = _Helper("wl-paste",["--no-newline","--type","text"]);
+    let copy = _Helper("wl-copy",["--type","text/plain;charset=utf-8"]);
+    let x_in = _Helper("xclip",["-selection","clipboard","-in"]);
+    let x_out = _Helper("xclip",["-selection","clipboard","-out"]);
+    let select_in = _Helper("xsel",["--clipboard","--input"]);
+    let select_out = _Helper("xsel",["--clipboard","--output"]);
+    let both = _Session::Linux(true,true);
+    test.equal(_tools(both,true)?,[paste,x_out,select_out]);
+    test.equal(_tools(both,false)?,[copy,x_in,select_in]);
+    test.equal(_tools(_Session::Linux(false,true),false)?,[x_in,select_in]);
+    test.equal(_tools(_Session::Linux(true,false),true)?,[paste]);
+    test.equal(_tools(_Session::Mac,true)?,[_Helper("/usr/bin/pbpaste",list<text>())]);
+    test.equal(_tools(_Session::Mac,false)?,[_Helper("/usr/bin/pbcopy",list<text>())]);
+    test.equal(_clipboard(_Session::Linux(false,false),none()),
+               err("clipboard needs a Wayland or X11 desktop session"));
+    test.equal(_clipboard(_Session::Other,none()),err("clipboard unavailable on this target"));
+    test.equal(_clipboard(both,none()),err("clipboard via wl-paste: no text"));
+    test.equal(_clipboard(_Session::Windows,none()),err("clipboard: busy"));
+    test.equal(_clipboard(_Session::Linux(false,true),none())?, "first\nsecond\n\n");
+    test.equal(clipboard_text()?, "first\nsecond\n\n");
+    ok(())
+}
+
+fn test_clipboard_decoding() -> result<unit> {
+    let limit = text.repeat("🍵",262144);
+    test.expect(_clip_text(encoding.bytes(limit)) == ok(limit),"last complete scalar");
+    test.equal(_clip_text(encoding.bytes(limit+"!")),err("clipboard text exceeds 1 MiB"));
+    trials(|n| {
+        let value = sample_text(n)+"\0\r\n";
+        test.equal(_clip_text(encoding.bytes(value)),ok(value));
+        for tail in [hex"ff",hex"e282",hex"f09f8d",hex"eda080"] {
+            let data = bytes.concat(encoding.bytes(value),tail);
+            test.equal(_clip_text(data),err("expected UTF-8 clipboard text"));
+        }
+        ok(())
+    })
 }
 
 fn send_notice(text title, text body) -> result<unit> {
