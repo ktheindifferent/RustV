@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: GPL-3.0-only
+"""Exercise the direct native SDK through its installed compiler and dependency list."""
+from pathlib import Path
+import os
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[2]
+SDK = Path(sys.argv[1]).resolve()
+FILES = (SDK / "sdk-deps.list").read_text(encoding="utf-8").splitlines()
+libraries = (SDK / "packages/host-libraries.txt").read_text(encoding="utf-8").splitlines()
+assert libraries[0] == "records direct"
+assert [line.split()[0] for line in libraries[1:]] == ["url"]
+for entry in FILES:
+    assert (SDK / entry).is_file(), entry
+    assert not Path(entry).name.startswith(("libserde", "serde")), entry
+assert not list((SDK / "stdlib-deps").glob("*serde*"))
+assert any("libgitbox_storage.rlib" in entry for entry in FILES)
+assert any("librusqlite-" in entry for entry in FILES)
+driver = SDK / ("rustv.exe" if os.name == "nt" else "rustv")
+
+with tempfile.TemporaryDirectory(dir=SDK) as temporary:
+    work = Path(temporary)
+    for case in ("types/typed_json", "formats/toml_records", "storage/schema_migration"):
+        subprocess.run([driver, "run", ROOT / f"tests/programs/{case}.rv"],
+                       cwd=work, check=True, timeout=300)
+    contracts = ROOT / "tests/contracts"
+    subprocess.run([driver, "test", contracts / "support.rv",
+                    contracts / "stdlib/json.rv", contracts / "stdlib/json_roundtrip.rv"],
+                   cwd=work, check=True, timeout=1800)
+print("Native records and compressed snapshots passed without Serde")

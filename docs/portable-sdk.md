@@ -344,6 +344,25 @@ pick up the edit or rebuild the whole manifest.
   publication uses individual renames, so a filesystem error at that
   step can leave a partial update. Remove obsolete programs separately.
 
+## Build a local native SDK without Serde
+
+From a source checkout with the native [build prerequisites](../README.md),
+run `make direct-sdk`. This builds the native compiler and standard modules
+under `build/direct-sdk/`. RustV programs use the local host
+toolchain. No release archive is created.
+
+```sh
+build/direct-sdk/rustv run tests/programs/types/typed_json.rv
+make check-direct-sdk
+```
+
+The local kit includes typed JSON, CSV, TOML and bounded Zstandard snapshots.
+Generated records use RustV field visitors. Use `make compiler` for Rust hosts
+that implement Serde traits or exchange `serde_json::Value`. Keep generated
+Rust modules and libraries from the same profile together. Both kits can
+coexist. They share source generation and the offline mirror, with separate
+library directories and Cargo build caches.
+
 ## Prepare the host SDK
 
 Install Python 3.11 or newer, rustc and Cargo from one toolchain and the

@@ -159,6 +159,17 @@ modules through `playground/wasm.rs`, `stdlib/modules/url.rs` and
 Run `make docs` in a fresh checkout after setting up the documentation
 toolchain. An earlier native build can hide a missing prerequisite.
 
+## Check native record profiles
+
+Run `make check-direct-sdk` to compile the workspace without Serde and run
+typed records and compressed snapshots with `build/direct-sdk/rustv`.
+`tools/build_std.py --direct-records` rejects Serde build artifacts.
+The first line of its private host manifest is `records direct` so the driver
+still rejects missing libraries in an unmarked host kit. Build the normal
+profile with `make compiler` and check `python3 tests/library/json_snapshots.py`
+for Rust host interoperability. The targets share generated sources and
+keep separate library identities and search paths.
+
 ## Time the SDK build itself
 
 On a Linux development host, compare trusted commits with the same

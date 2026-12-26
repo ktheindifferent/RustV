@@ -367,7 +367,6 @@ SDK_INPUTS += tools/sdk_packages.py
 SDK_PACKAGES := $(patsubst stdlib/packages/%/Cargo.toml,build/packages/lib%.rlib,$(wildcard \
     stdlib/packages/*/Cargo.toml)) build/packages/gitbox_storage.sha256
 HOST_MANIFEST := build/packages/host-libraries.txt
-HOST_RLIBS = $(addprefix build/stdlib-deps/,$(filter %.rlib,$(file <$(HOST_MANIFEST))))
 GITBOX_STORAGE_MODULES := research binary checkouts metadata receipts
 GITBOX_STORAGE_RS := $(addprefix build/gitbox_,$(addsuffix .rs,$(GITBOX_STORAGE_MODULES)))
 
@@ -388,12 +387,16 @@ SDK_SUPPORT += build/sdl_api.rs build/bytes.rs build/checksum.rs build/hash.rs b
 SDK_SUPPORT += build/syntax_machine.rs build/parquet_number.rs build/local_page.rs build/websocket.rs build/tls_io.rs \
     build/url_scope.rs build/task_state.rs build/host_counters.rs build/pressure_scope.rs build/sqlite_policy.rs build/zip_writer.rs build/stats_columns.rs build/glob_walk.rs \
     $(NATIVE_CORE) $(GITBOX_STORAGE_RS) build/gitbox_training_text.rs
-$(SDK_ARTIFACTS) &: $(SDK_INPUTS) $(CORE_MODULES) $(SDK_SUPPORT)
-	@set -eu; started=$$(mktemp build/.sdk-start.XXXXXXXX); \
+define collect_sdk
+@set -eu; started=$$(mktemp build/.sdk-start.XXXXXXXX); \
 	trap 'rm -f "$$started"' EXIT; \
-	python3 tools/build_std.py; \
-	for output in $(SDK_ARTIFACTS); do test -f "$$output"; done; \
-	touch -c -r "$$started" $(SDK_ARTIFACTS)
+	python3 tools/build_std.py $(1); \
+	for output in $(2); do test -f "$$output"; done; \
+	touch -c -r "$$started" $(2)
+endef
+
+$(SDK_ARTIFACTS) &: $(SDK_INPUTS) $(CORE_MODULES) $(SDK_SUPPORT)
+	$(call collect_sdk,,$(SDK_ARTIFACTS))
 
 # Compiler support for Lantern and the SDK build identity.
 build/lantern.rs: core/lantern/lantern.rv $(sort $(wildcard core/lantern/lantern_*.rv)) core/lantern/texture_pixel.rv \
@@ -401,16 +404,57 @@ build/lantern.rs: core/lantern/lantern.rv $(sort $(wildcard core/lantern/lantern
 	$(call emit_source,build/rustv0 emit-module $(filter %.rv,$^),,\
 	    (echo 'use rustv_std::prelude::*;'; cat "$$work/$(@F)") > "$$work/header"; mv "$$work/header" "$$work/$(@F)")
 
+define compile_lantern
+$(call compile_staged,rustc --edition=2021 -A unused -A nonstandard_style --crate-type=rlib --crate-name rustv_lantern $(1) --extern rustv_modules=$(@D)/librustv_modules.rlib $<)
+endef
+
 build/librustv_lantern.rlib: build/lantern.rs build/librustv_std.rlib build/librustv_modules.rlib
-	$(call compile_staged,rustc --edition=2021 -A unused -A nonstandard_style --crate-type=rlib --crate-name rustv_lantern $(STD_FLAGS) --extern rustv_modules=build/librustv_modules.rlib $<)
+	$(call compile_lantern,$(STD_FLAGS))
 
 $(SDK_HELPERS): build/%: tools/%
 	mkdir -p build
 	cp $< $@
 
+define sdk_identity
+@set -eu; version=$$(mktemp "$(@D)/.sdk.version.XXXXXXXX"); \
+	trap 'rm -f "$$version"' EXIT; \
+	(cat build/toolchain.id; if rustc -Zthreads=2 --print cfg >/dev/null 2>&1; then echo parallel-frontend; fi; sha256sum $(1) $(2) $(addprefix $(3)/stdlib-deps/,$(filter %.rlib,$(file <$(2)))) $(addprefix $(3)/,$(SDK_LIBS))) > "$$version"; \
+	chmod 644 "$$version"; mv -f "$$version" "$@"
+endef
+
 build/sdk.version: $(GENERATOR_RULES) $(SDK_PACKAGES) $(HOST_MANIFEST) $(addprefix build/,$(SDK_LIBS)) \
     build/toolchain.id
-	@set -eu; version=$$(mktemp "$(@D)/.sdk.version.XXXXXXXX"); \
-	trap 'rm -f "$$version"' EXIT; \
-	(cat build/toolchain.id; if rustc -Zthreads=2 --print cfg >/dev/null 2>&1; then echo parallel-frontend; fi; sha256sum $(SDK_PACKAGES) $(HOST_MANIFEST) $(HOST_RLIBS) $(addprefix build/,$(SDK_LIBS))) > "$$version"; \
-	chmod 644 "$$version"; mv -f "$$version" "$@"
+	$(call sdk_identity,$(SDK_PACKAGES),$(HOST_MANIFEST),build)
+
+# The native RustV kit shares generated sources with the host-compatible
+# kit. Keep both library sets, Cargo caches and fingerprints separate.
+DIRECT_KIT := build/direct-sdk
+DIRECT_OUTPUTS := $(patsubst build/%,$(DIRECT_KIT)/%,$(SDK_ARTIFACTS))
+DIRECT_PACKAGES := $(patsubst build/%,$(DIRECT_KIT)/%,$(SDK_PACKAGES))
+DIRECT_HOSTS := $(DIRECT_KIT)/packages/host-libraries.txt
+DIRECT_HELPERS := $(patsubst build/%,$(DIRECT_KIT)/%,$(SDK_HELPERS)) $(DIRECT_KIT)/rustv-import
+DIRECT_FLAGS := --extern rustv_std=$(DIRECT_KIT)/librustv_std.rlib -L $(DIRECT_KIT) -L $(DIRECT_KIT)/stdlib-deps
+
+.PHONY: direct-sdk check-direct-sdk
+direct-sdk: $(DIRECT_KIT)/rustv $(DIRECT_KIT)/sdk.version $(DIRECT_HELPERS)
+
+check-direct-sdk: direct-sdk
+	python3 tests/sdk/direct_records.py $(DIRECT_KIT)
+
+$(DIRECT_KIT)/rustv: build/rustv1
+	mkdir -p $(@D)
+	cp $< $@.new && mv -f $@.new $@
+
+$(DIRECT_HELPERS): $(DIRECT_KIT)/%: build/%
+	mkdir -p $(@D)
+	cp $< $@.new && mv -f $@.new $@
+
+$(DIRECT_OUTPUTS) &: $(SDK_INPUTS) $(CORE_MODULES) $(SDK_SUPPORT)
+	$(call collect_sdk,--direct-records,$(DIRECT_OUTPUTS))
+
+$(DIRECT_KIT)/librustv_lantern.rlib: build/lantern.rs $(DIRECT_KIT)/librustv_std.rlib $(DIRECT_KIT)/librustv_modules.rlib
+	$(call compile_lantern,$(DIRECT_FLAGS))
+
+$(DIRECT_KIT)/sdk.version: $(GENERATOR_RULES) $(DIRECT_PACKAGES) $(DIRECT_HOSTS) \
+    $(addprefix $(DIRECT_KIT)/,$(SDK_LIBS)) build/toolchain.id
+	$(call sdk_identity,$(DIRECT_PACKAGES),$(DIRECT_HOSTS),$(DIRECT_KIT))

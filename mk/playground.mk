@@ -41,19 +41,27 @@ build/lantern_api.rs: $(LANTERN_API) build/rustv0 $(GENERATOR_RULES) mk/playgrou
 
 # Public types for checks and a fail-on-use interface for isolated tests.
 # Keep the private generation directory out of the SDK's library checksums.
-build/librustv_visual_check.rmeta build/librustv_visual_check.rlib &: tools/lantern_interface.py $(wildcard \
-    native/*.rs) build/lantern_api.rs build/librustv_lantern.rlib $(GENERATOR_RULES) mk/playground.mk
-	@set -eu; \
+define compile_visual_check
+@set -eu; \
 	work=$$(mktemp -d "$(@D)/.rustv-interface.XXXXXXXX"); \
 	trap 'rm -rf "$$work"' EXIT; \
 	python3 tools/lantern_interface.py > "$$work/interface.rs"; \
 	cp build/lantern_api.rs "$$work/"; \
-	rustc --edition=2021 --crate-type=lib --crate-name rustv_visual_check --emit=metadata,link $(STD_FLAGS) \
+	rustc --edition=2021 --crate-type=lib --crate-name rustv_visual_check --emit=metadata,link $(1) \
 	    --remap-path-prefix "$$work=build/rustv-interface" \
-	    --extern rustv_modules=build/librustv_modules.rlib --extern rustv_lantern=build/librustv_lantern.rlib \
+	    --extern rustv_modules=$(@D)/librustv_modules.rlib --extern rustv_lantern=$(@D)/librustv_lantern.rlib \
 	    "$$work/interface.rs" --out-dir "$$work"; \
 	mv -f "$$work/librustv_visual_check.rmeta" "$(@D)/"; \
 	mv -f "$$work/librustv_visual_check.rlib" "$(@D)/"
+endef
+
+build/librustv_visual_check.rmeta build/librustv_visual_check.rlib &: tools/lantern_interface.py $(wildcard \
+    native/*.rs) build/lantern_api.rs build/librustv_lantern.rlib $(GENERATOR_RULES) mk/playground.mk
+	$(call compile_visual_check,$(STD_FLAGS))
+
+$(DIRECT_KIT)/librustv_visual_check.rmeta $(DIRECT_KIT)/librustv_visual_check.rlib &: tools/lantern_interface.py $(wildcard \
+    native/*.rs) build/lantern_api.rs $(DIRECT_KIT)/librustv_lantern.rlib $(GENERATOR_RULES) mk/playground.mk
+	$(call compile_visual_check,$(DIRECT_FLAGS))
 
 build/lantern_art.rs: core/lantern/lantern_art.rv core/lantern/lantern_math.rv core/lantern/lantern_burst.rv \
     core/lantern/lantern_sparks.rv build/rustv0 $(GENERATOR_RULES) mk/playground.mk

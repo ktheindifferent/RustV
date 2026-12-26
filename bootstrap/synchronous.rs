@@ -826,7 +826,12 @@ pub(super) fn link(backend: &mut Command, sdk: &Path, tests: bool) -> Result<()>
     library(backend, "rustv_modules", &sdk.join("librustv_modules.rlib"))?;
     let libraries = fs::read_to_string(sdk.join("packages/host-libraries.txt"))
         .map_err(|e| format!("missing native host library manifest: {e}"))?;
-    let mut required = std::collections::BTreeSet::from(["serde", "serde_json", "url"]);
+    // The direct SDK explicitly marks its record interface. A missing
+    // Serde library in a normal host manifest is still an error.
+    let (mut required, libraries) = match libraries.strip_prefix("records direct\n") {
+        Some(entries) => (std::collections::BTreeSet::from(["url"]), entries),
+        None => (std::collections::BTreeSet::from(["serde", "serde_json", "url"]), libraries.as_str()),
+    };
     for line in libraries.lines() {
         let (name, file) = line
             .split_once(' ')

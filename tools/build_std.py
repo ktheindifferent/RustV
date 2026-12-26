@@ -1,5 +1,6 @@
 """Collect Cargo library artifacts into a relocatable rustc search directory."""
 
+import argparse
 import hashlib
 import json
 import os
@@ -35,9 +36,14 @@ def storage_manifest(port, destination):
     manifest.replace(destination)
 
 
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--direct-records", action="store_true",
+                    help="stage a local native RustV SDK without Serde in build/direct-sdk")
+direct = parser.parse_args().direct_records
 root = Path(__file__).resolve().parents[1]
 build = root / "build"
-deps = build / "stdlib-deps"
+sdk = build / "direct-sdk" if direct else build
+deps = sdk / "stdlib-deps"
 deps.mkdir(parents=True, exist_ok=True)
 libgit2_source, source_files = prepare(root, build)
 bindings = vendor_sdk.bindings(build)
@@ -55,9 +61,14 @@ command = [
     "--manifest-path",
     str(root / "stdlib/Cargo.toml"),
     "--target-dir",
-    str(build / "cargo"),
+    str(sdk / "cargo"),
     "--message-format=json-render-diagnostics",
 ]
+if direct:
+    command.extend(["--no-default-features", "--features",
+                    "rustv_std/shared-runtime,rustv_modules/full"])
+    for name in ("serde", "serde_json"):
+        bindings.pop(name, None)
 env = {
     **os.environ,
     "RUSTV_CORE_DIR": str(build),
@@ -73,7 +84,9 @@ env = {
 }
 # The SDK's selector is implemented by its vendored libgit2.
 env.pop("LIBGIT2_NO_VENDOR", None)
-artifacts = [str(path.relative_to(build)) for path in source_files]
+# The direct profile only installs local libraries. Its source mirror
+# and license notices remain in the shared build directory.
+artifacts = [] if direct else [str(path.relative_to(build)) for path in source_files]
 saw_libgit2 = False
 compiled = set()
 # Cargo may build the same library for a build script with different features.
@@ -81,11 +94,15 @@ compiled = set()
 # in the installed SDK, which can contain older compiler builds.
 host_features = {"serde": {"derive", "rc"}, "serde_json": {"raw_value"},
                  "url": {"std"}}
+if direct:
+    host_features = {"url": {"std"}}
 host_artifacts = {}
 binding_paths = {path: name for name, path in bindings.items()}
 for line in subprocess.check_output(command, text=True, env=env).splitlines():
     event = json.loads(line)
     if event["reason"] == "compiler-artifact":
+        if direct and event["target"]["name"] in {"serde", "serde_core", "serde_derive", "serde_json"}:
+            raise RuntimeError(f"unexpected Serde artifact in direct SDK: {event['target']['name']}")
         manifest = Path(event["manifest_path"]).resolve()
         if manifest.parent in binding_paths and "lib" in event["target"]["kind"]:
             compiled.add(binding_paths[manifest.parent])
@@ -103,16 +120,16 @@ for line in subprocess.check_output(command, text=True, env=env).splitlines():
                 if host_artifacts.setdefault(target, file.name) != file.name:
                     raise RuntimeError(f"ambiguous native host library {target}")
             if target in sdk_packages.WORKSPACE and file.suffix == ".rlib":
-                dest = build / "packages" / f"lib{target}.rlib"
+                dest = sdk / "packages" / f"lib{target}.rlib"
                 dest.parent.mkdir(exist_ok=True)
                 install_library(file, dest)
-                artifacts.append(str(dest.relative_to(build)))
+                artifacts.append(str(dest.relative_to(sdk)))
                 continue
             if file.suffix in {".so", ".dylib", ".dll", ".rlib"} and event["target"][
                 "name"
             ] not in {"rustv_std", "rustv_modules", "rustv_audio", "rustv_parquet"}:
                 dest = deps / file.name
-                artifacts.append(str(dest.relative_to(build)))
+                artifacts.append(str(dest.relative_to(sdk)))
                 if (
                     not dest.exists()
                     or dest.stat().st_mtime_ns != file.stat().st_mtime_ns
@@ -123,22 +140,24 @@ if not saw_libgit2:
 if missing := bindings.keys() - compiled:
     raise RuntimeError(f"missing SDK crate artifacts: {sorted(missing)}")
 for name in ["rustv_std", "rustv_modules", "rustv_audio", "rustv_parquet"]:
-    install_library(build / f"cargo/debug/lib{name}.rlib", build / f"lib{name}.rlib")
+    install_library(sdk / f"cargo/debug/lib{name}.rlib", sdk / f"lib{name}.rlib")
 
-manifest = build / "packages/gitbox_storage.sha256"
+manifest = sdk / "packages/gitbox_storage.sha256"
 storage_manifest(root / "ports/gitbox", manifest)
-artifacts.append(str(manifest.relative_to(build)))
+artifacts.append(str(manifest.relative_to(sdk)))
 
 if missing := host_features.keys() - host_artifacts.keys():
     raise RuntimeError(f"missing native host libraries: {sorted(missing)}")
-manifest = build / "packages/host-libraries.txt"
+manifest = sdk / "packages/host-libraries.txt"
 with tempfile.NamedTemporaryFile(mode="w", dir=manifest.parent, delete=False) as out:
+    if direct:
+        out.write("records direct\n")
     for name, library in sorted(host_artifacts.items()):
         out.write(f"{name} {library}\n")
 Path(out.name).chmod(0o644)
 Path(out.name).replace(manifest)
-artifacts.append(str(manifest.relative_to(build)))
+artifacts.append(str(manifest.relative_to(sdk)))
 
-with tempfile.NamedTemporaryFile(mode="w", dir=build, delete=False) as out:
+with tempfile.NamedTemporaryFile(mode="w", dir=sdk, delete=False) as out:
     out.write("\n".join(sorted(set(artifacts))) + "\n")
-Path(out.name).replace(build / "sdk-deps.list")
+Path(out.name).replace(sdk / "sdk-deps.list")
