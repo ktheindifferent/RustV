@@ -197,8 +197,8 @@ fn _save_payload(text data) -> result<text> {
     ok(fragment(src.data, start, end))
 }
 
-// Store one JSON value with its schema version.
-fn save_versioned(text app, text key, int version, text data) -> result<unit> {
+// Validate the complete envelope before taking the storage lock.
+fn _encoded_save(text app, text key, int version, text data) -> result<text> {
     _name(key)?;
     _value_size(data)?;
     let raw = match _save_payload(data) {
@@ -208,10 +208,34 @@ fn save_versioned(text app, text key, int version, text data) -> result<unit> {
     let value = "{\"version\":" + int_text(version) + ",\"data\":" + raw + "}";
     _value_size(value)?;
     _name(app)?;
+    ok(value)
+}
+
+// Store one JSON value with its schema version.
+fn save_versioned(text app, text key, int version, text data) -> result<unit> {
+    let value = _encoded_save(app, key, version, data)?;
     locked(app, |slots| {
         // Check the latest version while still holding the namespace lock.
         if let some(old) = map_get(slots, key) { _envelope(old, version)?; }
         ok(((), _change(slots, key, value)))
+    })
+}
+
+// Compare the previously loaded version and exact JSON fragment while
+// holding the same namespace lock as the write. The caller can distinguish
+// a lost race from a malformed save or a storage error.
+fn replace_versioned(text app, text key, option<Save> expected, int version, text data) -> result<bool> {
+    let value = _encoded_save(app, key, version, data)?;
+    locked(app, |slots| {
+        let current = map_get(slots, key);
+        if let some(input) = current {
+            let prior = _envelope(input, version)?;
+            let some(wanted) = expected else { return ok((false, none())); };
+            if prior.version != wanted.version || prior.data != wanted.data {
+                return ok((false, none()));
+            }
+        } else if is_some(expected) { return ok((false, none())); }
+        ok((true, _change(slots, key, value)))
     })
 }
 

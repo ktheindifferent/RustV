@@ -119,3 +119,51 @@ Read a [versioned save](../api-types.md#storagesave). A missing slot returns `ok
 ### `storage.save_versioned`
 
 Store one JSON value with its schema version. An invalid payload, a damaged envelope or an existing higher version leaves the slot unchanged. The 32 KiB limit includes the JSON wrapper. Desktop writers check the previous version while holding the namespace lock. Ordinary `storage.save` slots keep their original text format. Use a new key when migrating plain text to a versioned slot.
+
+## Save only if the record is current
+
+Two editors can open the same file. Keep the result of `load_versioned`
+with the draft. Use it to condition the write on the version and the exact
+JSON the editor saw. When another writer has changed the record, show
+both values before asking the user to merge or reload.
+
+```rustv playground
+use std storage;
+
+fn main() -> result<unit> {
+    let app = "desk-example";
+    storage.save_versioned(app, "draft", 1, "{\"wind\":16}")?;
+    let a = storage.load_versioned(app, "draft", 1)?;
+    let b = storage.load_versioned(app, "draft", 1)?;
+    if storage.replace_versioned(app, "draft", a, 1, "{\"wind\":17}")? {
+        print("Saved");
+    }
+    if !storage.replace_versioned(app, "draft", b, 1, "{\"wind\":18}")? {
+        let current = storage.load_versioned(app, "draft", 1)?;
+        if let some(value) = current { print("Review " + value.data); }
+    }
+    storage.remove(app, "draft")?;
+    ok(())
+}
+```
+
+```text
+Saved
+Review {"wind":17}
+```
+
+### `storage.replace_versioned`
+
+Pass the namespace, key, expected `option<storage.Save>`, new version
+and JSON text. Use `none()` to create an absent slot. Pass a previous
+load to replace an existing slot. The check and write share one namespace
+lock on disk. A matching write returns `ok(true)` even if the new data
+is identical. A missing or changed record, or a creation attempt on an
+existing record, returns `ok(false)`. Invalid JSON, a damaged envelope,
+an attempted downgrade, quota and I/O failures return an error.
+
+Comparison uses the saved version and the original JSON fragment,
+including internal whitespace and numeric spelling. A save that changed
+and then returned to identical values matches again. Add a revision to
+the payload if every intermediate change matters. A browser player
+compares its own in-memory snapshot. Separate tabs do not share a lock.

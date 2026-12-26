@@ -143,3 +143,42 @@ fn test_storage_session_capacity() -> result<unit> {
     test.equal(storage.keys("app1")?,["k","x"]);
     ok(())
 }
+
+// A create must see an empty slot. A replacement must see exactly the
+// payload and version that the user reviewed, including its numeric spelling.
+fn test_storage_replace_session() -> result<unit> {
+    temporary_storage()?;
+    trials(|n| {
+        let app = "replace-session";
+        let key = "slot-" + int_text(n);
+        let raw = "{ \"value\" : -0, \"unit\" : \"雪\", \"index\" : " + int_text(n) + " }";
+        test.expect(storage.replace_versioned(app,key,none(),1,"\t"+raw+"\n")?,"create once");
+        let first = storage.load_versioned(app,key,1)?;
+        let saved = option_ok_or(first,"missing created slot")?;
+        test.equal((saved.version,saved.data),(1,raw));
+        test.expect(!storage.replace_versioned(app,key,none(),1,"null")?,"missing expectation");
+        test.expect(storage.replace_versioned(app,key,first,1,raw)?,"matching no-op");
+        test.expect(is_err(storage.replace_versioned(app,key,first,0,"null")),"downgrade");
+        test.expect(is_err(storage.replace_versioned(app,key,first,1,"{} []")),"invalid JSON");
+        test.expect(is_err(storage.replace_versioned(app,key,first,1,text.repeat(" ",32769))),"input budget");
+        test.expect(is_err(storage.replace_versioned(".bad",key,first,1,"null")),"app");
+        test.expect(is_err(storage.replace_versioned(app,"",first,1,"null")),"key");
+        test.expect(storage.replace_versioned(app,key,first,2,raw)?,"upgrade unchanged payload");
+        test.expect(!storage.replace_versioned(app,key,first,2,"null")?,"version has changed");
+        let second = storage.load_versioned(app,key,2)?;
+        test.expect(storage.replace_versioned(app,key,second,2,"1e1")?,"update");
+        let prior = storage.load_versioned(app,key,2)?;
+        test.expect(storage.replace_versioned(app,key,prior,2,"10")?,"new numeric spelling");
+        test.expect(!storage.replace_versioned(app,key,prior,2,"11")?,"stale value");
+        let current = option_ok_or(storage.load_versioned(app,key,2)?,"lost value")?;
+        test.equal((current.version,current.data),(2,"10"));
+        test.expect(storage.remove(app,key)?,"remove");
+        test.expect(!storage.replace_versioned(app,key,prior,2,raw)?,"deleted slot");
+        test.equal(storage.load(app,key)?,none());
+        storage.save(app,key,"broken")?;
+        test.expect(is_err(storage.replace_versioned(app,key,none(),3,"null")),"damaged envelope");
+        test.equal(storage.load(app,key)?,some("broken"));
+        test.expect(storage.remove(app,key)?,"clean up");
+        ok(())
+    })
+}

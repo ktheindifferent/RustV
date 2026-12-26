@@ -81,6 +81,11 @@ def exercise(work, stage):
 
     with ThreadPoolExecutor(max_workers=5) as pool:
         list(pool.map(high, [3, 12, 5, 4, 6, 1, 7, 11, 2, 9, 0, 10, 8]))
+        claims = list(pool.map(lambda i: run("claim", str(i)), range(13)))
+    winners = [(i, result) for i, result in enumerate(claims) if result != "taken"]
+    assert len(winners) == 1 and winners[0][1] == str(winners[0][0]), claims
+    saved = json.loads((root / "app-claims.json").read_bytes())["winner"]
+    assert json.loads(saved) == {"version": 1, "data": winners[0][0]}, saved
     slots = json.loads(target.read_bytes())
     assert slots == {"points": "512", **{f"slot{i}": str(i) for i in range(13)}}, slots
     # Keep the original compact, sorted UTF-8 representation. The

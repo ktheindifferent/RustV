@@ -347,8 +347,13 @@ suites in separate processes. Their save mode depends on process-wide
 Lantern settings. Both require a private directory even during replay.
 The session tests cover the shared 16-namespace budget and avoid a disk
 flush per generated edit. Check `storage.persistent()` again after a write
-inside each trial so a session-only run measures all eight entry points.
-Check real files with `python3 tests/stages/storage.py`.
+inside each trial so a session-only run measures all nine entry points.
+Check real files with `python3 tests/stages/storage.py`. Thirteen processes
+race to create the same versioned slot. Keep both the comparison and
+replacement in the same `locked` callback in `core/storage/storage.rv`.
+Compare parsed versions and the raw payload fragment to preserve integer
+precision, spacing and numeric spelling. A session lock protects one
+player. Browser tabs can hold separate copies of the same saved state.
 
 Run `python3 tools/contracts.py stdlib.structured_text --stage 2 --replay 17212244852232635858 --sdk-coverage`.
 Duplicating part of a numeric ID produced `1721227212244852232635858`.

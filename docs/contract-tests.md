@@ -3455,6 +3455,11 @@ separately in the same temporary storage mode that a game recording uses.
 Use this suite for larger trial counts. It checks scores, malformed and
 older saves, 128 slots per namespace and the combined byte limit across
 16 namespaces. Failed writes must leave the previous value readable.
+Check `storage.replace_versioned` in both modes. Change only a schema
+version, replace `1e1` with `10` and delete the slot between reading
+and writing. All three edits invalidate the first writer's expectation.
+Run `python3 tests/stages/storage.py` to have thirteen separate processes
+try to claim one empty disk slot. Exactly one should report success.
 
 ## Repeat a failure
 

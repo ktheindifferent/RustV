@@ -180,6 +180,18 @@ function sdkBindings(vm, def) {
     fallible("storage.load_versioned", "text text int", optional(([version, data]) =>
         new RecordValue("storage.Save", [["version", BigInt(version)], ["data", data]])));
     fallible("storage.save_versioned", "text text int text", changed(identity));
+    def("storage.replace_versioned", "text text option int text", (app, key, before, version, data, at) => {
+        let expected = null;
+        if (before.tag === "some") {
+            const fields = requireType(before.items[0], "storage.Save", at).fields;
+            expected = [String(requireType(fields.get("version"), "int", at)),
+                requireType(fields.get("data"), "text", at)];
+        }
+        const answer = request("storage.replace_versioned", [app, key, expected, String(version), data], at);
+        if ("Err" in answer) return err(answer.Err);
+        if (answer.Ok) vm.checkSaves = true;
+        return ok(answer.Ok);
+    });
     fallible("storage.keys", "text");
     fallible("storage.save", "text text text", changed(identity));
     fallible("storage.remove", "text text", changed(identity));

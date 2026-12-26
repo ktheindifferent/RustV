@@ -94,3 +94,32 @@ fn test_storage_byte_budgets() -> result<unit> {
     }
     ok(())
 }
+
+// Model two editors starting from the same disk snapshot. A late write
+// must leave the winner's bytes and all unrelated slots unchanged.
+fn test_storage_replace_disk() -> result<unit> {
+    isolated_storage()?;
+    test.expect(storage.persistent(),"disk-backed writer");
+    let app = "shared-edits";
+    storage.save(app,"label","coast")?;
+    trials(|n| {
+        let key = "record";
+        let raw = "{\"row\":"+int_text(n)+"}";
+        let version = if n % 2 == 0 { 0 } else { MAX_INT };
+        let legacy = "["+int_text(version)+", \n"+raw+"]";
+        storage.save(app,key,legacy)?;
+        let left = storage.load_versioned(app,key,version)?;
+        let right = storage.load_versioned(app,key,version)?;
+        test.expect(!storage.replace_versioned(app,key,none(),version,"[]")?,"already created");
+        test.equal(storage.load(app,key)?,some(legacy));
+        test.expect(storage.replace_versioned(app,key,left,version,"[1]")?,"winner");
+        let winner = storage.load(app,key)?;
+        test.expect(!storage.replace_versioned(app,key,right,version,"[2]")?,"stale editor");
+        test.equal(storage.load(app,key)?,winner);
+        test.equal(storage.load(app,"label")?,some("coast"));
+        let saved = option_ok_or(storage.load_versioned(app,key,version)?,"missing winner")?;
+        test.equal((saved.version,saved.data),(version,"[1]"));
+        test.expect(storage.remove(app,key)?,"remove");
+        ok(())
+    })
+}

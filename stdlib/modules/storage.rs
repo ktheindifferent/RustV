@@ -169,6 +169,16 @@ pub async fn rv_load_versioned(
     worker(move || rules::rv_load_versioned(app, key, supported)).await
 }
 
+pub async fn rv_replace_versioned(
+    app: String,
+    key: String,
+    expected: Option<Save>,
+    version: u64,
+    data: String,
+) -> Result<bool, String> {
+    worker(move || rules::rv_replace_versioned(app, key, expected, version, data)).await
+}
+
 pub async fn rv_save_versioned(
     app: String,
     key: String,

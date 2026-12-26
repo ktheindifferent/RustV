@@ -790,6 +790,16 @@ async fn dispatch(op: &str, v: &Value) -> Reply {
                 .await?
                 .map(|save| (save.p_version.to_string(), save.p_data))
         ),
+        "storage.replace_versioned" => {
+            let expected = if c.is_null() {
+                None
+            } else {
+                Some(crate::storage::Save { p_version: number(&c[0])?, p_data: text(&c[1])? })
+            };
+            reply(crate::storage::rv_replace_versioned(
+                text(a)?, text(b)?, expected, number(&v[4])?, text(&v[5])?,
+            ).await?)
+        }
         "storage.save_versioned" => {
             crate::storage::rv_save_versioned(text(a)?, text(b)?, number(c)?, text(&v[4])?).await?;
             reply(())
