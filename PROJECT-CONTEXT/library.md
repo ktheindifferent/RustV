@@ -1647,7 +1647,11 @@ both shallow roots when one contains the other. `stdlib/modules/fs/watch_events.
 On Linux and Android, `core/fs/inotify.rv` registers each directory before
 enumerating children, retires moved subtrees and matches rename cookies
 across reads. A move out of scope can lack a destination. Always report
-the first half. `watch_linux.rs` uses the existing rustix bindings, polls
+the first half. `_inotify_batch` reads the four native-endian words and
+checks the complete name span, including its NUL, before delivery. Only
+the borrowed path slice crosses to the OS. `_inotify_receive` polls again
+after interruptions and gives shutdown priority over a ready descriptor.
+`watch_linux.rs` uses the existing rustix bindings, polls
 a shutdown socket with the inotify descriptor and installs a replacement
 only after all its roots register. Mark a lost watch stale so the next
 request with the same roots registers again. Run `make check-standard` for the live move, native

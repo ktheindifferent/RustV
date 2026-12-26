@@ -221,48 +221,35 @@ mod host {
     // Poll the cancellation socket alongside inotify. A single bounded
     // kernel read per turn keeps shutdown responsive during event floods.
     pub(super) fn rv_receive(source: Source) -> Result<Option<RvList<rv_Event>>, String> {
-        loop {
-            let mut fds = [
-                PollFd::new(&source.wake, PollFlags::IN),
-                PollFd::new(&source.fd, PollFlags::IN),
-            ];
-            match poll(&mut fds, None) {
-                Err(Errno::INTR) => continue,
-                Err(e) => return Err(e.to_string()),
-                Ok(_) => {}
-            }
-            if !fds[0].revents().is_empty() || source.stopping.load(Ordering::Acquire) {
-                return Ok(None);
-            }
-            if !fds[1].revents().contains(PollFlags::IN) {
-                return Err("watch descriptor closed".into());
-            }
-            let mut bytes = [MaybeUninit::uninit(); 32 * 1024];
-            let mut reader = inotify::Reader::new(&source.fd, &mut bytes);
-            let mut events = Vec::new();
-            loop {
-                let item = match reader.next() {
-                    Ok(event) => event,
-                    Err(Errno::INTR | Errno::AGAIN) => break,
+        rustv::rv__inotify_receive(
+            || {
+                let mut fds = [
+                    PollFd::new(&source.wake, PollFlags::IN),
+                    PollFd::new(&source.fd, PollFlags::IN),
+                ];
+                match poll(&mut fds, None) {
+                    Err(Errno::INTR) => Ok(None),
+                    Err(e) => Err(e.to_string()),
+                    Ok(_) => Ok(Some((
+                        !fds[0].revents().is_empty() || source.stopping.load(Ordering::Acquire),
+                        fds[1].revents().contains(PollFlags::IN),
+                    ))),
+                }
+            },
+            || {
+                let mut bytes = [MaybeUninit::uninit(); 32 * 1024];
+                let data = match rustix::io::read(&source.fd, &mut bytes[..]) {
+                    Ok((filled, _)) => filled,
+                    Err(Errno::INTR | Errno::AGAIN) => return Ok(None),
                     Err(e) => return Err(e.to_string()),
                 };
-                let name = item
-                    .file_name()
-                    .map(|s| PathBuf::from(OsStr::from_bytes(s.to_bytes())))
-                    .unwrap_or_default();
-                events.push(rv_Event(
-                    item.wd() as u64,
-                    item.events().bits() as u64,
-                    item.cookie() as u64,
-                    name,
-                ));
-                if reader.is_buffer_empty() {
-                    break;
-                }
-            }
-            if !events.is_empty() {
-                return Ok(Some(RvList::new(events)));
-            }
-        }
+                rustv::rv__inotify_batch(
+                    data.len() as u64,
+                    cfg!(target_endian = "little"),
+                    |i| u64::from(data[i as usize]),
+                    |start, end| PathBuf::from(OsStr::from_bytes(&data[start as usize..end as usize])),
+                ).map(Some)
+            },
+        )
     }
 }

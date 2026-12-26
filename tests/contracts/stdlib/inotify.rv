@@ -116,3 +116,81 @@ fn test_inotify_generated_moves() -> result<unit> {
         ok(())
     })
 }
+
+fn test_inotify_native_records() -> result<unit> {
+    trials(|n| {
+        let word = draw(n,0)&0xffffffff;
+        let descriptor = draw(n,1)&0x7fffffff;
+        let length = n%40;
+        let padding = 16-length%16;
+        for little in [false,true] {
+            let mut rows = list<int>();
+            for value in [descriptor,MOVED_FROM|DIRECTORY,word,length+padding] {
+                for k in 0..4 {
+                    let shift = if little { k } else { 3-k };
+                    push(rows,(value>>(8*shift))&255);
+                }
+            }
+            for i in 0..length { push(rows,255-i); }
+            for i in 0..padding { push(rows,0); }
+            let next = list_len(rows);
+            for value in [0xffffffff,OVERFLOW,0,0] {
+                for k in 0..4 {
+                    let shift = if little { k } else { 3-k };
+                    push(rows,(value>>(8*shift))&255);
+                }
+            }
+            let items = _inotify_batch(list_len(rows),little,|i| rows[i],|a,b| {
+                if a==next+16 {
+                    test.equal(b,a);
+                    return path("");
+                }
+                test.equal((a,b),(16,16+length));
+                path("child")
+            })?;
+            test.equal(list_len(items),2);
+            test.equal((items[0].id,items[0].mask,items[0].cookie,items[0].name),
+                       (descriptor,MOVED_FROM|DIRECTORY,word,path("child")));
+            test.equal((items[1].id,items[1].mask,items[1].name),
+                       (0xffffffffffffffff,OVERFLOW,path("")));
+            test.expect(is_err(_inotify_batch(next+15,little,|i| rows[i],|a,b| path(""))),"short second header");
+            test.expect(is_err(_inotify_batch(next-1,little,|i| rows[i],|a,b| path(""))),"short name");
+            test.expect(is_err(_inotify_batch(next,little,|i| {
+                if i>=16 { return 65; }
+                rows[i]
+            },|a,b| path(""))),"missing NUL");
+            test.expect(is_err(_inotify_batch(16,little,|i| 255,|a,b| path(""))),"large declared length");
+        }
+        test.expect(is_err(_inotify_batch(0,true,|i| 0,|a,b| path(""))),"empty descriptor read");
+        ok(())
+    })
+}
+
+fn test_inotify_poll_order() -> result<unit> {
+    trials(|n| {
+        let interrupted = n%7;
+        let retry = n%11;
+        let mut polls = 0;
+        let mut reads = 0;
+        let ready = _inotify_receive(|| {
+            polls += 1;
+            if polls<=interrupted { return ok(none()); }
+            ok(some((false,true)))
+        },|| {
+            reads += 1;
+            if reads<=retry { return ok(none()); }
+            ok(some([Event(8,CREATE,0,path("ready"))]))
+        })?;
+        let some(batch) = ready else { return err("lost batch"); };
+        test.equal(batch[0].name,path("ready"));
+        test.equal((polls,reads),(interrupted+retry+1,retry+1));
+        for readable in [true,false] {
+            let stopped = _inotify_receive(|| ok(some((true,readable))),|| err("read after shutdown"))?;
+            test.expect(is_none(stopped),"stop takes precedence");
+        }
+        test.expect(is_err(_inotify_receive(|| ok(some((false,false))),|| ok(none()))),"closed input");
+        test.expect(is_err(_inotify_receive(|| err("poll"),|| ok(none()))),"poll failure");
+        test.expect(is_err(_inotify_receive(|| ok(some((false,true))),|| err("read"))),"read failure");
+        ok(())
+    })
+}

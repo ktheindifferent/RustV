@@ -19,6 +19,59 @@ const DIRECTORY = 0x40000000;
 struct Event(int id, int mask, int cookie, path name);
 struct Target(path name, bool tree, bool root);
 
+// A Linux inotify_event starts with four native-endian words. Read them
+// without relying on the alignment of the borrowed kernel buffer.
+fn _inotify_word(int start, bool little, fn(int) -> int octet) -> int {
+    let a = octet(start);
+    let b = octet(start+1);
+    let c = octet(start+2);
+    let d = octet(start+3);
+    if little { return a | (b<<8) | (c<<16) | (d<<24); }
+    (a<<24) | (b<<16) | (c<<8) | d
+}
+
+// The length includes NUL padding. Name bytes belong to the OS and may
+// be invalid UTF-8. Reject a partial batch before returning any events.
+fn _inotify_batch(int size, bool little, fn(int) -> int octet,
+                  fn(int,int) -> path name) -> result<list<Event>> {
+    if size == 0 { return err("watch descriptor closed"); }
+    let mut events = list<Event>();
+    let mut pos = 0;
+    while pos < size {
+        if size-pos < 16 { return err("incomplete inotify header"); }
+        let wd = _inotify_word(pos,little,|i| octet(i));
+        let mask = _inotify_word(pos+4,little,|i| octet(i));
+        let cookie = _inotify_word(pos+8,little,|i| octet(i));
+        let length = _inotify_word(pos+12,little,|i| octet(i));
+        pos += 16;
+        if length > size-pos { return err("incomplete inotify name"); }
+        let stop = pos+length;
+        let mut end = pos;
+        if length != 0 {
+            while end < stop && octet(end) != 0 { end += 1; }
+            if end == stop { return err("unterminated inotify name"); }
+        }
+        // The descriptor is signed. Preserve the native -1 on overflow.
+        let id = if wd >= 0x80000000 { wd | 0xffffffff00000000 } else { wd };
+        push(events,Event(id,mask,cookie,name(pos,end)));
+        pos = stop;
+    }
+    ok(events)
+}
+
+// Recheck cancellation before every kernel read. A busy descriptor must
+// never delay a shutdown until the notification backlog has been drained.
+fn _inotify_receive(mut fn() -> result<option<(bool,bool)>> wait,
+                    mut fn() -> result<option<list<Event>>> read)
+                    -> result<option<list<Event>>> {
+    loop {
+        let some((stop,ready)) = wait()? else { continue; };
+        if stop { return ok(none()); }
+        if !ready { return err("watch descriptor closed"); }
+        if let some(batch) = read()? { return ok(some(batch)); }
+    }
+}
+
 // Arm each directory before reading its children. A descendant may be
 // gone by the time we reach it. Explicit roots must still be reported.
 fn _include(host.Source source, mut map<int, Target> nodes, path name, bool tree,
