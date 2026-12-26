@@ -558,7 +558,7 @@ adapts the scanner to the generated record visitors. Do not construct a map
 before the visitor reads field names. A repeated name must still be visible.
 `json_tree.rs` borrows a pre-parsed node for each visit and builds
 `json.Value` fields directly. Keep the `serde_json::Value` conversions
-for native host callers that still exchange their own JSON trees. The WebAssembly targets under `web/` and `playground/` use the RustV model directly. Keep the positional worker protocol in `playground/wire.rs`. It adapts SDK return types to the RustV token writer in `playground/reply.rv`. The writer checks remaining space before it returns a fragment. Discard a partial response on overflow. Check the exact 3 MiB boundary and the next request in `tests/browser/docs_worker.cjs` with `make check-docs`. The native host compatibility dependencies stay in the SDK manifest. Check both compact and alternate debug output against native JSON values with `python3 tests/library/json_snapshots.py`.
+for native host callers that still exchange their own JSON trees. The WebAssembly targets under `web/` and `playground/` use the RustV model directly. Keep the positional worker protocol in `playground/wire.rs`. It adapts SDK return types to the RustV token writer in `playground/reply.rv`. The writer checks remaining space before it returns a fragment. Discard a partial response on overflow. Check the exact 3 MiB boundary and the next request in `tests/browser/docs_worker.cjs` with `make check-docs`. The worker includes `json_model.rs` directly. Only `json_value.rs` includes the additional `json_serde.rs` traits for host and compiled web records. `playground/csv_input.rv` validates CSV settings and the dynamic TOML build uses `TOML_TREE_SOURCES`. Verify the playground dependency graph with `cargo tree --offline --locked --config build/vendor.toml --manifest-path playground/Cargo.toml`. The native host compatibility dependencies stay in the SDK manifest. Check both compact and alternate debug output against native JSON values with `python3 tests/library/json_snapshots.py`.
 Run `python3 tools/contracts.py stdlib.json` and `python3 tests/stages/json_stream.py`.
 
 `core/json/json_snapshot.rv` selects streaming buffer sizes up to 64 KiB, bounds
@@ -627,8 +627,8 @@ token beyond the supplied budget. Only the writer retains the output.
 Keep key order and UTF-8 byte counts consistent with SQLite snapshots.
 
 `json.value` constructs the dynamic tree in RustV. The scanner and the
-typed writers use separate runtimes, so `stdlib/modules/json/json_value.rs`
-adapts their lists, maps and scalar constructors. Keep sign handling
+typed writers use separate runtimes. `stdlib/modules/json/record_nodes.rs`
+adapts their lists, maps and scalar constructors for JSON and TOML. Keep sign handling
 and the distinction between a widened single and a decimal round trip
 in `core/json/json_encode.rv`. The `test_record_value` trials check these
 conversions and nesting without parsing a printed float.

@@ -5,7 +5,6 @@
 #![allow(dead_code, unexpected_cfgs)]
 
 extern crate self as rustv_std;
-use serde;
 use std::sync::Arc;
 
 mod bridge;
@@ -25,8 +24,8 @@ mod url;
 mod regex_text;
 #[path = "../stdlib/modules/math_values.rs"]
 mod math;
-#[path = "../native/replay_format.rs"]
-mod replay_format;
+#[path = "../native/replay_keys.rs"]
+mod replay_keys;
 
 pub mod prelude {
     pub use super::*;
@@ -120,11 +119,9 @@ mod json_scan {
     include!("../stdlib/modules/json/json_source.rs");
     include!(concat!(env!("RUSTV_CORE_DIR"), "/playground_json.rs"));
 }
-// The shared Lantern replay reader needs the typed JSON reader too.
-#[allow(unused_imports)]
-#[path = "../stdlib/modules/json.rs"]
+#[path = "../stdlib/modules/json/json_model.rs"]
 mod json;
-#[path = "../stdlib/modules/toml.rs"]
+#[path = "toml.rs"]
 mod settings;
 #[path = "../stdlib/modules/uuid.rs"]
 mod identifiers;

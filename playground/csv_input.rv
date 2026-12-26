@@ -1,0 +1,59 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The VM sends its CSV dialect as a record with generated field names.
+// A missing option is equivalent to null. All other fields are required.
+struct _WorkerDialect(int delimiter, bool headers, bool flexible, int quote,
+                      bool quoting, bool double_quote, option<int> escape,
+                      text quote_style, option<int> record_end, bool crlf);
+
+// Preserve the value reader's diagnostics, including signed integer inputs.
+fn _csv_wrong(text expected, Value input) -> text {
+    let actual = match input.node {
+        _Node::Null { "null" }
+        _Node::Flag(_) { "bool" }
+        _Node::Negative(_) | _Node::Unsigned(_) { "integer" }
+        _Node::Real(_) { "float" }
+        _Node::String(_) { "text" }
+        _Node::Array(_) { "list" }
+        _Node::Object(_) { "object" }
+    };
+    "$: expected " + expected + ", found " + actual
+}
+
+// Preserve the legacy field prefix on the worker boundary only.
+fn _csv_field(Value record, text name) -> Value {
+    option_unwrap_or(get(record,"p_"+name),Value(_Node::Null))
+}
+
+// Require an unsigned JSON integer. The CSV module checks its byte range.
+fn _csv_count(Value value) -> result<int> {
+    let _Node::Unsigned(n) = value.node else { return err(_csv_wrong("int",value)); };
+    ok(n)
+}
+
+// A null terminator or escape disables that override.
+fn _csv_override(Value value) -> result<option<int>> {
+    if is_null(value) { return ok(none()); }
+    ok(some(_csv_count(value)?))
+}
+
+// Read a dialect switch without coercing numbers or strings.
+fn _csv_switch(Value value) -> result<bool> {
+    let _Node::Flag(bit) = value.node else { return err(_csv_wrong("bool",value)); };
+    ok(bit)
+}
+
+// Read fields in the same order as the CSV constructor.
+fn _worker_dialect(Value value) -> result<_WorkerDialect> {
+    let delimiter = _csv_count(_csv_field(value,"delimiter"))?;
+    let headers = _csv_switch(_csv_field(value,"headers"))?;
+    let flexible = _csv_switch(_csv_field(value,"flexible"))?;
+    let quote = _csv_count(_csv_field(value,"quote"))?;
+    let quoting = _csv_switch(_csv_field(value,"quoting"))?;
+    let double_quote = _csv_switch(_csv_field(value,"double_quote"))?;
+    let escape = _csv_override(_csv_field(value,"escape"))?;
+    let style = _csv_field(value,"quote_style");
+    let _Node::String(label) = style.node else { return err(_csv_wrong("text",style)); };
+    let record_end = _csv_override(_csv_field(value,"record_end"))?;
+    let crlf = _csv_switch(_csv_field(value,"crlf"))?;
+    ok(_WorkerDialect(delimiter,headers,flexible,quote,quoting,double_quote,escape,label,record_end,crlf))
+}

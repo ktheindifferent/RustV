@@ -30,7 +30,7 @@ for project in ("web", "web/console", "playground"):
     lock = tomllib.loads((ROOT / project / "Cargo.lock").read_text(encoding="utf-8"))
     excluded = {"serde_json", "itoa", "zmij"}
     if project == "playground":
-        excluded.add("memchr")
+        excluded.update({"memchr", "serde", "serde_core", "serde_derive"})
     assert not {p["name"] for p in lock["package"]} & excluded, project
 
 

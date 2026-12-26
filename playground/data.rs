@@ -30,11 +30,8 @@ fn reals(value: &Value) -> Result<RvList<f64>, String> {
 macro_rules! csv_dialect {
     ($($field:ident),+) => {
         fn dialect(value: &Value) -> Result<csv::Dialect, String> {
-            Ok(csv::Dialect {
-                $($field: ready(crate::json::rv_from_value(
-                    value.get(stringify!($field)).cloned().unwrap_or_default()
-                ))?,)+
-            })
+            let row = crate::json_scan::rustv::rv__worker_dialect(value.clone())?;
+            Ok(csv::Dialect { $($field: row.$field,)+ })
         }
 
         impl wire::Wire for csv::Dialect {

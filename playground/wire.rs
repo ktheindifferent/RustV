@@ -4,7 +4,7 @@
 use super::MAX_WIRE;
 pub(super) use crate::json::Value;
 use crate::json_scan::rustv::{self as rv, rv__Node as Node};
-use std::{collections::BTreeMap, io};
+use std::collections::BTreeMap;
 
 impl std::ops::Index<usize> for Value {
     type Output = Self;
@@ -36,10 +36,11 @@ pub(super) struct Output<'a> {
 
 impl Output<'_> {
     fn put(&mut self, token: Part) -> Written {
-        let (next, data) = rv::rv__reply_part(
+        let (next, prefix, data) = rv::rv__reply_part(
             self.groups.take().ok_or(())?, token, (MAX_WIRE - self.buffer.len()) as u64,
         ).map_err(|_| ())?;
         self.groups = Some(next);
+        self.buffer.extend_from_slice(prefix.as_bytes());
         self.buffer.extend_from_slice(data.as_bytes());
         Ok(())
     }
@@ -194,7 +195,6 @@ tuple!(A 0, B 1, C 2);
 tuple!(A 0, B 1, C 2, D 3);
 tuple!(A 0, B 1, C 2, D 3, E 4);
 tuple!(A 0, B 1, C 2, D 3, E 4, F 5);
-
 tuple!(A 0, B 1, C 2, D 3, E 4, F 5, G 6, H 7);
 
 pub(super) fn encode<T: Wire>(buffer: &mut Vec<u8>, value: &T) {
@@ -208,31 +208,4 @@ pub(super) fn encode<T: Wire>(buffer: &mut Vec<u8>, value: &T) {
 fn error_frame(buffer: &mut Vec<u8>) {
     buffer.clear();
     buffer.extend_from_slice(br#"{"Err":"SDK result exceeds playground memory limit"}"#);
-}
-
-
-// Enforce the limit while writing. On error discard the incomplete frame
-// before returning a complete error to the worker.
-struct Buffer<'a>(&'a mut Vec<u8>);
-
-impl io::Write for Buffer<'_> {
-    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
-        if data.len() > MAX_WIRE - self.0.len() {
-            return Err(io::Error::other("SDK result exceeds playground memory limit"));
-        }
-        self.0.extend_from_slice(data);
-        Ok(data.len())
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
-}
-
-pub(super) fn encode_replay<T: serde::Serialize>(out: &mut Vec<u8>, value: &T) {
-    out.clear();
-    if crate::json::write_message(&mut Buffer(out), value).is_err() {
-        out.clear();
-        out.extend_from_slice(br#"{"Err":"SDK result exceeds playground memory limit"}"#);
-    }
 }

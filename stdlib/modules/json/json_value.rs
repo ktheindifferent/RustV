@@ -30,6 +30,7 @@ pub use values::{
 };
 
 include!("json_model.rs");
+include!("json_serde.rs");
 
 // Synchronous decoder shared with the Parquet worker.
 #[doc(hidden)]

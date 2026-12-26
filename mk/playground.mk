@@ -1,29 +1,31 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # WebAssembly frontend, shared graphics helpers and Lantern checks.
 
-WEB_SDK_SOURCES := native/polygons.rs native/replay_format.rs native/clips.rs build/sound.rs $(wildcard \
+WEB_SDK_SOURCES := native/polygons.rs native/replay_keys.rs native/clips.rs build/sound.rs $(wildcard \
     playground/*.rs) playground/Cargo.toml playground/Cargo.lock $(addprefix stdlib/modules/,hash/auth.rs cli.rs \
-    color.rs csv/csv_format.rs docopt.rs hash.rs json/json_value.rs json/record_values.rs json/record_nodes.rs json/replay.rs qr.rs raster.rs \
+    color.rs csv/csv_format.rs docopt.rs hash.rs json/record_nodes.rs qr.rs raster.rs \
     raster_filters.rs sdl.rs sdl/sdl_bitmap.rs sdl/sdl_stream.rs sdl/sdl_audio_stream.rs sdl/sdl_wave.rs \
-    sdl/sdl_mesh.rs sdl/sdl_index.rs sdl/sdl_stamp.rs stats.rs stats/stats_series.rs storage.rs toml.rs uuid.rs) \
+    sdl/sdl_mesh.rs sdl/sdl_index.rs sdl/sdl_stamp.rs stats.rs stats/stats_series.rs storage.rs toml_host.rs uuid.rs) \
     bootstrap/texture.rs
 WEB_SDK_SOURCES += $(addprefix stdlib/modules/,bytes.rs bytes/byte_storage.rs bytes/byte_segments.rs url.rs seq.rs \
     types/seq_types.rs) build/cli.rs build/docopt.rs build/grid.rs build/seq.rs
 WEB_SDK_SOURCES += build/encoding.rs stdlib/modules/encoding.rs build/url.rs build/url_scope.rs build/uuid.rs
-WEB_SDK_SOURCES += native/light_pass.rs build/light_pass.rs build/csv.rs build/unicode_text.rs build/toml.rs \
+WEB_SDK_SOURCES += native/light_pass.rs build/light_pass.rs build/csv.rs build/unicode_text.rs build/playground_toml.rs \
     build/color.rs build/qr.rs build/raster.rs
 WEB_SDK_SOURCES += stdlib/modules/types/stats_types.rs build/stats_series.rs
 WEB_SDK_SOURCES += stdlib/modules/error.rs stdlib/modules/error_host.rs build/error_context.rs build/error.rs
 WEB_SDK_SOURCES += stdlib/modules/text_values.rs
 WEB_SDK_SOURCES += stdlib/modules/math_values.rs build/math.rs
 WEB_SDK_SOURCES += stdlib/modules/tracing.rs stdlib/modules/types/tracing_types.rs build/tracing.rs
-WEB_SDK_SOURCES += stdlib/modules/json/json_source.rs stdlib/modules/json.rs stdlib/modules/json/json_model.rs build/playground_json.rs build/json.rs build/json_records.rs
-WEB_SDK_SOURCES += stdlib/modules/json/json_input.rs stdlib/modules/json/json_pages.rs \
-    stdlib/modules/json/json_tree.rs stdlib/modules/json/json_typed.rs stdlib/modules/json/json_stream.rs \
-    stdlib/modules/json/json_events.rs stdlib/modules/json/json_output.rs
+WEB_SDK_SOURCES += stdlib/modules/json/json_source.rs stdlib/modules/json/json_model.rs build/playground_json.rs
 WEB_SDK_SOURCES += stdlib/modules/regex/regex_text.rs build/regex.rs build/regex_template.rs
 WEB_SDK_SOURCES += stdlib/modules/random/seeded.rs build/random.rs build/seeded.rs
-PLAYGROUND_JSON := $(JSON_SCAN_SOURCES) playground/reply.rv
+# The worker has a dynamic value model. Native typed record adapters
+# belong to the normal SDK and compiled web programs.
+build/playground_toml.rs: core/toml/toml.rv $(TOML_TREE_SOURCES) build/rustv0 $(GENERATOR_RULES) mk/playground.mk
+	$(call emit_source,build/rustv0 emit-module $(filter %.rv,$^))
+
+PLAYGROUND_JSON := $(JSON_SCAN_SOURCES) playground/reply.rv playground/csv_input.rv
 build/playground_json.rs: $(PLAYGROUND_JSON) build/rustv0 $(GENERATOR_RULES) mk/playground.mk
 	$(call emit_source,build/rustv0 emit-sync --use-runtime crate::unicode::shared::rustv $(PLAYGROUND_JSON))
 

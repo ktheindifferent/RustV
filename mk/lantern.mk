@@ -8,7 +8,7 @@ LANTERN_SOURCE = $(or $(strip $(LANTERN_ENGINE_DIR)),$(CURDIR)/stdlib/lantern)
 compiler-lantern: compiler build/sound.rs build/light_pass.rs build/lantern_api.rs native/lighting.rs \
     native/light_pass.rs native/clips.rs native/lantern.rs native/contact_stream.rs native/gamepad.rs \
     native/effects.rs native/sprites.rs native/typeface.rs native/widgets.rs native/polygons.rs native/replay.rs \
-    native/replay_format.rs tools/build_lantern.py tools/rustv_sdl.py tools/game_sources.py stdlib/lantern.lock \
+    native/replay_format.rs native/replay_keys.rs tools/build_lantern.py tools/rustv_sdl.py tools/game_sources.py stdlib/lantern.lock \
     stdlib/sdl.lock
 	python3 tools/build_lantern.py "$(LANTERN_SOURCE)" $(LANTERN_BINDING_TESTS)
 

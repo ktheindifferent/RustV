@@ -692,6 +692,42 @@ fn main() -> result<unit> {
         p_record_end: null, p_crlf: false,
     }});
 
+    const dialect = request(["csv.dialect"]).Ok;
+    for (const [name, value, problem] of [
+        ["p_headers", null, "expected bool, found null"],
+        ["p_quote", {}, "expected int, found object"],
+        ["p_escape", false, "expected int, found bool"],
+        ["p_delimiter", -1, "expected int, found integer"],
+        ["p_record_end", 1.5, "expected int, found float"],
+        ["p_quote_style", [], "expected text, found list"],
+    ]) {
+        assert.deepEqual(request(["csv.encode_rows", [], {...dialect, [name]: value}]),
+            {Err: "$: " + problem});
+    }
+    const custom = {...dialect, p_delimiter: 9, p_headers: false};
+    delete custom.p_escape;
+    delete custom.p_record_end;
+    assert.deepEqual(request(["csv.encode_rows", [], custom]), {Ok: ""});
+
+    function readReplay(tape) {
+        const data = Buffer.from(JSON.stringify(tape));
+        const offset = wasm.sdk_request(data.length);
+        new Uint8Array(wasm.memory.buffer, offset, data.length).set(data);
+        const size = wasm.replay_decode(32, 16);
+        return JSON.parse(Buffer.from(wasm.memory.buffer, wasm.sdk_response(), size));
+    }
+    const contact = {id: 4294967295, kind: "pen", x: 0, y: 0, pressure: 1, tiltY: -90, eraser: true};
+    const step = {ticks: 2, dt: 0, keys: ["F6"], text: '雪"🌳', clicked: true, clickedAt: [2, 3],
+        focused: false, contacts: [contact], pad: {axes: [-1, 0, 1, 0, 0.125], buttons: ["South"]}};
+    const sparse = {...step, x: 0, right: false, released: [], contacts: [{...contact, kind: {pen: null}}]};
+    assert.deepEqual(readReplay({version: 1, frames: [sparse, {}]}),
+        {Ok: [{version: 1, frames: [step, {}]}, 3]});
+    assert.deepEqual(readReplay([1, 32, 16, [[], [35999]]]),
+        {Ok: [{version: 1, width: 32, height: 16, frames: [{}, {ticks: 35999}]}, 36000]});
+    assert.match(readReplay({version: 1, frames: [{pad: {axes: [0, "bad"]}}]}).Err,
+        /\$\.frames\[0\]\.pad\.axes\[1\]: expected f32, found text/);
+    assert.match(readReplay({version: 1, frames: [{ticks: 36000}, {}]}).Err, /36000 ticks/);
+
     // Frame lengths, handle numbers and payload sizes have distinct roles.
     const vector = request(["json.parse", '[null,"é",18446744073709551615]']).Ok;
     const elements = request(["json.array", vector]).Ok;

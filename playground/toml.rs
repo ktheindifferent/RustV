@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! Dynamic TOML values, source-preserving queries and edits in the worker.
+#![allow(unused, nonstandard_style)]
+use crate as rustv_modules;
+use crate::*;
+
+mod host {
+    include!("../stdlib/modules/toml_host.rs");
+}
+
+include!(concat!(env!("RUSTV_CORE_DIR"), "/playground_toml.rs"));
+
+pub type Document = rv_Document;
+pub type Query = rv_Query;

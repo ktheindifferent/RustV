@@ -10,13 +10,7 @@ mod syntax {
 
     mod host {
         include!("json/record_values.rs");
-        include!("json/record_nodes.rs");
-        pub(super) async fn rv_index_limit() -> u64 {
-            usize::MAX as u64
-        }
-        pub(super) async fn rv_number_text(value: f64) -> String {
-            crate::csv_format::codec::rv__float(value.to_bits(), false)
-        }
+        include!("toml_host.rs");
     }
 
     include!(concat!(env!("RUSTV_CORE_DIR"), "/toml.rs"));

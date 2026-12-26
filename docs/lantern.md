@@ -810,7 +810,7 @@ let right = lantern.action(event, ["Right", "D", "DpadRight"])?;
 let dx = lantern.axis(left, right) * 120.0 * event.dt;
 ```
 
-Use the exact [key and pad names](../native/replay_format.rs) in a nonempty list. `Tap` covers a primary click or touch. `MouseRight` covers a secondary click. A misspelling returns an error. `lantern.control_kind(name)?` gives `"key"`, `"pad"` or `"pointer"`. The [model](sdl.md#map-a-controller) changes the labels of the four face buttons.
+Use the exact [key and pad names](../native/replay_keys.rs) in a nonempty list. `Tap` covers a primary click or touch. `MouseRight` covers a secondary click. A misspelling returns an error. `lantern.control_kind(name)?` gives `"key"`, `"pad"` or `"pointer"`. The [model](sdl.md#map-a-controller) changes the labels of the four face buttons.
 
 For a settings screen, start listening on the tick after the player selects a binding. Save the next value from `if let some(name) = lantern.first_pressed(event)`. Simultaneous presses use a stable order, with keys first, then controller buttons, then pointer buttons. Store the name itself and generate the displayed prompt from it.
 

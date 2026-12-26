@@ -3,6 +3,8 @@
 //! one program. They never refer to paths, files, sockets or OS resources.
 #[path = "json_input.rs"]
 mod json_input;
+#[path = "replay.rs"]
+mod replay;
 #[path = "math_calls.rs"]
 mod math_calls;
 use crate::identifiers as uuid;
@@ -457,12 +459,8 @@ pub extern "C" fn sprite_rotate(w: usize, h: usize, degrees: f32, smooth: u32) -
 
 #[no_mangle]
 pub extern "C" fn replay_decode(width: u32, height: u32) -> usize {
-    let tape = REQUEST
-        .with_borrow(|input| crate::replay_format::Tape::read(input, width.into(), height.into()));
-    RESPONSE.with_borrow_mut(|out| {
-        wire::encode_replay(out, &tape);
-        out.len()
-    })
+    let tape = REQUEST.with_borrow(|input| replay::read(input, width, height));
+    write_response(&tape)
 }
 
 fn write_response<T: wire::Wire>(answer: &T) -> usize {
@@ -876,12 +874,14 @@ async fn dispatch(op: &str, v: &Value) -> Reply {
             ))
         }
         "hash.equal" => reply(hash::rv_equal(bytes(a)?, bytes(b)?).await),
-        "json.f32" => reply(crate::json::rv_encode_record(
-            string(a)?.parse::<f32>().map_err(|e| e.to_string())?
-        ).await?),
-        "json.f64" => reply(crate::json::rv_encode_record(
-            string(a)?.parse::<f64>().map_err(|e| e.to_string())?
-        ).await?),
+        "json.f32" => {
+            let value = string(a)?.parse::<f32>().map_err(|e| e.to_string())?;
+            reply(crate::json_scan::rustv::rv__number(value.to_bits().into(), true))
+        }
+        "json.f64" => {
+            let value = string(a)?.parse::<f64>().map_err(|e| e.to_string())?;
+            reply(crate::json_scan::rustv::rv__number(value.to_bits(), false))
+        }
         "toml.is_table_at" => reply(
             settings::rv_is_table_at(text(a)?, RvList::new(strings(b)?)).await?
         ),
@@ -949,9 +949,13 @@ async fn dispatch(op: &str, v: &Value) -> Reply {
             settings::rv_set_text(handle!(a, Document), handle!(b, Query), text(c)?).await?,
         )),
         "json.encode" => reply(crate::json::rv_encode((*handle!(a, Json)).clone()).await),
-        "json.encode_pretty" => reply(
-            crate::json::rv_encode_pretty((*handle!(a, Json)).clone()).await?
-        ),
+        "json.encode_pretty" => {
+            let value = (*handle!(a, Json)).clone();
+            let (text, _) = crate::json_scan::rustv::rv__json_text(
+                value, MAX_WIRE as u64, true, true,
+            ).ok_or("SDK result exceeds playground memory limit")?;
+            reply(text)
+        }
         "toml.parse" => checked_json(settings::rv_parse(text(a)?).await?),
         "regex.escape" => reply(crate::regex_text::rv_escape(text(a)?).await),
         "url.parse" => save(Object::Address(crate::url::rv_parse(text(a)?).await?)),
