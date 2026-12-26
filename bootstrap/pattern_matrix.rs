@@ -2,6 +2,7 @@
 //! Project tuples and constructors into columns, keeping the row identity
 //! across all their fields. A variant's payload is unconstrained on rows
 //! testing other variants. Only the selected payload appears in a witness.
+#[cfg(not(rv_scanner))]
 use super::super::super::coverage::{pattern_gap, Axis, Decision};
 use super::{Arm, Case, Declarations, Fields, Result};
 #[cfg(not(rv_scanner))]
@@ -55,6 +56,28 @@ pub(super) fn queue(
     fallback.map_or(Ok(()), Err)
 }
 
+#[cfg(rv_scanner)]
+impl Product {
+    pub(crate) fn check(self, declarations: &Declarations) -> Result<()> {
+        use syntax::{rv_ProductFields as Shape, rv_ProductTag, RvList};
+        let rows = RvList::new(self.rows.iter().map(Case::match_tree).collect());
+        let answer = syntax::rv_product_check(rows, 100_000, |owner| {
+            let tags = declarations.pattern_tags(&owner)?;
+            Some(RvList::new(tags.into_iter().map(|(name, fields)| {
+                let shape = match fields {
+                    Fields::Unit => Shape::v_Unit,
+                    Fields::Positional(n) => Shape::v_Items(n as u64),
+                    Fields::Named(keys) => Shape::v_Named(RvList::new(keys.into_iter().collect())),
+                };
+                rv_ProductTag { p_name: name, p_fields: shape }
+            }).collect()))
+        });
+        answer.unwrap_or_else(|| self.fallback.map_or(Ok(()), Err))
+    }
+}
+
+// Independent seed projection for building the first RustV compiler.
+#[cfg(not(rv_scanner))]
 impl Product {
     pub(crate) fn check(self, declarations: &Declarations) -> Result<()> {
         let mut matrix = Matrix {
@@ -77,12 +100,14 @@ impl Product {
     }
 }
 
+#[cfg(not(rv_scanner))]
 enum Sample {
     Literal(String),
     Choice(usize, Vec<Sample>),
     Group(String, Vec<Sample>, &'static str),
 }
 
+#[cfg(not(rv_scanner))]
 impl Sample {
     fn show(&self, path: &[u64]) -> String {
         match self {
@@ -102,14 +127,17 @@ impl Sample {
     }
 }
 
+#[cfg(not(rv_scanner))]
 struct Matrix<'a> {
     axes: Vec<Axis>,
     declarations: &'a Declarations,
     cells: usize,
 }
 
+#[cfg(not(rv_scanner))]
 type Row<'a> = Option<&'a Case>;
 
+#[cfg(not(rv_scanner))]
 fn tag(case: &Case) -> Option<&str> {
     match case {
         Case::Unit(name) | Case::Named(name, ..) | Case::Positional(name, _) => Some(name),
@@ -117,8 +145,8 @@ fn tag(case: &Case) -> Option<&str> {
     }
 }
 
+#[cfg(not(rv_scanner))]
 impl Matrix<'_> {
-    #[cfg(not(rv_scanner))]
     fn axis(
         &mut self,
         size: usize,
@@ -149,25 +177,6 @@ impl Matrix<'_> {
         Some(index)
     }
 
-    #[cfg(rv_scanner)]
-    fn push_axis(&mut self, axis: syntax::rv_PatternAxis) -> Option<usize> {
-        let index = self.axes.len();
-        if index >= 48 { return None; }
-        self.axes.push(Axis {
-            size: axis.p_size,
-            low: axis.p_low.into_vec(),
-            high: axis.p_high.into_vec(),
-        });
-        Some(index)
-    }
-
-    #[cfg(rv_scanner)]
-    fn column(&mut self, column: syntax::rv_MatchColumn) -> Option<Sample> {
-        let index = self.push_axis(column.p_axis)?;
-        let labels = column.p_labels.into_vec().into_iter().map(Sample::Literal).collect();
-        Some(Sample::Choice(index, labels))
-    }
-
     fn project(&mut self, input: &[Row<'_>]) -> Option<Sample> {
         self.cells = self.cells.checked_sub(input.len())?;
         let rows: Vec<_> = input
@@ -182,15 +191,6 @@ impl Matrix<'_> {
             return None;
         }
         match first {
-            #[cfg(rv_scanner)]
-            Case::Bool(_) => {
-                let bits = rows.iter().map(|row| match row {
-                    Some(Case::Bool(bit)) => Some(*bit),
-                    _ => None,
-                }).collect();
-                self.column(syntax::rv_column_pair(syntax::RvList::new(bits), "false".into(), "true".into()))
-            }
-            #[cfg(not(rv_scanner))]
             Case::Bool(_) => {
                 let index = self.axis(2, &rows, |case| {
                     let n = usize::from(matches!(case, Case::Bool(true)));
@@ -219,24 +219,8 @@ impl Matrix<'_> {
                     if fields.len() == 1 { ",)" } else { ")" },
                 ))
             }
-            #[cfg(rv_scanner)]
-            Case::Integer { .. } | Case::List(_) => {
-                let trees = rows.iter().map(|row| row.map(Case::match_tree)).collect();
-                self.column(syntax::rv_column_numeric(syntax::RvList::new(trees), family?)?)
-            }
-            #[cfg(not(rv_scanner))]
             Case::Integer { width, .. } => self.ranges(&rows, *width, false),
-            #[cfg(not(rv_scanner))]
             Case::List(_) => self.ranges(&rows, Width::WORD, true),
-            #[cfg(rv_scanner)]
-            Case::Text(_) => {
-                let values = rows.iter().map(|row| match row {
-                    Some(Case::Text(value)) => Some(value.clone()),
-                    _ => None,
-                }).collect();
-                self.column(syntax::rv_column_text(syntax::RvList::new(values)))
-            }
-            #[cfg(not(rv_scanner))]
             Case::Text(_) => {
                 // Exact text literals cannot cover every string. It suffices
                 // to test a fresh string. Every row covering it is a wildcard
@@ -296,23 +280,6 @@ impl Matrix<'_> {
                     .pattern_tags(source.split("::v_").next()?)?
             }
         };
-        #[cfg(rv_scanner)]
-        let (index, mut labels) = {
-            let names = tags.iter().map(|(name, _)| name.clone()).collect();
-            let mut values = Vec::with_capacity(rows.len());
-            for row in rows {
-                values.push(match row {
-                    Some(case) => Some(tag(case)?.to_owned()),
-                    None => None,
-                });
-            }
-            let column = syntax::rv_column_variants(
-                syntax::RvList::new(names),
-                syntax::RvList::new(values),
-            )?;
-            (self.push_axis(column.p_axis)?, column.p_labels.into_vec().into_iter())
-        };
-        #[cfg(not(rv_scanner))]
         let index = self.axis(tags.len(), rows, |case| {
             let name = tag(case)?;
             let n = tags.iter().position(|(t, _)| t == name)?;
@@ -325,9 +292,6 @@ impl Matrix<'_> {
                 .iter()
                 .map(|row| row.filter(|case| tag(case) == Some(&name)))
                 .collect();
-            #[cfg(rv_scanner)]
-            let label = labels.next()?;
-            #[cfg(not(rv_scanner))]
             let label = match name.as_str() {
                 "Option::None" => "none()".into(),
                 "Option::Some" => "some".into(),
@@ -370,7 +334,6 @@ impl Matrix<'_> {
         Some(Sample::Choice(index, choices))
     }
 
-    #[cfg(not(rv_scanner))]
     fn ranges(&mut self, rows: &[Row<'_>], width: Width, list: bool) -> Option<Sample> {
         let (lo, hi) = width.bounds();
         let bounds = |case: &Case| match case {

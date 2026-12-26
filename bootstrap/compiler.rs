@@ -74,6 +74,7 @@ mod methods;
 mod constraints;
 mod supertraits;
 mod obligations;
+#[cfg(not(rv_scanner))]
 mod coverage;
 mod inference;
 mod flow;
@@ -2260,23 +2261,6 @@ mod scanner {
             p_scalar: body.scalar,
         }).collect();
         Arc::unwrap_or_clone(rv_direct_calls(RvList::new(bodies)).0)
-    }
-
-    pub(super) fn pattern_gap(axes: Vec<super::coverage::Axis>, count: usize, budget: usize)
-        -> super::coverage::Decision
-    {
-        use super::coverage::Decision;
-        let items = axes.into_iter().map(|a| rv_PatternAxis {
-            p_size: a.size,
-            p_low: RvList::new(a.low),
-            p_high: RvList::new(a.high),
-        }).collect();
-        let answer = rv_pattern_gap(RvList::new(items), count as u64, budget as u64);
-        match answer.p_state {
-            0 => Decision::Covered,
-            1 => Decision::Missing(Arc::unwrap_or_clone(answer.p_path.0)),
-            _ => Decision::Unknown,
-        }
     }
 
     pub(super) fn select_method(known: bool, associated: bool, choices: Vec<super::methods::Candidate>)

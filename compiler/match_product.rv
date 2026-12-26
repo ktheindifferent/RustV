@@ -1,0 +1,309 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Keep row numbers unchanged when projecting a pattern into smaller
+// matches. A wildcard or an inactive variant leaves the column unrestricted.
+use std text as utf8;
+
+enum ProductFields { Unit, Items(int), Named(list<text>) }
+struct ProductTag(text name, ProductFields fields);
+
+// The program is in postfix order. Group and Select consume their children
+// from the value stack only when the search needs a missing-case diagnostic.
+enum ProductPiece {
+    Literal(text),
+    Label(int,list<text>),
+    Group(text,int,text),
+    Select(int,int),
+}
+enum ProductStep {
+    Column(list<option<MatchTree>>),
+    Variant(list<option<MatchTree>>,ProductTag,text),
+    Emit(ProductPiece),
+}
+struct ProductLayout(list<PatternAxis> axes, list<ProductPiece> pieces);
+
+// Discard irrefutable patterns after preserving their row slots. A mixed
+// family cannot be projected safely, even when the first row is a wildcard.
+fn product_rows(list<option<MatchTree>> input) -> option<(text,int,list<option<MatchTree>>)> {
+    let mut family = "";
+    let mut arity = 0;
+    let mut rows = list<option<MatchTree>>();
+    for row in input {
+        if let some(tree) = row {
+            if let some(kind) = coverage_family(tree) {
+                if !coverage_total(tree) {
+                    if family != "" && kind != family { return none(); }
+                    family = kind;
+                    if let MatchPart::Tuple(items) = coverage_part(tree) { arity = list_len(items); }
+                    push(rows,row);
+                    continue;
+                }
+            }
+        }
+        push(rows,none());
+    }
+    some((family,arity,rows))
+}
+
+// Primitive columns partition a single axis. Never turn an unexpected
+// cell into a wildcard, which could falsely prove that a match is complete.
+fn product_primitive(text family, list<option<MatchTree>> rows) -> option<MatchColumn> {
+    if family == "bool" {
+        let mut values = list<option<bool>>();
+        for row in rows {
+            if let some(tree) = row {
+                let MatchPart::Truth(value) = coverage_part(tree) else { return none(); };
+                push(values,some(value));
+            } else { push(values,none()); }
+        }
+        return some(column_pair(values,"false","true"));
+    }
+    if family == "text" {
+        let mut words = list<option<text>>();
+        for row in rows {
+            if let some(tree) = row {
+                let MatchPart::Quoted(word) = coverage_part(tree) else { return none(); };
+                push(words,some(word));
+            } else { push(words,none()); }
+        }
+        return some(column_text(words));
+    }
+    column_numeric(rows,family)
+}
+
+// Resolve the owner with declarations from the complete source unit.
+// Built-in sums have a fixed constructor order on every target.
+fn product_tags(text name, fn(text) -> option<list<ProductTag>> declarations) -> option<list<ProductTag>> {
+    if name == "Option::None" || name == "Option::Some" {
+        return some([ProductTag("Option::None",ProductFields::Unit),
+            ProductTag("Option::Some",ProductFields::Items(1))]);
+    }
+    if name == "Result::Ok" || name == "Result::Err" {
+        return some([ProductTag("Result::Ok",ProductFields::Items(1)),
+            ProductTag("Result::Err",ProductFields::Items(1))]);
+    }
+    if !utf8.starts_with(name,"rv_") { return none(); }
+    let source = name[3..];
+    if let some(i) = utf8.find(source,"::v_") { return declarations(source[..i]); }
+    declarations(source)
+}
+
+// Record and enum payloads share one tag axis.
+fn product_tag(MatchTree tree) -> option<text> {
+    match coverage_part(tree) {
+        MatchPart::Tag(name) | MatchPart::Payload(name,_) | MatchPart::Named(name,_,_) { some(name) }
+        _ { none() }
+    }
+}
+
+// A constructor is selected before its fields. Rows matching another
+// constructor have no opinion on the values of this particular payload.
+fn product_payload(list<option<MatchTree>> rows, text name) -> list<option<MatchTree>> {
+    let mut active = list<option<MatchTree>>();
+    for row in rows {
+        if let some(tree) = row {
+            if product_tag(tree) == some(name) {
+                push(active,row);
+                continue;
+            }
+        }
+        push(active,none());
+    }
+    active
+}
+
+// Validate the arity before expanding even an empty payload. Return the
+// columns in reverse order so the first field is popped first.
+fn product_items(list<option<MatchTree>> rows, int size) -> option<list<ProductStep>> {
+    let mut fields = list<option<(list<MatchPart>,list<int>)>>();
+    for row in rows {
+        if let some(tree) = row {
+            match coverage_part(tree) {
+                MatchPart::Tuple(items) | MatchPart::Payload(_,items) {
+                    if list_len(items) != size { return none(); }
+                    push(fields,some((tree.nodes,items)));
+                }
+                _ { return none(); }
+            }
+        } else { push(fields,none()); }
+    }
+    let mut steps = list<ProductStep>();
+    let mut i = size;
+    while i > 0 {
+        i -= 1;
+        let mut column = list<option<MatchTree>>();
+        for field in fields {
+            if let some((nodes,items)) = field { push(column,some(MatchTree(nodes,items[i]))); }
+            else { push(column,none()); }
+        }
+        push(steps,ProductStep::Column(column));
+    }
+    some(steps)
+}
+
+// Index each row once. Fields omitted through .. match every value.
+fn product_named(list<option<MatchTree>> rows, list<text> names) -> option<list<ProductStep>> {
+    let mut fields = list<map<text,int>>();
+    for row in rows {
+        let mut entries = map<text,int>();
+        if let some(tree) = row {
+            let MatchPart::Named(_,items,_) = coverage_part(tree) else { return none(); };
+            for (name,at) in items { put(entries,name,at); }
+        }
+        push(fields,entries);
+    }
+    let mut steps = list<ProductStep>();
+    let mut i = list_len(names);
+    while i > 0 {
+        i -= 1;
+        let name = names[i];
+        let mut column = list<option<MatchTree>>();
+        for j,row in rows {
+            if let some(tree) = row {
+                if let some(at) = map_get(fields[j],name) {
+                    push(column,some(MatchTree(tree.nodes,at)));
+                    continue;
+                }
+            }
+            push(column,none());
+        }
+        push(steps,ProductStep::Emit(ProductPiece::Group(name+": ",1,"")));
+        push(steps,ProductStep::Column(column));
+    }
+    some(steps)
+}
+
+// Constructors are ordered by their declarations. A row selecting a
+// different constructor alone must not constrain any of the new fields.
+fn product_variants(list<option<MatchTree>> rows, fn(text) -> option<list<ProductTag>> declarations)
+    -> option<(list<ProductTag>,MatchColumn)> {
+    let mut names = list<option<text>>();
+    let mut first = "";
+    for row in rows {
+        if let some(tree) = row {
+            let tag = product_tag(tree)?;
+            if first == "" { first = tag; }
+            push(names,some(tag));
+        } else { push(names,none()); }
+    }
+    let tags = product_tags(first,declarations)?;
+    let column = column_variants([for tag in tags { tag.name }],names)?;
+    some((tags,column))
+}
+
+// Reserve all siblings before expanding any of their children. Each
+// column and each constructor costs one cell per input row. The explicit
+// stack preserves left-to-right axis order without recursive projection.
+fn product_layout(list<MatchTree> input, int cells, fn(text) -> option<list<ProductTag>> declarations)
+    -> option<ProductLayout> {
+    let size = list_len(input);
+    if size == 0 || size > 512 || cells < size { return none(); }
+    let mut left = cells/size-1;
+    let mut axes = list<PatternAxis>();
+    let mut pieces = list<ProductPiece>();
+    let mut work = [ProductStep::Column([for tree in input { some(tree) }])];
+    while let some(step) = list_pop(work) {
+        match step {
+            ProductStep::Emit(piece) { push(pieces,piece); }
+            ProductStep::Variant(rows,tag,label) {
+                let active = product_payload(rows,tag.name);
+                match tag.fields {
+                    ProductFields::Unit { push(pieces,ProductPiece::Literal(label)); }
+                    ProductFields::Items(n) {
+                        if n > left { return none(); }
+                        left -= n;
+                        push(work,ProductStep::Emit(ProductPiece::Group(label+"(",n,")")));
+                        let next = product_items(active,n)?;
+                        for task in next { push(work,task); }
+                    }
+                    ProductFields::Named(fields) {
+                        let n = list_len(fields);
+                        if n > left { return none(); }
+                        left -= n;
+                        push(work,ProductStep::Emit(ProductPiece::Group(label+"::{",n,"}")));
+                        let next = product_named(active,fields)?;
+                        for task in next { push(work,task); }
+                    }
+                }
+            }
+            ProductStep::Column(raw) {
+                let (family,arity,rows) = product_rows(raw)?;
+                if family == "" {
+                    push(pieces,ProductPiece::Literal("_"));
+                    continue;
+                }
+                if family == "tuple" {
+                    let n = arity;
+                    if n > left { return none(); }
+                    left -= n;
+                    let close = if n == 1 { ",)" } else { ")" };
+                    push(work,ProductStep::Emit(ProductPiece::Group("(",n,close)));
+                    let next = product_items(rows,n)?;
+                    for task in next { push(work,task); }
+                    continue;
+                }
+                let index = list_len(axes);
+                if index >= 48 { return none(); }
+                if family == "option" || family == "result" || family == "named" {
+                    let (tags,column) = product_variants(rows,declarations)?;
+                    push(axes,column.axis);
+                    let n = list_len(tags);
+                    if n > left { return none(); }
+                    left -= n;
+                    push(work,ProductStep::Emit(ProductPiece::Select(index,n)));
+                    let mut i = n;
+                    while i > 0 {
+                        i -= 1;
+                        push(work,ProductStep::Variant(rows,tags[i],column.labels[i]));
+                    }
+                } else {
+                    let column = product_primitive(family,rows)?;
+                    push(axes,column.axis);
+                    push(pieces,ProductPiece::Label(index,column.labels));
+                }
+            }
+        }
+    }
+    some(ProductLayout(axes,pieces))
+}
+
+// The search may stop once all rows are eliminated. Choose the first
+// example on each remaining axis to fill the rest of that witness.
+fn product_slot(list<int> path, int axis) -> int {
+    if axis < list_len(path) { path[axis] } else { 0 }
+}
+
+// Only a successful projection supplies this program. Every group and
+// choice follows exactly the number of children it consumes.
+fn product_witness(list<ProductPiece> pieces, list<int> path) -> text {
+    let mut values = list<text>();
+    for piece in pieces {
+        match piece {
+            ProductPiece::Literal(value) { push(values,value); }
+            ProductPiece::Label(axis,choices) { push(values,choices[product_slot(path,axis)]); }
+            ProductPiece::Group(open,count,close) {
+                let start = list_len(values)-count;
+                let fields = list_split_off(values,start);
+                push(values,open+text_join(fields,", ")+close);
+            }
+            ProductPiece::Select(axis,count) {
+                let start = list_len(values)-count;
+                let value = values[start+product_slot(path,axis)];
+                list_truncate(values,start);
+                push(values,value);
+            }
+        }
+    }
+    values[0]
+}
+
+// A projection or search limit defers to the earlier structural check.
+// Only a complete search can accept the match or name a missing case.
+fn product_check(list<MatchTree> rows, int budget, fn(text) -> option<list<ProductTag>> declarations)
+    -> option<result<unit>> {
+    let layout = product_layout(rows,65536,declarations)?;
+    let found = pattern_gap(layout.axes,list_len(rows),budget);
+    if found.state == 0 { return some(ok(())); }
+    if found.state != 1 { return none(); }
+    let witness = product_witness(layout.pieces,found.path);
+    some(err("error[E0004]: pattern `"+witness+"` not covered. Add an unconditional arm for this case or a final _ arm"))
+}

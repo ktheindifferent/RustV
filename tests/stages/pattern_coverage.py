@@ -71,6 +71,10 @@ with TemporaryDirectory(prefix="RustV match ") as directory:
          "enum Job { Quit, Send(text) }"),
         ("(Job, bool)", "(Job::Quit, _) { 1 } (_, true) { 2 }", "(Job::Send(_), false)",
          "enum Job { Quit, Send(text) }"),
+        ("(option<result<bool>>, bool)", "(none(), _) { 1 } (some(ok(_)), _) { 2 } "
+         "(some(err(true)), _) { 3 } (_, false) { 4 }", "(some(err(false)), true)", ""),
+        ("(Job, bool)", "(Job::Quit, _) { 1 } (Job::Send((true, _)), _) { 2 } (_, true) { 3 }",
+         "(Job::Send((false, _)), false)", "enum Job { Quit, Send((bool, bool)) }"),
     ]:
         check(work, function(kind, cases, extra), missing)
 

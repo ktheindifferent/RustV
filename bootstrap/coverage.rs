@@ -12,12 +12,8 @@ pub(super) enum Decision {
     Unknown,
 }
 
-#[cfg(rv_scanner)]
-pub(super) use super::scanner::pattern_gap;
-
 // Independent seed implementation of compiler/coverage.rv. Walk the
 // boundaries of the active intervals, never every value in an integer range.
-#[cfg(not(rv_scanner))]
 pub(super) fn pattern_gap(axes: Vec<Axis>, count: usize, mut budget: usize) -> Decision {
     fn visit(
         axes: &[Axis],

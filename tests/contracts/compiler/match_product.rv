@@ -1,0 +1,174 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_product_rows() -> result<unit> {
+    trials(|n| {
+        let literal = MatchTree([MatchPart::Truth(n%2==0)],0);
+        let word = MatchTree([MatchPart::Quoted("\""+int_text(n)+"\"")],0);
+        let wild = MatchTree([MatchPart::Local("choice")],0);
+        let record = MatchTree([MatchPart::Any,MatchPart::Named("rv_Box",[("a",0)],true)],1);
+        let some((kind,size,rows)) = product_rows([none(),some(record),some(wild),some(literal)])
+            else { return err("unrestricted cells"); };
+        test.equal(kind,"bool");
+        test.equal(size,0);
+        let some(axis) = product_primitive(kind,rows) else { return err("boolean column"); };
+        test.equal(axis.axis.low,[0,0,0,int_from_flag(n%2==0)]);
+        test.equal(axis.axis.high,[2,2,2,1+int_from_flag(n%2==0)]);
+        test.expect(is_none(product_rows([some(literal),some(word)])),"mixed literals");
+        let some(texts) = product_primitive("text",[none(),some(word)]) else { return err("text axis"); };
+        test.equal(texts.labels,["\"\"","_"]);
+        test.expect(is_none(product_primitive("bool",[some(word)])),"bad boolean");
+        test.expect(is_none(product_primitive("text",[some(literal)])),"bad text");
+        let span = MatchTree([MatchPart::Range("0","127","u8")],0);
+        test.expect(is_some(product_primitive("u8",[some(span)])),"integer axis");
+        ok(())
+    })
+}
+
+fn test_product_fields() -> result<unit> {
+    trials(|n| {
+        let source = "State"+int_text(n);
+        let tag = "rv_"+source+"::v_Ready";
+        let tuple = MatchTree([MatchPart::Truth(true),MatchPart::Tuple([0])],1);
+        let named = MatchTree([MatchPart::Truth(false),MatchPart::Named(tag,[("f",0)],true)],1);
+        let closed = MatchTree([MatchPart::Tag("rv_"+source+"::v_Closed")],0);
+        let rows = [none(),some(named),some(closed)];
+        test.equal(product_tag(named),some(tag));
+        test.equal(product_tag(tuple),none());
+        let active = product_payload(rows,tag);
+        test.expect(is_none(active[0]) && is_some(active[1]) && is_none(active[2]),"select one tag");
+        let some(projected) = product_named(active,["f","g"]) else { return err("named column"); };
+        test.equal(list_len(projected),4);
+        test.expect(is_none(product_named(rows,["f"])),"wrong shape for field map");
+        let some(items) = product_items([none(),some(tuple)],1) else { return err("tuple column"); };
+        test.equal(list_len(items),1);
+        test.expect(is_none(product_items([some(tuple)],0)),"mismatched arity");
+        test.expect(is_none(product_items(rows,1)),"wrong shape for positions");
+        let tags = [ProductTag(tag,ProductFields::Named(["f","g"])),
+            ProductTag("rv_"+source+"::v_Closed",ProductFields::Unit)];
+        let some(table) = product_tags(tag,|owner| { test.equal(owner,source); some(tags) })
+            else { return err("lookup owner"); };
+        test.equal(table[0].name,tag);
+        let some((declared,column)) = product_variants(rows,|owner| some(tags))
+            else { return err("variants"); };
+        test.equal(declared[1].name,table[1].name);
+        test.equal(column.axis.low,[0,0,1]);
+        test.equal(column.axis.high,[2,1,2]);
+        test.expect(is_none(product_variants([some(tuple)],|owner| none())),"a tuple has no tag");
+        test.expect(is_none(product_variants(rows,|owner| none())),"unknown type");
+        test.expect(is_none(product_variants(rows,|owner| some([tags[0]]))),"undeclared variant");
+        test.expect(is_none(product_tags("unknown",|owner| none())),"no prefix");
+        ok(())
+    })
+}
+
+// Construct exact Boolean rows and independently enumerate the first
+// missing pair. The order of the rows cannot change the witness.
+fn test_product_witness() -> result<unit> {
+    trials(|n| {
+        let mask = 1+n%15;
+        let mut rows = list<MatchTree>();
+        let mut missing = "";
+        let names = ["false","true"];
+        for i in 0..4 {
+            if mask & (1 << i) == 0 {
+                if missing == "" { missing = "("+names[i/2]+", "+names[i%2]+")"; }
+                continue;
+            }
+            push(rows,MatchTree([MatchPart::Truth(i>=2),MatchPart::Truth(i%2==1),
+                MatchPart::Tuple([0,1]),MatchPart::Capture("pair",2)],3));
+        }
+        if n%2 == 1 { list_reverse(rows); }
+        let some(layout) = product_layout(rows,3*list_len(rows),|owner| none())
+            else { return err("exact layout budget"); };
+        test.equal(list_len(layout.axes),2);
+        let answer = product_check(rows,1000,|owner| none());
+        if mask == 15 {
+            test.equal(answer,some(ok(())));
+        } else {
+            test.equal(answer,some(err("error[E0004]: pattern `"+missing+
+                "` not covered. Add an unconditional arm for this case or a final _ arm")));
+        }
+        let label = product_witness(layout.pieces,[n%2]);
+        test.equal(label,"("+names[n%2]+", false)");
+        test.equal(product_slot([1],0),1);
+        test.equal(product_slot([1],1),0);
+        test.equal(product_check(rows,0,|owner| none()),none());
+        ok(())
+    })
+}
+
+fn test_product_constructors() -> result<unit> {
+    trials(|n| {
+        let bit = MatchPart::Truth(n%2==0);
+        let word = if n%2==0 { "false" } else { "true" };
+        let tag = "rv_Box::v_Wrap";
+        let tags = [ProductTag("rv_Box::v_Empty",ProductFields::Unit),
+            ProductTag(tag,ProductFields::Items(1)),
+            ProductTag("rv_Box::v_Send",ProductFields::Named(["flag","other"]))];
+        let payload = MatchTree([bit,MatchPart::Tuple([0]),MatchPart::Payload(tag,[1])],2);
+        let named = MatchTree([bit,MatchPart::Named(tags[2].name,[("flag",0)],true)],1);
+        let some(shape) = product_layout([payload,named],20,|owner| some(tags))
+            else { return err("enum layout"); };
+        test.equal(product_witness(shape.pieces,[]),"Box::Empty");
+        test.equal(product_witness(shape.pieces,[1,n%2]),"Box::Wrap(("+word+",))");
+        test.equal(product_witness(shape.pieces,[2,1,n%2]),"Box::Send::{flag: "+word+", other: _}");
+        let record = MatchTree([bit,MatchPart::Named("rv_Record",[("flag",0)],true)],1);
+        let record_tags = [ProductTag("rv_Record",ProductFields::Named(["flag"]))];
+        let some(fields) = product_layout([record],3,|owner| {
+            test.equal(owner,"Record");
+            some(record_tags)
+        }) else { return err("record layout"); };
+        test.equal(product_witness(fields.pieces,[0,n%2]),"Record::{flag: "+word+"}");
+        let a = MatchTree([MatchPart::Tag("Option::None")],0);
+        let b = MatchTree([bit,MatchPart::Payload("Option::Some",[0])],1);
+        let some(opt) = product_layout([a,b],8,|owner| none()) else { return err("option layout"); };
+        test.equal(product_witness(opt.pieces,[]),"none()");
+        test.equal(product_witness(opt.pieces,[1,n%2]),"some("+word+")");
+        let result_rows = [MatchTree([bit,MatchPart::Payload("Result::Ok",[0])],1),
+            MatchTree([bit,MatchPart::Payload("Result::Err",[0])],1)];
+        let some(res) = product_layout(result_rows,10,|owner| none()) else { return err("result layout"); };
+        test.equal(product_witness(res.pieces,[0,n%2]),"ok("+word+")");
+        test.equal(product_witness(res.pieces,[1,0,n%2]),"err("+word+")");
+        for name in ["Option::None","Option::Some","Result::Ok","Result::Err"] {
+            test.expect(is_some(product_tags(name,|owner| none())),"builtin constructor");
+        }
+        ok(())
+    })
+}
+
+fn test_product_limits() -> result<unit> {
+    trials(|n| {
+        let name = "rv_Record";
+        let bit = MatchPart::Truth(n%2==0);
+        let row = MatchTree([bit],0);
+        let pair = MatchTree([bit,MatchPart::Tuple([0,0])],1);
+        let single = MatchTree([bit,MatchPart::Tuple([0])],1);
+        let payload = MatchTree([bit,MatchPart::Payload("Option::Some",[0])],1);
+        let named = MatchTree([bit,MatchPart::Named(name,[("f",0)],true)],1);
+        let tag = ProductTag(name,ProductFields::Named(["f"]));
+        let short = MatchTree([MatchPart::Payload("Option::Some",[])],0);
+        let slice = MatchTree([bit,MatchPart::Slice([0],none(),[])],1);
+        test.expect(is_none(product_layout([],10,|owner| none())),"no rows");
+        test.expect(is_none(product_layout([row;513],65536,|owner| none())),"row limit");
+        test.expect(is_none(product_layout([row],0,|owner| none())),"initial cells");
+        test.expect(is_none(product_layout([row,pair],100,|owner| none())),"mixed families");
+        test.expect(is_none(product_layout([pair,single],100,|owner| none())),"tuple width");
+        test.expect(is_none(product_layout([pair],2,|owner| none())),"tuple cells");
+        test.expect(is_none(product_layout([payload],2,|owner| none())),"constructor cells");
+        test.expect(is_none(product_layout([payload],3,|owner| none())),"payload cells");
+        test.expect(is_none(product_layout([named],2,|owner| some([tag]))),"record cells");
+        test.expect(is_none(product_layout([named],3,|owner| none())),"missing declaration");
+        test.expect(is_none(product_layout([short],4,|owner| none())),"invalid payload");
+        let wrong = MatchTree([MatchPart::Tag(name)],0);
+        test.expect(is_none(product_layout([wrong],3,|owner| some([tag]))),"invalid fields");
+        test.expect(is_none(product_layout([slice],1,|owner| none())),"constrained element");
+        let wide = MatchTree([bit,MatchPart::Tuple([0;49])],1);
+        test.equal(product_check([wide],100000,|owner| none()),none());
+        let limit = MatchTree([bit,MatchPart::Tuple([0;48])],1);
+        test.expect(is_some(product_layout([limit],49,|owner| none())),"axis boundary");
+        let wildcard = MatchTree([MatchPart::Any],0);
+        test.equal(product_check([wildcard],0,|owner| none()),some(ok(())));
+        ok(())
+    })
+}
