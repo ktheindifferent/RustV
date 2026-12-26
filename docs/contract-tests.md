@@ -22,6 +22,12 @@ dashboard and run the complete inventory on stage 2. This saves a report
 in `build/contracts/index.html`, including when a completed run has
 failing tests.
 
+Use `make check-contracts CONTRACT_FLAGS=--require-all` to have Test Lab
+[verify the full report](#verify-reviewed-checks) after a passing run.
+It checks the current catalog and the named trials for each function.
+If the sources change during the run, review the saved report, rebuild
+and rerun the check.
+
 ## Use Test Lab
 
 Run `make test-lab` and open the full address printed by the terminal.

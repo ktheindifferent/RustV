@@ -2144,6 +2144,14 @@ and `tests/browser/test_lab_browser.cjs`, check a six-file history,
 incomplete reports and restoring the exact settings and hidden suites
 without submitting a job. The full check keeps the manual selection.
 
+The `check-contracts` recipe in `mk/check/contracts.mk` exports a completed
+report before running the independent RustV check. Keep the runner's
+nonzero exit status for failures. On success with `--require-all`, verify
+the same temporary file, never a previous `last.json`. Reproduce with
+`make check-contracts CONTRACT_FLAGS="--require-all --sdk-coverage"`.
+A source edit during the run can invalidate this check even when the
+snapshot itself passed.
+
 Run `build/contracts/test-lab --verify-full build/contracts/full-2.json`
 on a current `--require-all` report. Passing three paths also requires
 all three stages. In `tools/test_lab/verify.rv`, compare the entire

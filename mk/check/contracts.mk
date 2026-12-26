@@ -19,4 +19,7 @@ check-contracts: compiler build/rustv2 build/contracts/test-lab
 	trap 'rm -f "$$work/result.json"; rmdir "$$work"' EXIT; \
 	status=0; python3 tools/contracts.py --stage 2 --strict --timeout 420 $(CONTRACT_FLAGS) --report "$$work/result.json" || status=$$?; \
 	if test -s "$$work/result.json"; then build/contracts/test-lab --export "$$work/result.json"; fi; \
+	if test "$$status" -eq 0 && test -n "$(filter --require-all,$(CONTRACT_FLAGS))"; then \
+		build/contracts/test-lab --verify-full "$$work/result.json"; \
+	fi; \
 	exit "$$status"
