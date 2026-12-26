@@ -130,3 +130,50 @@ fn test_timer_login_arguments() -> result<unit> {
         ok(())
     })
 }
+
+fn test_timer_startup_message() -> result<unit> {
+    trials(|n| {
+        let bytes = b"ready\n";
+        test.equal(_worker_ready(),"ready\n");
+        let delay = 1+n%1000;
+        let mut at = 0;
+        let mut now = 0;
+        let mut calls = 0;
+        let retry = draw(n,0)%6;
+        _worker_handshake(|| {
+            let value = now;
+            now += delay;
+            value
+        },|left| {
+            test.equal(left,10000000000-calls*delay);
+            calls += 1;
+            if calls==retry+1 { return ok(_WorkerByte::Interrupted); }
+            at += 1;
+            ok(_WorkerByte::Received(bytes[at-1]))
+        })?;
+        test.equal((at,calls),(6,7));
+        let mut index = 0;
+        let invalid = _worker_handshake(|| 0,|_| {
+            let byte = bytes[index];
+            index += 1;
+            ok(_WorkerByte::Received(if index==retry+1 { byte^1 } else { byte }))
+        });
+        test.equal(invalid,err("invalid timer worker handshake"));
+        test.equal(index,retry+1);
+        let mut clock = 9999999998;
+        let mut waits = list<int>();
+        let late = _worker_handshake(|| {
+            clock += 1;
+            clock
+        },|left| {
+            push(waits,left);
+            ok(_WorkerByte::Interrupted)
+        });
+        test.equal(late,err("timer worker startup timed out"));
+        test.equal(waits,[1]);
+        test.equal(_worker_handshake(|| n%1000,|_| ok(_WorkerByte::Timeout)),
+                   err("timer worker startup timed out"));
+        test.equal(_worker_handshake(|| 0,|_| err("pipe closed")),err("pipe closed"));
+        ok(())
+    })
+}

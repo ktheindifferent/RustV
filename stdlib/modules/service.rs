@@ -182,7 +182,7 @@ mod host {
     pub(super) fn rv_ready() -> Result<(), String> {
         #[cfg(unix)]
         rustix::process::setsid().map_err(|e| e.to_string())?;
-        io::stdout().write_all(b"ready\n").map_err(problem)?;
+        io::stdout().write_all(rustv::rv__worker_ready().as_bytes()).map_err(problem)?;
         io::stdout().flush().map_err(problem)
     }
 
@@ -234,54 +234,53 @@ fn running(root: &Path) -> io::Result<bool> {
         Err(fs::TryLockError::Error(e)) => Err(e),
     }
 }
+use rustv::rv__WorkerByte as WorkerByte;
+
+fn worker_byte(pipe: &mut std::process::ChildStdout) -> Result<WorkerByte, String> {
+    let mut byte = [0];
+    pipe.read_exact(&mut byte).map_err(problem)?;
+    Ok(WorkerByte::v_Received(byte[0].into()))
+}
+
 #[cfg(unix)]
-fn await_worker(mut pipe: std::process::ChildStdout) -> io::Result<()> {
+fn worker_input(mut pipe: std::process::ChildStdout) -> impl FnMut(u64) -> Result<WorkerByte, String> {
     use rustix::event::{poll, PollFd, PollFlags, Timespec};
-    let deadline = Instant::now() + Duration::from_secs(10);
-    for expected in b"ready\n" {
-        loop {
-            let wait: Timespec = deadline
-                .saturating_duration_since(Instant::now())
-                .try_into()
-                .map_err(io::Error::other)?;
-            match poll(&mut [PollFd::new(&pipe, PollFlags::IN)], Some(&wait)) {
-                Ok(0) => {
-                    return Err(io::Error::new(
-                        io::ErrorKind::TimedOut,
-                        "timer worker startup timed out",
-                    ));
-                }
-                Err(rustix::io::Errno::INTR) => continue,
-                Err(e) => return Err(e.into()),
-                Ok(_) => break,
-            }
-        }
-        let mut byte = [0];
-        pipe.read_exact(&mut byte)?;
-        if byte[0] != *expected {
-            return Err(io::Error::other("invalid timer worker handshake"));
+    move |nanos| {
+        let wait: Timespec = Duration::from_nanos(nanos).try_into().map_err(|_| "invalid wait")?;
+        match poll(&mut [PollFd::new(&pipe, PollFlags::IN)], Some(&wait)) {
+            Ok(0) => Ok(WorkerByte::v_Timeout),
+            Err(rustix::io::Errno::INTR) => Ok(WorkerByte::v_Interrupted),
+            Err(e) => Err(problem(e.into())),
+            Ok(_) => worker_byte(&mut pipe),
         }
     }
-    Ok(())
 }
+
 #[cfg(windows)]
-fn await_worker(mut pipe: std::process::ChildStdout) -> io::Result<()> {
-    let (sender, receiver) = std::sync::mpsc::sync_channel(1);
+fn worker_input(mut pipe: std::process::ChildStdout) -> impl FnMut(u64) -> Result<WorkerByte, String> {
+    use std::sync::mpsc::{sync_channel, RecvTimeoutError};
+    let (sender, receiver) = sync_channel(1);
     thread::spawn(move || {
-        let mut bytes = [0; 6];
-        let result = pipe.read_exact(&mut bytes).and_then(|_| {
-            if &bytes == b"ready\n" {
-                Ok(())
-            } else {
-                Err(io::Error::other("invalid worker handshake"))
+        for _ in rustv::rv__worker_ready().bytes() {
+            let input = worker_byte(&mut pipe);
+            let failed = input.is_err();
+            if sender.send(input).is_err() || failed {
+                break;
             }
-        });
-        let _ = sender.send(result);
+        }
     });
-    receiver
-        .recv_timeout(Duration::from_secs(10))
-        .map_err(io::Error::other)?
+    move |nanos| match receiver.recv_timeout(Duration::from_nanos(nanos)) {
+        Ok(input) => input,
+        Err(RecvTimeoutError::Timeout) => Ok(WorkerByte::v_Timeout),
+        Err(error) => Err(error.to_string()),
+    }
 }
+
+fn await_worker(pipe: std::process::ChildStdout) -> Result<(), String> {
+    let start = Instant::now();
+    rustv::rv__worker_handshake(|| start.elapsed().as_nanos() as u64, worker_input(pipe))
+}
+
 fn start(executable: &str, name: &str, entry: &str) -> io::Result<()> {
     let mut command = Command::new(executable);
     #[cfg(windows)]

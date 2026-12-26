@@ -128,3 +128,29 @@ fn _shortcut_args(list<list<u16>> args) -> result<list<u16>> {
 
 // Build the timer shortcut description from its name.
 fn _shortcut_description(text name) -> text { "RustV SDK timer " + name }
+
+enum _WorkerByte { Received(int), Interrupted, Timeout }
+
+// The parent and child share one startup message on all platforms.
+fn _worker_ready() -> text { "ready\n" }
+
+// An interrupted wait or a partial message consumes the same ten-second
+// startup budget. Compare each byte as it arrives, including the newline.
+fn _worker_handshake(mut fn() -> int elapsed, mut fn(int) -> result<_WorkerByte> receive)
+    -> result<unit> {
+    let ready = _worker_ready();
+    let mut at = 0;
+    while at<utf8.byte_len(ready) {
+        let spent = elapsed();
+        if spent>=10000000000 { return err("timer worker startup timed out"); }
+        match receive(10000000000-spent)? {
+            _WorkerByte::Interrupted { continue; }
+            _WorkerByte::Timeout { return err("timer worker startup timed out"); }
+            _WorkerByte::Received(byte) {
+                if byte!=text_byte_at(ready,at) { return err("invalid timer worker handshake"); }
+                at += 1;
+            }
+        }
+    }
+    ok(())
+}
