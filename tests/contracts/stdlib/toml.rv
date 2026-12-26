@@ -466,3 +466,101 @@ fn test_toml_query_recovery() -> result<unit> {
         ok(())
     })
 }
+
+fn test_toml_offset_bounds() -> result<unit> {
+    let when = toml.query("when")?;
+    let s = toml.query("s")?;
+    let value = toml.query("value")?;
+    let controls = option_ok_or(text.from_codepoints([8,12]),"control scalars")?;
+    trials(|n| {
+        // Sweep every minute in both directions with 1,440 consecutive inputs.
+        let hours = n%1440/60;
+        let minutes = n%60;
+        let clock = f"{hours:02}:{minutes:02}";
+        let date = if n%2 == 0 { "2024-02-29t" } else { "2024-02-29 " };
+        let raw = "when=" + date + "12:34:56.1200000009";
+        for sign in ["+","-"] {
+            let zone = sign + clock;
+            let canonical = if zone == "-00:00" { "+00:00" } else { zone };
+            let encoded = "\"2024-02-29T12:34:56.12" + canonical + "\"";
+            let doc = toml.document(raw + zone)?;
+            test.equal(toml.get_json(doc,when)?,some(encoded));
+            test.equal(toml.get_text(doc,when),none());
+            test.equal(toml.render(doc),raw + zone);
+        }
+        let bad = [f"+24:{minutes:02}",f"-{hours:02}:60","?" + clock,"+" + clock + "0","+00:0"];
+        for zone in bad { test.expect(is_err(toml.document(raw + zone)),"invalid UTC offset"); }
+        test.expect(is_err(toml.document("when=12:34:56+" + clock)),"offset without a date");
+        let tail = int_text(n);
+        let quoted = "\"\\b\\f" + tail + "\"";
+        let fields = toml.document("s=" + quoted + "\nvalue=1.0e30")?;
+        test.equal(toml.get_text(fields,s),some(controls + tail));
+        test.equal(toml.get_json(fields,s)?,some(quoted));
+        test.equal(toml.get_json(fields,value)?,some("1e+30"));
+        ok(())
+    })
+}
+
+fn test_toml_diagnostic_columns() -> result<unit> {
+    let cases = [
+        ("","=1","expected a key"),
+        ("[[section","]","expected a closing bracket"),
+        ("[\"空\"","","expected a closing bracket"),
+        ("\"λ🌱\" ","1","expected ="),
+        ("\"λ🌱\"=[1 ","2]","expected a comma or closing delimiter"),
+        ("v={","=2}","expected an inline table key"),
+        ("v={\"空\" ","3}","expected ="),
+        ("v=","","expected a value"),
+        ("v=","truth","invalid TOML value"),
+        ("v=","falsey","invalid TOML value"),
+        ("v=","0xg","invalid TOML value"),
+        ("v=1 ","other=2","expected the end of the line")
+    ];
+    trials(|n| {
+        let newline = if n%2 == 0 { "\n" } else { "\r\n" };
+        let count = n/2%5;
+        let indent = n/10%13;
+        let prefix = text.repeat("#雪" + newline,count) + text.repeat(" ",indent);
+        let line = count + 1;
+        for (before,after,hint) in cases {
+            let raw = prefix + before + after;
+            let column = 1 + indent + list_len(text.codepoints(before));
+            let expected = f"TOML parse error at line {line}, column {column}\n{hint}";
+            let err(doc) = toml.document(raw) else { return err("accepted malformed document"); };
+            let err(value) = toml.parse(raw) else { return err("accepted malformed value"); };
+            test.equal(doc,expected);
+            test.equal(value,expected);
+        }
+        ok(())
+    })
+}
+
+fn test_toml_implicit_parents() -> result<unit> {
+    let top = toml.query("top")?;
+    trials(|n| {
+        let id = int_text(n%65536);
+        let prefix = "[top.left.child]\na=1\n[top.middle.child]\na=2\n[top.right]\nx=3\n";
+        let left = "\"left\":{\"child\":{\"a\":1}";
+        let middle = "\"middle\":{\"child\":{\"a\":2}";
+        let right = "\"right\":{\"x\":3}";
+        // Explicitly declaring an implicit parent moves it after its siblings.
+        for (key,rest) in [("left",middle),("middle",left)] {
+            let name = "[top." + key + "]\n";
+            let raw = prefix + name + "z=" + id + "\n";
+            let moved = if key == "left" { left } else { middle };
+            let expected = "{" + rest + "}," + right + "," + moved + ",\"z\":" + id + "}}";
+            let doc = toml.document(raw)?;
+            test.equal(toml.get_json(doc,top)?,some(expected));
+            test.equal(toml.get_json(doc,toml.query("top." + key + ".z")?)?,some(id));
+            test.equal(toml.render(doc),raw);
+            test.expect(is_err(toml.document(raw + name)),"duplicate declaration");
+            test.expect(is_err(toml.document(raw + "z.child=2")),"extended a scalar");
+        }
+        let raw = "[top.mid.child]\na=1\n[top]\nmid.new=" + id + "\n";
+        let doc = toml.document(raw)?;
+        let expected = "{\"mid\":{\"child\":{\"a\":1},\"new\":" + id + "}}";
+        test.equal(toml.get_json(doc,top)?,some(expected));
+        test.expect(is_err(toml.document(raw + "[top.mid]")),"redeclared dotted key");
+        ok(())
+    })
+}

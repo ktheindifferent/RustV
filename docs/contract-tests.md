@@ -974,6 +974,13 @@ Missing indices and invalid values must leave the original text intact.
 built from individual characters. It rejects malformed suffixes and a
 129th step, then restores one entry without changing a neighboring key.
 
+Use `python3 tools/contracts.py stdlib.toml --stage 2 --from-input 0 --cases 1440 --timeout 2400`
+to cover every UTC offset from `-23:59` through `+23:59`. The JSON view
+normalizes `-00:00` to `+00:00` while the original text stays intact.
+The [TOML tests](../tests/contracts/stdlib/toml.rv) also check the exact
+line and column reported for missing delimiters after Unicode keys, and
+the order of sibling tables when a parent is declared after its children.
+
 The [pointer tests](../tests/contracts/stdlib/json.rv) escape each key
 independently before joining the path. They check an empty path, an empty
 key, invalid escapes and strings such as `~01` that decode only once.

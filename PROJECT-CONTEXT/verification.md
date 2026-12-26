@@ -2125,6 +2125,13 @@ short. Run `python3 tools/contracts.py compiler.record_metadata compiler.syntax 
 and `python3 tests/stages/schema_migration.py`. The language tests also check that
 JSON, CSV and TOML agree on aliases, defaults and unsigned integer bounds.
 
+Run `python3 tools/contracts.py stdlib.toml --stage 2 --from-input 0 --cases 1440 --sdk-coverage --timeout 2400`
+to test every signed minute offset in `core/toml/toml_scalars.rv`.
+Check diagnostic locations with scalar counts, including after CRLF.
+In `test_toml_implicit_parents`, keep a sibling after the implicit table.
+Declaring a first or middle child explicitly changes different links in
+`core/toml/toml_document.rv`. A lookup alone cannot check iteration order.
+
 Run `python3 tools/contracts.py stdlib.toml --stage 2 --seed 1108117 --cases 256 --sdk-coverage --timeout 1200`.
 For `core/toml/toml_edit.rv`, compare exact output for inserted fields,
 then parse nested values afresh. In `test_toml_replace_tables` keep the
