@@ -163,9 +163,18 @@ document.addEventListener('DOMContentLoaded', () => {
     if (counts?.cases) label += ' · ' + counts.passed + '/' + counts.cases;
     return element('span', 'index-pill ' + state, label);
   }
+  const reviewAreas = {stdlib: 'Standard library', compiler: 'Compiler', kernel: 'Kernels', lantern: 'Lantern'};
+  function inArea(item, area) {
+    if (area.startsWith('review:')) return item.area === area.slice(7);
+    return area === 'all' || item.api.family === area;
+  }
   function safetyMatch(item, state) {
     if (state === 'all') return true;
     if (state === 'listed') return item.checks.cases > 0;
+    if (state === 'verified') return item.area && item.review === 'verified';
+    if (state === 'unverified') return item.area && item.review !== 'verified';
+    if (state === 'fixed') return item.area && item.review === 'fixed';
+    if (state === 'generated') return item.area && ['generated', 'verified'].includes(item.review);
     const hitAll = item.checks.cases > 0 && item.check_trials === item.checks.cases;
     if (state === 'complete') return item.safety === 'passed' && hitAll;
     if (state === 'review') return item.safety !== 'passed' || !hitAll;
@@ -271,7 +280,16 @@ document.addEventListener('DOMContentLoaded', () => {
   }
   function paintSummary(safety) {
     const d = directory;
-    const tiles = safety
+    const area = $('#index-group').value;
+    const tracked = !safety && area.startsWith('review:');
+    const scope = tracked ? d.entries.filter(item =>
+      inArea(item, area) && (!moduleName || item.api.module === moduleName)) : [];
+    const tiles = tracked
+      ? [['Tracked functions', scope.length],
+         ['Reviewed functions', scope.filter(item => ['fixed', 'generated', 'verified'].includes(item.review)).length],
+         ['All checks use inputs', scope.filter(item => safetyMatch(item, 'generated')).length],
+         ['Verified this run', d.source === 'current' ? scope.filter(item => safetyMatch(item, 'verified')).length : '—']]
+      : safety
       ? [['Reviewed checks', d.checks.length], ['Passed', d.totals.passed],
          ['Failed', d.totals.failed], ['Not run', d.totals.cases - d.totals.passed - d.totals.failed]]
       : [['Public API calls', d.api_count], ['With direct tests', d.referenced],
@@ -288,7 +306,9 @@ document.addEventListener('DOMContentLoaded', () => {
     if (d.omitted) messages.push(d.omitted + ' safety entries could not be matched to the loaded tests.');
     $('#index-notice').textContent = messages.join(' ');
     $('#index-notice').hidden = !messages.length;
-    $('#index-key').textContent = safety
+    $('#index-key').textContent = tracked
+      ? 'Totals cover the selected area and module before other filters. Verification requires a passing suite and a measured input hit in every reviewed check for the function.'
+      : safety
       ? 'Trial hits count the named functions reached in this check’s input trials. Passing applies only to the tested inputs.'
       : 'Execution includes all tests. Safety trial hits count the reviewed checks that reached this function during input trials. A missing check leaves safety unassessed.';
   }
@@ -310,7 +330,6 @@ document.addEventListener('DOMContentLoaded', () => {
     $('#groups-title').textContent = safety ? 'Categories' : 'Modules';
     $('#module-search').placeholder = safety ? 'Find category' : 'Find module';
     $('#call-search').placeholder = safety ? 'Search by check, test or function' : 'Search functions, types or targets';
-    paintSummary(safety);
     if (changed || !refresh) {
       $('#call-search').value = $('#module-search').value = moduleName = '';
       for (const select of all('#explorer select')) select.value = 'all';
@@ -318,14 +337,20 @@ document.addEventListener('DOMContentLoaded', () => {
     const group = $('#index-group'), current = group.value;
     const families = [...new Set(directory.entries.map(item => item.api.family))].sort();
     group.replaceChildren(new Option('All SDK areas', 'all'), ...families.map(f => new Option(f, f)));
-    group.value = families.includes(current) ? current : 'all';
+    const tracked = document.createElement('optgroup');
+    tracked.label = 'Review progress';
+    for (const [area, name] of Object.entries(reviewAreas)) {
+      if (directory.entries.some(item => item.area === area)) tracked.append(new Option('Tracked · ' + name, 'review:' + area));
+    }
+    if (tracked.children.length) group.append(tracked);
+    group.value = Array.from(group.options).some(option => option.value === current) ? current : 'all';
     modules();
     filterIndex();
   }
   function modules() {
     const safety = pane === 'safety', area = $('#index-group').value;
     const terms = $('#module-search').value.trim().toLowerCase();
-    const list = safety ? directory.checks : directory.entries.filter(x => area === 'all' || x.api.family === area);
+    const list = safety ? directory.checks : directory.entries.filter(x => inArea(x, area));
     const groups = new Map();
     for (const item of list) {
       const name = safety ? item.category : item.api.module;
@@ -355,11 +380,12 @@ document.addEventListener('DOMContentLoaded', () => {
     const area = $('#index-group').value, result = $('#index-status').value;
     const state = $('#index-safety').value, execution = $('#index-execution').value;
     const source = safety ? directory.checks : directory.entries;
+    paintSummary(safety);
     const trials = $('#index-trial').value;
     matches = source.filter(item => {
       if (moduleName && moduleName !== (safety ? item.category : item.api.module)) return false;
       if (result !== 'all' && result !== (safety ? item.status : item.result)) return false;
-      if (!safety && area !== 'all' && item.api.family !== area) return false;
+      if (!safety && !inArea(item, area)) return false;
       if (!safety && execution !== 'all' && item.execution !== execution) return false;
       if (safety && trials !== 'all' && trialState(item) !== trials) return false;
       if (!safety && !safetyMatch(item, state)) return false;

@@ -233,6 +233,15 @@ def verify_review_command(work, original):
     page = work / "build/contracts/index.html"
     before = page.read_bytes() if page.exists() else None
 
+    def progress(area, measured, success=True):
+        command = [LAB, "--review-progress", area]
+        if measured:
+            command.append(report)
+        result = subprocess.run(command, cwd=work, capture_output=True, text=True, timeout=45)
+        assert (result.returncode == 0) == success, result
+        assert (page.read_bytes() if page.exists() else None) == before
+        return result.stdout + result.stderr
+
     def run(area, success, size=0):
         data = json.dumps(catalog).encode("utf-8")
         assert not size or size >= len(data)
@@ -260,6 +269,11 @@ def verify_review_command(work, original):
         assert "file exceeds size limit" in run("compiler", False, limit + 1)
         assert "Choose compiler" in run("invalid", False)
         assert f"{len(math_names)}/{len(math_names)} functions" in run("stdlib.math", True)
+        total = len(math_names)
+        summary = f"stdlib.math  {total} functions, {total} reviewed, {total} with input trials in every check"
+        assert progress("stdlib.math", False).strip() == summary
+        assert progress("stdlib.math", True).strip() == summary + f", {total} verified in this report"
+        assert "Unknown standard library module" in progress("stdlib.mat", False, False)
         assert "Unknown standard library module" in run("stdlib.mat", False)
         # The diagnostic list is capped. Check the full library tally
         # even when the missing declaration lies beyond that list.
@@ -274,8 +288,12 @@ def verify_review_command(work, original):
         hits.remove(missed)
         error = run("compiler", False)
         assert case in error and missed in error
+        # No other hit, including another review of this name, can make
+        # the missing case count toward completion.
+        assert f", {count - 1} verified in this report" in progress("compiler", True)
         catalog["source_id"] = "a" * 64
         assert "current source" in run("compiler", False)
+        assert "current source" in progress("compiler", True, False)
     finally:
         frozen.write_bytes(original)
 
@@ -317,6 +335,9 @@ def verify_safety_trials(work, original):
         assert by_key[execute]["execution"] == "trial" and by_key[execute]["safety"] == "passed"
         assert by_key[execute]["check_trials"] == 0 and by_key[execute]["measured_checks"] == 1
         assert by_key["postgres.transaction"]["measured_checks"] == 0
+        assert by_key[connect]["area"] == "stdlib" and by_key[connect]["review"] == "verified"
+        assert by_key[execute]["review"] == "generated"
+        assert by_key["postgres.transaction"]["review"] == "generated"
         if "--browser" in sys.argv:
             (work / "safety-trials.html").write_text(page, encoding="utf-8")
     finally:

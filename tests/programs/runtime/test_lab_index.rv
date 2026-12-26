@@ -44,7 +44,14 @@ fn test_lab_catalog() -> result<unit> {
     let rules = read_rules(raw);
     test.expect(expected > 0 && list_len(rules) == expected, "all reviewed rows must parse exactly once");
     let view = directory(api, catalog, catalog, map<text, Suite>(), rules);
-    test.expect(view.omitted == 0 && view.totals.cases == expected, "every named assertion must still exist");
+    if view.omitted > 0 {
+        let linked = set[for item in view.checks { item.suite + "/" + item.check }];
+        for rule in rules {
+            let label = rule.suite + "/" + rule.check;
+            test.expect(set_contains(linked, label), "missing case or direct reference in " + label);
+        }
+    }
+    test.equal(view.totals.cases, expected);
     test.expect(view.tested == 0 && view.reached == 0 && view.totals.passed == 0, "empty run");
     let keys = set[for entry in view.entries { entry.key }];
     test.expect(set_len(keys) == list_len(view.entries), "unique function identifiers");
@@ -213,6 +220,12 @@ fn test_lab_module_verification() -> result<unit> {
         push(runs, run);
     }
     shown.suites = runs;
+    let summary = "stdlib.writer  2 functions, 2 reviewed, 2 with input trials in every check";
+    test.equal(review_progress("stdlib.writer", catalog, none(), rules), ok(summary));
+    test.equal(review_progress("stdlib.writer", catalog, some(shown), rules),
+               ok(summary + ", 2 verified in this report"));
+    test.equal(review_progress("stdlib", catalog, some(shown), rules),
+               ok("stdlib  3 functions, 2 reviewed, 2 with input trials in every check, 2 verified in this report"));
     test.equal(verify_checks("stdlib.writer", catalog, shown, rules),
                ok("stdlib.writer  2/2 functions reached in 2 reviewed checks"));
     for scope in ["stdlib", "stdlib.", "stdlib.writ", "stdlib.writer_extra", "stdlib.writer.a",
@@ -220,14 +233,69 @@ fn test_lab_module_verification() -> result<unit> {
         test.expect(is_err(verify_checks(scope, catalog, shown, rules)), "unexpected module " + scope);
     }
     shown.suites = [runs[0]];
+    test.equal(review_progress("stdlib.writer", catalog, some(shown), rules),
+               ok(summary + ", 1 verified in this report"));
     test.expect(is_err(verify_checks("stdlib.writer", catalog, shown, rules)), "omitted other suite");
     shown.suites = [..runs, runs[0]];
     test.expect(is_err(verify_checks("stdlib.writer", catalog, shown, rules)), "duplicate suite");
+    test.expect(is_err(review_progress("stdlib.writer", catalog, some(shown), rules)), "duplicate suite in progress");
     shown.suites = runs;
     shown.stdlib = 2;
     test.expect(is_err(verify_checks("stdlib.writer", catalog, shown, rules)), "inconsistent report");
     shown.stdlib = 3;
     catalog.missing = [];
     test.expect(is_err(verify_checks("stdlib.writer", catalog, shown, rules)), "inconsistent catalog");
+    ok(())
+}
+
+// Requiring every check prevents a passing test from hiding a fixed
+// example, missing measurement or stale rule for the same function.
+fn test_lab_review_progress() -> result<unit> {
+    let mut catalog = json.decode::<Report>("{\"suites\":[],\"stdlib\":2,\"compiler\":0,\"missing\":[],\"stage\":2,\"seed\":\"1\",\"trials\":3}")?;
+    catalog.source_id = some(text.repeat("a", 64));
+    let sites = [CaseSite("writer.a", 1, none()), CaseSite("writer.b", 2, none())];
+    let mut first = Suite("stdlib.writer", "writer.rv", ["a","b"], ["writer.a","writer.b"],
+        none(), none(), none(), some(["a"]), some(map["a" => sites, "b" => [sites[0]]]), none());
+    catalog.suites = [first];
+    let mixed = "Limits\tstdlib.writer\ta\twriter.a writer.b\tCheck widths\n" +
+                "Input\tstdlib.writer\tb\twriter.a\tCheck input\n";
+    let both = Check(true, none(), "", some(first.calls), some(3), some(first.calls), none());
+    let fixed = Check(true, none(), "", some(["writer.a"]), some(0), none(), none());
+    let mut run = first;
+    run.passed = some(true);
+    run.results = some(map["a" => both, "b" => fixed]);
+    let mut report = catalog;
+    report.suites = [run];
+    report.seconds = some(1.0f64);
+    test.equal(review_progress("stdlib", catalog, some(report), mixed),
+        ok("stdlib  2 functions, 2 reviewed, 1 with input trials in every check, 1 verified in this report"));
+    let api = ApiSources(map<text, Declaration>(), false);
+    let rules = read_rules(mixed);
+    let view = directory(api, catalog, report, map[run.name => run], rules);
+    test.equal((view.entries[0].area, view.entries[0].review), ("stdlib", "fixed"));
+    test.equal(view.entries[1].review, "verified");
+    first.properties = some(first.cases);
+    catalog.suites = [first];
+    let partial = "stdlib  2 functions, 2 reviewed, 2 with input trials in every check";
+    test.equal(review_progress("stdlib", catalog, some(report), mixed), ok(partial + ", 1 verified in this report"));
+    run.properties = some(run.cases);
+    let missed = Check(true, none(), "", some(["writer.a"]), some(3), some(list<text>()), none());
+    run.results = some(map["a" => both, "b" => missed]);
+    report.suites = [run];
+    test.equal(review_progress("stdlib", catalog, some(report), mixed), ok(partial + ", 1 verified in this report"));
+    run.passed = some(false);
+    report.suites = [run];
+    test.equal(review_progress("stdlib", catalog, some(report), mixed), ok(partial + ", 0 verified in this report"));
+    test.expect(is_err(review_progress("stdlib", catalog, none(), mixed + mixed)), "duplicate rule");
+    let outdated = mixed + "Limits\tstdlib.writer\tremoved\twriter.a\tCheck size";
+    let err(reason) = review_progress("stdlib", catalog, none(), outdated) else { return err("missing case"); };
+    test.expect(text_contains(reason, "stdlib.writer/removed"), "missing case name");
+    let broken = directory(api, catalog, report, map[run.name => run], read_rules(outdated));
+    test.equal(broken.entries[0].review, "unlinked");
+    report.source_id = some(text.repeat("b", 64));
+    test.expect(is_err(review_progress("stdlib", catalog, some(report), mixed)), "accepted stale results");
+    run.passed = some(true);
+    let stale = directory(api, catalog, report, map[run.name => run], rules);
+    test.equal(stale.entries[1].review, "generated");
     ok(())
 }

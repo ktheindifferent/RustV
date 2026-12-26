@@ -39,15 +39,42 @@ fn verify_case(Rule rule, option<Suite> planned, option<Suite> tested) -> result
     ok(evidence)
 }
 
-fn verify_checks(text scope, Report catalog, Report report, text manifest) -> result<text> {
+// Use the weakest evidence for each function. A fixed example, a failed
+// check, or a missing hit in any of its reviewed cases must stay visible.
+fn review_states(Report catalog, map<text, Suite> tested, list<Rule> rules) -> map<text, text> {
+    let planned = map[for suite in catalog.suites { (suite.name, suite) }];
+    let mut states = map<text, text>();
+    for rule in rules {
+        let expected = map_get(planned, rule.suite);
+        let linked = if let some(item) = expected { linked_rule(rule, item) } else { false };
+        if !linked {
+            for name in rule.names { put(states, name, "unlinked"); }
+            continue;
+        }
+        let some(suite) = expected else { continue; };
+        let property = list_contains(option_unwrap_or(suite.properties, list<text>()), rule.check);
+        let observed = match verify_case(rule, expected, map_get(tested, rule.suite)) {
+            ok(evidence) { evidence.sampled }
+            err(_) { list<text>() }
+        };
+        for name in rule.names {
+            let prior = option_unwrap_or(map_get(states, name), "verified");
+            if prior == "unlinked" { continue; }
+            let state = if !property || prior == "fixed" { "fixed" }
+                        else if prior == "generated" || !list_contains(observed, name) { "generated" }
+                        else { "verified" };
+            put(states, name, state);
+        }
+    }
+    states
+}
+
+fn check_inventory(text scope, Report catalog, Report report) -> result<(text, text, set<text>)> {
     let parts = text_split(scope, ".");
     let scoped = list_len(parts) == 2 && parts[0] == "stdlib" && parts[1] != "";
     let area = if scoped { "stdlib" } else { scope };
     if !list_contains(["compiler", "stdlib", "kernel", "lantern"], area) {
         return err("Choose compiler, stdlib, stdlib.MODULE, kernel or lantern.");
-    }
-    if evidence_source(catalog, report) != "current" {
-        return err("A report for the current source is required.");
     }
     // Validate the full inventory before narrowing it. A module may be
     // exercised in several suites, including suites named for other modules.
@@ -70,12 +97,68 @@ fn verify_checks(text scope, Report catalog, Report report, text manifest) -> re
     } else { inventory_names };
     let total = set_len(required);
     if total == 0 { return err("Unknown standard library module."); }
+    ok((area, prefix, required))
+}
+
+fn checked_rules(text manifest) -> result<list<Rule>> {
     let rules = read_rules(manifest);
     let mut rows = 0;
     for line in text_split(manifest, "\n") {
         if line != "" && !text.starts_with(line, "#") { rows += 1; }
     }
     if list_len(rules) != rows { return err("Invalid or duplicate safety check."); }
+    ok(rules)
+}
+
+// Without a report, show only what the current tests declare. With a
+// report, require the same inventory and source match as verification.
+fn review_progress(text scope, Report catalog, option<Report> source, text manifest) -> result<text> {
+    let indexed = is_none(source);
+    let report = option_unwrap_or(source, catalog);
+    if !indexed && evidence_source(catalog, report) != "current" {
+        return err("A report for the current source is required.");
+    }
+    let (area, prefix, required) = check_inventory(scope, catalog, report)?;
+    let rules = checked_rules(manifest)?;
+    let planned = map[for item in catalog.suites { (item.name, item) }];
+    let tested = if indexed { map<text, Suite>() }
+                 else { map[for item in report.suites { (item.name, item) }] };
+    if map_len(planned) != list_len(catalog.suites) || (!indexed && map_len(tested) != list_len(report.suites)) {
+        return err("Duplicate suite name.");
+    }
+    for rule in rules {
+        for target in rule.names {
+            if check_area(target) != area || !text.starts_with(target, prefix) { continue; }
+            let label = rule.suite + "/" + rule.check;
+            let some(suite) = map_get(planned, rule.suite) else { return err(label + "  unknown suite"); };
+            if !set_contains(required, target) || !linked_rule(rule, suite) {
+                return err(label + "  missing direct reference");
+            }
+        }
+    }
+    let states = review_states(catalog, tested, rules);
+    let mut reviewed = 0;
+    let mut generated = 0;
+    let mut verified = 0;
+    for name in set_values(required) {
+        let some(state) = map_get(states, name) else { continue; };
+        reviewed += 1;
+        if state != "fixed" { generated += 1; }
+        if state == "verified" { verified += 1; }
+    }
+    let total = set_len(required);
+    let line = f"{scope}  {total} functions, {reviewed} reviewed, {generated} with input trials in every check";
+    if indexed { return ok(line); }
+    ok(line + f", {verified} verified in this report")
+}
+
+fn verify_checks(text scope, Report catalog, Report report, text manifest) -> result<text> {
+    if evidence_source(catalog, report) != "current" {
+        return err("A report for the current source is required.");
+    }
+    let (area, prefix, required) = check_inventory(scope, catalog, report)?;
+    let total = set_len(required);
+    let rules = checked_rules(manifest)?;
     let planned = map[for item in catalog.suites { (item.name, item) }];
     let tested = map[for item in report.suites { (item.name, item) }];
     if map_len(planned) != list_len(catalog.suites) || map_len(tested) != list_len(report.suites) {
@@ -86,7 +169,7 @@ fn verify_checks(text scope, Report catalog, Report report, text manifest) -> re
     let mut problems = list<text>();
     for rule in rules {
         let targets = [for name in rule.names if check_area(name) == area &&
-                       (!scoped || text.starts_with(name, prefix)) { name }];
+                       text.starts_with(name, prefix) { name }];
         if list_len(targets) == 0 { continue; }
         checks += 1;
         let label = rule.suite + "/" + rule.check;

@@ -12,7 +12,8 @@ struct Evidence(ResultCounts tests, ResultCounts safety, int hits, int trials,
                 int measured_checks, int check_trials);
 json struct FunctionReview(Declaration api, text key, text result, text safety, text execution,
                            ResultCounts tests, ResultCounts checks, int hits, int trials,
-                           int measured_checks, int check_trials, list<text> suites);
+                           int measured_checks, int check_trials, list<text> suites,
+                           text area, text review);
 json struct Directory(list<FunctionReview> entries, list<Assessment> checks, bool complete,
                       int api_count, int omitted, text source, int referenced, int reached,
                       int tested, int protected_calls, ResultCounts totals);
@@ -175,6 +176,7 @@ fn directory(ApiSources api, Report catalog, Report shown, map<text, Suite> repo
     let source = evidence_source(catalog, shown);
     let current = if source == "current" { reports } else { map<text, Suite>() };
     let (data, checks, totals) = collect_evidence(catalog, current, rules);
+    let progress = review_states(catalog, current, rules);
     let mut referenced = set_from(catalog.missing);
     // Bulk selection uses direct tests in the current checkout. A call
     // observed only inside another function has no suite link of its own.
@@ -216,7 +218,9 @@ fn directory(ApiSources api, Report catalog, Report shown, map<text, Suite> repo
         push(rows, FunctionReview(item, key, result_status, safety, execution_status(evidence),
             evidence.tests, evidence.safety, evidence.hits, evidence.trials,
             evidence.measured_checks, evidence.check_trials,
-            option_unwrap_or(map_get(direct, key), list<text>())));
+            option_unwrap_or(map_get(direct, key), list<text>()),
+            if set_contains(referenced, key) { check_area(key) } else { "" },
+            option_unwrap_or(map_get(progress, key), "missing")));
     }
     Directory(rows, checks, api.complete, map_len(api.calls), list_len(rules) - list_len(checks),
               source, linked, reached, tested, protected_calls, totals)

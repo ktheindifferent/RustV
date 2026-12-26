@@ -36,6 +36,23 @@ async function reviewSafetyTrials(page) {
     await page.evaluate(() => Object.defineProperty(navigator, "clipboard", {
         value: {writeText: async command => { window.copied = command; }}
     }));
+    await page.selectOption("#index-group", "review:stdlib");
+    const counters = page.locator("#index-strip .index-tile strong");
+    assert.equal(await counters.first().textContent(), "5");
+    assert.equal(await counters.last().textContent(), "1");
+    await page.selectOption("#index-safety", "verified");
+    assert.equal(await rows.count(), 1);
+    assert.match(await rows.textContent(), /postgres\.connect/);
+    await page.selectOption("#index-safety", "unverified");
+    assert.equal(await rows.count(), 4);
+    assert.equal(await counters.first().textContent(), "5");
+    assert.equal(await counters.last().textContent(), "1");
+    await page.selectOption("#index-safety", "fixed");
+    assert.equal(await rows.count(), 0);
+    await page.selectOption("#index-safety", "generated");
+    assert.match(await page.textContent("#index-items"), /postgres\.execute/);
+    await page.click("#index-clear");
+    assert.equal(await page.inputValue("#index-group"), "all");
     await page.selectOption("#index-safety", "complete");
     assert.equal(await rows.count(), 1);
     assert.match(await rows.textContent(), /postgres\.connect/);

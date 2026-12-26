@@ -35,6 +35,17 @@ or select a family such as **SDK** or **Lantern**. For example, search
 for `postgres.connect`, open the signature and select a reviewed check
 to see its test. Use **Clear filters** to start another search.
 
+Choose **Tracked · Standard library**, **Tracked · Compiler**,
+**Tracked · Kernels** or **Tracked · Lantern** for a progress summary.
+Select a module to narrow the counts. Search and status filters affect
+the rows and leave the summary visible. **Reviewed functions** have at
+least one linked assertion. **All checks use inputs** excludes a function
+if any of its checks uses only fixed examples. **Verified this run**
+also requires every named case and suite to pass and every case to
+reach that function during an input trial. A dash means there is no
+report for the current sources. Use **Needs verification** to find
+functions that lack this evidence, including those without a review.
+
 Read the three columns separately.
 
 - **Direct tests** counts cases that name the function, including calls
@@ -328,6 +339,16 @@ the checks for `math` span two suites.
 ```sh
 python3 tools/contracts.py stdlib.math stdlib.math_f32 --stage 2 --cases 512 --seed 1212137 --sdk-coverage --timeout 1200 --report build/contracts/math-run.json
 build/contracts/test-lab --verify-checks stdlib.math build/contracts/math-run.json
+```
+
+Use `--review-progress` with the same area names to count functions at
+each step. Omit the report to inspect the tests before running them.
+With a report the command counts verified functions and allows partial
+results. Use `--verify-checks` when incomplete verification should fail.
+
+```sh
+build/contracts/test-lab --review-progress stdlib
+build/contracts/test-lab --review-progress stdlib.math build/contracts/math-run.json
 ```
 
 Test Lab looks up functions by their module name. Leaving out

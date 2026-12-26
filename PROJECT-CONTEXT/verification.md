@@ -1826,6 +1826,14 @@ then select the exact `math.` prefix in every suite. Include both
 `stdlib.math` and `stdlib.math_f32` when collecting the report.
 `test_lab_module_verification` checks module boundaries, omitted suites,
 duplicate suites and inconsistent counts.
+Use `--review-progress stdlib [REPORT.json]` to compare the linked and
+input-based review counts to the number verified in a single report.
+In `verify.rv`, `review_states` retains the least complete review for each
+function across all named cases. The Functions summary uses those same
+states over the selected tracked area and module, before text and
+status filters. Check the mixed fixed and generated cases in
+`tests/programs/runtime/test_lab_index.rv` and the live and offline
+filters in `tests/browser/test_lab_browser.cjs`.
 In Functions, `suite.calls` determines which suites match each entry.
 In Safety, use only the named suite. Include all pages and filter out
 archived suites. An empty selection would run everything at the command
