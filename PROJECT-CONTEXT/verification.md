@@ -309,6 +309,13 @@ several minutes to check 67,108,864 token visits and one extra input
 byte. Distinct bytes within each sample keep the reduction per pass
 predictable without reproducing the trainer.
 
+Run `python3 tools/contracts.py stdlib.regex --stage 2 --from-input 0 --cases 256 --sdk-coverage --timeout 2400`.
+In `test_regex_ascii_shorthands`, keep the non-ASCII whitespace, digit
+and invalid byte after the test byte. Check complements against the
+byte API and reject them in ASCII-only text mode. Match positions in
+`regex.find_all` count bytes. Diagnostics from `core/regex/regex_escape.rv`
+count Unicode scalars starting at one.
+
 Run `python3 tools/contracts.py stdlib.regex --stage 1 --cases 1024 --seed 678124 --measure-stdlib`
 to compare anchored expressions with reachable prefix lengths in a small
 alphabet. Keep its class tables independent of the engine. The offset

@@ -385,3 +385,82 @@ fn test_regex_record_stream() -> result<unit> {
         ok(())
     })
 }
+
+fn test_regex_ascii_shorthands() -> result<unit> {
+    trials(|n| {
+        let c = n%256;
+        let data = option_ok_or(bytes.from_octets([c,0xc2,0xa0,0xd9,0xa4,0xff]),"sample byte")?;
+        let digit = c >= 48 && c <= 57;
+        let space = (c >= 9 && c <= 13) || c == 32;
+        let word = digit || (c >= 65 && c <= 90) || c == 95 || (c >= 97 && c <= 122);
+        // The tail contains non-ASCII space and digit scalars and an
+        // invalid byte. None of their bytes is an ASCII class member.
+        for (lower,upper,member) in [("d","D",digit),("s","S",space),("w","W",word)] {
+            let positive = "(?-u:\\" + lower + ")";
+            let negative = "(?-u:\\" + upper + ")";
+            let keep = regex.compile_bytes(negative,false,false,false)?;
+            let omit = regex.compile_bytes(positive,false,false,false)?;
+            test.equal(regex.matches_bytes(omit,data),member);
+            test.equal(regex.matches_bytes(keep,data[..1]),!member);
+            test.equal(regex.replace_bytes(keep,data,b"",0,true),if member { data[..1] } else { b"" });
+            test.equal(regex.replace_bytes(omit,data,b"",0,true),if member { data[1..] } else { data });
+            test.expect(is_err(regex.compile(negative)),"complement can match an invalid UTF-8 byte");
+        }
+        ok(())
+    })
+}
+
+fn test_regex_property_spelling() -> result<unit> {
+    let categories = [("L","β","3"),("N","Ⅷ","a"),("Z","\u{a0}","!"),("M","\u{301}","雪"),
+                      ("P","。","💡"),("S","🌱","e"),("C","\0","-")];
+    let controls = option_ok_or(text.from_codepoints([7,12,10,13,9,11]),"control characters")?;
+    trials(|n| {
+        let (group,yes,no) = categories[n%7];
+        let before = text.repeat(no,1+n/7%5);
+        let input = before + yes + no;
+        let start = text.byte_len(before);
+        let stop = start + text.byte_len(yes);
+        // Double negation and the abbreviated spelling select the same
+        // scalar. The surrounding text can have a different byte width.
+        for spelling in ["\\p"+group,"\\P{gc!="+group+"}"] {
+            let pattern = regex.compile(spelling)?;
+            let matches = regex.find_all(pattern,input);
+            test.equal(list_len(matches),1);
+            test.equal((matches[0].start,matches[0].end,matches[0].text),(start,stop,yes));
+        }
+        let other = regex.compile("\\P"+group+"+")?;
+        test.equal(regex.find(other,input),some(before));
+        let rule = regex.compile("\\a\\f\\n\\r\\t\\v")?;
+        test.equal(regex.find(rule,before + controls + yes),some(controls));
+        ok(())
+    })
+}
+
+fn test_regex_error_positions() -> result<unit> {
+    let invalid = [
+        ("\\",1,"trailing backslash"),
+        ("\\1",1,"backreferences are not supported"),
+        ("\\q",1,"unrecognized escape"),
+        ("\\雪",1,"unrecognized escape"),
+        ("\\p",2,"expected a Unicode class"),
+        ("\\P{gc=L",2,"unclosed Unicode class"),
+        ("\\p{NoSuchClass}",2,"unknown Unicode class"),
+        ("\\b{start",3,"unclosed word boundary"),
+        ("\\b{wrong}",3,"expected start, end, start-half or end-half"),
+        ("(?-u:\\pL)",7,"Unicode not allowed here")
+    ];
+    trials(|n| {
+        let count = n%13;
+        let prefix = text.repeat("雪🌱",count) + "a";
+        for (suffix,at,reason) in invalid {
+            let position = 2*count + 1 + at;
+            let input = prefix + suffix;
+            let expected = f"regex parse error at character {position}\n{reason}";
+            let err(message) = regex.compile(input) else { return err("accepted " + suffix); };
+            let err(detail) = regex.compile_bytes(input,false,false,false) else { return err("accepted bytes " + suffix); };
+            test.equal(message,expected);
+            test.equal(detail,expected);
+        }
+        ok(())
+    })
+}

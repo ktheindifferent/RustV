@@ -677,6 +677,12 @@ index, value and reason with the expected draw. Replay `0` to put a
 smaller failure exactly at reduction attempt 4,096, then just beyond it.
 Only the first may change the saved counterexample.
 
+Run `python3 tools/contracts.py stdlib.regex --stage 2 --from-input 0 --cases 256`
+to visit each byte with ASCII digit, whitespace and word classes and
+their complements. The [regex tests](../tests/contracts/stdlib/regex.rv)
+also compare short and negated Unicode classes, match control characters
+and check error positions for text and byte patterns after multibyte prefixes.
+
 Run `python3 tools/contracts.py stdlib.regex stdlib.regex_budget --stage 2 --cases 1024 --seed 678124 --sdk-coverage`
 to check regular expressions. The [replacement tests](../tests/contracts/stdlib/regex_budget.rv)
 compare capture expansion with known strings, including multibyte
