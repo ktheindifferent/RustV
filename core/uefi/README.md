@@ -14,6 +14,7 @@ Link a RustV kernel for UEFI. Import with `use std uefi;`.
 | Select a timer entry | `uefi.with_timer` |
 | Select a serial entry | `uefi.with_serial` |
 | Select a disk entry | `uefi.with_ata` |
+| [Link a VirtIO disk entry](../../docs/api/uefi.md#link-a-virtio-disk-entry) | `uefi.link_virtio` |
 | Link a combined console and disk entry | `uefi.link_io` |
 | Link a timed device entry | `uefi.link_events`, `uefi.link_keyboard`, `uefi.link_mouse` |
 | Link an exception handler | `uefi.link_faults` |
@@ -21,7 +22,7 @@ Link a RustV kernel for UEFI. Import with `use std uefi;`.
 
 ## Source files
 
-[`uefi.rv`](uefi.rv) [`disk_playground.rv`](disk_playground.rv) [`disk_tables.rv`](disk_tables.rv) [`fat_tables.rv`](fat_tables.rv) [`uefi_ata.rv`](uefi_ata.rv) [View all sources](.)
+[`uefi.rv`](uefi.rv) [`disk_playground.rv`](disk_playground.rv) [`disk_tables.rv`](disk_tables.rv) [`fat_tables.rv`](fat_tables.rv) [`uefi_virtio.rv`](uefi_virtio.rv) [`uefi_ata.rv`](uefi_ata.rv) [View all sources](.)
 
 The [SDK adapter](../../stdlib/modules/uefi.rs) links the implementation to the native runtime.
 

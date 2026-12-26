@@ -295,6 +295,34 @@ Select a polling adapter for read-only access to the primary ATA master. This is
 
 The x86-64 System V entry takes the ordinary three spans, a task word, a read-only pair of sectors and a report word. The four extra stack arguments are the task, pair address, pair length (1,024) and report. Use [native.ata_event](native.md#handle-an-ata-transfer) to interpret them and return the 64-bit result of `native.ata_control`. The linker cannot verify a machine-level signature. The adapter reserves 1,056 stack bytes for the sectors and arguments.
 
+## Link a VirtIO disk entry
+
+Use [rustv-os --virtio-block](../kernels.md#read-a-virtio-disk) for a source callback. This example links a stub that returns zero and checks the position of the object after the device page.
+
+```rustv playground
+use std elf;
+use std uefi;
+
+fn main() -> result<unit> {
+    let code = elf.Part(".text",6,16,hex"31c0c3",0);
+    let stop = elf.Symbol("stop",1,2,0,1,0,3);
+    let obj = elf.relocatable64(62,true,[code],[stop],list<elf.Relocation>())?;
+    let program = uefi.link_virtio(obj,"stop","","")?;
+    if uefi.summary(program).entry == 12288 { print("queue adapter"); }
+    ok(())
+}
+```
+
+```text
+queue adapter
+```
+
+### `uefi.link_virtio`
+
+Link a disk entry with optional ACPI and identity-paging callbacks, using empty strings to omit either. The EFI application reserves one device code page and two nine-page banks above the requested kernel stack. The boot record includes both banks in the total stack reservation. Use a dedicated entry with no additional device or fault callbacks.
+
+After the three usual spans the machine ABI passes a mutable 36 KiB staging span, a physical address, queue entry count, capacity in sectors, expected used index, requested LBA and transport report. Return the result of [`native.virtio_control`](native.md#read-a-virtio-block-queue). The physical address identifies the separate DMA bank. Keep ACPI and page setup separate from the entry.
+
 ## Link a combined console and disk entry
 
 Use [rustv-os --serial --ata](../kernels.md#browse-a-disk-over-serial) for a checked source entry. Lower-level callers can link an object already compiled for the combined callback. This example inspects an image with a minimal stop callback. The extra loader page moves the start of the object code from `0x2000` to `0x3000`.

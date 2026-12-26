@@ -430,6 +430,12 @@ and without a display. A missing port adds `U` to the trace and stops with
 123. [The monitor](../docs/kernels.md#run-an-interactive-serial-monitor)
 covers command editing, file reads across callbacks and an unpaged boot.
 
+## VirtIO block reads
+
+`core/uefi/uefi_virtio.rv` implements the legacy PCI register sequence in the second loader page. `core/native/native_virtio.rv` plans, stages and verifies reads using the [VirtIO specification](https://docs.oasis-open.org/virtio/virtio/v1.3/virtio-v1.3.html) sections 2.7, 4.1 and 5.2. Retain two separate 36 KiB banks so callbacks never borrow memory that a device may modify. Check base alignment, descriptor addresses, index, head, exact written length and status before exposing data. A read-only transport can still DMA into guest memory. Use trusted devices and keep the current identity-mapped QEMU scope.
+
+Run `python3 tools/contracts.py kernel.virtio stdlib.uefi --stage 2 --cases 256` and `make check-os`. The queue size exposed by legacy PCI may differ from the QEMU command line. Use the size read from the device. `tests/programs/kernel/native_virtio.rv` runs past that ring length and the host forces a 16-bit index wrap. `examples/os/disk_file.rv` shares GPT recovery, FAT streaming and display across the two named entries. The command validates `--entry` as a RustV identifier before renaming the kernel token in its adapter. Archive inputs retain object symbol lookup.
+
 ## ATA and block access
 
 `rustv-os --ata` uses the source adapter in `examples/os/compile.rv`.

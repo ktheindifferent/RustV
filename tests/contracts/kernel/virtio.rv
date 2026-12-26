@@ -1,0 +1,171 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use native;
+
+// Build an independent virtio-blk completion with a final status byte.
+fn vq_finish(native.Buffer out, int entries, int before, int size) {
+    let end = 18*entries + 6;
+    let used = ((end+4095)/4096)*4096;
+    let header = used+((8*entries+6+4095)/4096)*4096;
+    let slot = before % entries;
+    fixture_put32(out,used+4+8*slot,0);
+    fixture_put32(out,used+8+8*slot,size+1);
+    native.put_u8(out,header+16,0);
+    native.put_u8(out,header+32,0x51);
+    native.put_u8(out,header+31+size,0xa8);
+    fixture_put16(out,used+2,(before+1)%65536);
+}
+
+// Request the last complete range of a large disk. Exercise both used
+// page offsets and force wrap at 65535 on every other trial.
+export fn test_kernel_virtio_chain(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let size = 4 << (n%9);
+    let count = 1 + n%8;
+    let initial = if n%2 == 0 { 65535 } else { _draw(n,0)%65535 };
+    let base = 0x100000000 + 4096*(n%1000);
+    let disk = ~0-(_draw(n,1)%1024);
+    let some(q) = native.virtio_queue(size,count) else { return violation(report,b"layout"); };
+    let used = if size<256 { 4096 } else if size==256 { 8192 } else if size==512 { 12288 } else { 20480 };
+    let header = used + if size<512 { 4096 } else if size==512 { 8192 } else { 12288 };
+    if q.available != 16*size || q.used != used || q.header != header ||
+        q.payload != q.header+32 || q.bytes != q.payload+512*count ||
+        !native.virtio_init(out,size) { return violation(report,b"page boundaries"); }
+    fixture_put16(out,q.available+2,initial);
+    fixture_put16(out,q.used+2,initial);
+    let next = (initial+1)%65536;
+    if native.virtio_submit(out,base,size,disk,disk-count,count) != some(next) ||
+        native.virtio_submit(out,base,size,disk,0,1) != none() {
+        return violation(report,b"single outstanding read");
+    }
+    let d = native.view(out);
+    if native.u64(d,0)!=base+q.header || native.u32(d,8)!=16 || native.u32(d,12)!=65537 ||
+        native.u64(d,16)!=base+q.payload || native.u32(d,24)!=512*count || native.u32(d,28)!=131075 ||
+        native.u64(d,32)!=base+q.header+16 || native.u32(d,40)!=1 || native.u32(d,44)!=2 ||
+        native.u64(d,q.header)!=0 || native.u64(d,q.header+8)!=disk-count || native.u8(d,q.header+16)!=255 ||
+        native.u16(d,q.available)!=1 || native.u16(d,q.available+2)!=next ||
+        native.u16(d,q.available+4+2*(initial%size))!=0 ||
+        native.length(native.virtio_complete(d,base,size,next,disk-count,count))!=0 {
+        return violation(report,b"read descriptors");
+    }
+    vq_finish(out,size,initial,count*512);
+    let body = native.virtio_complete(d,base,size,next,disk-count,count);
+    if native.length(body)!=count*512 || native.u8(body,0)!=0x51 || native.u8(body,count*512-1)!=0xa8 ||
+        !guard(out,q.bytes) { return violation(report,b"bounded completion"); }
+    if native.virtio_submit(out,base,size,disk,0,1) != some((next+1)%65536) ||
+        native.u8(d,q.payload)!=0 || native.u8(d,q.header+16)!=255 {
+        return violation(report,b"stale data or status");
+    }
+    return 0;
+}
+
+// Affect each descriptor, cursor, header, ring slot and status in turn.
+// A changed completion must never yield a borrowed sector.
+export fn test_kernel_virtio_damage(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let base = 0x800000;
+    let index = n%65536;
+    let slot = index%8;
+    let next = (index+1)%65536;
+    if !native.virtio_init(out,8) { return violation(report,b"empty ring"); }
+    fixture_put16(out,130,index);
+    fixture_put16(out,4098,index);
+    if native.virtio_submit(out,base,8,81,80,1)!=some(next) { return violation(report,b"prepare"); }
+    vq_finish(out,8,index,512);
+    let d = native.view(out);
+    if native.length(native.virtio_complete(d,base,8,index,80,1))!=0 ||
+        native.length(native.virtio_complete(d,base,8,65536,80,1))!=0 ||
+        native.length(native.virtio_complete(d,base,8,next,79,1))!=0 ||
+        native.length(native.virtio_complete(d,base,7,next,80,1))!=0 ||
+        native.length(native.virtio_complete(d,base,8,next,80,2))!=0 ||
+        native.length(native.virtio_complete(d,base+4096,8,next,80,1))!=0 ||
+        native.length(native.virtio_complete(native.slice(d,0,8735),base,8,next,80,1))!=0 {
+        return violation(report,b"wrong request");
+    }
+    for i in 0..81 {
+        let at = if i<48 { i } else if i<52 { i-48+128 } else if i<54 { i-52+132+slot*2 }
+            else if i<56 { i-54+4098 } else if i<64 { i-56+4100+slot*8 } else { i-64+8192 };
+        let old = native.u8(d,at);
+        native.put_u8(out,at,old ^ (1 << (n%8)));
+        if native.length(native.virtio_complete(d,base,8,next,80,1))!=0 {
+            return violation(report,b"accepted damaged descriptor");
+        }
+        native.put_u8(out,at,old);
+    }
+    if native.length(native.virtio_complete(d,base,8,next,80,1))!=512 {
+        return violation(report,b"restored descriptor");
+    }
+    return 0;
+}
+
+// The entire 32-bit descriptor length and 16-bit ring index must fit.
+// Invalid requests leave the complete caller allocation unchanged.
+export fn test_kernel_virtio_limits(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let size = 4 << (n%9);
+    let some(q) = native.virtio_queue(size,1) else { return violation(report,b"valid geometry"); };
+    let some(largest) = native.virtio_queue(32768,0x7fffff)
+        else { return violation(report,b"32-bit descriptor limit"); };
+    if largest.header != 860160 || largest.payload != 860192 || largest.bytes != 4295826976 {
+        return violation(report,b"large DMA window truncated");
+    }
+    let short = native.region(out,0,q.bytes-1);
+    if native.virtio_init(short,size) || native.virtio_init(out,0) ||
+        is_some(native.virtio_queue(3,1)) || is_some(native.virtio_queue(127,1)) ||
+        is_some(native.virtio_queue(65536,1)) || is_some(native.virtio_queue(size,0)) ||
+        is_some(native.virtio_queue(size,0x800000)) || !is_some(native.virtio_queue(32768,8)) ||
+        is_some(native.virtio_submit(out,4096,3,8,0,1)) ||
+        is_some(native.virtio_submit(out,4096,size,8,0,0)) ||
+        is_some(native.virtio_submit(short,4096,size,8,0,1)) ||
+        is_some(native.virtio_submit(out,~4095,size,8,0,1)) ||
+        is_some(native.virtio_submit(out,0,size,8,0,1)) ||
+        is_some(native.virtio_submit(out,4097,size,8,0,1)) ||
+        is_some(native.virtio_submit(out,4096,size,8,8,1)) ||
+        is_some(native.virtio_submit(out,4096,size,~0,~0-1,2)) ||
+        is_some(native.virtio_submit(out,4096,size,8,0,1)) || !guard(out,0) {
+        return violation(report,b"bad geometry modified DMA storage");
+    }
+    return 0;
+}
+
+// Compare the host callback ABI with the bytes a legacy block transport
+// receives. No disk errors or out-of-range replies may resubmit a request.
+export fn test_kernel_virtio_callback(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let blocks = 4 + n%2048;
+    let size = 4 << (n%9);
+    let lba = _draw(n,3)%blocks;
+    let some(open) = native.virtio_event(0,size,blocks,0,b"") else { return violation(report,b"discovery"); };
+    let base = 0x4000;
+    if !open.opened || open.sectors!=blocks || open.entries!=size || open.fault!=0 ||
+        native.virtio_control(open,native.virtio_exit(127),out,base)!=some(127) ||
+        native.virtio_control(open,native.virtio_exit(128),out,base)!=none() ||
+        native.virtio_control(open,native.virtio_read(blocks),out,base)!=none() ||
+        native.virtio_control(open,native.virtio_read(~0),out,base)!=none() ||
+        !native.virtio_init(out,size) ||
+        native.virtio_control(open,native.virtio_read(lba),out,base)!=some(lba+128) {
+        return violation(report,b"request dispatch");
+    }
+    vq_finish(out,size,0,512);
+    let body = native.virtio_complete(native.view(out),base,size,1,lba,1);
+    let some(event) = native.virtio_event(1,size,blocks,lba,body) else { return violation(report,b"read report"); };
+    if event.opened || event.lba!=lba || event.fault!=0 ||
+        is_some(native.virtio_event(1,size,blocks,blocks,body)) ||
+        is_some(native.virtio_event(0,size,blocks,0,body)) ||
+        is_some(native.virtio_event(0,size,blocks,1,b"")) ||
+        is_some(native.virtio_event(0,size,0,0,b"")) ||
+        is_some(native.virtio_event(0,2048,blocks,0,b"")) ||
+        is_some(native.virtio_event(0,127,blocks,0,b"")) ||
+        is_some(native.virtio_event(5,0,0,0,b"")) {
+        return violation(report,b"forged geometry or transport report");
+    }
+    for status in 1..5 {
+        let some(error) = native.virtio_event(status,size,blocks,lba,b"")
+            else { return violation(report,b"missing error event"); };
+        let fault = if status==1 { 4 } else { status-1 };
+        if error.fault!=fault || is_some(native.virtio_control(error,native.virtio_read(0),out,base)) ||
+            native.virtio_control(error,native.virtio_exit(fault),out,base)!=some(fault) {
+            return violation(report,b"retried a failed device");
+        }
+    }
+    return 0;
+}

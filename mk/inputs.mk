@@ -84,7 +84,7 @@ COMPILER_SOURCES += core/disk/disk.rv core/uefi/disk_tables.rv stdlib/modules/ty
 COMPILER_SOURCES += core/buffer/buffer.rv stdlib/modules/types/buffer_types.rs
 COMPILER_SOURCES += core/elf/elf.rv stdlib/modules/types/elf_types.rs
 COMPILER_SOURCES += core/pe/pe.rv stdlib/modules/types/pe_types.rs
-COMPILER_SOURCES += core/uefi/uefi.rv core/uefi/uefi_serial.rv core/uefi/uefi_ata.rv core/uefi/uefi_io.rv \
+COMPILER_SOURCES += core/uefi/uefi.rv core/uefi/uefi_serial.rv core/uefi/uefi_ata.rv core/uefi/uefi_virtio.rv core/uefi/uefi_io.rv \
     core/uefi/uefi_timer.rv core/uefi/uefi_events.rv core/uefi/uefi_fault.rv core/uefi/uefi_link.rv \
     stdlib/modules/types/uefi_types.rs
 COMPILER_SOURCES += core/arduino/arduino.rv core/arduino/arduino_records.rv core/arduino/arduino_blocks.rv \

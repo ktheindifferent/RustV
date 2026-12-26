@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// A read-only viewer for the separate primary IDE disk. Boot the
-// application from virtio. The default source is made by volume_data.rv.
+// Read a file through the primary ATA or transitional VirtIO callback.
+// The default data disk is made by volume_data.rv.
 use native;
 
 const BG = 0x101d2b;
@@ -110,70 +110,92 @@ fn draw(native.Buffer video, native.Surface s, native.View result, native.View p
     !h.failed && !p.failed && !c.failed
 }
 
+// Both adapters translate the same absolute sector or terminal status.
+copy struct Request(bool read, int value);
+fn finish(int status) -> Request { Request(false,status) }
+fn read_sector(int lba) -> Request { Request(true,lba) }
+
 // Header bytes 0..7 select the phase and slot. Bytes 8..23 hold
 // CRC-32, bytes received and the count of completed sector reads.
 fn open_file(native.Buffer work, native.Buffer storage, native.View archive, int base,
-    int blocks, int sector) -> native.AtaReply {
+    int blocks, int sector) -> Request {
     let step = native.fat_stream_begin(storage,base,blocks,sector,filename(archive),0,~0);
-    if step.fault != 0 { return native.ata_exit(80+step.fault); }
+    if step.fault != 0 { return finish(80+step.fault); }
     native.put_u32(work,0,1);
-    native.ata_read(step.lba)
+    read_sector(step.lba)
 }
 
-fn kernel(native.Buffer video, native.View boot, native.Buffer work, native.AtaEvent event,
-    native.View sector) -> native.AtaReply {
-    if event.fault != 0 { return native.ata_exit(60+event.fault); }
-    let some(drive) = event.drive else { return native.ata_exit(65); };
-    if native.capacity(work) < HEADER+PREFIX { return native.ata_exit(66); }
+fn file_step(native.Buffer video, native.View boot, native.Buffer work, bool opened,
+    int logical, int sectors, int lba, native.View sector) -> Request {
+    if native.capacity(work) < HEADER+PREFIX { return finish(66); }
     let storage = native.region(work,HEADER+PREFIX,native.capacity(work)-HEADER-PREFIX);
     let result = native.view(work);
-    if event.opened {
+    if opened {
         let archive = native.boot_resource(boot);
-        let some(slot) = partition(archive) else { return native.ata_exit(67); };
+        let some(slot) = partition(archive) else { return finish(67); };
         native.fill_u8(work,0,HEADER,0);
         native.put_u32(work,4,slot);
-        if slot == 0 { return open_file(work,storage,archive,0,drive.sectors,drive.logical); }
-        let step = native.gpt_begin(storage,drive.logical,drive.sectors);
-        if step.fault != 0 { return native.ata_exit(70+step.fault); }
-        return native.ata_read(step.lba);
+        if slot == 0 { return open_file(work,storage,archive,0,sectors,logical); }
+        let step = native.gpt_begin(storage,logical,sectors);
+        if step.fault != 0 { return finish(70+step.fault); }
+        return read_sector(step.lba);
     }
     native.put_u64(work,16,native.u64(result,16)+1);
     if native.u32(result,0) == 0 {
-        let step = native.gpt_feed(storage,event.lba,sector);
-        if step.fault != 0 { return native.ata_exit(70+step.fault); }
-        if !step.done { return native.ata_read(step.lba); }
+        let step = native.gpt_feed(storage,lba,sector);
+        if step.fault != 0 { return finish(70+step.fault); }
+        if !step.done { return read_sector(step.lba); }
         let state = native.view(storage);
-        let some(disk) = native.gpt_disk(state) else { return native.ata_exit(76); };
+        let some(disk) = native.gpt_disk(state) else { return finish(76); };
         let some(entry) = native.gpt_entry(state,disk,native.u32(result,4))
-            else { return native.ata_exit(77); };
+            else { return finish(77); };
         // Both bounds are values. Reuse the entire GPT workspace.
-        return open_file(work,storage,native.boot_resource(boot),entry.start,entry.sectors,drive.logical);
+        return open_file(work,storage,native.boot_resource(boot),entry.start,entry.sectors,logical);
     }
-    let step = native.fat_stream_feed(storage,event.lba,sector);
-    if step.fault != 0 { return native.ata_exit(80+step.fault); }
+    let step = native.fat_stream_feed(storage,lba,sector);
+    if step.fault != 0 { return finish(80+step.fault); }
     // A step may deliver the final bytes and complete at the same time.
     if step.length != 0 {
         let chunk = native.fat_stream_chunk(sector,step);
-        if step.output != native.u32(result,12) { return native.ata_exit(88); }
+        if step.output != native.u32(result,12) { return finish(88); }
         native.put_u32(work,8,native.crc32_append(native.u32(result,8),chunk));
         native.put_u32(work,12,step.output+step.length);
         if step.output < PREFIX {
             let left = PREFIX-step.output;
             let amount = if step.length < left { step.length } else { left };
-            if !native.copy(work,HEADER+step.output,chunk,0,amount) { return native.ata_exit(88); }
+            if !native.copy(work,HEADER+step.output,chunk,0,amount) { return finish(88); }
         }
     }
-    if !step.done { return native.ata_read(step.lba); }
-    let some(file) = native.fat_stream_file(native.view(storage)) else { return native.ata_exit(89); };
-    if file.size != native.u32(result,12) { return native.ata_exit(90); }
+    if !step.done { return read_sector(step.lba); }
+    let some(file) = native.fat_stream_file(native.view(storage)) else { return finish(89); };
+    if file.size != native.u32(result,12) { return finish(90); }
     let archive = native.boot_resource(boot);
     if let some(item) = native.initrd_find(archive,b"check") {
         let check = native.initrd_data(archive,item);
         if native.length(check) != 8 || native.u32(check,0) != file.size ||
-            native.u32(check,4) != native.u32(result,8) { return native.ata_exit(91); }
+            native.u32(check,4) != native.u32(result,8) { return finish(91); }
     }
     if let some(screen) = native.boot_surface(boot) {
-        if !draw(video,screen,result,filename(archive),file) { return native.ata_exit(92); }
+        if !draw(video,screen,result,filename(archive),file) { return finish(92); }
     }
-    native.ata_exit(0)
+    finish(0)
+}
+
+// Default entry for the primary IDE disk.
+fn kernel(native.Buffer video, native.View boot, native.Buffer work, native.AtaEvent event,
+    native.View sector) -> native.AtaReply {
+    if event.fault != 0 { return native.ata_exit(60+event.fault); }
+    let some(drive) = event.drive else { return native.ata_exit(65); };
+    let next = file_step(video,boot,work,event.opened,drive.logical,drive.sectors,event.lba,sector);
+    if next.read { return native.ata_read(next.value); }
+    native.ata_exit(next.value)
+}
+
+// Select this entry with --virtio-block --entry virtio_file.
+fn virtio_file(native.Buffer video, native.View boot, native.Buffer work, native.VirtioDisk event,
+    native.View sector) -> native.VirtioReply {
+    if event.fault != 0 { return native.virtio_exit(60+event.fault); }
+    let next = file_step(video,boot,work,event.opened,512,event.sectors,event.lba,sector);
+    if next.read { return native.virtio_read(next.value); }
+    native.virtio_exit(next.value)
 }

@@ -448,6 +448,7 @@ def worker_source(wasm=BUILD / "rustv-frontend.wasm", *, entries=None):
                  "pe": [(ROOT / "core/pe/pe.rv").read_text()],
                  "uefi": [(ROOT / "core/uefi/uefi.rv").read_text(), (ROOT / "core/uefi/uefi_serial.rv").read_text(),
                           (ROOT / "core/uefi/uefi_ata.rv").read_text(),
+                          (ROOT / "core/uefi/uefi_virtio.rv").read_text(),
                           (ROOT / "core/uefi/uefi_io.rv").read_text(),
                           (ROOT / "core/uefi/uefi_timer.rv").read_text(),
                           (ROOT / "core/uefi/uefi_events.rv").read_text(),

@@ -662,6 +662,71 @@ fn tiny_disk() -> result<bytes> {
     ])
 }
 
+// Expose the ESP only as a modern device. The kernel's transitional
+// driver should see exactly one legacy data disk or none at all.
+fn virtio_boot(path esp, path log, text disk, int entries, int code, text trace) -> result<unit> {
+    let mut options = [for word in machine(esp,log,false,"max",1,false,"none")? {
+        text_replace(word,"if=virtio,","if=none,id=boot,")
+    }];
+    push(options,"-device");
+    push(options,"virtio-blk-pci,drive=boot,bootindex=1,disable-legacy=on");
+    if disk != "" {
+        push(options,"-drive");
+        push(options,"if=none,id=data,format=raw,readonly=on,rerror=report,file="+text_replace(disk,",",",,"));
+        push(options,"-device");
+        push(options,f"virtio-blk-pci,drive=data,disable-legacy=off,disable-modern=on,queue-size={entries}");
+    }
+    let status = command(path("timeout"), [for arg in options { path(arg) }])?;
+    let debug = fs.read_text_bounded(log,1024)?;
+    if status != code*2+1 || debug != trace {
+        return err(f"QEMU VirtIO exit {status}, trace {debug}, expected status {code}");
+    }
+    print(f"QEMU VirtIO kernel status {code}   trace {debug}   requested queue {entries}");
+    ok(())
+}
+
+// Exercise the transport independently of the ATA drive and boot volume.
+fn virtio_checks(path sdk, path root, path esp, path target, path log) -> result<unit> {
+    let kernel = path("tests/programs/kernel/native_virtio.rv");
+    let flags = [kernel,path("--virtio-block"),path("--emulator"),path("--paging"),path("--pci"),
+        path("--acpi"),path("--stack"),path("65536"),path("-o"),target];
+    if command(sdk,flags)? != 0 { return err("VirtIO source compilation failed"); }
+    let file = fs.join(root,"virtio.raw");
+    let disk = path_text(file)?;
+    let contents = tiny_disk()?;
+    write_fixture(file,contents)?;
+    virtio_boot(esp,log,disk,8,81,"EAPKV")?;
+    virtio_boot(esp,log,disk,256,81,"EAPKV")?;
+    virtio_boot(esp,log,"",0,82,"EAPKV")?;
+    let config = fs.join(root,"virtio-error.conf");
+    fs.replace_text(config,"[inject-error]\nevent = \"read_aio\"\nsector = \"3\"\n"+
+        "errno = \"5\"\nonce = \"off\"\nimmediately = \"off\"\n")?;
+    virtio_boot(esp,log,"blkdebug:"+path_text(config)?+":"+disk,128,83,"EAPKV")?;
+    if fs.read_regular_bounded(file,4096)? != contents { return err("virtio fixture changed"); }
+    let wide = path_text(fs.join(root,"virtio-wide.raw"))?;
+    let copy = [path("if="+disk),path("of="+wide),path("bs=512")];
+    if command(path("dd"),copy)? != 0 ||
+        command(path("dd"),[..copy,path("skip=7"),path("seek=4294967303"),path("count=1"),
+            path("conv=notrunc")])? != 0 { return err("cannot make sparse VirtIO disk"); }
+    virtio_boot(esp,log,wide,256,85,"EAPKV")?;
+    let end = fs.join(root,"past-end");
+    fs.replace_text(end,"read too far")?;
+    let bad = [kernel,path("--virtio-block"),path("--resource"),end,path("--emulator"),path("-o"),target];
+    if command(sdk,bad)? != 0 { return err("VirtIO limit test compilation failed"); }
+    virtio_boot(esp,log,disk,256,121,"EKV")?;
+    for invalid in ["rustv_handoff","kernel()","let","a.b"] {
+        if command(sdk,[kernel,path("--entry"),path(invalid),path("--virtio-block"),path("-o"),target])? == 0 {
+            return err(f"invalid entry accepted {invalid}");
+        }
+    }
+    for option in ["--ata","--timer","--faults","--serial"] {
+        if command(sdk,[kernel,path(option),path("--virtio-block"),path("-o"),target])? == 0 {
+            return err(f"incompatible device option accepted {option}");
+        }
+    }
+    ok(())
+}
+
 fn ata_checks(path sdk, path root, path esp, path target, path log) -> result<unit> {
     let kernel = path("tests/programs/kernel/native_ata.rv");
     let flags = [kernel,path("--ata"),path("--emulator"),path("--paging"),path("--pci"),
@@ -799,7 +864,21 @@ fn stream_checks(path sdk, path root, path esp, path target, path log) -> result
     write_fixture(source,fat.build(12,label.sectors,0,17,"LOGS",[fat.Source("other",false,data)])?)?;
     ata_boot(esp,log,false,device,86,"EPKD")?;
     write_fixture(source,buffer.patch(volume,[buffer.Patch(510,b"X")])?)?;
-    ata_boot(esp,log,false,device,84,"EPKD")
+    ata_boot(esp,log,false,device,84,"EPKD")?;
+    // The same file viewer and checksum cross a different transport.
+    let transport = [path("examples/os/disk_file.rv"),path("--entry"),path("virtio_file"),
+        path("--virtio-block"),path("--paging"),path("--emulator"),path("--stack"),path("65536"),
+        path("--file"),path("path=" + path_text(location)?),path("--file"),path("check=" + path_text(check)?),
+        path("--file"),path("slot=" + path_text(slot)?),path("--checksum"),
+        path("--workspace"),path("36864"),path("-o"),target];
+    if command(sdk,transport)? != 0 { return err("VirtIO file viewer compilation failed"); }
+    write_fixture(source,image)?;
+    virtio_boot(esp,log,device,256,0,"EPKV")?;
+    write_fixture(source,buffer.patch(image,[buffer.Patch(512,b"X")])?)?;
+    virtio_boot(esp,log,device,256,0,"EPKV")?;
+    let altered = fat.build(12,label.sectors,label.start,17,"LOGS",[fat.Source(name,false,changed)])?;
+    write_fixture(source,disk.build(512,640,"08d28943-c332-45f9-8f80-032c3912ff7b",[disk.Volume(label,altered)])?)?;
+    virtio_boot(esp,log,device,256,91,"EPKV")
 }
 
 fn paired_transfer(net.Connection tty) -> result<unit> {
@@ -1249,6 +1328,7 @@ fn main() -> result<unit> {
     split_checks(sdk,root.path,esp,target,log)?;
     atlas_checks(sdk,root.path,esp,target,log)?;
     serial_checks(sdk,root.path,esp,target,log)?;
+    virtio_checks(sdk,root.path,esp,target,log)?;
     ata_checks(sdk,root.path,esp,target,log)?;
     partition_checks(sdk,root.path,esp,target,log)?;
     stream_checks(sdk,root.path,esp,target,log)?;

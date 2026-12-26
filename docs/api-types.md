@@ -3326,6 +3326,18 @@ A [byte range](api/native.md#plan-a-byte-range-on-a-block-device) projected onto
 
 One contiguous run of `int length` bytes from byte offset `int input` within a sector to offset `int output` within the result.
 
+### `native.VirtioQueue`
+
+Byte offsets `int available`, `int used`, `int header` and `int payload` in a [split queue](api/native.md#read-a-virtio-block-queue). `int bytes` includes the requested payload. Use the layout returned by `native.virtio_queue`.
+
+### `native.VirtioDisk`
+
+One [disk callback](kernels.md#read-a-virtio-disk). `bool opened` marks the initial report. `int sectors` is the device capacity, `int entries` the queue size and `int lba` the last requested sector. `int fault` is 0 for success, 1 for absence, 2 for unsupported setup, 3 for timeout or 4 for an invalid completion or I/O error.
+
+### `native.VirtioReply`
+
+One read or exit request. Construct it with `native.virtio_read` or `native.virtio_exit`.
+
 ### `native.AtaDrive`
 
 The [device description](api/native.md#inspect-an-ata-device) has `int sectors` addressable logical sectors, `int logical` bytes per logical sector and `int physical` bytes per physical sector. The `bool extended` flag indicates LBA48 and `bool checksum` indicates a verified identification checksum.

@@ -270,6 +270,21 @@ fn test_uefi_generated_table_entry() -> result<unit> {
             "serial override of paired kernel");
         test.expect(is_err(uefi.application(uefi.with_ata(combined),config,resource)),
             "ATA override of paired kernel");
+        // The split queue has a separate device page and eighteen
+        // zero-filled pages for DMA and a private copy. Kernel relocations stay unchanged.
+        let block = uefi.with_pci(uefi.link_virtio(obj,"main",callback,prepare)?);
+        let transport = uefi.application(block,config,resource)?;
+        let read = pe.parse(transport)?;
+        test.equal(buf.len(transport),buf.len(image));
+        test.equal(pe.header(read).image_size,pe.header(both).image_size+18*4096);
+        test.equal(uefi_word(read,transport,record+4096+128,8)?,config.stack+18*4096);
+        test.equal(transport[object_at..object_at+4096],image[object_at..object_at+4096]);
+        let start = option_ok_or(pe.offset(read,0x2000,7),"missing DMA reservation")?;
+        test.equal(transport[start..start+7],hex"4881ec00200100");
+        test.expect(is_some(buf.find(transport,hex"3df41a0110")),"transitional disk ID");
+        test.expect(is_err(uefi.application(uefi.with_ata(block),config,resource)),"multiple disk callbacks");
+        test.expect(is_err(uefi.application(uefi.with_serial(block),config,resource)),"serial on VirtIO");
+        test.expect(is_err(uefi.link_virtio(obj,"main","main","")),"same device and ACPI entry");
         // PM timer polling shares the first page with the inactive
         // device callbacks. Only ACPI-enabled entries can select it.
         let clock = uefi.with_timer(kernel);

@@ -123,6 +123,7 @@ def build_drivers(sdk, target, host, version, *, headless=False):
         if name == "uefi":
             sources.append(ROOT / "core/uefi/uefi_serial.rv")
             sources.append(ROOT / "core/uefi/uefi_ata.rv")
+            sources.append(ROOT / "core/uefi/uefi_virtio.rv")
             sources.append(ROOT / "core/uefi/uefi_io.rv")
             sources.append(ROOT / "core/uefi/uefi_timer.rv")
             sources.append(ROOT / "core/uefi/uefi_events.rv")

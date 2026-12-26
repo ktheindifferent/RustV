@@ -2481,6 +2481,75 @@ Copy that part into a buffer sized for at least the full byte range. Supply exac
 
 Build a description of a copy from an input offset to an output offset with a byte length. Use `native.block_part` to derive checked offsets for a particular range.
 
+## Read a VirtIO block queue
+
+The [x64 file reader](../kernels.md#read-a-virtio-disk) uses a returning callback. The kernel gets no raw pointers. A memory-backed transport can exercise the same split-ring format by providing physical addresses as integers. This example stages a read, simulates one device completion, validates it and asks to stop. Use the block transport's DMA fences and notifications on a real device.
+
+```rustv
+use native;
+
+export fn simulate(native.Buffer pages) -> int {
+    let some(q) = native.virtio_queue(8,2) else { return 1; };
+    if q != native.VirtioQueue(128,4096,8192,8224,9248) { return 1; }
+    if native.capacity(pages) < q.bytes || !native.virtio_init(pages,8) { return 2; }
+    let some(open) = native.virtio_event(0,8,16,0,b"") else { return 3; };
+    if open != native.VirtioDisk(true,16,8,0,0) { return 3; }
+    let reply = native.virtio_read(7);
+    if native.virtio_control(open,reply,pages,4096) != some(135) { return 4; }
+    native.put_u8(pages,q.payload,77);
+    native.put_u8(pages,q.header+16,0);
+    native.put_u32(pages,q.used+4,0);
+    native.put_u32(pages,q.used+8,513);
+    native.put_u16(pages,q.used+2,1);
+    let sector = native.virtio_complete(native.view(pages),4096,8,1,7,1);
+    if native.length(sector)!=512 || native.u8(sector,0)!=77 { return 5; }
+    let some(done) = native.virtio_event(1,8,16,7,sector) else { return 6; };
+    let status = native.virtio_control(done,native.virtio_exit(0),pages,4096);
+    if status != some(0) || native.virtio_submit(pages,4096,8,16,12,2) != some(2) { return 7; }
+    return 0;
+}
+```
+
+### `native.VirtioQueue`
+
+Build a layout from the available ring, used ring, request header and payload byte offsets, followed by the total byte count. This constructor only records the offsets. Use `native.virtio_queue` to compute a checked layout for a real transfer.
+
+### `native.VirtioDisk`
+
+Describe a callback with the opening flag, disk capacity in sectors, queue length, last requested sector and fault code. Use `native.virtio_event` to check transport data before handling it. An opening report may carry a discovery error, so check `fault` before reading.
+
+### `native.virtio_queue`
+
+Supply a power of two from 4 through 32,768 and a transfer count from 1 through 8,388,607 sectors. Return byte offsets and total capacity for a little-endian split ring with 4 KiB alignment, the request header, status and 512-byte sectors. The PCI loader supports up to 1,024 entries and one sector at a time.
+
+### `native.virtio_init`
+
+Clear a stopped queue through its first data sector. Set the no-interrupt hint for polling. Invalid geometry or a short buffer leaves the destination unchanged.
+
+### `native.virtio_submit`
+
+Pass the queue storage, nonzero 4 KiB-aligned physical base, entry count, disk capacity in sectors, first LBA and sector count. Stage one three-descriptor read. An outstanding request, invalid range, address overflow or short buffer returns `none()`. Save the returned 16-bit cursor outside the ring. Zero is valid after wraparound. Stage in private memory. Release descriptors and the available slot before publishing the updated index to a device. Notify the queue according to the transport.
+
+### `native.virtio_complete`
+
+After observing the expected used index and acquiring the completion, pass a stable snapshot, physical base, entry count, saved cursor, LBA and sector count. Return exactly the sector bytes or an empty window on failure. The driver requires the written length to cover the payload and one status byte exactly. It rejects stale or damaged chains. Consume each completion once and finish using the view before staging another request.
+
+### `native.virtio_event`
+
+Decode a report, queue size, disk capacity, LBA and verified data window. Report 0 opens a disk. Report 1 is a completed request. Reports 2, 3 and 4 indicate absence, unsupported configuration and timeout respectively. Invalid reports return `none()`. On a missing or malformed completion, provide an empty window and inspect the event's `fault`.
+
+### `native.virtio_read`
+
+Ask the transport for one absolute 512-byte sector. Validation occurs in `native.virtio_control`.
+
+### `native.virtio_exit`
+
+Request an exit status from 0 through 127. This is also the way to stop after a fault.
+
+### `native.virtio_control`
+
+Pass the event, reply, CPU-owned queue copy and device-visible physical base. Return an exit status, 128 plus the requested LBA, or `none()` for an invalid reply. Reads after a fault are rejected.
+
 ## Inspect an ATA device
 
 IDENTIFY DEVICE returns 256 little-endian words. ATA stores each pair of characters in the opposite byte order. Extract text into separate storage and consume the returned prefix.

@@ -71,7 +71,7 @@ build/physics.rs: core/physics/physics_contacts.rv core/physics/physics_solver.r
 build/initrd.rs: core/initrd/cpio.rv
 build/disk.rs: core/uefi/disk_tables.rv
 build/fat.rs: core/uefi/fat_tables.rv
-build/uefi.rs: core/uefi/uefi_serial.rv core/uefi/uefi_ata.rv core/uefi/uefi_io.rv core/uefi/uefi_timer.rv \
+build/uefi.rs: core/uefi/uefi_serial.rv core/uefi/uefi_ata.rv core/uefi/uefi_virtio.rv core/uefi/uefi_io.rv core/uefi/uefi_timer.rv \
     core/uefi/uefi_events.rv core/uefi/uefi_fault.rv core/uefi/uefi_link.rv
 build/forms.rs: core/forms/forms_review.rv
 build/datagrid.rs: core/datagrid/datagrid_edits.rv

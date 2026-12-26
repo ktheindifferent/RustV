@@ -1,0 +1,183 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// x64 PCI transport for a transitional VIRTIO block device. Keep the
+// loader in the dedicated device page. Queue contents, buffer ranges,
+// descriptor validation and kernel policy live in native_virtio.rv.
+use std buffer as b;
+
+const VQ_START = 0x2000;
+const VQ_SCAN = 0x2080;
+const VQ_FIND = 0x2100;
+const VQ_SETUP = 0x2200;
+const VQ_CALL = 0x2300;
+const VQ_ENABLE = 0x2400;
+const VQ_SEND = 0x2480;
+const VQ_BAD = 0x2500;
+const VQ_TIMEOUT = 0x2520;
+const VQ_RESET = 0x2540;
+const VQ_RELEASE = 0x2580;
+const VQ_STOP = 0x25c0;
+const VQ_REJECT = 0x25e0;
+const VQ_PUBLISH = 0x2600;
+
+// Supply the entry address to the linker across separately scanned modules.
+fn _vq_entry() -> int { VQ_START }
+
+// Keep nine pages for DMA and nine for a CPU-owned copy. Stack arguments
+// and driver state each have 64 private bytes below R12, the physical
+// queue base. R13 is the I/O base, R14 the boot record, R15 the last
+// requested LBA. The image and both banks are identity mapped.
+fn _vq_start(bool emulator) -> _Block {
+    let mut x = _Block(VQ_START,hex"4881ec002001004989e44881ec80000000");
+    x = _emit(x,hex"4889e731c0b910240000f348ab4531ed4531ff"); // clear reserved bytes
+    x = _signal(x,emulator,86); // V
+    x = _emit(x,hex"4c89e048c1e82c"); // legacy PFN holds 32 bits
+    x = _relative(x,hex"0f85",VQ_BAD);
+    _relative(_emit(x,hex"bb00000080"),hex"e9",VQ_SCAN)
+}
+
+// Select a PCI configuration dword with mechanism 1. EBX holds the
+// bus, device and function. All registers used here have byte offsets
+// below 128, so the immediate displacement is positive.
+fn _vq_select(_Block x, bytes offset) -> _Block {
+    let address = _emit(_emit(x,hex"baf80c00008d43"),offset);
+    _emit(address,hex"efb2fc") // OUT CF8, EAX. DX = CFC.
+}
+
+// Probe all functions of bus zero. Ignore modern-only and non-block
+// devices, which have different IDs and register layouts.
+fn _vq_scan() -> _Block {
+    let mut x = _vq_select(_Block(VQ_SCAN,b""),hex"00");
+    x = _relative(_emit(x,hex"ed3df41a0110"),hex"0f84",VQ_FIND);
+    x = _emit(x,hex"81c30001000081fb00000180");
+    x = _relative(x,hex"0f82",VQ_SCAN);
+    _relative(_emit(x,hex"b802000000"),hex"e9",VQ_CALL) // absent
+}
+
+// Check subsystem device ID 2, then require an assigned I/O BAR0.
+// Preserve the command word across the driver lifetime. Never write
+// the adjacent PCI status word (write-one-to-clear bits).
+fn _vq_find() -> _Block {
+    let mut x = _vq_select(_Block(VQ_FIND,b""),hex"2c");
+    x = _relative(_emit(x,hex"edc1e81083f802"),hex"0f85",VQ_BAD);
+    x = _vq_select(x,hex"10");
+    x = _relative(_emit(x,hex"eda801"),hex"0f84",VQ_BAD);
+    x = _relative(_emit(x,hex"83e0fc3d00100000"),hex"0f82",VQ_BAD);
+    x = _relative(_emit(x,hex"3dc0ff0000"),hex"0f87",VQ_BAD);
+    x = _vq_select(_emit(x,hex"4189c5"),hex"04");
+    x = _emit(x,hex"66ed6641894424d8660d050466ef"); // save command, I/O + bus master + mask INTx
+    x = _relative(x,hex"e8",VQ_RESET);
+    x = _relative(_emit(x,hex"84c0"),hex"0f85",VQ_BAD);
+    _relative(x,hex"e9",VQ_SETUP)
+}
+
+// Legacy negotiation has no FEATURES_OK step. Accept only the read-only
+// bit if offered. Use the non-MSI-X configuration offset (20). Verify a
+// stable 64-bit capacity with two high-word reads.
+fn _vq_setup() -> _Block {
+    let mut x = _Block(VQ_SETUP,hex"418d5512b001eeb003ee"); // ACKNOWLEDGE, DRIVER
+    x = _emit(x,hex"4489eaed83e02083c204ef"); // feature words at 0,4
+    x = _emit(x,hex"418d550e31c066ef83ea0266ed"); // select queue zero, IN AX size
+    x = _relative(_emit(x,hex"83f804"),hex"0f82",VQ_BAD);
+    x = _relative(_emit(x,hex"3d00040000"),hex"0f87",VQ_BAD);
+    x = _relative(_emit(x,hex"8d48ff85c8"),hex"0f85",VQ_BAD);
+    x = _emit(x,hex"49894424e0"); // entries
+    // align(18*N+6,4096) + 2 is the used index.
+    x = _emit(x,hex"6bc01205051000002500f0ffff498d6c0402");
+    x = _emit(x,hex"418d5518ed89c183ea04ed89c683c204ed39c8");
+    x = _relative(x,hex"0f85",VQ_BAD);
+    x = _relative(_emit(x,hex"48c1e0204809f0"),hex"0f84",VQ_BAD);
+    _relative(_emit(x,hex"49894424e831c0"),hex"e9",VQ_CALL) // ready
+}
+
+// Preserve queue geometry and cursor outside the argument area. A
+// callback returns 0..127 to stop, or 128 + the next LBA. No operation
+// can select a device write or supply a descriptor address over this ABI.
+fn _vq_callback(int entry) -> _Block {
+    // Pass only the staging bank to RustV. The live PFN is an integer.
+    let mut x = _Block(VQ_CALL,hex"498d8c240090000048890c2448c7442408009000004c89642410");
+    x = _emit(x,hex"498b4c24e048894c2418498b4c24e848894c2420"); // entries, capacity
+    x = _emit(x,hex"498b4c24f048894c24284c897c24304889442438"); // index, lba, report
+    x = _invoke(x,entry);
+    x = _relative(_emit(x,hex"4883f87f"),hex"0f86",VQ_STOP);
+    x = _relative(_emit(x,hex"4585ed"),hex"0f84",VQ_REJECT);
+    x = _relative(_emit(x,hex"482d80000000493b4424e8"),hex"0f83",VQ_REJECT);
+    x = _emit(x,hex"4989c76641ff4424f0"); // R15, increment cursor modulo 65536
+    x = _relative(x,hex"e8",VQ_PUBLISH);
+    x = _relative(_emit(x,hex"41807c24d000"),hex"0f85",VQ_SEND);
+    _relative(x,hex"e9",VQ_ENABLE)
+}
+
+// Copy the three descriptors and the 544-byte request. Compute both
+// destinations from trusted geometry. The driver always offers head
+// zero, so all pre-cleared available slots already hold the correct ID.
+// The device owns the used ring. Release the new index with a single
+// aligned word store between fences, even if the device is polling.
+fn _vq_publish() -> _Block {
+    let mut x = _Block(VQ_PUBLISH,hex"4c89e7498db42400900000b906000000f348a5");
+    x = _emit(x,hex"498b4424e089c2c1e204498d541402"); // RDX = base + 16*N + 2
+    // RBP points at used.idx. Header = align(used + 8*N + 6).
+    x = _emit(x,hex"488dbcc5031000004881e700f0ffff");
+    x = _emit(x,hex"488db700900000b944000000f348a5");
+    _emit(x,hex"66c742fe01000faef066418b4424f06689020faef0c3")
+}
+
+// Publish only after native.virtio_init and the first complete chain.
+// Read the legacy queue PFN back before setting DRIVER_OK.
+fn _vq_enable() -> _Block {
+    let mut x = _Block(VQ_ENABLE,hex"418d55084c89e048c1e80c89c1efed39c8");
+    x = _relative(x,hex"0f85",VQ_BAD);
+    x = _emit(x,hex"418d5512b007eeec24c73c07");
+    x = _relative(x,hex"0f85",VQ_BAD);
+    _relative(_emit(x,hex"41c64424d001"),hex"e9",VQ_SEND)
+}
+
+// Notify queue zero. Poll a bounded number of times and acquire the
+// device's writes before inspecting the used element. Read the ISR byte
+// to acknowledge a completion even when interrupt suppression was ignored.
+fn _vq_send() -> _Block {
+    let mut x = _Block(VQ_SEND,hex"418d551031c066ef410fb75424f0b900001000");
+    let retry = _here(x);
+    x = _emit(x,hex"f39066395500740dffc9"); // PAUSE, cmp [RBP],DX, skip DEC/JNZ/JMP
+    x = _relative(x,hex"0f85",retry);
+    x = _relative(x,hex"e9",VQ_TIMEOUT);
+    // With no other requests outstanding, take a complete snapshot
+    // after the acquire fence. Only this copy reaches the callback.
+    x = _emit(x,hex"0faef04c89e6498dbc2400900000b900120000f348a5");
+    x = _emit(x,hex"418d5513ecb801000000"); // acknowledge ISR and report
+    _relative(x,hex"e9",VQ_CALL)
+}
+
+// Stop the queue and wait for device status zero. A nonzero AL denotes
+// a device that did not acknowledge reset within the polling bound.
+fn _vq_reset() -> _Block {
+    let mut x = _Block(VQ_RESET,hex"418d551231c0eeb900000100");
+    let retry = _here(x);
+    x = _emit(x,hex"ec84c07408ffc9");
+    _emit(_relative(x,hex"0f85",retry),hex"c3")
+}
+
+// Quiesce DMA before a terminal report or halt. Disable bus mastering
+// even if reset fails. Read back the PCI command before reusing memory.
+fn _vq_release() -> _Block {
+    let mut x = _relative(_Block(VQ_RELEASE,hex"4585ed"),hex"0f84",VQ_RELEASE+60);
+    x = _vq_select(_relative(x,hex"e8",VQ_RESET),hex"04");
+    x = _emit(x,hex"66418b4424d86683e0fb66ef66ed0faef04531ed");
+    _emit(x,hex"c3")
+}
+
+// Assemble non-overlapping patches. Reset and stop paths preserve the
+// emulator exit status independently of the last PCI register access.
+fn _vq_parts(int entry, bool emulator) -> list<b.Patch> {
+    let bad = _relative(_Block(VQ_BAD,b""),hex"e8",VQ_RELEASE);
+    let timeout = _relative(_Block(VQ_TIMEOUT,b""),hex"e8",VQ_RELEASE);
+    let finish = _relative(_Block(VQ_STOP,hex"4189c7"),hex"e8",VQ_RELEASE);
+    [
+        _part(_vq_start(emulator)), _part(_vq_scan()), _part(_vq_find()), _part(_vq_setup()),
+        _part(_vq_callback(entry)), _part(_vq_enable()), _part(_vq_send()), _part(_vq_reset()),
+        _part(_vq_publish()), _part(_vq_release()), _part(_Block(VQ_RELEASE+60,hex"c3")),
+        _part(_relative(_emit(bad,hex"b803000000"),hex"e9",VQ_CALL)),
+        _part(_relative(_emit(timeout,hex"b804000000"),hex"e9",VQ_CALL)),
+        _part(_stop(_emit(finish,hex"4489f8"),emulator)),
+        _part(_relative(_Block(VQ_REJECT,hex"b879000000"),hex"e9",VQ_STOP))
+    ]
+}

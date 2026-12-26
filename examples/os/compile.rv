@@ -25,7 +25,7 @@ fn declarations(path file) -> result<list<packed.Layout>> {
 }
 
 fn compile(path compiler, list<path> sources, bool paging, bool acpi, bool serial, bool ata, bool timer, bool keyboard, bool mouse,
-    bool faults, bool custom, bool interrupts) -> result<uefi.Kernel> {
+    bool faults, bool custom, bool interrupts, bool virtio, text entry) -> result<uefi.Kernel> {
     // A RustV adapter makes the compiler type-check the entry contract.
     // No parsing of generated headers or dependence on argument names.
     let dir = fs.temporary()?;
@@ -97,6 +97,17 @@ fn compile(path compiler, list<path> sources, bool paging, bool acpi, bool seria
             "    let reply = kernel(video,boot,work,event,out);\n" +
             "    let some(control) = native.serial_control(reply) else { return (122+2) << 16; };\n" +
             "    return control;\n}\n";
+    } else if virtio {
+        adapter_text = "use native;\n" +
+            "export fn rustv_handoff(native.Buffer video, native.View boot, native.Buffer work, " +
+            "native.Buffer dma, int base, int entries, int sectors, int index, int lba, int report) -> int {\n" +
+            "    if report == 0 && !native.virtio_init(dma,entries) { return 121; }\n" +
+            "    let sector = if report == 1 { native.virtio_complete(native.view(dma),base,entries,index,lba,1) }\n" +
+            "        else { native.slice(native.view(dma),0,0) };\n" +
+            "    let some(event) = native.virtio_event(report,entries,sectors,lba,sector) else { return 121; };\n" +
+            "    let reply = kernel(video,boot,work,event,sector);\n" +
+            "    let some(control) = native.virtio_control(event,reply,dma,base) else { return 121; };\n" +
+            "    return control;\n}\n";
     } else if ata {
         adapter_text = "use native;\n" +
             "export fn rustv_handoff(native.Buffer video, native.View boot, native.Buffer work, " +
@@ -139,6 +150,9 @@ fn compile(path compiler, list<path> sources, bool paging, bool acpi, bool seria
             "    let some(root) = " + build + "(arena, boot, ro, rw, info, bits) else { return 0; };\n" +
             "    return root;\n}\n";
     }
+    // Rename only the entry identifier in the trusted template. Validate
+    // the name before generating any source or running the compiler.
+    if entry != "kernel" { adapter_text = scan.rename_tokens(adapter_text,"kernel",entry)?; }
     fs.replace_text(adapter, adapter_text)?;
     let mut arguments = [path("build-lib"), adapter];
     let mut schemas = list<packed.Layout>();
@@ -167,27 +181,30 @@ fn compile(path compiler, list<path> sources, bool paging, bool acpi, bool seria
     while let some(line) = process.next_line(build)? { stderr(line); }
     if process.finish(build)? != 0 {
         if interrupts {
-            return err("expected kernel(native.Buffer, native.View, native.Buffer, native.Interrupt) -> option<int>");
+            return err(f"expected {entry}(native.Buffer, native.View, native.Buffer, native.Interrupt) -> option<int>");
         }
         if custom {
-            return err("check kernel and fault(native.Buffer, native.View, native.View, native.View) -> bool");
+            return err(f"check {entry} and fault(native.Buffer, native.View, native.View, native.View) -> bool");
         }
         if timer && (serial || ata || keyboard) {
-            return err("expected kernel(native.Buffer, native.View, native.Buffer, native.Tick, native.IoEvent, native.View, native.Buffer) -> native.IoReply");
+            return err(f"expected {entry}(native.Buffer, native.View, native.Buffer, native.Tick, native.IoEvent, native.View, native.Buffer) -> native.IoReply");
         }
         if timer {
-            return err("expected kernel(native.Buffer, native.View, native.Buffer, native.Tick) -> native.Alarm");
+            return err(f"expected {entry}(native.Buffer, native.View, native.Buffer, native.Tick) -> native.Alarm");
         }
         if serial && ata {
-            return err("expected kernel(native.Buffer, native.View, native.Buffer, native.IoEvent, native.View, native.Buffer) -> native.IoReply");
+            return err(f"expected {entry}(native.Buffer, native.View, native.Buffer, native.IoEvent, native.View, native.Buffer) -> native.IoReply");
+        }
+        if virtio {
+            return err(f"expected {entry}(native.Buffer, native.View, native.Buffer, native.VirtioDisk, native.View) -> native.VirtioReply");
         }
         if ata {
-            return err("expected kernel(native.Buffer, native.View, native.Buffer, native.AtaEvent, native.View) -> native.AtaReply");
+            return err(f"expected {entry}(native.Buffer, native.View, native.Buffer, native.AtaEvent, native.View) -> native.AtaReply");
         }
         if serial {
-            return err("expected kernel(native.Buffer, native.View, native.Buffer, native.SerialEvent, native.Buffer) -> native.SerialReply");
+            return err(f"expected {entry}(native.Buffer, native.View, native.Buffer, native.SerialEvent, native.Buffer) -> native.SerialReply");
         }
-        return err("could not compile kernel(native.Buffer, native.View, native.Buffer) -> int");
+        return err(f"could not compile {entry}(native.Buffer, native.View, native.Buffer) -> int");
     }
     let object = fs.read_regular_bounded(archive, 134217728)?;
     fs.discard_dir(dir)?;
@@ -210,6 +227,11 @@ fn compile(path compiler, list<path> sources, bool paging, bool acpi, bool seria
             return uefi.link_keyboard(object,"rv_rustv_handoff","rv_rustv_collect",setup,serial,ata);
         }
         return uefi.link_events(object,"rv_rustv_handoff","rv_rustv_collect",setup,serial,ata);
+    }
+    if virtio {
+        let collect = if acpi { "rv_rustv_collect" } else { "" };
+        let setup = if paging { "rv_rustv_prepare" } else { "" };
+        return uefi.link_virtio(object,"rv_rustv_handoff",collect,setup);
     }
     if serial && ata {
         let collect = if acpi { "rv_rustv_collect" } else { "" };
@@ -235,9 +257,14 @@ fn program(cli.Matches flags, list<path> files) -> result<uefi.Kernel> {
     let mouse = cli.has(flags, "mouse");
     let keyboard = mouse || cli.has(flags, "keyboard");
     let timer = keyboard || cli.has(flags, "timer");
+    let virtio = cli.has(flags,"virtio-block");
+    if virtio && (timer || faults || cli.has(flags,"serial") || cli.has(flags,"ata")) {
+        return err("--virtio-block requires a dedicated callback without other device or fault flags");
+    }
     if list_len(files) == 1 {
         let ext = fs.extension(files[0]);
         if ext == some(path("a")) || ext == some(path("o")) {
+            if virtio { return err("--virtio-block requires RustV source input"); }
             if interrupts { return err("--interrupts requires RustV source input"); }
             if faults { return err("fault handlers require RustV source input"); }
             if mouse { return err("--mouse requires RustV source input"); }
@@ -251,10 +278,14 @@ fn program(cli.Matches flags, list<path> files) -> result<uefi.Kernel> {
             return uefi.link(fs.read_regular_bounded(files[0], 134217728)?, entry);
         }
     }
-    if cli.has(flags, "entry") { return err("use --entry only with an archive or object"); }
+    let entry = option_unwrap_or(cli.get(flags,"entry"),"kernel");
+    if !scan.identifier(entry) || entry == "rustv_handoff" || entry == "rustv_collect" ||
+        entry == "rustv_fault" || entry == "rustv_prepare" || entry == "rustv_tables" {
+        return err("expected a RustV function name distinct from the generated handoff");
+    }
     let driver = option_unwrap_or(cli.get_path(flags, "compiler"), fs.join(fs.application_dir()?, "rustv1"));
     compile(driver, files, cli.has(flags, "paging"), interrupts || timer || cli.has(flags, "acpi"),
-        cli.has(flags, "serial"), cli.has(flags, "ata"), timer, keyboard, mouse, faults, custom, interrupts)
+        cli.has(flags, "serial"), cli.has(flags, "ata"), timer, keyboard, mouse, faults, custom, interrupts, virtio, entry)
 }
 
 fn size(cli.Matches flags, text name, int fallback) -> result<int> {
@@ -369,7 +400,7 @@ fn run(cli.Matches flags) -> result<unit> {
             return err("--emit-layout requires one .rvp declaration and a .rv destination");
         }
         for key in ["volume-mib", "disk-id", "partition-id", "compiler", "resource", "file", "checksum",
-            "entry", "workspace", "stack", "map", "timer", "keyboard", "mouse", "acpi", "pci", "paging", "serial", "ata", "faults", "fault-handler", "interrupts", "symbols", "emulator"] {
+            "entry", "workspace", "stack", "map", "timer", "keyboard", "mouse", "acpi", "pci", "paging", "serial", "ata", "virtio-block", "faults", "fault-handler", "interrupts", "symbols", "emulator"] {
             if cli.has(flags, key) { return err("kernel options cannot be combined with --emit-layout"); }
         }
         distinct(files[0], output)?;
@@ -382,7 +413,7 @@ fn run(cli.Matches flags) -> result<unit> {
         cli.has(flags, "partition-id")) { return err("disk options require .img output"); }
     if kind == "cpio" {
         if !cli.has(flags, "file") { return err("use --file NAME=PATH to build a .cpio archive"); }
-        for name in ["compiler", "entry", "workspace", "stack", "map", "paging", "timer", "keyboard", "mouse", "acpi", "pci", "serial", "ata", "faults", "fault-handler", "interrupts", "symbols", "emulator", "input"] {
+        for name in ["compiler", "entry", "workspace", "stack", "map", "paging", "timer", "keyboard", "mouse", "acpi", "pci", "serial", "ata", "virtio-block", "faults", "fault-handler", "interrupts", "symbols", "emulator", "input"] {
             if cli.has(flags, name) { return err("kernel inputs and options require .efi or .img output"); }
         }
         let data = resource(flags, output)?;
@@ -434,7 +465,7 @@ fn main() -> result<int> {
         cli.conflicts(cli.file("resource", "r", "FILE", "Embed a raw resource up to 32 MiB"), ["file"]),
         cli.repeat(cli.value("file", "f", "NAME=PATH", "Add a named boot file, repeat for more files")),
         cli.requires(cli.flag("checksum", "", "Include additive cpio payload checksums"), "file"),
-        cli.value("entry", "", "NAME", "Object symbol for .a or .o input, defaults to rv_kernel"),
+        cli.value("entry", "", "NAME", "RustV entry function (kernel) or object symbol (rv_kernel)"),
         cli.range(cli.number("workspace", "", "BYTES", "Zeroed work buffer, default 4194304"), 0, 67108864),
         cli.range(cli.number("stack", "", "BYTES", "Kernel stack, default 262144"), 65536, 8388608),
         cli.range(cli.number("map", "", "BYTES", "Memory map capacity, default 262144"), 4096, 4194304),
@@ -448,6 +479,7 @@ fn main() -> result<int> {
         cli.flag("faults", "", "Install x64 exception tables and show a register report on a fault"),
         cli.flag("fault-handler", "", "Install exception tables and use a RustV fault callback for display"),
         cli.flag("paging", "", "Experimental four-level page tables for source kernels on QEMU"),
+        cli.flag("virtio-block", "", "Read a transitional VirtIO PCI block disk after firmware exit (512-byte sectors)"),
         cli.flag("ata", "", "Read a primary ATA disk after firmware exit (512-byte sectors), combine with --serial for IoEvent"),
         cli.flag("serial", "", "Run a source kernel on COM1 events after firmware exit (115200, 8N1)"),
         cli.flag("emulator", "", "QEMU only. Enable debug console and exit ports"),

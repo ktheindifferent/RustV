@@ -1,0 +1,42 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A read-only split ring. Check a real queue wrap, out-of-range
+// requests and a device-reported error without touching the boot disk.
+use native;
+
+fn kernel(native.Buffer video, native.View boot, native.Buffer work,
+    native.VirtioDisk disk, native.View sector) -> native.VirtioReply {
+    let size = native.length(sector);
+    if disk.fault != 0 {
+        if size != 0 { return native.virtio_exit(91); }
+        if disk.opened && disk.fault == 1 { return native.virtio_exit(82); }
+        if !disk.opened && disk.fault == 4 && disk.lba == 3 { return native.virtio_exit(83); }
+        if disk.opened && disk.fault == 2 { return native.virtio_exit(84); }
+        return native.virtio_exit(100+disk.fault);
+    }
+    if disk.sectors < 8 || native.capacity(work) < 8 { return native.virtio_exit(92); }
+    if disk.opened {
+        if size != 0 { return native.virtio_exit(93); }
+        if native.length(native.boot_resource(boot)) != 0 { return native.virtio_read(disk.sectors); }
+        native.put_u64(work,0,0);
+        return native.virtio_read(0);
+    }
+    if size != 512 { return native.virtio_exit(94); }
+    let phase = native.u64(native.view(work),0);
+    // Legacy queue sizes may differ from the requested device setting.
+    // Read past the actual end of the available and used rings.
+    let finish = disk.entries + 3;
+    if phase == finish {
+        if disk.lba+1 != disk.sectors || !native.equal(native.slice(sector,0,6),b"RVTail") {
+            return native.virtio_exit(95);
+        }
+        return native.virtio_exit(if disk.sectors == 8 { 81 } else { 85 });
+    }
+    let lba = phase%4;
+    let word = if lba == 0 { b"sta" } else if lba == 1 { b"rte" } else if lba == 2 { b"dle" } else { b"ded" };
+    let start = if lba == 0 { 509 } else { 0 };
+    if disk.lba != lba || !native.equal(native.slice(sector,start,3),word) {
+        return native.virtio_exit(96+lba);
+    }
+    native.put_u64(work,0,phase+1);
+    native.virtio_read(if phase+1 == finish { disk.sectors-1 } else { (phase+1)%4 })
+}

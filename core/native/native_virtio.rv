@@ -1,0 +1,134 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Split virtqueue for a little-endian block driver with one read in
+// flight. The transport owns DMA synchronization and notifications.
+// VIRTIO 1.3 sections 2.7, 4.1.4.8 and 5.2.
+use native;
+
+copy struct VirtioQueue(int available, int used, int header, int payload, int bytes);
+copy struct VirtioDisk(bool opened, int sectors, int entries, int lba, int fault);
+copy struct VirtioReply(private int value, private bool reading);
+
+// Plan a page-aligned legacy queue, a 16-byte request header, a status
+// byte and a packed transfer of count 512-byte sectors. Include space
+// for both event words even when the device does not negotiate them.
+fn virtio_queue(int entries, int count) -> option<VirtioQueue> {
+    if entries < 4 || entries > 32768 || (entries & (entries-1)) != 0 ||
+        count == 0 || count > 0x7fffff { return none(); }
+    let available = 16*entries;
+    let used = (available + 6 + 2*entries + 4095) & ~4095;
+    let header = (used + 6 + 8*entries + 4095) & ~4095;
+    // Geometry bounds header at 860160 bytes and data at 0xfffffe00.
+    // The complete allocation fits in int even when it spans 4 GiB.
+    some(VirtioQueue(available,used,header,header+32,header+32+count*512))
+}
+
+// Initialize a stopped queue. Never clear a live queue while its device
+// can still write. Flag 1 requests polling without used-buffer interrupts.
+fn virtio_init(native.Buffer dma, int entries) -> bool {
+    let some(q) = virtio_queue(entries,1) else { return false; };
+    if native.capacity(dma) < q.bytes { return false; }
+    native.fill_u8(dma,0,q.bytes,0);
+    native.put_u16(dma,q.available,1);
+    true
+}
+
+// Each physical byte in a descriptor must fit in the supplied contiguous
+// allocation. Address zero is also the legacy PCI queue reset value.
+fn _virtio_fits(int capacity, int base, VirtioQueue q) -> bool {
+    capacity >= q.bytes && base != 0 && base % 4096 == 0 && base <= ~0 - (q.bytes-1)
+}
+
+// Encode one 16-byte split-ring descriptor, in little endian order.
+fn _virtio_descriptor(native.Buffer dma, int at, int physical, int size, int flags, int next) {
+    native.put_u64(dma,at,physical);
+    native.put_u32(dma,at+8,size);
+    native.put_u16(dma,at+12,flags);
+    native.put_u16(dma,at+14,next);
+}
+
+// Stage a read for a stopped or quiescent queue. The transport must
+// publish these bytes to the device before notifying it. Keep the returned
+// 16-bit cursor outside DMA memory. Zero is valid on wraparound.
+fn virtio_submit(native.Buffer dma, int base, int entries, int sectors, int lba, int count) -> option<int> {
+    let q = virtio_queue(entries,count)?;
+    if !_virtio_fits(native.capacity(dma),base,q) || lba >= sectors || count > sectors-lba {
+        return none();
+    }
+    let data = native.view(dma);
+    let index = native.u16(data,q.available+2);
+    if native.u16(data,q.available) != 1 || native.u16(data,q.used+2) != index { return none(); }
+    // IN = 0, reserved = 0. Clear the destination before offering the
+    // chain so a short device write cannot expose an earlier sector.
+    native.put_u64(dma,q.header,0);
+    native.put_u64(dma,q.header+8,lba);
+    native.put_u8(dma,q.header+16,255);
+    native.fill_u8(dma,q.payload,count*512,0);
+    _virtio_descriptor(dma,0,base+q.header,16,1,1);
+    _virtio_descriptor(dma,16,base+q.payload,count*512,3,2);
+    _virtio_descriptor(dma,32,base+q.header+16,1,2,0);
+    native.put_u16(dma,q.available+4+2*(index%entries),0);
+    let next = (index+1) & 65535;
+    native.put_u16(dma,q.available+2,next);
+    some(next)
+}
+
+// Compare a completed descriptor against the driver's original allocation.
+// Do not follow addresses, lengths or next indices supplied by the device.
+fn _virtio_matches(native.View dma, int at, int physical, int size, int flags, int next) -> bool {
+    native.u64(dma,at) == physical && native.u32(dma,at+8) == size &&
+        native.u16(dma,at+12) == flags && native.u16(dma,at+14) == next
+}
+
+// Borrow the exact payload after the transport observes the expected
+// used index and completes its DMA acquire barrier. Reject stale indices,
+// a wrong head, damaged descriptors, short reads and failed requests.
+fn virtio_complete(native.View dma, int base, int entries, int index, int lba, int count) -> native.View {
+    let empty = native.slice(dma,0,0);
+    let some(q) = virtio_queue(entries,count) else { return empty; };
+    if index > 65535 || !_virtio_fits(native.length(dma),base,q) { return empty; }
+    let slot = (index + 65535) % entries;
+    let used = q.used+4+8*slot;
+    if native.u16(dma,q.available) != 1 || native.u16(dma,q.available+2) != index ||
+        native.u16(dma,q.available+4+2*slot) != 0 || native.u16(dma,q.used+2) != index ||
+        native.u32(dma,used) != 0 || native.u32(dma,used+4) != count*512+1 ||
+        native.u64(dma,q.header) != 0 || native.u64(dma,q.header+8) != lba ||
+        native.u8(dma,q.header+16) != 0 ||
+        !_virtio_matches(dma,0,base+q.header,16,1,1) ||
+        !_virtio_matches(dma,16,base+q.payload,count*512,3,2) ||
+        !_virtio_matches(dma,32,base+q.header+16,1,2,0) { return empty; }
+    native.slice(dma,q.payload,count*512)
+}
+
+// Interpret the transport report and one verified sector. Fault 1 means
+// absent, 2 unsupported, 3 timeout, 4 a malformed or failed completion.
+fn virtio_event(int report, int entries, int sectors, int lba, native.View data) -> option<VirtioDisk> {
+    if report > 4 || ((report != 1 || lba >= sectors) && native.length(data) != 0) {
+        return none();
+    }
+    if report >= 2 { return some(VirtioDisk(report != 4,0,0,lba,report-1)); }
+    if entries > 1024 || !is_some(virtio_queue(entries,1)) || sectors == 0 { return none(); }
+    if report == 0 {
+        if lba != 0 { return none(); }
+        return some(VirtioDisk(true,sectors,entries,0,0));
+    }
+    let fault = if native.length(data) == 512 { 0 } else { 4 };
+    some(VirtioDisk(false,sectors,entries,lba,fault))
+}
+
+// Request one absolute 512-byte sector after discovery or a successful read.
+fn virtio_read(int lba) -> VirtioReply { VirtioReply(lba,true) }
+
+// End the disk callback with an emulator status in 0..127.
+fn virtio_exit(int status) -> VirtioReply { VirtioReply(status,false) }
+
+// Translate a reply into a stop code or an LBA biased by 128. Validate
+// before touching queue storage, including when the sector number is huge.
+fn virtio_control(VirtioDisk event, VirtioReply reply, native.Buffer dma, int base) -> option<int> {
+    if !reply.reading {
+        if reply.value > 127 { return none(); }
+        return some(reply.value);
+    }
+    if event.fault != 0 || event.entries > 1024 || reply.value > ~0 - 128 { return none(); }
+    virtio_submit(dma,base,event.entries,event.sectors,reply.value,1)?;
+    some(reply.value+128)
+}

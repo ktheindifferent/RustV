@@ -41,7 +41,7 @@ PARTS = {
     "tracing": ("json_string",),
     "text": ("byte_search", "text_case", "text_views", "text_segments", "text_ranges", "text_storage",
              "decimal", "decimal_shortest", "text_decimal"),
-    "uefi": ("uefi_serial", "uefi_ata", "uefi_io", "uefi_timer", "uefi_events", "uefi_fault", "uefi_link"),
+    "uefi": ("uefi_serial", "uefi_ata", "uefi_virtio", "uefi_io", "uefi_timer", "uefi_events", "uefi_fault", "uefi_link"),
     "forms": ("forms_review",),
     "datagrid": ("datagrid_edits",),
     "webapp": ("webapp_service", "json_string"),

@@ -512,6 +512,45 @@ The source command verifies the signature and rejects `--serial` with precompile
 
 The serial adapter has been tested in QEMU with OVMF. Run the example there. A successful debug trace adds `S` after `K`. A missing port or stuck transmitter produces `U` and status 123. An invalid callback result stops with status 122. `--emulator` enables the debug and exit ports independently of serial I/O.
 
+## Read a VirtIO disk
+
+The [file reader](../examples/os/disk_file.rv) can open the same GPT partition and FAT file over either ATA or a transitional VirtIO block device. Compile the VirtIO entry and attach the EFI volume as a modern-only device so the guest probes just the data disk.
+
+```sh
+make compiler-os
+build/rustv1 run examples/os/volume_data.rv -- build/volumes.raw
+build/rustv-os --virtio-block --entry virtio_file --paging --stack 65536 \
+  --workspace 36864 examples/os/disk_file.rv -o build/virtio.img
+qemu-system-x86_64 -nodefaults -machine q35,accel=tcg -cpu max -m 256M \
+  -nic none -no-reboot -vga std -display gtk -serial none \
+  -drive if=pflash,format=raw,unit=0,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
+  -drive if=pflash,format=raw,unit=1,snapshot=on,file=/usr/share/OVMF/OVMF_VARS_4M.fd \
+  -drive if=none,id=boot,format=raw,readonly=on,file=build/virtio.img \
+  -device virtio-blk-pci,drive=boot,disable-legacy=on,bootindex=1 \
+  -drive if=none,id=data,format=raw,readonly=on,file=build/volumes.raw \
+  -device virtio-blk-pci,drive=data,disable-legacy=off,disable-modern=on
+```
+
+For a minimal reader save this as `first.rv`. Build with `build/rustv-os --virtio-block --paging first.rv -o build/first.img` and use `first.img` in place of `virtio.img` above.
+
+```rustv
+use native;
+
+fn kernel(native.Buffer video, native.View boot, native.Buffer work,
+    native.VirtioDisk disk, native.View sector) -> native.VirtioReply {
+    if disk.fault != 0 { return native.virtio_exit(60+disk.fault); }
+    if disk.opened { return native.virtio_read(0); }
+    if native.u16(sector,510) != 0xaa55 { return native.virtio_exit(1); }
+    native.virtio_exit(0)
+}
+```
+
+At discovery, read `disk.sectors` and `disk.entries`. Return `native.virtio_read(lba)` to request one absolute 512-byte sector. A successful response carries `disk.lba` and a borrowed sector. Consume or copy it before returning. An empty window accompanies discovery and every error. Return `native.virtio_exit(code)` after an error or when the job is complete. Exit codes are 0 through 127. Invalid requests stop with code 121. In emulator mode the loader writes `V` to the debug console when entering the transport.
+
+This driver targets a trusted x86-64 QEMU guest after firmware exit. It uses the first matching transitional PCI block function on bus zero, an assigned I/O BAR, queue zero with 4 through 1,024 entries and polling without MSI-X. It assumes coherent identity-mapped memory. It never requests a disk write. It adds 72 KiB above the requested kernel stack for the live queue and a private snapshot. Keep `--serial`, `--ata`, timer, input, interrupt and exception callbacks in separate images. The driver accepts `--pci`, `--acpi` and `--paging`.
+
+See [split queue operations](api/native.md#read-a-virtio-block-queue) for the standalone API and [the object ABI](api/uefi.md#link-a-virtio-disk-entry) for the eight stack arguments.
+
 ## Read a second disk
 
 [Disk Survey](../examples/os/disk_survey.rv) boots from a virtual EFI disk and reads a separate ATA drive **after firmware exit**. The two disks have different roles. Changing the data disk needs no rebuild. Use the 64 KiB [sample volume](#read-a-fat-volume-after-boot) for a first run.
@@ -716,6 +755,8 @@ fn kernel(native.Buffer screen, native.View boot, native.Buffer work) -> int {
 ```
 
 Pass one or more `.rv` paths to `rustv-os`. It adds a typed RustV adapter, invokes [`build-lib`](native.md#build-and-runtime) and links the resulting archive in memory. The compiler checks argument and return types. Use integers, fixed-width values, copy records, loops, [native byte windows](api/native.md) and allocation-free math. The compiler still uses its existing Rust backend. There is no hosted process, global heap, console or filesystem in this environment. An arithmetic panic stops the kernel.
+
+For RustV source files, `--entry NAME` selects the function to call in place of `kernel`. The compiler checks its parameters and return type for the selected device. Use this to share a filesystem or renderer between two drivers, as in [the VirtIO example](#read-a-virtio-disk).
 
 To link an existing archive instead, export `kernel` with `export fn`, build it with `rustv1 build-lib kernel.rv -o kernel.a`, then run `rustv-os kernel.a -o BOOTX64.EFI`. A single ELF object also works. The default symbol is `rv_kernel`. Use `--entry NAME` for a different external name. This path requires a trusted object with the exact AMD64 System V calling convention and signature. See [linker limits](api/uefi.md#prepare-an-image-in-memory).
 

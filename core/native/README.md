@@ -65,6 +65,7 @@ Use `use native;` for the host buffer operations in the public guide. The freest
 | Edit a line of input | `native.line_init`, `native.line_step`, `native.line_state` |
 | Prepare a serial callback test | `native.Writer`, `native.SerialEvent`, `native.SerialReply` |
 | Plan a byte range on a block device | `native.block_range`, `native.block_part`, `native.block_copy` |
+| [Read a VirtIO block queue](../../docs/api/native.md#read-a-virtio-block-queue) | `native.virtio_queue`, `native.virtio_submit`, `native.virtio_complete` |
 | Inspect an ATA device | `native.ata_identify`, `native.ata_model`, `native.ata_serial` |
 | Handle an ATA transfer | `native.ata_start`, `native.ata_event`, `native.ata_data` |
 | Check borrowed byte streams | `native.crc32`, `native.crc32_append`, `native.adler32` |
@@ -88,7 +89,7 @@ For kernels, start with [native_core.rv](native_core.rv) and the [OS examples](.
 
 ## Tests
 
-[`kernel.clock`](../../tests/contracts/kernel/clock.rv) · [`kernel.ata`](../../tests/contracts/kernel/ata.rv) · [`kernel.atlas`](../../tests/contracts/kernel/atlas.rv)
+[`kernel.clock`](../../tests/contracts/kernel/clock.rv) · [`kernel.virtio`](../../tests/contracts/kernel/virtio.rv) · [`kernel.ata`](../../tests/contracts/kernel/ata.rv) · [`kernel.atlas`](../../tests/contracts/kernel/atlas.rv)
 
 Run from the repository root after building stage 2.
 

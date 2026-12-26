@@ -101,7 +101,7 @@ The [kernel guide](docs/kernels.md) covers the current x64 UEFI handoff, polled 
 | Preemptive tasks with blocking waits | Run two CPU-bound jobs beside a sleeping reader. Verify progress, wakeup order, cancellation and task cleanup under a repeatable tick sequence. |
 | Multiprocessor startup and synchronization | Boot one, two and four virtual CPUs. Give each a stack and work queue, pass messages between cores and verify every item completes once. |
 | Shared filesystem interface | Mount a read-only boot archive and FAT volume under one namespace. Add a writable RAM filesystem and exercise relative paths, directory handles and removal of open files. |
-| Virtual block devices and durable writes | Read a partition through a VirtIO block queue, then write to a disposable disk. Interrupt writes at each commit boundary and recover the last complete record set. |
+| Modern VirtIO and durable writes | Extend [transitional PCI reads](docs/kernels.md#read-a-virtio-disk) to modern capability discovery and multiple outstanding requests. Add a separately enabled write path for disposable disks. Interrupt writes at each commit boundary and recover the last complete record set. |
 | Kernel networking | Bring up a virtual network device and a small UDP stack. Exchange a datagram on an isolated virtual link and handle dropped packets and exhausted receive buffers. |
 | Interactive terminal and shell | Give the serial and framebuffer consoles a shared terminal model with line editing, scrollback and process I/O. Compare transcripts after resize and reconnect. |
 | Instruction-level diagnostics | Map loaded instruction ranges to RustV expressions and unwind supported frames. Fault twice on different expressions in one function and report distinct locations. |

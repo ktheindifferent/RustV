@@ -172,6 +172,7 @@ pub(super) fn native_algorithms(slices: bool, program: &str) -> Result<String> {
         (Path::new("core/native/native_keys.rv"), include_str!("../core/native/native_keys.rv")),
         (Path::new("core/native/native_mouse.rv"), include_str!("../core/native/native_mouse.rv")),
         (Path::new("core/native/native_ata.rv"), include_str!("../core/native/native_ata.rv")),
+        (Path::new("core/native/native_virtio.rv"), include_str!("../core/native/native_virtio.rv")),
         (Path::new("core/native/native_io.rv"), include_str!("../core/native/native_io.rv")),
         (Path::new("core/native/native_blocks.rv"), include_str!("../core/native/native_blocks.rv")),
         (Path::new("core/uefi/disk_tables.rv"), include_str!("../core/uefi/disk_tables.rv")),
@@ -429,6 +430,7 @@ fn compile_imports(
             if name == "uefi" {
                 inputs.push((Path::new("core/uefi/uefi_serial.rv"), include_str!("../core/uefi/uefi_serial.rv")));
                 inputs.push((Path::new("core/uefi/uefi_ata.rv"), include_str!("../core/uefi/uefi_ata.rv")));
+                inputs.push((Path::new("core/uefi/uefi_virtio.rv"), include_str!("../core/uefi/uefi_virtio.rv")));
                 inputs.push((Path::new("core/uefi/uefi_io.rv"), include_str!("../core/uefi/uefi_io.rv")));
                 inputs.push((Path::new("core/uefi/uefi_timer.rv"), include_str!("../core/uefi/uefi_timer.rv")));
                 inputs.push((Path::new("core/uefi/uefi_events.rv"), include_str!("../core/uefi/uefi_events.rv")));
