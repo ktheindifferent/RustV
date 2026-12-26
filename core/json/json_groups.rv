@@ -3,9 +3,93 @@
 // colon, so it can reject a duplicate without parsing the second value.
 struct _BindLayout(text label, list<text> fields, list<text> names, map<text,int> slots, bool strict);
 
-// Move through a list or an object in source order. Closing a fixed
-// length sequence never visits a surplus element.
-fn _bind_bytes(_Source src, int opening, int depth, bool named, int limit,
+// A page supplier advances at a token boundary. After a child returns,
+// ask for its current page before interpreting the child's local offset.
+// An in-memory source never supplies a replacement.
+fn _bind_fixed(bool advance) -> result<option<_Source>> { ok(none()) }
+
+// Locate the next token, carrying byte columns and line numbers across
+// any number of whitespace-only pages. At EOF retain the last position.
+fn _bind_space(fn(bool) -> result<option<_Source>> page,
+               mut _Source src, mut int at, bool resume) -> result<(_Source,int)> {
+    if resume {
+        if let some(active) = page(false)? { src = active; }
+    }
+    loop {
+        at = _skip(src,at);
+        if at != src.end { return ok((src,at)); }
+        let some(next) = page(true)? else { return ok((src,at)); };
+        src = next;
+        at = src.origin;
+    }
+}
+
+// The comma and the following value can arrive in separate reads.
+fn _bind_next(fn(bool) -> result<option<_Source>> page,
+              _Source previous, int offset, int close, bool first) -> result<(_Source,int,bool)> {
+    let (src,at) = _bind_space(page,previous,offset,!first)?;
+    if !first && _peek(src,at) == 44 {
+        let (tail,next) = _bind_space(page,src,at+1,false)?;
+        return ok((tail,_after_comma(tail,next,close)?,true));
+    }
+    let (start,more) = _typed_next(src,at,close,first)?;
+    ok((src,start,more))
+}
+
+// A key can end a page. Check the colon before asking for its value.
+fn _bind_colon(fn(bool) -> result<option<_Source>> page,
+               _Source previous, int offset) -> result<(_Source,int)> {
+    let (src,at) = _bind_space(page,previous,offset,false)?;
+    _bind_space(page,src,_typed_colon(src,at)?,false)
+}
+
+// A fixed arity sequence must stop without visiting a surplus value.
+fn _bind_close(fn(bool) -> result<option<_Source>> page,
+               _Source previous, int offset, int close) -> result<int> {
+    let (src,at) = _bind_space(page,previous,offset,true)?;
+    if close == 93 && _peek(src,at) == 44 {
+        let (tail,next) = _bind_space(page,src,at+1,false)?;
+        return _typed_surplus(tail,next,close);
+    }
+    _typed_close(src,at,close)
+}
+
+// Unknown fields still require valid JSON. Retain the delimiter stack
+// across pages without constructing an intermediate tree.
+fn _bind_skip(fn(bool) -> result<option<_Source>> page,
+              mut _Source src, mut int at) -> result<int> {
+    let mut walk = _start_walk();
+    loop {
+        let (end,pending) = _walk(src,at,walk,false)?;
+        let some(state) = pending else { return ok(end); };
+        let some(next) = page(true)? else {
+            return ok(_walk(src,end,state,true)?.0);
+        };
+        src = next;
+        at = next.origin;
+        walk = state;
+    }
+}
+
+// A snapshot is one document. Consume trailing whitespace through EOF
+// so the decoder can verify the frame and both byte budgets.
+fn _bind_document(_Source first, fn(bool) -> result<option<_Source>> page,
+                  mut fn(_Binding) -> _Read bind) -> result<unit> {
+    let (src,at) = _bind_space(page,first,first.origin,false)?;
+    let report = bind(_bind_source(src,at));
+    if let some(reason) = report.issue {
+        if report.located { return err(reason); }
+        let current = option_unwrap_or(page(false)?,src);
+        return err(_problem(current,report.at,reason));
+    }
+    let (tail,end) = _bind_space(page,src,report.at,true)?;
+    _complete(tail,end)
+}
+
+// Move through a list or an object in source order. Only the current
+// page and the positions of the open containers remain live.
+fn _bind_bytes(fn(bool) -> result<option<_Source>> page,
+               mut _Source src, int opening, int depth, bool named, int limit,
                mut fn(bool,int,option<text>,_Binding) -> _Read visit) -> _Read {
     let close = if named { 125 } else { 93 };
     let mut at = match _typed_open(src,opening,depth,close) {
@@ -14,11 +98,12 @@ fn _bind_bytes(_Source src, int opening, int depth, bool named, int limit,
     };
     let mut index = 0;
     while named || index < limit {
-        let (start,more) = match _typed_next(src,at,close,index == 0) {
+        let (active,start,more) = match _bind_next(page,src,at,close,index == 0) {
             ok(pair) { pair }
             err(issue) { return _bind_issue(at,issue,true); }
         };
         if !more { return _bind_ok(start+1); }
+        src = active;
         let mut member = none::<text>();
         let mut child = start;
         if named {
@@ -30,10 +115,12 @@ fn _bind_bytes(_Source src, int opening, int depth, bool named, int limit,
             let token = _Binding(some(src),start,depth+1,Value(_Node::String(key)),next);
             let status = visit(true,index,member,token);
             if is_some(status.issue) { return status; }
-            child = match _typed_colon(src,next) {
-                ok(pos) { pos }
+            let (tail,pos) = match _bind_colon(page,src,next) {
+                ok(pair) { pair }
                 err(issue) { return _bind_issue(next,issue,true); }
             };
+            src = tail;
+            child = pos;
         }
         let mut item = _bind_source(src,child);
         item.depth = depth+1;
@@ -42,7 +129,7 @@ fn _bind_bytes(_Source src, int opening, int depth, bool named, int limit,
         at = result.at;
         index += 1;
     }
-    match _typed_close(src,at,close) {
+    match _bind_close(page,src,at,close) {
         ok(end) { _bind_ok(end) }
         err(issue) { _bind_issue(at,issue,true) }
     }
@@ -81,24 +168,26 @@ fn _bind_values(Value value, int limit,
 
 // Sequence elements are positional. A map also accepts a sequence of
 // key and value pairs. Records accept either positional or named input.
-fn _bind_each(_Binding input, text label, bool objects, int limit,
+fn _bind_each(fn(bool) -> result<option<_Source>> page,
+              _Binding input, text label, bool objects, int limit,
                mut fn(bool,int,option<text>,_Binding) -> _Read visit) -> _Read {
     let shape = _bind_shape(input);
     let named = shape == 123;
     if shape != 91 && !(objects && named) {
-        return _bind_scalar(input,label).report;
+        return _bind_scalar(page,input,label).report;
     }
     if let some(src) = input.src {
-        return _bind_bytes(src,input.at,input.depth,named,limit,visit);
+        return _bind_bytes(page,src,input.at,input.depth,named,limit,visit);
     }
     _bind_values(input.tree,limit,visit)
 }
 
 // Only errors from the child value have to be extended. A rejected
 // key may have no path yet or may already identify a normalized number.
-fn _bind_group(_Binding input, text label, bool objects, int limit,
+fn _bind_group(fn(bool) -> result<option<_Source>> page,
+               _Binding input, text label, bool objects, int limit,
                mut fn(bool,int,option<text>,_Binding) -> _Read visit) -> _Read {
-    _bind_each(input,label,objects,limit,|is_key,index,key,item| {
+    _bind_each(page,input,label,objects,limit,|is_key,index,key,item| {
         let status = visit(is_key,index,key,item);
         if is_key { return status; }
         _bind_path(status,key,index)
@@ -107,8 +196,9 @@ fn _bind_group(_Binding input, text label, bool objects, int limit,
 
 // A pair-list repeats a key only after both values have been decoded.
 // Report that error on the map itself. In an object the last value wins.
-fn _bind_entries(_Binding input, mut fn(bool,bool,_Binding) -> (_Read,bool) visit) -> _Read {
-    _bind_each(input,"a map or a sequence of key/value pairs",true,~0,|is_key,index,key,item| {
+fn _bind_entries(fn(bool) -> result<option<_Source>> page,
+                 _Binding input, mut fn(bool,bool,_Binding) -> (_Read,bool) visit) -> _Read {
+    _bind_each(page,input,"a map or a sequence of key/value pairs",true,~0,|is_key,index,key,item| {
         let (status,duplicate) = visit(is_key,is_some(key),item);
         if is_key { return status; }
         if duplicate && !is_some(key) {
@@ -143,11 +233,12 @@ fn _bind_unknown(text key, list<text> names) -> text {
 
 // A known field has one slot, even if an alias occurs later in the
 // document. Unknown fields still have to contain a complete JSON value.
-fn _bind_fields(_Binding input, _BindLayout layout,
+fn _bind_fields(fn(bool) -> result<option<_Source>> page,
+                _Binding input, _BindLayout layout,
                 mut fn(int,_Binding) -> _Read bind) -> _Read {
     let mut seen = set<int>();
     let mut selected = none::<int>();
-    _bind_group(input,layout.label,true,list_len(layout.fields),|is_key,index,key,item| {
+    _bind_group(page,input,layout.label,true,list_len(layout.fields),|is_key,index,key,item| {
         if is_key {
             let name = option_unwrap_or(key,"");
             selected = map_get(layout.slots,name);
@@ -164,7 +255,7 @@ fn _bind_fields(_Binding input, _BindLayout layout,
         if !is_some(key) { return bind(index,item); }
         if let some(slot) = selected { return bind(slot,item); }
         let some(src) = item.src else { return _bind_ok(0); };
-        match _typed_ignore(src,item.at) {
+        match _bind_skip(page,src,item.at) {
             ok(next) { _bind_ok(next) }
             err(reason) { _bind_issue(item.at,reason,true) }
         }
@@ -213,46 +304,56 @@ fn _bind_tree_result(Value value, mut fn(bool,_Binding) -> _Read bind) -> _Read 
 }
 
 // A source result has exactly one closing brace after its payload.
-fn _bind_result(_Binding input, mut fn(bool,_Binding) -> _Read bind) -> _Read {
-    let some(src) = input.src else { return _bind_tree_result(input.tree,bind); };
+fn _bind_result(fn(bool) -> result<option<_Source>> page,
+                _Binding input, mut fn(bool,_Binding) -> _Read bind) -> _Read {
+    let some(first) = input.src else { return _bind_tree_result(input.tree,bind); };
     let named = _bind_shape(input) == 123;
     let mut at = input.at;
     if named {
-        at = match _typed_open(src,at,input.depth,125) {
+        at = match _typed_open(first,at,input.depth,125) {
             ok(next) { next }
             err(issue) { return _bind_issue(at,issue,true); }
         };
     }
-    if let err(reason) = _typed_variant(src,at,named) { return _bind_issue(at,reason,true); }
-    let (next,key) = match _typed_key(src,at) {
+    let (src,start) = match _bind_space(page,first,at,false) {
         ok(pair) { pair }
         err(issue) { return _bind_issue(at,issue,true); }
     };
+    if let err(reason) = _typed_variant(src,start,named) { return _bind_issue(start,reason,true); }
+    let (next,key) = match _typed_key(src,start) {
+        ok(pair) { pair }
+        err(issue) { return _bind_issue(start,issue,true); }
+    };
     let tag = _bind_tag(key,next,!named);
     if is_some(tag.issue) { return tag; }
-    let start = match _typed_colon(src,next) {
-        ok(pos) { pos }
+    let (tail,pos) = match _bind_colon(page,src,next) {
+        ok(pair) { pair }
         err(issue) { return _bind_issue(next,issue,true); }
     };
-    let mut child = _bind_source(src,start);
+    let mut child = _bind_source(tail,pos);
     child.depth = input.depth+1;
     let status = bind(key == "Ok",child);
     if is_some(status.issue) { return _bind_path(status,some(key),0); }
-    match _typed_variant_end(src,status.at) {
-        ok(end) { _bind_ok(end) }
-        err(issue) { _bind_issue(status.at,issue,true) }
+    let (last,end) = match _bind_space(page,tail,status.at,true) {
+        ok(pair) { pair }
+        err(issue) { return _bind_issue(status.at,issue,true); }
+    };
+    match _typed_variant_end(last,end) {
+        ok(done) { _bind_ok(done) }
+        err(issue) { _bind_issue(end,issue,true) }
     }
 }
 
 // Bind a dynamic field with the same cursor as its enclosing record.
 // Reusing the original depth and location keeps errors relative to the
 // complete document, including paths into the dynamic portion.
-fn _bind_dynamic(_Binding input, int shape) -> _Bound {
+fn _bind_dynamic(fn(bool) -> result<option<_Source>> page,
+                 _Binding input, int shape) -> _Bound {
     let mut items = list<Value>();
     let mut fields = map<text,Value>();
-    let status = _bind_group(input,"value",true,~0,|is_key,index,key,child| {
+    let status = _bind_group(page,input,"value",true,~0,|is_key,index,key,child| {
         if is_key { return _bind_ok(child.key_end); }
-        let bound = _bind_scalar(child,"value");
+        let bound = _bind_scalar(page,child,"value");
         if !is_some(bound.report.issue) {
             if let some(name) = key { put(fields,name,bound.value); }
             else { push(items,bound.value); }

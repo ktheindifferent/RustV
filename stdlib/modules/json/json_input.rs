@@ -45,10 +45,9 @@ impl From<String> for Error {
     }
 }
 
-#[path = "json_pages.rs"]
-mod pages;
+use super::pages;
 #[cfg(feature = "full")]
-pub(crate) use pages::read as read_pages;
+use std::io::BufRead;
 
 pub(super) struct Reader<'r> {
     pages: Option<pages::Pages<'r>>,
@@ -537,4 +536,63 @@ impl<'de> de::IntoDeserializer<'de, Error> for Field<'_> {
     fn into_deserializer(self) -> Self {
         self
     }
+}
+
+impl Reader<'_> {
+    pub(super) fn refill(&mut self) -> Result<bool, Error> {
+        let Some(pages) = &mut self.pages else {
+            return Ok(false);
+        };
+        let data = pages.next()?;
+        if data.is_empty() {
+            self.pages = None;
+            return Ok(false);
+        }
+        self.src = rv::rv__page_source(self.src.clone(), data);
+        self.at = 0;
+        Ok(true)
+    }
+
+    pub(super) fn walk(&mut self, mut raw: Option<&mut Vec<u8>>) -> Result<(), Error> {
+        let mut state = rv::rv__start_walk();
+        loop {
+            let (end, next) = rv::rv__walk(self.src.clone(), self.at, state, self.pages.is_none())?;
+            if let Some(ref mut bytes) = raw {
+                bytes.extend_from_slice(&self.src.p_data[self.at as usize..end as usize]);
+            }
+            self.at = end;
+            let Some(pending) = next else {
+                return Ok(());
+            };
+            state = pending;
+            self.refill()?;
+        }
+    }
+}
+
+#[cfg(feature = "full")]
+pub(crate) fn read_pages<T: serde::de::DeserializeOwned>(
+    input: &mut dyn BufRead,
+) -> Result<T, String> {
+    let mut reader = Reader {
+        src: rv::rv__source(String::new()),
+        at: 0,
+        depth: 0,
+        pages: Some(pages::Pages::new(input)),
+    };
+    reader.space().map_err(|e| e.detail)?;
+    let value = T::deserialize(&mut reader).map_err(|error| {
+        if error.located {
+            error.detail
+        } else {
+            rv::rv__problem(
+                reader.src.clone(),
+                error.at.unwrap_or(reader.at),
+                error.detail,
+            )
+        }
+    })?;
+    reader.space().map_err(|e| e.detail)?;
+    rv::rv__complete(reader.src, reader.at)?;
+    Ok(value)
 }

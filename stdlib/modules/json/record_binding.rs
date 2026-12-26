@@ -12,6 +12,14 @@ pub type Written = Result<Item, String>;
 pub type Decoded<T> = Result<(T, u64), rv::rv__Read>;
 type End = Result<u64, rv::rv__Read>;
 
+type Page<'a> = &'a dyn Fn(bool) -> Result<Option<rv::rv__Source>, String>;
+
+#[cfg(feature = "full")]
+#[path = "record_pages.rs"]
+mod snapshots;
+#[cfg(feature = "full")]
+pub(crate) use snapshots::read_pages;
+
 pub trait Pack {
     fn pack(&self) -> Written;
 }
@@ -69,7 +77,7 @@ fn complete(end: End) -> rv::rv__Read {
 
 // A typed TOML tree can contain non-finite numbers until a field
 // explicitly requests the dynamic JSON view.
-pub struct Reader(rv::rv__Binding, bool);
+pub struct Reader<'a>(rv::rv__Binding, bool, Page<'a>);
 
 pub struct Fields {
     layout: &'static Layout,
@@ -100,7 +108,7 @@ impl Fields {
     }
 }
 
-impl Reader {
+impl Reader<'_> {
     // The caller can reuse its input after an error. Publish the typed
     // value only when the callback has returned successfully.
     pub fn slot<T: Unpack>(self, field: &mut Option<T>) -> End {
@@ -125,8 +133,8 @@ impl Reader {
         bind: &mut dyn FnMut(u64, Self) -> End,
     ) -> Result<Fields, rv::rv__Read> {
         let named = rv::rv__bind_shape(self.0.clone()) == u64::from(b'{');
-        let report = rv::rv__bind_fields(self.0, layout.clone(), |slot, input| {
-            complete(bind(slot, Self(input, self.1)))
+        let report = rv::rv__bind_fields(self.2, self.0, layout.clone(), |slot, input| {
+            complete(bind(slot, Self(input, self.1, self.2)))
         });
         Ok(Fields {
             layout,
@@ -136,29 +144,30 @@ impl Reader {
     }
 
     fn atom(self, kind: &str) -> Decoded<Value> {
-        let bound = rv::rv__bind_scalar(self.0, kind.to_owned());
+        let bound = rv::rv__bind_scalar(self.2, self.0, kind.to_owned());
         Ok((bound.p_value, status(bound.p_report)?))
     }
 
     fn entries(self, bind: &mut dyn FnMut(bool, bool, Self) -> (rv::rv__Read, bool)) -> End {
-        status(rv::rv__bind_entries(self.0, |key, named, input| {
-            bind(key, named, Self(input, self.1))
+        status(rv::rv__bind_entries(self.2, self.0, |key, named, input| {
+            bind(key, named, Self(input, self.1, self.2))
         }))
     }
 
     fn outcome(self, bind: &mut dyn FnMut(bool, Self) -> End) -> End {
-        status(rv::rv__bind_result(self.0, |ok, input| {
-            complete(bind(ok, Self(input, self.1)))
+        status(rv::rv__bind_result(self.2, self.0, |ok, input| {
+            complete(bind(ok, Self(input, self.1, self.2)))
         }))
     }
 
     fn sequence(self, expected: &str, limit: u64, bind: &mut dyn FnMut(u64, Self) -> End) -> End {
         status(rv::rv__bind_group(
+            self.2,
             self.0,
             expected.to_owned(),
             false,
             limit,
-            |_, i, _, input| complete(bind(i, Self(input, self.1))),
+            |_, i, _, input| complete(bind(i, Self(input, self.1, self.2))),
         ))
     }
 }
@@ -168,18 +177,18 @@ pub(super) fn source<T: Unpack>(
     src: rv::rv__Source,
     at: u64,
 ) -> rv::rv__Read {
-    complete(Reader(rv::rv__bind_source(src, at), false).slot(value))
+    complete(Reader(rv::rv__bind_source(src, at), false, &rv::rv__bind_fixed).slot(value))
 }
 
 pub(super) fn tree<T: Unpack>(value: &mut Option<T>, item: Value) -> rv::rv__Read {
-    complete(Reader(rv::rv__bind_tree(item), false).slot(value))
+    complete(Reader(rv::rv__bind_tree(item), false, &rv::rv__bind_fixed).slot(value))
 }
 
 #[cfg(not(target_family = "wasm"))]
 pub(crate) fn from_toml<T: Unpack>(tree: Value) -> Result<T, String> {
     let mut value = None;
     rv::rv_from_value(tree, |item| {
-        complete(Reader(rv::rv__bind_tree(item), true).slot(&mut value))
+        complete(Reader(rv::rv__bind_tree(item), true, &rv::rv__bind_fixed).slot(&mut value))
     })?;
     Ok(value.expect("successful TOML conversion"))
 }

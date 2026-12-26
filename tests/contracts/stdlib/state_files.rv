@@ -891,7 +891,7 @@ fn test_binding_integer_rounding() -> result<unit> {
             let bits = sign + ((power+127) << 23) + fraction + if up { 1 } else { 0 };
             let expected = _Node::Real(math.widen(math.from_bits(bits)));
             for input in [binding_bytes(raw),binding_value(raw)?] {
-                let bound = _bind_scalar(input,"f32");
+                let bound = _bind_scalar(_bind_fixed,input,"f32");
                 test.equal(bound.report.issue,none());
                 test.expect(bound.value.node == expected,"integer rounding " + raw);
             }
@@ -906,39 +906,39 @@ fn test_binding_numbers() -> result<unit> {
         let width = if n <= 255 { "u8" } else { "int" };
         let tree = binding_value(raw)?;
         for item in [binding_bytes(raw),tree] {
-            let exact = _bind_scalar(item,width);
+            let exact = _bind_scalar(_bind_fixed,item,width);
             test.equal(exact.report.issue,none());
             test.expect(exact.value.node == _Node::Unsigned(n),"integer bits");
-            test.equal(is_some(_bind_scalar(item,"u8").report.issue),n>255);
-            test.equal(is_some(_bind_scalar(item,"i8").report.issue),n>127);
-            test.equal(is_some(_bind_scalar(item,"u16").report.issue),n>65535);
-            test.equal(is_some(_bind_scalar(item,"i16").report.issue),n>32767);
-            test.equal(is_some(_bind_scalar(item,"i32").report.issue),n>2147483647);
-            test.equal(is_some(_bind_scalar(item,"u32").report.issue),n>4294967295);
-            test.equal(is_some(_bind_scalar(item,"i64").report.issue),n>9223372036854775807);
-            test.expect(is_some(_bind_scalar(item,"bool").report.issue),"a number is not a flag");
-            test.equal(_bind_scalar(item,"f64").report.issue,none());
+            test.equal(is_some(_bind_scalar(_bind_fixed,item,"u8").report.issue),n>255);
+            test.equal(is_some(_bind_scalar(_bind_fixed,item,"i8").report.issue),n>127);
+            test.equal(is_some(_bind_scalar(_bind_fixed,item,"u16").report.issue),n>65535);
+            test.equal(is_some(_bind_scalar(_bind_fixed,item,"i16").report.issue),n>32767);
+            test.equal(is_some(_bind_scalar(_bind_fixed,item,"i32").report.issue),n>2147483647);
+            test.equal(is_some(_bind_scalar(_bind_fixed,item,"u32").report.issue),n>4294967295);
+            test.equal(is_some(_bind_scalar(_bind_fixed,item,"i64").report.issue),n>9223372036854775807);
+            test.expect(is_some(_bind_scalar(_bind_fixed,item,"bool").report.issue),"a number is not a flag");
+            test.equal(_bind_scalar(_bind_fixed,item,"f64").report.issue,none());
         }
         let neg = if n%2==0 { "-128" } else { "-129" };
-        test.equal(is_some(_bind_scalar(binding_bytes(neg),"i8").report.issue),n%2!=0);
+        test.equal(is_some(_bind_scalar(_bind_fixed,binding_bytes(neg),"i8").report.issue),n%2!=0);
         let half = "1.000000059604644775390626";
-        let raw_float = _bind_scalar(binding_bytes(half),"f32");
-        let rounded = _bind_scalar(binding_value(half)?,"f32");
+        let raw_float = _bind_scalar(_bind_fixed,binding_bytes(half),"f32");
+        let rounded = _bind_scalar(_bind_fixed,binding_value(half)?,"f32");
         test.expect(raw_float.value.node == _Node::Real(math.widen(math.from_bits(0x3f800001))),"direct f32");
         test.expect(rounded.value.node == _Node::Real(1.0f64),"tree input");
-        let negative = _bind_scalar(binding_bytes("-9223372036854775808"),"i64");
+        let negative = _bind_scalar(_bind_fixed,binding_bytes("-9223372036854775808"),"i64");
         test.expect(negative.value.node == _Node::Negative(-9223372036854775808i64),"lowest i64");
         let wide = if n%2==0 { "1e60" } else { "1e62" };
-        test.expect(is_some(_bind_scalar(binding_value(wide)?,"f32").report.issue),"f32 range");
+        test.expect(is_some(_bind_scalar(_bind_fixed,binding_value(wide)?,"f32").report.issue),"f32 range");
         let special = Value(_Node::Real(math.from_bits64(0x7ff0000000000000 + n%2)));
-        test.equal(_bind_scalar(_bind_tree(special),"f32").report.issue,none());
+        test.equal(_bind_scalar(_bind_fixed,_bind_tree(special),"f32").report.issue,none());
         let mut fields = map<text,Value>();
         put(fields,"items",Value(_Node::Array([special,negative.value,rounded.value])));
         let projected = _bind_toml_value(Value(_Node::Object(fields)));
         let expected = binding_value("{\"items\":[null,-9223372036854775808,1.0]}")?;
         test.expect(projected.node==expected.tree.node,"TOML dynamic field");
         for invalid in ["1e+","{","[","true","null","\"x\"","0.5","[]","{}"] {
-            let bad = _bind_scalar(binding_bytes(invalid),"int");
+            let bad = _bind_scalar(_bind_fixed,binding_bytes(invalid),"int");
             test.expect(is_some(bad.report.issue),"incorrect integer");
         }
         ok(())
@@ -956,8 +956,8 @@ fn test_binding_containers() -> result<unit> {
         let pair = "["+quoted+","+int_text(n)+"]";
         for item in [binding_bytes(raw),binding_value(raw)?,binding_bytes(pair),binding_value(pair)?] {
             let mut values = list<Value>();
-            let parsed = _bind_fields(item,layout,|index,at| {
-                let field = _bind_scalar(at,if index==0 { "text" } else { "int" });
+            let parsed = _bind_fields(_bind_fixed,item,layout,|index,at| {
+                let field = _bind_scalar(_bind_fixed,at,if index==0 { "text" } else { "int" });
                 push(values,field.value);
                 field.report
             });
@@ -965,13 +965,13 @@ fn test_binding_containers() -> result<unit> {
             test.equal(list_len(values),2);
             test.expect(list_contains(values,Value(_Node::String(word))),"record text");
             test.expect(list_contains(values,Value(_Node::Unsigned(n))),"record number");
-            test.equal(_bind_scalar(item,"value").report.issue,none());
+            test.equal(_bind_scalar(_bind_fixed,item,"value").report.issue,none());
         }
         let again = "{\"current\":"+quoted+",\"before\":false}";
-        let duplicate = _bind_fields(binding_bytes(again),layout,|index,at| { _bind_scalar(at,"text").report });
+        let duplicate = _bind_fields(_bind_fixed,binding_bytes(again),layout,|index,at| { _bind_scalar(_bind_fixed,at,"text").report });
         test.expect(is_some(duplicate.issue),"aliases must share one slot");
         let strict = _bind_layout("Pair",layout.fields,names,true);
-        let unknown = _bind_fields(binding_bytes(raw),strict,|index,at| { _bind_scalar(at,"value").report });
+        let unknown = _bind_fields(_bind_fixed,binding_bytes(raw),strict,|index,at| { _bind_scalar(_bind_fixed,at,"value").report });
         test.equal(unknown.events,[(some("hidden"),0)]);
         for count in 0..4 {
             test.expect(text_contains(_bind_unknown("bad",layout.names[..count]),"unknown field"),"known keys");
@@ -981,7 +981,7 @@ fn test_binding_containers() -> result<unit> {
         test.expect(is_some(_bind_absent(layout,0,false,n).issue),"missing position");
         let extra = "[1,2,3]";
         for too_many in [binding_bytes(extra),binding_value(extra)?] {
-            let more = _bind_fields(too_many,layout,|index,at| { _bind_scalar(at,"int").report });
+            let more = _bind_fields(_bind_fixed,too_many,layout,|index,at| { _bind_scalar(_bind_fixed,at,"int").report });
             test.expect(is_some(more.issue),"extra item");
             if !is_some(too_many.src) {
                 test.equal(more.issue,some("invalid length 3, expected fewer elements in array"));
@@ -989,8 +989,8 @@ fn test_binding_containers() -> result<unit> {
         }
         let bad_value = "{\"before\":[false]}";
         for input in [binding_bytes(bad_value),binding_value(bad_value)?] {
-            let failed = _bind_fields(input,layout,|slot,start| {
-                _bind_group(start,"list",false,~0,|is_key,index,key,child| { _bind_scalar(child,"int").report })
+            let failed = _bind_fields(_bind_fixed,input,layout,|slot,start| {
+                _bind_group(_bind_fixed,start,"list",false,~0,|is_key,index,key,child| { _bind_scalar(_bind_fixed,child,"int").report })
             });
             test.equal(failed.events,[(none(),0),(some("before"),0)]);
         }
@@ -1003,34 +1003,34 @@ fn test_binding_keys() -> result<unit> {
         let number = int_text(n);
         let raw = "{\""+number+"\":null}";
         for input in [binding_bytes(raw),binding_value(raw)?] {
-            let status = _bind_group(input,"map",true,~0,|is_key,index,key,item| {
+            let status = _bind_group(_bind_fixed,input,"map",true,~0,|is_key,index,key,item| {
                 if is_key {
-                    let key_read = _bind_scalar(item,"int");
+                    let key_read = _bind_scalar(_bind_fixed,item,"int");
                     test.expect(key_read.value.node == _Node::Unsigned(n),"key value");
                     return key_read.report;
                 }
                 test.expect(_bind_null(item),"null value");
-                _bind_scalar(item,"null").report
+                _bind_scalar(_bind_fixed,item,"null").report
             });
             test.equal(status.issue,none());
         }
         let escaped = "{\"\\u0031\":true}";
         for input in [binding_bytes(escaped),binding_value(escaped)?] {
-            let status = _bind_group(input,"map",true,~0,|is_key,index,key,item| {
-                _bind_scalar(item,if is_key { "int" } else { "bool" }).report
+            let status = _bind_group(_bind_fixed,input,"map",true,~0,|is_key,index,key,item| {
+                _bind_scalar(_bind_fixed,item,if is_key { "int" } else { "bool" }).report
             });
             test.equal(is_some(status.issue),is_some(input.src));
         }
         let flags = if n%2==0 { "{\"true\":1}" } else { "{\"false\":1}" };
         for input in [binding_bytes(flags),binding_value(flags)?] {
-            let status = _bind_group(input,"map",true,~0,|is_key,index,key,item| {
-                _bind_scalar(item,if is_key { "bool" } else { "int" }).report
+            let status = _bind_group(_bind_fixed,input,"map",true,~0,|is_key,index,key,item| {
+                _bind_scalar(_bind_fixed,item,if is_key { "bool" } else { "int" }).report
             });
             test.equal(status.issue,none());
         }
         for malformed in ["{\"1x\":null}","{\"1\",2}","[1,]","{","[","{\"a\":}"] {
-            let fail = _bind_group(binding_bytes(malformed),"map",true,~0,|is_key,index,key,item| {
-                _bind_scalar(item,"int").report
+            let fail = _bind_group(_bind_fixed,binding_bytes(malformed),"map",true,~0,|is_key,index,key,item| {
+                _bind_scalar(_bind_fixed,item,"int").report
             });
             test.expect(is_some(fail.issue),"damaged group");
         }
@@ -1043,8 +1043,8 @@ fn test_binding_result() -> result<unit> {
         let (_,quoted) = state_word(n);
         for raw in ["{\"Ok\":"+int_text(n)+"}","{\"Err\":"+quoted+"}"] {
             for item in [binding_bytes(raw),binding_value(raw)?] {
-                let status = _bind_result(item,|success,child| {
-                    _bind_scalar(child,if success { "int" } else { "text" }).report
+                let status = _bind_result(_bind_fixed,item,|success,child| {
+                    _bind_scalar(_bind_fixed,child,if success { "int" } else { "text" }).report
                 });
                 test.equal(status.issue,none());
                 if is_some(item.src) { test.equal(status.at,_source(raw).end); }
@@ -1052,13 +1052,13 @@ fn test_binding_result() -> result<unit> {
         }
         for raw in ["\"Err\"","\"unknown\"","[]","{}","{\"bad\":42}","{\"Ok\":[],\"Err\":0}","{\"Ok\":false}"] {
             for item in [binding_bytes(raw),binding_value(raw)?] {
-                let status = _bind_result(item,|success,child| { _bind_scalar(child,"int").report });
+                let status = _bind_result(_bind_fixed,item,|success,child| { _bind_scalar(_bind_fixed,child,"int").report });
                 test.expect(is_some(status.issue),"invalid result");
                 if raw == "{\"Ok\":false}" { test.equal(status.events,[(some("Ok"),0)]); }
             }
         }
         for raw in ["{","{\"Ok\"","{\"Ok\":0","{\"Ok\":0,\"Err\":7}"] {
-            let status = _bind_result(binding_bytes(raw),|success,child| { _bind_scalar(child,"int").report });
+            let status = _bind_result(_bind_fixed,binding_bytes(raw),|success,child| { _bind_scalar(_bind_fixed,child,"int").report });
             test.expect(is_some(status.issue),"broken result");
         }
         ok(())
@@ -1070,17 +1070,17 @@ fn test_binding_entry_paths() -> result<unit> {
         let key = int_text(n);
         let raw = "{\""+key+"x\":0}";
         for source in [binding_bytes(raw),binding_value(raw)?] {
-            let failed = _bind_entries(source,|is_key,named,item| {
+            let failed = _bind_entries(_bind_fixed,source,|is_key,named,item| {
                 test.expect(is_key && named,"validate the key first");
-                (_bind_scalar(item,"int").report,false)
+                (_bind_scalar(_bind_fixed,item,"int").report,false)
             });
             test.expect(is_some(failed.issue),"bad suffix");
             test.equal(failed.events,[(some(key),0)]);
             if !is_some(source.src) { test.equal(failed.at,0); }
         }
         let bad = "{\"no\":0}";
-        let missing = _bind_entries(binding_bytes(bad),|is_key,named,item| {
-            (_bind_scalar(item,"bool").report,false)
+        let missing = _bind_entries(_bind_fixed,binding_bytes(bad),|is_key,named,item| {
+            (_bind_scalar(_bind_fixed,item,"bool").report,false)
         });
         test.expect(is_some(missing.issue),"rejected flag");
         test.equal(missing.events,[]);
@@ -1088,10 +1088,10 @@ fn test_binding_entry_paths() -> result<unit> {
         let pairs = "["+pair+","+pair+"]";
         for input in [binding_bytes(pairs),binding_value(pairs)?] {
             let mut seen = false;
-            let report = _bind_entries(input,|is_key,named,item| {
+            let report = _bind_entries(_bind_fixed,input,|is_key,named,item| {
                 let duplicate = seen;
                 seen = true;
-                (_bind_scalar(item,"value").report,duplicate)
+                (_bind_scalar(_bind_fixed,item,"value").report,duplicate)
             });
             test.equal(report.issue,some("duplicate key in map entry sequence"));
             test.equal(report.events,[]);
@@ -1103,18 +1103,80 @@ fn test_binding_entry_paths() -> result<unit> {
 fn test_binding_dynamic() -> result<unit> {
     trials(|n| {
         let raw = "{\"data\":[0,{\"n\":false,\"n\":"+int_text(n)+"}]}";
-        let value = _bind_scalar(binding_bytes(raw),"value");
+        let value = _bind_scalar(_bind_fixed,binding_bytes(raw),"value");
         test.equal(value.report.issue,none());
         test.equal(value.report.at,_source(raw).end);
         test.expect(value.value==binding_value(raw)?.tree,"nested value and duplicate field");
         let bad = "{\"data\":[0,{\"n\":1e500}]}";
-        let failed = _bind_scalar(binding_bytes(bad),"value");
+        let failed = _bind_scalar(_bind_fixed,binding_bytes(bad),"value");
         test.equal(failed.report.events,[(some("n"),0),(none(),1),(some("data"),0)]);
         let mut edge = binding_bytes("[[]]");
         edge.depth = 126;
-        let limited = _bind_scalar(edge,"value");
+        let limited = _bind_scalar(_bind_fixed,edge,"value");
         test.expect(is_some(limited.report.issue),"limit includes the enclosing record");
         test.equal(limited.report.events,[(none(),0)]);
+        ok(())
+    })
+}
+
+// Exercise the same transition with varying key lengths and byte offsets.
+// Each supplied tail includes its final delimiter, so these local fixtures
+// can model a single refill without sharing mutable state.
+fn test_binding_pages() -> result<unit> {
+    trials(|n| {
+        let key = "row" + int_text(n);
+        let name = _json_string(key);
+        let digits = int_text(n);
+        let layout = _bind_layout("Item",["row"],[(key,0)],false);
+        let raw = "{" + name + " : " + digits + "}";
+        for split in [1,1+text.byte_len(name),3+text.byte_len(name),text.byte_len(raw)-1] {
+            let data = encoding.bytes(raw);
+            let head = _range_source(data,0,split,false);
+            let last = _page_source(head,data[split..bytes.len(data)]);
+            let mut value = 0;
+            let status = _bind_fields(|advance| {
+                if advance { return ok(some(last)); }
+                ok(none())
+            },_bind_source(head,0),layout,|slot,item| {
+                let found = _bind_scalar(_bind_fixed,item,"int");
+                if let _Node::Unsigned(number) = found.value.node { value = number; }
+                found.report
+            });
+            test.equal(status.issue,none());
+            test.equal(status.at,last.end);
+            test.equal(value,n);
+        }
+        let first = _source("[" + digits + ", \n");
+        let next = _page_source(first,encoding.bytes("  " + digits + "]"));
+        let list = _bind_group(|advance| {
+            if advance { return ok(some(next)); }
+            ok(none())
+        },_bind_source(first,0),"list",false,~0,|is_key,index,member,child| {
+            _bind_scalar(_bind_fixed,child,"int").report
+        });
+        test.equal(list.issue,none());
+        test.equal(list.at,next.end);
+        let extra = _bind_close(|advance| {
+            if advance { return ok(some(next)); }
+            ok(none())
+        },first,1+text.byte_len(digits),93);
+        test.equal(extra,err(_unexpected(next,2,"trailing characters")));
+        let before = _source("[" + digits + ",{\"nested\":");
+        let after = _page_source(before,encoding.bytes("[" + digits + "]}]"));
+        test.equal(_bind_skip(|advance| { ok(some(after)) },before,0)?,after.end);
+        test.expect(is_err(_bind_skip(_bind_fixed,before,0)),"incomplete ignored value");
+        _bind_document(_source(raw),_bind_fixed,|root| {
+            _bind_scalar(_bind_fixed,root,"value").report
+        })?;
+        let invalid = _bind_document(_source(raw+"!"),_bind_fixed,|root| {
+            _bind_scalar(_bind_fixed,root,"value").report
+        });
+        test.expect(is_err(invalid),"trailing snapshot data");
+        let fail = _bind_document(_source(" \n"+digits),_bind_fixed,|root| {
+            _bind_scalar(_bind_fixed,root,"bool").report
+        });
+        let err(reason) = fail else { return err("unexpected boolean"); };
+        test.expect(text_contains(reason,"line 2 column " + int_text(text.byte_len(digits))),reason);
         ok(())
     })
 }

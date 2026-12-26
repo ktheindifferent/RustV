@@ -6,10 +6,16 @@ use self::record::{source as typed, tree as typed_tree, Unpack as Decode};
 #[cfg(feature = "serde-records")]
 use serde::de::DeserializeOwned as Decode;
 
+#[cfg(any(feature = "serde-records", feature = "full"))]
+#[path = "json_pages.rs"]
+mod pages;
+#[cfg(all(feature = "full", not(feature = "serde-records")))]
+pub(crate) use record::read_pages;
+
 #[cfg(feature = "serde-records")]
 #[path = "json_input.rs"]
 mod input;
-#[cfg(feature = "full")]
+#[cfg(all(feature = "full", feature = "serde-records"))]
 pub(crate) use input::read_pages;
 
 #[cfg(feature = "serde-records")]
