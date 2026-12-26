@@ -2243,6 +2243,16 @@ Unicode whitespace characters and their neighbors. The provider tests
 check request and response lengths, including the 16 MiB random byte
 limit at input 0.
 
+## Check partial host counters
+
+Run `python3 tools/contracts.py stdlib.host_counters --stage 2 --cases 384 --seed 1332137`.
+The [counter tests](../tests/contracts/stdlib/host_counters.rv) parse
+generated observations in memory. A missing swap total makes the free
+count unknown. A missing free count preserves the total. A CPU time
+sum of exactly the largest unsigned integer must succeed. Adding one
+more tick must fail. A malformed core identifier must preserve the
+model name while leaving the core count unknown.
+
 ## Check Linux pressure samples
 
 Run `python3 tools/contracts.py stdlib.pressure_scope --stage 2 --seed 1325137 --cases 768 --sdk-coverage --timeout 1200`.

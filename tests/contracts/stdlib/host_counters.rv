@@ -166,3 +166,30 @@ fn test_host_mach_clocks() -> result<unit> {
         ok(())
     })
 }
+
+fn test_host_partial_observations() -> result<unit> {
+    trials(|n| {
+        let k = n%8192+1;
+        let digits = int_text(k);
+        let fields = "MemTotal: "+digits+" kB\nMemFree: 0 kB\n";
+        let total = k*1024;
+        test.equal(_host_meminfo("header\n"+fields+"SwapTotal: "+digits+" kB"),
+            some((total,0,some(total),none())));
+        test.equal(_host_meminfo(fields+"SwapFree: "+digits+" kB"),
+            some((total,0,none(),none())));
+        test.equal(_host_meminfo("MemTotal: "+digits+" kB\nSwapFree: 0 kB"),none());
+        let ticks = "cpu "+int_text(MAX_INT-k)+" 0 0 0 0 0 0 ";
+        test.equal(_host_cpu(ticks+digits),some((MAX_INT,0,0,k)));
+        test.equal(_host_cpu(ticks+int_text(k+1)),none());
+        test.equal(_host_cpu(ticks+digits+"x"),none());
+        test.equal(_host_uptime(" \t\r\n"),none());
+        let header = "processor: "+digits+"\nmodel name:\t\nflags: ignored\nmalformed\n";
+        let tail = "model name: "+digits+"\nmodel name: later\nphysical id: 0\ncore id: "+digits;
+        test.equal(_host_topology(header+tail,some(1)),(some(digits),some(1)));
+        test.equal(_host_topology(header+tail+"x",some(1)),(some(digits),none()));
+        test.equal(_host_cores(some(k),some(k)),some(k));
+        test.equal(_host_cores(some(k),some(k-1)),none());
+        test.equal(_host_cores(none(),some(k)),none());
+        ok(())
+    })
+}

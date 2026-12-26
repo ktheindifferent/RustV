@@ -2586,6 +2586,12 @@ the temporary root supplied by the runner and compare the stored file
 before and after a rejected change. Test order can vary, so each case
 uses its own subdirectory.
 
+Run `python3 tools/contracts.py stdlib.host_counters --stage 2 --seed 1332137 --cases 384 --sdk-coverage --timeout 1200`.
+In `tests/contracts/stdlib/host_counters.rv`, `test_host_partial_observations`
+checks `core/system/host_counters.rv` with missing swap totals, a CPU
+tick sum of exactly `MAX_INT`, one extra tick and malformed core IDs.
+The first nonempty model name remains useful even without a core count.
+
 Run `python3 tools/contracts.py stdlib.sqlite stdlib.pressure_scope --stage 2 --cases 768 --seed 1325137 --sdk-coverage --timeout 1200`.
 Inspect **Direct source coverage** for `core/database/sqlite_policy.rv`
 and `core/system/pressure_scope.rv`. In `tests/contracts/stdlib/sqlite.rv`,
