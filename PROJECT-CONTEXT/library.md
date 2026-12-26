@@ -832,6 +832,12 @@ Make passes it through to each compiler command.
 single path on a worker. Preserve the final symlink, distinguish missing
 entries from errors and count whole elapsed seconds only for known
 non-future modification times. Keep all timestamp conversions checked.
+The directory reader and metadata package share `core/fs/entry_times.rv`.
+Pass the sign and both components of each native timestamp through
+`stdlib/entry_times.rs`. Subtract before truncating, even when both times
+precede 1970. Age remains independent of the formatter's year range.
+Run `python3 tools/contracts.py stdlib.directory_batch --stage 2` and
+compare native ages with `SystemTime` in the tests below.
 [The guide](../docs/api/file_metadata.md) includes `inspect.rv`. Run it with
 `rustv run inspect.rv -- notes.txt` before and after renaming the file.
 With no argument it inspects the current directory.

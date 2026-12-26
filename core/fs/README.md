@@ -33,6 +33,8 @@ Work with paths and files. Import with `use std fs;`.
 
 [`directory_batch.rv`](directory_batch.rv) checks batch sizes and regular file
 reads for the [directory reader](../../stdlib/packages/directory_reader/).
+It shares link classification and whole-second ages with the metadata package
+through [entry_times.rv](entry_times.rv).
 
 [`fs.rv`](fs.rv) [`file_identity.rv`](file_identity.rv) [`fs_lexical.rv`](fs_lexical.rv) [`fs_paths.rv`](fs_paths.rv) [`fs_read.rv`](fs_read.rv) [View all sources](.)
 

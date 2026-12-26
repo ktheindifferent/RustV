@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Both timestamp fields are the magnitude of a displacement from 1970.
+// Keep the sign separate to preserve the full native duration range.
+struct _EntryTime(bool before, int seconds, int nanos);
+
+// Whole seconds between two nonnegative magnitudes, borrowing one second
+// before truncating the difference. Reject a negative interval.
+fn _entry_difference(_EntryTime start, _EntryTime end) -> option<int> {
+    if end.seconds < start.seconds { return none(); }
+    let delta = end.seconds-start.seconds;
+    if end.nanos >= start.nanos { return some(delta); }
+    if delta == 0 { return none(); }
+    some(delta-1)
+}
+
+// A missing or future time has no age. When the interval spans the epoch,
+// add both magnitudes with the carry from the fractional seconds.
+fn _entry_age(option<_EntryTime> modified, _EntryTime now) -> option<int> {
+    let some(stamp) = modified else { return none(); };
+    if stamp.nanos >= 1000000000 || now.nanos >= 1000000000 { return none(); }
+    if stamp.before == now.before {
+        if stamp.before { return _entry_difference(now,stamp); }
+        return _entry_difference(stamp,now);
+    }
+    if now.before { return none(); }
+    if now.seconds > 18446744073709551615-stamp.seconds { return none(); }
+    let seconds = stamp.seconds+now.seconds;
+    if stamp.nanos+now.nanos < 1000000000 { return some(seconds); }
+    if seconds == 18446744073709551615 { return none(); }
+    some(seconds+1)
+}
+
+// Test link identity first, without following a directory link.
+fn _directory_kind(bool link, bool file, bool folder) -> text {
+    if link { return "symlink"; }
+    if file { return "file"; }
+    if folder { return "directory"; }
+    "other"
+}

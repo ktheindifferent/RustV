@@ -4,7 +4,7 @@ use rustv_std::prelude::TaskFuture;
 use std::fs;
 use std::io;
 use std::path::PathBuf;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::SystemTime;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Entry {
@@ -18,25 +18,16 @@ mod calendar {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/file_time.rs"));
 }
 
-// Keep the sign and both fields of a pre-epoch duration. The calendar
-// rejects out-of-range years before doing arithmetic on a host timestamp.
-fn utc(time: SystemTime) -> Option<String> {
-    let (before, delta) = match time.duration_since(UNIX_EPOCH) {
-        Ok(elapsed) => (false, elapsed),
-        Err(error) => (true, error.duration()),
-    };
-    calendar::rustv::rv__utc(before, delta.as_secs(), delta.subsec_nanos().into(), false)
-}
+use calendar::rustv;
+#[path = "../../entry_times.rs"]
+mod entry_times;
 
 fn times(modified: Option<SystemTime>, now: SystemTime) -> (Option<String>, Option<u64>) {
-    let Some(stamp) = modified else {
-        return (None, None);
-    };
-    let age = now
-        .duration_since(stamp)
-        .ok()
-        .map(|elapsed| elapsed.as_secs());
-    (utc(stamp), age)
+    let stamp = modified.map(entry_times::stamp);
+    let utc = stamp
+        .as_ref()
+        .and_then(|s| rustv::rv__utc(s.p_before, s.p_seconds, s.p_nanos, false));
+    (utc, rustv::rv__entry_age(stamp, entry_times::stamp(now)))
 }
 
 /// Return no entry for a missing path. Other failures are errors.
@@ -52,18 +43,14 @@ fn read_entry(path: PathBuf) -> Result<Option<Entry>, String> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error.to_string()),
     };
-    let kind = if metadata.file_type().is_symlink() {
-        "symlink"
-    } else if metadata.is_file() {
-        "file"
-    } else if metadata.is_dir() {
-        "directory"
-    } else {
-        "other"
-    };
+    let kind = rustv::rv__directory_kind(
+        metadata.file_type().is_symlink(),
+        metadata.is_file(),
+        metadata.is_dir(),
+    );
     let (p_modified_at, p_age_seconds) = times(metadata.modified().ok(), SystemTime::now());
     Ok(Some(Entry {
-        p_kind: kind.into(),
+        p_kind: kind,
         p_size: metadata.len(),
         p_modified_at,
         p_age_seconds,
@@ -73,7 +60,7 @@ fn read_entry(path: PathBuf) -> Result<Option<Entry>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
+    use std::time::{Duration, UNIX_EPOCH};
 
     #[test]
     fn age_truncates_after_subtraction_and_never_wraps() {
@@ -94,6 +81,24 @@ mod tests {
     }
 
     #[test]
+    fn age_agrees_with_the_platform_on_either_side_of_the_epoch() {
+        let mut samples = vec![UNIX_EPOCH];
+        for seconds in [0, 1, 60, 86_400, 1_000_000_000] {
+            for nanos in [1, 99, 100, 999_999, 500_000_000, 999_999_999] {
+                let offset = Duration::new(seconds, nanos);
+                samples.extend(UNIX_EPOCH.checked_add(offset));
+                samples.extend(UNIX_EPOCH.checked_sub(offset));
+            }
+        }
+        for &stamp in &samples {
+            for &now in &samples {
+                let expected = now.duration_since(stamp).ok().map(|d| d.as_secs());
+                assert_eq!(times(Some(stamp), now).1, expected, "{stamp:?} {now:?}");
+            }
+        }
+    }
+
+    #[test]
     fn pre_epoch_borrow_and_calendar_boundaries() {
         let render = |seconds, nanos| calendar::rustv::rv__utc(true, seconds, nanos, false);
         assert_eq!(
@@ -111,7 +116,7 @@ mod tests {
     #[test]
     fn dates_beyond_the_four_digit_year_range_are_omitted() {
         if let Some(stamp) = UNIX_EPOCH.checked_add(Duration::from_secs(253402300800)) {
-            assert_eq!(utc(stamp), None);
+            assert_eq!(times(Some(stamp), stamp), (None, Some(0)));
         }
     }
 

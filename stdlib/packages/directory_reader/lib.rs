@@ -8,6 +8,9 @@ use std::sync::{Arc, Mutex};
 
 include!(concat!(env!("RUSTV_CORE_DIR"), "/directory_batch.rs"));
 
+#[path = "../../entry_times.rs"]
+mod entry_times;
+
 #[derive(Clone)]
 pub struct Reader(Arc<Mutex<Option<ReadDir>>>);
 
@@ -40,7 +43,11 @@ pub struct Sample {
 }
 
 fn age(metadata: &Metadata) -> Option<u64> {
-    Some(metadata.modified().ok()?.elapsed().ok()?.as_secs())
+    let modified = entry_times::stamp(metadata.modified().ok()?);
+    rustv::rv__entry_age(
+        Some(modified),
+        entry_times::stamp(std::time::SystemTime::now()),
+    )
 }
 
 /// Open a shared, forward-only directory cursor. Clones share the same position.

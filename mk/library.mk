@@ -94,10 +94,15 @@ TOML_TREE_SOURCES := core/time/calendar.rv core/toml/toml_scalars.rv core/toml/t
     core/toml/toml_codec.rv
 TOML_SOURCES := $(TOML_TREE_SOURCES) core/runtime/record_adapter.rv core/toml/toml_records.rv
 build/toml.rs: $(TOML_SOURCES)
-build/file_time.rs: $(UTC_SOURCES) build/rustv0 $(GENERATOR_RULES)
-	$(call emit_source,build/rustv0 emit-sync $(UTC_SOURCES))
+FILE_TIME_SOURCES := $(UTC_SOURCES) core/fs/entry_times.rv
+DIRECTORY_SOURCES := core/fs/directory_batch.rv core/fs/entry_times.rv
+build/file_time.rs: $(FILE_TIME_SOURCES) build/rustv0 $(GENERATOR_RULES)
+	$(call emit_source,build/rustv0 emit-sync $(FILE_TIME_SOURCES))
 
-build/file_identity.rs build/tree_walk.rs build/directory_batch.rs: build/%.rs: core/fs/%.rv build/rustv0 $(GENERATOR_RULES)
+build/directory_batch.rs: $(DIRECTORY_SOURCES) build/rustv0 $(GENERATOR_RULES)
+	$(call emit_source,build/rustv0 emit-sync $(DIRECTORY_SOURCES))
+
+build/file_identity.rs build/tree_walk.rs: build/%.rs: core/fs/%.rv build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync $<)
 
 CLI_HELPERS := $(sort $(wildcard core/cli/cli_*.rv))

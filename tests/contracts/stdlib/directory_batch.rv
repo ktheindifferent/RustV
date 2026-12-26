@@ -68,3 +68,33 @@ fn test_directory_size_probe() -> result<unit> {
         ok(())
     })
 }
+
+fn test_entry_ages() -> result<unit> {
+    trials(|n| {
+        // Shift the origin by ten seconds so the oracle can subtract
+        // nonnegative counts of nanoseconds on either side of 1970.
+        let a = n%10000000000;
+        let b = (n/83)%10000000000;
+        for left in [false,true] {
+            for right in [false,true] {
+                let stamp = _EntryTime(left && a!=0,a/1000000000,a%1000000000);
+                let now = _EntryTime(right && b!=0,b/1000000000,b%1000000000);
+                let first = if left { 10000000000-a } else { 10000000000+a };
+                let last = if right { 10000000000-b } else { 10000000000+b };
+                let expected = if first<=last { some((last-first)/1000000000) } else { none() };
+                test.equal(_entry_age(some(stamp),now),expected);
+            }
+        }
+        let zero = _EntryTime(false,0,0);
+        let tiny = _EntryTime(false,0,1);
+        test.equal(_entry_age(none(),zero),none());
+        test.equal(_entry_difference(tiny,zero),none());
+        test.equal(_entry_difference(tiny,_EntryTime(false,1,0)),some(0));
+        test.equal(_entry_age(some(_EntryTime(true,0,999999999)),tiny),some(1));
+        test.equal(_entry_age(some(_EntryTime(true,MAX_INT,1)),zero),some(MAX_INT));
+        test.equal(_entry_age(some(_EntryTime(true,MAX_INT,999999999)),tiny),none());
+        test.equal(_entry_age(some(_EntryTime(true,MAX_INT,0)),_EntryTime(false,1,0)),none());
+        test.equal(_entry_age(some(zero),_EntryTime(false,0,1000000000)),none());
+        ok(())
+    })
+}

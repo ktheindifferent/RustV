@@ -393,13 +393,13 @@ check-bootstrap: compiler build/rustv2 build/sdl_slices.rs build/sound.rs build/
 	build/test-light-pass
 	build/rustv2 emit-module core/time/time.rv $(TIME_SOURCES) -o build/time-stage2.rs
 	cmp build/time.rs build/time-stage2.rs
-	build/rustv2 emit-sync $(UTC_SOURCES) -o build/file_time-stage2.rs
+	build/rustv2 emit-sync $(FILE_TIME_SOURCES) -o build/file_time-stage2.rs
 	cmp build/file_time.rs build/file_time-stage2.rs
 	build/rustv2 emit-sync core/fs/file_identity.rv -o build/file_identity-stage2.rs
 	cmp build/file_identity.rs build/file_identity-stage2.rs
 	build/rustv2 emit-sync core/fs/tree_walk.rv -o build/tree_walk-stage2.rs
 	cmp build/tree_walk.rs build/tree_walk-stage2.rs
-	build/rustv2 emit-sync core/fs/directory_batch.rv -o build/directory_batch-stage2.rs
+	build/rustv2 emit-sync $(DIRECTORY_SOURCES) -o build/directory_batch-stage2.rs
 	cmp build/directory_batch.rs build/directory_batch-stage2.rs
 	python3 tests/stages/calendar_time.py
 	python3 tests/stages/glob_paths.py

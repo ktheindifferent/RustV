@@ -140,25 +140,25 @@ def extend(pack, compiler, identity, packages, driver, work):
                 legacy_temporary(pack, flags, driver, target, work, lines)
             args.extend(["--extern", f"{dep}={library(pack, dep)}"])
         env = os.environ.copy()
-        if name == "file_metadata":
-            # This extension also works on 0.0.2 kits. Translate once with
-            # the installed host driver and share the source across targets.
-            calendar = work / "file_time.rs"
-            if not calendar.exists():
-                subprocess.run([driver, "emit-sync", ROOT / "core/time/calendar.rv",
-                                ROOT / "core/time/utc.rv", "-o", calendar], check=True)
-            env["RUSTV_CORE_DIR"] = str(work)
+        # Translate once with the installed driver, including 0.0.2, and
+        # share the source across targets. Keep the formatter out of readers.
         kernel = {
             "clock_metrics": "clock_state",
             "directory_reader": "directory_batch",
+            "file_metadata": "file_time",
             "pressure_metrics": "pressure_scope",
             "sqlite_store": "sqlite_policy",
         }.get(name)
         if kernel:
             generated = work / f"{kernel}.rs"
             if not generated.exists():
-                subprocess.run([driver, "emit-sync", sdk_packages.core_source(kernel),
-                                "-o", generated], check=True)
+                if kernel == "file_time":
+                    sources = sdk_packages.FILE_TIME_SOURCES
+                elif kernel == "directory_batch":
+                    sources = sdk_packages.DIRECTORY_SOURCES
+                else:
+                    sources = [sdk_packages.core_source(kernel)]
+                subprocess.run([driver, "emit-sync", *sources, "-o", generated], check=True)
             env["RUSTV_CORE_DIR"] = str(work)
         if name == "gzip":
             codec = work / "compression.rs"
