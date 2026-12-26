@@ -1515,7 +1515,12 @@ and `python3 tests/stages/borrowed_reads.py`, `python3 tests/stages/indexed_read
 and `python3 tests/stages/buffer_reads.py` for borrowed reads. Generated inputs
 in `tests/contracts/compiler/borrowed.rv` distinguish a token, its
 resolved local and a checked integer. Keep calls in the second argument
-on the snapshot path when they could change the receiver.
+on the snapshot path when they could change the receiver. Reproduce
+the empty-expression regression with `python3 tools/contracts.py compiler.borrowed --stage 2 --replay 0`.
+Both `compiler/reads.rv` and the stage 0 path in `bootstrap/reads.rs`
+need a nonempty expression for the temporary byte length fallback.
+The argument count comes from the checked call. A comma inside a
+nested call does not introduce a second argument.
 
 Run `python3 tools/contracts.py compiler.bounds compiler.calls --seed 265411 --cases 1024`
 to check method selection, parameter suggestions and `where` insertion

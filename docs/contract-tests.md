@@ -3075,6 +3075,15 @@ eight- and nine-field tuples and check every returned field. Use
 `python3 tests/stages/direct_calls.py` to verify which calls use a
 synchronous entry across all compiler stages.
 
+## Check byte lengths of temporary strings
+
+Run `python3 tools/contracts.py compiler.borrowed --stage 2 --replay 0`
+to exercise the [read helpers](../tests/contracts/compiler/borrowed.rv)
+with a missing expression, an extra argument and a valid nested call.
+The compiler can borrow a named field directly. For a temporary string
+it must evaluate the expression once. Run `python3 tests/stages/buffer_reads.py`
+to compare the emitted code and the result on all three stages.
+
 ## Check arguments beside enum variants
 
 Run `python3 tools/contracts.py compiler.reads --stage 2 --cases 1024 --seed 1131137`.

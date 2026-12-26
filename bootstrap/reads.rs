@@ -230,7 +230,7 @@ impl Reads<'_> {
             ("rv_text_join", 2) => return self.text_join(words),
             ("rustv_modules::text::rv_byte_len", 1) => {
                 return self.buffer_read(target, words)
-                    .or_else(|| Some(format!("(String::len(&({})) as u64)", args[0])));
+                    .or_else(|| (!args[0].is_empty()).then(|| format!("(String::len(&({})) as u64)", args[0])));
             }
             (
                 "rustv_modules::text::rv_char_count"
