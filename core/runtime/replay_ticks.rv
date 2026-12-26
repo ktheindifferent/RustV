@@ -1,0 +1,115 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A replay row can last many ticks. A live web sample is always the
+// first tick. The previous input includes changes made by the engine.
+type _KeyBits = (int,int);
+type _KeyIndex = map<text,int>;
+struct _InputNames(_KeyIndex keys, _KeyIndex buttons);
+struct _Edges(int down, int pressed, int released);
+struct _Tick(_InputStep sample, f32 dt, bool focused, f32 click_x, f32 click_y,
+    _Edges low, _Edges high, _KeyBits repeated, _Edges pad);
+
+// Keep the device's bit assignment, including gaps beyond the first word.
+fn _key_index(list<text> names) -> _KeyIndex {
+    let mut bits = map<text,int>();
+    for index, name in names { put(bits,name,index); }
+    bits
+}
+
+// Build the two lookup tables once per engine.
+fn _input_index(list<text> keys, list<text> buttons) -> _InputNames {
+    _InputNames(_key_index(keys),_key_index(buttons))
+}
+
+// The keyboard uses 128 bits. Invalid names are rejected at the boundary.
+fn _key_bits(_KeyIndex index, list<text> names) -> _KeyBits {
+    let mut low = 0;
+    let mut high = 0;
+    for name in names {
+        let some(bit) = map_get(index,name) else { continue; };
+        if bit < 64 { low |= 1 << bit; }
+        else if bit < 128 { high |= 1 << (bit - 64); }
+    }
+    (low,high)
+}
+
+// Keep a complete tap even when both edges fall within one update.
+fn _button_edges(int previous, int down, int pressed, int released) -> _Edges {
+    let begin = pressed | (down & ~previous);
+    _Edges(down,begin,released | ((previous | begin) & ~down))
+}
+
+// The legacy engine supplies the first 26 bits. Newer engines can also
+// supply virtual buttons and transitions between successive samples.
+fn _pad_edges(int previous, int buttons, int pressed, int released,
+              f32 x, f32 y, f32 left, f32 right) -> _Edges {
+    let mut down = buttons;
+    if left >= 0.5 { down |= 1 << 26; }
+    if right >= 0.5 { down |= 1 << 27; }
+    if y <= -0.55 { down |= 1 << 28; }
+    if y >= 0.55 { down |= 1 << 29; }
+    if x <= -0.55 { down |= 1 << 30; }
+    if x >= 0.55 { down |= 1 << 31; }
+    _button_edges(previous,down,pressed,released)
+}
+
+// Short recordings omit trailing axes at rest.
+fn _tick_axis(list<f32> axes, int index) -> f32 {
+    if index < list_len(axes) { axes[index] } else { 0.0 }
+}
+
+// Removing a controller releases all held buttons on the next tick.
+fn _tick_pad(_KeyIndex index, option<_InputPad> input, int previous, bool first) -> _Edges {
+    let some(pad) = input else { return _Edges(0,0,previous); };
+    let (down,_) = _key_bits(index,pad.buttons);
+    let (pressed,_) = if first { _key_bits(index,pad.pressed) } else { (0,0) };
+    let (released,_) = if first { _key_bits(index,pad.released) } else { (0,0) };
+    _pad_edges(previous,down,pressed,released,_tick_axis(pad.axes,0),
+        _tick_axis(pad.axes,1),_tick_axis(pad.axes,4),_tick_axis(pad.axes,5))
+}
+
+// A held contact keeps pressure and tilt but loses motion and the initial press.
+fn _held_contacts(list<_InputContact> points) -> list<_InputContact> {
+    let mut held = list<_InputContact>();
+    for point in points {
+        if point.released { continue; }
+        let mut next = point;
+        next.pressed = false;
+        next.dx = 0.0;
+        next.dy = 0.0;
+        push(held,next);
+    }
+    held
+}
+
+// Mouse edges are explicit. A tap without a stored location uses the cursor.
+fn _input_tick(_InputNames names, _InputStep sample, bool first, f32 default_dt,
+               _KeyBits previous, int buttons, (bool,bool,bool) pointer) -> _Tick {
+    let (lo,hi) = previous;
+    let (left,right,unfocused) = pointer;
+    let (down_l,down_h) = _key_bits(names.keys,sample.keys);
+    let (press_l,press_h) = if first { _key_bits(names.keys,sample.pressed) } else { (0,0) };
+    let (lift_l,lift_h) = if first { _key_bits(names.keys,sample.released) } else { (0,0) };
+    let repeated = if first { _key_bits(names.keys,sample.repeated) } else { (0,0) };
+    let pad = _tick_pad(names.buttons,sample.pad,buttons,first);
+    let dt = option_unwrap_or(sample.dt,default_dt);
+    let focused = option_unwrap_or(sample.focused,true);
+    let mut row = sample;
+    if !first {
+        row.dx = 0.0;
+        row.dy = 0.0;
+        row.wheel = 0.0;
+        row.payload = "";
+        row.contacts = _held_contacts(row.contacts);
+    }
+    row.left_pressed = (row.left && !left) || (first && row.left_pressed);
+    row.left_released = (!row.left && left) || (first && row.left_released);
+    row.right_pressed = (row.right && !right) || (first && row.right_pressed);
+    row.right_released = (!row.right && right) || (first && row.right_released);
+    row.focus_lost = (!focused && !unfocused) || (first && row.focus_lost);
+    row.focus_gained = (focused && unfocused) || (first && row.focus_gained);
+    row.clicked = first && row.clicked;
+    let cursor = (row.x,row.y);
+    let (x,y) = if row.clicked { option_unwrap_or(row.clicked_at,cursor) } else { cursor };
+    _Tick(row,dt,focused,x,y,_button_edges(lo,down_l,press_l,lift_l),
+        _button_edges(hi,down_h,press_h,lift_h),repeated,pad)
+}

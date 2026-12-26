@@ -789,3 +789,80 @@ fn test_worker_messages() -> result<unit> {
         ok(())
     })
 }
+
+// Exercise both keyboard words, a complete tap, moving contacts, focus
+// changes and a virtual controller on the first and repeated ticks.
+fn test_replay_tick_edges() -> result<unit> {
+    let keys = [for i in 0..128 { int_text(i) }];
+    let names = _input_index(keys,["South","East"]);
+    let input = _input_live(b"{\"contacts\":[{\"id\":1,\"dx\":-2,\"pressed\":true,\"pressure\":0.5},{\"id\":2,\"released\":true}]}",keys,[])?;
+    trials(|n| {
+        let mut row = input;
+        let lo = n%64;
+        let hi = draw(n,1)%64;
+        let low = 1 << lo;
+        let high = 1 << hi;
+        let extra = 1 << ((lo+1)%64);
+        row.keys = [int_text(lo),int_text(64+hi)];
+        row.pressed = [int_text((lo+1)%64)];
+        row.repeated = [int_text(64+hi)];
+        row.released = [int_text(64+hi)];
+        row.left = true;
+        row.right_pressed = true;
+        row.clicked = true;
+        row.focused = some(false);
+        row.clicked_at = some((3.0,4.0));
+        row.x = 10.0;
+        row.y = 20.0;
+        row.dx = 1.0;
+        row.dy = 2.0;
+        row.wheel = 3.0;
+        row.payload = "Δ";
+        row.pad = some(_InputPad([0.55,-0.55,0.0,0.0,0.5],["South"],["East"],[]));
+        let pad = 1 | (1 << 26) | (1 << 28) | (1 << 31);
+        let first = _input_tick(names,row,true,0.25,(0,high),0,(false,true,false));
+        let sample = first.sample;
+        test.equal((first.low.down,first.low.pressed,first.low.released),(low,low | extra,extra));
+        test.equal((first.high.down,first.high.pressed,first.high.released),(high,0,high));
+        test.equal(first.repeated,(0,high));
+        test.equal((first.pad.down,first.pad.pressed,first.pad.released),(pad,pad | 2,2));
+        test.equal((first.dt,first.click_x,first.click_y),(0.25,3.0,4.0));
+        test.expect(sample.left_pressed && sample.right_pressed && sample.right_released,"pointer transitions");
+        test.expect(!first.focused && sample.focus_lost && sample.clicked,"first focus and click");
+        test.equal(sample.payload,"Δ");
+        test.equal(list_len(sample.contacts),2);
+
+        row.dt = some(1.0);
+        let next = _input_tick(names,row,false,0.25,(low,high),pad,(true,false,true));
+        let held = next.sample;
+        test.equal((next.low.pressed,next.high.released,next.repeated),(0,0,(0,0)));
+        test.equal((next.pad.down,next.pad.pressed,next.pad.released),(pad,0,0));
+        test.equal((next.dt,next.click_x,next.click_y),(1.0,10.0,20.0));
+        test.expect(!held.left_pressed && !held.right_pressed && !held.right_released,"held buttons");
+        test.expect(!held.focus_lost && !held.clicked,"held focus and click");
+        test.equal((held.dx,held.dy,held.wheel,held.payload),(0.0,0.0,0.0,""));
+        test.equal(list_len(held.contacts),1);
+        let point = held.contacts[0];
+        test.equal((point.id,point.pressed,point.dx,point.pressure),(1,false,0.0,0.5));
+
+        let end = _input_tick(names,_input_empty(),true,0.5,(low,high),pad,(true,false,true));
+        test.equal((end.low.released,end.high.released,end.pad.released),(low,high,pad));
+        test.expect(end.sample.left_released && end.sample.focus_gained,"release and refocus");
+        ok(())
+    })
+}
+
+// Adjacent samples exercise the analog thresholds independently.
+fn test_virtual_pad_edges() -> result<unit> {
+    trials(|n| {
+        let previous = draw(n,6) & 0xffffffff;
+        let active = (1 << 27) | (1 << 29) | (1 << 30);
+        let current = _pad_edges(previous,0,0,0,-0.55,0.55,0.499999,0.5);
+        test.equal(current.down,active);
+        test.equal(current.pressed,active & ~previous);
+        test.equal(current.released,previous & ~active);
+        let neutral = _pad_edges(active,0,0,0,-0.549999,0.549999,0.0,0.499999);
+        test.equal((neutral.down,neutral.pressed,neutral.released),(0,0,active));
+        ok(())
+    })
+}

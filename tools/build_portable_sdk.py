@@ -198,7 +198,7 @@ def build_drivers(sdk, target, host, version, *, headless=False):
               "crate::unicode::shared::rustv")
     scanner = ("utf8_decode", "json_string", "json_path", "json_scan", "json_raw", "json_pages", "json_stream", "storage", "storage_list",
                "json_value", "decimal", "json_numbers", "json_parse", "json_typed", "json_access", "json_compact", "desktop_messages", "vault_json", "service_json",
-               "replay_input", "replay_schema", "replay_checks", "replay_output",
+               "replay_input", "replay_schema", "replay_checks", "replay_output", "replay_ticks",
                "storage_output", "worker_messages")
     translate("json_scan", [core_source(name) for name in scanner], "emit-sync", "--use-runtime",
               "crate::unicode::shared::rustv")

@@ -48,11 +48,8 @@ fn names(bits: u128, available: &[&str]) -> List<String> {
         .collect())
 }
 
-fn mask(names: &List<String>, available: &[&str]) -> u128 {
-    names.as_slice()
-        .iter()
-        .filter_map(|name| available.iter().position(|&s| s == name))
-        .fold(0, |bits, i| bits | (1 << i))
+fn keyboard(low: u64, high: u64) -> u128 {
+    u128::from(low) | (u128::from(high) << 64)
 }
 
 pub(super) fn capture(input: &rv_Input) -> Step {
@@ -103,55 +100,51 @@ pub(super) fn apply_step(
     buttons: u32,
     previous: &mut Previous,
 ) {
-    event.p_dt = step.p_dt.unwrap_or(default_dt);
-    event.down = mask(&step.p_keys, KEY_NAMES);
-    event.pressed = event.down & !keys;
-    event.repeated = if first { mask(&step.p_repeated, KEY_NAMES) } else { 0 };
-    event.released = keys & !event.down;
-    if first {
-        event.pressed |= mask(&step.p_pressed, KEY_NAMES);
-        event.released |= mask(&step.p_released, KEY_NAMES) | (event.pressed & !event.down);
-    }
+    let tick = replay_format::input::tick(
+        replay_format::input_index(), step.clone(), first, default_dt,
+        (keys as u64, (keys >> 64) as u64), buttons.into(),
+        (previous.left, previous.right, previous.unfocused),
+    );
+    let step = tick.p_sample;
+    event.p_dt = tick.p_dt;
+    event.down = keyboard(tick.p_low.p_down, tick.p_high.p_down);
+    event.pressed = keyboard(tick.p_low.p_pressed, tick.p_high.p_pressed);
+    event.repeated = keyboard(tick.p_repeated.0, tick.p_repeated.1);
+    event.released = keyboard(tick.p_low.p_released, tick.p_high.p_released);
     event.p_mouse_x = step.p_x;
     event.p_mouse_y = step.p_y;
-    event.p_mouse_dx = if first { step.p_dx } else { 0.0 };
-    event.p_mouse_dy = if first { step.p_dy } else { 0.0 };
-    event.p_wheel = if first { step.p_wheel } else { 0.0 };
-    event.p_text.clear();
-    if first {
-        event.p_text.push_str(&step.p_payload);
-    }
+    event.p_mouse_dx = step.p_dx;
+    event.p_mouse_dy = step.p_dy;
+    event.p_wheel = step.p_wheel;
+    event.p_text = step.p_payload;
     event.p_left = step.p_left;
     event.p_right = step.p_right;
-    event.p_left_pressed = step.p_left && !previous.left || first && step.p_left_pressed;
-    event.p_left_released = !step.p_left && previous.left || first && step.p_left_released;
-    event.p_right_pressed = step.p_right && !previous.right || first && step.p_right_pressed;
-    event.p_right_released = !step.p_right && previous.right || first && step.p_right_released;
-    event.p_focused = step.p_focused.unwrap_or(true);
-    event.p_focus_lost = !event.p_focused && !previous.unfocused || first && step.p_focus_lost;
-    event.p_focus_gained = event.p_focused && previous.unfocused || first && step.p_focus_gained;
-    event.p_clicked = first && step.p_clicked;
-    (event.p_click_x, event.p_click_y) = step
-        .p_clicked_at
-        .filter(|_| event.p_clicked)
-        .unwrap_or((step.p_x, step.p_y));
-    event.contacts = step.p_contacts.as_slice().iter().cloned().map(Contact::from)
-        .filter_map(|point| if first { Some(point) } else { point.held() })
-        .collect();
+    event.p_left_pressed = step.p_left_pressed;
+    event.p_left_released = step.p_left_released;
+    event.p_right_pressed = step.p_right_pressed;
+    event.p_right_released = step.p_right_released;
+    event.p_focused = tick.p_focused;
+    event.p_focus_lost = step.p_focus_lost;
+    event.p_focus_gained = step.p_focus_gained;
+    event.p_clicked = step.p_clicked;
+    event.p_click_x = tick.p_click_x;
+    event.p_click_y = tick.p_click_y;
+    event.contacts = step.p_contacts.into_vec().into_iter().map(Contact::from).collect();
     previous.left = step.p_left;
     previous.right = step.p_right;
-    previous.unfocused = !event.p_focused;
+    previous.unfocused = !tick.p_focused;
     event.p_gamepad = step.p_pad.is_some();
-    let mut pad = Gamepad::default();
-    if let Some(raw) = &step.p_pad {
-        pad.axes[..raw.p_axes.as_slice().len()].copy_from_slice(raw.p_axes.as_slice());
-        pad.down = mask(&raw.p_buttons, &BUTTONS) as u32;
-        if first {
-            pad.pressed = mask(&raw.p_pressed, &BUTTONS) as u32;
-            pad.released = mask(&raw.p_released, &BUTTONS) as u32;
-        }
+    let mut pad = Gamepad {
+        down: tick.p_pad.p_down as u32,
+        pressed: tick.p_pad.p_pressed as u32,
+        released: tick.p_pad.p_released as u32,
+        ..Gamepad::default()
+    };
+    if let Some(raw) = step.p_pad {
+        let axes = raw.p_axes.as_slice();
+        pad.axes[..axes.len()].copy_from_slice(axes);
     }
-    event.pad = pad.finish(buttons);
+    event.pad = pad;
 }
 
 impl Stream {

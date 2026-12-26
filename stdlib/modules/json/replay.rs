@@ -4,5 +4,7 @@ pub use crate::json_scan::rustv::{
     rv__InputContact as Contact, rv__InputPad as Pad, rv__InputStep as Step,
     rv__InputTape as Tape, rv__frame_record as record, rv__input_live as live,
     rv__input_empty as empty, rv__input_replay as read,
+    rv__InputNames as Names, rv__input_index as index,
+    rv__input_tick as tick, rv__pad_edges as pad_edges,
     RvList as List,
 };

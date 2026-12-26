@@ -52,29 +52,17 @@ impl Gamepad {
         pad.finish(previous)
     }
 
-    pub(super) fn finish(self, previous: u32) -> Self {
-        let mut pad = self;
-        // Engines with 26 buttons lack virtual triggers and stick directions.
-        // Preserve extra mid-tick edges when the newer engine supplies them.
-        let [x, y, _, _, left, right] = pad.axes;
-        for (offset, active) in [
-            left >= 0.5,
-            right >= 0.5,
-            y <= -0.55,
-            y >= 0.55,
-            x <= -0.55,
-            x >= 0.55,
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            if active {
-                pad.down |= 1 << (26 + offset);
-            }
-        }
-        pad.pressed |= pad.down & !previous;
-        pad.released |= (previous | pad.pressed) & !pad.down;
-        pad
+    #[cfg(not(target_arch = "wasm32"))]
+    fn finish(mut self, previous: u32) -> Self {
+        let [x, y, _, _, left, right] = self.axes;
+        let edges = super::replay_format::input::pad_edges(
+            previous.into(), self.down.into(), self.pressed.into(), self.released.into(),
+            x, y, left, right,
+        );
+        self.down = edges.p_down as u32;
+        self.pressed = edges.p_pressed as u32;
+        self.released = edges.p_released as u32;
+        self
     }
 
     fn button(bits: u32, name: &str) -> bool {

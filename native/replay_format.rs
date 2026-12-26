@@ -3,7 +3,7 @@
 //! has a distinct representation used by the engine's shared input state.
 #[cfg(target_arch = "wasm32")]
 use crate as rustv_modules;
-use rustv_modules::json::replay as input;
+pub(super) use rustv_modules::json::replay as input;
 pub use input::{List, Step, Tape};
 pub type Pad = input::Pad;
 
@@ -38,15 +38,12 @@ pub struct Contact {
     pub canceled: bool,
 }
 
-impl Contact {
-    pub fn held(&self) -> Option<Self> {
-        (!self.released).then_some(Self {
-            pressed: false,
-            dx: 0.0,
-            dy: 0.0,
-            ..*self
-        })
-    }
+pub(super) fn input_index() -> input::Names {
+    static INDEX: std::sync::OnceLock<input::Names> = std::sync::OnceLock::new();
+    INDEX.get_or_init(|| {
+        let (keys, buttons) = input_names();
+        input::index(keys, buttons)
+    }).clone()
 }
 
 fn input_names() -> (List<String>, List<String>) {
