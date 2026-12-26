@@ -33,6 +33,11 @@ def probe(sdk, work):
 for project in ("web", "web/console", "playground"):
     lock = tomllib.loads((ROOT / project / "Cargo.lock").read_text(encoding="utf-8"))
     excluded = {"serde_json", "itoa", "zmij"}
+    # serde_core lists the derive crate under an inactive target. Check
+    # the active feature edge instead of counting lockfile entries.
+    for package in lock["package"]:
+        if package["name"] == "serde":
+            assert "serde_derive" not in package["dependencies"], project
     if project == "playground":
         excluded.update({"memchr", "serde", "serde_core", "serde_derive"})
     assert not {p["name"] for p in lock["package"]} & excluded, project

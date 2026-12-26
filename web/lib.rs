@@ -21,10 +21,6 @@ pub async fn worker<T>(work: impl FnOnce() -> T) -> T {
 
 include!("../bootstrap/value_types.rs");
 pub use serde;
-rustv_value_types!(
-    list #[derive(serde::Serialize, serde::Deserialize)],
-    map #[derive(serde::Serialize)]
-);
 include!("../bootstrap/map_serde.rs");
 include!("../bootstrap/collections.rs");
 include!("../bootstrap/sets.rs");

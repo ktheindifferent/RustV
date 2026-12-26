@@ -293,7 +293,7 @@ numeric index to avoid constructing and comparing text keys. `toml.parse` and `j
 constructors in `stdlib/modules/json/record_nodes.rs` share scanner storage.
 Only typed TOML functions in `core/toml/toml_records.rv` use
 `core/runtime/record_adapter.rv`. Its implementation
-in `stdlib/modules/json/record_values.rs` adapts the compiler's Serde derives
+in `stdlib/modules/json/record_values.rs` uses the compiler's generated record visitors
 and reuses field paths from `json_events.rs`. The browser exposes
 dynamic values, documents and edits. Rust import still needs `toml` 1.x.
 The SDK lock no longer includes `toml_edit`, `nom` or `cexpr`.

@@ -96,8 +96,8 @@ def exercise(work, driver):
     run(work, *args)
     run(work, work / "call.exe")
     modules = [(work / (name + ".rs")).read_bytes() for name in ("owner", "child", "plain")]
-    assert all(b"rustv_value_types!" not in src for src in modules[1:])
-    assert b"rustv_value_types!" in modules[0]
+    assert all(b"pub struct RvList<" not in src for src in modules[1:])
+    assert b"pub struct RvList<" in modules[0]
     # Re-emission keeps the exact output and source map byte offsets.
     modified = (work / "plain.rs").stat().st_mtime_ns
     spans = emit("plain", "--source-map", "--use-root-runtime", "--for-cargo")

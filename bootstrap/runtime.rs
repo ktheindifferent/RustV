@@ -52,10 +52,6 @@ pub async fn rv_write_bytes(path: String, data: Arc<[u8]>) {
 }
 
 include!("value_types.rs");
-rustv_value_types!(
-    list #[cfg_attr(feature = "shared-runtime", derive(serde::Serialize, serde::Deserialize))],
-    map #[cfg_attr(feature = "shared-runtime", derive(serde::Serialize))]
-);
 #[cfg(feature = "shared-runtime")]
 include!("map_serde.rs");
 include!("collections.rs");

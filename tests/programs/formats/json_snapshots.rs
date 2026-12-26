@@ -178,10 +178,27 @@ async fn writers(file: PathBuf) {
     assert_eq!(text.get(), serde_json::to_string(&values).unwrap());
 }
 
+// Nested collection fields cross both host adapters. Keep the sorted
+// keys, set semantics and the box's single value on the wire.
+fn collections() {
+    use rustv_std::{RvBox, RvList, RvMap, RvSet};
+    type Items = RvList<RvMap<String, RvBox<RvSet<u32>>>>;
+    let raw = br#"[{"labels":[9,3,9],"flags":[1]},[["key",[4,3]]]]"#;
+    let want = br#"[{"flags":[1],"labels":[3,9]},{"key":[3,4]}]"#;
+    let value: Items = serde_json::from_slice(raw).unwrap();
+    let mut actual = Vec::new();
+    rustv_modules::json::write_message(&mut actual, &value).unwrap();
+    assert_eq!(actual, want);
+    let value: Items = rustv_modules::json::read_message(raw).unwrap();
+    assert_eq!(serde_json::to_vec(&value).unwrap(), want);
+    assert!(rustv_modules::json::read_message::<Items>(br#"[{"x":[-1]}]"#).is_err());
+}
+
 mod record_wire;
 mod replay_json;
 
 fn main() {
+    collections();
     record_wire::check();
     replay_json::check();
     rustv_std::block_on(readers("record.zst".into()));

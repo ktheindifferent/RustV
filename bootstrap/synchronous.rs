@@ -55,7 +55,6 @@ fn support(export: bool) -> String {
         // part of the prelude. Import traits without binding their names.
         "use std::convert::{TryFrom as _, TryInto as _};\n",
         include_str!("value_types.rs"),
-        "rustv_value_types!(list, map);\n",
         // Match the native prelude. Import helpers by glob so a user
         // function or record can take precedence in the enclosing module.
         if export {
