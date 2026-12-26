@@ -167,7 +167,39 @@ fn test_tensor_invalid_inputs() -> result<unit> {
         is_ok(t.conv2d(t.filled([1, 1, 1, 1], 1f64)?, t.filled([1, 1, 1, 1], 1f64)?, 1, ~0)) {
         return err("invalid arithmetic or operator dimensions");
     }
-    ok(())
+    trials(|n| {
+        let height = 1 + n%6;
+        let width = 1 + draw(n,0)%7;
+        let cells = [for i in 0..height*width { math.real(i) }];
+        let table = t.create([height,width],cells)?;
+        let missing = cells[..list_len(cells)-1];
+        for wrong in [missing,[..cells,0f64]] {
+            test.equal(t.create([height,width],wrong),err("tensor shape does not match data"));
+        }
+        let last = width-1;
+        let columns = t.gather(table,1,[last,0,last])?;
+        let mut expected = list<f64>();
+        for i in 0..height {
+            for j in [last,0,last] { push(expected,math.real(i*width+j)); }
+        }
+        test.equal(columns,t.create([height,3],expected)?);
+        for invalid in [width,width+n%256,MAX_INT] {
+            test.equal(t.gather(table,1,[last,invalid,0]),err("gather index outside shape"));
+        }
+        test.equal(t.gather(table,MAX_INT,[0]),err("invalid gather axis"));
+        let extra = 1 + draw(n,1)%4;
+        let wrong = t.filled([width+extra,1],1f64)?;
+        test.equal(t.matmul(table,wrong),err("matmul inner dimensions differ"));
+        let sums = t.matmul(table,t.filled([width,1],1f64)?)?;
+        for i in 0..height {
+            // Sum consecutive integers in each row independently.
+            let total = width*(2*i*width+width-1)/2;
+            test.equal(t.at(sums,[i,0]),some(math.real(total)));
+            test.equal(t.at(sums,[i,1]),none());
+        }
+        test.equal(t.data(table),cells);
+        ok(())
+    })
 }
 
 fn test_tensor_random_rows() -> result<unit> {
@@ -194,6 +226,10 @@ fn test_tensor_random_rows() -> result<unit> {
         let k = t.from_rows([[2f64, 1f64]])?;
         let scale = t.broadcast(k, [rows, 2])?;
         let b = t.multiply(a, k)?;
+        let factors = [for pos in 0..rows*2 { if pos%2 == 0 { 2f64 } else { 1f64 } }];
+        test.equal(t.data(scale),factors);
+        test.equal(t.data(b),[for pos in 0..rows*2 { values[pos]*factors[pos] }]);
+        test.equal(t.data(t.filled([rows,2],values[0])?),[values[0];rows*2]);
         test.equal(t.divide(b, scale)?, a);
         test.equal(t.subtract(t.add(a, scale)?, k)?, a);
         test.equal(t.map_values(a, |v| v + v)?, t.add(a, a)?);
@@ -441,6 +477,17 @@ fn test_tensor_output_bounds() -> result<unit> {
     let pixel = t.filled([1,1,1,1],1f64)?;
     test.expect(is_err(t.conv2d(pixel,pixel,1,2048)),"padded image exceeds output limit");
     trials(|n| {
+        let padding = n%5;
+        let span = 2*padding+1;
+        let image = t.conv2d(pixel,pixel,1,padding)?;
+        test.equal(t.shape(image),[1,span,span,1]);
+        for i,amount in t.data(image) {
+            test.equal(amount,if i == span*padding+padding { 1f64 } else { 0f64 });
+        }
+        // A one-pixel input with this padding would expand to at
+        // least 4097 by 4097. Reject it before allocating the result.
+        test.equal(t.conv2d(pixel,pixel,1,2048+n%4096),err("tensor exceeds 16777216 elements"));
+        test.expect(is_err(t.conv2d(pixel,pixel,1,MAX_INT)),"padding overflow");
         let rank = n % 33;
         let value = math.real(n & 255);
         let dims = [1;rank];

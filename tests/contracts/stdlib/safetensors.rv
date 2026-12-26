@@ -122,7 +122,28 @@ fn test_safetensors_reject_invalid() -> result<unit> {
         let bad = "{\"x\":{\"dtype\":\"U8\",\"shape\":[" + dims + "],\"data_offsets\":[0,1]}}";
         if is_ok(st.parse(st_header(bad, b"x"))) { return err("malformed dimension"); }
     }
-    ok(())
+    trials(|n| {
+        let name = "item/" + int_text(n);
+        let width = 1 + draw(n,0)%32;
+        let data = sample_bytes(n,width);
+        let valid = st.Source(name,"U8",[width],data);
+        let archive = st.build([valid],meta)?;
+        let parsed = st.parse(archive)?;
+        if st.raw(parsed,name)? != data { return err("valid U8 payload changed"); }
+        st_failure(st.build([valid,valid],meta),"duplicate tensor name")?;
+        for wrong in [data[..width-1],buf.concat(data,b"x")] {
+            let changed = st.Source(name,"U8",[width],wrong);
+            st_failure(st.build([changed],meta),"shape and byte range disagree")?;
+        }
+        // The directory is unchanged when a trailing payload byte is
+        // added or lost. The entire file must still be accounted for.
+        st_failure(st.parse(archive[..buf.len(archive)-1]),"unindexed or missing tensor data")?;
+        st_failure(st.parse(buf.concat(archive,b"x")),"unindexed or missing tensor data")?;
+        let digits = int_text(width);
+        let header = "{\"x\":{\"dtype\":\"U8\",\"shape\":[" + digits +
+            "],\"data_offsets\":[0," + int_text(width+1) + "]}}";
+        st_failure(st.parse(st_header(header,data)),"shape and byte range disagree")
+    })
 }
 
 fn test_safetensors_generated_archive() -> result<unit> {

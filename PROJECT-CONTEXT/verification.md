@@ -658,6 +658,15 @@ Replay input `0` includes the maximum finite extrapolation in either
 direction. At that scale even binary64 rounds `1 - t` to `-t`, so
 `core/tween/tween.rv` returns the common finite endpoint directly.
 
+For the 96 reviewed model and statistics checks, run the 16 suites in
+[the contract guide](../docs/contract-tests.md#review-model-and-statistics-checks).
+In `test_autodiff_graph_limits`, repeated inputs count separately toward
+both the 256-edge limit and the derivative. Keep the 255-byte name constant
+in size while varying the mix of ASCII and two-byte characters. In
+`test_autodiff_mask_and_detach`, the duplicated path doubles the output,
+but only the attached path contributes to the input gradient. Powers of
+two make the expected scales exact even just below probability one.
+
 For gradients and model files, run
 `python3 tools/contracts.py stdlib.autodiff stdlib.safetensors --seed 49204 --cases 1024`.
 The clipping reference uses a 3-4-5 triangle. Compute rounding inputs from

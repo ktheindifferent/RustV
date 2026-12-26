@@ -3,6 +3,8 @@ use std autodiff as ad;
 use std tensor as t;
 use std math;
 use std safetensors;
+use std test;
+use std text;
 
 fn ad_values(list<int> dims, int seed) -> result<t.Tensor> {
     let mut count = 1;
@@ -567,4 +569,76 @@ fn test_autodiff_spatial() -> result<unit> {
     let feed = map["x"=>ad_values([1,2,2,8],17)?];
     ad_check(tiles,feed,"mean",["x"])?;
     ad_check(tiles,feed,"back",["x"])
+}
+
+// Keep every input nonzero, so a mask can be read back from the
+// forward pass independently of the generator used by dropout.
+fn test_autodiff_mask_and_detach() -> result<unit> {
+    trials(|n| {
+        let count = 1 + n%31;
+        let x = t.create([count],[for i in 0..count { math.real(i+1) }])?;
+        let seed = t.create([count],[for i in 0..count { math.real(count-i) }])?;
+        let inputs = map["x" => x];
+        let root = ad.graph(["x"])?;
+        let invalid = [math.from_bits64(0x7ff8000000000001),1f64,-1f64,
+                       math.from_bits64(0x7ff0000000000000),math.from_bits64(0x8000000000000001)];
+        for bad in invalid {
+            test.expect(is_err(ad.dropout(root,"keep","x",bad)),"out of range probability");
+        }
+        let index = draw(n,0)%5;
+        let probability = [0f64,0.5f64,0.75f64,0.875f64,math.from_bits64(0x3fefffffffffffff)][index];
+        let scale = [1f64,2f64,4f64,8f64,9007199254740992f64][index];
+        let mut plan = ad.dropout(root,"kept","x",probability)?;
+        plan = ad.detach(plan,"copy","kept")?;
+        plan = ad.add(plan,"both","kept","copy")?;
+        test.equal(ad.output(ad.run(plan,inputs,"kept")?),x);
+        let pass = ad.train(plan,inputs,"both",n)?;
+        test.expect(pass == ad.train(plan,inputs,"both",n)?,"changed mask at same seed");
+        let kept = ad.value(pass,"kept")?;
+        test.equal(ad.value(pass,"copy")?,kept);
+        test.equal(t.shape(kept),[count]);
+        let out = t.data(ad.output(pass));
+        let gradients = ad.backward(pass,seed)?;
+        test.equal(ad.gradient(gradients,"copy")?,seed);
+        test.equal(ad.gradient(gradients,"kept")?,seed);
+        let dx = t.data(ad.gradient(gradients,"x")?);
+        test.equal((list_len(dx),list_len(out)),(count,count));
+        for i,value in t.data(kept) {
+            let factor = if value == 0f64 { 0f64 } else { scale };
+            if index == 0 { test.equal(factor,1f64); }
+            test.equal(value,math.real(i+1)*factor);
+            test.equal(out[i],value*2f64);
+            test.equal(dx[i],math.real(count-i)*factor);
+        }
+        test.expect(is_err(ad.backward(pass,t.filled([count+1],1f64)?)),"oversized seed");
+        test.equal(ad.value(pass,"x")?,x);
+        ok(())
+    })
+}
+
+// A name is measured in UTF-8 bytes. Repeated source names still
+// count individually toward the fan-in and the gradient sum.
+fn test_autodiff_graph_limits() -> result<unit> {
+    trials(|n| {
+        let pairs = n%128;
+        let name = text.repeat("é",pairs) + text.repeat("x",255-2*pairs);
+        let plan = ad.graph([name])?;
+        test.expect(is_err(ad.graph([name,name])),"duplicate input");
+        test.expect(is_err(ad.graph([name + "x"])),"long input");
+        test.expect(is_err(ad.detach(plan,name,name)),"duplicate node");
+        test.expect(is_err(ad.detach(plan,name+"x",name)),"long node");
+        test.expect(is_err(ad.concat(plan,"out",[],0)),"empty input list");
+        test.expect(is_err(ad.concat(plan,"out",[name;257+n%16],0)),"oversized input list");
+        test.expect(is_err(ad.concat(plan,"out",[name],MAX_INT)),"axis limit");
+        let count = if n%4 == 0 { 256 } else { 1+draw(n,0)%16 };
+        let joined = ad.concat(plan,"out",[name;count],0)?;
+        let value = math.real(n%251);
+        let input = t.create([1],[value])?;
+        let pass = ad.run(joined,map[name => input],"out")?;
+        test.equal(ad.output(pass),t.filled([count],value)?);
+        let grads = ad.backward(pass,t.filled([count],1f64)?)?;
+        test.equal(ad.gradient(grads,name)?,t.filled([1],math.real(count))?);
+        test.expect(is_err(ad.run(plan,map[name => input],"out")),"earlier graph mutated");
+        ok(())
+    })
 }

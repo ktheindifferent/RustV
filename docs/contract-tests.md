@@ -953,6 +953,30 @@ a short final batch. The tests assemble model and optimizer records
 from little-endian words. They check signed zero, invalid moments,
 nonfinite values, counter exhaustion and the 8,192-byte packing boundary.
 
+### Review model and statistics checks
+
+The following run covers 254 public functions across seven modules. The
+[graph checks](../tests/contracts/stdlib/autodiff.rv) repeat a seeded
+dropout pass and compare the retained values and gradients with the
+expected scale. A second test joins up to 256 copies of a single input
+and checks that each copy contributes exactly once to its derivative.
+The [network tests](../tests/contracts/stdlib/neural.rv) check that a
+checkpoint taken before the first update restores the original model.
+
+```sh
+python3 tools/contracts.py stdlib.autodiff stdlib.matrix stdlib.neural \
+    stdlib.quantized stdlib.recurrent stdlib.spatial stdlib.stats \
+    stdlib.stats_columns stdlib.stats_inputs stdlib.stats_series \
+    stdlib.tensor stdlib.tensor_quantized stdlib.tensor_views \
+    stdlib.tensor_sparse stdlib.transformer stdlib.safetensors \
+    --stage 2 --seed 1262137 --cases 256 --sdk-coverage --timeout 1200 \
+    --report build/contracts/models.json
+for module in autodiff matrix neural safetensors stats tensor transformer
+do
+    build/contracts/test-lab --verify-checks "stdlib.$module" build/contracts/models.json
+done
+```
+
 Run `python3 tools/contracts.py stdlib.tensor --cases 2048` for generated
 tensor checks. The [tests](../tests/contracts/stdlib/tensor.rv) compare
 batched products with individual dot products, check image borders and
