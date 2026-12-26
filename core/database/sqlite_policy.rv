@@ -116,3 +116,50 @@ fn _sql_row(int count, int limit) -> result<unit> {
     if count >= limit { return err("SQLite result exceeds row limit"); }
     ok(())
 }
+
+// Check the prepared statement before asking SQLite to prepare any tail.
+// A parse error on the tail must not hide a wrong kind of first statement.
+fn _sql_statement(bool reading, bool readonly, int columns, mut fn() -> result<bool> extra) -> result<unit> {
+    if reading {
+        if !readonly || columns == 0 || extra()? { return err("expected one read-only query"); }
+    } else {
+        if readonly || columns != 0 || extra()? { return err("expected one write without a result set"); }
+    }
+    ok(())
+}
+
+// Snapshot rows are objects. Identical keys would silently discard a cell.
+// Keep the spelling and order reported by the prepared statement.
+fn _sql_columns(list<text> names) -> result<list<text>> {
+    let mut seen = set<text>();
+    for name in names {
+        if set_contains(seen,name) { return err("use unique column names"); }
+        set_insert(seen,name);
+    }
+    ok(names)
+}
+
+enum _SqlStep { End, Row(option<int>) }
+
+// Probe once beyond a full page to distinguish an exact fit from overflow.
+// At that boundary the cursor must not decode any columns. Only charge the
+// comma after finding another row, so an exact byte limit can still hit EOF.
+fn _sql_scan(int max_rows, int max_bytes, mut fn(bool,int) -> result<_SqlStep> fetch) -> result<unit> {
+    let mut remaining = _sql_bytes(max_bytes,some(2))?;
+    let mut count = 0;
+    let mut more = true;
+    while more {
+        let room = _sql_row(count,max_rows);
+        let step = fetch(is_ok(room),remaining)?;
+        match step {
+            _SqlStep::End { more = false; }
+            _SqlStep::Row(size) {
+                room?;
+                if count > 0 { remaining = _sql_bytes(remaining,some(1))?; }
+                remaining = _sql_bytes(remaining,size)?;
+                count += 1;
+            }
+        }
+    }
+    ok(())
+}

@@ -5,9 +5,8 @@
 
 use rusqlite::{
     config::DbConfig,
-    fallible_iterator::FallibleIterator,
     hooks::{AuthContext, Authorization},
-    params_from_iter, Batch, Connection, OpenFlags,
+    params_from_iter, Connection, OpenFlags,
 };
 use rustv_modules::json::Value;
 use rustv_std::{prelude::TaskFuture, worker, RvList};
@@ -58,12 +57,7 @@ fn statement<'a>(
     remaining: &mut u64,
 ) -> StoreResult<rusqlite::Statement<'a>> {
     *remaining = policy::rv__sql_charge(*remaining, sql.len() as u64)?;
-    let mut batch = Batch::new(db, sql);
-    let item = batch.next()?.ok_or("empty SQL statement")?;
-    if item.readonly() || item.column_count() != 0 || batch.next()?.is_some() {
-        return Err("expected one write without a result set".into());
-    }
-    Ok(item)
+    Ok(binding::statement(db, sql, false)?)
 }
 
 fn connect(path: &Path) -> StoreResult<Connection> {

@@ -3,8 +3,7 @@
 //! A single read transaction on an existing SQLite file, off the async executor.
 
 use rusqlite::{
-    config::DbConfig, fallible_iterator::FallibleIterator, hooks::AuthContext, params_from_iter,
-    types::ValueRef, Batch, Connection, OpenFlags,
+    config::DbConfig, hooks::AuthContext, params_from_iter, types::ValueRef, Connection, OpenFlags,
 };
 use rustv_modules::json::Value;
 use rustv_std::{prelude::TaskFuture, worker, RvList};
@@ -71,38 +70,36 @@ fn read(
     };
     let application_id = header("application_id")?;
     let user_version = header("user_version")?;
-    let mut batch = Batch::new(&transaction, &sql);
-    let mut statement = batch.next()?.ok_or("expected one query")?;
-    if !statement.readonly() || statement.column_count() == 0 || batch.next()?.is_some() {
-        return Err("expected one read-only query".into());
-    }
-    let names: Vec<_> = statement.column_names().map(str::to_owned).collect();
-    if names.iter().collect::<std::collections::HashSet<_>>().len() != names.len() {
-        return Err("use unique column names".into());
-    }
+    let mut statement = binding::statement(&transaction, &sql, true)?;
+    let names = statement.column_names().map(str::to_owned).collect();
+    let names = policy::rv__sql_columns(policy::RvList::new(names))?.into_vec();
     let bindings = parameters
         .elements()
         .map(|v| binding::parameter(v, None))
         .collect::<Result<Vec<_>, _>>()?;
     let mut cursor = statement.query(params_from_iter(bindings))?;
     let mut rows = Vec::new();
-    // Count the encoded array, including brackets, commas and JSON escapes.
-    let mut remaining = policy::rv__sql_bytes(max_bytes, Some(2))?;
-    while let Some(row) = cursor.next()? {
-        policy::rv__sql_row(rows.len() as u64, max_rows)?;
+    policy::rv__sql_scan(max_rows, max_bytes, |room, remaining| {
+        use policy::rv__SqlStep as Step;
+        let Some(row) = cursor.next().map_err(|e| e.to_string())? else {
+            return Ok(Step::v_End);
+        };
+        if !room {
+            return Ok(Step::v_Row(None));
+        }
         let mut object = BTreeMap::new();
         for (index, key) in names.iter().enumerate() {
-            let raw = row.get_ref(index)?;
+            let raw = row.get_ref(index).map_err(|e| e.to_string())?;
             if let ValueRef::Text(bytes) = raw {
                 policy::rv__sql_bytes(remaining, Some(bytes.len() as u64))?;
             }
-            object.insert(key.clone(), cell(raw)?);
+            object.insert(key.clone(), cell(raw).map_err(|e| e.to_string())?);
         }
         let value = Value::from(object);
-        let budget = policy::rv__sql_bytes(remaining, Some(u64::from(!rows.is_empty())))?;
-        remaining = policy::rv__sql_bytes(budget, value.compact_len(budget))?;
+        let size = value.compact_len(remaining);
         rows.push(value);
-    }
+        Ok(Step::v_Row(size))
+    })?;
     drop(cursor);
     drop(statement);
     transaction.commit()?;

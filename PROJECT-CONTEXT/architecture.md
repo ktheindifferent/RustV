@@ -615,6 +615,11 @@ parameters. See the [guide](../docs/api/sqlite_store.md) for the limits.
 
 `core/database/sqlite_policy.rv` checks scalar bindings, permissions in each
 transaction phase, the two header fields and byte and row budgets.
+It checks the first statement before requesting a second, rejects duplicate
+column names and drives the snapshot cursor. At the row limit, the host
+reports only whether the cursor reached EOF. It must not decode more cells.
+The first two bytes pay for both brackets. Charge a comma only after
+finding the next row, so an exact fit succeeds.
 `stdlib/sqlite.rs` maps callbacks and borrowed scalar views into that policy.
 Keep string allocation after the byte check. The packages own the database
 connection, prepared statements, lock and rollback. Run
@@ -625,7 +630,6 @@ Both packages use `rustv_modules::json::Value`. Keep `sqlite_store`
 on the scalar accessors and integer conversion available in 0.0.2 so
 package-only upgrades still work. `sqlite` uses `Value::compact_len`
 to count encoded row bytes with the same RustV code as `json.encode`.
-Charge both array brackets up front and a comma before each later row.
 Test the exact cutoff with escaped strings and multibyte column names
 in `tests/library/sqlite_snapshot.py`.
 

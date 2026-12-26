@@ -2,8 +2,10 @@
 //! Translate SDK values and SQLite callback arguments. The generated
 //! module owns the common acceptance rules for both packages.
 use rusqlite::{
+    fallible_iterator::FallibleIterator,
     hooks::{AuthAction, AuthContext, Authorization},
     types::Value as SqlValue,
+    Batch, Connection, Statement,
 };
 use rustv_modules::json::Value;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -12,6 +14,26 @@ include!(concat!(env!("RUSTV_CORE_DIR"), "/sqlite_policy.rs"));
 
 pub(super) use rustv::rv__SqlMode as Mode;
 use rustv::{rv__SqlAction as Action, rv__SqlArgument as Argument, rv__SqlValue as Input};
+
+pub(super) fn statement<'a>(
+    db: &'a Connection,
+    sql: &str,
+    reading: bool,
+) -> Result<Statement<'a>, String> {
+    let mut batch = Batch::new(db, sql);
+    let item = batch.next().map_err(|e| e.to_string())?.ok_or(if reading {
+        "expected one query"
+    } else {
+        "empty SQL statement"
+    })?;
+    rustv::rv__sql_statement(reading, item.readonly(), item.column_count() as u64, || {
+        batch
+            .next()
+            .map(|next| next.is_some())
+            .map_err(|e| e.to_string())
+    })?;
+    Ok(item)
+}
 
 pub(super) fn parameter(value: Value, budget: Option<&mut u64>) -> Result<SqlValue, String> {
     let text = value.as_str();

@@ -103,6 +103,10 @@ def exercise(driver, root):
     # Exercise the last legal sizes against SQLite itself. Parameter ?128
     # allocates every preceding slot and the false predicate preserves rows.
     idle = change("UPDATE samples SET value=?128 WHERE 0", *([0] * 128), rows=0)
+    harmless = change("UPDATE samples SET value=0 WHERE 0; -- no second write", rows=0)
+    assert run(harmless)["changes"] == [0]
+    run(INCREMENT, change("DELETE FROM samples; SELECT ("), reject=True)
+    assert rows() == original
     assert run(idle)["changes"] == [0]
     empty_change = change("UPDATE samples SET value=0 WHERE 0", rows=0)
     assert run(*([empty_change] * 512))["changes"] == [0] * 512

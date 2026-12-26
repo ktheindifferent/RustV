@@ -81,3 +81,64 @@ fn test_sqlite_authorizer() -> result<unit> {
     }
     ok(())
 }
+
+fn test_sqlite_statements() -> result<unit> {
+    trials(|n| {
+        let read = n%2 == 0;
+        let readonly = (n/2)%2 == 0;
+        let columns = (n/4)%4;
+        let more = (n/16)%2 == 0;
+        let valid = read == readonly && (columns > 0) == read;
+        let mut checked = false;
+        let outcome = _sql_statement(read,readonly,columns,|| {
+            checked = true;
+            ok(more)
+        });
+        test.equal(checked,valid);
+        test.equal(is_ok(outcome),valid && !more);
+        let size = if read { 1 } else { 0 };
+        test.equal(_sql_statement(read,read,size,|| err("tail")),err("tail"));
+        let key = "雪"+int_text(n);
+        let names = ["x","X","",key];
+        test.equal(_sql_columns(names),ok(names));
+        test.equal(_sql_columns([key,"z",key]),err("use unique column names"));
+        ok(())
+    })
+}
+
+fn test_sqlite_page() -> result<unit> {
+    trials(|n| {
+        let rows = n%6;
+        let width = 2+(n/6)%20;
+        let commas = if rows == 0 { 0 } else { rows-1 };
+        let exact = 2+rows*width+commas;
+        let mut calls = 0;
+        let mut decoded = 0;
+        _sql_scan(rows,exact,|room,budget| {
+            calls += 1;
+            if calls > rows {
+                test.expect(!room && budget == 0,"probe without decoding");
+                return ok(_SqlStep::End);
+            }
+            test.expect(room && budget >= width,"row fits");
+            decoded += 1;
+            ok(_SqlStep::Row(some(width)))
+        })?;
+        test.equal(calls,rows+1);
+        test.equal(decoded,rows);
+        let mut seen = 0;
+        let short = _sql_scan(rows,exact-1,|room,budget| {
+            seen += 1;
+            if seen > rows { return ok(_SqlStep::End); }
+            ok(_SqlStep::Row(some(width)))
+        });
+        test.equal(short,err("SQLite result exceeds byte limit"));
+        test.equal(seen,rows);
+        test.equal(_sql_scan(0,2,|room,budget| ok(_SqlStep::Row(none()))),
+            err("SQLite result exceeds row limit"));
+        test.equal(_sql_scan(1,2,|room,budget| ok(_SqlStep::Row(none()))),
+            err("SQLite result exceeds byte limit"));
+        test.equal(_sql_scan(rows,exact,|room,budget| err("cursor")),err("cursor"));
+        ok(())
+    })
+}

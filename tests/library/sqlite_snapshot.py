@@ -41,6 +41,12 @@ def exercise(driver, directory):
     sql = "SELECT label,value FROM samples WHERE label=?1"
     assert query(sql, ["O'Brien"]) == [{"label": "O'Brien", "value": 12}]
     assert query(sql, ["absent"], rows=0, size=2) == []
+    assert query('SELECT 1 AS x, 2 AS X, 3 AS "雪"; -- no second query') == [
+        {"x": 1, "X": 2, "雪": 3}
+    ]
+    query('SELECT 1 AS "雪", 2 AS "雪" WHERE 0', reject=True)
+    query("SELECT 1; SELECT (", reject=True)
+    query("SELECT 1", rows=0, size=2, reject=True)
     assert query("SELECT ?1 AS n,?2 AS f,?3 AS b,?4 AS r", [None, False, True, -0.5]) == [
         {"n": None, "f": 0, "b": 1, "r": -0.5}
     ]
