@@ -581,6 +581,10 @@ from `mk/library.mk` and `tools/build_portable_sdk.py`. Without this flag
 a user translation never receives catalog aliases. The RustV renderer
 `render_sdk_alias` in `compiler/records.rv` forwards generic names without
 bounds or defaults. The seed in `bootstrap/synchronous.rs` must agree.
+`tools/target_matrix.py` reads both bare entries and explicit adapters.
+Check `python3 tools/target_matrix.py` after changing the macro syntax,
+then run `python3 tests/stages/module_targets.py` to compare the synchronous
+labels in the generated inventory against all three compiler stages.
 Run `make build/rustv2 build/collections.rs`, then compare the output of
 `build/rustv2 emit-module --sdk-module collections core/collections/collections.rv -o build/stage-collections.rs`
 with `build/collections.rs`. Refresh all signatures with

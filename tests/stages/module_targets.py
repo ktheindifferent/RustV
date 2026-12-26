@@ -91,6 +91,8 @@ def emitted(output, expected):
 guide = (ROOT / "docs/embedded.md").read_text(encoding="utf-8")
 table = guide.split("| Task | Available imports |", 1)[1].split("\n\n", 1)[0]
 documented = sorted(re.findall(r"\(api/(\w+)\.md", table))
+capabilities = (ROOT / "bootstrap/capabilities.api").read_text(encoding="utf-8")
+sync_labels = sorted(re.findall(r"^std\t(\w+)\t..S..\t", capabilities, re.M))
 web = (ROOT / "web/lib.rs").read_text(encoding="utf-8")
 # The runner routes console or Lantern entry points outside use std.
 exports = sorted(set(re.findall(r"^pub mod (\w+)", web, re.M)) - {"prelude", "lantern", "runner"})
@@ -106,6 +108,7 @@ with TemporaryDirectory(prefix="RustV module inventories ") as tmp:
         for key, options in (("native", []), ("synchronous", ["--sync"]), ("compiledWeb", ["--web"])):
             actual = command(stage, "--modules", *options).splitlines()
             assert actual == profiles[key] == sorted(set(actual)), (stage, key)
+        assert profiles["synchronous"] == sync_labels, (stage, "stale synchronous target labels")
         imports = Counter(profiles["synchronous"])
         links = Counter(documented)
         assert imports == links, (

@@ -58,7 +58,9 @@ def generate(api, worker):
     graphics = standard(portable, "const GRAPHICS:", "];")
     compiled = standard(web, "const MODULES:", "];")
     embedded = standard(sync, "fn supports(name:", "\n        }")
-    embedded |= standard(sync, "embedded_modules! {", "\n}", r'(?m)^\s*"([a-z_]+)"\s*=>')
+    # Bare entries request generated type aliases. Entries with an
+    # explicit adapter use the same synchronous import route.
+    embedded |= standard(sync, "embedded_modules! {", "\n}", r'(?m)^[ \t]*"([a-z_]+)"(?=[ \t]*(?:,|=>|$))')
     available = set(worker["calls"])
     available.update(i["name"] for i in api if i["module"] == "core" and i["name"] not in worker["nativeCore"])
     browser = {call.split(".")[0] for call in available if "." in call}
