@@ -1007,6 +1007,12 @@ extrema unchanged. A column with an overflowing sum or variance must
 report an error while numeric and retain the original fields if it
 later widens to text or bytes.
 
+Use `test_stats_worker_batches` to check summaries of 1,023, 1,024 and
+1,025 rows with five selected columns. The results must preserve the
+order of repeated selections, and an overflow in the last column
+must produce the same error for one worker and for several. Run on
+a host with two or more available CPUs to exercise parallel batches.
+
 The [sample tests](../tests/contracts/stdlib/stats_inputs.rv) vary the
 payload of a nonfinite value, move large readings through a window
 and check the result after they leave. Replay `0` to recover a single

@@ -751,7 +751,7 @@ Replay input `0` includes the maximum finite extrapolation in either
 direction. At that scale even binary64 rounds `1 - t` to `-t`, so
 `core/tween/tween.rv` returns the common finite endpoint directly.
 
-For the 96 reviewed model and statistics checks, run the 16 suites in
+For the 97 reviewed model and statistics checks, run the 16 suites in
 [the contract guide](../docs/contract-tests.md#review-model-and-statistics-checks).
 In `test_autodiff_graph_limits`, repeated inputs count separately toward
 both the 256-edge limit and the derivative. Keep the 255-byte name constant
@@ -832,6 +832,11 @@ For small `core/stats/stats_fields.rv` examples, store half units with a bias of
 20 and derive population variance from unordered pair distances. Check
 both direct updates and merges. A numeric overflow must stop a numerical
 summary but must leave the raw byte extrema available for later text.
+Run `python3 tools/contracts.py stdlib.stats_columns --stage 2 --cases 256 --seed 1331137 --sdk-coverage --timeout 1200`
+on a host with at least two available CPUs to reach the parallel path in
+`core/stats/stats_table.rv`. The five selections in `test_stats_worker_batches`
+leave a final batch of one at width two. Compare the error with a serial
+read of the same table. One CPU exercises the serial fallback.
 
 Run `python3 tools/contracts.py language.ranges language.formatting --stage 2 --seed 3482130 --cases 2048`
 for endpoint order, inclusive maxima and formatted output. Reference

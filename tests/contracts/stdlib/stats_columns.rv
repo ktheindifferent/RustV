@@ -347,3 +347,44 @@ fn test_stats_overflow_then_text() -> result<unit> {
         ok(())
     })
 }
+
+// Five selected columns force a partial final batch with two workers.
+// Preserve selection order and retain the caller's table after either
+// a successful summary or an overflowing column in a later batch.
+fn test_stats_worker_batches() -> result<unit> {
+    trials(|n| {
+        let rows = 1023+n%3;
+        let amount = 1+draw(n,0)%9999;
+        let item = encoding.bytes(int_text(amount));
+        let invalid = n%7 == 0;
+        let jobs = [2,3,0,MAX_INT][(n/3)%4];
+        let order = [2,0,2,0,1];
+        let table = s.table(order,false,false,false)?;
+        let word = if invalid { b"1e300" } else { b"17" };
+        let last = if invalid { b"-1e300" } else { b"17" };
+        let row = [item,word,b"3"];
+        s.accumulate(table,[row;rows-1])?;
+        s.accumulate(table,[[item,last,b"3"]])?;
+        let outcome = s.describe(table,jobs);
+        if invalid {
+            let err(reason) = outcome else { return err("missing worker error"); };
+            test.expect(reason != "","empty error");
+            let err(serial) = s.describe(table,1) else { return err("lost worker error"); };
+            test.equal(reason,serial);
+        } else {
+            let columns = outcome?;
+            test.equal(list_len(columns),5);
+            let values = [amount,17,3];
+            for i,index in order {
+                let column = columns[i];
+                let value = values[index];
+                test.equal((column.kind,column.count,column.missing),("integer",rows,0));
+                test.equal(column.sum,some(int_text(rows*value)));
+                test.equal(column.mean,some(math.real(value)));
+                test.equal(column.variance,some(0f64));
+            }
+            test.equal(s.describe(table,1)?[4].count,rows);
+        }
+        ok(())
+    })
+}
