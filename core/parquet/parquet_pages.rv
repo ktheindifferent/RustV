@@ -4,6 +4,7 @@
 // Keep the same bounds on both sides of a round trip. Leave room for
 // level streams and length prefixes alongside a 256 MiB repository row.
 use std bytes as buf;
+use std text;
 
 const _PAGE_VALUES = 16777216;
 
@@ -70,4 +71,30 @@ fn _page_header(bytes data) -> result<_Head> {
     let defs = _size(entry,3,5)?;
     let reps = _size(entry,4,5)?;
     ok(_Head(tag,after,stored,plain,count,codec,reps,defs,0,0,true,0,0))
+}
+
+// Probe a small prefix first, then grow only for incomplete metadata.
+// The file callback starts each read at the original page position.
+fn _probe_header(int remaining, mut fn(int) -> result<bytes> read) -> result<_Head> {
+    let cap = if remaining < 16777216 { remaining } else { 16777216 };
+    let mut size = if cap < 128 { cap } else { 128 };
+    loop {
+        let data = read(size)?;
+        if buf.len(data) != size { return err("failed to fill whole buffer"); }
+        match _page_header(data) {
+            ok(head) {
+                if head.header + head.stored > remaining {
+                    return err("page exceeds Parquet column");
+                }
+                return ok(head);
+            }
+            err(message) {
+                if size >= cap { return err(message); }
+                if !text.starts_with(message,"truncated") && message != "invalid Thrift collection size" {
+                    return err(message);
+                }
+                size = if size*4 < cap { size*4 } else { cap };
+            }
+        }
+    }
 }

@@ -53,31 +53,26 @@ use super::{
 };
 use std::io::Cursor;
 
-// Start with a small header read. Rewind to the declared boundary before
-// reading the body, including when the header contains large statistics.
-fn header(file: &mut File, pos: u64, remaining: u64) -> Result<Head, Failure> {
-    let max = remaining.min(16 * 1024 * 1024) as usize;
-    let mut size = max.min(128);
-    loop {
-        file.seek(SeekFrom::Start(pos))?;
-        let mut raw = vec![0; size];
-        file.read_exact(&mut raw)?;
-        match block_on(super::rv__page_header(Arc::from(raw))) {
-            Ok(head) => {
-                if head.p_header + head.p_stored > remaining {
-                    return Err("page exceeds Parquet column".into());
-                }
-                return Ok(head);
-            }
-            Err(e)
-                if size < max
-                    && (e.starts_with("truncated") || e == "invalid Thrift collection size") =>
-            {
-                size = (size * 4).min(max);
-            }
-            Err(e) => return Err(e.into()),
-        }
+// Every probe borrows the same open file and starts at the same byte.
+struct Probe<'a> {
+    file: &'a mut File,
+    pos: u64,
+}
+
+impl rustv_std::RvAction<(u64,), Result<Arc<[u8]>, String>> for Probe<'_> {
+    async fn rv_invoke(&mut self, (size,): (u64,)) -> Result<Arc<[u8]>, String> {
+        let mut raw = Vec::new();
+        raw.try_reserve_exact(size as usize).map_err(|e| e.to_string())?;
+        self.file.seek(SeekFrom::Start(self.pos)).map_err(|e| e.to_string())?;
+        rustv_modules::io::read_prefix(&mut *self.file, size, &mut raw)
+            .map_err(|e| e.to_string())?;
+        Ok(raw.into())
     }
+}
+
+fn header(file: &mut File, pos: u64, remaining: u64) -> Result<Head, Failure> {
+    let mut input = Probe { file, pos };
+    Ok(block_on(super::rv__probe_header(remaining, &mut input))?)
 }
 
 #[derive(Default)]

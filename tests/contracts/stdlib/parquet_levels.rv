@@ -3,6 +3,7 @@ use std binary;
 use std bytes as buf;
 use std encoding as enc;
 use std test;
+use std text;
 
 // Read individual bits without sharing the decoder's byte-at-a-time
 // logic. Legacy streams put the first bit at the top of each byte.
@@ -212,6 +213,46 @@ fn test_parquet_footer_windows() -> result<unit> {
         test.equal(_footer_window(~0,b"par1",trailer),err("invalid Parquet file signature"));
         test.equal(_footer_window(max+12,b"PAR1",hex"0000000850415231"),ok((4,max)));
         test.equal(_footer_window(~0,b"PAR1",hex"0100000850415231"),err("invalid Parquet footer length"));
+        ok(())
+    })
+}
+
+fn test_parquet_header_probes() -> result<unit> {
+    trials(|n| {
+        let count = n%1000+1;
+        let base = page_bound_header(count,0,0,0,0,0,0)?;
+        let mut padding = b"12345678";
+        for _ in 0..6 { padding = buf.concat(padding,padding); }
+        let data = buf.join([base[..buf.len(base)-1],hex"18",
+            binary.pack_varint(buf.len(padding)),padding,hex"00"],b"");
+        let length = buf.len(data);
+        let mut requests = list<int>();
+        let head = _probe_header(length,|size| {
+            push(requests,size);
+            ok(data[..size])
+        })?;
+        test.equal(requests,[128,512,length]);
+        test.equal((head.header,head.count),(length,count));
+        let err(short) = _probe_header(length-1,|size| ok(data[..size]))
+            else { return err("accepted clipped metadata"); };
+        test.expect(text.starts_with(short,"truncated"),"wrong clipped header error");
+        let err(changed) = _probe_header(length,|_| ok(b""))
+            else { return err("accepted short file read"); };
+        test.equal(changed,"failed to fill whole buffer");
+        let err(source) = _probe_header(n,|_| err("read failed"))
+            else { return err("ignored file error"); };
+        test.equal(source,"read failed");
+        let wider = page_bound_header(count,1,1,0,0,0,0)?;
+        let err(outside) = _probe_header(buf.len(wider),|_| ok(wider))
+            else { return err("page body crosses column"); };
+        test.equal(outside,"page exceeds Parquet column");
+        let mut attempts = 0;
+        let err(issue) = _probe_header(~0,|size| {
+            attempts += 1;
+            ok(buf.concat(hex"00",data[1..size]))
+        }) else { return err("accepted empty header"); };
+        test.equal(attempts,1);
+        test.expect(issue!="","missing header error");
         ok(())
     })
 }
