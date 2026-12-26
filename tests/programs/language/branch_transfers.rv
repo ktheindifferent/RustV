@@ -42,6 +42,49 @@ fn capture(text captured) -> text {
     run_twice(|| if true { wrap(captured) } else { captured })
 }
 
+fn unpack(option<text> packet) -> text {
+    let (first,second) = match packet {
+        some(s) { (s,"?") }
+        none() { ("","!") }
+    };
+    let mut out = first;
+    if second == "?" { out = out+"<"; }
+    out+second
+}
+
+fn observed(option<text> prior) -> text {
+    let part = match prior {
+        some(s) { s }
+        none() { "" }
+    };
+    if part == "" { return option_unwrap_or(prior,"empty"); }
+    part
+}
+
+fn guarded_again(option<text> original) -> text {
+    match original {
+        some(s) if original == some("a") { s }
+        _ { option_unwrap_or(original,"-") }
+    }
+}
+
+fn repeat_match(option<text> saved) -> text {
+    let mut out = "";
+    for i in 0..2 {
+        let later = saved;
+        let line = match saved { some(s) { s } none() { "" } };
+        let last = match later { some(v) { v } none() { "-" } };
+        out = out + line + last;
+    }
+    out
+}
+
+fn kept(option<text> captured_packet) -> text {
+    run_twice(|| {
+        match captured_packet { some(s) { s } none() { "-" } }
+    })
+}
+
 fn main() -> result<unit> {
     if guarded(ok("abc"))? != "abc" || guarded(ok("def"))? != "[def]" ||
        guarded(err("bad")) != err("bad") { return err("guard"); }
@@ -53,6 +96,11 @@ fn main() -> result<unit> {
     if nested("a",true) != "[a0]a0[a1]a1[a2]a2" ||
        nested("a",false) != "[a]a0[a]a1[a]a2" { return err("nested"); }
     if capture("again") != "[again][again]" { return err("closure"); }
+    if unpack(some("row")) != "row<?" || unpack(none()) != "!" ||
+       observed(none()) != "empty" || observed(some("prev")) != "prev" ||
+       guarded_again(some("a")) != "a" || guarded_again(some("b")) != "b" ||
+       repeat_match(some("s")) != "ssss" || repeat_match(none()) != "--" ||
+       kept(some("v")) != "vv" { return err("match subject"); }
     print("branch transfers ok");
     ok(())
 }

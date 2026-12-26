@@ -121,6 +121,47 @@ pub(super) fn rebind_argument(words: Arc<Vec<String>>, first: usize) -> Option<u
     found.filter(|_| word(pos) == ";")
 }
 
+pub(super) fn final_match(words: Arc<Vec<String>>, first: usize) -> Option<usize> {
+    if first >= words.len() { return None; }
+    let token = |i: usize| words.get(i).map(String::as_str);
+    let name = |s: &str| s.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_');
+    let mut pos = first;
+    if token(pos)? == "let" {
+        pos += 1;
+        if token(pos)? == "mut" { pos += 1; }
+        if token(pos)? == "(" {
+            pos += 1;
+            while token(pos)? != ")" {
+                if pos - first >= 24 || !name(token(pos)?) { return None; }
+                pos += 1;
+                if token(pos)? != "," { break; }
+                pos += 1;
+            }
+            if token(pos)? != ")" { return None; }
+        } else if !name(token(pos)?) {
+            return None;
+        }
+        if token(pos + 1)? != "=" { return None; }
+        pos += 2;
+    }
+    if token(pos)? != "match" || token(pos + 2)? != "{" { return None; }
+    let input = pos + 1;
+    let subject = token(input)?;
+    if !name(subject) { return None; }
+    let mut depth = 1;
+    for i in pos + 3..=input + 384 {
+        match token(i)? {
+            word if word == subject => return None,
+            "{" => depth += 1,
+            "}" if depth == 0 => return Some(input),
+            "}" => depth -= 1,
+            "@{" | "spawn" | "fn" | "|" => return None,
+            _ => (),
+        }
+    }
+    None
+}
+
 pub(super) fn final_input(words: Arc<Vec<String>>, first: usize, block: usize) -> Option<usize> {
     if first >= words.len() { return None; }
     let word = |i: usize| words.get(i).map(String::as_str);
@@ -758,6 +799,7 @@ fn transfer_bounds() {
         let empty = Arc::new(Vec::new());
         assert_eq!(rebind_argument(empty.clone(), start), None);
         assert_eq!(return_end(empty.clone(), start, false, |_| true), 0);
+        assert_eq!(final_match(empty.clone(), start), None);
         assert_eq!(final_input(empty.clone(), start, 0), None);
         assert_eq!(local_list(empty, start, start), None);
         assert_eq!(local_list(Arc::new(vec!["x".into()]), 0, start), None);

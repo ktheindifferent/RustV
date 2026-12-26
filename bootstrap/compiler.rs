@@ -2415,6 +2415,11 @@ mod scanner {
         (pos != 0).then_some(pos)
     }
 
+    pub fn final_match(words: Arc<Vec<String>>, first: usize) -> Option<usize> {
+        let pos = rv_final_match(RvList(words), first as u64) as usize;
+        (pos != 0).then_some(pos)
+    }
+
     pub fn final_input(words: Arc<Vec<String>>, first: usize, block: usize) -> Option<usize> {
         let pos = rv_final_input(RvList(words), first as u64, block as u64) as usize;
         (pos != 0).then_some(pos)

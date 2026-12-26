@@ -285,3 +285,49 @@ fn final_read(list<text> tokens, int first, int end, int block, int declared) ->
     }
     true
 }
+
+// A complete match subject can be consumed when it is no longer needed.
+// Only consider statement heads and direct initializers. Walk balanced
+// arms and the remaining block, including guards and fallback paths.
+// The caller checks ownership and the resolved declaration's block.
+fn final_match(list<text> tokens, int first) -> int {
+    let count = list_len(tokens);
+    if first >= count { return 0; }
+    let mut pos = first;
+    if tokens[pos] == "let" {
+        pos += 1;
+        if type_token(tokens,pos) == "mut" { pos += 1; }
+        if type_token(tokens,pos) == "(" {
+            pos += 1;
+            while pos < count && tokens[pos] != ")" {
+                if pos-first >= 24 || !letter(text_byte_at(tokens[pos],0)) { return 0; }
+                pos += 1;
+                if type_token(tokens,pos) != "," { break; }
+                pos += 1;
+            }
+            if type_token(tokens,pos) != ")" { return 0; }
+        } else if !letter(text_byte_at(type_token(tokens,pos),0)) { return 0; }
+        if type_token(tokens,pos+1) != "=" { return 0; }
+        pos += 2;
+    }
+    if pos+2 >= count || tokens[pos] != "match" || tokens[pos+2] != "{" { return 0; }
+    let input = pos+1;
+    let name = tokens[input];
+    if !letter(text_byte_at(name,0)) { return 0; }
+    pos += 3;
+    let mut depth = 1;
+    while pos < count && pos-input <= 384 {
+        if tokens[pos] == name { return 0; }
+        match tokens[pos] {
+            "{" { depth += 1; }
+            "}" {
+                if depth == 0 { return input; }
+                depth -= 1;
+            }
+            "@{" | "spawn" | "fn" | "|" { return 0; }
+            _ {}
+        }
+        pos += 1;
+    }
+    0
+}

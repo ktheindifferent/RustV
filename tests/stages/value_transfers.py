@@ -78,6 +78,10 @@ with TemporaryDirectory(prefix="RustV value transfer ") as folder:
         code, = set(emitted(driver, source, mode) for driver in STAGES)
         # The guard borrows the payload until the selected arm owns it.
         # Locals from an enclosing block still need their snapshots.
+        for name in ("packet", "input", "row", "later"):
+            assert f"match p_{name} " in code, (mode, name)
+        for name in ("saved", "prior", "original", "captured_packet"):
+            assert f"match Clone::clone(&p_{name})" in code, (mode, name)
         for fragment in ("rv_wrap(Clone::clone(&p_payload))", "Result::Ok(p_payload)",
                          "rv_wrap(p_other)", "Result::Err(p_problem)",
                          "rv_wrap(Clone::clone(&p_item))", ",p_item,)",

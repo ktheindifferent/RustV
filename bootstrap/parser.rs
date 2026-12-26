@@ -3304,7 +3304,15 @@ impl Parser {
                 !scope.bindings.contains_key(name)
                     && self.standard.contains(self.aliases.get(name).map_or(name, String::as_str))
             });
-            if !explicit && scope.return_end == 0 {
+            if matches!(input, [word, ..] if word == "match" || word == "let") {
+                scope.transfer = syntax::final_match(self.words.all.clone(), start).filter(|&pos| {
+                    scope.bindings.lookup(&self.words.all[pos]).is_some_and(|local| {
+                        local.declared >= scope.return_block
+                            && matches!(local.binding, Some(Binding::Immutable | Binding::Mutable))
+                    })
+                });
+            }
+            if !explicit && scope.return_end == 0 && scope.transfer.is_none() {
                 let write = matches!(input, [name, open, ..] if open == "(" && Mutation::named(name).is_some());
                 let binding = self.at("let") && input.get(1).is_some_and(|name| {
                     let i = if name == "mut" { 4 } else { 3 };

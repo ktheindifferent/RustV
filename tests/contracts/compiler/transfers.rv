@@ -206,3 +206,46 @@ fn test_compiler_final_read() -> result<unit> {
         ok(())
     })
 }
+
+fn test_compiler_match_input() -> result<unit> {
+    trials(|n| {
+        let name = "subject"+int_text(n);
+        let pad = [";";n%9];
+        let first = list_len(pad);
+        let arms = ["{","some","(","v",")","if","ready","{","v","}","none","(",")","{","0","}","}"];
+        let ends = [";","if","flag","{","done","(",")",";","}","}"];
+        for prefix in [[],["let","result","="],["let","mut","x","="],
+                       ["let","(","x",",","y",")","="],["let","mut","(","x",",",")","="]] {
+            let start = [..pad,..prefix,"match",name];
+            let input = list_len(start)-1;
+            let stream = [..start,..arms,..ends];
+            test.equal(final_match(stream,first),input);
+            test.equal(final_match(stream,MAX_INT),0);
+            for end in first..list_len(stream) {
+                test.equal(final_match(stream[..end],first),0);
+            }
+            for i in input+2..list_len(stream) {
+                test.equal(final_match([..stream[..i],name,..stream[i..]],first),0);
+            }
+            for extra in ["@{","spawn","fn","|",name,"{"] {
+                test.equal(final_match([..start,..arms,extra,..ends],first),0);
+            }
+            for after in [".","(","[","+"] {
+                test.equal(final_match([..start,after,..arms,..ends],first),0);
+            }
+        }
+        for size in [381,382,383,384] {
+            let body = ["match",name,"{","}",..[";";size],"}"];
+            test.equal(final_match(body,0),if size == 381 { 1 } else { 0 });
+        }
+        let mut wide = ["let","("];
+        for i in 0..15 { list_extend(wide,["x",","]); }
+        for start in [["let","1","="],["let","(","a",",","3",")","="],["let","(","a","="],
+                      ["let","mut","value",":"],[..wide,")","="],["use"]] {
+            test.equal(final_match([..start,"match",name,..arms,"}"],0),0);
+        }
+        test.equal(final_match(["match","7",..arms,"}"],0),0);
+        test.equal(final_match(["match",name,"("],0),0);
+        ok(())
+    })
+}
