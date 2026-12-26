@@ -111,7 +111,34 @@ fn test_modbus_limits() -> result<unit> {
     let mut changed = read;
     changed.count = ~0;
     test.expect(is_err(bus.request(changed)) && is_err(bus.reply(changed,[1])),"mutated query");
-    ok(())
+    trials(|n| {
+        let bits = (n&1)==0;
+        let table = if bits { bus.Table::Coils } else { bus.Table::Holding };
+        let width = if bits { 2000 } else { 125 };
+        let count = 1+draw(n,0)%width;
+        let start = 65536-count;
+        let query = bus.read(table,start,count)?;
+        let pdu = bus.request(query)?;
+        let code = if bits { 1 } else { 3 };
+        test.equal(pdu,modbus_octets([code,start/256,start%256,count/256,count%256])?);
+        test.equal(bus.parse_request(pdu),ok(query));
+        test.expect(is_err(bus.read(table,start+1,count)),"read crosses register space");
+        test.expect(is_err(bus.read(table,MAX_INT-n%16,17)),"read wraps");
+        let mut short = pdu;
+        short[3] = 0;
+        short[4] = 0;
+        test.expect(is_err(bus.parse_request(short)),"zero count on wire");
+        test.expect(is_err(bus.parse_request(pdu[..draw(n,1)%5])),"truncated request");
+        let amount = 1+draw(n,2)%32;
+        let max = if bits { 1 } else { 65535 };
+        let mut items = [max;amount];
+        let valid = bus.write_many(table,65536-amount,items)?;
+        test.equal(bus.parse_request(bus.request(valid)?),ok(valid));
+        test.expect(is_err(bus.write_many(table,65537-amount,items)),"write crosses register space");
+        items[draw(n,3)%amount] = max+1;
+        test.expect(is_err(bus.write_many(table,0,items)),"out of range element");
+        ok(())
+    })
 }
 
 fn test_modbus_transports() -> result<unit> {

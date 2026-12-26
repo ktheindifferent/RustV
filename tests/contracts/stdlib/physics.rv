@@ -260,7 +260,25 @@ fn test_physics_rejections() -> result<unit> {
     if is_ok(ph_run(fast,1)) { return err("silently exhausted motion budget"); }
     b.friction = nan;
     if is_ok(p.update(w,b)) || is_ok(p.contact(b,static_body)) { return err("invalid material"); }
-    ok(())
+    trials(|n| {
+        let id = 2+n%4094;
+        let other = p.disc(id,ph_xy(5f64,0f64),0.25f64,1f64)?;
+        let added = p.insert(w,other)?;
+        let tie = p.Joint(n,1,id,z,z,3f64,60f64,1f64);
+        let linked = p.connect(added,tie)?;
+        if is_ok(p.insert(added,other)) || is_ok(p.connect(w,tie)) ||
+            is_ok(p.connect(linked,tie)) || p.joints(linked) != [tie] ||
+            p.body(added,id) != some(other) || is_some(p.body(w,id)) {
+            return err("duplicate body, missing endpoint or duplicate joint");
+        }
+        let too_long = math.from_bits64(0x3fd0000000000001+draw(n,0)%1024);
+        if is_ok(p.advance(linked,too_long)) || is_ok(p.advance(linked,-too_long)) ||
+            p.ticks(p.advance(w,0.25f64)?) != 30 || p.ticks(w) != 0 ||
+            list_len(p.bodies(w)) != 2 || list_len(p.joints(added)) != 0 {
+            return err("quarter second limit or previous world changed");
+        }
+        ok(())
+    })
 }
 
 // A radial sweep against a box has a closed form in local coordinates.

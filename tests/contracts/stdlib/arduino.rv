@@ -114,7 +114,28 @@ fn test_arduino_flash_and_ram() -> result<unit> {
         is_ok(a.compile(a.Board::Duemilanove168, code + "let last = true; } fn cycle(){}")) {
         return err("static and stack storage overlap");
     }
-    ok(())
+    trials(|n| {
+        let target = [a.Board::Uno,a.Board::Nano,a.Board::Duemilanove168,a.Board::Mega2560][n%4];
+        let flash = [32256,30720,14336,253952][n%4];
+        let ram = [2048,2048,1024,8192][n%4];
+        let info = a.profile(target);
+        test.equal((info.flash,info.ram),(flash,ram));
+        let suffix = "\"); } fn cycle() {}";
+        let first = a.compile(target,header+"a"+suffix)?;
+        let more = text.repeat("Z",1+draw(n,0)%96);
+        let expanded = a.compile(target,header+"a"+more+suffix)?;
+        // One LDI and a two-word CALL per additional byte.
+        test.equal(buf.len(expanded.flash),buf.len(first.flash)+6*text.byte_len(more));
+        test.equal(expanded.static_ram,0);
+        test.equal(expanded.stack,first.stack);
+        test.expect(buf.len(expanded.flash)<=flash && expanded.stack<=ram,"output exceeds board");
+        if n%32==0 {
+            let extra = 1+draw(n,1)%9;
+            let invalid = header+text.repeat("Z",flash/6+extra)+suffix;
+            test.expect(is_err(a.compile(target,invalid)),"payload exceeds flash before reset code");
+        }
+        ok(())
+    })
 }
 
 fn test_arduino_bus_checks() -> result<unit> {
@@ -139,7 +160,24 @@ fn test_arduino_bus_checks() -> result<unit> {
         !buf.contains_window(program.flash, 4, hex"fa9af99a") {
         return err("peripheral storage and EEPROM write sequence");
     }
-    ok(())
+    trials(|n| {
+        let target = [a.Board::Uno,a.Board::Nano,a.Board::Duemilanove168,a.Board::Mega2560][n%4];
+        let size = [1024,1024,512,4096][n%4];
+        let last = size-1;
+        let mode = draw(n,0)%4;
+        let address = 8+draw(n,1)%112;
+        let call = f"spi_begin(4000000,{mode}); i2c_start({address},true); let v = eeprom_read({last});";
+        let valid = a.compile(target,header+call+"}")?;
+        test.equal(valid.static_ram,2);
+        let wrong = if n%2==0 { draw(n,2)%8 } else { 120+draw(n,2)%8 };
+        let bad_mode = 4+draw(n,3)%252;
+        let past = size+draw(n,4)%256;
+        for bad in [f"i2c_start({wrong},false);",f"spi_begin(4000000,{bad_mode});",
+                    f"eeprom_read({size});",f"eeprom_update({past},1u16);"] {
+            test.expect(is_err(a.compile(target,header+bad+"}")),"invalid bus argument");
+        }
+        ok(())
+    })
 }
 
 fn test_arduino_sampling() -> result<unit> {

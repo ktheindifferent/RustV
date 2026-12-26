@@ -578,6 +578,15 @@ The test interpreter in `arduino_math.rv` handles SBRC followed
 by LDI for a status bit and COM for a byte complement. Check the
 data register read count as well as the returned value.
 
+For [the device checks](../docs/contract-tests.md#check-device-signals),
+include `sensor_trace`, `mqtt_session` and both companion Arduino suites.
+In `test_mqtt_backpressure` keep the full queue for comparison after
+releasing one identifier. Verify exactly one slot opens. Reject missing
+endpoints and duplicate joints. Check that a step beyond a quarter
+second leaves the previous physics world unchanged. Compare the emitted
+AVR flash length before and after adding serial output while keeping
+the stack and RAM budgets fixed.
+
 Run `python3 tools/contracts.py stdlib.modbus stdlib.arduino stdlib.arduino_math --stage 2 --cases 512 --seed 239551 --sdk-coverage --timeout 1200`.
 `test_modbus_atomic_writes` compares every table after a masked or combined
 operation. Use the bit-by-bit checksum and split silence intervals in

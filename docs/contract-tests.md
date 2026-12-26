@@ -1952,6 +1952,25 @@ byte over 48 MiB and 2 for a UF2 file one block over 32 MiB.
 
 ## Check device signals
 
+Run the sensor, device, physics, Modbus, MQTT and Arduino checks together.
+The tests use simulated messages and inspect compiled firmware bytes.
+They require no attached boards or broker.
+
+```sh
+python3 tools/contracts.py stdlib.sensors stdlib.sensor_trace stdlib.devices \
+    stdlib.physics stdlib.modbus stdlib.mqtt stdlib.mqtt_session \
+    stdlib.arduino stdlib.arduino_compile stdlib.arduino_math \
+    --stage 2 --seed 1269137 --cases 256 --sdk-coverage --timeout 2400 \
+    --report build/contracts/devices.json
+build/contracts/test-lab --verify-checks stdlib.sensors stdlib.devices \
+    stdlib.physics stdlib.modbus stdlib.mqtt stdlib.arduino build/contracts/devices.json
+```
+
+At 256 outstanding MQTT messages, a publication without acknowledgment
+must leave all slots occupied. One acknowledgment allows exactly one
+more tracked message. Modbus requests may end at register 65,535.
+The next register, a zero wire count and a truncated request must fail.
+
 Run `python3 tools/contracts.py stdlib.devices --stage 2 --cases 1024 --seed 967973`.
 A one-shot timer must fire once and stay idle until restarted. A held
 button must report at most 4,294,967,295 ticks even through another

@@ -146,7 +146,32 @@ fn test_mqtt_rejections() -> result<unit> {
         is_ok(m.connect(m.Options("x", true, 10, none(), some(b"x"), none()))) {
         return err("invalid outbound message");
     }
-    ok(())
+    trials(|n| {
+        let id = 1+n%65535;
+        let packet = m.receipt(m.Kind::PubAck,id)?;
+        let parsed = m.parse(packet)?;
+        test.equal((parsed.kind,parsed.id),(m.Kind::PubAck,id));
+        let cut = 1+draw(n,0)%3;
+        let state = m.decoder(2)?;
+        let partial = m.feed(state,packet[..cut])?;
+        test.equal(list_len(partial.packets),0);
+        test.expect(is_err(m.parse(packet[..cut])),"short ACK");
+        test.equal(m.finish(partial.next),err("truncated MQTT packet"));
+        let complete = m.feed(partial.next,packet[cut..])?;
+        test.equal(complete.packets,[parsed]);
+        m.finish(complete.next)?;
+        let nonminimal = buf.concat(hex"408200",packet[2..]);
+        let mut invalid = packet;
+        invalid[0] |= 1+draw(n,1)%15;
+        for raw in [invalid,nonminimal,hex"40020000"] {
+            test.expect(is_err(m.parse(raw)) && is_err(m.feed(state,raw)),"malformed PUBACK");
+        }
+        test.expect(is_err(m.feed(m.decoder(1)?,packet)),"declared length over budget");
+        let pair = buf.concat(packet,packet);
+        test.expect(is_err(m.parse(pair)),"two packets passed as one");
+        test.equal(m.feed(state,pair)?.packets,[parsed,parsed]);
+        ok(())
+    })
 }
 
 fn mqtt_open(bool clean, int keep) -> result<m.Client> {
@@ -274,7 +299,25 @@ fn test_mqtt_backpressure() -> result<unit> {
     if m.send(next.client, value, 1501)?.issued != 257 || m.in_flight(client) != (256, 0) {
         return err("resumed capacity and snapshot isolation");
     }
-    ok(())
+    trials(|n| {
+        let id = 1+n%256;
+        let now = 1500+draw(n,0)%1000;
+        let qos = m.Message("a",sample_bytes(n,n%17),0,false);
+        let transient = m.send(client,qos,now)?;
+        test.equal((transient.issued,m.in_flight(transient.client)),(0,(256,0)));
+        test.equal(transient.writes,[m.publish(qos,0,false)?]);
+        test.expect(is_err(m.send(transient.client,value,now)),"QoS 0 released a slot");
+        let reply = m.parse(m.receipt(m.Kind::PubAck,id)?)?;
+        let released = m.receive(transient.client,reply,now)?;
+        test.equal((released.completed,m.in_flight(released.client)),(id,(255,0)));
+        test.expect(is_err(m.send(released.client,value,now-1)),"clock moved backwards");
+        let issued = m.send(released.client,value,now)?;
+        test.equal((issued.issued,m.in_flight(issued.client)),(257,(256,0)));
+        test.equal(issued.writes,[m.publish(value,257,false)?]);
+        test.expect(is_err(m.send(issued.client,value,now)),"reused a slot twice");
+        test.equal(m.in_flight(client),(256,0));
+        ok(())
+    })
 }
 
 fn test_mqtt_telemetry_conversions() -> result<unit> {
