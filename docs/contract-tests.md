@@ -577,6 +577,15 @@ same factor. A negative exact multiple must produce negative zero.
 When converting to single precision, check the two doubles adjacent
 to a tie as well as the tie itself.
 
+Run `python3 tools/contracts.py stdlib.numeric --stage 2 --seed 1184137 --cases 1024 --sdk-coverage --timeout 1200`.
+The [numerical tests](../tests/contracts/stdlib/numeric.rv) record the
+order and number of calls made by each integration rule. Replay `0`
+to see adaptive integration exhaust five samples and complete the same
+integral with nine. Other checks construct a dividend from known factors
+and a bounded remainder, test signed zero on both sides of the negative
+real axis, and scale a quadratic by the smallest positive and largest
+finite doubles. Both roots must still fit.
+
 Run `python3 tools/contracts.py stdlib.math stdlib.math_f32 compiler.literals language.integers --stage 2 --cases 512 --seed 1182137 --sdk-coverage --timeout 1200`.
 The [word conversions](../tests/contracts/stdlib/math.rv) compare raw
 words with values built by signed arithmetic and exact binary fractions.

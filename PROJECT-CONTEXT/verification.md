@@ -2055,6 +2055,15 @@ native test's `sqrt` calls the host. A binary32 midpoint needs at most
 25 bits and its square at most 50. Keep the independent bounds as well
 as the host comparison. Run `python3 tests/interop/native_library.py` to
 verify export selection.
+Run `python3 tools/contracts.py stdlib.numeric --stage 2 --seed 1184137 --cases 1024 --sdk-coverage --timeout 1200`.
+In `tests/contracts/stdlib/numeric.rv`, trace callbacks to check sample
+reuse and the last affordable pair of evaluations. The extremal
+coefficients of `x² ± x − 1` exercise both fallback divisions in
+`core/numeric/numeric.rv` without changing the expected roots. On all
+three stages the input trials reached 238 of 238 measured lines and
+135 of 136 outcomes. The second real root's nonfinite guard remained
+unreached. Keep the guard and report this coverage gap.
+
 Run `python3 tools/contracts.py stdlib.math stdlib.math_f32 compiler.literals language.integers --stage 2 --cases 512 --seed 1182137 --sdk-coverage --timeout 1200`.
 In `tests/contracts/compiler/literals.rv`, keep the distinction between
 the source spelling `int` and the emitted Rust spelling `u64`.

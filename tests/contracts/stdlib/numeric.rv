@@ -88,3 +88,289 @@ fn test_numeric_integrals() -> result<unit> {
         ok(())
     })
 }
+
+// Use an exactly representable grid, including reversed intervals.
+// Each endpoint belongs to one panel, each interior point to two.
+fn test_numeric_sample_order() -> result<unit> {
+    trials(|n| {
+        let count = 2 + 2*(draw(n,1)%16);
+        let first = math.real(n%19)-9f64;
+        let step = if n%2 == 0 { 0.25f64 } else { -0.25f64 };
+        let last = first + step*math.real(count);
+        let points = [for i in 0..count+1 { first+step*math.real(i) }];
+        let mut visits = list<f64>();
+        let linear = num.trapezoid(|x| { push(visits,x); 3f64*x+2f64 }, first, last, count)?;
+        test.equal(visits,points);
+        test.equal(linear,(last-first)*(1.5f64*(first+last)+2f64));
+        visits = list<f64>();
+        let cubic = num.simpson(|x| { push(visits,x); x*x*x }, first, last, count)?;
+        test.equal(visits,points);
+        test.close64(cubic,(last*last*last*last-first*first*first*first)/4f64,1e-9f64);
+
+        // The first bad sample ends a composite rule, including at
+        // index zero or at the last point. No callback may follow it.
+        let bad = draw(n,2)%(count+1);
+        let value = math.from_bits64([0x7ff0000000000000,0xfff0000000000000,0x7ff8000000000001][n%3]);
+        for which in 0..2 {
+            visits = list<f64>();
+            let result = if which == 0 {
+                num.trapezoid(|x| {
+                    push(visits,x);
+                    if x == points[bad] { value } else { x }
+                },first,last,count)
+            } else {
+                num.simpson(|x| {
+                    push(visits,x);
+                    if x == points[bad] { value } else { x }
+                },first,last,count)
+            };
+            test.equal(result,err(f"non-finite sample at index {bad}"));
+            test.equal(visits,points[..bad+1]);
+        }
+        ok(())
+    })
+}
+
+fn adaptive_failure(result<num.Integral> outcome) -> text {
+    let err(why) = outcome else { return "unexpected convergence"; };
+    why
+}
+
+// Every invalid input in this group must be rejected before a sample.
+// An empty interval with valid parameters has a defined zero result.
+fn test_numeric_interval_guards() -> result<unit> {
+    trials(|n| {
+        let zero = if n%2 == 0 { 0f64 } else { -0f64 };
+        let tiny = math.from_bits64(1);
+        let max = math.from_bits64(0x7fefffffffffffff);
+        let nan = math.from_bits64(0x7ff8000000000001 | (n & 65535));
+        let inf = math.from_bits64(0x7ff0000000000000);
+        let interval = "integration needs a finite interval";
+        let step = "integration step is too small";
+        let sample = |x: f64| { test.expect(false,"unexpected integration sample"); x };
+        test.equal(num.trapezoid(sample,zero,1f64,0),err("trapezoid needs at least one panel"));
+        for count in [0,n|1,MAX_INT] {
+            test.equal(num.simpson(sample,zero,1f64,count),err("Simpson needs a positive even panel count"));
+        }
+        for (a,b) in [(zero,nan),(inf,1f64),(zero,-inf),(-max,max),(max,-max)] {
+            test.equal(num.trapezoid(sample,a,b,2),err(interval));
+            test.equal(num.simpson(sample,a,b,2),err(interval));
+            test.equal(adaptive_failure(num.adaptive(sample,a,b,1f64,5)),interval);
+        }
+        for tolerance in [zero,-tiny,-1f64,nan,inf] {
+            test.equal(adaptive_failure(num.adaptive(sample,0f64,1f64,tolerance,5)),
+                       "tolerance must be finite and positive");
+        }
+        test.equal(adaptive_failure(num.adaptive(sample,0f64,1f64,1f64,n%5)),
+                   "integration needs at least five evaluations");
+        test.equal(num.trapezoid(sample,zero,tiny,MAX_INT),err(step));
+        test.equal(num.simpson(sample,zero,tiny,MAX_INT-1),err(step));
+        test.equal(adaptive_failure(num.adaptive(sample,zero,tiny,1f64,5)),step);
+        test.equal(num.trapezoid(sample,zero,zero,MAX_INT)?,0f64);
+        test.equal(num.simpson(sample,zero,zero,MAX_INT-1)?,0f64);
+        let empty = num.adaptive(sample,zero,zero,1f64,0)?;
+        test.equal((empty.value,empty.error,empty.evaluations),(0f64,0f64,0));
+        ok(())
+    })
+}
+
+fn test_numeric_sample_budget() -> result<unit> {
+    trials(|n| {
+        let max = math.from_bits64(0x7fefffffffffffff);
+        let inf = math.from_bits64(0x7ff0000000000000);
+        let step = "integration step is too small";
+        let a = 1f64;
+        let b = math.from_bits64(0x3ff0000000000001);
+        let c = math.from_bits64(0x3ff0000000000002);
+        let mut seen = list<f64>();
+        test.equal(num.trapezoid(|x| { push(seen,x); 1f64 },a,b,2),err(step));
+        test.equal(seen,[a]);
+        seen = list<f64>();
+        test.equal(num.simpson(|x| { push(seen,x); 1f64 },a,b,2),err(step));
+        test.equal(seen,[a]);
+        seen = list<f64>();
+        test.equal(adaptive_failure(num.adaptive(|x| { push(seen,x); 1f64 },a,c,1e-6f64,5)),step);
+        test.equal(seen,[a,b,c]);
+        test.equal(num.trapezoid(|x| max,0f64,4f64,2),err("integration overflow"));
+        test.equal(num.simpson(|x| max,0f64,4f64,2),err("integration overflow"));
+        test.equal(adaptive_failure(num.adaptive(|x| max,0f64,4f64,1e-4f64,5)),"integration overflow");
+        // The initial split and each child fit. Only the final sum
+        // overflows. Both children need to finish before it can fail.
+        seen = list<f64>();
+        let total = num.adaptive(|x| {
+            push(seen,x);
+            if x == 0f64 || x == 2f64 || x == 4f64 { 0f64 }
+            else if x == 1f64 || x == 3f64 { max/4f64 }
+            else { max*0.375f64 }
+        },0f64,4f64,max/25f64,9);
+        test.equal(adaptive_failure(total),"integration overflow");
+        test.equal(seen,[0f64,2f64,4f64,1f64,3f64,0.5f64,1.5f64,2.5f64,3.5f64]);
+
+        let points = [0f64,0.5f64,1f64,0.25f64,0.75f64];
+        let bad = n%5;
+        seen = list<f64>();
+        let failed = num.adaptive(|x| {
+            push(seen,x);
+            if x == points[bad] { inf } else { x }
+        },0f64,1f64,1e-5f64,5);
+        test.equal(adaptive_failure(failed),"non-finite integration sample");
+        test.equal(seen,if bad < 3 { points[..3] } else { points });
+
+        // x^4 on [0,1] needs one split at this tolerance. The children
+        // reuse the first five points. An odd remaining slot cannot
+        // fund a pair of new samples.
+        seen = list<f64>();
+        let limit = 5+n%4;
+        test.equal(adaptive_failure(num.adaptive(|x| { push(seen,x); x*x*x*x },0f64,1f64,0.0001f64,limit)),
+                   "integration evaluation limit reached");
+        test.equal(list_len(seen),if limit<7 { 5 } else { 7 });
+        seen = list<f64>();
+        let complete = num.adaptive(|x| { push(seen,x); x*x*x*x },0f64,1f64,0.0001f64,9)?;
+        test.equal(seen,[0f64,0.5f64,1f64,0.25f64,0.75f64,0.125f64,0.375f64,0.625f64,0.875f64]);
+        test.equal(complete.evaluations,9);
+        test.close64(complete.value,0.2f64,1e-14f64);
+        test.expect(complete.error>=0f64 && complete.error<=0.0001f64,"unbounded error estimate");
+        ok(())
+    })
+}
+
+fn test_numeric_division_limits() -> result<unit> {
+    trials(|n| {
+        let tiny = math.from_bits64(1);
+        let max = math.from_bits64(0x7fefffffffffffff);
+        let nan = math.from_bits64(0x7ff8000000000000 | (n>>13));
+        let inf = math.from_bits64(0x7ff0000000000000);
+        let s = if n%2 == 0 { 1f64 } else { -1f64 };
+        let zero = 0f64*s;
+        let unit = num.Complex(1f64,0f64);
+        test.expect(is_none(num.complex_div(unit,num.Complex(zero,zero))),"zero divisor");
+        for bad in [inf,-inf,nan] {
+            for invalid in [num.Complex(1f64,bad),num.Complex(bad,zero)] {
+                test.expect(is_none(num.complex_div(unit,invalid)),"non-finite divisor");
+                test.expect(is_none(num.complex_div(invalid,unit)),"non-finite dividend");
+            }
+        }
+        let huge = math.from_bits64(0x7fe0000000000000 | (draw(n,1)>>12));
+        for size in [tiny,1f64,huge,max] {
+            let z = num.Complex(size,s*size);
+            let identity = option_ok_or(num.complex_div(z,z),"scaled identity")?;
+            test.equal((identity.real,identity.imag),(1f64,0f64));
+        }
+        // Dividing the large component by 1/2 first would overflow.
+        let d = num.Complex(0.5f64,s*0.5f64);
+        let q = option_ok_or(num.complex_div(num.Complex(huge,zero),d),"large quotient")?;
+        test.equal((q.real,q.imag),(huge,-s*huge));
+        for small in [num.Complex(tiny,zero),num.Complex(zero,tiny)] {
+            test.expect(is_none(num.complex_div(unit,small)),"unrepresentable quotient");
+        }
+        // Signed zero selects the side of the cut on the negative real axis.
+        let k = math.real(1+n%1023);
+        for value in [zero,-zero] {
+            let origin = num.complex_sqrt(num.Complex(value,zero));
+            test.equal((math.bits64(origin.real),math.bits64(origin.imag)),(0,math.bits64(zero)));
+        }
+        let r = num.complex_sqrt(num.Complex(-k*k,zero));
+        test.equal((math.bits64(r.real),r.imag),(0,s*k));
+        let pos = num.complex_sqrt(num.Complex(k*k,zero));
+        test.equal((pos.real,math.bits64(pos.imag)),(k,math.bits64(zero)));
+        ok(())
+    })
+}
+
+fn test_numeric_long_division() -> result<unit> {
+    trials(|n| {
+        let width = 1 + n%8;
+        let zero = num.polynomial([]);
+        let small = num.polynomial([for i in 0..width { math.real(draw(n,i)%13)-6f64 }]);
+        let mut terms = [for i in 0..width { math.real(draw(n,i+8)%11)-5f64 }];
+        push(terms,if n%2 == 0 { -2f64 } else { 2f64 });
+        let divisor = num.polynomial(terms);
+        let x = math.real(draw(n,17)%17)-8f64;
+        let factor = num.polynomial([x,1f64]);
+        // Multiply by x + constant by shifting each coefficient one
+        // place and adding the scaled and residual terms independently.
+        let mut values = [for _ in 0..width+2 { 0f64 }];
+        for i in 0..width+1 {
+            values[i] += terms[i]*x;
+            values[i+1] += terms[i];
+            if i < list_len(small.coefficients) { values[i] += small.coefficients[i]; }
+        }
+        let all = num.polynomial(values);
+        let product = num.poly_mul(factor,divisor);
+        test.equal(num.poly_add(small,product),all);
+        test.equal(num.poly_sub(small,all),num.polynomial([for z in product.coefficients { -z }]));
+        test.equal(num.poly_mul(zero,divisor),zero);
+        test.equal(num.poly_mul(divisor,zero),zero);
+        test.equal(num.poly_divide(all,divisor),some((factor,small)));
+        test.equal(num.poly_divide(small,divisor),some((zero,small)));
+        test.equal(num.poly_divide(zero,divisor),some((zero,zero)));
+        test.equal(num.degree(small),if list_len(small.coefficients)==0 { none() }
+                                     else { some(list_len(small.coefficients)-1) });
+
+        let tiny = math.from_bits64(1);
+        let max = math.from_bits64(0x7fefffffffffffff);
+        let inf = math.from_bits64(0x7ff0000000000000);
+        let nan = math.from_bits64(0x7ff8000000000000 | (n>>13));
+        for bad in [inf,-inf,nan] {
+            let invalid = num.polynomial([bad,1f64]);
+            test.expect(is_none(num.poly_divide(invalid,divisor)),"non-finite coefficient");
+            test.expect(is_none(num.poly_divide(all,invalid)),"non-finite divisor");
+        }
+        test.expect(is_none(num.poly_divide(all,num.Polynomial([0f64,-0f64]))),"zero polynomial");
+        test.expect(is_none(num.poly_divide(all,num.polynomial([tiny]))),"quotient overflow");
+        test.expect(is_none(num.poly_divide(num.polynomial([-max,1f64]),num.polynomial([max,1f64]))),
+                    "remainder overflow");
+        ok(())
+    })
+}
+
+fn test_numeric_root_limits() -> result<unit> {
+    trials(|n| {
+        let tiny = math.from_bits64(1);
+        let max = math.from_bits64(0x7fefffffffffffff);
+        let s = if n%2 == 0 { 1f64 } else { -1f64 };
+        let bad = math.from_bits64([0x7ff0000000000000,0xfff0000000000000,
+                                   0x7ff8000000000000 | (n>>13)][n%3]);
+        for (a,b,c) in [(0f64*s,1f64,1f64),(bad,1f64,1f64),(1f64,bad,1f64),(1f64,1f64,bad),
+                        (tiny,max,0f64),(tiny,max,1f64)] {
+            test.expect(is_none(num.quadratic(a,b,c)),"invalid equation or unrepresentable root");
+        }
+        // One step below 2^-24 almost cancels the discriminant.
+        // The imaginary part fits but the real part overflows.
+        let near = math.from_bits64(0x3e6fffffffffffff);
+        test.expect(is_none(num.quadratic(tiny,near,max)),"non-finite real component");
+
+        let power = math.from_bits64((1 + draw(n,2)%2045)<<52);
+        for scale in [tiny,power,max] {
+            let (a,b) = option_ok_or(num.quadratic(s*scale,0f64,s*scale),"scaled pair")?;
+            complex_near(a,num.Complex(0f64,1f64));
+            complex_near(b,num.Complex(0f64,-1f64));
+        }
+        // x^2 + s*x - 1 has the same roots at either extreme.
+        // The unscaled numerator is subnormal at one end and too
+        // large to represent at the other, even though both roots fit.
+        for scale in [tiny,max] {
+            let (x,y) = option_ok_or(num.quadratic(scale,s*scale,-scale),"scaled real pair")?;
+            let golden = (1f64 + math.sqrt64(5f64))/2f64;
+            complex_near(x,num.Complex(-s*golden,0f64));
+            complex_near(y,num.Complex(s/golden,0f64));
+        }
+        let (a,b) = option_ok_or(num.quadratic(max,s*max,max),"large pair")?;
+        complex_near(a,num.Complex(-s/2f64,math.sqrt64(0.75f64)));
+        complex_near(b,num.Complex(-s/2f64,-math.sqrt64(0.75f64)));
+        let (large,small) = option_ok_or(num.quadratic(1f64,s*max,-max),"unequal roots")?;
+        test.equal((large.real,large.imag,small.real,small.imag),(-s*max,0f64,s,0f64));
+        let (first,last) = option_ok_or(num.quadratic(2f64,s*max,1f64),"small root")?;
+        test.equal((first.real,first.imag,last.real,last.imag),(-s*(max/2f64),0f64,-s/max,0f64));
+
+        // (x - s)^2 - delta^2 has two exactly representable roots.
+        // Vary their spacing down to a one-bit change in the constant.
+        for delta in [0f64,1f64/math.real(1 << (1+n%26))] {
+            let (x,y) = option_ok_or(num.quadratic(power,-2f64*s*power,
+                                                  (1f64-delta*delta)*power),"near double root")?;
+            test.equal((x.real,x.imag),(s*(1f64+delta),0f64));
+            test.equal((y.real,y.imag),(s*(1f64-delta),0f64));
+        }
+        ok(())
+    })
+}
