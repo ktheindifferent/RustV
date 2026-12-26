@@ -13,6 +13,9 @@ fn attempt(_Helper tool, option<text> input, int budget,
            fn(bytes) -> result<text> decode) -> result<option<result<text>>> {
     if let some(value) = input {
         test.equal(budget,0);
+        // Linux writers fall through only when the executable is missing.
+        if tool.program == "wl-copy" || tool.program == "xclip" { return ok(none()); }
+        if tool.program == "xsel" { return ok(some(ok(value))); }
         if value == "" { return ok(some(ok(""))); }
         return err("copy " + value);
     }
@@ -48,10 +51,12 @@ fn test_clipboard_sessions() -> result<unit> {
 }
 
 fn test_clipboard_decoding() -> result<unit> {
-    let limit = text.repeat("🍵",262144);
-    test.expect(_clip_text(encoding.bytes(limit)) == ok(limit),"last complete scalar");
-    test.equal(_clip_text(encoding.bytes(limit+"!")),err("clipboard text exceeds 1 MiB"));
     trials(|n| {
+        if n == 0 {
+            let limit = text.repeat("🍵",262144);
+            test.expect(_clip_text(encoding.bytes(limit)) == ok(limit),"last complete scalar");
+            test.equal(_clip_text(encoding.bytes(limit+"!")),err("clipboard text exceeds 1 MiB"));
+        }
         let value = sample_text(n)+"\0\r\n";
         test.equal(_clip_text(encoding.bytes(value)),ok(value));
         for tail in [hex"ff",hex"e282",hex"f09f8d",hex"eda080"] {
@@ -69,11 +74,13 @@ fn send_notice(text title, text body) -> result<unit> {
 
 fn test_desktop_clipboard_bytes() -> result<unit> {
     let issue = "clipboard text must fit in 1 MiB and contain no NUL";
-    copy_text("")?;
-    let limit = text.repeat("🍵",262144);
-    test.expect(copy_text(limit) == err("copy " + limit),"exact clipboard limit");
-    test.equal(copy_text(limit+"!"),err(issue));
     trials(|n| {
+        if n == 0 {
+            let limit = text.repeat("🍵",262144);
+            test.expect(copy_text(limit) == err("copy " + limit),"exact clipboard limit");
+            test.equal(copy_text(limit+"!"),err(issue));
+        }
+        copy_text("")?;
         let input = sample_text(n);
         let clean = text_replace(input,"\0","␀");
         test.equal(copy_text("X"+clean),err("copy X"+clean));
@@ -97,6 +104,28 @@ fn test_desktop_notice_bytes() -> result<unit> {
                       (title+"\0",body),(title,body+"\0")] {
             test.equal(notify(a,b),err(issue));
         }
+        ok(())
+    })
+}
+
+// Simulate each desktop using only the local stand-ins. An installed
+// reader's error must take precedence over another available reader.
+fn test_clipboard_fallback() -> result<unit> {
+    trials(|n| {
+        let input = "copy-" + int_text(n) + text_replace(sample_text(n),"\0","_");
+        let absent = "clipboard needs wl-clipboard on Wayland or xclip or xsel on X11";
+        let both = _Session::Linux(true,true);
+        let x11 = _Session::Linux(false,true);
+        test.equal(_clipboard(both,some(input)),ok(input));
+        test.equal(_clipboard(x11,some(input)),ok(input));
+        test.equal(_clipboard(_Session::Linux(true,false),some(input)),err(absent));
+        test.equal(_clipboard(both,none()),err("clipboard via wl-paste: no text"));
+        test.equal(_clipboard(x11,none()),ok("first\nsecond\n\n"));
+        test.equal(_clipboard(_Session::Linux(false,false),none()),
+                   err("clipboard needs a Wayland or X11 desktop session"));
+        test.equal(_clipboard(_Session::Other,some(input)),err("clipboard unavailable on this target"));
+        test.equal(_clipboard(_Session::Windows,none()),err("clipboard: busy"));
+        test.equal(clipboard_text(),ok("first\nsecond\n\n"));
         ok(())
     })
 }

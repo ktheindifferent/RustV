@@ -6,11 +6,16 @@ use std test;
 use std text;
 
 fn test_headless_clipboard() -> result<unit> {
-    // Also guard a direct invocation outside the contract runner.
-    if env.os() == "linux" && !is_some(env.path("WAYLAND_DISPLAY")) && !is_some(env.path("DISPLAY")) {
-        test.equal(system.clipboard_text(),err("clipboard needs a Wayland or X11 desktop session"));
+    // Also guard a direct invocation outside the contract runner. A rejected
+    // write cannot provide a clipboard value when there is no session.
+    if env.os() != "linux" || is_some(env.path("WAYLAND_DISPLAY")) || is_some(env.path("DISPLAY")) {
+        return ok(());
     }
-    ok(())
+    trials(|n| {
+        test.equal(system.copy_text(sample_text(n)+"\0"),err("clipboard text must fit in 1 MiB and contain no NUL"));
+        test.equal(system.clipboard_text(),err("clipboard needs a Wayland or X11 desktop session"));
+        ok(())
+    })
 }
 
 // Only rejected writes reach the public desktop API here. Valid

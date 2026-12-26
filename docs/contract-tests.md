@@ -529,8 +529,19 @@ a fixed capture payload. It never opens a display device.
 The [desktop tests](../tests/contracts/stdlib/desktop_input.rv) use
 in-memory replacements for the clipboard and notification services. They
 check the exact text passed on, host errors, NUL characters, blank titles
-and UTF-8 byte limits. Run
-`python3 tools/contracts.py stdlib.system stdlib.desktop_input --cases 256`.
+and UTF-8 byte limits. Replay input 0 for a 1 MiB clipboard value and
+one byte over. The simulated Linux sessions try the next tool only when
+the first is missing. A read error from an installed tool must reach
+the caller. The public clipboard read runs only on Linux with no display.
+
+The [virtual-time tests](../tests/contracts/stdlib/test_schedule.rv) check
+the 80-byte event name limit and the order of the callbacks. A failed
+trace read must leave the clock untouched. A successful replay must
+advance it once by the recorded amount, even if the request differs.
+
+```sh
+python3 tools/contracts.py stdlib.system stdlib.desktop_input stdlib.test_schedule stdlib.test --stage 2 --seed 1180137 --cases 256 --sdk-coverage --timeout 1200
+```
 
 The [archive](../tests/contracts/stdlib/archive.rv) and
 [filesystem](../tests/contracts/stdlib/filesystem.rv) cases check what

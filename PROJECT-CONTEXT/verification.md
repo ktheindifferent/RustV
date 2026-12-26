@@ -2188,8 +2188,16 @@ Keep `stdlib.system` desktop requests on the rejected side of validation. The ru
 `stdlib.desktop_input` links the checks from `core/system/system.rv` directly to
 in-memory stand-ins through `COMPANIONS` and `FRAGMENTS` in
 `tools/contracts.py`. This checks valid forwarding and host errors without
-starting a clipboard or notification helper. Reproduce with
-`python3 tools/contracts.py stdlib.system stdlib.desktop_input --cases 256`.
+starting a clipboard or notification helper. Keep the 1 MiB read and
+write checks in input 0. A missing executable permits fallback but a
+helper that reports a failure ends the operation.
+
+`stdlib.test_schedule` links `core/test/test_schedule.rv`. Reject invalid
+events before invoking a callback. The elapsed timestamp can be longer
+than a machine word. Parse only the suffix after the matching prefix,
+and call the scheduler once with the recorded step after a successful read.
+Check the direct sources and the public wrappers together with
+`python3 tools/contracts.py stdlib.system stdlib.desktop_input stdlib.test_schedule stdlib.test --stage 2 --seed 1180137 --cases 256 --sdk-coverage --timeout 1200`.
 
 For callback input projections the final type slot holds the output.
 Check the arity before subtracting one. Incrementing an unchecked index

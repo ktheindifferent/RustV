@@ -76,3 +76,62 @@ fn test_clock_control() -> result<unit> {
         ok(())
     })
 }
+
+// Invalid names must be rejected before asking for a schedule slot.
+// A rejected submission must never advance the logical clock.
+fn test_clock_submission_bounds() -> result<unit> {
+    let disabled = "use rustv test --virtual-time";
+    let invalid = "use 1 to 80 letters, digits, dots, dashes or underscores for a test event";
+    trials(|n| {
+        let label = utf8.repeat("x",79);
+        let mut c = "";
+        let code = n & 127;
+        text_push_codepoint(c,code);
+        let allowed = text_contains("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz._-",c);
+        let offline = |kind,value,step| ok(none::<int>());
+        test.equal(event(label+c,offline),err(if allowed { disabled } else { invalid }));
+        for name in ["",label+"é",label+"aZ",label+"\0"] {
+            test.equal(event(name,|kind,value,step| err("invalid event was submitted")),err(invalid));
+        }
+        let mut calls = 0;
+        test.equal(advance(n,offline,|step| { calls += 1; true }),err(disabled));
+        test.equal(advance(n,|kind,value,step| err("unavailable"),|step| { calls += 1; true }),err("unavailable"));
+        test.equal(calls,0);
+        let recorded = draw(n,1);
+        advance(n,|kind,value,step| {
+            test.equal((kind,value,step),("advance",int_text(n),n));
+            ok(some(recorded))
+        },|step| {
+            test.equal(step,recorded);
+            calls += 1;
+            true
+        })?;
+        test.equal(calls,1);
+        ok(())
+    })
+}
+
+// Elapsed time is an opaque decimal string. Only the step after the
+// exact timestamp and event kind may override the requested advance.
+fn test_clock_replay_suffixes() -> result<unit> {
+    trials(|n| {
+        let now = "18446744073709551616"+int_text(n);
+        let head = now+" advance ";
+        let step = draw(n,2);
+        let amount = int_text(step);
+        let previous = head+"+"+utf8.repeat("0",n%37)+amount;
+        let request = int_text(n);
+        test.equal(_clock_row(now,MAX_INT,some(previous),none(),"advance",request,n,|v| v),
+                   ok((head+request,step)));
+        for old in [now+"0 advance "+amount,head+amount+"0x",head+"++1",head+"18446744073709551616"] {
+            let err(message) = _clock_row(now,n,some(old),none(),"advance",request,n,|v| "["+v+"]")
+                else { return err("malformed step accepted"); };
+            test.expect(text_contains(message,"["+old+"]") && text_contains(message,"["+head+request+"]"),
+                        "quoted divergence");
+        }
+        for start in [utf8.byte_len(previous),utf8.byte_len(previous)+1,MAX_INT] {
+            test.equal(_clock_amount(previous,start),none());
+        }
+        ok(())
+    })
+}
