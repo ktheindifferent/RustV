@@ -15,20 +15,28 @@ enum MatchPart {
     Payload(text,list<int>),
     Named(text,list<(text,int)>,bool),
 }
+// Only these two shapes need a temporary and a second check. Carry the
+// required fields in the queue so extraction has no unchecked node kind.
+enum MatchProjection {
+    Quoted(text),
+    Slice(list<int>,option<text>,list<int>),
+}
 struct MatchTree(list<MatchPart> nodes, int root);
 struct MatchArm(list<MatchTree> choices, list<text> names, option<text> guard, text body);
 
 // Render one shape. Text and list tests need the caller to supply a
 // temporary or wildcard. Visit fields left to right to keep slots stable.
-fn match_piece(list<MatchPart> nodes, int at, mut fn(int) -> text special) -> text {
+fn match_piece(list<MatchPart> nodes, int at, mut fn(MatchProjection) -> text special) -> text {
     match nodes[at] {
         MatchPart::Any { "_" }
         MatchPart::Local(name) { "p_" + name }
         MatchPart::Capture(name,inner) {
             "p_" + name + " @ " + match_piece(nodes,inner,special)
         }
-        MatchPart::Quoted(_) { special(at) }
-        MatchPart::Slice(_,_,_) { special(at) }
+        MatchPart::Quoted(value) { special(MatchProjection::Quoted(value)) }
+        MatchPart::Slice(leading,middle,trailing) {
+            special(MatchProjection::Slice(leading,middle,trailing))
+        }
         MatchPart::Truth(value) { if value { "true" } else { "false" } }
         MatchPart::Range(first,last,width) {
             if first == last { first + width }
@@ -66,12 +74,20 @@ fn match_piece(list<MatchPart> nodes, int at, mut fn(int) -> text special) -> te
 fn match_checks(MatchTree tree) -> (text,list<text>) {
     if let MatchPart::Quoted(literal) = tree.nodes[tree.root] { return (literal,[]); }
     let mut checks = list<text>();
-    let shape = match_piece(tree.nodes,tree.root,|at| {
-        let name = "pattern_text_" + int_text(list_len(checks));
-        if let MatchPart::Quoted(value) = tree.nodes[at] {
-            push(checks,"String::as_str(&" + name + ") == " + value);
+    let shape = match_piece(tree.nodes,tree.root,|projection| {
+        match projection {
+            MatchProjection::Quoted(value) {
+                let name = "pattern_text_" + int_text(list_len(checks));
+                push(checks,"String::as_str(&" + name + ") == " + value);
+                name
+            }
+            MatchProjection::Slice(_,_,_) {
+                // Lists need match_extract. Never accept a skipped length
+                // or element check if a caller selects the direct path.
+                push(checks,"false");
+                "_"
+            }
         }
-        name
     });
     (shape,checks)
 }
@@ -86,7 +102,7 @@ fn match_bindings(list<text> names) -> text {
 
 // Turn list prefixes and suffixes into one slice pattern.
 fn match_slice(list<MatchPart> nodes, list<int> leading, option<text> middle, list<int> trailing,
-               mut fn(int) -> text capture) -> text {
+               mut fn(MatchProjection) -> text capture) -> text {
     let mut items = list<text>();
     for item in leading { push(items,match_piece(nodes,item,capture)); }
     if let some(name) = middle {
@@ -99,7 +115,7 @@ fn match_slice(list<MatchPart> nodes, list<int> leading, option<text> middle, li
 // Borrow the complete subject and postpone cloning captures until all
 // the nested slice and string checks have succeeded.
 fn match_extract(MatchTree tree, list<text> names, text subject) -> text {
-    let mut pending = list<int>();
+    let mut pending = list<MatchProjection>();
     let mut rest = set<text>();
     let shape = match_piece(tree.nodes,tree.root,|part| {
         let name = "part_" + int_text(list_len(pending));
@@ -112,14 +128,14 @@ fn match_extract(MatchTree tree, list<text> names, text subject) -> text {
     let mut index = 0;
     while index < list_len(pending) {
         let name = "part_" + int_text(index);
-        let at = pending[index];
+        let projection = pending[index];
         index += 1;
-        match tree.nodes[at] {
-            MatchPart::Quoted(literal) {
+        match projection {
+            MatchProjection::Quoted(literal) {
                 text_append(code,"if String::as_str(" + name + ") != " + literal +
                     " { break 'rv_pattern Option::None; }; ");
             }
-            MatchPart::Slice(leading,middle,trailing) {
+            MatchProjection::Slice(leading,middle,trailing) {
                 if let some(key) = middle {
                     if key != "_" { set_insert(rest,key); }
                 }
@@ -130,7 +146,6 @@ fn match_extract(MatchTree tree, list<text> names, text subject) -> text {
                 });
                 text_append(code,prefix + part + " = RvList::as_slice(" + name + ")" + failure);
             }
-            _ {}
         }
     }
     text_append(code,"Option::Some((");
@@ -184,7 +199,7 @@ fn match_direct(text value, list<MatchArm> arms) -> text {
                 let name = "test_" + int_text(list_len(tests));
                 let guard = text_join(checks," && ");
                 push(tests,name + ": matches!(&pattern_value, " + shape + " if " + guard + ")");
-                let hidden = match_piece(tree.nodes,tree.root,|at| "_");
+                let hidden = match_piece(tree.nodes,tree.root,|projection| "_");
                 push(shapes,(hidden,some(name)));
             } else {
                 push(shapes,(shape,none::<text>()));

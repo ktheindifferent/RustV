@@ -3732,6 +3732,7 @@ propagate unchanged and prevent later expressions from running.
 ## Check pattern matching and diagnostics
 
 ```sh
+python3 tools/contracts.py compiler.match_arms language.patterns --stage 2 --seed 1276137 --cases 512 --timeout 1200
 python3 tools/contracts.py language.patterns language.diagnostics --stage 2 --cases 192
 python3 tools/contracts.py language.diagnostics --stage 2 --replay 1
 ```
@@ -3739,7 +3740,13 @@ python3 tools/contracts.py language.diagnostics --stage 2 --replay 1
 The [pattern cases](../tests/contracts/language/patterns.rv) record guard
 calls in order and compare the selected value with a left-to-right search.
 They also check list captures after mutation and compare signed ranges
-with checked integer conversions.
+with checked integer conversions. For `[first, "end"]`, the guard should
+run once on a matching pair and stay silent on empty, short or longer
+lists and on pairs with a different final string. Editing the list
+afterward must preserve the captured text.
+The [compiler checks](../tests/contracts/compiler/match_arms.rv)
+inspect the generated length and element tests and check that a list
+cannot match through the direct renderer.
 
 Run `python3 tools/contracts.py language.variants language.diagnostics compiler.syntax --seed 46462 --cases 512`
 to check [enum keys and payloads](../tests/contracts/language/variants.rv).

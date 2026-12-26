@@ -128,3 +128,32 @@ fn test_language_signed_pattern_domain() -> result<unit> {
         ok(())
     })
 }
+
+// Exact lists have no rest capture. A guard may only observe a full
+// match, including the trailing literal, and the capture must survive
+// replacement of an element in the source.
+fn test_language_exact_list_patterns() -> result<unit> {
+    trials(|n| {
+        let word = "é" + int_text(n);
+        for items in [list<text>(),[word],[word,"end"],[word,"End"],[word,"end","extra"]] {
+            let valid = items == [word,"end"];
+            let trace: task.Slot<list<int>> = task.slot();
+            let result = match items {
+                [first,"end"] if pattern_accept(trace,1,0) { some(first) }
+                _ { none() }
+            };
+            test.equal(result,bool_then_some(valid,word));
+            test.equal(task.slot_read(trace).value,bool_then_some(valid,[1]));
+            let mut other = items;
+            if let [value,"end"] = other {
+                other[0] = "changed";
+                test.expect(valid,"unexpected list length or trailing value");
+                test.equal(value,word);
+                test.equal(items[0],word);
+            } else {
+                test.expect(!valid,"rejected exact list");
+            }
+        }
+        ok(())
+    })
+}

@@ -71,6 +71,19 @@ fn test_match_list_captures() -> result<unit> {
             MatchPart::Slice([0],some(middle),[1]),MatchPart::Capture("all",3),
             MatchPart::Slice([4],some("_"),[2])];
         let tree = MatchTree(parts,5);
+        let exact = MatchTree([MatchPart::Local(middle),MatchPart::Quoted("\"end\""),
+            MatchPart::Slice([0],none(),[1])],2);
+        let checked = match_extract(exact,[middle],"source");
+        test.expect(text_contains(checked,"let [p_" + middle +
+            ",part_1] = RvList::as_slice(part_0)"),"exact slice length");
+        test.expect(text_contains(checked,"if String::as_str(part_1) != \"end\""),"element comparison");
+        test.expect(text_contains(checked,"Option::Some((Clone::clone(p_" + middle +
+            "),))"),"one owned capture");
+        // A list routed to the direct renderer must never become an
+        // unconditional binding. No user guard may run on this path.
+        test.equal(match_checks(exact),("_",["false"]));
+        let direct = MatchArm([exact],[],some("accept()"),"{yes}");
+        test.equal(match_direct("value",[direct]),"match value {\n_ if false && accept() => {yes}}\n");
         let names = ["all",middle,"x"];
         let tuple = match_bindings(names);
         test.equal(match_slice(parts,[0],none(),[2],|at| "_"),"[p_x,_]");
