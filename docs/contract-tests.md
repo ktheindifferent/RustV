@@ -1569,6 +1569,27 @@ second before and at each selected transition. Examples include the
 half-hour change on Lord Howe Island and the date skipped in Apia.
 The tests also check the offset at each signed 64-bit timestamp limit.
 
+## Check network and message limits
+
+The socket and WebSocket suites use loopback. The URL, multipart,
+server-sent event and serial frame tests work on local inputs.
+
+```sh
+python3 tools/contracts.py stdlib.net stdlib.websocket stdlib.url \
+    stdlib.url_inputs stdlib.multipart stdlib.sse stdlib.wire \
+    --stage 2 --seed 1274137 --cases 256 --sdk-coverage --timeout 2400 \
+    --report build/contracts/network.json
+build/contracts/test-lab --verify-checks stdlib.net stdlib.url \
+    stdlib.multipart stdlib.sse stdlib.wire build/contracts/network.json
+```
+
+The wire tests feed an oversized COBS or SLIP frame in pieces and
+require the next frame to arrive intact. Replay input 0 to check both
+limits on a single read. The decoder accepts one MiB of input or
+4,096 empty COBS frames and rejects one extra byte or frame. The same
+input also tests server-sent events whose repeated ID fills the output
+budget. Splitting delivery across two reads must allow the last event.
+
 ## Check URL normalization and transport fields
 
 ```sh

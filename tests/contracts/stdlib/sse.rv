@@ -165,5 +165,30 @@ fn test_sse_bounded_output() -> result<unit> {
         is_ok(sse.feed(inherited, buf.concat(before, b"data:ab\n\n"))) {
         return err("SSE inherited ID output bytes");
     }
-    ok(())
+    trials(|n| {
+        // Split the same batch across two reads. The output budget is
+        // per call, including when every event inherits the same long ID.
+        let count = 1+draw(n,0)%64;
+        let events = encoding.bytes(text.repeat("data:a\n\n",count));
+        let first = sse.feed(inherited,events)?;
+        let rest = sse.feed(first.next,item)?;
+        let joined = sse.feed(inherited,buf.concat(events,item))?;
+        if first.events != [sse.Event("message","a",id);count] ||
+            rest.events != [sse.Event("message","a",id)] ||
+            joined.events != [sse.Event("message","a",id);count+1] ||
+            joined.next != rest.next || sse.last_id(rest.next) != id {
+            return err("inherited IDs after split delivery");
+        }
+        if n==0 {
+            let extra = buf.concat(before,b"data:ab\n\n");
+            if is_ok(sse.feed(inherited,extra)) { return err("extra output byte"); }
+            let accepted = sse.feed(inherited,before)?;
+            let retry = sse.feed(accepted.next,b"data:ab\n\n")?;
+            if retry.events != [sse.Event("message","ab",id)] ||
+                list_len(accepted.events)!=2047 || sse.last_id(inherited)!=id {
+                return err("output budget leaked into next read");
+            }
+        }
+        ok(())
+    })
 }

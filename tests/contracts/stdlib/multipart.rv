@@ -115,7 +115,23 @@ fn test_multipart_rejections() -> result<unit> {
         is_ok(mp.encode("x", [mp.file("x","y","text/plain\nBad: value",b"")])) ||
         is_ok(mp.values([mp.Part("k",none(),"text/plain; charset=latin1",b"a")],"k")) ||
         is_ok(mp.values([mp.Part("k",none(),"",hex"ff")],"k")) { return err("unsafe field"); }
-    ok(())
+    trials(|n| {
+        let token = "part" + int_text(n);
+        let media = "multipart/form-data; boundary=" + token;
+        let conflict = media + "; BOUNDARY=" + token;
+        test.equal(mp.boundary(media)?,token);
+        test.expect(is_err(mp.boundary(conflict)), "duplicate boundary");
+        let value = int_text(draw(n,0));
+        let item = mp.field("name",value);
+        let body = mp.encode(token,[item])?.body;
+        test.equal(mp.parse(media,body,1,text.byte_len(value))?,[item]);
+        test.expect(is_err(mp.parse(conflict,body,1,128)), "duplicate boundary accepted");
+        let injected = value+"\r\n--"+token+"\r\n";
+        test.expect(is_err(mp.encode(token,[mp.field("name",injected)])), "delimiter inside field");
+        let partial = draw(n,1)%(buf.len(body)-4);
+        test.expect(is_err(mp.parse(media,body[..partial],1,128)), "truncated form");
+        ok(())
+    })
 }
 
 fn test_multipart_generated_roundtrip() -> result<unit> {
@@ -245,7 +261,27 @@ fn test_multipart_header_bounds() -> result<unit> {
             return err("split header terminator");
         }
     }
-    ok(())
+    trials(|n| {
+        let count = draw(n,0)%32;
+        let base = "--x\r\nContent-Disposition: form-data; name=x";
+        let fields = base+text.repeat("\r\nX: y",count);
+        let tail = "\r\n\r\n\r\n--x--\r\n";
+        let body = encoding.bytes(fields+tail);
+        let split = text.byte_len(fields)+n%4;
+        let initial = mp.decoder(kind,buf.len(body),1,0)?;
+        let before = mp.feed(initial,body[..split],false)?;
+        test.equal(list_len(before.pieces),0);
+        let final = mp.feed(before.next,body[split..],true)?;
+        test.equal(list_len(final.pieces),1);
+        test.equal((final.pieces[0].part,final.pieces[0].last),(expected[0],true));
+        test.equal(mp.parse(kind,body,1,0)?,expected);
+        let extra = encoding.bytes(fields+text.repeat("\r\nY: z",32-count)+tail);
+        test.expect(is_err(mp.parse(kind,extra,1,0)), "header 33");
+        let limit = mp.decoder(kind,buf.len(extra),1,0)?;
+        test.expect(is_err(mp.feed(limit,extra,true)), "oversized header count");
+        test.equal(mp.feed(limit,body,true)?.pieces,final.pieces);
+        ok(())
+    })
 }
 
 fn test_multipart_parameter_limits() -> result<unit> {

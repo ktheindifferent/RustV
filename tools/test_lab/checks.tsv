@@ -19,8 +19,8 @@ Limits	stdlib.http	test_buffered_header_octets	http.with_header	Check header nam
 Limits	stdlib.http	test_http_client_limits	http.client	Refuse invalid pool sizes and zero deadlines
 Limits	stdlib.http	test_http_json_bytes_and_limits	http.bytes_body http.close http.header http.json_body http.open http.read_bytes http.read_chunk http.read_json http.read_text http.request_header http.send http.text_body	Check JSON media type, exact response limits, partial binary reads, closed responses and nested field errors
 Limits	stdlib.http_fetch	test_fetch_input_limits	http.get http.get_retry http.get_retry_all http.get_public_bytes http.get_text http.header http.link	Check link relations, redirects, response lengths, decoding errors and retry timeout overflow
-Security	stdlib.url	test_url_scope	url.scoped url.decode_segment	Reject malformed escapes and paths outside the intended scope
-Limits	stdlib.url_inputs	test_url_prefix_limits	url.network	Check network prefix bounds
+Security	stdlib.url	test_url_scope	url.scoped url.decode_segment url.segment	Reject malformed escapes and paths outside the intended scope and bound expansion of encoded segments
+Limits	stdlib.url_inputs	test_url_prefix_limits	url.network url.contains_network	Reject malformed prefix lengths and keep IPv4 and IPv6 wildcards separate
 Security	stdlib.html	test_html_generated_contexts	html.escape html.page html.form html.block html.image html.join html.link html.plain html.render	Check escaped text in joined blocks, image and link attributes, page titles and forms
 Input	stdlib.html	test_html_name_boundaries	html.element html.field html.file_input	Reject invalid names, oversized identifiers and duplicate attributes
 Input	stdlib.webapp	test_webapp_query_limits	webapp.query webapp.bind_form	Reject malformed URL encoding and over-budget form inputs
@@ -28,12 +28,12 @@ Limits	stdlib.webapp	test_webapp_header_limits	webapp.byte_range webapp.content_
 Limits	stdlib.webapp	test_webapp_path_budgets	webapp.build_path webapp.segments	Constrain route expansion and path segments
 Input	stdlib.forms	test_forms_schema_limits	forms.create forms.choice	Reject duplicate fields and overlong field or option lists
 Integrity	stdlib.forms	test_forms_invalid_drafts	forms.bind forms.commit	Keep invalid drafts from becoming submitted values
-Input	stdlib.multipart	test_multipart_rejections	multipart.parse multipart.boundary	Reject malformed multipart bodies and boundaries
-Limits	stdlib.multipart	test_multipart_header_bounds	multipart.feed multipart.parse	Enforce multipart header bounds while streaming
-Limits	stdlib.multipart	test_multipart_parameter_limits	multipart.decoder	Refuse invalid decoder limits
-Input	stdlib.net	test_net_addresses	net.tcp_listen net.udp_bind net.resolve net.tcp_read	Reject malformed addresses, invalid ports and oversized reads
-Integrity	stdlib.net	test_net_tcp_frames	net.tcp_receive_frame	Check frame bounds before consuming the TCP cursor
-Concurrency	stdlib.net	test_net_pending_close	net.tcp_close net.listener_close net.udp_close	Wake blocked waiters once on socket closure
+Input	stdlib.multipart	test_multipart_rejections	multipart.parse multipart.boundary multipart.encode	Reject conflicting boundaries, early truncation and delimiters inside fields
+Limits	stdlib.multipart	test_multipart_header_bounds	multipart.feed multipart.parse multipart.decoder	Accept split headers and reject a thirty-third line without losing the prior decoder
+Limits	stdlib.multipart	test_multipart_parameter_limits	multipart.decoder multipart.boundary	Refuse invalid decoder limits, excess MIME parameters and malformed boundary names
+Input	stdlib.net	test_net_addresses	net.tcp_listen net.udp_bind net.resolve net.tcp_read net.tcp_read_detailed	Reject out-of-range ports and check closed streams with both read interfaces
+Integrity	stdlib.net	test_net_tcp_frames	net.tcp_send_frame net.tcp_receive_frame net.tcp_write net.tcp_read_exact	Check frame limits before consuming a header and compare exact payload bytes
+Concurrency	stdlib.net	test_net_pending_close	net.tcp_connect net.tcp_accept net.tcp_read net.udp_receive net.tcp_close net.listener_close net.udp_close	Check both peer addresses and wake each socket waiter once when closing handles
 Concurrency	stdlib.task	test_task_queue_boundaries	task.channel task.channel_of task.close task.select task.send task.try_send task.try_receive	Bound queue capacity and check message order and closure without blocking on a full queue
 Concurrency	stdlib.task	test_read_timeouts_leave_future_messages_available	task.receive_timeout task.select_timeout task.receive_until task.select_until	Leave messages available after an expired read and check empty and closed selections
 Concurrency	stdlib.task	test_task_retry_limits	task.retry task.retry_until task.cancellation task.cancel	Bound attempt counts and reject a cancelled retry before invoking the operation
@@ -103,7 +103,7 @@ Input	stdlib.modbus	test_modbus_limits	modbus.read modbus.write_many modbus.pars
 Integrity	stdlib.modbus	test_modbus_atomic_writes	modbus.apply	Keep register updates atomic on failed writes
 Input	stdlib.mqtt	test_mqtt_rejections	mqtt.parse mqtt.feed	Reject malformed MQTT packets
 Limits	stdlib.mqtt	test_mqtt_backpressure	mqtt.send	Respect in-flight limits
-Integrity	stdlib.wire	test_wire_recovery	wire.feed wire.finish	Recover frame decoding after damaged data
+Integrity	stdlib.wire	test_wire_recovery	wire.frame wire.decoder wire.feed wire.finish wire.pending	Resume after an oversized frame and check the input byte and output frame caps
 Limits	kernel.io	test_kernel_io_bounds	kernel.sdl_io_read kernel.sdl_io_write kernel.sdl_io_seek	Constrain stream reads, writes and seeks to the supplied buffer
 Input	kernel.ata	test_kernel_ata_invalid	kernel.native.ata_identify kernel.native.ata_start	Reject invalid ATA device data or task settings
 Input	kernel.json	test_kernel_json_rejection	kernel.native.json_index kernel.native.json_string	Reject invalid UTF-8, surrogate escapes, number grammar and trailing separators
@@ -922,3 +922,24 @@ Limits	stdlib.arduino	test_arduino_generated_arrays	arduino.compile arduino.prof
 Input	stdlib.arduino	test_arduino_index_limits	arduino.compile arduino.profile	Detect invalid array indexes and verify memory budgets for valid subscripts
 Limits	stdlib.arduino	test_arduino_source_budgets	arduino.compile	Reject source over the byte limit and check diagnostic locations on smaller declarations
 Integrity	stdlib.arduino_math	test_avr_math_results	arduino.compile	Compare compiled integer calculations with the reference results
+Integrity	stdlib.net	test_net_datagrams	net.udp_send net.udp_receive	Compare the received datagram peer and bytes with the sender
+Limits	stdlib.net	test_net_ports_and_half_close	net.tcp_connect_detailed net.tcp_accept net.tcp_listen net.tcp_read net.tcp_read_detailed net.tcp_read_exact net.tcp_receive_frame net.tcp_finish net.tcp_write net.tcp_close net.udp_bind net.udp_send net.resolve	Reject invalid reads without losing a byte, preserve a reply after half close and check the UDP byte cap
+Integrity	stdlib.websocket	test_websocket_round_trip	net.ws_accept net.ws_binary net.ws_close net.ws_connect net.ws_receive net.ws_text	Compare text and binary echoes on loopback and wait for the peer to observe close
+Integrity	stdlib.websocket	test_websocket_fragments	net.ws_receive net.ws_accept	Check fragments, control messages and reconstructed payloads on loopback
+Input	stdlib.websocket	test_websocket_close_and_refusal	net.ws_receive net.ws_accept	Check close replies and refusal of malformed client frames
+Integrity	stdlib.wire	test_wire_generated_inputs	wire.crc16 wire.decoder wire.extend_crc16 wire.feed wire.finish wire.frame wire.pending wire.stuff wire.unstuff	Round trip split COBS and SLIP frames and bound pending bytes after arbitrary input
+Integrity	stdlib.sse	test_sse_generated_roundtrip	sse.block sse.comment sse.decoder sse.encode sse.feed sse.last_id sse.restart sse.retry sse.retry_ms	Compare split and contiguous events, normalized data, retry delays and ID resets
+Limits	stdlib.sse	test_sse_generated_byte_budgets	sse.decoder sse.feed sse.last_id sse.restart	Count multibyte fields and check that interrupted IDs remain uncommitted
+Limits	stdlib.sse	test_sse_bounded_output	sse.feed sse.last_id	Include inherited IDs in each read budget and let split batches recover the output space
+Integrity	stdlib.multipart	test_multipart_generated_roundtrip	multipart.bind multipart.boundary multipart.decoder multipart.encode multipart.feed multipart.field multipart.file multipart.files multipart.parse multipart.value multipart.values	Compare streamed and parsed fields, uploads, repeated values and model binding
+Limits	stdlib.multipart	test_multipart_generated_wire_limits	multipart.decoder multipart.encode multipart.feed multipart.file multipart.parse	Count preamble and trailer bytes and compare the envelope with independently written parts
+Input	stdlib.multipart	test_multipart_part_errors	multipart.bind multipart.decoder multipart.feed multipart.file multipart.parse multipart.value multipart.values	Compare field errors across split reads and reject incompatible form values
+Limits	stdlib.multipart	test_multipart_envelope_size	multipart.encode multipart.field multipart.file	Check envelope overhead and the exact encoded output cap
+Input	stdlib.url	test_url_ip	url.ip	Check numeric host spellings and address width
+Integrity	stdlib.url	test_url_origins	url.host url.parse url.resolve url.text	Check origin normalization and rendered addresses after resolution
+Integrity	stdlib.url	test_url_networks	url.contains_ip url.contains_network url.network	Check prefix membership using independent masks
+Input	stdlib.url_inputs	test_url_numeric_hosts	url.host url.ip url.parse url.text	Check numeric hosts and reject ambiguous punctuation
+Input	stdlib.url_inputs	test_url_unicode_hosts	url.host url.parse url.text	Check host encoding and parsed address round trips
+Security	stdlib.url_inputs	test_url_references_and_scope	url.host url.parse url.resolve url.scoped url.text	Check resolved references and restrict continuations to the expected origin and path
+Input	stdlib.url_inputs	test_url_mutated_records	url.host url.parse url.resolve url.text	Check edited records at rendering and resolution boundaries
+Limits	stdlib.url_inputs	test_url_ipv6_block_bits	url.contains_ip url.contains_network url.ip url.network	Compare IPv6 membership across individual prefix bits

@@ -2300,6 +2300,13 @@ Keep `tcp_connect_detailed` and both directions of `tcp_finish` inside
 Check the UDP limit against a closed socket to avoid platform-specific
 fragmentation of large datagrams.
 
+In [the network and framing checks](../docs/contract-tests.md#check-network-and-message-limits),
+keep the listener and client address comparison inside the trial.
+Check the multipart decoder again after rejecting header 33. In
+`test_wire_recovery`, check the discard count separately from invalid
+framing and checksum failures. In `test_sse_bounded_output` the decoder
+is built before the trials, so credit only the feed and last ID calls.
+
 When adding a property, vary inputs to the function under test, including
 cases that already call it during setup. `stdlib.math` determines signed
 overflow from operand signs, magnitudes and available range before

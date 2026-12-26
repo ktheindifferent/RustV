@@ -31,7 +31,23 @@ fn test_net_addresses() -> result<unit> {
     net.tcp_close(server);
     let err(done) = net.tcp_read_detailed(server, 1, SOCKET_MS) else { return err("closed read"); };
     test.equal(error.kind(done), some("closed"));
-    ok(())
+    trials(|n| {
+        let port = n%65536;
+        let overflow = if n==MAX_INT { n } else { 65536+port };
+        let host = if n%2==0 { "127.0.0.1" } else { "[::1]" };
+        let malformed = host + ":" + int_text(overflow);
+        test.expect(is_err(net.tcp_listen(malformed)), "truncated TCP port");
+        test.expect(is_err(net.udp_bind(malformed)), "truncated UDP port");
+        test.expect(is_err(net.resolve("127.0.0.1",overflow,SOCKET_MS)), "truncated resolver port");
+        test.equal(net.resolve("127.0.0.1",port,SOCKET_MS)?,[f"127.0.0.1:{port}"]);
+        let length = 1+draw(n,1)%127;
+        test.expect(is_err(net.tcp_read(server,length,SOCKET_MS)), "closed stream read");
+        let err(closed) = net.tcp_read_detailed(server,length,SOCKET_MS) else {
+            return err("closed stream returned data");
+        };
+        test.equal(error.kind(closed),some("closed"));
+        ok(())
+    })
 }
 
 fn test_net_tcp_frames() -> result<unit> {
@@ -107,6 +123,7 @@ fn test_net_ports_and_half_close() -> result<unit> {
         let room = net.tcp_listen("127.0.0.1:0")?;
         let ok(client) = net.tcp_connect_detailed(room.address,SOCKET_MS) else { return err("connect"); };
         let some(server) = net.tcp_accept(room,SOCKET_MS)? else { return err("accept"); };
+        test.equal((client.peer,server.peer),(room.address,client.address));
         net.listener_close(room);
         let payload = sample_bytes(n,1+draw(n,1)%63);
         net.tcp_write(client,payload,SOCKET_MS)?;
@@ -166,6 +183,7 @@ fn test_net_pending_close() -> result<unit> {
         let room = net.tcp_listen("127.0.0.1:0")?;
         let client = net.tcp_connect(room.address, SOCKET_MS)?;
         let some(peer) = net.tcp_accept(room, SOCKET_MS)? else { return err("missing peer"); };
+        test.equal((client.peer,peer.peer),(room.address,client.address));
         let socket = net.udp_bind("127.0.0.1:0")?;
         let ready = task.channel(3 * count)?;
         let jobs: task.Group<result<text>> = task.group();

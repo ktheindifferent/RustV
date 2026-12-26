@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std test;
+use std buffer;
 use std wire as s;
 use std bytes as buf;
 
@@ -118,7 +119,43 @@ fn test_wire_recovery() -> result<unit> {
         is_ok(s.decoder(s.Format::Slip, 65536, true)) {
         return err("packet limit");
     }
-    ok(())
+    trials(|n| {
+        let payload = sample_bytes(n,1+draw(n,0)%127);
+        let limit = buf.len(payload);
+        for kind in [s.Format::Cobs,s.Format::Slip] {
+            let initial = s.decoder(kind,limit,true)?;
+            let frame = s.frame(kind,payload,true)?;
+            let stop = buf.len(frame)-1;
+            let partial = s.feed(initial,frame[..stop])?;
+            test.equal(list_len(partial.frames),0);
+            test.expect(s.pending(partial.next)>0 && is_err(s.finish(partial.next)), "missing delimiter");
+            let done = s.feed(partial.next,frame[stop..])?;
+            test.equal(done.frames,[payload]);
+            s.finish(done.next)?;
+            let oversized = s.frame(kind,buf.concat(payload,hex"00"),true)?;
+            let cut = draw(n,1)%buf.len(oversized);
+            let prefix = s.feed(initial,oversized[..cut])?;
+            test.equal(list_len(prefix.frames),0);
+            let batch = s.feed(prefix.next,buf.concat(oversized[cut..],frame))?;
+            test.equal((batch.oversized,batch.corrupt,batch.invalid),(1,0,0));
+            test.equal(batch.frames,[payload]);
+            test.equal(s.pending(batch.next),0);
+            s.finish(batch.next)?;
+        }
+        if n==0 {
+            let state = s.decoder(s.Format::Cobs,0,false)?;
+            let empty = hex"0100";
+            let packets = buf.join([empty;4096],b"");
+            let all_packets = s.feed(state,packets)?;
+            test.equal(all_packets.frames,[b"";4096]);
+            test.expect(is_err(s.feed(state,buf.concat(packets,empty))), "extra output frame");
+            let padding = buffer.fill(1048577,0)?;
+            test.equal(list_len(s.feed(state,padding[..1048576])?.frames),0);
+            test.expect(is_err(s.feed(state,padding)), "extra input byte");
+            test.equal(s.feed(state,empty)?.frames,[b""]);
+        }
+        ok(())
+    })
 }
 
 fn test_wire_generated_inputs() -> result<unit> {
