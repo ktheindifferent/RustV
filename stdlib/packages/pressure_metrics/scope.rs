@@ -3,9 +3,8 @@
 //! Keep mount selection independent of native calls for fixture tests.
 use super::{Group, Pressure};
 
+#[cfg(test)]
 pub(super) const FILE_LIMIT: usize = 16 * 1024;
-const MEMBERSHIP_LIMIT: usize = 64 * 1024;
-const MOUNTS_LIMIT: usize = 256 * 1024;
 
 include!(concat!(env!("RUSTV_CORE_DIR"), "/pressure_scope.rs"));
 
@@ -13,44 +12,57 @@ pub(super) trait Directory {
     fn text(&self, file: &str, limit: usize) -> Option<String>;
 }
 
+impl From<rustv::rv__PressureData> for Pressure {
+    fn from(data: rustv::rv__PressureData) -> Self {
+        Self {
+            p_cpu: data.p_cpu,
+            p_memory: data.p_memory,
+            p_io: data.p_io,
+        }
+    }
+}
+
+pub(super) fn read_system<D: Directory>(
+    cpu: bool,
+    memory: bool,
+    io: bool,
+    open: impl Fn() -> Option<D>,
+) -> Pressure {
+    // Open at most once and skip the native lookup when no group was requested.
+    let mut source = None;
+    rustv::rv__pressure_system(cpu, memory, io, |name, limit| {
+        let dir = source.get_or_insert_with(&open);
+        dir.as_ref()?.text(&name, limit as usize)
+    })
+    .into()
+}
+
 pub(super) fn read_group<D: Directory>(
     process: &impl Directory,
     pid: u32,
     open: impl Fn(&str) -> Option<D>,
 ) -> Option<Group> {
-    let membership = process.text("cgroup", MEMBERSHIP_LIMIT)?;
-    let member = rustv::rv__pressure_member(membership.clone())?;
-    let table = process.text("mountinfo", MOUNTS_LIMIT)?;
-    let non_root = member != "/";
-    for path in rustv::rv__pressure_candidates(table, member).into_vec() {
-        let Some(dir) = open(&path) else { continue };
-        let read = |name| dir.text(name, FILE_LIMIT);
-        let present = || {
-            read("cgroup.procs").is_some_and(|rows| rustv::rv__pressure_present(rows, pid.into()))
-        };
-        if !present() {
-            continue;
-        }
-        let group = Group {
-            p_non_root: non_root,
-            p_pressure: Pressure {
-                p_cpu: read("cpu.pressure"),
-                p_memory: read("memory.pressure"),
-                p_io: read("io.pressure"),
-            },
-            p_memory_current: read("memory.current"),
-            p_memory_max: read("memory.max"),
-            p_cpu_max: read("cpu.max"),
-            p_cpu_stat: read("cpu.stat"),
-        };
-        // Re-read both views. In particular, a move must not make us
-        // silently substitute a wider mount after a partially read group.
-        if process.text("cgroup", MEMBERSHIP_LIMIT)? != membership || !present() {
-            return None;
-        }
-        return Some(group);
-    }
-    None
+    // Both callbacks share the same open directory throughout a sample.
+    let selected = std::cell::RefCell::new(None);
+    let group = rustv::rv__pressure_group(
+        pid.into(),
+        |file, limit| process.text(&file, limit as usize),
+        |path| {
+            let dir = open(&path);
+            let found = dir.is_some();
+            selected.replace(dir);
+            found
+        },
+        |file, limit| selected.borrow().as_ref()?.text(&file, limit as usize),
+    )?;
+    Some(Group {
+        p_non_root: group.p_non_root,
+        p_pressure: group.p_pressure.into(),
+        p_memory_current: group.p_memory_current,
+        p_memory_max: group.p_memory_max,
+        p_cpu_max: group.p_cpu_max,
+        p_cpu_stat: group.p_cpu_stat,
+    })
 }
 
 #[cfg(test)]

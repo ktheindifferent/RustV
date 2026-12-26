@@ -58,3 +58,78 @@ fn test_pressure_budgets() -> result<unit> {
     test.equal(_pressure_candidates(prelude+"\n"+specific,"/app"),list<text>());
     ok(())
 }
+
+fn test_pressure_system() -> result<unit> {
+    trials(|n| {
+        let cpu = n%2 == 0;
+        let memory = (n/2)%2 == 0;
+        let io = (n/4)%2 == 0;
+        let mut names = list<text>();
+        let sample = _pressure_system(cpu,memory,io,|name,limit| {
+            test.equal(limit,16384);
+            push(names,name);
+            if name=="memory" { return none(); }
+            some(name)
+        });
+        let mut expected = list<text>();
+        if cpu { push(expected,"cpu"); }
+        if memory { push(expected,"memory"); }
+        if io { push(expected,"io"); }
+        test.equal(names,expected);
+        test.equal(sample.cpu,if cpu { some("cpu") } else { none() });
+        test.equal(sample.memory,none());
+        test.equal(sample.io,if io { some("io") } else { none() });
+        ok(())
+    })
+}
+
+fn test_pressure_stable_group() -> result<unit> {
+    trials(|n| {
+        let id = int_text(n);
+        let member = "0::/app/run";
+        let mounts = "1 2 3 / /all rw - cgroup2 x rw\n2 1 3 /app /part rw - cgroup2 x rw";
+        let moved = n%4;
+        let mut checks = 0;
+        let mut paths = list<text>();
+        let mut probes = 0;
+        let group = _pressure_group(n,|file,limit| {
+            if file=="mountinfo" {
+                test.equal(limit,262144);
+                return some(mounts);
+            }
+            test.equal(file,"cgroup");
+            test.equal(limit,65536);
+            checks += 1;
+            if checks>1 && moved==1 { return some("0::/other"); }
+            some(member)
+        },|path| {
+            push(paths,path);
+            true
+        },|name,limit| {
+            test.equal(limit,16384);
+            if name=="cgroup.procs" {
+                probes += 1;
+                if probes==2 && moved==2 { return some(id+"1"); }
+                if probes==2 && moved==3 { return none(); }
+                return some(id+"\n");
+            }
+            if name=="memory.pressure" { return none(); }
+            some(name)
+        });
+        test.equal(paths,["/part/run"]);
+        test.equal(checks,2);
+        test.equal(probes,if moved==1 { 1 } else { 2 });
+        test.equal(is_some(group),moved==0);
+        if let some(view) = group {
+            test.expect(view.non_root,"subgroup");
+            test.equal(view.pressure.cpu,some("cpu.pressure"));
+            test.equal(view.pressure.memory,none());
+            test.equal(view.pressure.io,some("io.pressure"));
+            test.equal(view.memory_current,some("memory.current"));
+            test.equal(view.memory_max,some("memory.max"));
+            test.equal(view.cpu_max,some("cpu.max"));
+            test.equal(view.cpu_stat,some("cpu.stat"));
+        }
+        ok(())
+    })
+}

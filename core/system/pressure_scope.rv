@@ -121,3 +121,40 @@ fn _pressure_present(text rows, int pid) -> bool {
     }
     false
 }
+
+struct _PressureData(option<text> cpu, option<text> memory, option<text> io);
+struct _PressureView(bool non_root, _PressureData pressure, option<text> memory_current,
+    option<text> memory_max, option<text> cpu_max, option<text> cpu_stat);
+
+// Read only the requested system files. A missing source must leave the
+// other fields available and no request may exceed the per-file budget.
+fn _pressure_system(bool cpu, bool memory, bool io, mut fn(text,int) -> option<text> read) -> _PressureData {
+    let processor = if cpu { read("cpu",16384) } else { none() };
+    let ram = if memory { read("memory",16384) } else { none() };
+    let disk = if io { read("io",16384) } else { none() };
+    _PressureData(processor,ram,disk)
+}
+
+// Check the process and selected directory on both sides of the sample.
+// A mismatch after collecting data invalidates the whole observation.
+// Never retry with a wider mount after a process moved.
+fn _pressure_group(int pid, mut fn(text,int) -> option<text> process,
+    mut fn(text) -> bool select, mut fn(text,int) -> option<text> read) -> option<_PressureView> {
+    let membership = process("cgroup",65536)?;
+    let member = _pressure_member(membership)?;
+    let table = process("mountinfo",262144)?;
+    for path in _pressure_candidates(table,member) {
+        if !select(path) { continue; }
+        let some(ids) = read("cgroup.procs",16384) else { continue; };
+        if !_pressure_present(ids,pid) { continue; }
+        let pressure = _PressureData(read("cpu.pressure",16384),read("memory.pressure",16384),
+            read("io.pressure",16384));
+        let sample = _PressureView(member!="/",pressure,read("memory.current",16384),
+            read("memory.max",16384),read("cpu.max",16384),read("cpu.stat",16384));
+        if process("cgroup",65536)? != membership { return none(); }
+        let present = read("cgroup.procs",16384)?;
+        if !_pressure_present(present,pid) { return none(); }
+        return some(sample);
+    }
+    none()
+}

@@ -928,8 +928,10 @@ kernel text, including large counters and local `max` limits.
 [RustV scope selection](../core/system/pressure_scope.rv) validates one unified
 membership, decodes escaped mount paths once and ranks at most sixteen roots
 from the first 4,096 rows. Add a large member suffix only to retained paths.
-The [worker](../stdlib/packages/pressure_metrics/scope.rs) checks both sides
-of a sample for membership changes. Run `python3 tools/contracts.py stdlib.pressure_scope`
+RustV selects the system files and checks both sides of a group sample
+for membership changes. The [worker](../stdlib/packages/pressure_metrics/scope.rs)
+holds the selected directory until the check finishes. A migration after
+the first PID check discards the sample without trying a broader mount. Run `python3 tools/contracts.py stdlib.pressure_scope`
 and `make build/pressure_scope.rs build/mount_table.rs` before testing the host package. The native reader only
 uses `rustix` to open fixed files relative to the selected directory and verify
 the filesystem at both ends. `pressure_metrics` forbids unsafe code. Linux

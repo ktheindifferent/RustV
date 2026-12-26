@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Native input for the process and system views. File descriptors keep
 //! later reads relative to the selected directory throughout a sample.
-use super::scope::{self, Directory, FILE_LIMIT};
+use super::scope::{self, Directory};
 use super::{Group, Pressure};
 use rustix::fs::{fstatfs, openat, FsWord, Mode, OFlags, PROC_SUPER_MAGIC};
 use std::fs::File;
@@ -58,28 +58,14 @@ pub(super) fn current_group() -> Option<Group> {
 }
 
 pub(super) fn system(cpu: bool, memory: bool, io: bool) -> Pressure {
-    if !(cpu || memory || io) {
-        return Pressure::default();
-    }
-    let Some(dir) = Source::at("/proc/pressure", PROC_SUPER_MAGIC) else {
-        return Pressure::default();
-    };
-    let read = |requested: bool, name| {
-        if requested {
-            dir.text(name, FILE_LIMIT)
-        } else {
-            None
-        }
-    };
-    Pressure {
-        p_cpu: read(cpu, "cpu"),
-        p_memory: read(memory, "memory"),
-        p_io: read(io, "io"),
-    }
+    scope::read_system(cpu, memory, io, || {
+        Source::at("/proc/pressure", PROC_SUPER_MAGIC)
+    })
 }
 
 #[cfg(test)]
 mod tests {
+    use super::scope::FILE_LIMIT;
     use super::*;
 
     #[test]

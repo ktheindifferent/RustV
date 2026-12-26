@@ -110,9 +110,7 @@ fn root_and_exact_mounts_keep_their_scope() {
     .unwrap();
     assert!(!view.p_non_root);
     let row = "1 2 0:9 /x /a ro - cgroup2 a ro";
-    let paths = |member: &str| {
-        rustv::rv__pressure_candidates(row.into(), member.into()).into_vec()
-    };
+    let paths = |member: &str| rustv::rv__pressure_candidates(row.into(), member.into()).into_vec();
     assert_eq!(paths("/x"), ["/a"]);
     assert!(paths("/xyz").is_empty());
     assert_eq!(
@@ -164,4 +162,33 @@ fn candidate_budget_keeps_late_specific_roots_and_stable_ties() {
     assert_eq!(attempts[0], "/specific/week");
     assert_eq!(attempts[1], "/all0/course/week");
     assert_eq!(attempts.last().unwrap(), "/all14/course/week");
+}
+
+#[test]
+fn system_opens_lazily_and_shares_a_single_directory() {
+    let opens = Cell::new(0);
+    let available = || {
+        opens.set(opens.get() + 1);
+        let dir = Files::default();
+        dir.put("cpu", "some data");
+        dir.put("memory", &"x".repeat(FILE_LIMIT + 1));
+        dir.put("io", "other");
+        Some(dir)
+    };
+    assert_eq!(
+        read_system(false, false, false, available),
+        Pressure::default()
+    );
+    assert_eq!(opens.get(), 0);
+    let all = read_system(true, true, true, available);
+    assert_eq!(opens.get(), 1);
+    assert_eq!(all.p_cpu.as_deref(), Some("some data"));
+    assert_eq!(all.p_memory, None);
+    assert_eq!(all.p_io.as_deref(), Some("other"));
+    let absent = read_system(true, true, true, || {
+        opens.set(opens.get() + 1);
+        None::<Files>
+    });
+    assert_eq!(opens.get(), 2);
+    assert_eq!(absent, Pressure::default());
 }
