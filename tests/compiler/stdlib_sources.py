@@ -52,6 +52,8 @@ def main():
     assert {"math.asin64", "math.acos64", "math.atan2_64", "math.asin", "math.acos", "math.atan2"} <= set(functions["math"]["rustv"])
     assert {"math.sin", "math.cos", "math.tan", "math.sin64", "math.cos64", "math.tan64"} <= set(functions["math"]["rustv"])
     assert {"math.pow", "math.pow64"} <= set(functions["math"]["rustv"])
+    assert not functions["math"]["other"]
+    assert {"math.bits", "math.bits64", "math.from_bits", "math.from_bits64"} <= set(functions["math"]["rustv"])
     assert "math.clamp64" in functions["math"]["rustv"]
     assert not any("math.invalid_bounds" in names for names in functions["math"].values())
     assert {"math.isqrt", "math.mul_div", "math.hypot_int", "math.total_less",

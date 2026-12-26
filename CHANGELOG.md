@@ -9,7 +9,7 @@
 
 ### Added
 
-- [`bit_cast::<T>(value)`](docs/api/core.md#bit_cast) preserves the bit pattern between equal-width integers and floats, including signed zero and NaN payloads. The playground keeps these payloads across direct bit casts.
+- [`bit_cast::<T>(value)`](docs/api/core.md#bit_cast) preserves the bit pattern between equal-width integers and floats, including signed zero and NaN payloads. The playground keeps these payloads across direct bit casts. [`std math`](docs/api/math.md) uses the same operation for integer and floating-point words. `math.from_bits` still reads only the low 32 bits.
 
 - The [expansion guide](EXPANSION-SUGGESTIONS.md) pairs open library, language and SDK projects with examples and acceptance tests.
 

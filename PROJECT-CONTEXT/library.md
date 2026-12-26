@@ -644,7 +644,9 @@ Run `python3 tests/stages/json_stream.py` after `make compiler build/rustv2`. `t
 
 ## Scalar math
 
-`core/math/math.rv` implements scalar algorithms without a heap, including
+`core/math/math.rv` uses `bit_cast` for IEEE words and signed 64-bit conversions. Keep the explicit low-word mask for `from_bits`. The SDK, C and borrowed-slice backends all need `rv_to_u32` in the scalar imports. Run `python3 tests/stages/integer_math.py` for all three stages.
+
+The module implements scalar algorithms without a heap, including
 binary16 and bfloat16, IEEE ordering, classification, signed floor
 multiples and integer roots. `mul_high` computes the upper word of a
 64-by-64 product. `mul_div` rejects a zero divisor or a high word at
