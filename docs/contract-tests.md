@@ -3922,6 +3922,13 @@ The [compiler checks](../tests/contracts/compiler/match_arms.rv)
 inspect the generated length and element tests and check that a list
 cannot match through the direct renderer.
 
+Run `python3 tools/contracts.py compiler.match_coverage compiler.match_ranges compiler.match_arms language.patterns --stage 2 --seed 1303137 --cases 512 --timeout 1200`
+to check [payload matching](../tests/contracts/compiler/match_coverage.rv).
+For each arity from zero through eight the test starts with a pattern
+that accepts any payload of a chosen variant. It replaces one position
+at a time with a string literal. The original arm covers the narrower
+arm, and the narrower arm must leave other strings available.
+
 Run `python3 tools/contracts.py language.variants language.diagnostics compiler.syntax --seed 46462 --cases 512`
 to check [enum keys and payloads](../tests/contracts/language/variants.rv).
 Named fields use declaration order for comparisons, even when passed in

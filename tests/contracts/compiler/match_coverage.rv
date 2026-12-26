@@ -133,3 +133,39 @@ fn test_coverage_finite_lists() -> result<unit> {
         ok(())
     })
 }
+
+// The tag has already been selected when coverage_payload runs. An
+// otherwise identical arm is narrower if even one item is a literal.
+fn test_coverage_payload_positions() -> result<unit> {
+    trials(|n| {
+        let width = n%9;
+        let tag = "Choice"+int_text(n);
+        let mut base = [MatchPart::Any,MatchPart::Quoted(tag)];
+        for i in 0..width {
+            let name = "item"+int_text(i);
+            push(base,match draw(n,i)%3 {
+                0 { MatchPart::Any }
+                1 { MatchPart::Local(name) }
+                _ { MatchPart::Capture(name,0) }
+            });
+        }
+        let items = [for i in 0..width { i+2 }];
+        let root = list_len(base);
+        let parts = [..base,MatchPart::Payload(tag,items)];
+        let broad = MatchTree(parts,root);
+        let captured = MatchTree([..parts,MatchPart::Capture("outer",root)],root+1);
+        test.expect(coverage_payload(broad) && coverage_payload(captured),"unrestricted constructor payload");
+        test.expect(!coverage_total(broad),"a selected constructor cannot cover every tag");
+        let other = MatchTree([..base,MatchPart::Payload(tag+"Other",items)],root);
+        test.expect(!coverage_includes(broad,other),"same items on another tag");
+        for at in 0..width {
+            let mut changed = items;
+            changed[at] = 1;
+            let narrow = MatchTree([..base,MatchPart::Payload(tag,changed)],root);
+            test.expect(!coverage_payload(narrow),"literal payload position");
+            test.expect(coverage_includes(broad,narrow) && !coverage_includes(narrow,broad),
+                        "one-way payload coverage");
+        }
+        ok(())
+    })
+}

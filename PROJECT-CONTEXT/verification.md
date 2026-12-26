@@ -1641,6 +1641,12 @@ sends a list to the direct renderer to check its false guard. The language
 test matches five list shapes through the normal extraction path and
 records whether a user guard ran.
 
+In `test_coverage_payload_positions`, keep a positional constructor with
+only bindings or wildcards. Unit variants and named fields take different
+branches in `compiler/match_coverage.rv`. Checking a literal field alone
+misses the successful return after the positional loop. Reproduce with
+`python3 tools/contracts.py compiler.match_coverage --stage 2 --seed 1303137 --cases 512`.
+
 Run `python3 tools/contracts.py compiler.parameters compiler.callbacks compiler.calls --seed 6136177 --cases 1024`
 and the `named_arguments`, `default_arguments`, `closure_types` and
 `function_values` scripts under `tests/`. A missing slot is below the
