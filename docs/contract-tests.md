@@ -1560,6 +1560,27 @@ token endings before splitting the input into pages. They compare
 the writer's output with independently assembled JSON and check that a
 failed write skips sync. Each test uses synthetic records.
 
+## Check Lantern recordings
+
+```sh
+python3 tools/contracts.py stdlib.state_files --stage 2 --cases 256 --seed 1216137
+python3 tools/contracts.py stdlib.state_files --stage 2 --replay 0
+python3 tools/contracts.py stdlib.state_files --stage 2 --replay 1
+```
+
+The [replay tests](../tests/contracts/stdlib/state_files.rv) compare the
+25 positional fields with a named frame built independently. They check
+the exact text emitted by the writer, including focus and click flags.
+A counter verifies that the reader stops before decoding the first item
+past a list limit. Malformed records must identify the field, line and
+UTF-8 byte column.
+
+Replay 0 checks the 2 MiB input limit and a key table of 129 names.
+A group of 128 must round-trip. The writer must reject the next name
+and contact IDs above 4,294,967,295 even for a frame captured directly.
+Replay 1 checks 36,000 frames and one extra frame. A separate check
+splits the 36,000-tick budget across two frames and tries to exceed it.
+
 ## Check timer and vault state
 
 ```sh

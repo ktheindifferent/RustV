@@ -5,6 +5,7 @@ use std bytes;
 use std encoding;
 use std json;
 use std math;
+use std task;
 use std test;
 use std text;
 
@@ -462,6 +463,288 @@ fn test_replay_inputs() -> result<unit> {
         test.expect(is_err(check_tape("[1,32,16,["+broken[n%list_len(broken)]+"]]")),"invalid input");
         let invalid = encoding.bytes(broken[n%list_len(broken)]);
         test.expect(is_err(_input_live(invalid,["A","B"],["South","North"])),"invalid live input");
+        ok(())
+    })
+}
+
+// Keep exact failures observable without requiring equality on the tape.
+fn replay_refusal(text source) -> result<text> {
+    match check_tape(source) {
+        err(message) { ok(message) }
+        ok(_) { err("accepted an invalid replay") }
+    }
+}
+
+fn replay_frame(text contents) -> text {
+    "{\"version\":1,\"frames\":[{" + contents + "}]}"
+}
+
+fn test_replay_record_bounds() -> result<unit> {
+    trials(|n| {
+        let indent = text.repeat(" ", n % 17);
+        let prefix = "{\"version\":1,\"frames\":[\n";
+        // Reject the repeated name before consulting its missing value.
+        // The position counts UTF-8 bytes since the most recent LF.
+        let fields = indent + "{\"text\":\"雪🌱\",\"x\":7,\"\\u0078\"";
+        let position = int_text(text.byte_len(fields));
+        let issue = "invalid Lantern replay. $.frames[0].x: duplicate field `x` at line 2 column " + position;
+        for suffix in ["", ":0}]}", ":["] {
+            test.equal(replay_refusal(prefix + fields + suffix)?, issue);
+        }
+        let selected = draw(n, 1) % 4;
+        let bad = ["4294967296", "-1", "1.0", "18446744073709551616"][selected];
+        let message = replay_refusal(replay_frame("\"contacts\":[{\"id\":" + bad + "}]"))?;
+        test.expect(text.starts_with(message, "invalid Lantern replay. $.frames[0].contacts[0].id: "),
+                    "lost contact field path");
+        let record = replay_frame("\"ticks\":1,\"clicked\":true,\"clickedAt\":[0,0]");
+        test.expect(is_err(check_tape(text.take_chars(record, n % text.byte_len(record)))),
+                    "accepted truncated input");
+        test.expect(is_err(check_tape(record + "{}")), "accepted a second document");
+        for point in ["[]", "[0]", "[0,0,0]", "[0,1e100]"] {
+            let reason = replay_refusal(replay_frame("\"clicked\":true,\"clickedAt\":" + point))?;
+            test.expect(text.starts_with(reason, "invalid Lantern replay. $.frames[0].clickedAt"),
+                        "lost click path");
+        }
+        ok(())
+    })
+}
+
+// The reader must not invoke the callback for a value over the count
+// limit. Make the first excess item malformed to expose any extra read.
+fn test_replay_list_lookahead() -> result<unit> {
+    trials(|n| {
+        let limit = n % 21;
+        let padding = text.repeat(" ", draw(n, 0) % 13);
+        let digits = [for i in 0..limit { int_text(i) }];
+        let start = "[" + text_join(digits,",") + (if limit > 0 { "," } else { "" }) + padding;
+        let src = _source(start + "@");
+        let visited: task.Slot<int> = task.slot();
+        let parsed = _input_list(src, 0, "$.values", limit, "list", "too many values",
+            |input,at,label| {
+                let index = task.slot_read(visited).revision;
+                test.expect(index < limit, "callback consumed the excess item");
+                test.equal(label, "$.values[" + int_text(index) + "]");
+                let (end,value) = _input_count(input,at,label)?;
+                test.equal(value, index);
+                test.expect(task.slot_publish(visited, index, value), "lost item");
+                ok((end,value))
+            });
+        let column = int_text(text.byte_len(start) + 1);
+        test.equal(parsed, err("$.values: too many values at line 1 column " + column));
+        test.equal(task.slot_read(visited).revision, limit);
+        ok(())
+    })
+}
+
+fn test_replay_pointer_limits() -> result<unit> {
+    trials(|n| {
+        let amount = 1 + n % 16;
+        let mut contacts = list<text>();
+        for i in 0..amount {
+            let id = int_text(0xffffffff - i);
+            // Cover every field in the positional contact format.
+            push(contacts, "[" + id + ",\"pen\",-0,1,2,-3,1,-90,90,true,true,true,true,true]");
+        }
+        let parts = text_join(contacts, ",");
+        let pad = "[[-1,1,0,0,0,1],[\"South\"],[\"North\"],[\"South\"]]";
+        let raw = replay_frame("\"contacts\":[" + parts + "],\"pad\":" + pad);
+        let (tape,steps) = check_tape(raw)?;
+        test.equal(steps, 1);
+        let row = tape.frames[0];
+        test.equal(list_len(row.contacts), amount);
+        for i,point in row.contacts {
+            test.equal(point.id, 0xffffffff - i);
+            test.equal(math.bits(point.x), 0x80000000);
+            test.equal((point.y, point.dx, point.dy, point.pressure), (1.0, 2.0, -3.0, 1.0));
+            test.equal((point.tilt_x, point.tilt_y), (-90.0, 90.0));
+            test.expect(point.pen && point.eraser && point.barrel && point.pressed &&
+                        point.released && point.canceled, "lost contact flags");
+        }
+        let some(controller) = row.pad else { return err("missing controller"); };
+        test.equal(controller.pressed, ["North"]);
+        test.equal(controller.released, ["South"]);
+        if amount == 16 {
+            let extra = replay_frame("\"contacts\":[" + parts + ",{\"id\":1}]");
+            test.expect(text.starts_with(replay_refusal(extra)?,
+                "invalid Lantern replay. $.frames[0].contacts: at most 16 contacts"), "contact ceiling");
+        }
+        for bad in ["[0,0,0,0,-0.01]", "[0,0,0,0,0,1.01]", "[0,0,0,0,0,0,0]"] {
+            test.expect(is_err(check_tape(replay_frame("\"pad\":{\"axes\":" + bad + "}"))), "axis range");
+        }
+        for field in ["\"tiltX\":-91", "\"tiltY\":91", "\"pressure\":-0.01", "\"pressure\":1.01"] {
+            let item = "{\"id\":1,\"kind\":\"pen\"," + field + "}";
+            test.expect(is_err(check_tape(replay_frame("\"contacts\":[" + item + "]"))), "pen range");
+        }
+        ok(())
+    })
+}
+
+fn test_replay_size_and_duration() -> result<unit> {
+    trials(|n| {
+        let first = 1 + n % 35999;
+        let frames = "[1,32,16,[[" + int_text(first) + "],[";
+        let (tape,ticks) = check_tape(frames + int_text(36000-first) + ",60]]]")?;
+        test.equal((list_len(tape.frames), ticks), (2, 36000));
+        test.equal(tape.frames[1].dt, some(60.0));
+        for excess in [36001-first, MAX_INT] {
+            test.equal(replay_refusal(frames + int_text(excess) + "]]]")?, "replay exceeds 36000 ticks");
+        }
+        let pairs = draw(n, 0) % 1025;
+        let payload = text.repeat("🌱", pairs) + text.repeat("A", 4096 - 4 * pairs);
+        let (edge,_) = check_tape(replay_frame("\"text\":\"" + payload + "\""))?;
+        test.equal(edge.frames[0].payload, payload);
+        test.equal(replay_refusal(replay_frame("\"text\":\"" + payload + "x\""))?,
+                   "replay entry 1. text exceeds 4096 bytes");
+
+        if n == 0 {
+            let small = "[1,32,16,[{}]]";
+            let exact = small + text.repeat(" ", 2097152 - text.byte_len(small));
+            let (_,count) = check_tape(exact)?;
+            test.equal(count, 1);
+            test.equal(replay_refusal(exact + " ")?,"replay exceeds 2 MiB");
+        }
+        if n == 1 {
+            let entries = "[1,32,16,[" + text.repeat("{},",35999) + "{}";
+            let (full,count) = check_tape(entries + "]]")?;
+            test.equal((list_len(full.frames),count), (36000,36000));
+            test.expect(text.starts_with(replay_refusal(entries + ",{}]]")?,
+                "invalid Lantern replay. $[3]: too many replay entries"), "frame ceiling");
+        }
+        ok(())
+    })
+}
+
+// Exercise the writer's native record input directly. These values do
+// not come through the JSON scanner or its numeric and list limits.
+fn test_replay_capture_bounds() -> result<unit> {
+    let empty = _input_live(b"{}", [], [])?;
+    let blank = _input_live(b"{\"contacts\":[{\"id\":1}]}", [], [])?;
+    trials(|n| {
+        let mut contact = blank.contacts[0];
+        let mut row = empty;
+        let top = 0xffffffff;
+        contact.id = top - n % 17;
+        row.contacts = [contact];
+        let frame = _frame_record(row, [], [])?;
+        let recovered = _input_live(encoding.bytes(frame), [], [])?;
+        test.equal(recovered.contacts[0].id, contact.id);
+        for bad in [top + 1, MAX_INT - n % 17] {
+            contact.id = bad;
+            row.contacts = [contact];
+            test.expect(is_err(_frame_record(row, [], [])), "writer exceeded 32-bit contact ID");
+        }
+        contact.id = 1;
+        row.contacts = [contact; 17];
+        test.equal(_frame_record(row, [], []), err("at most 16 contacts can share a frame"));
+        row = empty;
+        row.pad = some(_InputPad([0.0; 7], [], [], []));
+        test.expect(is_err(_frame_record(row, [], [])), "writer exceeded six axes");
+
+        let special = math.from_bits([0x7f800000, 0xff800000, 0x7fc00001][n % 3]);
+        row = empty;
+        row.wheel = special;
+        test.equal(_frame_record(row, [], []), err("pointer values must be finite"));
+        row = empty;
+        contact.dy = special;
+        row.contacts = [contact];
+        test.equal(_frame_record(row, [], []), err("contact coordinates must be finite"));
+        row = empty;
+        for delay in [-0.5, 60.5, special] {
+            row.dt = some(delay);
+            test.equal(_frame_record(row, [], []), err("dt must be between 0 and 60 seconds"));
+        }
+        row = empty;
+        row.repeated = ["A","B","A"];
+        test.equal(_frame_record(row, ["A","B"], []), err("too many button names"));
+        if n <= 1 {
+            let names = [for i in 0..129 { "button-" + int_text(i) }];
+            row = empty;
+            row.released = names[..128];
+            let saved = _frame_record(row, names, [])?;
+            test.equal(_input_live(encoding.bytes(saved), names, [])?.released, row.released);
+            row.released = names;
+            test.expect(is_err(_frame_record(row, names, [])), "writer exceeded 128 names");
+        }
+        ok(())
+    })
+}
+
+// Compare all 25 positional fields with the device-facing values and
+// with a hand-built named sample. Vary flags independently so swapped
+// pressed and released fields cannot survive a round trip together.
+fn test_replay_step_layout() -> result<unit> {
+    trials(|n| {
+        let ticks = int_text(1 + n % 36000);
+        let (word, quoted) = state_word(draw(n, 0));
+        let mut input = [ticks, "0.25", "[\"B\",\"A\"]", "[\"A\"]", "[\"B\"]",
+                         "[\"A\",\"B\"]", quoted, "1", "-2", "3", "-4", "5"];
+        let mut expected = ["\"ticks\":" + ticks, "\"dt\":0.25", "\"keys\":[\"B\",\"A\"]",
+                            "\"repeated\":[\"A\"]", "\"pressed\":[\"B\"]", "\"released\":[\"A\",\"B\"]"];
+        if word != "" { push(expected, "\"text\":" + quoted); }
+        list_extend(expected, ["\"x\":1.0", "\"y\":-2.0", "\"dx\":3.0", "\"dy\":-4.0", "\"wheel\":5.0"]);
+        let flags = ["left", "right", "leftPressed", "rightPressed", "leftReleased",
+                     "rightReleased", "clicked", "focused", "focusLost", "focusGained"];
+        let mut values = list<bool>();
+        for i, key in flags {
+            let on = (n & (1 << i)) != 0;
+            let token = if on { "true" } else { "false" };
+            push(input, token);
+            push(values, on);
+            if on || key == "focused" { push(expected, "\"" + key + "\":" + token); }
+            if key == "clicked" {
+                push(input, if on { "[1,2]" } else { "null" });
+                if on { push(expected, "\"clickedAt\":[1.0,2.0]"); }
+            }
+        }
+        list_extend(input, ["[[1]]", "[]"]);
+        list_extend(expected, ["\"contacts\":[{\"id\":1,\"kind\":\"touch\",\"x\":0.0,\"y\":0.0}]",
+                               "\"pad\":{}"]);
+        let source = "[" + text_join(input, ",") + "]";
+        let named = "{" + text_join(expected, ",") + "}";
+        for sample in [source, named] {
+            let row = _input_live(encoding.bytes(sample), ["A","B"], [])?;
+            test.equal(row.payload, word);
+            test.equal(row.keys, ["B","A"]);
+            test.equal(row.repeated, ["A"]);
+            test.equal(row.pressed, ["B"]);
+            test.equal(row.released, ["A","B"]);
+            test.equal([row.x, row.y, row.dx, row.dy, row.wheel], [1.0, -2.0, 3.0, -4.0, 5.0]);
+            let some(focus) = row.focused else { return err("lost explicit focus"); };
+            test.equal([row.left, row.right, row.left_pressed, row.right_pressed, row.left_released,
+                        row.right_released, row.clicked, focus, row.focus_lost, row.focus_gained], values);
+            test.equal(_frame_record(row, ["A","B"], [])?, named);
+        }
+        let too_long = "[" + text_join(input, ",") + ",false]";
+        test.expect(is_err(_input_live(encoding.bytes(too_long), ["A","B"], [])), "extra step field");
+        ok(())
+    })
+}
+
+fn test_replay_header_limits() -> result<unit> {
+    trials(|n| {
+        let version = int_text(if n == 0 { 0 } else { (n & 0xffffffff) | 2 });
+        test.equal(replay_refusal("[" + version + ",32,16,[{}]]")?, "expected Lantern replay version 1");
+        let over = int_text(0x100000000 + n % 256);
+        let issue = replay_refusal("[" + over + ",32,16,[{}]]")?;
+        test.expect(text.starts_with(issue, "invalid Lantern replay. $[0]: expected u32, found integer"),
+                    "version width must be checked before its value");
+        for shape in ["33,16", "32,15", "0,0"] {
+            test.equal(replay_refusal("[1," + shape + ",[{}]]")?,
+                       "replay dimensions do not match the 32 × 16 window");
+        }
+        test.equal(replay_refusal("[1,32,16,[]]")?, "replay needs at least one frame");
+        for short in ["[]", "[1]", "[1,32]", "[1,32,16]", "[1,32,16,[{}],0]"] {
+            test.expect(is_err(check_tape(short)), "unexpected header length");
+        }
+        for (source,key) in [("{}", "version"), ("{\"version\":1}", "frames")] {
+            test.expect(text.starts_with(replay_refusal(source)?, "invalid Lantern replay. $." + key + ": "),
+                        "missing header field");
+        }
+        for kind in ["\"mouse\"", "{\"pen\":false}", "{\"touch\":1}", "{\"pen\":null,\"touch\":null}"] {
+            let row = replay_frame("\"contacts\":[{\"id\":1,\"kind\":" + kind + "}]");
+            test.expect(text.starts_with(replay_refusal(row)?,
+                        "invalid Lantern replay. $.frames[0].contacts[0].kind: "), "contact kind");
+        }
         ok(())
     })
 }

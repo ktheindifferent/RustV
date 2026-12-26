@@ -389,6 +389,12 @@ Run `python3 tools/contracts.py stdlib.state_files stdlib.json_roundtrip stdlib.
 `core/json/json_snapshot.rv` with failing callbacks. Its `float_digits` adapter
 calls the same RustV CSV formatter as the SDK. Keep the corresponding
 decimal fragments in `tools/contracts.py` with the writer tests.
+Run `python3 tools/contracts.py stdlib.state_files --stage 2 --cases 256 --seed 1216137`
+for the replay reader and writer. Use `--replay 0` for 2 MiB and the
+128-name boundary, `--replay 1` for 36,000 entries and `--replay 4294967296`
+for the header width. Keep the raw capture tests independent of the
+parser so an early rejection by the reader cannot hide a writer error.
+
 `json_roundtrip.rv` supplies raw Zstandard frames independently of the
 writer and checks absolute byte positions across refills. Snapshot
 errors can omit the field path included in a text decoder error.

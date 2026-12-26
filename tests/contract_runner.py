@@ -110,6 +110,11 @@ timers, = contracts.select(report["suites"], ["stdlib.service_state"])
 public, = contracts.select(report["suites"], ["stdlib.service"])
 vault, = contracts.select(report["suites"], ["stdlib.vault"])
 assert {"test_timer_json_roundtrip", "test_timer_json_refusals", "test_vault_json_budget"} <= set(storage["properties"])
+assert {"test_replay_inputs", "test_replay_record_bounds", "test_replay_list_lookahead",
+        "test_replay_pointer_limits", "test_replay_size_and_duration", "test_replay_capture_bounds",
+        "test_replay_step_layout", "test_replay_header_limits"} <= set(storage["properties"])
+assert {"replay_input", "replay_schema", "replay_checks", "replay_output", "json_parse",
+        "json_numbers", "json_value", "json_path"} <= set(contracts.COMPANIONS[storage["name"]])
 assert {"test_json_page_cuts", "test_json_page_fragments", "test_json_page_atoms",
         "test_json_page_writer", "test_json_snapshot_budget"} <= set(storage["properties"])
 assert {"json_scan", "json_raw", "json_typed", "service_json", "vault_json", "json_pages",
