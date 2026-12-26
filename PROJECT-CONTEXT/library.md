@@ -130,7 +130,7 @@ positions for scalar windows and keep simple slice bounds so
 
 `bootstrap/synchronous.rs` compiles text once per standalone module.
 The SDK reuses that implementation through the Unicode runtime and
-`stdlib/modules/text_values.rs`. Convert lists at the boundary. Keep
+`stdlib/modules/text_values.rs`. `core/text/text_storage.rv` computes `byte_len` through a full view, including for callbacks. The backing store supplies both bounds from one string. Direct length reads in `compiler/reads.rv` borrow stable values or evaluate a temporary once. Run `python3 tests/stages/buffer_reads.py` and `python3 tools/contracts.py stdlib.text compiler.reads --stage 2`. Convert lists at the boundary. Keep
 the `SplitPair` type and its Rust traits in `text_types.rs` and
 expose only its fields to RustV. The playground calls the same code
 through `playground/strings.rs`. Preserve the early-exit loop paths

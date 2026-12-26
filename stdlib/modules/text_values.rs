@@ -18,6 +18,7 @@ macro_rules! forward {
 }
 
 forward! {
+    rv_byte_len(value: String) -> u64;
     rv_view(value: String) -> View;
     rv_view_text(value: View) -> String;
     rv_view_len(value: View) -> u64;

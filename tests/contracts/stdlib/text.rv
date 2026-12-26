@@ -562,3 +562,28 @@ fn test_text_literal_and_slice_model() -> result<unit> {
         ok(())
     })
 }
+
+// Passing the named function exercises the shared RustV implementation
+// even when the compiler can lower every direct length read.
+fn measure_text(text value, fn(text) -> int size) -> int { size(value) }
+
+fn test_text_byte_length() -> result<unit> {
+    for (value,expected) in [("",0),("\u{0}",1),("é",2),("e\u{301}",3),("🪴",4),("雪\u{0}🌱",8)] {
+        test.equal(t.byte_len(value),expected);
+        test.equal(measure_text(value,t.byte_len),expected);
+        test.equal(t.view_len(t.view(value)),expected);
+    }
+    trials(|n| {
+        let size = n % 259;
+        let source = t.repeat("雪é",size);
+        let mut calls = 0;
+        let length = t.byte_len(text_from_step(|| { calls += 1; source + "🌱" }));
+        test.equal(calls,1);
+        test.equal(length,5*size+4);
+        test.equal(measure_text(source,t.byte_len),5*size);
+        test.equal(t.view_len(t.view(source)),5*size);
+        ok(())
+    })
+}
+
+fn text_from_step(mut fn() -> text f) -> text { f() }

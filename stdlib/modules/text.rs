@@ -1,6 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Both the async SDK and standalone modules include the segment iterators.
 #[path = "text/text_segments.rs"]
 mod segments;
-
-pub async fn rv_byte_len(value: String) -> u64 {
-    value.len() as u64
-}

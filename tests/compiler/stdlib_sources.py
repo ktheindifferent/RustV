@@ -68,7 +68,8 @@ def main():
             "math.integer", "math.fixed64", "math.checked_add", "math.checked_div_euclid", "math.saturating_mul",
             "math.wrapping_sub", "math.abs_diff", "math.rotate_left", "math.half_bits", "math.from_bfloat_bits"} <= set(functions["math"]["rustv"])
     assert not functions["hash"]["other"]
-    assert functions["text"]["other"] == ["text.byte_len"]
+    assert "text.byte_len" in functions["text"]["rustv"]
+    assert not functions["text"]["other"]
     assert "text.Builder" not in {item["name"] for item in api}
     text_api = {item["name"]: item for item in api if item["module"] == "text"}
     assert text_api["text.view"]["returns"] == "text.View"

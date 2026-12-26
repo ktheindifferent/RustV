@@ -5,9 +5,9 @@ use super::{rv__Capacity, Builder, View};
 use std::convert::TryFrom as _;
 use std::sync::Arc;
 
-pub(super) fn rv_share_text(source: String, end: u64) -> View {
-    debug_assert_eq!(end, source.len() as u64);
-    View { backing: Arc::new(source), start: 0, end: end as usize }
+pub(super) fn rv_share_text(source: String) -> View {
+    let end = source.len();
+    View { backing: Arc::new(source), start: 0, end }
 }
 
 pub(super) fn rv_region(mut value: View, first: u64, last: u64) -> View {

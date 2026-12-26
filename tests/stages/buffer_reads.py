@@ -27,6 +27,9 @@ with tempfile.TemporaryDirectory(prefix="buffer snapshots ") as tmp:
         assert "match String::as_str(&p_row.p_label)" in body("literal_cases")
         assert "match String::as_str(&p_title)" in body("edit_body")
         assert "match String::as_str(&(Clone::clone(&p_title)))" in body("edit_guard")
+        temporary = body("measure_temporary")
+        assert "String::len(&(" in temporary and temporary.count("rv_prefix(") == 1, temporary
+        assert "rv_byte_len" not in temporary, temporary
         assert "Clone::clone" not in body("predicates"), body("predicates")
         assert "String::as_str(&p_item.p_label)" in body("score"), body("score")
         assert "rv_starts_with(Clone::clone(&p_title)" in code

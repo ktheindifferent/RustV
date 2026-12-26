@@ -228,9 +228,12 @@ impl Reads<'_> {
                 return Some(format!("RvRead::{target}({text})"));
             }
             ("rv_text_join", 2) => return self.text_join(words),
+            ("rustv_modules::text::rv_byte_len", 1) => {
+                return self.buffer_read(target, words)
+                    .or_else(|| Some(format!("(String::len(&({})) as u64)", args[0])));
+            }
             (
-                "rustv_modules::text::rv_byte_len"
-                | "rustv_modules::text::rv_char_count"
+                "rustv_modules::text::rv_char_count"
                 | "rustv_modules::text::rv_ascii_digits"
                 | "rustv_modules::text::rv_ascii_hex"
                 | "rustv_modules::bytes::rv_len",

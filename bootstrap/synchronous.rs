@@ -90,12 +90,10 @@ fn text_module() -> String {
     let storage = include_str!("../stdlib/modules/text/text_storage.rs");
     let api = include_str!("../stdlib/modules/text.rs")
         .replace("\r\n", "\n")
-        .replace("use rustv_std::", "use super::super::")
         .replace(
             "#[path = \"text/text_segments.rs\"]\nmod segments;",
             &format!("mod segments {{\n{segments}\n}}"),
-        )
-        .replace("pub async fn ", "pub fn ");
+        );
     format!("{api}\nmod host {{\n{storage}\n}}\n")
 }
 
