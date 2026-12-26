@@ -8,11 +8,12 @@ import re
 import shutil
 import subprocess
 import tempfile
+import tomllib
 
 import lantern_package
 from build_lantern import (BUILD, LOCAL, ROOT, SOURCE, REVISION, default_repository, engine_api,
                            engine_artifacts, export, rustv_engine, worker_api)
-from build_web_frontend import TARGET, install_target, sysroot
+from build_web_frontend import TARGET, direct_worker, install_target, sysroot
 
 WEB = ROOT / "web"
 WEB_ENGINE = BUILD / "lantern-web-src"
@@ -78,6 +79,14 @@ def compile_target(destination, target_root, *, drivers=BUILD, generated=BUILD, 
     sources = [ROOT / "core/lantern" / name for name in inputs]
     module = BUILD / "web_lantern.rs"
     subprocess.run([drivers / ("rustv0" + suffix), "emit-module", *sources, "-o", module], check=True)
+    package = tomllib.loads((WEB_ENGINE / "Cargo.toml").read_text())["package"]
+    version = package.get("metadata", {}).get("rustv", {}).get("worker-builder")
+    if version is not None:
+        if version != 1 or not worker_api():
+            raise RuntimeError("unsupported RustV worker build interface")
+        return direct_worker(destination, target_root, drivers / ("rustv1" + suffix), generated,
+                             lantern=(WEB_ENGINE, module))
+    # Older development overrides can still use the locked compatibility build.
     flags = ["--sysroot=" + str(target_root), "--remap-path-prefix=" + str(ROOT) + "=rustv",
              "-Cmetadata=rustv-lantern-web"]
     env = {**os.environ, "RUSTV_CORE_DIR": str(generated),
@@ -110,11 +119,11 @@ def assemble(staging, native, root, before, temp, **options):
     from docs_licenses import write_notices
     from web_player import template
 
-    compile_target(staging, root, **options)
+    provider = compile_target(staging, root, **options)
     lantern_package.stamp(staging, WEB_ENGINE, REVISION, before)
     if (staging / "NOTICE").read_bytes() != (native / "NOTICE").read_bytes():
         raise RuntimeError("Lantern Web and desktop notices differ")
-    write_notices(temp, "web")
+    write_notices(temp, "web", provider=provider)
     page = template((WEB / "worker.js").read_text(), temp, (native / "NOTICE").read_text())
     (staging / "player.html").write_text(page)
     shutil.copy2(native / "SDL", staging / "SDL")

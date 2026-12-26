@@ -35,6 +35,7 @@ compiler-lantern-web: compiler-lantern
 	python3 tools/build_lantern_web.py "$(LANTERN_SOURCE)"
 
 check-lantern-web: check-lantern compiler-lantern-web docs
+	python3 tests/sdk/worker_build.py
 	node tests/browser/typed_json.cjs build/lantern-local
 	node tests/browser/web_console.cjs build/lantern-local/rustv1 --compiled
 	node tests/browser/station_console.cjs build/lantern-local/rustv1

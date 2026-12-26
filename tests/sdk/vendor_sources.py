@@ -110,7 +110,8 @@ with tempfile.TemporaryDirectory() as td:
     # Desktop imports and the compiled browser engine share the RustV
     # decoders. A transitive dependency in either lock would undo that.
     for lock in (ROOT / "web/Cargo.lock", vendor_sdk.VENDOR / "graphics.lock"):
-        assert {"png", "jpeg-decoder", "image-webp", "noto-sans-mono-bitmap", "fontdue", "ttf-parser"}.isdisjoint(
+        assert {"png", "jpeg-decoder", "image-webp", "noto-sans-mono-bitmap", "fontdue", "ttf-parser",
+                "gltf", "gltf-derive", "gltf-json", "glow", "slotmap"}.isdisjoint(
             p["name"] for p in vendor_sdk.packages(lock)), lock
     # A clean core checkout has no staged LanternEngine for Cargo metadata.
     # Its web lock can still be checked against the mirror independently.

@@ -108,8 +108,8 @@ def member_digests(archive, expected, *, binding=False):
             for name in expected}
 
 
-def configure(build, env, compiler=None):
-    """Build all Linux drivers and ask Cargo to use the same RustV client bindings."""
+def configure(build, env, compiler=None, *, standalone=False):
+    """Build the full Linux implementation and its matching client interface."""
     direct_files()
     lock = verify()
     compiler = Path(compiler or build / "rustv1").absolute()
@@ -137,7 +137,10 @@ def configure(build, env, compiler=None):
         f"-DRUSTV_COMPILER={compiler}", f"-DRUSTV_NATIVE_RUSTC={backend}",
         "-DRUSTV_SDL_BINDINGS=ON", "-DRUSTV_SDL_CARGO_BUILD=ON",
     ], env=environment, check=True)
-    subprocess.run(["cmake", "--build", target, "--target", "SDL3-static", "SDL3-cargo",
+    targets = ["SDL3-static", "SDL3-cargo"]
+    if standalone:
+        targets.append("SDL3-rustv")
+    subprocess.run(["cmake", "--build", target, "--target", *targets,
                     "--parallel", env.get("CMAKE_BUILD_PARALLEL_LEVEL") or "4"],
                    env=environment, check=True)
     archive = target / "libSDL3.a"

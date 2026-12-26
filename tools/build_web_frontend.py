@@ -17,15 +17,90 @@ TARGET = "wasm32-unknown-unknown"
 
 def install_target(destination, target_root, events):
     """Ship only the selected target rlibs, host macros and matching Wasm sysroot."""
-    library = destination / "lib"
-    library.mkdir()
+    files = []
     for event in events:
         for file in map(Path, event["filenames"]):
             # rustc also loads the host-side proc macro metadata when the
             # relevant derives have already run during the SDK build.
             if (file.suffix == ".rlib" and TARGET in file.parts) or "proc-macro" in event["target"]["kind"]:
                 if file.suffix in (".rlib", ".so", ".dylib", ".dll"):
-                    shutil.copy2(file, library / file.name)
+                    files.append(file)
+    install_libraries(destination, target_root, files)
+
+
+def worker_provider():
+    """Verify the one external library used by the direct wasm32 build."""
+    import vendor_sdk
+    # This version's build.rs sets no target cfgs on wasm32. Review that
+    # decision and the standard feature before accepting another version.
+    package = "constant_time_eq"
+    version = "0.6.2"
+    name = f"{package}-{version}"
+    archive = vendor_sdk.VENDOR / f"{name}.crate"
+    digest = vendor_sdk.registry()[archive]
+    for manifest in (ROOT / "web", ROOT / "web/console"):
+        pins = [(p["version"], p["checksum"]) for p in vendor_sdk.packages(manifest)
+                if p["name"] == package]
+        if pins != [(version, digest)]:
+            raise ValueError("browser workers require the same locked comparison provider")
+    vendor_sdk.verified(archive, digest)
+    registry = BUILD / "registry"
+    if registry.is_symlink():
+        raise ValueError("unexpected SDK registry link")
+    registry.mkdir(exist_ok=True)
+    folder = registry / name
+    vendor_sdk.unpack_verified(archive, folder, digest)
+    return folder
+
+
+def worker_builder(work, source, compiler, backend):
+    """Lower a checked RustV native profile driver with the selected toolchain."""
+    source_file = work / "driver.rs"
+    with source_file.open("xb") as output:
+        subprocess.run([compiler, "project", "lower", source], stdout=output, check=True)
+    executable = work / ("builder.exe" if os.name == "nt" else "builder")
+    subprocess.run([backend, "--edition=2024", source_file, "-o", executable], check=True)
+    return executable
+
+
+def direct_worker(destination, target_root, compiler, generated, *, lantern=None):
+    """Build only the requested libraries. No manifest resolution or host macros."""
+    backend = shutil.which("rustc")
+    if not backend:
+        raise RuntimeError("the worker needs the Rust backend for its matching sysroot")
+    provider = worker_provider()
+    compiler = compiler.absolute()
+    with tempfile.TemporaryDirectory(dir=BUILD) as directory:
+        work = Path(directory)
+        builder = worker_builder(work, ROOT / "web/sdk_build.rv", compiler, backend)
+        out = work / "runtime"
+        command = [builder, backend, target_root, generated, provider, out]
+        libraries = [out / "librustv_web.rlib", out / "libconstant_time_eq.rlib"]
+        if lantern:
+            import rustv_sdl
+            tree, module = lantern
+            rustv_sdl.direct_files()
+            engine = work / "engine"
+            tools = work / "tools"
+            tools.mkdir()
+            driver = worker_builder(tools, tree / "src/sdk_build.rv", compiler, backend)
+            subprocess.run([driver, compiler, backend, "--worker", rustv_sdl.DIRECT / "bindings/native",
+                            target_root, engine], cwd=tree, check=True)
+            rustv_sdl.direct_files()
+            command.extend([engine, module])
+            libraries.extend([engine / "liblantern_engine.rlib", engine / "libsdl3_sys.rlib"])
+        subprocess.run(command, cwd=ROOT, check=True)
+        worker_provider()
+        install_libraries(destination, target_root, libraries)
+    return provider
+
+
+def install_libraries(destination, target_root, files):
+    """Install explicit worker libraries alongside the matching wasm32 sysroot."""
+    library = destination / "lib"
+    library.mkdir()
+    for file in files:
+        shutil.copy2(file, library / file.name)
     if not (library / "librustv_web.rlib").exists():
         raise RuntimeError("missing web target")
     std = Path("lib/rustlib") / TARGET / "lib"

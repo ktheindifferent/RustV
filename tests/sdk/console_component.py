@@ -43,7 +43,9 @@ def verify(kit, primary, dist, work):
     assert "console  installed" in call("sdk", "list")
     assert "Verified installed" in call("sdk", "verify", "console")
     assert not list(components.glob(".rustv-*"))
-    assert not list((installed / "lib").glob("*lantern*"))
+    assert {p.name for p in (installed / "lib").iterdir()} == {
+        "librustv_web.rlib", "libconstant_time_eq.rlib"
+    }
 
     call("build", source, "-o", native)
     env = dict(os.environ, PATH="", CARGO_HOME=str(work / "no Cargo"))

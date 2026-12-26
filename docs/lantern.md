@@ -268,9 +268,9 @@ build/lantern-local/rustv1 --lantern
 
 For older engine revisions without per-window contacts, the SDK adds a Linux [input observer](../native/contact_stream.rs) to the staged event loop. The observer reads window focus, touch and pen events after the [RustV-SDL coordinate transform](sdl.md#follow-a-tap-into-a-game). The builder checks the location of this hook and fails on an unfamiliar event loop. Your checkout stays unchanged.
 
-The selected engine must provide the SDK's API and use the same locked graphics dependencies. The builder checks the lock before invoking Cargo. Use `unset LANTERN_ENGINE_REVISION` to restore the default on the next build.
+The selected engine must provide the SDK's API and use the same locked graphics dependencies. The builder checks the lock before compiling the engine. Use `unset LANTERN_ENGINE_REVISION` to restore the default on the next build.
 
-Building the Linux SDK from source needs the RustV toolchain, CMake 3.20+, Ninja, a system linker and an archiver. See the [SDL build guide](sdl.md#build-from-source). The SDK mirror supplies all public Cargo dependencies offline. The engine and RustV can use different features of the same image codec because the engine build gives its libraries distinct Rust crate identifiers. The resulting `build/rustv-linux-lantern-sdk.tar.gz` includes LanternEngine and the static SDL3 build. The regular `make compiler` and `make sdk-linux` targets build the portable core independently.
+Building the Linux SDK from source needs the RustV toolchain, CMake 3.20+, Ninja, a system linker and an archiver. See the [SDL build guide](sdl.md#build-from-source). The SDK mirror supplies all public Cargo dependencies offline. On Linux, `tools/build_lantern.py` builds the pinned engine with its RustV driver and the standalone RustV-SDL library. The engine and its SDL binding are staged alongside the SDK's `rustv_visual` adapter in `lantern-engine/`. This step needs no Cargo packages. The compiler, other SDK packages and the web worker still use the offline mirror. The resulting `build/rustv-linux-lantern-sdk.tar.gz` includes LanternEngine and the static SDL3 build. The regular `make compiler` and `make sdk-linux` targets build the portable core independently.
 
 ### Engine source and licensing
 
@@ -1015,6 +1015,8 @@ the destination directory and renames it after the write succeeds.
 ### Use the engine codecs
 
 The [LanternEngine](https://github.com/ktheindifferent/LanternEngine) desktop and WebAssembly builds include RustV codecs. For an imported engine project, load PNG bytes with `TextureAsset::from_embedded_png` or read a file with `TextureAsset::load_png`. Use `FrameCapture::encode_png` to export pixels. The engine's glTF importer also decodes JPEG and WebP textures. This importer is separate from the SDK's model helpers below.
+
+The Linux engine supports glTF 2.0 scenes with embedded or external buffers, sparse accessors, normalized attributes, materials, skins and animations. Keep referenced assets beneath the model directory. The importer checks buffer ranges before reading attribute values. Engine projects matching primitive modes should replace `gltf::mesh::Mode` with `lantern_engine::GltfPrimitiveMode`. The engine no longer re-exports its old glTF dependency through the SDK. For browser games compiled with Emscripten, the engine calls WebGL 2 directly through its GLES interface.
 
 Synchronous host projects that previously imported the engine's transitive `png` library need to switch to the texture and capture methods above. For fixed buffers, [`native.png_space`](api/native.md#load-and-save-png-images-without-a-heap) reports the output and work sizes before writing. [`native.photo_decode`](api/native.md#decode-jpeg-and-webp-in-caller-memory) handles JPEG and WebP in a caller-supplied pixel buffer.
 

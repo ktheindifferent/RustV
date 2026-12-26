@@ -29,6 +29,14 @@ if revision == sdk.DEFAULT_REVISION:
         ["git", "-C", repo, "show", f"{revision}:LICENSE"])
     lock = subprocess.check_output(["git", "-C", repo, "show", f"{revision}:Cargo.lock"])
     assert (sdk.SOURCE / "Cargo.lock").read_bytes() == lock
+    assert (sdk.SOURCE / "src/sdk_build.rv").is_file()
+    native_folder = sdk.LOCAL / "lantern-engine"
+    binding, = native_folder.glob("libsdl3_sys-*.rlib")
+    assert set(native_folder.glob("*.rlib")) == {
+        native_folder / "liblantern_engine.rlib", native_folder / "librustv_visual.rlib", binding,
+    }
+    assert not list(native_folder.glob("*.so"))
+    assert (native_folder / "SDL").read_text().startswith("RustV-SDL ")
 assert ("compiled with the rustv feature" in notice) == sdk.rustv_engine()
 # A desktop-only build may precede make docs. Once it exists, the same
 # manual must be available to the two local compilers without an override.

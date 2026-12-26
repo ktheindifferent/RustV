@@ -283,6 +283,13 @@ make check-lantern-web
 make sdk-linux-lantern-web
 ```
 
+The pinned worker builds directly from RustV. The console target includes
+the web runtime and the locked `constant_time_eq` comparison library.
+A game adds the player engine and the RustV-SDL type declarations. The
+browser supplies the canvas, input and sound. You don't need a desktop
+SDL installation to run the result. The engine’s windowed Emscripten
+target has its own SDL build.
+
 The last command writes `build/rustv-linux-lantern-web-sdk.tar.gz`. This package includes both targets, the offline manual with its playground, and a matching compiler and linker. Extract it into its own directory. Game builds from that SDK need no Cargo, Node, network connection or separate WebAssembly installation. Desktop-only builds remain available through `make compiler-lantern`. Rerun `make compiler-lantern-web` after replacing the local installation with a desktop-only build.
 
 To compare compiled games and native pixels, run `python3 tests/sdk/web_target.py build/lantern-local`. Use `--compare-playground` after `make docs` to compare every sample and pixel of the music and recording examples. Add `--browser` with Playwright, Chromium and Firefox installed to exercise actual browser controls and audio. Use **Licenses** in the player to save the notices. The player includes the engine revision and its notice from the desktop build. See [engine source and licensing](lantern.md#engine-source-and-licensing) for the terms of the selected revision.

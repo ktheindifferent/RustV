@@ -9,12 +9,22 @@ ROOT = Path(__file__).resolve().parents[1]
 LICENSE_NAMES = ("LICENSE", "LICENCE", "UNLICENSE", "COPYING", "COPYRIGHT", "NOTICE")
 
 
-def write_notices(compiled, package_dir="playground"):
+def dependency_notices(package_dir, provider):
+    """Use the sources selected by the worker driver or the compatibility target."""
+    if provider:
+        manifest = provider / "Cargo.toml"
+        entry = tomllib.loads(manifest.read_text())["package"]
+        return [dict(entry, manifest_path=manifest)]
     metadata = json.loads(subprocess.check_output([
         "cargo", "metadata", "--manifest-path", ROOT / package_dir / "Cargo.toml",
         "--offline", "--locked", "--format-version", "1", "--filter-platform",
         "wasm32-unknown-unknown", "--config", ROOT / "build/vendor.toml",
     ]))
+    return [item for item in metadata["packages"] if item["source"]]
+
+
+def write_notices(compiled, package_dir="playground", *, provider=None):
+    dependencies = dependency_notices(package_dir, provider)
     packages = tomllib.loads((ROOT / package_dir / "Cargo.lock").read_text())["package"]
     digests = {(item["name"], item["version"]): item["checksum"]
                for item in packages if "checksum" in item}
@@ -26,6 +36,12 @@ def write_notices(compiled, package_dir="playground"):
     entries.append("Arm Optimized Routines coefficients    MIT\n"
                    f"LICENSE.math.txt [{math}]")
     if package_dir != "web/console":
+        if provider:
+            import rustv_sdl
+            binding = rustv_sdl.direct_files()["bindings/License.sdl3-sys.md"]
+            data = add_text(texts, binding.decode())
+            entries.append(f"RustV-SDL declarations, adapted from sdl3-sys 0.6.8    Zlib\n"
+                           f"License.sdl3-sys.md [{data}]")
         colors = add_text(texts, (ROOT / "core/color/LICENSE.color.txt").read_text())
         entries.append("RustV colors, adapted from pastel 0.12.0 and DeltaE    MIT\n"
                        f"LICENSE.color.txt [{colors}]")
@@ -47,9 +63,7 @@ def write_notices(compiled, package_dir="playground"):
         outlines = add_text(texts, (ROOT / "docs/assets/fonts/LICENSE-fontdue.txt").read_text())
         entries.append("LanternEngine outline text, adapted from fontdue 0.9.4    MIT\n"
                        f"LICENSE-fontdue.txt [{outlines}]")
-    for package in sorted(metadata["packages"], key=lambda p: (p["name"], p["version"])):
-        if not package["source"]:
-            continue
+    for package in sorted(dependencies, key=lambda p: (p["name"], p["version"])):
         name, version = package["name"], package["version"]
         directory = Path(package["manifest_path"]).parent
         if directory != ROOT / "build/registry" / f"{name}-{version}":

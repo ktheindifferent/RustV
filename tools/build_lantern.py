@@ -225,9 +225,58 @@ def export(repository, *, static_desktop=False):
         staging.rename(SOURCE)
 
 
+def compile_direct(folder, compiler, before):
+    """Run the engine's RustV builder against the verified standalone SDL library."""
+    env = os.environ.copy()
+    compiler = Path(compiler or BUILD / "rustv1").absolute()
+    backend = env.get("RUSTV_NATIVE_RUSTC") or shutil.which("rustc")
+    if not backend:
+        raise RuntimeError("Lantern needs a native Rust backend")
+    _, members, direct = rustv_sdl.configure(BUILD, env, compiler, standalone=True)
+    binding = direct / "libsdl3_sys.rlib"
+    digest = hashlib.sha256(binding.read_bytes()).hexdigest()
+    shutil.copy2(binding, folder / f"libsdl3_sys-{digest[:16]}.rlib")
+    rustv_sdl.verify_binding(folder, members)
+
+    # The SDL directory already identifies the compiler, importer, backend
+    # and SDL sources. Check the complete engine and binding on warm builds.
+    identity = hashlib.sha256(before + digest.encode()).hexdigest()
+    cache = direct / "lantern" / identity
+    cache.mkdir(parents=True, exist_ok=True)
+    name = "liblantern_engine.rlib"
+    artifact = cache / name
+    checksum = cache / "SHA256"
+    if not (artifact.is_file() and checksum.is_file()
+            and hashlib.sha256(artifact.read_bytes()).hexdigest() == checksum.read_text()):
+        with tempfile.TemporaryDirectory(dir=cache) as temp:
+            work = Path(temp)
+            driver = work / "sdk_build.rs"
+            with driver.open("wb") as output:
+                subprocess.run([compiler, "project", "lower", "src/sdk_build.rv"],
+                               cwd=SOURCE, stdout=output, check=True)
+            builder = work / "build-engine"
+            subprocess.run([backend, "--edition=2024", driver, "-o", builder], check=True)
+            subprocess.run([builder, compiler, backend, binding, work / "engine"],
+                           cwd=SOURCE, check=True)
+            engine = work / "engine" / name
+            if (hashlib.sha256(binding.read_bytes()).hexdigest() != digest
+                    or lantern_package.source_manifest(SOURCE) != before):
+                raise RuntimeError("Lantern or RustV-SDL source changed during the build")
+            stamp = work / "SHA256"
+            stamp.write_text(hashlib.sha256(engine.read_bytes()).hexdigest())
+            engine.replace(artifact)
+            stamp.replace(checksum)
+    shutil.copy2(artifact, folder / name)
+    if hashlib.sha256((folder / name).read_bytes()).hexdigest() != checksum.read_text():
+        raise RuntimeError("Lantern library changed during staging")
+    lantern_package.stamp(folder, SOURCE, REVISION, before)
+
+
 def compile_engine(folder, *, compiler=None, upstream_sdl=False):
     before = lantern_package.source_manifest(SOURCE)
     vendor_sdk.require_graphics_pins(SOURCE / "Cargo.lock")
+    if not upstream_sdl and (SOURCE / "src/sdk_build.rv").is_file():
+        return compile_direct(folder, compiler, before)
     # Image codecs can occur in both the SDK and the engine. Give the engine
     # graph its own crate identities even for otherwise identical versions.
     env = {**os.environ, "CARGO_PROFILE_DEV_OPT_LEVEL": "2", "CARGO_PROFILE_DEV_DEBUG": "0"}

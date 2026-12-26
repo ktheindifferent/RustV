@@ -1,4 +1,4 @@
-"""Exercise an isolated SDL cache through LanternEngine's actual Cargo build.
+"""Exercise an isolated SDL cache through LanternEngine's standalone RustV build.
 
 Run after 'make compiler-lantern'. This is a slower maintainer check. The
 SDK, its source lock and the user's Cargo workspaces are read-only inputs.
@@ -33,11 +33,13 @@ def snapshot(label):
     binding, = destination.glob("libsdl3_sys-*.rlib")
     def member(name):
         return subprocess.check_output(["ar", "p", binding, name])
-    assets = {file.name: file.stat().st_mtime_ns for file in destination.glob("*.rlib")
-              if not file.name.startswith(("liblantern_engine", "libsdl3_sys-"))}
-    assert len(assets) >= 5, assets
-    result = (assets, binding.stat().st_mtime_ns, hashlib.sha256(member("rustv_sdl.o")).digest(),
-              b"RustV adapter cache canary" in member("rustv_native.o"))
+    library = destination / "liblantern_engine.rlib"
+    assert set(destination.glob("*.rlib")) == {library, binding}
+    assert not list(destination.glob("*.so")), "unexpected Cargo procedural macro"
+    result = (library.stat().st_mtime_ns, binding.stat().st_mtime_ns,
+              hashlib.sha256(member("rustv_sdl.o")).digest(),
+              b"RustV adapter cache canary" in member("rustv_native.o"),
+              hashlib.sha256(library.read_bytes()).digest())
     print(f"{label} verified after {time.monotonic() - start:.2f}s", flush=True)
     return result
 
@@ -46,6 +48,7 @@ def stamp():
     pin = sdl.LOCK.read_text().split("sha256 =")[0]
     files = {f"{dir}/{name}": data for dir in ("port", "bindings")
              for name, data in sdl.contents(sdl.DIRECT / dir).items()}
+    files.update({name: (sdl.DIRECT / name).read_bytes() for name in sdl.DRIVERS})
     pin += f'sha256 = "{sdl.digest(sdl.contents(sdl.PORT))}"\n'
     pin += f'direct_sha256 = "{sdl.digest(files)}"\n'
     sdl.LOCK.write_text(pin)
@@ -53,8 +56,15 @@ def stamp():
 
 with tempfile.TemporaryDirectory(dir=engine.BUILD) as tmp:
     build = Path(tmp)
-    for name in ("vendor.toml", "rustv1", "rustv-import", "sdk.version"):
-        (build / name).symlink_to(engine.BUILD / name)
+    blocked = build / "cargo"
+    blocked.write_text('#!/bin/sh\ntouch "$CARGO_HOME.invoked"\nexit 1\n')
+    blocked.chmod(0o755)
+    os.environ.update(CARGO=str(blocked), CARGO_HOME=str(build / "empty"),
+                      PATH=str(build) + os.pathsep + os.environ["PATH"])
+    # Concurrent make invocations can install a byte-identical importer
+    # with a newer timestamp. Freeze all tool inputs before timing Ninja.
+    for name in ("rustv1", "rustv-import", "sdk.version"):
+        shutil.copy2(engine.BUILD / name, build / name)
     engine.BUILD = build
     sdl.include_sources(build / "direct")
     sdl.DIRECT = build / "direct"
@@ -74,7 +84,7 @@ with tempfile.TemporaryDirectory(dir=engine.BUILD) as tmp:
         out.write('\n#[unsafe(no_mangle)]\npub static rustv_adapter_probe: [u8; 26] = *b"RustV adapter cache canary";\n')
     stamp()
     changed = snapshot("adapter-only")
-    assert changed[0] == first[0], "an unrelated Rust dependency was rebuilt"
+    assert changed[0] != first[0], "Lantern was not rebuilt for the new binding"
     assert changed[1] != first[1] and changed[2] == first[2] and changed[3]
 
     body = sdl.PORT / "src/random.rv"
@@ -83,7 +93,7 @@ with tempfile.TemporaryDirectory(dir=engine.BUILD) as tmp:
     shutil.copyfile(body, sdl.DIRECT / "port/src/random.rv")
     stamp()
     rustv = snapshot("rustv-only")
-    assert rustv[0] == first[0] and rustv[1] != changed[1] and rustv[2] != first[2] and rustv[3]
+    assert rustv[0] != changed[0] and rustv[1] != changed[1] and rustv[2] != first[2] and rustv[3]
 
     shutil.copyfile(direct / "port/adapter/abi.rv", adapter)
     shutil.copyfile(source / "src/random.rv", sdl.DIRECT / "port/src/random.rv")
@@ -91,5 +101,7 @@ with tempfile.TemporaryDirectory(dir=engine.BUILD) as tmp:
     stamp()
     assert sdl.verify() == original
     restored = snapshot("restored")
-    assert restored[0] == first[0] and restored[2:] == first[2:]
-    print(f"SDL cache preserved {len(first[0])} unrelated Rust libraries across all changes")
+    # Ninja can refresh the binding timestamp after restoring a source.
+    assert restored[0] == first[0] and restored[2:] == first[2:], "original engine cache was not reused"
+    assert not (build / "empty.invoked").exists(), "a build step tried to call Cargo"
+    print("Reused both original RustV libraries after two isolated SDL rebuilds without Cargo")
