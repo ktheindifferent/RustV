@@ -1007,6 +1007,14 @@ Keep the explicit UTF-16 unit positions independent of byte offsets.
 In `tests/contracts/stdlib/text.rv`, test both sides of the four-item
 search threshold in `core/text/text.rv`.
 
+In `test_text_case_mapping`, keep the two expected sigma forms literal.
+The whole string can use the cased letters on either side, while the
+scalar iterator has no surrounding context. Replay input 0 for 257
+ignored characters on each side. The dotted capital I expands to two
+scalars even if it ends an acronym. Count a fresh lowercase result
+as well as a local value. `compiler/reads.rv` can inline the latter
+and thereby omit the `text.char_count` entry probe.
+
 Run `python3 tools/contracts.py stdlib.terminal stdlib.unicode stdlib.csv --stage 2 --cases 128 --seed 909131 --sdk-coverage --timeout 1200`.
 In `test_unicode_column_cuts`, build prefixes and lines from cells of
 known widths. Keep the selector, overlay, Khmer and Kirat Rai examples

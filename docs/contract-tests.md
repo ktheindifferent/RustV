@@ -1302,6 +1302,13 @@ mixed indentation and escaping an existing HTML entity. Replay input
 `1` to check a 4,096-digit field and rejection of one extra digit of
 padding.
 
+In `test_text_case_mapping`, the lowercase form of Greek capital sigma
+depends on nearby letters. The tests insert combining marks, apostrophes,
+soft hyphens and joiners on both sides. A NUL ends the word. Lowercasing
+one character at a time always gives ordinary sigma. Replay input `0`
+for 257 ignored characters on each side. Other checks split acronyms
+next to digits and dotted capital I, which becomes two characters.
+
 ## Check display columns
 
 ```sh

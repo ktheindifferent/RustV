@@ -248,7 +248,44 @@ fn test_text_case_mapping() -> result<unit> {
     for invalid in [0x5f, 0xd800, 0x110000, MAX_INT] {
         test.expect(!t.is_alphanumeric(invalid), "invalid code point or punctuation");
     }
-    ok(())
+    trials(|n| {
+        // Both contexts of capital sigma can contain ignored scalars.
+        // Only the whole-string operation may emit a final sigma.
+        let marks = ["\u{301}","\u{307}","'","\u{200d}","\u{ad}"];
+        let mut before = "";
+        let mut after = "";
+        let length = if n == 0 { 257 } else { n%24 };
+        for i in 0..length {
+            before += marks[draw(n,i)%5];
+            after += marks[draw(n,i+length)%5];
+        }
+        let source = "İ"+before+"Σ"+after;
+        let prefix = "i\u{307}"+before;
+        let final_form = prefix+"ς"+after;
+        let middle = prefix+"σ"+after;
+        test.equal(t.lower(source),final_form);
+        test.equal(t.lower(source+"Α"),middle+"α");
+        test.equal(t.lower(source+"Σ"),middle+"ς");
+        test.equal(t.lower(source+"\0Α"),final_form+"\0α");
+        test.equal(t.lower(before+"Σ"+after),before+"σ"+after);
+        let mut separate = "";
+        for scalar in t.iter_lowercase(source) { text_push_codepoint(separate,scalar); }
+        test.equal(separate,middle);
+        // Compare the SDK call on a fresh result with the compiler's
+        // read-only count on a local value.
+        test.equal(t.char_count(t.lower(source)),3+2*length);
+        test.equal(t.char_count(final_form),3+2*length);
+        // Delay the last capital of an acronym until a lower-case
+        // letter or the end of the identifier resolves its boundary.
+        let digits = int_text(n);
+        test.equal(t.identifier_words("TLS"+digits+"_RPC"),["tls"+digits,"rpc"]);
+        test.equal(t.identifier_words("_\0"+after+"\n"),list<text>());
+        test.equal(t.identifier_words("HTTPİdServer"+digits+"\0Aİ"),
+            ["http","i\u{307}d","server"+digits,"ai\u{307}"]);
+        test.equal(t.identifier_words("WSİ_İd"),["wsi\u{307}","i\u{307}d"]);
+        test.expect(!t.is_alphanumeric(0x110000+n%256),"above Unicode maximum");
+        ok(())
+    })
 }
 
 fn test_text_decimal_input() -> result<unit> {
