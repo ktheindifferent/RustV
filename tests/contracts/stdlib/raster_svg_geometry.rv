@@ -357,3 +357,82 @@ fn test_svg_switch_viewport() -> result<unit> {
         ok(())
     })
 }
+
+// Both patterns occupy half of the painted rectangle along each axis.
+// Their first quadrant is lime. One describes the ink in object units,
+// the other fits a square viewBox to the same tile.
+fn test_svg_object_patterns() -> result<unit> {
+    trials(|n| {
+        let x = draw(n,0)%12;
+        let y = draw(n,1)%6;
+        let dx = 1+draw(n,2)%4;
+        let dy = 1+draw(n,3)%2;
+        let w = dx*4;
+        let h = dy*4;
+        let shift = if n%2 == 0 { "0" } else { "-25%" };
+        let shape = f"<rect x='{x}' y='{y}' width='{w}' height='{h}' fill='url(#tile)'/>";
+        let root = "<svg xmlns='http://www.w3.org/2000/svg' width='16' height='8'>";
+        let size = f"width='50%' height='50%' x='{shift}' y='{shift}'";
+        let ink = "<rect width='.25' height='.25' fill='lime'/>";
+        let base = f"<pattern id='base' {size} patternContentUnits='objectBoundingBox'>{ink}</pattern>";
+        let link = "<pattern id='tile' href='#base'/>";
+        let image = raster.decode_svg(encoding.bytes(root+base+link+shape+"</svg>"))?;
+        let source = f"<pattern id='base' {size} preserveAspectRatio='none'/>";
+        let tile = "<pattern id='tile' href='#base' viewBox='0 0 2 2'>"+
+                   "<rect width='1' height='1' fill='lime'/></pattern>";
+        let fitted = vg_scene(source+tile+shape)?;
+        test.equal((image_width(image),image_height(image)),(16,8));
+        for row in 0..8 {
+            for col in 0..16 {
+                let inside = col >= x && col < x+w && row >= y && row < y+h;
+                let on = inside && (col-x)/dx%2 == n%2 && (row-y)/dy%2 == n%2;
+                let color = if on { 0x00ff00ff } else { 0 };
+                test.equal(image_pixel(image,col,row),color);
+                test.equal(image_pixel(fitted,col,row),color);
+            }
+        }
+        ok(())
+    })
+}
+
+// Use one-pixel intermediate surfaces up to the last pattern.
+fn vg_tile_layers(int count, int width, int height) -> bytes {
+    let mut svg = "<svg xmlns='http://www.w3.org/2000/svg' width='2' height='1'>";
+    for i in 0..count {
+        let last = i+1 == count;
+        let w = if last { width } else { 1 };
+        let h = if last { height } else { 1 };
+        let fill = if last { "red" } else { "url(#p"+int_text(i+1)+")" };
+        svg += f"<pattern id='p{i}' patternUnits='userSpaceOnUse' width='{w}' height='{h}'>";
+        svg += f"<rect width='1' height='1' fill='{fill}'/></pattern>";
+    }
+    encoding.bytes(svg+"<rect width='1' height='1' fill='url(#p0)'/></svg>")
+}
+
+fn test_svg_pattern_limits() -> result<unit> {
+    trials(|n| {
+        let depth = 1+n%12;
+        let image = raster.decode_svg(vg_tile_layers(depth,1,1))?;
+        test.equal((image_width(image),image_height(image)),(2,1));
+        test.equal((image_pixel(image,0,0),image_pixel(image,1,0)),(0xff0000ff,0));
+        let root = "<pattern id='p' patternUnits='userSpaceOnUse' ";
+        let ink = "<rect width='1' height='1' fill='red'/>";
+        let shape = "<rect width='2' height='1' fill='url(#p)'/>";
+        let attr = ["width='0'","width='.1'","width='1' patternTransform='scale(0)'",
+                    "width='1'","width='-1'"][n%5];
+        let mark = if n%5 == 3 { "" } else { ink };
+        let blank = vg_scene(root+attr+" height='1'>"+mark+"</pattern>"+shape)?;
+        test.equal((image_pixel(blank,0,0),image_pixel(blank,1,0)),(0,0));
+        if n == 0 {
+            // 753 * 8102 is one pixel over floor(64 Mi pixels / 11).
+            for (input,reason) in [
+                (vg_tile_layers(13,1,1),"SVG pattern nesting limit exceeded"),
+                (vg_tile_layers(11,753,8102),"SVG pattern surface limit exceeded"),
+                (vg_tile_layers(1,16385,1),"invalid image dimensions")] {
+                let err(issue) = raster.decode_svg(input) else { return err(reason); };
+                test.expect(text.ends_with(issue,reason),issue);
+            }
+        }
+        ok(())
+    })
+}

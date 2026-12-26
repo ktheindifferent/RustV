@@ -2962,6 +2962,12 @@ both sides of a rectangle edge. The other trials check marker positions,
 scaled strokes, clipping rules and the difference between luminance
 and alpha masks. Each generated `switch` should render only the first
 eligible branch, with percentages relative to the symbol instance.
+In `test_svg_object_patterns`, two descriptions of the same pattern
+must produce identical pixels. The tests shift the pattern origin
+and clip the painted rectangle at the image boundary. Replay `0` in
+`test_svg_pattern_limits` to check the thirteenth nested pattern, a
+tile one pixel over its surface budget and a width of 16,385.
+
 The [filter tests](../tests/contracts/stdlib/raster_svg_filters.rv)
 check the resulting pixels, including erosion and dilation against
 a direct scan of the sample rectangle. Check saturation, hue rotation

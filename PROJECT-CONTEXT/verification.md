@@ -626,6 +626,14 @@ such as GdkPixbuf with AVIF support. Compare each row with the input
 RGBA bytes, adding opaque alpha for RGB and skipping row padding. An
 encoder change can preserve the pixels while changing the checksum.
 
+Run `python3 tools/contracts.py stdlib.raster_svg_geometry --stage 2 --sdk-coverage --cases 96 --seed 1383137 --timeout 2400`.
+For `test_svg_object_patterns`, draw the same SVG into a 16 by 8
+Chromium canvas and compare `getImageData` with the integer grid.
+All 128 combinations of the two patterns, four origins, two shifts and
+eight tile shapes agreed. In `test_svg_pattern_limits`, keep all
+intermediate tiles at one pixel. At layer 11, 753 by 8,102 exceeds the
+remaining share of the 256 MiB surface budget by one pixel.
+
 Run `python3 tools/contracts.py stdlib.raster_svg stdlib.raster_svg_input stdlib.raster_svg_geometry stdlib.raster_svg_filters stdlib.raster_svg_pixels --stage 2 --seed 734515 --cases 256 --sdk-coverage --timeout 1200`.
 Run `python3 tools/contracts.py stdlib.raster_svg_filters stdlib.raster_svg_geometry stdlib.raster_jpeg stdlib.raster_webp stdlib.raster_vp8 --stage 2 --seed 1335137 --cases 256 --sdk-coverage --timeout 1200`.
 In `test_svg_filter_color_matrix`, compare scaled integer channel values,
