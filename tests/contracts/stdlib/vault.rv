@@ -47,7 +47,24 @@ fn test_vault_transactions() -> result<unit> {
     test.expect(vault.delete(root, key)?, "remove existing key");
     test.equal(vault.names(root)?, ["alpha", "beta"]);
     test.equal(vault.get(root, key)?, none::<text>());
-    ok(())
+    trials(|n| {
+        let suffix = int_text(n);
+        let tag = text.repeat("K",1024-text.byte_len(suffix))+suffix;
+        let state = fs.read_bounded(contents,9*1024*1024)?;
+        let over = tag+"!";
+        test.expect(is_err(vault.set(root,over,suffix)), "1025-byte name");
+        test.equal(vault.get(root,over)?,none::<text>());
+        test.expect(!vault.delete(root,over)?, "removed invalid name");
+        test.expect(fs.read_bounded(contents,9*1024*1024)?==state, "rejected edit changed storage");
+        if n%16==0 {
+            vault.set(root,tag,suffix)?;
+            test.equal(vault.get(root,tag)?,some(suffix));
+            test.expect(vault.delete(root,tag)?, "missing exact-length entry");
+            test.equal(vault.get(root,tag)?,none::<text>());
+        }
+        test.equal(vault.names(root)?,["alpha","beta"]);
+        ok(())
+    })
 }
 
 fn test_vault_edits() -> result<unit> {

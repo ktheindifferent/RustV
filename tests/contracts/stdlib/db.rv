@@ -54,7 +54,23 @@ fn test_db_identifier_alphabet() -> result<unit> {
         test.equal(is_ok(db.identifier(db.Dialect::Postgres, c)), first);
         test.equal(is_ok(db.identifier(db.Dialect::Postgres, "_" + c)), rest);
     }
-    ok(())
+    trials(|n| {
+        let dialects = [db.Dialect::Postgres, db.Dialect::MySql, db.Dialect::SqlServer, db.Dialect::SQLite];
+        let flavor = dialects[n%4];
+        let head = ["\"","\x60","[","\""][n%4];
+        let tail = ["\"","\x60","]","\""][n%4];
+        let width = 1+draw(n,0)%63;
+        let label = "_" + text.repeat(int_text(n%10),width-1);
+        test.equal(db.identifier(flavor,label)?,head+label+tail);
+        let last = text.repeat("x",63-width)+label;
+        test.equal(db.identifier(flavor,last)?,head+last+tail);
+        test.expect(is_err(db.identifier(flavor,last+"x")), "64-byte identifier");
+        let at = draw(n,1)%63;
+        let punct = ["."," ","\x60","]","\0","\n","\"","é"][n%8];
+        let changed = text.repeat("A",at)+punct+text.repeat("z",62-at);
+        test.expect(is_err(db.identifier(flavor,changed)), "nonportable character");
+        ok(())
+    })
 }
 
 // Keep SQL NULL distinguishable from empty text, no row and ambiguous names.
@@ -98,7 +114,23 @@ fn test_db_budgets() -> result<unit> {
     test.expect(is_ok(db.statement(query, params)), "exact parameter budget");
     push(params, none());
     test.expect(is_err(db.statement(query, params)), "too many parameters");
-    ok(())
+    trials(|n| {
+        let position = 1+draw(n,0)%1024;
+        test.equal(db.placeholder(db.Dialect::SqlServer,position)?,"@p"+int_text(position));
+        test.expect(is_err(db.placeholder(db.Dialect::SqlServer,1024+position)), "marker limit");
+        let host = "u"+int_text(n);
+        let config = db.local(1+n%65535,host,"demo",300000)?;
+        test.equal(config.user,host);
+        test.expect(is_err(db.local(config.port,host,"demo",300001)), "timeout overflow");
+        let columns = [for i in 0..position { if i%2==0 { some(int_text(i)) } else { none() } }];
+        test.equal(db.statement("SELECT 1",columns)?.values,columns);
+        test.expect(is_err(db.statement("SELECT 1",[..columns,some("x\0")])), "NUL at final value");
+        if n==0 {
+            test.expect(is_ok(db.statement(query,[none(),some(value),some("")])), "empty tail at budget");
+            test.expect(is_err(db.statement(query,[some("a"),none(),some(value)])), "late overflow");
+        }
+        ok(())
+    })
 }
 
 // Check limits before opening a socket. Names use UTF-8 byte lengths.

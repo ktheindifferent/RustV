@@ -76,5 +76,25 @@ fn test_dotenv_limits() -> result<unit> {
     for i in 0..1024 { text_append(keys, "A" + int_text(i) + "=\n"); }
     test.equal(list_len(dotenv.names(keys)?), 1024);
     test.expect(is_err(dotenv.set_value(keys, "MORE", "")), "name count");
-    ok(())
+    trials(|n| {
+        let suffix = int_text(n);
+        let name = text.repeat("Z",128-text.byte_len(suffix))+suffix;
+        let file = fs.join(temp.path,"test.env");
+        let valid = name+"="+suffix+"\n";
+        test.expect(dotenv.valid_name(name) && !dotenv.valid_name(name+"x"), "key byte count");
+        fs.replace_text(file,valid)?;
+        let parsed = dotenv.parse(valid)?;
+        test.equal(map_get(parsed,name),some(suffix));
+        test.equal(dotenv.load(file)?,parsed);
+        let invalid = name+"x="+suffix+"\n";
+        fs.replace_text(file,invalid)?;
+        test.expect(is_err(dotenv.parse(invalid)) && is_err(dotenv.load(file)), "129 byte key");
+        if n==0 {
+            fs.replace_text(file,line)?;
+            test.equal(dotenv.load(file)?,dotenv.parse(line)?);
+            fs.replace_text(file,line+"x")?;
+            test.expect(is_err(dotenv.load(file)), "line over 65536 bytes");
+        }
+        ok(())
+    })
 }

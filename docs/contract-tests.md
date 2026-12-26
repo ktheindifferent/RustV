@@ -1430,8 +1430,25 @@ python3 tools/contracts.py stdlib.db stdlib.db_budget stdlib.postgres stdlib.mys
 ```
 
 The [configuration tests](../tests/contracts/stdlib/db.rv) check port,
-timeout, parameter and UTF-8 name limits. The
-[budget tests](../tests/contracts/stdlib/db_budget.rv) charge column
+timeout, parameter and UTF-8 name limits. They quote 63-byte identifiers
+with each dialect and reject a 64th byte. To review all 24 functions
+alongside the [dotenv](../tests/contracts/stdlib/dotenv.rv) and
+[vault](../tests/contracts/stdlib/vault.rv) checks, run
+
+```sh
+python3 tools/contracts.py stdlib.db stdlib.vault stdlib.dotenv --stage 2 \
+    --cases 128 --seed 1285137 --sdk-coverage --timeout 2400 \
+    --report build/contracts/configuration.json
+build/contracts/test-lab --verify-checks stdlib.db stdlib.vault stdlib.dotenv \
+    build/contracts/configuration.json
+```
+
+The runner uses synthetic values and temporary storage. A 128-byte
+dotenv key must work in memory and from a file. An extra byte must
+fail in both. The vault test uses a 1,024-byte name and checks the
+stored file byte for byte after a rejected edit.
+
+The [budget tests](../tests/contracts/stdlib/db_budget.rv) charge column
 names once and count the marker and UTF-8 bytes for each cell. They
 check an exact fit, one byte short and a second result using the
 remaining budget.

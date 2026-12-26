@@ -2410,6 +2410,13 @@ only enter the private visited set after a successful lookup. A missing
 name in `forms.message` returns before the second lookup.
 
 Run `python3 tools/contracts.py stdlib.db stdlib.db_budget stdlib.postgres stdlib.mysql stdlib.mssql --stage 2 --seed 1168137 --cases 256 --sdk-coverage --timeout 1200`.
+Use `python3 tools/contracts.py stdlib.db stdlib.vault stdlib.dotenv --stage 2 --cases 128 --seed 1285137 --sdk-coverage --timeout 2400`
+for [configuration tests](../docs/contract-tests.md#check-database-result-limits).
+Keep the generated name lengths in bytes. The vault tests use only
+the temporary root supplied by the runner and compare the stored file
+before and after a rejected change. Test order can vary, so each case
+uses its own subdirectory.
+
 `stdlib.db_budget` links the shared `_db_charge` helper in
 `core/database/db_client.rv` to test byte accounting with small limits.
 Keep the endpoint and wire tests in the regular database cases as well.
