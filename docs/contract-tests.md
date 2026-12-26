@@ -947,6 +947,13 @@ visible fields on a node and checks that it still reads the original
 text and children, without crossing into its sibling. It also tries
 every byte limit in a comment containing multibyte characters.
 
+Run `python3 tools/contracts.py stdlib.syntax stdlib.syntax_inputs --stage 2 --cases 256 --seed 1186137 --sdk-coverage --timeout 1200`.
+Replay `0` in `stdlib.syntax_inputs` to check that the two backslashes
+in `r'\\'` form the body and that only the final quote belongs to
+`string_end`. The Python cases also vary quote width, nested format
+expressions, escaped braces, byte strings and line endings. They check
+the following call and its line number after a damaged string.
+
 Run `python3 tools/contracts.py stdlib.syntax_inputs --stage 2 --cases 256 --seed 939369 --sdk-coverage`.
 The Rust scanner must keep the dot in `1._next()` or `9.追加()`
 with the method name. The same test checks ranges and decimal values,

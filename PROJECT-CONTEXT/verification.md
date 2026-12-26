@@ -900,6 +900,14 @@ the stored row. In `core/syntax/syntax_script.rv`, template and JSX
 text consume line breaks directly. Check `start_line`, `end_line` and
 UTF-8 byte limits separately. Replay `4` for a NUL in a template.
 
+Run `python3 tools/contracts.py stdlib.syntax stdlib.syntax_inputs --stage 2 --cases 256 --seed 1186137 --sdk-coverage --timeout 1200`.
+In `core/syntax/syntax_strings.rv`, consuming an escaped quote, a raw
+backslash or a literal Unicode escape prefix in a byte string must set
+`content` before continuing. Otherwise the end token can include all
+the bytes just consumed. Use `test_python_escape_boundaries` in
+`tests/contracts/stdlib/syntax_inputs.rv` with `--replay 0` to check
+the exact body and end tokens separately.
+
 Run `python3 tools/contracts.py stdlib.syntax_inputs --stage 2 --cases 256 --seed 939369 --sdk-coverage`.
 The Rust scanner in `core/syntax/syntax_rust.rv` uses the lexer's
 current state for a non-ASCII byte after a decimal point. Pass only the

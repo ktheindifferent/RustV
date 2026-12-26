@@ -522,3 +522,127 @@ fn test_script_jsx_indentation() -> result<unit> {
         ok(())
     })
 }
+
+// A skipped escape still contributes bytes to the body, even when it
+// is the only thing between the opening and closing delimiters.
+fn test_python_escape_boundaries() -> result<unit> {
+    trials(|n| {
+        let quote = ["'", "\""][n%2];
+        let end = txt.repeat(quote,if (n & 2) == 0 { 1 } else { 3 });
+        let raw = ["r","R","br","Rb"][draw(n,1)%4];
+        let byte = ["b","B"][draw(n,2)%2];
+        let pair = txt.repeat("\\\\",1+draw(n,3)%5);
+        let newline = ["\n","\r\n","\r"][n%3];
+        for (prefix,body,extra) in [
+            (raw,pair,0), (raw,"\\"+quote,0), (raw,"\\"+newline,if newline=="\r" { 0 } else { 1 }),
+            (byte,"\\u",0), (byte,"\\U",0), (byte,"\\N",0),
+            (byte,"\\N\\u\\U",0), (raw,pair+"\\"+quote+pair,0)
+        ] {
+            let open = prefix+end;
+            let literal = open+body+end;
+            let tree = sx.parse("python","s = "+literal+"\nafter()\n")?;
+            test.equal(list_len(sx.nodes(tree,["ERROR","escape_sequence"],1)),0);
+            let nodes = sx.nodes(tree,["string","string_start","string_content","string_end","call"],MAX_INT);
+            test.equal([for node in nodes { sx.text(node,MAX_INT) }],[literal,open,body,end,"after()"]);
+            test.equal(nodes[2].end_line,1+extra);
+            test.equal(nodes[3].start_line,1+extra);
+            test.equal(nodes[4].start_line,2+extra);
+            test.equal(nodes[0].after,nodes[3].after);
+            test.expect(nodes[3].after <= nodes[4].index,"literal consumed following call");
+            test.equal(sx.text(nodes[2],txt.byte_len(body)-1),txt.take_chars(body,txt.byte_len(body)-1));
+        }
+        ok(())
+    })
+}
+
+fn test_python_format_spans() -> result<unit> {
+    trials(|n| {
+        let quote = ["'", "\""][n%2];
+        let other = ["\"", "'"][n%2];
+        let prefix = ["fr","RF","rf","Fr"][draw(n,1)%4];
+        let outer = txt.repeat(quote,if (n & 2) == 0 { 1 } else { 3 });
+        let name = "v"+int_text(n);
+        let inner = "f"+other+"雪{"+name+"!r}"+other;
+        let gap = txt.repeat("\\\\",1+draw(n,2)%4);
+        let literal = prefix+outer+"{{tag}}{"+inner+"}"+gap+"{"+name+"}"+outer;
+        let tree = sx.parse("python","v = "+literal+"\nafter()\n")?;
+        test.equal(list_len(sx.nodes(tree,["ERROR"],1)),0);
+        let strings = sx.nodes(tree,["string"],MAX_INT);
+        test.equal([for item in strings { sx.text(item,MAX_INT) }],[literal,inner]);
+        let source = strings[0];
+        let parts = sx.children(source);
+        test.equal([for part in parts { sx.text(part,MAX_INT) }],
+                   [prefix+outer,"{{tag}}","{"+inner+"}",gap,"{"+name+"}",outer]);
+        test.equal([for part in parts { part.kind }],
+                   ["string_start","string_content","interpolation","string_content","interpolation","string_end"]);
+        let braces = sx.within(parts[1],["escape_interpolation"],MAX_INT);
+        test.equal([for part in braces { sx.text(part,MAX_INT) }],["{{","}}"]);
+        let holes = sx.within(source,["interpolation"],MAX_INT);
+        test.equal(list_len(holes),3);
+        for i,expected in [inner,name,name] {
+            let value = option_ok_or(sx.field(holes[i],"expression"),"missing expression")?;
+            test.equal(sx.text(value,MAX_INT),expected);
+            test.expect(holes[i].index < value.index && value.after <= holes[i].after,"expression outside braces");
+        }
+        test.equal(holes[0].after,parts[3].index);
+        test.equal(holes[2].after,parts[5].index);
+        let next = sx.nodes(tree,["call"],1);
+        test.equal([for item in next { sx.text(item,MAX_INT) }],["after()"]);
+        test.expect(source.after <= next[0].index,"bad delimiter stack");
+        ok(())
+    })
+}
+
+fn test_python_multiline_strings() -> result<unit> {
+    trials(|n| {
+        let quote = ["'", "\""][n%2];
+        let delimiter = txt.repeat(quote,3);
+        let open = ["u","U",""][draw(n,1)%3]+delimiter;
+        let breaks = 1+draw(n,2)%5;
+        let escape = ["\\n","\\x2a","\\u00e9","\\U0001f308"][n%4];
+        let body = "🌱"+quote+txt.repeat("\n",breaks)+"水"+quote+quote+escape+"z";
+        let literal = open+body+delimiter;
+        let tree = sx.parse("python","x = "+literal+"\nafter()\n")?;
+        test.equal(list_len(sx.nodes(tree,["ERROR"],1)),0);
+        let parts = sx.nodes(tree,["string_start","string_content","escape_sequence","string_end","call"],MAX_INT);
+        test.equal([for part in parts { sx.text(part,MAX_INT) }],[open,body,escape,delimiter,"after()"]);
+        test.equal((parts[1].start_line,parts[1].end_line),(1,breaks+1));
+        test.equal([for part in parts { part.start_line }],[1,1,breaks+1,breaks+1,breaks+2]);
+        test.equal(sx.text(parts[1],3),"");
+        test.equal(sx.text(parts[1],4),"🌱");
+        let middle = 5+breaks;
+        test.equal(sx.text(parts[1],middle+2),"🌱"+quote+txt.repeat("\n",breaks));
+        test.equal(sx.text(parts[1],middle+3),"🌱"+quote+txt.repeat("\n",breaks)+"水");
+        ok(())
+    })
+}
+
+fn test_python_string_recovery() -> result<unit> {
+    trials(|n| {
+        let before = "before()\n";
+        let prefix = ["r","b","U","fr","F",""][n%6];
+        let quote = ["'", "\"", "'''", "\"\"\""][draw(n,1)%4];
+        let body = txt.repeat("豆",draw(n,2)%7)+"x";
+        let tail = ["\\","\\\r","\\\n","{", "}", "\0", quote+"\\", "\n"][draw(n,3)%8];
+        let text = before+"x = "+prefix+quote+body+tail;
+        let broken = sx.parse("python",text)?;
+        let calls = sx.nodes(broken,["call"],1);
+        test.equal([for call in calls { sx.text(call,MAX_INT) }],["before()"]);
+        let all = sx.nodes(broken,[],MAX_INT);
+        for node in all {
+            test.expect(node.index < node.after && node.after <= list_len(all),"recovered index");
+            let span = sx.text(node,MAX_INT);
+            let limit = draw(n,node.index)%9;
+            let cut = sx.text(node,limit);
+            test.expect(txt.byte_len(cut) <= limit && txt.starts_with(span,cut),"cut through code point");
+            test.expect(span == "" || is_some(txt.find(text,span)),"text outside input");
+        }
+        // A zero byte inside a non-raw string must not hide the next line.
+        let invalid = sx.parse("python","x = u'"+body+"\0b'\nafter()\n")?;
+        test.equal(list_len(sx.nodes(invalid,["ERROR"],1)),1);
+        let following = sx.nodes(invalid,["call"],MAX_INT);
+        test.equal([for call in following { sx.text(call,MAX_INT) }],["after()"]);
+        test.equal(following[0].start_line,2);
+        ok(())
+    })
+}
