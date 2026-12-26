@@ -316,3 +316,130 @@ fn test_color_paint_sequences() -> result<unit> {
         ok(())
     })
 }
+
+// Locate the segment in order. Multiplying a position by the stop count
+// can round either neighbor of an exact stop back to that stop.
+fn color_segment(list<c.Value> stops, text space, f64 position) -> result<c.Value> {
+    let last = list_len(stops)-1;
+    if position <= 0f64 { return c.mix(stops[0],stops[0],0f64,space); }
+    let mut start = 0f64;
+    for i in 1..last+1 {
+        let end = math.real(i)/math.real(last);
+        if position == end { return c.mix(stops[i],stops[i],0f64,space); }
+        if position < end {
+            return c.mix(stops[i-1],stops[i],(position-start)/(end-start),space);
+        }
+        start = end;
+    }
+    c.mix(stops[last],stops[last],0f64,space)
+}
+
+fn test_color_gradient_segments() -> result<unit> {
+    trials(|n| {
+        let space = ["RGB","hSL","Lab","LCh","OkLab","OkLCh"][n%6];
+        let count = 2+draw(n,0)%32;
+        let mut colors = [for i in 0..count { c.from_rgba(draw(n,i+1)) }];
+        let stops = colors;
+        let ramp = c.gradient(colors,space)?;
+        colors[0] = c.gray(0f64);
+        list_truncate(colors,0);
+        let index = 1+draw(n,35)%(count-1);
+        let exact = math.real(index)/math.real(count-1);
+        test.equal(c.packed_rgba(c.sample(ramp,exact)?),c.packed_rgba(stops[index]));
+        test.equal(c.packed_rgba(c.sample(ramp,-1f64)?),c.packed_rgba(stops[0]));
+        test.equal(c.packed_rgba(c.sample(ramp,2f64)?),c.packed_rgba(stops[count-1]));
+        let bits = math.bits64(exact);
+        let largest = math.from_bits64(0x7fefffffffffffff);
+        let random = math.from_bits64(n);
+        for position in [-largest,0f64,math.from_bits64(1),math.from_bits64(bits-1),exact,
+                         math.from_bits64(bits+1),1f64,largest,random] {
+            if math.finite64(position) {
+                test.equal(c.sample(ramp,position)?,color_segment(stops,space,position)?);
+            }
+        }
+        for bad in [math.from_bits64(0x7ff0000000000000),math.from_bits64(0xfff0000000000000),
+                    math.from_bits64(n | 0x7ff8000000000000)] {
+            test.equal(c.sample(ramp,bad),err("expected a finite gradient position"));
+            test.equal(c.mix(stops[0],stops[1],bad,space),err("expected a finite amount"));
+        }
+        for size in 0..2 {
+            let err(reason) = c.gradient(stops[..size],space) else { return err("short gradient"); };
+            test.equal(reason,"expected at least two gradient stops");
+        }
+        let invalid = ["","hsv","rgb-float","LCh\0"," okLab","xyz"][n%6];
+        let err(reason) = c.gradient(stops,invalid) else { return err("gradient space"); };
+        test.equal(reason,"unknown interpolation space: "+invalid);
+        test.equal(c.mix(stops[0],stops[1],exact,invalid),err(reason));
+        ok(())
+    })
+}
+
+// Weight each endpoint separately. For polar coordinates use the
+// signed shortest displacement, preserving the sign of a half turn.
+fn color_angle(f64 a, f64 b, f64 x, f64 y, f64 floor, f64 t) -> f64 {
+    if x < floor { return b; }
+    if y < floor { return a; }
+    let delta = b-a;
+    let step = if delta > 180f64 { delta-360f64 }
+        else if delta < -180f64 { delta+360f64 } else { delta };
+    a+t*step
+}
+
+fn test_color_mix_coordinates() -> result<unit> {
+    trials(|n| {
+        let space = ["rgb","hsl","lab","lch","oklab","oklch"][n%6];
+        // Independently calculated with HLS coordinates and numerical
+        // inverses of the forward D65 matrices. Each channel is more
+        // than 0.12 of a byte from a half-integer rounding boundary.
+        let (first,second,numerator,swatches) = if n/6%2 == 0 {
+            (0x8c5b62d1,0x00820e6f,219,[0x147c1a7d,0x2488087d,0x337e217d,
+                                       0x527a007d,0x347e257d,0x5878007d])
+        } else {
+            (0x7154fc69,0x07c0e7c7,109,[0x4482f391,0x2c60fa91,0x6386f491,
+                                       0x0092ff91,0x5e88f591,0x308cff91])
+        };
+        let sample = c.mix(c.from_rgba(first),c.from_rgba(second),math.real(numerator)/256f64,space)?;
+        test.equal(c.packed_rgba(sample),swatches[n%6]);
+        let axes = if space == "rgb" { "rgb-float" } else { space };
+        let neutral = c.gray(0.5f64);
+        let left = if n/6%5 == 0 { neutral } else { c.from_rgba(draw(n,1)) };
+        let right = if n/6%5 == 1 { neutral } else { c.from_rgba(draw(n,2)) };
+        let a = c.components(left,axes)?;
+        let b = c.components(right,axes)?;
+        let part = math.real(draw(n,3)%1025)/1024f64;
+        for amount in [-1f64,part,2f64] {
+            let t = if amount < 0f64 { 0f64 } else if amount > 1f64 { 1f64 } else { amount };
+            let u = 1f64-t;
+            let x = if space == "hsl" {
+                color_angle(a.first,b.first,a.second,b.second,0.0001f64,t)
+            } else { u*a.first+t*b.first };
+            let y = u*a.second+t*b.second;
+            let z = if space == "lch" || space == "oklch" {
+                let floor = if space == "lch" { 0.1f64 } else { 0.0003f64 };
+                color_angle(a.third,b.third,a.second,b.second,floor,t)
+            } else { u*a.third+t*b.third };
+            let alpha = u*a.alpha+t*b.alpha;
+            let expected = c.packed_rgba(c.make(axes,x,y,z,alpha)?);
+            let value = c.mix(left,right,amount,space)?;
+            let actual = c.packed_rgba(value);
+            let fields = c.components(value,"rgb")?;
+            test.expect(math.abs64(fields.alpha-alpha) < 1e-14f64,"gradient alpha");
+            for channel in [fields.first,fields.second,fields.third] {
+                test.expect(channel >= 0f64 && channel <= 255f64,"display range");
+            }
+            // Equivalent weights can round opposite ways at half a byte.
+            for shift in [0,8,16,24] {
+                let got = actual>>shift & 255;
+                let want = expected>>shift & 255;
+                test.expect(got <= want+1 && want <= got+1,"mixed channel");
+            }
+        }
+        let hue = math.real(draw(n,4)%180);
+        let low = c.make("hsl",hue,1f64,0.5f64,0f64)?;
+        let high = c.make("hsl",hue+180f64,1f64,0.5f64,1f64)?;
+        let middle = c.make("hsl",hue+90f64,1f64,0.5f64,0.5f64)?;
+        test.equal(c.mix(low,high,0.5f64,"HSL"),ok(middle));
+        test.equal(c.mix(high,low,0.5f64,"HSL"),ok(middle));
+        ok(())
+    })
+}

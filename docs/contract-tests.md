@@ -2697,6 +2697,13 @@ check a fractional opacity that rounds to one. The terminal trials
 combine foreground, background, bold, italic and underline, check the
 exact escape sequence and require a final reset after the original text.
 
+The gradient tests sample exact stops and their closest floating-point
+neighbors, then compare the results with a linear search through the
+original stops. They also check the range of each channel, neutral colors,
+half turns, invalid color spaces and nonfinite positions. Run
+`python3 tools/contracts.py stdlib.color --stage 2 --from-input 0 --cases 12`
+for both reference pairs in RGB, HSL, Lab, LCh, OkLab and OkLCh.
+
 To check color ordering, run
 `python3 tools/contracts.py stdlib.color --stage 2 --seed 872120 --cases 512`.
 The [palette property](../tests/contracts/stdlib/color.rv) compares each

@@ -499,6 +499,14 @@ style flags. `test_color_output_formats` uses the fixed coordinates in
 `tests/programs/media/color_core.rv` and integer rounding for alpha.
 The terminal test uses the fixed color cube, avoiding configurable slots.
 
+Run `python3 tools/contracts.py stdlib.color --stage 2 --from-input 0 --cases 12`
+to check two reference pairs in each interpolation space. In
+`test_color_mix_coordinates` the references use HLS and numerical inverses
+of the forward D65 matrices. Keep the exact samples away from rounding
+ties. The generated checks weight endpoints separately and allow a
+one-byte step at a tie. `test_color_gradient_segments` locates stops with
+a linear scan and checks the adjacent binary64 positions on either side.
+
 The public palette property recomputes distances over the whole chosen
 prefix and allows ties within one thousandth. Run the 300,000-step
 search only at input zero. Its unfixed swatch depends on host entropy.
