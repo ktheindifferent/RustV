@@ -1917,7 +1917,9 @@ Only an empty GET or HEAD can reconnect before the first response byte.
 A partial status line or malformed header must never replay the request. Body reads
 consume buffered input before asking for more. The native cancellation
 test suspends after a CR in the chunk header, resumes with LF and checks
-that the body arrives once and the connection returns to the pool.
+that the body arrives once and the connection returns to the pool. A
+zero byte budget must still allow the final delimiter. The connection
+stays out of the pool until the decoder consumes it.
 
 The [retry tests](../tests/contracts/stdlib/http_retry.rv) use fixed
 Unix day counts and generated clock readings. They check all three HTTP

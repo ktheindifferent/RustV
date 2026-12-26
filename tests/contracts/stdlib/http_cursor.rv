@@ -161,11 +161,32 @@ fn test_body_chunk_steps() -> result<unit> {
             ok(_BodyState(true,false,some(b"ab")))
         });
         test.equal(events,[_BodyStep::Decode,_BodyStep::Read,_BodyStep::Decode]);
-        test.equal(result,ok((some(b"ab"),some(2))));
+        test.equal(result,ok((some((b"ab",some(2))),some(2))));
+        let size = n % 100000;
+        test.equal(_frame_budget(size,0)?,none::<int>());
+        test.equal(_frame_budget(size,size+1),err("response exceeds byte limit"));
+        test.equal(_frame_budget(~0,~0)?,some(0));
+        let count = draw(n,7) % (size+1);
+        if count>0 { test.equal(_frame_budget(size,count)?,some(size-count)); }
+        let full = _response_chunk(none(),2,true,true,|step| {
+            ok(_BodyState(true,true,some(b"xy")))
+        });
+        test.equal(full,ok((some((b"xy",some(0))),none())));
+        let last = _response_chunk(some(2),size+2,true,true,|step| {
+            ok(_BodyState(false,false,some(b"xy")))
+        });
+        test.equal(last,ok((some((b"xy",none())),some(0))));
+        let mut seen = list<_BodyStep>();
+        let trailer = _response_chunk(none(),0,true,true,|step| {
+            push(seen,step);
+            ok(_BodyState(false,false,some(b"")))
+        });
+        test.equal(seen,[_BodyStep::Decode]);
+        test.equal(trailer,ok((none(),none())));
         let streamed = _response_chunk(none(),2,true,true,|step| {
             ok(_BodyState(false,false,some(b"ab")))
         });
-        test.equal(streamed,ok((some(b"ab"),none())));
+        test.equal(streamed,ok((some((b"ab",none())),none())));
         let mut steps = list<_BodyStep>();
         let ended = _response_chunk(none(),n,true,false,|step| {
             push(steps,step);

@@ -253,40 +253,29 @@ impl Cursor {
         let Some(job) = self.live.as_mut() else {
             return Ok(false);
         };
-        loop {
-            if Instant::now() >= job.deadline {
-                return Err(self.fail(TIMEOUT.into()));
-            }
-            let frame = until(stop, timeout_at(job.deadline, job.response.chunk(job.remaining))).await;
-            let Some(frame) = frame else {
-                return Err(self.fail(CLOSED.into()));
-            };
-            let bytes = match frame {
-                Err(_) => return Err(self.fail(TIMEOUT.into())),
-                Ok(Err(e)) => return Err(self.fail(e)),
-                Ok(Ok(None)) => {
-                    self.live = None;
-                    return Ok(false);
-                }
-                Ok(Ok(Some(bytes))) => bytes,
-            };
-            job.remaining = match policy::rv__frame_budget(job.remaining, bytes.len() as u64) {
-                Ok(Some(left)) => left,
-                Ok(None) => continue,
-                Err(reason) => return Err(self.fail(reason)),
-            };
-            if self.buffered.try_reserve(bytes.len()).is_err() {
-                return Err(self.fail("response too large for memory".into()));
-            }
-            self.buffered.extend_from_slice(&bytes);
-            // The transport reports the exact remaining body length when
-            // known. Release capacity on the final frame, even if the reader
-            // never asks for EOF. The byte limit alone cannot tell us this.
-            if job.response.complete() {
-                self.live = None;
-            }
-            return Ok(true);
+        if Instant::now() >= job.deadline {
+            return Err(self.fail(TIMEOUT.into()));
         }
+        let frame = until(stop, timeout_at(job.deadline, job.response.chunk(job.remaining))).await;
+        let (bytes, remaining) = match frame {
+            None => return Err(self.fail(CLOSED.into())),
+            Some(Err(_)) => return Err(self.fail(TIMEOUT.into())),
+            Some(Ok(Err(e))) => return Err(self.fail(e)),
+            Some(Ok(Ok(None))) => {
+                self.live = None;
+                return Ok(false);
+            }
+            Some(Ok(Ok(Some(chunk)))) => chunk,
+        };
+        if self.buffered.try_reserve(bytes.len()).is_err() {
+            return Err(self.fail("response too large for memory".into()));
+        }
+        self.buffered.extend_from_slice(&bytes);
+        match remaining {
+            Some(left) => job.remaining = left,
+            None => self.live = None,
+        }
+        Ok(true)
     }
 }
 

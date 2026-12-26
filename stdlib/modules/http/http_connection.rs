@@ -214,6 +214,9 @@ impl RvAction<(Arc<[u8]>,), Result<Option<Decoded>, String>> for Headers {
     }
 }
 
+// A live cursor can have a zero-byte budget while it awaits trailers.
+type Chunk = (Arc<[u8]>, Option<u64>);
+
 impl Incoming {
     // A connect failure is eligible for a bounded retry. A malformed
     // response is not. Never include a request target or headers in errors.
@@ -252,7 +255,7 @@ impl Incoming {
         self.parser.p_complete
     }
 
-    pub(super) async fn chunk(&mut self, remaining: u64) -> Result<Option<Arc<[u8]>>, String> {
+    pub(super) async fn chunk(&mut self, remaining: u64) -> Result<Option<Chunk>, String> {
         let (data, length) = rv__response_chunk(
             self.length, remaining, self.socket.is_some(), !self.pending.is_empty(), &mut *self,
         ).await?;
@@ -328,8 +331,12 @@ mod tests {
                     }).await;
                 }
                 assert!(pool.take(&peer).is_none());
-                remote.write_all(b"\nabc\r\n0\r\n\r\n").await.unwrap();
-                assert_eq!(&*response.chunk(3).await.unwrap().unwrap(), b"abc");
+                remote.write_all(b"\nabc\r\n").await.unwrap();
+                let (data, remaining) = response.chunk(3).await.unwrap().unwrap();
+                assert_eq!(&*data, b"abc");
+                assert_eq!(remaining, Some(0));
+                assert!(pool.take(&peer).is_none());
+                remote.write_all(b"0\r\n\r\n").await.unwrap();
                 assert!(response.chunk(0).await.unwrap().is_none());
                 assert!(response.complete());
                 assert!(pool.take(&peer).is_some());

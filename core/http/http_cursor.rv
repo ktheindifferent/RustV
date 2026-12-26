@@ -85,12 +85,22 @@ fn _initial_response<T>(text method, bool empty, bool pooled,
 eq enum _BodyStep { Read, Decode, Finish }
 struct _BodyState(bool active, bool buffered, option<bytes> data);
 
+// Empty transport frames do not signal EOF. Charge each data frame once,
+// including any unread suffix kept for a second reader.
+fn _frame_budget(int remaining, int received) -> result<option<int>> {
+    if received == 0 { return ok(none()); }
+    if received > remaining { return err("response exceeds byte limit"); }
+    ok(some(remaining - received))
+}
+
 // Consume buffered input before reading the socket. After each callback
 // the cursor owns the last completed decoder state and any unused bytes.
 // Only a transport EOF asks the decoder to finish a close-delimited body.
+// An active decoder can owe the final chunk delimiter or trailers even
+// when no payload bytes remain. Only a completed frame frees the permit.
 fn _response_chunk(option<int> length, int budget, bool active, bool buffered,
                    mut fn(_BodyStep) -> result<_BodyState> advance)
-    -> result<(option<bytes>,option<int>)> {
+    -> result<(option<(bytes,option<int>)>,option<int>)> {
     if let some(size) = length {
         if size > budget { return err("response exceeds byte limit"); }
     }
@@ -106,13 +116,14 @@ fn _response_chunk(option<int> length, int budget, bool active, bool buffered,
         state = advance(_BodyStep::Decode)?;
         if let some(data) = state.data {
             let count = buf.len(data);
-            if count == 0 { continue; }
-            if count > budget { return err("response exceeds byte limit"); }
+            let some(left) = _frame_budget(budget,count)? else { continue; };
+            let next = if state.active { some(left) } else { none() };
+            let chunk = some((data,next));
             if let some(size) = length {
                 if count > size { return err("response exceeds declared length"); }
-                return ok((some(data),some(size-count)));
+                return ok((chunk,some(size-count)));
             }
-            return ok((some(data),none()));
+            return ok((chunk,none()));
         }
     }
     ok((none(),length))
