@@ -1,0 +1,83 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_sqlite_caps() -> result<unit> {
+    test.equal(_sql_limit(),16777216);
+    test.equal(_sql_row(MAX_INT-1,MAX_INT),ok(()));
+    test.equal(_sql_row(MAX_INT,MAX_INT),err("SQLite result exceeds row limit"));
+    test.equal(_sql_bytes(MAX_INT,none()),err("SQLite result exceeds byte limit"));
+    test.equal(_sql_bindings(128),ok(()));
+    test.equal(_sql_bindings(129),err("too many SQLite parameters"));
+    test.equal(_sql_change(3,4,4,1000000),ok(()));
+    test.equal(_sql_change(3,4,4,1000001),err("SQLite transaction exceeds row limit"));
+    test.equal(_sql_change(3,4,5,1000001),err("SQLite change 3 affected 4 rows, expected 5"));
+    test.equal(_sql_header(true,1,3,0,0),ok(()));
+    test.expect(is_err(_sql_header(true,1,3,1,3)),"occupied header");
+    test.equal(_sql_header(false,1,3,1,3),ok(()));
+    test.expect(is_err(_sql_header(false,1,3,1,4)),"changed version");
+    test.expect(is_err(_sql_request(0,false,0,1)),"zero application");
+    test.expect(is_err(_sql_request(1,true,0,1)),"empty schema");
+    test.expect(is_err(_sql_request(1,false,0,0)),"empty batch");
+    test.expect(is_err(_sql_request(1,true,MAX_INT,1)),"schema count overflow");
+    test.expect(is_err(_sql_request(1,true,1,MAX_INT)),"change count overflow");
+    trials(|n| {
+        let schema = 1+n%512;
+        let cap = _sql_limit();
+        let bind_count = n%131;
+        test.equal(is_err(_sql_bindings(bind_count)),bind_count > 128);
+        test.equal(is_err(_sql_row(n,n)),true);
+        if n < MAX_INT { test.equal(_sql_row(n,n+1),ok(())); }
+        test.equal(_sql_change(schema,n,n,n%1000001),ok(()));
+        test.equal(_sql_header(false,7,n,7,n),ok(()));
+        let indirect = n%2 == 0;
+        let foreign = n%3 == 0;
+        test.equal(_sql_allows(_SqlMode::Write,_SqlAction::Delete,indirect,foreign),
+                   !indirect && !foreign);
+        test.equal(_sql_request(7,true,schema,512-schema),ok(()));
+        test.expect(is_err(_sql_request(7,true,schema,513-schema)),"batch cap");
+        let bytes = draw(n,1)%(cap+1);
+        test.equal(_sql_charge(bytes,bytes),ok(0));
+        test.equal(_sql_bytes(bytes,some(bytes)),ok(0));
+        test.expect(is_err(_sql_charge(bytes,bytes+1)),"input cap");
+        test.expect(is_err(_sql_bytes(bytes,some(bytes+1))),"output cap");
+        let text_arg = _sql_parameter(_SqlValue::Utf8(bytes),bytes,true)?;
+        test.equal(text_arg.remaining,0);
+        test.expect(is_err(_sql_parameter(_SqlValue::Utf8(bytes+1),bytes,true)),"text cap");
+        let flag = n%2 == 0;
+        let bit = _sql_parameter(_SqlValue::Flag(flag),8,true)?;
+        let _SqlArgument::Integer(number) = bit.argument else { return err("flag type"); };
+        test.equal(number,if flag { 1i64 } else { 0i64 });
+        test.equal(bit.remaining,0);
+        test.expect(is_err(_sql_parameter(_SqlValue::Null,7,true)),"scalar cap");
+        for writing in [false,true] {
+            test.expect(is_err(_sql_parameter(_SqlValue::Wide,8,writing)),"unsigned overflow");
+            test.expect(is_err(_sql_parameter(_SqlValue::Real(none()),8,writing)),"invalid real");
+            test.expect(is_err(_sql_parameter(_SqlValue::Composite,8,writing)),"nested value");
+        }
+        ok(())
+    })
+}
+
+fn test_sqlite_authorizer() -> result<unit> {
+    let read = _SqlMode::Snapshot;
+    let create = _SqlMode::Schema;
+    let write = _SqlMode::Write;
+    for mode in [read,create,write] {
+        let snapshot = mode == read;
+        for indirect in [false,true] {
+            for foreign in [false,true] {
+                let direct = !indirect && !foreign;
+                for (action,allowed) in [
+                    (_SqlAction::Read,true),(_SqlAction::Function(false),true),
+                    (_SqlAction::Function(true),snapshot),(_SqlAction::Transaction,snapshot),
+                    (_SqlAction::Header,snapshot),(_SqlAction::Other,false),
+                    (_SqlAction::Create,mode == create),(_SqlAction::Reindex,mode == create),
+                    (_SqlAction::Edit(true),!snapshot),(_SqlAction::Edit(false),mode == write),
+                    (_SqlAction::Delete,mode == write)] {
+                    test.equal(_sql_allows(mode,action,indirect,foreign),allowed && (direct || snapshot));
+                }
+            }
+        }
+    }
+    ok(())
+}

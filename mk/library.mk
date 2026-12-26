@@ -136,6 +136,9 @@ build/parquet_number.rs: $(PARQUET_NUMBER_SOURCES) build/rustv0 $(GENERATOR_RULE
 build/local_page.rs: core/http/local_page.rv build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync --inline core/http/local_page.rv)
 
+build/sqlite_policy.rs: core/database/sqlite_policy.rv build/rustv0 $(GENERATOR_RULES)
+	$(call emit_source,build/rustv0 emit-sync $<)
+
 build/zip_writer.rs: $(ZIP_SOURCES) build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync $(ZIP_SOURCES))
 
@@ -371,7 +374,7 @@ SDK_SUPPORT := build/git_tree.rs build/git_history.rs build/lfs_checkout.rs buil
 SDK_SUPPORT += build/sdl_api.rs build/bytes.rs build/checksum.rs build/hash.rs build/compression.rs \
     build/zstandard.rs build/snappy.rs build/digests.rs build/native_core.rs
 SDK_SUPPORT += build/syntax_machine.rs build/parquet_number.rs build/local_page.rs build/websocket.rs build/tls_io.rs \
-    build/url_scope.rs build/task_state.rs build/zip_writer.rs build/stats_columns.rs build/glob_walk.rs \
+    build/url_scope.rs build/task_state.rs build/sqlite_policy.rs build/zip_writer.rs build/stats_columns.rs build/glob_walk.rs \
     $(NATIVE_CORE) $(GITBOX_STORAGE_RS) build/gitbox_training_text.rs
 $(SDK_ARTIFACTS) &: $(SDK_INPUTS) $(CORE_MODULES) $(SDK_SUPPORT)
 	@set -eu; started=$$(mktemp build/.sdk-start.XXXXXXXX); \

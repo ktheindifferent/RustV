@@ -60,6 +60,10 @@ def exercise(driver, directory):
     total = len(json.dumps(escaped_rows, ensure_ascii=False, separators=(",", ":")).encode())
     assert query(query_rows, params, size=total) == escaped_rows
     query(query_rows, params, size=total - 1, reject=True)
+    values = [-(2**63), 2**63-1, "é🌲", False, True, None, 0.125]
+    columns = [f"?{i+1} AS x{i}" for i in range(len(values))]
+    row = {f"x{i}": int(v) if isinstance(v, bool) else v for i, v in enumerate(values)}
+    assert query("SELECT " + ",".join(columns), values) == [row]
     query("SELECT 1e999 AS x", reject=True)
     query("SELECT 1 WHERE 0", size=1, reject=True)
     for invalid in ([], [{}], [[0]], [2**63]):

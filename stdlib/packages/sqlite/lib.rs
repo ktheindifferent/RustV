@@ -3,15 +3,15 @@
 //! A single read transaction on an existing SQLite file, off the async executor.
 
 use rusqlite::{
-    config::DbConfig,
-    fallible_iterator::FallibleIterator,
-    hooks::{AuthAction, AuthContext, Authorization},
-    params_from_iter,
-    types::{Value as SqlValue, ValueRef},
-    Batch, Connection, OpenFlags,
+    config::DbConfig, fallible_iterator::FallibleIterator, hooks::AuthContext, params_from_iter,
+    types::ValueRef, Batch, Connection, OpenFlags,
 };
 use rustv_modules::json::Value;
 use rustv_std::{prelude::TaskFuture, worker, RvList};
+
+#[path = "../../sqlite.rs"]
+mod binding;
+use binding::{rustv as policy, Mode};
 use std::collections::BTreeMap;
 use std::{error::Error, fs, path::PathBuf, time::Duration};
 
@@ -24,30 +24,6 @@ pub struct Snapshot {
     pub p_rows: RvList<Value>,
 }
 
-fn parameter(value: Value) -> ReadResult<SqlValue> {
-    if value.is_null() {
-        return Ok(SqlValue::Null);
-    }
-    if let Some(flag) = value.as_bool() {
-        return Ok(SqlValue::Integer(i64::from(flag)));
-    }
-    if let Some(text) = value.as_str() {
-        return Ok(SqlValue::Text(text.to_owned()));
-    }
-    if value.is_f64() {
-        return Ok(SqlValue::Real(
-            value.as_f64().ok_or("invalid real parameter")?,
-        ));
-    }
-    if let Some(n) = value.as_i64() {
-        return Ok(SqlValue::Integer(n));
-    }
-    if value.as_u64().is_some() {
-        return Err("integer outside SQLite range".into());
-    }
-    Err("expected a scalar SQL parameter".into())
-}
-
 fn cell(value: ValueRef<'_>) -> ReadResult<Value> {
     Ok(match value {
         ValueRef::Null => Value::default(),
@@ -56,21 +32,6 @@ fn cell(value: ValueRef<'_>) -> ReadResult<Value> {
         ValueRef::Text(bytes) => Value::from(std::str::from_utf8(bytes)?.to_owned()),
         ValueRef::Blob(_) => return Err("use hex() to select a binary column as text".into()),
     })
-}
-
-fn authorize(context: AuthContext<'_>) -> Authorization {
-    match context.action {
-        AuthAction::Read { .. }
-        | AuthAction::Select
-        | AuthAction::Function { .. }
-        | AuthAction::Recursive
-        | AuthAction::Transaction { .. }
-        | AuthAction::Pragma {
-            pragma_name: "application_id" | "user_version",
-            pragma_value: None,
-        } => Authorization::Allow,
-        _ => Authorization::Deny,
-    }
 }
 
 fn read(
@@ -99,7 +60,9 @@ fn read(
     db.busy_timeout(Duration::from_secs(2))?;
     db.set_db_config(DbConfig::SQLITE_DBCONFIG_TRUSTED_SCHEMA, false)?;
     db.pragma_update(None, "query_only", true)?;
-    db.authorizer(Some(authorize))?;
+    db.authorizer(Some(|ctx: AuthContext<'_>| {
+        binding::authorize(ctx, Mode::v_Snapshot, None)
+    }))?;
     let transaction = db.transaction()?;
     let header = |field| {
         transaction
@@ -119,36 +82,25 @@ fn read(
     }
     let bindings = parameters
         .elements()
-        .map(parameter)
-        .collect::<ReadResult<Vec<_>>>()?;
+        .map(|v| binding::parameter(v, None))
+        .collect::<Result<Vec<_>, _>>()?;
     let mut cursor = statement.query(params_from_iter(bindings))?;
     let mut rows = Vec::new();
     // Count the encoded array, including brackets, commas and JSON escapes.
-    let mut remaining = max_bytes
-        .checked_sub(2)
-        .ok_or("SQLite result exceeds byte limit")?;
+    let mut remaining = policy::rv__sql_bytes(max_bytes, Some(2))?;
     while let Some(row) = cursor.next()? {
-        if rows.len() as u64 >= max_rows {
-            return Err("SQLite result exceeds row limit".into());
-        }
+        policy::rv__sql_row(rows.len() as u64, max_rows)?;
         let mut object = BTreeMap::new();
         for (index, key) in names.iter().enumerate() {
             let raw = row.get_ref(index)?;
             if let ValueRef::Text(bytes) = raw {
-                if bytes.len() as u64 > remaining {
-                    return Err("SQLite result exceeds byte limit".into());
-                }
+                policy::rv__sql_bytes(remaining, Some(bytes.len() as u64))?;
             }
             object.insert(key.clone(), cell(raw)?);
         }
         let value = Value::from(object);
-        let budget = remaining
-            .checked_sub(u64::from(!rows.is_empty()))
-            .ok_or("SQLite result exceeds byte limit")?;
-        let size = value
-            .compact_len(budget)
-            .ok_or("SQLite result exceeds byte limit")?;
-        remaining = budget - size;
+        let budget = policy::rv__sql_bytes(remaining, Some(u64::from(!rows.is_empty())))?;
+        remaining = policy::rv__sql_bytes(budget, value.compact_len(budget))?;
         rows.push(value);
     }
     drop(cursor);

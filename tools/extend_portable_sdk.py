@@ -131,6 +131,12 @@ def extend(pack, compiler, identity, packages, driver, work):
                 subprocess.run([driver, "emit-sync", ROOT / "core/time/calendar.rv",
                                 ROOT / "core/time/utc.rv", "-o", calendar], check=True)
             env["RUSTV_CORE_DIR"] = str(work)
+        if name == "sqlite_store":
+            policy = work / "sqlite_policy.rs"
+            if not policy.exists():
+                subprocess.run([driver, "emit-sync", ROOT / "core/database/sqlite_policy.rv",
+                                "-o", policy], check=True)
+            env["RUSTV_CORE_DIR"] = str(work)
         if name == "gzip":
             codec = work / "compression.rs"
             if not codec.exists():

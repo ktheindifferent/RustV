@@ -216,6 +216,7 @@ def build_drivers(sdk, target, host, version, *, headless=False):
     translate("syntax_machine", [core_source(x) for x in syntax], "emit-sync", "--inline")
     translate("parquet_number", [core_source(part) for part in
               ("decimal", "decimal_shortest", "parquet_number")], "emit-sync", "--inline")
+    translate("sqlite_policy", [core_source("sqlite_policy")], "emit-sync")
     translate("zip_writer", sdk_packages.ZIP_SOURCES, "emit-sync")
     translate("library_archive", sdk_packages.LIBRARY_ARCHIVE_SOURCES, "emit-sync")
     translate("compression", sdk_packages.COMPRESSION_SOURCES, "emit-sync", "--slices")

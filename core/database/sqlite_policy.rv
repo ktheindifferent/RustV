@@ -1,0 +1,118 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Shared by the SQLite snapshot reader and the immediate transaction writer.
+// Keep the scalar types compatible with the 0.0.2 offline extension driver.
+// For strings, check the borrowed UTF-8 length before copying the contents.
+enum _SqlValue {
+    Null, Flag(bool), Utf8(int), Real(option<f64>), Integer(i64), Wide, Composite
+}
+enum _SqlArgument { Null, Utf8, Real(f64), Integer(i64) }
+struct _SqlBinding(_SqlArgument argument, int remaining);
+copy enum _SqlMode { Snapshot, Schema, Write }
+enum _SqlAction {
+    Read, Function(bool), Transaction, Header, Create, Reindex, Edit(bool), Delete, Other
+}
+
+// Return the write budget for SQL text and parameter values.
+fn _sql_limit() -> int { 16777216 }
+
+// Charge a byte count before preparing the next SQL statement.
+fn _sql_charge(int remaining, int bytes) -> result<int> {
+    if bytes > remaining { return err("SQLite input exceeds byte limit"); }
+    ok(remaining-bytes)
+}
+
+// Bind flags as integers. A positive integer outside the signed range
+// must fail even if it could be rounded into a floating-point value.
+fn _sql_parameter(_SqlValue value, int remaining, bool writing) -> result<_SqlBinding> {
+    let mut left = remaining;
+    if writing {
+        let bytes = match value { _SqlValue::Utf8(n) { n } _ { 8 } };
+        left = _sql_charge(remaining,bytes)?;
+    }
+    let arg = match value {
+        _SqlValue::Null { _SqlArgument::Null }
+        _SqlValue::Flag(flag) { _SqlArgument::Integer(if flag { 1i64 } else { 0i64 }) }
+        _SqlValue::Utf8(_) { _SqlArgument::Utf8 }
+        _SqlValue::Real(real) {
+            let some(n) = real else {
+                if writing { return err("invalid real"); }
+                return err("invalid real parameter");
+            };
+            _SqlArgument::Real(n)
+        }
+        _SqlValue::Integer(n) { _SqlArgument::Integer(n) }
+        _SqlValue::Wide { return err("integer outside SQLite range"); }
+        _SqlValue::Composite { return err("expected a scalar SQL parameter"); }
+    };
+    ok(_SqlBinding(arg,left))
+}
+
+// Distinguish the reader, the creation phase and ordinary writes.
+// The host reports indirect access and foreign database names separately.
+fn _sql_allows(_SqlMode mode, _SqlAction action, bool indirect, bool foreign) -> bool {
+    let snapshot = mode == _SqlMode::Snapshot;
+    let schema = mode == _SqlMode::Schema;
+    if !snapshot && (indirect || foreign) { return false; }
+    match action {
+        _SqlAction::Read { true }
+        _SqlAction::Function(extension) { snapshot || !extension }
+        _SqlAction::Transaction { snapshot }
+        _SqlAction::Header { snapshot }
+        _SqlAction::Create { schema }
+        _SqlAction::Reindex { schema }
+        _SqlAction::Edit(catalog) { !snapshot && (!schema || catalog) }
+        _SqlAction::Delete { mode == _SqlMode::Write }
+        _SqlAction::Other { false }
+    }
+}
+
+// Check counts before opening a file. Use subtraction to avoid wrapping
+// if a caller passes a change count near the integer limit.
+fn _sql_request(int app, bool creating, int schema, int changes) -> result<unit> {
+    if app == 0 { return err("expected a nonzero SQLite application ID"); }
+    if schema > 512 || changes > 512-schema ||
+       (schema == 0 && (changes == 0 || creating)) {
+        return err("expected 1-512 SQLite operations and a nonempty schema at creation");
+    }
+    ok(())
+}
+
+// Compare the two file header fields while the immediate lock is held.
+fn _sql_header(bool creating, int app, int version, int actual, int found) -> result<unit> {
+    if creating {
+        if actual != 0 || found != 0 { return err("expected a new SQLite file"); }
+    } else if actual != app || found != version {
+        return err("unexpected SQLite application ID or schema version");
+    }
+    ok(())
+}
+
+// Bound each parameter list before binding values.
+fn _sql_bindings(int count) -> result<unit> {
+    if count > 128 { return err("too many SQLite parameters"); }
+    ok(())
+}
+
+// Check the direct change count and then the total including cascades.
+fn _sql_change(int number, int affected, int expected, int total) -> result<unit> {
+    if affected != expected {
+        return err("SQLite change "+int_text(number)+" affected "+int_text(affected)+
+            " rows, expected "+int_text(expected));
+    }
+    if total > 1000000 { return err("SQLite transaction exceeds row limit"); }
+    ok(())
+}
+
+// Charge the array delimiters, commas, text cells and encoded row sizes.
+// A missing size means the JSON writer exhausted its supplied budget.
+fn _sql_bytes(int remaining, option<int> amount) -> result<int> {
+    let some(n) = amount else { return err("SQLite result exceeds byte limit"); };
+    if n > remaining { return err("SQLite result exceeds byte limit"); }
+    ok(remaining-n)
+}
+
+// Reject an extra row before reading any of its columns.
+fn _sql_row(int count, int limit) -> result<unit> {
+    if count >= limit { return err("SQLite result exceeds row limit"); }
+    ok(())
+}

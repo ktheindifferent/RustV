@@ -6,13 +6,16 @@
 use rusqlite::{
     config::DbConfig,
     fallible_iterator::FallibleIterator,
-    hooks::{AuthAction, AuthContext, Authorization},
-    params_from_iter,
-    types::Value as SqlValue,
-    Batch, Connection, OpenFlags,
+    hooks::{AuthContext, Authorization},
+    params_from_iter, Batch, Connection, OpenFlags,
 };
 use rustv_modules::json::Value;
 use rustv_std::{prelude::TaskFuture, worker, RvList};
+
+#[path = "../../sqlite.rs"]
+mod binding;
+use binding::{rustv as policy, Mode};
+
 use std::{
     error::Error,
     fs,
@@ -25,9 +28,6 @@ use std::{
 };
 
 type StoreResult<T> = Result<T, Box<dyn Error>>;
-const MAX_BYTES: usize = 16 * 1024 * 1024;
-const MAX_OPERATIONS: usize = 512;
-const MAX_CHANGES: u64 = 1_000_000;
 
 #[derive(Clone)]
 pub struct Change {
@@ -52,74 +52,12 @@ pub fn change(sql: String, parameters: RvList<Value>, expected: u64) -> Change {
     }
 }
 
-fn consume(remaining: &mut usize, bytes: usize) -> StoreResult<()> {
-    *remaining = remaining
-        .checked_sub(bytes)
-        .ok_or("SQLite input exceeds byte limit")?;
-    Ok(())
-}
-
-fn parameter(value: Value, remaining: &mut usize) -> StoreResult<SqlValue> {
-    consume(remaining, value.as_str().map_or(8, str::len))?;
-    if value.is_null() {
-        return Ok(SqlValue::Null);
-    }
-    if let Some(flag) = value.as_bool() {
-        return Ok(SqlValue::Integer(i64::from(flag)));
-    }
-    if let Some(text) = value.as_str() {
-        return Ok(SqlValue::Text(text.to_owned()));
-    }
-    if value.is_f64() {
-        return Ok(SqlValue::Real(value.as_f64().ok_or("invalid real")?));
-    }
-    if let Some(n) = value.as_i64() {
-        return Ok(SqlValue::Integer(n));
-    }
-    if value.as_u64().is_some() {
-        return Err("integer outside SQLite range".into());
-    }
-    Err("expected a scalar SQL parameter".into())
-}
-
-fn authorize(ctx: AuthContext<'_>, creation: Option<&AtomicBool>) -> Authorization {
-    let schema = creation.is_some();
-    if ctx.accessor.is_some() || ctx.database_name.is_some_and(|name| name != "main") {
-        return Authorization::Deny;
-    }
-    let allowed = match ctx.action {
-        AuthAction::CreateTable { .. } | AuthAction::CreateIndex { .. } if schema => {
-            if let Some(created) = creation {
-                created.store(true, Ordering::Relaxed);
-            }
-            true
-        }
-        AuthAction::Reindex { .. } if schema => true,
-        AuthAction::Insert { table_name } | AuthAction::Update { table_name, .. } if schema => {
-            table_name == "sqlite_master"
-        }
-        AuthAction::Insert { .. } | AuthAction::Update { .. } | AuthAction::Delete { .. } => {
-            !schema
-        }
-        AuthAction::Read { .. } | AuthAction::Select | AuthAction::Recursive => true,
-        AuthAction::Function { function_name } => {
-            !function_name.eq_ignore_ascii_case("load_extension")
-        }
-        _ => false,
-    };
-    if allowed {
-        Authorization::Allow
-    } else {
-        Authorization::Deny
-    }
-}
-
 fn statement<'a>(
     db: &'a Connection,
     sql: &str,
-    remaining: &mut usize,
+    remaining: &mut u64,
 ) -> StoreResult<rusqlite::Statement<'a>> {
-    consume(remaining, sql.len())?;
+    *remaining = policy::rv__sql_charge(*remaining, sql.len() as u64)?;
     let mut batch = Batch::new(db, sql);
     let item = batch.next()?.ok_or("empty SQL statement")?;
     if item.readonly() || item.column_count() != 0 || batch.next()?.is_some() {
@@ -165,17 +103,21 @@ fn commit(
             .map(|n| n as u32)
     };
     let actual = (header("application_id")?, header("user_version")?);
-    let mut remaining = MAX_BYTES;
+    policy::rv__sql_header(
+        schema.is_some(),
+        app.into(),
+        version.into(),
+        actual.0.into(),
+        actual.1.into(),
+    )?;
+    let mut remaining = policy::rv__sql_limit();
     if let Some(schema) = schema {
-        if actual != (0, 0) {
-            return Err("expected a new SQLite file".into());
-        }
         db.pragma_update(None, "application_id", app as i32)?;
         db.pragma_update(None, "user_version", version as i32)?;
         let created = Arc::new(AtomicBool::new(false));
         let check = Arc::clone(&created);
         db.authorizer(Some(move |ctx: AuthContext<'_>| {
-            authorize(ctx, Some(&check))
+            binding::authorize(ctx, Mode::v_Schema, Some(&check))
         }))?;
         for sql in schema.elements() {
             created.store(false, Ordering::Relaxed);
@@ -185,35 +127,28 @@ fn commit(
             }
             ddl.execute([])?;
         }
-    } else if actual != (app, version) {
-        return Err("unexpected SQLite application ID or schema version".into());
     }
-    db.authorizer(Some(|ctx: AuthContext<'_>| authorize(ctx, None)))?;
+    db.authorizer(Some(|ctx: AuthContext<'_>| {
+        binding::authorize(ctx, Mode::v_Write, None)
+    }))?;
     let mut counts = Vec::with_capacity(changes.len());
     let mut ids = Vec::with_capacity(changes.len());
     let start = db.total_changes();
     for (index, item) in changes.elements().enumerate() {
-        if item.bindings.len() > 128 {
-            return Err("too many SQLite parameters".into());
-        }
+        policy::rv__sql_bindings(item.bindings.len() as u64)?;
         let values = item
             .bindings
             .elements()
-            .map(|v| parameter(v, &mut remaining))
-            .collect::<StoreResult<Vec<_>>>()?;
+            .map(|v| binding::parameter(v, Some(&mut remaining)))
+            .collect::<Result<Vec<_>, _>>()?;
         let mut stmt = statement(&db, &item.sql, &mut remaining)?;
         let count = stmt.execute(params_from_iter(values))? as u64;
-        if count != item.expected {
-            return Err(format!(
-                "SQLite change {} affected {count} rows, expected {}",
-                index + 1,
-                item.expected
-            )
-            .into());
-        }
-        if db.total_changes() - start > MAX_CHANGES {
-            return Err("SQLite transaction exceeds row limit".into());
-        }
+        policy::rv__sql_change(
+            index as u64 + 1,
+            count,
+            item.expected,
+            db.total_changes() - start,
+        )?;
         counts.push(count);
         ids.push(Value::from(db.last_insert_rowid()));
     }
@@ -236,16 +171,12 @@ fn run(
 ) -> StoreResult<Receipt> {
     let app = u32::try_from(application_id)?;
     let version = u32::try_from(user_version)?;
-    if app == 0 {
-        return Err("expected a nonzero SQLite application ID".into());
-    }
-    let operations = schema.as_ref().map_or(0, RvList::len) + changes.len();
-    if operations == 0
-        || operations > MAX_OPERATIONS
-        || schema.as_ref().is_some_and(|s| s.len() == 0)
-    {
-        return Err("expected 1-512 SQLite operations and a nonempty schema at creation".into());
-    }
+    policy::rv__sql_request(
+        app.into(),
+        schema.is_some(),
+        schema.as_ref().map_or(0, RvList::len) as u64,
+        changes.len() as u64,
+    )?;
     let path = std::path::absolute(path)?;
     let directory = path.parent().ok_or("missing database directory")?;
     // NOFOLLOW applies to every path component. Resolve parent aliases such

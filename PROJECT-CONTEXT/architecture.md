@@ -573,6 +573,14 @@ the writer lock and returns a receipt only after commit. The application
 supplies trusted SQL and a private directory. Keep untrusted input in
 parameters. See the [guide](../docs/api/sqlite_store.md) for the limits.
 
+`core/database/sqlite_policy.rv` checks scalar bindings, permissions in each
+transaction phase, the two header fields and byte and row budgets.
+`stdlib/sqlite.rs` maps callbacks and borrowed scalar views into that policy.
+Keep string allocation after the byte check. The packages own the database
+connection, prepared statements, lock and rollback. Run
+`python3 tools/contracts.py stdlib.sqlite --stage 2` to exercise the limits.
+The offline extension translates the same file with the installed compiler.
+
 Both packages use `rustv_modules::json::Value`. Keep `sqlite_store`
 on the scalar accessors and integer conversion available in 0.0.2 so
 package-only upgrades still work. `sqlite` uses `Value::compact_len`
