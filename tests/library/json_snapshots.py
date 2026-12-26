@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import tomllib
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -23,7 +24,14 @@ def probe(sdk, work):
     subprocess.run([app], cwd=work, check=True, timeout=180)
 
 
+# Both compiled web targets exchange messages through RustV. Native
+# callers can still request serde_json via --data-libs.
+for project in ("web", "web/console"):
+    lock = tomllib.loads((ROOT / project / "Cargo.lock").read_text(encoding="utf-8"))
+    assert not any(p["name"] == "serde_json" for p in lock["package"]), project
+
+
 for folder in sys.argv[1:] or [ROOT / "build"]:
     with tempfile.TemporaryDirectory() as directory:
         probe(Path(folder).resolve(), Path(directory))
-    print("Checked split JSON tokens, ignored fields, raw values, snapshot limits and streamed writes")
+    print("Checked Lantern replays, JSON output, raw values, split tokens and bounded snapshots")

@@ -46,6 +46,7 @@ function record(name, inputs) {
     assert.deepEqual(final.frame.data, result.frame.data);
     return result;
 }
+require("./web_messages.cjs")(fs.readFileSync(path.join(root, "entry.wasm")), true);
 const spinning = record("stars", [{dt: 0.04}, {x: 25, y: 18, left: true}, {left: false}]);
 assert.equal(spinning.stdout, "5 tips\n");
 assert.equal(spinning.game.text, false);

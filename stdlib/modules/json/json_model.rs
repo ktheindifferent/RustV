@@ -92,6 +92,7 @@ mod dynamic {
     }
 }
 
+#[cfg(not(target_family = "wasm"))]
 impl From<serde_json::Value> for Value {
     fn from(value: serde_json::Value) -> Self {
         use serde_json::Value as Json;
@@ -121,6 +122,7 @@ impl From<serde_json::Value> for Value {
     }
 }
 
+#[cfg(not(target_family = "wasm"))]
 impl From<Value> for serde_json::Value {
     fn from(value: Value) -> Self {
         match value.p_node {
@@ -160,7 +162,28 @@ impl std::fmt::Display for Value {
 
 impl std::fmt::Debug for Value {
     fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        std::fmt::Debug::fmt(&serde_json::Value::from(self.clone()), out)
+        // Keep the familiar host diagnostic representation while walking
+        // borrowed fields directly. The browser needs no foreign JSON tree.
+        use std::fmt::Debug;
+        match &self.p_node {
+            Node::v_Null => out.write_str("Null"),
+            Node::v_Flag(flag) => write!(out, "Bool({flag})"),
+            Node::v_String(value) => write!(out, "String({value:?})"),
+            Node::v_Negative(n) => write!(out, "Number({n})"),
+            Node::v_Unsigned(n) => write!(out, "Number({n})"),
+            Node::v_Real(n) if n.is_finite() => {
+                write!(out, "Number({})", model::rv__number(n.to_bits(), false))
+            }
+            Node::v_Real(_) => out.write_str("Null"),
+            Node::v_Array(items) => {
+                out.write_str("Array ")?;
+                Debug::fmt(items.as_slice(), out)
+            }
+            Node::v_Object(fields) => {
+                out.write_str("Object ")?;
+                Debug::fmt(fields.as_map(), out)
+            }
+        }
     }
 }
 

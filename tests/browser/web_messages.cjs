@@ -1,0 +1,34 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Feed the actual worker ABI. JSON.stringify would remove duplicate
+// keys and always produce well-formed UTF-8 before the RustV reader.
+"use strict";
+const assert = require("node:assert/strict");
+
+module.exports = function checkMessages(bytes, game) {
+    const wasm = new WebAssembly.Instance(new WebAssembly.Module(bytes)).exports;
+    const decoder = new TextDecoder("utf-8", {fatal: true});
+    function send(action, source) {
+        const input = Buffer.from(source);
+        const at = wasm.reserve(input.length);
+        assert.ok(at);
+        new Uint8Array(wasm.memory.buffer, at, input.length).set(input);
+        const size = wasm[action]();
+        const reply = new Uint8Array(wasm.memory.buffer, wasm.message(), size);
+        return JSON.parse(decoder.decode(reply));
+    }
+    assert.match(send("start", '{"args":[],"args":[]}').error, /duplicate field/);
+    assert.match(send("start", '{"args":["ok",false]}').error, /\$\.args\[1\]/);
+    assert.match(send("start", '{"unexpected":0}').error, /unknown field/);
+    assert.ok(send("start", [123, 34, 255, 34, 58, 48, 125]).error);
+    assert.ok(send("start", "{} []").error);
+    if (game) {
+        const first = send("start", '{"record":true}');
+        assert.ok(first.game && first.recorded);
+        const bad = send("step", '{"pad":{"axes":[0,"bad"]}}');
+        assert.match(bad.error, /\$\.pad\.axes\[1\]/);
+        assert.ok(send("step", '{"text":"a","text":"b"}').error);
+        const next = send("step", '{"text":"\\ud83c\\udf31"}');
+        assert.equal(next.recorded.text, "🌱");
+        assert.equal(next.game.number, 1);
+    }
+};

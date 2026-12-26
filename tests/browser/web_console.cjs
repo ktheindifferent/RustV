@@ -32,7 +32,9 @@ function runCases(file, cases) {
     let web;
     if (compiled) {
         driver("web", "--console", file, "-o", "report.wasm");
-        web = compiledProgram(fs.readFileSync(path.join(work, "report.wasm")));
+        const bytes = fs.readFileSync(path.join(work, "report.wasm"));
+        require("./web_messages.cjs")(bytes, false);
+        web = compiledProgram(bytes);
     }
     for (const [args, stdin, stdout, stderr, status] of cases) {
         const expected = {stdout, stderr, status};

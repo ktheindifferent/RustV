@@ -556,7 +556,7 @@ adapts the scanner to the generated record visitors. Do not construct a map
 before the visitor reads field names. A repeated name must still be visible.
 `json_tree.rs` borrows a pre-parsed node for each visit and builds
 `json.Value` fields directly. Keep the `serde_json::Value` conversions
-for host callers that still exchange their own JSON trees.
+for native host callers that still exchange their own JSON trees. The WebAssembly targets under `web/` use the RustV model directly. Keep the separate playground message protocol and native host compatibility dependencies in their own manifests. Check both compact and alternate debug output against native JSON values with `python3 tests/library/json_snapshots.py`.
 Run `python3 tools/contracts.py stdlib.json` and `python3 tests/stages/json_stream.py`.
 
 `core/json/json_snapshot.rv` selects streaming buffer sizes up to 64 KiB, bounds

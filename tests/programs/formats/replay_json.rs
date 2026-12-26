@@ -9,6 +9,18 @@ mod replay;
 use replay::{Step, Tape};
 
 pub fn check() {
+    for source in [
+        r#"{"a":true,"b":[null,18446744073709551615,-9223372036854775808,3.75,"雪\n😀"]}"#,
+        r#"[{},[],false,0,1e24,1e-27,-0.0]"#,
+    ] {
+        let previous: serde_json::Value = serde_json::from_str(source).unwrap();
+        let current: rustv_modules::json::Value = read_message(source.as_bytes()).unwrap();
+        assert_eq!(format!("{current:?}"), format!("{previous:?}"));
+        assert_eq!(format!("{current:#?}"), format!("{previous:#?}"));
+        assert_eq!(serde_json::Value::from(current), previous);
+        assert_eq!(serde_json::Value::from(rustv_modules::json::Value::from(previous.clone())), previous);
+    }
+
     let mut encoded = Vec::new();
     let sample = r#"{"version":1,"width":10,"height":5,"frames":[{},{"ticks":2,"text":"é 🌿\n\u0000","dt":0.016,"pressed":["F6"],"contacts":[{"id":1,"kind":"pen","x":1.25,"y":-0.5,"pressure":0.3,"tiltY":12}],"pad":{"axes":[0.5,-1,1,0,0,0.125]}}]}"#;
     let (tape, ticks) = Tape::read(sample.as_bytes(), 10, 5).unwrap();
