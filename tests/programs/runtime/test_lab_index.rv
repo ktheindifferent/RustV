@@ -307,3 +307,103 @@ fn test_lab_review_progress() -> result<unit> {
     test.equal(stale.entries[1].review, "generated");
     ok(())
 }
+
+// Full verification also includes suites with no public calls. The
+// reader validates the coverage totals before verify_full gets them.
+fn test_lab_full_review() -> result<unit> {
+    let mut catalog = json.decode::<Report>("{\"suites\":[],\"stdlib\":1,\"compiler\":1,\"kernels\":1,\"lantern_exports\":1,\"missing\":[],\"stage\":1,\"seed\":\"42\",\"trials\":2}")?;
+    catalog.source_id = some(text.repeat("d",64));
+    catalog.boundary_inputs = some(["0","1"]);
+    let cases = ["test_call"];
+    let mut rules = "";
+    let mut completed = list<Suite>();
+    for name in ["demo.lower", "compiler.parse", "kernel.add", "lantern.move"] {
+        let suite = check_area(name) + ".demo";
+        let refs = map["test_call" => [CaseSite(name,3,none())]];
+        let mut plan = Suite(suite, "demo.rv", cases, [name], none(), none(), none(),
+                             some(cases), some(refs), none());
+        push(catalog.suites, plan);
+        plan.passed = some(true);
+        let result_row = Check(true,none(),"",some([name]),some(4),some([name]),none());
+        plan.results = some(map["test_call" => result_row]);
+        push(completed, plan);
+        rules += "Limits\t"+suite+"\ttest_call\t"+name+"\tReject an extra byte\n";
+    }
+    let sites = map["test_lang" => list<CaseSite>(), "test_fixed" => list<CaseSite>()];
+    let mut language = Suite("language.demo","language.rv",["test_lang","test_fixed"],list<text>(),
+                             none(),none(),none(),some(["test_lang"]),some(sites),none());
+    push(catalog.suites, language);
+    let mut row = Check(true,none(),"",some(list<text>()),some(8),some(list<text>()),none());
+    let fixed = Check(true,none(),"",some(list<text>()),some(0),some(list<text>()),none());
+    language.passed = some(true);
+    language.results = some(map["test_lang" => row, "test_fixed" => fixed]);
+    let mut run = catalog;
+    run.seconds = some(0.5f64);
+    run.suites = [..completed,language];
+    test.expect(is_err(verify_full(catalog,run,rules)), "ordinary run counted as full");
+    run.full_check = some(FullCheck(true,list<text>(),some(true),some(false)));
+    test.expect(is_err(verify_full(catalog,run,rules)), "legacy full check accepted");
+    run.full_check = some(FullCheck(true,list<text>(),some(true),some(true)));
+    let (summary,counts) = verify_full(catalog,run,rules)?;
+    test.equal(counts,[4,4,4,4,8,0]);
+    // The CLI reads one report at a time. Feed the same checks in
+    // different stage orders and vary just one setting or result.
+    let mut zero = run;
+    zero.stage = 0;
+    let mut two = run;
+    two.stage = 2;
+    let paths = [path("two"), path("zero"), path("one")];
+    let load: fn(path) -> result<Report> = |name| {
+        if name == path("zero") { return ok(zero); }
+        if name == path("one") { return ok(run); }
+        ok(two)
+    };
+    let report_set = verify_files(catalog,paths,rules,load)?;
+    test.expect(text_contains(report_set,"Stage 0  6 tests passed"),"stage zero not verified");
+    test.equal(verify_files(catalog,[path("one")],rules,load),ok(summary));
+    test.expect(is_err(verify_files(catalog,paths[..2],rules,load)), "partial stage set");
+    test.equal(verify_files(catalog,[paths[0],paths[0],paths[2]],rules,load),err("Duplicate stage 2."));
+    let mut other = zero;
+    other.seed = "43";
+    let changed: fn(path) -> result<Report> = |name| { if name == path("zero") { ok(other) } else { load(name) } };
+    test.equal(verify_files(catalog,paths,rules,changed),err("Stage 0 used different input settings or counts."));
+    let mut shorter = zero;
+    let mut once = row;
+    once.inputs = some(4);
+    shorter.suites[4].results = some(map["test_lang" => once, "test_fixed" => fixed]);
+    let fewer: fn(path) -> result<Report> = |name| { if name == path("zero") { ok(shorter) } else { load(name) } };
+    test.equal(verify_files(catalog,paths,rules,fewer),err("Stage 0 used different input settings or counts."));
+    run.file_ids = some(map["demo.rv" => text.repeat("b",64)]);
+    test.expect(is_err(full_input_counts(catalog,run)), "source manifest mismatch");
+    run.file_ids = catalog.file_ids;
+    test.expect(text_contains(summary,"Stage 1  6 tests passed, 24 property inputs"),"full summary");
+    test.expect(is_err(verify_full(catalog,run,"")),"missing named checks accepted");
+    run.suites = completed;
+    test.expect(is_err(verify_full(catalog,run,rules)), "omitted language suite");
+    run.suites = [language,..completed];
+    test.equal(full_input_counts(catalog,run),ok(counts));
+    run.boundary_inputs = some(["1","0"]);
+    test.expect(is_err(full_input_counts(catalog,run)), "different boundary sequence");
+    run.boundary_inputs = catalog.boundary_inputs;
+    row.inputs = some(7);
+    language.results = some(map["test_lang" => row, "test_fixed" => fixed]);
+    run.suites[0] = language;
+    test.expect(is_err(full_input_counts(catalog,run)), "partial second sequence");
+    run.from_draw = some("0");
+    row.inputs = some(2);
+    language.results = some(map["test_lang" => row, "test_fixed" => fixed]);
+    run.suites[0] = language;
+    test.equal(full_input_counts(catalog,run),ok([4,4,4,4,2,0]));
+    run.suites[0].cases = ["test_lang"];
+    test.expect(is_err(full_input_counts(catalog,run)), "omitted fixed case");
+    run.suites[0] = language;
+    run.suites[1].references = some(map["test_call" => [CaseSite("demo.lower",4,none())]]);
+    test.expect(is_err(full_input_counts(catalog,run)), "substituted reference");
+    run.suites[1] = completed[0];
+    run.suites[1].input_files = some(["compiler/unrelated.rv"]);
+    test.expect(is_err(full_input_counts(catalog,run)), "different suite inputs");
+    run.suites[1] = completed[0];
+    run.source_id = some(text.repeat("f",64));
+    test.expect(is_err(full_input_counts(catalog,run)), "accepted stale full check");
+    ok(())
+}

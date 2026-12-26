@@ -2043,6 +2043,21 @@ states over the selected tracked area and module, before text and
 status filters. Check the mixed fixed and generated cases in
 `tests/programs/runtime/test_lab_index.rv` and the live and offline
 filters in `tests/browser/test_lab_browser.cjs`.
+Run `build/contracts/test-lab --verify-full build/contracts/full-2.json`
+on a current `--require-all` report. Passing three paths also requires
+all three stages. In `tools/test_lab/verify.rv`, compare the entire
+catalog before verifying named cases. A language suite can be missing
+even if every named function ran. Check input counts in catalog order
+so report ordering is immaterial. Properties can run the sequence more
+than once, as the CSV tests do. Reuse `same_inputs` in `model.rv` to
+keep the visual comparison and the command consistent. The RustV test
+`test_lab_full_review` checks missing suites, changes to the test plan,
+partial sequences, repeated stages and mismatched inputs.
+The **Suites** summary uses the same tracked entries as **Functions**.
+On an older source revision it shows the catalog's input checks. See
+`reviewSafetyTrials` in `tests/browser/test_lab_browser.cjs` for area
+navigation and the four-digit count at narrow widths.
+
 In Functions, `suite.calls` determines which suites match each entry.
 In Safety, use only the named suite. Include all pages and filter out
 archived suites. An empty selection would run everything at the command

@@ -181,6 +181,7 @@ document.addEventListener('DOMContentLoaded', () => {
   }
   const reviewAreas = {stdlib: 'Standard library', compiler: 'Compiler', kernel: 'Kernels', lantern: 'Lantern'};
   function inArea(item, area) {
+    if (area === 'review:all') return !!item.area;
     if (area.startsWith('review:')) return item.area === area.slice(7);
     return area === 'all' || item.api.family === area;
   }
@@ -358,7 +359,10 @@ document.addEventListener('DOMContentLoaded', () => {
     for (const [area, name] of Object.entries(reviewAreas)) {
       if (directory.entries.some(item => item.area === area)) tracked.append(new Option('Tracked · ' + name, 'review:' + area));
     }
-    if (tracked.children.length) group.append(tracked);
+    if (tracked.children.length) {
+      tracked.prepend(new Option('Tracked · All areas', 'review:all'));
+      group.append(tracked);
+    }
     group.value = Array.from(group.options).some(option => option.value === current) ? current : 'all';
     modules();
     filterIndex();
@@ -463,6 +467,17 @@ document.addEventListener('DOMContentLoaded', () => {
     button.disabled = true;
     button.onclick = () => { if (pane !== button.dataset.pane) showPane(button.dataset.pane); };
   }
+  // The report is replaced when selecting another stage or saved run.
+  $('#report').addEventListener('click', event => {
+    const button = event.target.closest('[data-area-link]');
+    if (!button || !directory) return;
+    showPane('functions');
+    $('#index-group').value = 'review:' + button.dataset.areaLink;
+    $('#index-safety').value = button.dataset.filter;
+    modules();
+    filterIndex();
+    $('#index-group').focus();
+  });
   $('#module-search').oninput = modules;
   $('#call-search').oninput = filterIndex;
   $('#index-group').onchange = () => { moduleName = ''; modules(); filterIndex(); };

@@ -35,6 +35,14 @@ or select a family such as **SDK** or **Lantern**. For example, search
 for `postgres.connect`, open the signature and select a reviewed check
 to see its test. Use **Clear filters** to start another search.
 
+The **Suites** view counts functions in the standard library, compiler,
+kernels and Lantern. **With input checks** shows which functions have
+generated inputs in every named check. With a report for the current
+sources, **Verified this run** counts the functions that passed all of
+those checks in the report. Choose an area to see which functions still
+need verification. A complete area opens its entire list. Choose the
+total to browse **Tracked · All areas**.
+
 Choose **Tracked · Standard library**, **Tracked · Compiler**,
 **Tracked · Kernels** or **Tracked · Lantern** for a progress summary.
 Select a module to narrow the counts. Search and status filters affect
@@ -371,9 +379,36 @@ if the sources differ, required results are missing or a review is
 incomplete. It reports the first twelve problems and leaves the saved
 HTML unchanged.
 
-Use the full suite for areas where checks span several groups. The
-result describes one run. It does not establish coverage of every
-possible input.
+### Verify a full run or compare three stages
+
+Use a new report path for each run. The following commands check the
+same sources and inputs with all three stages.
+
+```sh
+make build/rustv2 build/contracts/test-lab
+(
+    set -e
+    for stage in 0 1 2; do
+        python3 tools/contracts.py --stage "$stage" --require-all --sdk-coverage \
+            --seed 1304137 --cases 256 --timeout 2400 \
+            --report "build/contracts/full-$stage.json"
+    done
+    build/contracts/test-lab --verify-full build/contracts/full-0.json \
+        build/contracts/full-1.json build/contracts/full-2.json
+)
+```
+
+To check just one stage, run
+`build/contracts/test-lab --verify-full build/contracts/full-2.json`.
+Test Lab requires a passing full check, every named trial and every test
+case in the current catalog. This includes language suites and tests of
+private helpers that have no public function to look up. Each property
+must report a whole number of passes through its input sequence.
+
+Supply three files in any order to require each stage once. Test Lab
+also checks that they used matching input settings and reported the
+same input count for every case. A passing check describes the recorded
+runs. It does not establish correctness on every possible input.
 
 ## Compare test results
 

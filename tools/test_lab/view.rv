@@ -33,6 +33,45 @@ fn metric(text label, text glyph, text tone, int value, int total, text hint) ->
         f"<div class='score'><strong>{score}</strong><b>{percent}</b></div>{bar}<p>{hint}</p></article>"
 }
 
+// Count each tracked function once. For an old or missing report the
+// catalog can show which checks use generated inputs, without claiming
+// that any of them passed on the current sources.
+fn area_progress(Directory index) -> text {
+    let current = index.source == "current";
+    let caption = if current { "Verified this run" } else { "With input checks" };
+    let mut cards = list<text>();
+    let mut total = 0;
+    let mut reached = 0;
+    for area in ["stdlib","compiler","kernel","lantern"] {
+        let mut size = 0;
+        let mut count = 0;
+        for item in index.entries {
+            if item.area != area { continue; }
+            size += 1;
+            if item.review == "verified" || !current && item.review == "generated" { count += 1; }
+        }
+        if size == 0 { continue; }
+        total += size;
+        reached += count;
+        let title = group_name(area);
+        let pending = current && count < size;
+        let filter = if pending { "unverified" } else { "all" };
+        let action = if pending { f"Review {size-count} unverified functions" } else { "Browse functions" };
+        push(cards,f"<button data-area-link='{area}' data-filter='{filter}' title='{action}' " +
+            f"aria-label='{title}, {count} of {size}. {caption}. {action}'>" +
+            f"<span>{title}</span><b>{count}<small> / {size}</small></b>" +
+            f"<progress aria-hidden='true' max='{size}' value='{count}'></progress></button>");
+    }
+    if total == 0 { return ""; }
+    let hint = if current { "Every named check must pass and reach the function during input trials." }
+               else { "These counts use the current test catalog. Run the tests to verify them." };
+    let state = if current { "measured" } else { "planned" };
+    f"<section class='area-progress {state}' aria-label='Function checks'>" +
+        f"<button data-area-link='all' data-filter='all' title='{hint}'>" + icon("shield") +
+        f"<span>{caption}</span><b>{reached}<small> / {total} functions</small></b></button>" +
+        text_join(cards,"") + "</section>"
+}
+
 fn metrics(Report catalog, Report shown, Directory index) -> text {
     let mut passed = 0;
     let mut failed = 0;
@@ -710,6 +749,7 @@ fn render(Report catalog, list<Report> history, int index, option<Report> baseli
     let directory_view = directory(api, catalog, shown, reports, rules);
     push(out,directory_data(directory_view));
     push(out,"</div>" + source_notice(catalog,shown,reports) + metrics(catalog,shown,directory_view));
+    push(out,area_progress(directory_view));
     push(out,preview_inputs(catalog,shown));
     if let some(check) = shown.full_check {
         if check.passed && check.require_compiler_trials != some(true) {

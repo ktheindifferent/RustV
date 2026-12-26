@@ -274,6 +274,13 @@ def verify_review_command(work, original):
         assert f"{count}/{count} functions" in run("compiler", True, limit)
         assert "file exceeds size limit" in run("compiler", False, limit + 1)
         assert "Choose compiler" in run("invalid", False)
+        # A passing subset is useful for the area commands, but cannot
+        # stand in for a complete run or two different compiler stages.
+        for args, message in [([report], "Expected a full check"), ([report, report], "Supply one full report")]:
+            result = subprocess.run([LAB, "--verify-full", *args], cwd=work,
+                                    capture_output=True, text=True, timeout=45)
+            assert result.returncode and message in result.stderr, result
+            assert (page.read_bytes() if page.exists() else None) == before
         math_result = run("stdlib.math", True).strip()
         assert f"{len(math_names)}/{len(math_names)} functions" in math_result
         compiler_result = run("compiler", True).strip()
@@ -320,7 +327,7 @@ def verify_safety_trials(work, original):
         "test_postgres_authentication": ([connect], [connect]),
         "test_postgres_session": ([connect, execute], [connect]),
         "test_postgres_row_bounds": (["postgres.data_row", "postgres.columns"], []),
-        "test_postgres_transactions": (["postgres.transaction"], None),
+        "test_postgres_transactions": (["postgres.transaction", "postgres.query"], None),
         "test_another_case": ([execute], [execute]),
     }
     refs = {name: [dict(name=key, line=i) for key in names]
@@ -353,6 +360,7 @@ def verify_safety_trials(work, original):
         assert by_key[connect]["area"] == "stdlib" and by_key[connect]["review"] == "verified"
         assert by_key[execute]["review"] == "generated"
         assert by_key["postgres.transaction"]["review"] == "generated"
+        assert by_key["postgres.query"]["review"] == "generated"
         if "--browser" in sys.argv:
             (work / "safety-trials.html").write_text(page, encoding="utf-8")
     finally:

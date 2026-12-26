@@ -223,3 +223,107 @@ fn verify_scope(text scope, text area, text prefix, set<text> required, list<Rul
     }
     err(summary + "\n" + text_join(problems, "\n"))
 }
+
+fn same_sites(Suite plan, Suite run) -> bool {
+    let some(expected) = plan.references else { return false; };
+    let some(actual) = run.references else { return false; };
+    if map_len(expected) != map_len(actual) { return false; }
+    for name, sites in expected {
+        let some(found) = map_get(actual, name) else { return false; };
+        if list_len(sites) != list_len(found) { return false; }
+        for i, site in sites {
+            let other = found[i];
+            if site.name != other.name || site.line != other.line || site.helper != other.helper { return false; }
+        }
+    }
+    true
+}
+
+// A coverage report alone cannot tell us if a suite with no public
+// calls was left out. Check every case against the current inventory,
+// including language tests and tests of private helpers. read_report
+// has already checked the measurements and individual result records.
+fn full_input_counts(Report catalog, Report report) -> result<list<int>> {
+    if evidence_source(catalog, report) != "current" {
+        return err("A report for the current source is required.");
+    }
+    let some(check) = report.full_check else { return err("Expected a full check report."); };
+    if !check.passed || check.require_case_references != some(true) ||
+       check.require_compiler_trials != some(true) {
+        return err("Expected a passing full check with case references and compiler trial coverage.");
+    }
+    if report.file_ids != catalog.file_ids { return err("Source file list differs from the catalog."); }
+    let some(edges) = catalog.boundary_inputs else { return err("Missing boundary inputs."); };
+    if report.boundary_inputs != some(edges) { return err("Boundary inputs differ from the catalog."); }
+    let count = if is_some(report.replay) { 1 }
+        else if is_some(report.from_input) || is_some(report.from_draw) { report.trials }
+        else { list_len(edges) + report.trials };
+    let suites = map[for item in report.suites { (item.name, item) }];
+    if count == 0 || map_len(suites) != list_len(catalog.suites) ||
+       map_len(suites) != list_len(report.suites) {
+        return err("Expected the full set of test suites.");
+    }
+    let mut counts = list<int>();
+    for plan in catalog.suites {
+        let some(run) = map_get(suites, plan.name) else { return err("Missing suite " + plan.name); };
+        if run.passed != some(true) || run.source != plan.source || run.cases != plan.cases ||
+           run.properties != plan.properties || run.calls != plan.calls ||
+           run.input_files != plan.input_files || !same_sites(plan, run) {
+            return err("Test plan differs for " + plan.name);
+        }
+        let some(rows) = run.results else { return err("Missing results for " + plan.name); };
+        let properties = set_from(option_unwrap_or(plan.properties, list<text>()));
+        for name in plan.cases {
+            let some(row) = map_get(rows, name) else { return err("Missing result for " + plan.name + "/" + name); };
+            let inputs = option_unwrap_or(row.inputs, 0);
+            // A property may make several passes through the same sequence.
+            if !row.passed || inputs%count != 0 || (inputs > 0) != set_contains(properties, name) {
+                return err("Incomplete input sequence for " + plan.name + "/" + name);
+            }
+            push(counts, inputs);
+        }
+    }
+    ok(counts)
+}
+
+fn verify_full(Report catalog, Report report, text manifest) -> result<(text,list<int>)> {
+    let counts = full_input_counts(catalog, report)?;
+    let areas = ["stdlib", "compiler", "kernel", "lantern"];
+    let checked = verify_checks(areas, catalog, report, manifest)?;
+    let total = list_len(counts);
+    let mut inputs = 0;
+    for count in counts { inputs += count; }
+    let summary = f"Stage {report.stage}  {total} tests passed, {inputs} property inputs";
+    ok((summary + "\n" + checked, counts))
+}
+
+// Accept one full report or a complete set in any order. The settings
+// comparison follows the same replay and draw rules as the visual diff.
+fn verify_files(Report catalog, list<path> files, text manifest,
+                fn(path) -> result<Report> load) -> result<text> {
+    if list_len(files) != 1 && list_len(files) != 3 {
+        return err("Supply one full report or one for each of stages 0, 1 and 2.");
+    }
+    let mut stages = set<int>();
+    let mut first = none::<Report>();
+    let mut inputs = list<int>();
+    let mut lines = list<text>();
+    for file in files {
+        let report = load(file)?;
+        if !set_insert(stages,report.stage) { return err(f"Duplicate stage {report.stage}."); }
+        let (summary, counts) = match verify_full(catalog, report, manifest) {
+            ok(value) { value }
+            err(problem) { return err(f"Stage {report.stage}  {problem}"); }
+        };
+        if let some(prior) = first {
+            if !same_inputs(report, prior) || counts != inputs {
+                return err(f"Stage {report.stage} used different input settings or counts.");
+            }
+        } else {
+            first = some(report);
+            inputs = counts;
+        }
+        push(lines, summary);
+    }
+    ok(text_join(lines, "\n"))
+}

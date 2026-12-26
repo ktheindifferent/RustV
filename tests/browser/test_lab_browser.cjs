@@ -32,20 +32,44 @@ async function reviewSafetyTrials(page) {
     await page.goto(pathToFileURL("safety-trials.html").href);
     const tab = key => page.click('#lab-nav [data-pane="' + key + '"]');
     const rows = page.locator("#index-items .index-row");
-    await tab("functions");
+    const progress = page.locator(".area-progress");
+    assert.equal(await progress.locator("button").count(), 2);
+    assert.match(await progress.textContent(), /Verified this run/);
+    const library = progress.locator("[data-area-link=stdlib]");
+    assert.equal(await library.locator("progress").getAttribute("max"), "6");
+    assert.equal(await library.locator("progress").getAttribute("value"), "1");
+    // The live inventory has four digits. Exercise the full width at
+    // both sides of the layout changes using the small offline fixture.
+    const total = progress.locator("[data-area-link=all] b");
+    const original = await total.innerHTML();
+    await total.evaluate(node => { node.innerHTML = "3753<small> / 3753 functions</small>"; });
+    for (const width of [1280, 1081, 780, 761, 760, 421, 320]) {
+        await page.setViewportSize({width, height: 800});
+        assert.ok(await progress.evaluate(panel => [panel, ...panel.querySelectorAll("button, b")]
+            .every(node => node.scrollWidth <= node.clientWidth + 1)), width);
+    }
+    await total.evaluate((node, content) => { node.innerHTML = content; }, original);
+    await page.setViewportSize({width: 1280, height: 800});
+    await progress.locator("[data-area-link=all]").click();
+    assert.equal(await page.inputValue("#index-group"), "review:all");
+    assert.equal(await rows.count(), 6);
+    await tab("suites");
+    await library.click();
+    assert.equal(await page.inputValue("#index-group"), "review:stdlib");
+    assert.equal(await page.inputValue("#index-safety"), "unverified");
+    assert.equal(await rows.count(), 5);
     await page.evaluate(() => Object.defineProperty(navigator, "clipboard", {
         value: {writeText: async command => { window.copied = command; }}
     }));
-    await page.selectOption("#index-group", "review:stdlib");
     const counters = page.locator("#index-strip .index-tile strong");
-    assert.equal(await counters.first().textContent(), "5");
+    assert.equal(await counters.first().textContent(), "6");
     assert.equal(await counters.last().textContent(), "1");
     await page.selectOption("#index-safety", "verified");
     assert.equal(await rows.count(), 1);
     assert.match(await rows.textContent(), /postgres\.connect/);
     await page.selectOption("#index-safety", "unverified");
-    assert.equal(await rows.count(), 4);
-    assert.equal(await counters.first().textContent(), "5");
+    assert.equal(await rows.count(), 5);
+    assert.equal(await counters.first().textContent(), "6");
     assert.equal(await counters.last().textContent(), "1");
     await page.selectOption("#index-safety", "fixed");
     assert.equal(await rows.count(), 0);
@@ -57,7 +81,7 @@ async function reviewSafetyTrials(page) {
     assert.equal(await rows.count(), 1);
     assert.match(await rows.textContent(), /postgres\.connect/);
     await page.selectOption("#index-safety", "review");
-    assert.equal(await rows.count(), 4);
+    assert.equal(await rows.count(), 5);
     assert.equal(await page.textContent("#index-suites"), "1 matching suite");
     assert.ok(await page.isHidden("#select-matches"));
     await page.click("#copy-matches");
@@ -70,7 +94,7 @@ async function reviewSafetyTrials(page) {
     assert.match(await rows.textContent(), /postgres\.connect/);
     assert.equal(await rows.locator(".index-trials").textContent(), "Trial hits · 2/2");
     await page.selectOption("#index-safety", "gaps");
-    assert.equal(await rows.count(), 4);
+    assert.equal(await rows.count(), 5);
     await page.selectOption("#index-execution", "trial");
     assert.equal(await rows.count(), 1);
     assert.match(await rows.textContent(), /postgres\.execute/);

@@ -9,7 +9,7 @@ for filtering, replay, measurement, exports and the local access model.
 - `model.rv` validates saved runs. `directory.rv` reads the compiler,
   editor and target tables. `evidence.rv` links tests to function names
   and specific reviewed assertions. Reports supply observations.
-  `verify.rv` checks one saved run against every review in an area.
+  `verify.rv` checks an area, a complete run or a set of three stages.
 - `view.rv` and `compare.rv` render reports. The browser files handle
   layout, search, keyboard controls and interaction with the server.
 
@@ -35,3 +35,8 @@ The inventory comes from the checkout. A missing suite or a new
 function without a review fails verification. See the
 [command guide](../../docs/contract-tests.md#verify-reviewed-checks)
 for running and saving a suitable report.
+
+Use `build/contracts/test-lab --verify-full REPORT.json` for a complete
+run. Supply three report paths to check stages 0, 1 and 2 together with
+matching input settings and per-case counts. The [full run guide](../../docs/contract-tests.md#verify-a-full-run-or-compare-three-stages)
+includes the commands for collecting all three reports.
