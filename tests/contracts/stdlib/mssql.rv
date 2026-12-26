@@ -72,7 +72,20 @@ fn test_mssql_api() -> result<unit> {
     }
     test.expect(is_err(mssql.page(json.parse("{\"value\":[],\"nextLink\":\"?$after=a&$after=b\"}")?)), "duplicate cursor");
     task.cancel_group(jobs);
-    ok(())
+    trials(|n| {
+        // The fixture is closed. Both requests must fail local validation.
+        let local = mssql.client(root,none(),1+n%5000)?;
+        let cursor = int_text(n);
+        let ready = json.parse("{\"value\":[],\"nextLink\":\"?$after="+cursor+"%2B\"}")?;
+        test.equal(mssql.page(ready)?.after,some(cursor+"+"));
+        let err(selection) = mssql.select_rows(local,"Books",["id"],1001+n%500,none())
+            else { return err("oversize page"); };
+        test.equal(selection,"invalid SQL API selection size");
+        let err(key_error) = mssql.delete_row(local,"Books","id",text.repeat("a",257+n%32))
+            else { return err("oversize key"); };
+        test.equal(key_error,"invalid SQL API key");
+        ok(())
+    })
 }
 
 // Construct a TDS response fragment independently from the SDK encoder.
@@ -103,7 +116,19 @@ fn test_mssql_response() -> result<unit> {
     }
     test.expect(is_err(mssql.reply([tds_piece(1, 1, hex"aa00")?])), "accepted server error");
     test.expect(is_err(mssql.reply([tds_piece(1, 1, hex"fd020000000000000000000000")?])), "accepted DONE error");
-    ok(())
+    trials(|n| {
+        let left = 1+draw(n,0)%(wire.len(payload)-2);
+        let right = left+1+draw(n,1)%(wire.len(payload)-left-1);
+        let a = tds_piece(1,0,payload[..left])?;
+        let b = tds_piece(2,0,payload[left..right])?;
+        let c = tds_piece(3,1,payload[right..])?;
+        let full = mssql.reply([tds_piece(1,1,payload)?])?;
+        test.equal(mssql.reply([a,b,c])?,full);
+        let mut mixed = b;
+        mixed[4+n%2] ^= 1 << (draw(n,2)%8);
+        test.expect(is_err(mssql.reply([a,mixed,c])), "session change between packets");
+        ok(())
+    })
 }
 
 // Use a supplementary Unicode character and a value longer than one packet.
@@ -120,7 +145,23 @@ fn test_mssql_rpc() -> result<unit> {
     let excess = db.statement("SELECT @p1", [some(text.repeat("😺", 2001))])?;
     test.expect(is_err(mssql.rpc(excess, 4096)), "incorrect surrogate count");
     test.expect(is_err(mssql.rpc(command, 511)), "undersized packets");
-    ok(())
+    trials(|n| {
+        let cap = 512+draw(n,1)%(32767-511);
+        let sent = mssql.rpc(command,cap)?;
+        let single = mssql.rpc(command,32767)?;
+        test.equal(list_len(single),1);
+        let mut chunks = list<bytes>();
+        for i, part in sent {
+            test.expect(wire.len(part)<=cap, "outgoing packet size");
+            test.equal(encoding.read_uint_be(part,2,2),some(wire.len(part)));
+            test.equal(part[6],i+1);
+            test.equal(part[1],if i+1==list_len(sent) { 1 } else { 0 });
+            push(chunks,part[8..]);
+        }
+        test.equal(wire.join(chunks,b""),single[0][8..]);
+        test.expect(is_err(mssql.rpc(command,32768+n%256)), "oversize packet limit");
+        ok(())
+    })
 }
 
 // A generated request varies the value, the packet size and the split

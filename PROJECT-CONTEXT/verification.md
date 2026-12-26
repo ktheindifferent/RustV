@@ -1822,7 +1822,9 @@ Run `python3 tools/contracts.py stdlib.toml --stage 2 --seed 1108117 --cases 256
 For `core/toml/toml_edit.rv`, compare exact output for inserted fields,
 then parse nested values afresh. In `test_toml_replace_tables` keep the
 indexed edit beside the unindexed one. They differ in whether the other
-tables in the array survive.
+tables in the array survive. In `test_toml_query_recovery` build the key
+from a scalar independently of the escaped query. Try the 129th step as
+both a key and an index, then read a valid path again.
 
 Run `python3 tools/contracts.py stdlib.collections --stage 2 --cases 256 --seed 1217137 --sdk-coverage --timeout 1200`
 and `python3 tests/stages/rings.py`. In `test_bitset_word_edges`, check
@@ -2446,6 +2448,12 @@ uses its own subdirectory.
 `stdlib.db_budget` links the shared `_db_charge` helper in
 `core/database/db_client.rv` to test byte accounting with small limits.
 Keep the endpoint and wire tests in the regular database cases as well.
+Run `python3 tools/contracts.py stdlib.postgres stdlib.mysql stdlib.mssql stdlib.toml --cases 128 --seed 1287137 --sdk-coverage --timeout 2400`.
+The seven-column MySQL fixture has a header and two null-bitmap bytes.
+The first signed byte is at offset three. Cut PostgreSQL replies before
+ReadyForQuery and compare SQL Server RPC bodies after stripping each
+eight-byte header. The close tests drain the payload before checking
+peer EOF and both copies of the handle.
 `test_mysql_result_markers` queues replies on loopback, checks each
 command and requires EOF after invalid metadata or row terminators.
 For `core/database/mysql/mysql_rows.rv` run

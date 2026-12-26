@@ -77,7 +77,22 @@ fn test_mysql_rows() -> result<unit> {
     }
     test.expect(is_err(mysql.data_row(hex"00000000c07f", [mysql.Column("f", 4, false)])), "NaN");
     test.expect(is_err(mysql.data_row(hex"000004e8070d01", [fields[3]])), "invalid month");
-    ok(())
+    trials(|n| {
+        let bits = draw(n,1)%256;
+        let mut changed_meta = meta;
+        changed_meta[18] = bits;
+        test.equal(mysql.column(changed_meta)?,mysql.Column("v",3,(bits&32)!=0));
+        let mut changed_row = row;
+        // The header and two null-bitmap bytes precede seven fields.
+        changed_row[3] = bits;
+        let number = if bits<128 { int_text(bits) } else { "-"+int_text(256-bits) };
+        let mut values = expected;
+        values[0] = some(number);
+        test.equal(mysql.data_row(changed_row,fields)?,values);
+        test.expect(is_err(mysql.column(wire.concat(changed_meta,b"\0"))),"metadata suffix");
+        test.expect(is_err(mysql.data_row(wire.concat(changed_row,b"\0"),fields)),"row suffix");
+        ok(())
+    })
 }
 
 // Read exactly one client packet and check the sequence before the body.
@@ -179,7 +194,24 @@ fn test_mysql_session() -> result<unit> {
     let empty = db.Config(0, "me", "demo", 0);
     test.expect(is_err(mysql.transaction(empty, "", [])), "empty transaction");
     test.expect(is_err(mysql.transaction(empty, "", [db.Statement("", [])])), "invalid transaction");
-    ok(())
+    trials(|n| {
+        // Vary the server error, wrong sequence and disabled file request.
+        // A second alias must observe the same closed connection.
+        let scenario = 2+n%3;
+        let listener = net.tcp_listen("127.0.0.1:0")?;
+        let pending = task.group();
+        task.submit(pending,MyFixture(listener,scenario),my_server);
+        let addr = db.local(parse_int(text_split(listener.address,":")[1])?,"me","demo",MY_MS)?;
+        let link = mysql.connect(addr,"fixture_password")?;
+        let alias = link;
+        let err(issue) = mysql.execute(link,command,MY_MS+n%997) else { return err("accepted response"); };
+        test.expect(!text_contains(issue,"private_sentinel"), "server detail");
+        test.expect(is_err(net.tcp_write(alias,b"ignored",MY_MS)), "stale alias");
+        mysql.close(alias);
+        let some(joined) = task.next(pending)? else { return err("missing peer"); };
+        joined?;
+        ok(())
+    })
 }
 
 // Vary the session path and timeout while asserting how far the peer
@@ -512,6 +544,27 @@ fn test_mysql_binary_lengths() -> result<unit> {
         test.equal(text.byte_len(encoded),18);
         test.equal(encoded,"0x"+encoding.hex(octets));
         test.equal(my_cell(16,false,hex"00")?,"0x");
+        ok(())
+    })
+}
+
+fn test_mysql_close_alias() -> result<unit> {
+    trials(|n| {
+        let timeout = MY_MS;
+        let listener = net.tcp_listen("127.0.0.1:0")?;
+        let connection = net.tcp_connect(listener.address,timeout)?;
+        let some(peer) = net.tcp_accept(listener,timeout)? else { return err("accept"); };
+        net.listener_close(listener);
+        let alias = connection;
+        let payload = sample_bytes(n,1+n%64);
+        net.tcp_write(connection,payload,timeout)?;
+        test.equal(net.tcp_read_exact(peer,wire.len(payload),timeout)?,some(payload));
+        mysql.close(connection);
+        test.equal(net.tcp_read(peer,1,timeout)?,some(b""));
+        test.expect(is_err(net.tcp_write(alias,payload,timeout)), "closed handle remained writable");
+        mysql.close(alias);
+        test.expect(is_err(net.tcp_read(connection,1,timeout)), "double close revived the handle");
+        net.tcp_close(peer);
         ok(())
     })
 }

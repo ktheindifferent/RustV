@@ -56,7 +56,18 @@ fn test_postgres_row_bounds() -> result<unit> {
     for bad in [hex"0001fffffffe", hex"000100000001ff", hex"00010000000000", hex"000100000002c080"] {
         test.expect(is_err(postgres.data_row(bad, 1)), "invalid length, text or trailing data");
     }
-    ok(())
+    trials(|n| {
+        let label = "v"+int_text(n)+"雪";
+        let header = wire.join([hex"0001",encoding.bytes(label),meta[3..]],b"");
+        test.equal(postgres.columns(header)?,[label]);
+        let tail = encoding.bytes(sample_text(n));
+        let framed = wire.join([hex"0001",encoding.uint_be(wire.len(tail),4)?,tail],b"");
+        test.equal(postgres.data_row(framed,1)?,[some(sample_text(n))]);
+        let short = draw(n,1)%wire.len(framed);
+        test.expect(is_err(postgres.data_row(framed[..short],1)), "short generated cell");
+        test.expect(is_err(postgres.columns(header[..draw(n,2)%wire.len(header)])), "short generated field");
+        ok(())
+    })
 }
 
 // Check each byte of the startup and query before returning a synthetic
@@ -123,7 +134,22 @@ fn test_postgres_session() -> result<unit> {
     let empty = db.Config(0, "me", "demo", 0);
     test.expect(is_err(postgres.transaction(empty, "", [])), "empty transaction");
     test.expect(is_err(postgres.transaction(empty, "", [db.Statement("", [])])), "invalid transaction");
-    ok(())
+    trials(|n| {
+        // A complete row without its final ReadyForQuery is incomplete.
+        let cut = 1+draw(n,2)%(wire.len(result_bytes)-1);
+        let listener = net.tcp_listen("127.0.0.1:0")?;
+        let pending = task.group();
+        task.submit(pending,PgFixture(listener,login,[(command,result_bytes[..cut])]),pg_server);
+        let addr = db.local(parse_int(text_split(listener.address,":")[1])?,"me","demo",PG_MS)?;
+        let link = postgres.connect(addr,"")?;
+        let alias = link;
+        test.expect(is_err(postgres.execute(link,query,PG_MS)), "partial response");
+        test.expect(is_err(net.tcp_write(alias,b"ignored",PG_MS)), "connection remained open");
+        postgres.close(alias);
+        let some(joined) = task.next(pending)? else { return err("missing peer"); };
+        joined?;
+        ok(())
+    })
 }
 
 // A successful command returns to idle or stays inside the transaction.
@@ -289,6 +315,27 @@ fn test_postgres_generated_rows() -> result<unit> {
             test.expect(is_err(postgres.columns(hex"0001ff")), "unterminated column");
             test.expect(is_err(postgres.columns(wire.concat(hex"0001ff00", descriptor))), "invalid label");
         }
+        ok(())
+    })
+}
+
+fn test_postgres_close_alias() -> result<unit> {
+    trials(|n| {
+        let timeout = PG_MS;
+        let listener = net.tcp_listen("127.0.0.1:0")?;
+        let connection = net.tcp_connect(listener.address,timeout)?;
+        let some(peer) = net.tcp_accept(listener,timeout)? else { return err("accept"); };
+        net.listener_close(listener);
+        let alias = connection;
+        let payload = sample_bytes(n,1+n%64);
+        net.tcp_write(connection,payload,timeout)?;
+        test.equal(net.tcp_read_exact(peer,wire.len(payload),timeout)?,some(payload));
+        postgres.close(connection);
+        test.equal(net.tcp_read(peer,1,timeout)?,some(b""));
+        test.expect(is_err(net.tcp_write(alias,payload,timeout)), "closed handle remained writable");
+        postgres.close(alias);
+        test.expect(is_err(net.tcp_read(connection,1,timeout)), "double close revived the handle");
+        net.tcp_close(peer);
         ok(())
     })
 }

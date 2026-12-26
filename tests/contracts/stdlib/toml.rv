@@ -427,3 +427,42 @@ fn test_toml_tree_matches_record_view() -> result<unit> {
         ok(())
     })
 }
+
+// Compare parsed escapes with a literal key assembled from scalar values.
+// Keep a malformed query next to its intended valid prefix.
+fn test_toml_query_recovery() -> result<unit> {
+    trials(|n| {
+        let token = int_text(n);
+        let index = n%3;
+        let (escaped,scalar) = [("\\b",8),("\\f",12),("\\e",27),("\\t",9),
+            ("\\n",10),("\\r",13),("\\\"",34),("\\\\",92)][n%8];
+        let control = option_ok_or(text.from_codepoint(scalar),"key scalar")?;
+        let stem = "p"+token;
+        let key = stem+control;
+        let header = "[meta]\n\""+stem+escaped+"\"=['left','right']\n";
+        let doc = toml.document(header)?;
+        let root = toml.query(".")?;
+        let dynamic = toml.key(toml.key(root,"meta")?,key)?;
+        let prefix = "meta.\""+stem+escaped+"\"";
+        let query = toml.query(prefix+"["+int_text(index)+"]")?;
+        let expected = list_get(["left","right"],index);
+        test.equal(toml.get_text(doc,query),expected);
+        test.equal(toml.get_text(doc,toml.index(dynamic,index)?),expected);
+        for tail in ["]",".","(","[", "[1", "[]", "[-1]", "[18446744073709551616]",
+                     ".\"\\", ".\"\\x", ".\"\\u0", ".\"\\U0000", ".\"bad\nkey\"", ".''x"] {
+            test.expect(is_err(toml.query(prefix+tail)), "accepted a broken path suffix");
+        }
+        let full = toml.query("a"+text.repeat("[0]",127))?;
+        test.expect(is_err(toml.index(full,index)) && is_err(toml.key(full,stem)), "129th step");
+        test.equal(toml.get_text(doc,query),expected);
+        let other = "other="+int_text(n%65536)+"\n";
+        let previous = "[meta]\n"+stem+"=7";
+        test.equal(toml.restore_entry(other,other,"meta",stem)?,other);
+        test.expect(is_err(toml.restore_entry("meta=1\n",previous,"meta",stem)), "scalar parent");
+        let restored = toml.restore_entry(other,previous,"meta",stem)?;
+        let merged = toml.document(restored)?;
+        test.equal(toml.get_json(merged,toml.query("meta."+stem)?)?,some("7"));
+        test.equal(toml.get_json(merged,toml.query("other")?)?,some(int_text(n%65536)));
+        ok(())
+    })
+}
