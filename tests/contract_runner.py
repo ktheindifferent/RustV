@@ -195,6 +195,9 @@ assert {"core/csv/csv.rv", "core/csv/csv_input.rv", "core/csv/csv_output.rv",
 csv_records, = contracts.select(report["suites"], ["stdlib.csv_records"])
 assert "test_csv_typed_cursor" in csv_records["properties"]
 assert {"csv.headers", "csv.read_record"} <= set(csv_records["calls"])
+ids_sequence, = contracts.select(report["suites"], ["stdlib.ids_sequence"])
+assert {"test_identifier_carries", "test_identifier_symbol_cycles"} <= set(ids_sequence["properties"])
+assert {"core/ids/ids.rv", "core/ids/object_id.rv"} <= set(ids_sequence["input_files"])
 qr_payload, = contracts.select(report["suites"], ["stdlib.qr_payload"])
 assert {"test_qr_bit_ranges", "test_qr_mixed_payload"} <= set(qr_payload["properties"])
 assert {"core/qr/qr_data.rv", "core/qr/qr_decode.rv"} <= set(qr_payload["input_files"])

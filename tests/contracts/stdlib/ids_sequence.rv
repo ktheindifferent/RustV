@@ -1,0 +1,101 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Supply previous values and a clock directly so carries and backwards
+// steps can be repeated without waiting for a live generator to wrap.
+use std bytes as buf;
+use std task;
+use std test;
+use std text as utf8;
+
+fn test_identifier_carries() -> result<unit> {
+    trials(|n| {
+        let ms = 1+draw(n,0)%0xfffffffffffe;
+        let trailing = n%11;
+        let mut field = sample_bytes(n,10);
+        for i in 10-trailing..10 { field[i] = 255; }
+        if trailing < 10 { field[9-trailing] = draw(n,1)%255; }
+        let prior = ulid_from_parts(ms,field)?;
+        for now in [ms,ms-1,0] {
+            let step = _advance(prior,now);
+            if trailing == 10 {
+                test.equal(step,err("Ulid random bits would overflow"));
+            } else {
+                let mut expected = field;
+                expected[9-trailing] += 1;
+                for i in 10-trailing..10 { expected[i] = 0; }
+                test.equal(step,ulid_from_parts(ms,expected));
+                test.expect(step? > prior,"monotonic ULID");
+            }
+        }
+        // A new millisecond can always start a new sequence.
+        let fresh = _advance(prior,ms+1)?;
+        test.equal(ulid_ms(fresh),ms+1);
+        test.expect(fresh > prior,"next millisecond");
+
+        // The ObjectId counter instead wraps within its three bytes.
+        let base = draw(n,2)/0x1000000*0x1000000;
+        let count = [0,255,65535,0xfffffe,0xffffff,n%0x1000000][n%6];
+        let updated = _suffix(n,some((n,base+count)));
+        test.equal(updated/0x1000000,base/0x1000000);
+        test.equal(updated%0x1000000,(count+1)%0x1000000);
+        ok(())
+    })
+}
+
+fn test_identifier_symbol_cycles() -> result<unit> {
+    trials(|n| {
+        let width = 2+n%127;
+        let mut alphabet = "";
+        let start = draw(n,3)%width;
+        for i in 0..width { text_push_codepoint(alphabet,(start+i)%width); }
+        // Descend through every byte. Only whole alphabet cycles are
+        // usable, including when the width does not divide 256.
+        let used = (256/width)*width;
+        let length = 2*used+1;
+        // Preserve the offset over short reads. Restarting at 255
+        // could supply only rejected bytes on every subsequent read.
+        let cursor: task.Slot<int> = task.slot();
+        let value = _nanoid(length,alphabet,|size| {
+            let saved = task.slot_read(cursor);
+            let offset = option_unwrap_or(saved.value,0);
+            if size == 0 || size > 2*length+16 || offset >= 1024 {
+                return err("unexpected symbol request");
+            }
+            test.expect(task.slot_publish(cursor,saved.revision,offset+size),"save next offset");
+            option_ok_or(buf.from_octets([for i in 0..size { 255-(offset+i)%256 }]),"source bytes")
+        })?;
+        test.equal(utf8.byte_len(value),length);
+        for i in 0..length {
+            test.equal(text_byte_at(value,i),(start+width-1-i%width)%width);
+        }
+        if used < 256 {
+            // Only the first symbol is usable. Preserve the next read
+            // error instead of returning a short or padded identifier.
+            let first: task.Slot<int> = task.slot();
+            let partial = _nanoid(length,alphabet,|size| {
+                if !task.slot_publish(first,0,size) { return err("source ended"); }
+                if size == 0 || size > 2*length+16 { return err("unexpected block length"); }
+                let mut data = [255;size];
+                data[0] = 0;
+                option_ok_or(buf.from_octets(data),"first block")
+            });
+            test.equal(partial,err("source ended"));
+        }
+        if n == 0 {
+            let large = _nanoid(65536,"01",|size| {
+                if size == 0 || size > 65536 { return err("large block"); }
+                option_ok_or(buf.from_octets([0;size]),"zero block")
+            })?;
+            test.equal(large,utf8.repeat("0",65536));
+        }
+        for invalid in ["","a","é",utf8.repeat("a",129)] {
+            test.equal(_nanoid(1,invalid,|_| err("unexpected read")),
+                       err("NanoID requires between 2 and 128 distinct ASCII characters"));
+        }
+        test.equal(_nanoid(1,"ab\0a",|_| err("unexpected read")),err("duplicate NanoID alphabet character"));
+        let bad = "NanoID length must be between 1 and 65536";
+        for size in [0,65537,MAX_INT] {
+            test.equal(_nanoid(size,alphabet,|_| err("unexpected read")),err(bad));
+        }
+        ok(())
+    })
+}

@@ -95,3 +95,66 @@ fn test_identifier_generated_limits() -> result<unit> {
         ok(())
     })
 }
+
+// A single set bit has a known network byte, digit and timestamp.
+// Count from the least significant end, including the partial ULID digit.
+fn test_identifier_bit_positions() -> result<unit> {
+    trials(|n| {
+        let bit = n%128;
+        let mut data = hex"00000000000000000000000000000000";
+        data[15-bit/8] = 1<<(bit%8);
+        let value = ids.ulid_from_bytes(data)?;
+        let ms = if bit >= 80 { 1<<(bit-80) } else { 0 };
+        test.equal(ids.ulid_ms(value),ms);
+        test.equal(ids.ulid_from_parts(ms,data[6..])?,value);
+        let digit = ["1","2","4","8","G"][bit%5];
+        let label = text.repeat("0",25-bit/5)+digit+text.repeat("0",bit/5);
+        test.equal(ids.ulid_text(value),label);
+        test.equal(ids.ulid_bytes(ids.parse_ulid(text.lower(label))?),data);
+
+        let index = n%96;
+        let mut raw = hex"000000000000000000000000";
+        raw[11-index/8] = 1<<(index%8);
+        let object = ids.object_from_bytes(raw)?;
+        let seconds = if index >= 64 { 1<<(index-64) } else { 0 };
+        test.equal(ids.object_ms(object),1000*seconds);
+        let hex_digit = ["1","2","4","8"][index%4];
+        let name = text.repeat("0",23-index/4)+hex_digit+text.repeat("0",index/4);
+        test.equal(ids.object_text(object),name);
+        test.equal(ids.object_bytes(ids.parse_object(name)?),raw);
+        ok(())
+    })
+}
+
+fn test_identifier_spelling_limits() -> result<unit> {
+    trials(|n| {
+        let at = 1+n%25;
+        let symbol = ["I","i","L","l","O","o","U","u","-"," ","\0"][n/25%11];
+        let bad = text.repeat("0",at)+symbol+text.repeat("z",25-at);
+        test.equal(ids.parse_ulid(bad),err("invalid character"));
+        test.equal(ids.parse_ulid(bad+"0"),err("invalid length"));
+        let start = "ULID must start with a digit from 0 to 7";
+        test.equal(ids.parse_ulid(""),err(start));
+        test.equal(ids.parse_ulid("8"+bad),err(start));
+        let parts = "ULID requires a 48-bit timestamp and ten bytes of entropy";
+        test.equal(ids.ulid_from_parts(1<<48,sample_bytes(n,10)),err(parts));
+        test.equal(ids.ulid_from_parts(0,sample_bytes(n,9+2*(n%2))),err(parts));
+        test.equal(ids.ulid_from_bytes(sample_bytes(n,15+2*(n%2))),err("expected a 16-byte ULID"));
+        test.equal(ids.object_from_bytes(sample_bytes(n,11+2*(n%2))),err("expected a 12-byte ObjectId"));
+
+        // Odd byte counts take precedence over invalid characters.
+        // For complete pairs the length diagnostic counts decoded bytes.
+        let prefix = "BSON error. Kind: An ObjectId-related error occurred: ";
+        let pairs = if n%25 == 12 { 25 } else { n%25 };
+        let even = text.repeat("fA",pairs);
+        test.equal(ids.parse_object(even),err(prefix+f"invalid hex string length {pairs}."));
+        let length = 2*pairs+1;
+        test.equal(ids.parse_object("?"+even),err(prefix+f"invalid hex string length {length}."));
+        let offset = n%24;
+        let (item,first) = [("g","g"),("G","G"),(": ",":"),("é","Ã"),("雪!","é"),("🌱","ð")][n/24%6];
+        let suffix = text.repeat("F",24-offset-text.byte_len(item)%2);
+        let input = text.repeat("a",offset)+item+suffix;
+        test.equal(ids.parse_object(input),err(prefix+f"invalid character '{first}' encountered at index {offset}."));
+        ok(())
+    })
+}

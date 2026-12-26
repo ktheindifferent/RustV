@@ -2678,6 +2678,14 @@ distances and `stdlib/ranges.rv` for scheduling). In `test_graph_dag_paths`
 the low ten bits select edges in topological order. Keep the node keys out
 of numeric order so that the longest path tie check exercises key ordering.
 Run `python3 tools/contracts.py stdlib.graph --stage 2 --cases 1024 --seed 1240137 --sdk-coverage --timeout 1200`.
+Run `python3 tools/contracts.py stdlib.ids stdlib.ids_sequence --stage 2 --from-input 0 --cases 275 --sdk-coverage --timeout 2400`.
+Keep the network bit and parser checks in `stdlib.ids`. The
+`ids_sequence` suite links `core/ids/ids.rv` and the `_suffix` function
+from `core/ids/object_id.rv` to supply prior values, clock steps and
+byte blocks. Preserve the byte cursor across NanoID refills. Restarting
+a descending source at 255 can supply only rejected bytes on short reads.
+The bounded test source reports this as an error.
+
 Run `python3 tools/contracts.py stdlib.grid stdlib.ranges stdlib.binary stdlib.bytes stdlib.color stdlib.color_input stdlib.unicode stdlib.uuid stdlib.ids stdlib.csv stdlib.csv_records stdlib.structured_text --stage 2 --seed 1255137 --cases 256 --sdk-coverage --timeout 1200`.
 Keep the edge order in `check_grid_walls` independent of the coordinate
 helpers. Distances omit blocked cells, but a walker may leave a newly

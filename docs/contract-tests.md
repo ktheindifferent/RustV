@@ -1407,6 +1407,20 @@ stops. Joined emoji can therefore take more columns in a CSV field than
 in `unicode.width`. One malformed byte switches that field to its byte
 length. Adjacent fields still use their own width rules.
 
+## Check identifier encodings
+
+Run `python3 tools/contracts.py stdlib.ids stdlib.ids_sequence --stage 2 --from-input 0 --cases 275`.
+The [identifier tests](../tests/contracts/stdlib/ids.rv) set one bit at
+a time and check the byte, printed digit and timestamp. They also check
+the order of length and character errors, including multibyte text.
+
+The [sequence tests](../tests/contracts/stdlib/ids_sequence.rv) hold
+the clock still or move it backwards. A ULID must stop when all ten
+suffix bytes are full. An ObjectId wraps its three-byte counter without
+changing the five process bytes. The NanoID tests feed descending bytes
+through all alphabet widths from 2 to 128, check the 65,536-character
+limit and interrupt a refill after a single usable symbol.
+
 ## Check JSON numbers and record boundaries
 
 ```sh

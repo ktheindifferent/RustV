@@ -158,6 +158,7 @@ COMPANIONS = {
     "stdlib.directory_batch": ("directory_batch", "entry_times"),
     "stdlib.tree_walk": ("tree_walk",),
     "stdlib.identity": ("file_identity",),
+    "stdlib.ids_sequence": ("ids", "object_id"),
     "stdlib.inotify": ("inotify",),
     "stdlib.io_policy": ("io_read", "io_prefix"),
     "stdlib.library_archive": (
@@ -265,6 +266,7 @@ FRAGMENTS = {
     "fs_write": (("copy struct _Prior(", "host fn unix_modes("), ("fn _directory(", None)),
     "fsevents": (("const SCAN =", None),),
     "io": (("enum _Peer<T>", None),),
+    "object_id": (("use std random;", "use std task;"), ("fn _suffix(", "fn object_id(")),
     "io_read": (("use std error;", "host fn invalid_size("), ("const MAX_BYTES =", None)),
     # Share the writer's field constructors and the reader's value
     # types with the storage tests. File handles stay in the SDK.
