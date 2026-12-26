@@ -1,0 +1,92 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Lowering a read must preserve operand order, snapshots and side effects.
+use std bytes;
+use std encoding;
+use std test;
+use std text;
+
+fn read_step<T>(mut fn() -> T f) -> T { f() }
+fn read_joined(text a, text b, text c) -> text { a + b + c }
+fn read_width(text s, fn(text) -> int width) -> int { width(s) }
+
+fn test_language_temporary_lengths() -> result<unit> {
+    trials(|n| {
+        let left = sample_text(n);
+        let right = sample_text(draw(n, 0));
+        let middle = "\0é雪🌱";
+        let width = bytes.len(encoding.bytes(left)) + 10 + bytes.len(encoding.bytes(right));
+        let mut order = list<int>();
+        let length = text.byte_len(read_joined(
+            read_step(|| { push(order, 1); left }),
+            read_step(|| { push(order, 2); middle }),
+            read_step(|| { push(order, 3); right }),
+        ),);
+        test.equal(order, [1,2,3]);
+        test.equal(length, width);
+        let snapshot = order;
+        let mut value = left + middle + right;
+        let borrowed = text.view(value);
+        let direct = text.byte_len(value);
+        let through = read_width(read_step(|| {
+            push(order, 4);
+            let saved = value;
+            value = "new";
+            saved
+        }), text.byte_len);
+        test.equal((direct, through, text.view_len(borrowed)), (width, width, width));
+        test.equal(text.view_text(borrowed), left + middle + right);
+        test.equal((value, order, snapshot), ("new", [1,2,3,4], [1,2,3]));
+
+        let take = n % 2 == 0;
+        let checked = take && text.byte_len(read_step(|| { push(order, 5); value })) == 3;
+        test.equal(checked, take);
+        test.equal(order, if take { [1,2,3,4,5] } else { [1,2,3,4] });
+        ok(())
+    })
+}
+
+// The second argument replaces the binding used by the first. Use a
+// different length and sentinel bytes to expose reads of the new value.
+fn test_language_read_snapshots() -> result<unit> {
+    trials(|n| {
+        let part = sample_text(n);
+        let original = "A" + part + "雪";
+        let encoded = encoding.bytes(original);
+        let size = bytes.len(encoded);
+        let mut label = original;
+        let mut data = encoded;
+        let mut effects = 0;
+        let start = text.starts_with(label, read_step(|| {
+            label = "B";
+            effects += 1;
+            "A" + part
+        }));
+        let end = bytes.ends_with(data, read_step(|| {
+            data = b"Z";
+            effects += 1;
+            encoding.bytes(part + "雪")
+        }));
+        test.expect(start && end, "predicate lost the first operand");
+        test.equal((label, data, effects), ("B", b"Z", 2));
+
+        for at in [0, size - 1, size, size + 1, draw(n,1) % size, MAX_INT] {
+            label = original;
+            data = encoded;
+            let before = effects;
+            let actual = text_byte_at(label, read_step(|| {
+                label = "B";
+                effects += 1;
+                at
+            }));
+            let octet = byte_at(data, read_step(|| {
+                data = b"Z";
+                effects += 1;
+                at
+            }));
+            let expected = if at < size { encoded[at] } else { 256 };
+            test.equal((actual, octet), (expected, expected));
+            test.equal((label, data, effects), ("B", b"Z", before + 2));
+        }
+        ok(())
+    })
+}

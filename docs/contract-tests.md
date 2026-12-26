@@ -3084,6 +3084,20 @@ The compiler can borrow a named field directly. For a temporary string
 it must evaluate the expression once. Run `python3 tests/stages/buffer_reads.py`
 to compare the emitted code and the result on all three stages.
 
+## Check evaluation order in buffer reads
+
+Run `python3 tools/contracts.py language.read_order --stage 2 --cases 256 --seed 1210137`.
+Repeat with stages 0 and 1 after changing how the compiler evaluates
+arguments. The [order tests](../tests/contracts/language/read_order.rv)
+record nested calls and check the byte length of a temporary string
+containing a zero byte and multibyte characters. A skipped operand
+must leave the log unchanged.
+
+The second case replaces a string or byte buffer while evaluating the
+next argument. A predicate must use the original value. An indexed read
+returns the original byte or the sentinel `256` outside its bounds.
+The replacement must still take effect exactly once.
+
 ## Check arguments beside enum variants
 
 Run `python3 tools/contracts.py compiler.reads --stage 2 --cases 1024 --seed 1131137`.

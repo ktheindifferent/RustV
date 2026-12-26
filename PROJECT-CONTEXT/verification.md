@@ -1598,6 +1598,13 @@ cleanup observable across `defer`, `?`, loop exits and default arguments.
 `language/generics.rv` checks associated types, empty arrays, callback
 captures and early termination. Run `python3 tools/contracts.py language`
 on each stage when changing evaluation order.
+Run `python3 tools/contracts.py language.read_order --stage 2 --cases 256 --seed 1210137`.
+In `tests/contracts/language/read_order.rv`, the index expression
+replaces the binding used by the first operand. Compare to the original
+bytes and check the final binding and effect count on every access,
+including the first invalid byte and `MAX_INT`. The temporary length
+case records nested calls, a borrowed view and a skipped operand.
+
 Run `python3 tools/contracts.py language.iteration --stage 2 --cases 4096 --seed 1086239`.
 In `test_language_iterator_lifetime`, compare the slot history with a
 separate indexed loop. Include the final poll at EOF and the cleanup for
