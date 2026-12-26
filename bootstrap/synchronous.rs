@@ -862,18 +862,18 @@ pub(super) fn link(backend: &mut Command, sdk: &Path, tests: bool) -> Result<()>
     }
     backend.args(["--cfg", "rustv_host"]).arg("-L").arg(&visual);
     library(backend, "lantern_engine", &engine)?;
-    for name in ["sdl3_sys", "png"] {
-        let mut file = None;
-        for entry in fs::read_dir(&visual).map_err(|e| e.to_string())? {
-            let entry = entry.map_err(|e| e.to_string())?;
-            if entry.file_name().to_str().is_some_and(|n| valid_library(n, name))
-                && file.replace(entry.path()).is_some()
-            {
-                return Err(format!("ambiguous LanternEngine library {name}"));
-            }
+    // Textures and frame captures use the engine's embedded RustV codecs.
+    let name = "sdl3_sys";
+    let mut file = None;
+    for entry in fs::read_dir(&visual).map_err(|e| e.to_string())? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        if entry.file_name().to_str().is_some_and(|n| valid_library(n, name))
+            && file.replace(entry.path()).is_some()
+        {
+            return Err(format!("ambiguous LanternEngine library {name}"));
         }
-        library(backend, name, &file.ok_or_else(|| format!("missing LanternEngine library {name}"))?)?;
     }
+    library(backend, name, &file.ok_or_else(|| format!("missing LanternEngine library {name}"))?)?;
     // The portable game component contains SDL and Lantern. The full SDK
     // also exposes its RustV HTTP client and the host serialization libraries.
     if cfg!(portable_sdk) {

@@ -16,8 +16,17 @@ Regenerate `playground/fonts.json` with
 `python3 tools/lantern_fonts.py build/lantern-local`, inspect which
 slots changed and repeat with `--check`. The browser indexes printable
 ASCII from space to tilde, then bullet, check and square. Keep those
-indices in sync with `playground/font.js`. The 8bc93fbc pin fills 14
-punctuation slots that previously matched the question mark.
+indices in sync with `playground/font.js`. Lantern now ships the three
+Noto Sans Mono sizes with the license in its font directory. The engine
+uses the RustV codec entry points for PNG, JPEG and WebP. The standalone
+linker in `bootstrap/synchronous.rs` must only look up the SDL binding
+beside the engine. Keep the separate asynchronous SDK PNG tests above.
+
+Refresh `web/Cargo.lock` after exporting the engine and generating the
+web worker. Verify both the web and graphics locks with
+`python3 tests/sdk/vendor_sources.py`. Keep the two independent
+submodules outside the standard library Cargo workspace so checking a
+source checkout uses its own lock.
 
 The offline manual embeds both source locks. Keep `.lock` in the
 source types accepted by `tools/build_docs.py`. Run `make docs` and

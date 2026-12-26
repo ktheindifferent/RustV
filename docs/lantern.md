@@ -1010,6 +1010,12 @@ The encoder writes 8-bit RGB or RGBA using stored DEFLATE blocks. Output
 size is close to the raw pixel size. File export writes a temporary file in
 the destination directory and renames it after the write succeeds.
 
+### Use the engine codecs
+
+The [LanternEngine](https://github.com/ktheindifferent/LanternEngine) desktop and WebAssembly builds include RustV codecs. For an imported engine project, load PNG bytes with `TextureAsset::from_embedded_png` or read a file with `TextureAsset::load_png`. Use `FrameCapture::encode_png` to export pixels. The engine's glTF importer also decodes JPEG and WebP textures. This importer is separate from the SDK's model helpers below.
+
+Synchronous host projects that previously imported the engine's transitive `png` library need to switch to the texture and capture methods above. For fixed buffers, [`native.png_space`](api/native.md#load-and-save-png-images-without-a-heap) reports the output and work sizes before writing. [`native.photo_decode`](api/native.md#decode-jpeg-and-webp-in-caller-memory) handles JPEG and WebP in a caller-supplied pixel buffer.
+
 Native Lantern can read dense FLOAT VEC3 position accessors from embedded
 glTF 2.0 binary buffers. The decoder checks
 buffer-view limits, offsets and stride before exposing a model. Run

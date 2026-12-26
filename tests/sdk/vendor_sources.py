@@ -56,7 +56,8 @@ with tempfile.TemporaryDirectory() as td:
     temp_lock.write_text('[[package]]\nname = "private-application"\nversion = "1.0.0"\n\n' +
                          vendor_sdk.GRAPHICS.read_text())
     assert vendor_sdk.graphics_pins(temp_lock) == vendor_sdk.GRAPHICS.read_bytes()
-    temp_lock.write_text(temp_lock.read_text().replace('name = "adler2"', 'name = "../adler2"'))
+    first = next(vendor_sdk.packages(vendor_sdk.GRAPHICS))["name"]
+    temp_lock.write_text(temp_lock.read_text().replace(f'name = "{first}"', f'name = "../{first}"', 1))
     with rejected("invalid archive record"):
         vendor_sdk.graphics_pins(temp_lock)
     # Every platform uses the RustV watcher, including the fallback.
@@ -106,6 +107,11 @@ with tempfile.TemporaryDirectory() as td:
     assert {"toml", "toml_edit", "toml_parser", "toml_writer"}.isdisjoint(
         p["name"] for p in vendor_sdk.packages(ROOT / "playground"))
     archives = set(vendor_sdk.registry())
+    # Desktop imports and the compiled browser engine share the RustV
+    # decoders. A transitive dependency in either lock would undo that.
+    for lock in (ROOT / "web/Cargo.lock", vendor_sdk.VENDOR / "graphics.lock"):
+        assert {"png", "jpeg-decoder", "image-webp", "noto-sans-mono-bitmap"}.isdisjoint(
+            p["name"] for p in vendor_sdk.packages(lock)), lock
     # A clean core checkout has no staged LanternEngine for Cargo metadata.
     # Its web lock can still be checked against the mirror independently.
     mirrored = vendor_sdk.registry()

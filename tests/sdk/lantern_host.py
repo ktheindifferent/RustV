@@ -23,7 +23,12 @@ mod host {
         rustv_std::block_on(rustv_modules::http::rv_set_header(
             call, "x-fixture".into(), "yes".into()
         )).unwrap();
-        assert_eq!(png::ColorType::Rgba.samples(), 4);
+        let capture = lantern_engine::FrameCapture::from_rgba(1, 1, vec![7, 9, 11, 13]).unwrap();
+        let file = capture.encode_png().unwrap();
+        let image = lantern_engine::TextureAsset::from_embedded_png(&file).unwrap();
+        assert_eq!((image.width, image.height), (1, 1));
+        assert_eq!(image.pixels, [lantern_engine::Color::rgb(7, 9, 11)]);
+        assert_eq!(image.alpha, [13]);
         let raw: &serde_json::value::RawValue =
             serde_json::from_str(include_str!("settings.json")).unwrap();
         let config: Config = serde_json::from_str(raw.get()).unwrap();

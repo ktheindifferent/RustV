@@ -45,9 +45,11 @@ With a [LanternEngine SDK](lantern.md#build-the-development-sdk), build the exam
 
 The first executable prints `2.0`. The second runs the host's Rust test against the RustV function. More than one `.rv` file can follow the host. Put `--test` immediately after the host path. Place `-O` before `--lantern-host` to optimize the program with integer overflow checks enabled.
 
-The compiler includes the host source at the crate root, sets `cfg(rustv_host)`, emits `pub mod rustv` and supplies an entry point for your RustV `main`. A host file supplies items, without a second `main` or crate-level inner attributes. Relative modules and `include_bytes!` assets resolve from the host source. The backend uses Rust 2024. The full SDK provides `lantern_engine`, `png`, `serde` with derive support, `serde_json`, `url`, `rustv_std` and `rustv_modules`. The precompiled versions come from the SDK. It never invokes a project's Cargo build script. Set any environment variables used by `env!` yourself.
+The compiler includes the host source at the crate root, sets `cfg(rustv_host)`, emits `pub mod rustv` and supplies an entry point for your RustV `main`. A host file supplies items, without a second `main` or crate-level inner attributes. Relative modules and `include_bytes!` assets resolve from the host source. The backend uses Rust 2024. The full SDK provides `lantern_engine`, `serde` with derive support, `serde_json`, `url`, `rustv_std` and `rustv_modules`. The precompiled versions come from the SDK. It never invokes a project's Cargo build script. Set any environment variables used by `env!` yourself.
 
-For hosts upgrading from 0.0.9, change `reqwest::Url` to `url::Url`.
+For hosts upgrading from 0.0.9, replace the standalone `png` import with
+[Lantern’s texture and capture methods](lantern.md#use-the-engine-codecs)
+and change `reqwest::Url` to `url::Url`.
 For a blocking text request from a synchronous host thread, use the
 [SDK client](api/http.md). The example uses the same timeout and
 redirect rules as `http.get_text`.
