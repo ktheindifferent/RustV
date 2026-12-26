@@ -1324,6 +1324,8 @@ portable targets. The TDS helpers require an authenticated session. Native
 SQL Server login remains open. See [the driver limits](../docs/databases.md).
 
 `db.remote` binds one destination to the verified certificate identity.
+Run `python3 tests/compiler/stdlib_sources.py` to check the RustV sources
+for the TCP upgrade, remote configuration and both drivers' TLS operations.
 `net.tcp_start_tls` claims the shared socket at revision one before I/O.
 The host adapter requires exclusive ownership and no buffered application
 input. The WebSocket client and TCP upgrade share the SDK TLS adapter.

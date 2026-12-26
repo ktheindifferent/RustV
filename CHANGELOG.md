@@ -393,6 +393,8 @@
 
 ### Fixed
 
+- The [source inventory test](tests/compiler/stdlib_sources.py) recognizes the TCP upgrade and checks the TLS entry points in both database drivers.
+
 - Exact and length-prefixed TCP reads work inside `task.submit` workers. Closing a shared socket also wakes readers queued behind another read.
 
 - [VirtIO block queues](docs/api/native.md#read-a-virtio-block-queue) keep descriptors, request headers and both ring indices in little-endian order on big-endian hosts. Memory-backed transports should write completions with `native.put_uint` and the little-endian flag.

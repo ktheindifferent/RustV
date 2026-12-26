@@ -263,14 +263,18 @@ def main():
     assert not {"color.Named", "color.Value", "color.Gradient", "color.Components", "color.Iteration", "color.Palette"} & {item["name"] for item in api}
     assert not functions["random"]["other"]
     assert len(functions["random"]["rustv"]) == 15
+    assert "db.remote" in functions["db"]["rustv"]
+    for driver in ("mysql", "postgres"):
+        expected = {f"{driver}.{op}_tls" for op in ("connect", "query", "transaction")}
+        assert expected <= set(functions[driver]["rustv"])
     assert not functions["net"]["other"]
     assert set(functions["net"]["rustv"]) == {
         "net.listener_close", "net.tcp_accept", "net.tcp_close", "net.udp_close",
         "net.ws_accept", "net.ws_connect", "net.ws_text", "net.ws_binary", "net.ws_receive", "net.ws_close",
         "net.resolve", "net.tcp_connect", "net.tcp_connect_detailed", "net.tcp_finish",
         "net.tcp_listen", "net.tcp_read", "net.tcp_read_detailed", "net.tcp_read_exact",
-        "net.tcp_receive_frame", "net.tcp_send_frame", "net.tcp_write", "net.udp_bind",
-        "net.udp_receive", "net.udp_send",
+        "net.tcp_receive_frame", "net.tcp_send_frame", "net.tcp_start_tls", "net.tcp_write",
+        "net.udp_bind", "net.udp_receive", "net.udp_send",
     }
     assert "net.Datagram" not in {item["name"] for item in api}
     assert functions["audio"]["rustv"] == ["audio.play_wav"]
