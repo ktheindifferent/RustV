@@ -23,10 +23,23 @@ fn _within_limit(int maximum, option<int> count) -> result<unit> {
     err("command output exceeds limit or cannot be read")
 }
 
-// Report an unsuccessful command before returning its captured output.
-fn _checked(bool success, text status, result<text> output) -> result<text> {
+// Decode only the output of a successful command.
+fn _checked(bool success, text status, mut fn() -> result<text> decode) -> result<text> {
     if !success { return err("command failed (" + status + ")"); }
-    output
+    decode()
+}
+
+// Reap the child on both paths. A failed read or an overlong stream
+// requires termination first, even when the command is still writing.
+// Preserve the original rejection if cleanup also fails.
+fn _finish_capture(result<unit> accepted, mut fn(bool) -> result<(bool,text)> wait,
+                   mut fn() -> result<text> decode) -> result<text> {
+    if let err(message) = accepted {
+        let _ = wait(true);
+        return err(message);
+    }
+    let (success,status) = wait(false)?;
+    _checked(success,status,decode)
 }
 
 // Return a status description only when the inherited command failed.

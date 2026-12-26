@@ -93,9 +93,9 @@ fn test_process_decisions() -> result<unit> {
     test.equal(_budget(MAX_INT), MAX_INT);
     test.equal(finish(none())?, 1);
     test.expect(is_err(_within_limit(MAX_INT, none())), "pipe read failure");
-    test.expect(is_err(_checked(false, "status", ok("ignored"))), "status takes precedence");
-    test.equal(_checked(true, "", ok("kept"))?, "kept");
-    test.expect(is_err(_checked(true, "", err("invalid"))), "decode failure");
+    test.expect(is_err(_checked(false, "status", || ok("ignored"))), "status takes precedence");
+    test.equal(_checked(true, "", || ok("kept"))?, "kept");
+    test.expect(is_err(_checked(true, "", || err("invalid"))), "decode failure");
     test.equal(run_inherited(false, "exit 2")?, some("exit 2"));
     test.equal(run_inherited(true, "")?, none::<text>());
     test.equal(next_line(b"", || err("discarded EOF"))?, none::<text>());
@@ -214,11 +214,11 @@ fn test_process_record_limits() -> result<unit> {
         let extra = if n%2==0 { hex"00ff0d0a" } else { hex"00ff" };
         let record = bytes.concat(encoding.bytes(message),extra);
         test.equal(next_line(record,|| err("unexpected discard"))?,some(message+"��"));
-        test.equal(_checked(true,label,ok(message))?,message);
+        test.equal(_checked(true,label,|| ok(message))?,message);
         test.equal(next_line(b"",|| err("discarded EOF"))?,none::<text>());
         test.equal(pipe_read("")?,none::<text>());
         test.equal(run_inherited(true,label)?,none::<text>());
-        let err(reason) = _checked(false,label,err("decoding")) else { return err("failed status lost"); };
+        let err(reason) = _checked(false,label,|| err("decoding")) else { return err("failed status lost"); };
         test.equal(reason,f"command failed ({label})");
         test.equal(run_inherited(false,label)?,some(label));
         let budget = if n==MAX_INT { n } else { n+1 };
@@ -444,6 +444,49 @@ fn test_executable_lookup() -> result<unit> {
         test.expect(process.executable()? == current, "lookup after retry");
         if n % 2 == 0 { test.equal(outcome,ok(here)); }
         else { test.equal(outcome,err("unavailable")); }
+        ok(())
+    })
+}
+
+fn test_process_capture_completion() -> result<unit> {
+    trials(|n| {
+        let limit = 1+n%8192;
+        for size in [none::<int>(),some(limit+1)] {
+            let mut calls = list<bool>();
+            let mut decoded = false;
+            let rejected = _finish_capture(_within_limit(limit,size),|stop| {
+                push(calls,stop);
+                err("cleanup failed")
+            },|| {
+                decoded = true;
+                ok("unreachable")
+            });
+            test.equal(rejected,err("command output exceeds limit or cannot be read"));
+            test.equal(calls,[true]);
+            test.expect(!decoded,"decoded rejected output");
+        }
+        let value = "λ"+int_text(n);
+        for success in [true,false] {
+            let mut stops = list<bool>();
+            let mut decodes = 0;
+            let output = _finish_capture(_within_limit(limit,some(limit)),|stop| {
+                push(stops,stop);
+                ok((success,"status"))
+            },|| {
+                decodes += 1;
+                ok(value)
+            });
+            test.equal(stops,[false]);
+            if success {
+                test.equal(output,ok(value));
+                test.equal(decodes,1);
+            } else {
+                test.equal(output,err("command failed (status)"));
+                test.equal(decodes,0);
+            }
+        }
+        test.equal(_finish_capture(ok(()),|_| err("wait failed"),|| ok(value)),err("wait failed"));
+        test.equal(_finish_capture(ok(()),|_| ok((true,"")),|| err("decode failed")),err("decode failed"));
         ok(())
     })
 }

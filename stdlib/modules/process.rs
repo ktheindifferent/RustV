@@ -38,7 +38,7 @@ mod host {
         argv: rustv::RvList<PathBuf>,
         budget: u64,
         check: impl Fn(Option<u64>) -> Result<(), String>,
-    ) -> Result<(bool, String, Result<String, String>), String> {
+    ) -> Result<String, String> {
         let mut child = Command::new(program)
             .args(argv.elements())
             .stdin(Stdio::null())
@@ -49,18 +49,16 @@ mod host {
         let mut data = Vec::new();
         let output = child.stdout.take().expect("piped stdout");
         let count = crate::io::read_prefix(output, budget, &mut data).ok();
-        // Reap a rejected writer before returning, even when the pipe is full.
-        if let Err(message) = check(count) {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(message);
-        }
-        let status = child.wait().map_err(error)?;
-        Ok((
-            status.success(),
-            status.to_string(),
-            String::from_utf8(data).map_err(error),
-        ))
+        rustv::rv__finish_capture(
+            check(count),
+            |stop| {
+                if stop {
+                    let _ = child.kill();
+                }
+                child.wait().map(|s| (s.success(), s.to_string())).map_err(error)
+            },
+            || String::from_utf8(std::mem::take(&mut data)).map_err(error),
+        )
     }
 
     pub(super) fn rv_separate(
