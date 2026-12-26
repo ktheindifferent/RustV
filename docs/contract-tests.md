@@ -2597,14 +2597,28 @@ Restoring the original decoder must still return the complete payload.
 ```sh
 python3 tools/contracts.py stdlib.source stdlib.packed language.packed kernel.records --stage 2 --cases 4096
 python3 tools/contracts.py language.packed kernel.records --replay 18446744073709551615
+python3 tools/contracts.py stdlib.numeric stdlib.packed stdlib.random \
+    stdlib.tokenizer stdlib.hash --stage 2 --seed 1279137 --cases 256 \
+    --sdk-coverage --timeout 2400 --report build/contracts/values.json
+build/contracts/test-lab --verify-checks stdlib.numeric stdlib.packed \
+    stdlib.random stdlib.tokenizer stdlib.hash build/contracts/values.json
 ```
 
 The [layout tests](../tests/contracts/stdlib/packed.rv) vary signed
 widths, array lengths, offsets and fields sharing a byte. Generated
 cases compare aligned writes with `buffer.patch`, check the padding
 reserved by nested records and verify the combined limit of 32
-record definitions, including dependencies. The
-[source tests](../tests/contracts/stdlib/source.rv) check which names
+record definitions, including dependencies. A separate layout accepts 48
+fields and another accepts 128 scalar values. Adding one more must fail.
+The final legal edit changes byte 127 and leaves byte 128 untouched.
+
+The combined run also checks polynomial identities, weighted draws
+against explicit slots, noise at a period of 2³² and digest windows at
+the last addressable byte. The [tokenizer tests](../tests/contracts/stdlib/tokenizer.rv)
+feed the first byte of a restricted UTF-8 sequence, reject a continuation
+and resume from the same prefix with the nearest valid byte.
+
+The [source tests](../tests/contracts/stdlib/source.rv) check which names
 can be used as fields. The other two suites compile fresh readers and
 writers from the [same declaration](../tests/contracts/packed_fixture.rv).
 They compare every byte with an [independent calculation](../tests/contracts/packed_reference.rv),

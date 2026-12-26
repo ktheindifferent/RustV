@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std random as rng;
 use std bytes;
+use std math;
 use std test;
 
 fn test_random_reproducible() -> result<unit> {
@@ -78,6 +79,30 @@ fn test_random_generated_ranges() -> result<unit> {
         let pick = rng.below(a, width)?;
         test.equal(pick, rng.below(b, width)?);
         test.expect(pick < width, "bounded sample");
+        ok(())
+    })
+}
+
+fn test_random_edited_bounds() -> result<unit> {
+    trials(|n| {
+        let a = draw(n,0)%16;
+        let b = draw(n,1)%16;
+        let c = 1+draw(n,2)%16;
+        let slots = [..[0;a],..[2;b],..[3;c]];
+        let index = option_ok_or(rng.below_at(n,3,list_len(slots)),"bounded index")?;
+        test.equal(rng.weighted_index([a,0,b,c],n,3)?,slots[index]);
+        test.expect(is_err(rng.weighted_index([MAX_INT-a,a,c],n,3)), "overflowed weight");
+        test.expect(is_err(rng.weighted_index([0;n%8],n,3)), "empty distribution");
+        let bad = math.from_bits(0x7f800000 | (n%0x800000));
+        test.expect(is_err(rng.tile_noise(n,bad,0.0,1,1)), "invalid column");
+        test.expect(is_err(rng.fractal_noise(n,0.0,bad,1)), "invalid row");
+        let width = 4294967296;
+        let x = math.from_int(a)+0.25;
+        let y = -math.from_int(b)-0.5;
+        test.equal(rng.tile_noise(n,x,y,width,width)?,rng.noise(n,x,y));
+        test.expect(is_err(rng.tile_noise(n,x,y,width+c,1)), "excess period");
+        let average = rng.fractal_noise(n,x,y,12)?;
+        test.expect(average>=0.0 && average<=1.0, "twelve layer average");
         ok(())
     })
 }

@@ -561,3 +561,35 @@ fn test_packed_declaration_limits() -> result<unit> {
         ok(())
     })
 }
+
+// Keep the record large enough that field and scalar limits are the
+// only reasons to reject the next declaration.
+fn test_packed_field_limits() -> result<unit> {
+    trials(|n| {
+        let title = "Block"+int_text(n);
+        let header = "packed struct "+title+"(129) { ";
+        let mut columns = "";
+        for i in 0..48 { text_append(columns,f"u8 column{i} at {i}; "); }
+        let schema = p.parse(header+columns+"}")?;
+        test.equal((p.name(schema),p.size(schema),list_len(p.fields(schema))),(title,129,48));
+        let next = header+columns+"u8 extra at 48; }";
+        let duplicate = header+columns+"u8 column0 at 48; }";
+        test.expect(is_err(p.parse(next)), "field 49");
+        test.expect(is_err(p.parse(header+"u8 same at 1; u8 same at 2; }")), "duplicate name");
+        test.expect(is_err(p.parse(duplicate)), "extra repeated field");
+        test.expect(is_err(p.parse(header+"}")), "missing fields");
+        test.expect(is_err(p.parse("packed struct Empty(0) { u8 a at 0; }")), "empty record");
+        let count = 1+draw(n,0)%127;
+        let rest = 128-count;
+        let fields = f"u8 a[{count}] at 0; u8 b[{rest}] at {count}; ";
+        let full = p.parse(header+fields+"}")?;
+        test.expect(is_err(p.parse(header+fields+"u8 c at 128; }")), "scalar 129");
+        let input = buffer.fill(129,0)?;
+        let changed = p.write(full,input,0,"b",rest-1,255)?;
+        test.equal(changed[127..],hex"ff00");
+        test.equal(p.read(full,changed,0,"b",rest-1)?,255);
+        test.expect(is_err(p.write(full,input,0,"b",rest,1)), "element past end");
+        test.equal(input[127..],hex"0000");
+        ok(())
+    })
+}

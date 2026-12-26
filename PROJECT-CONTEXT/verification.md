@@ -266,6 +266,14 @@ training loss against the log probability computed from the selected row.
 Check the full byte count in each floating-point format and repeat the
 encoding after restoring the weights.
 
+Use the [combined packed record run](../docs/contract-tests.md#check-packed-records)
+to verify 84 functions across five modules. The record has room for
+129 bytes so declaring a 129th scalar fails on count alone. For the
+tokenizer, submit the rejected second byte in a separate call, then give
+the valid suffix to the same decoder. Replay input `0` for the one-MiB
+training budget across samples. In `test_random_edited_bounds` compare
+a weighted choice with a list of explicit slots, including zero weights.
+
 Run `python3 tools/contracts.py stdlib.tokenizer stdlib.tensor stdlib.autodiff --seed 578733 --cases 1024`
 for learned byte pairs, embedding rows, class probabilities and gradients.
 The vocabulary check fills 16 MiB of pieces and changes one by one byte.

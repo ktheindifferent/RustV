@@ -364,3 +364,41 @@ fn test_tokenizer_vocabulary_capacity() -> result<unit> {
     test.equal(tok.merges(model)[128*11-1],(1662,1662));
     ok(())
 }
+
+// Each lead byte here restricts the second byte. Feed the invalid
+// continuation alone, then resume the same state at the valid edge.
+fn test_tokenizer_prefix_edges() -> result<unit> {
+    let base = tok.vocabulary([])?;
+    trials(|n| {
+        let last = 128+draw(n,0)%64;
+        for (lead,bad,good) in [(224,159,160),(237,160,159),(240,143,144),(244,144,143)] {
+            let (waiting,prefix) = tok.feed(base,tok.decoder(),[65,lead])?;
+            test.equal(prefix,"A");
+            test.expect(is_err(tok.finish(waiting)), "short prefix");
+            test.expect(is_err(tok.feed(base,waiting,[bad])), "impossible second byte");
+            let suffix = if lead<240 { [good,last] } else { [good,last,128] };
+            let all = [lead,..suffix];
+            let raw = option_ok_or(buf.from_octets(all),"UTF-8 bytes")?;
+            let (done,value) = tok.feed(base,waiting,suffix)?;
+            test.equal(value,encoding.text(raw)?);
+            test.equal(tok.decode_text(base,all)?,value);
+            tok.finish(done)?;
+        }
+        for invalid in [128+n%66,245+n%11] {
+            test.expect(is_err(tok.feed(base,tok.decoder(),[invalid])), "invalid start byte");
+        }
+        let count = 1+n%255;
+        test.expect(is_err(tok.train([b"x"],count,1)), "fewer than 256 token IDs");
+        test.expect(is_err(tok.train([b"x"],65536+count,1)), "excess token IDs");
+        test.expect(is_err(tok.train([b"x"],256,0)), "zero minimum count");
+        if n==0 {
+            let too_long = text.repeat("é",524289);
+            let payload = encoding.bytes(too_long);
+            test.expect(is_err(tok.encode(base,payload)) && is_err(tok.encode_text(base,too_long)) &&
+                is_err(tok.spans(base,payload)), "excess input bytes");
+            test.expect(is_err(tok.train([payload[..1048576],b"x"],256,1)), "combined input");
+            test.expect(is_err(tok.decode(base,[0;1048577])), "excess token count");
+        }
+        ok(())
+    })
+}
