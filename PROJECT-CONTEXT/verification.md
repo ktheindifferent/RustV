@@ -1297,7 +1297,12 @@ aligned with `native_algorithms` in `bootstrap/synchronous.rs`.
 Match trait defaults and overrides
 by owner in `tools/contract_coverage.py` when changing emitted methods.
 Run `python3 tools/contracts.py stdlib.streams --measure-stdlib` to
-check the nine stream methods. The runner regression also adds a file
+check the nine stream methods. `test_stream_checked_drain` in
+`tests/contracts/stdlib/streams.rv` records destination calls in a shared
+slot. A bad flush used to advance its revision twice before returning
+an error. Check bypass writes, threshold crossings and explicit flushes
+with `python3 tools/contracts.py stdlib.streams --replay 0 --sdk-coverage`.
+The runner regression also adds a file
 outside the build lists and checks that its bodies appear as unassigned.
 
 The measured `trial_calls` total counts each listed entry once. A trial

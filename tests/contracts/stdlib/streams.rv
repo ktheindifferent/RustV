@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std streams as s;
 use std test;
+use std task;
 use std bytes;
 use std fs;
 use std io;
@@ -112,6 +113,86 @@ fn test_stream_file_adapters() -> result<unit> {
         if n % 2 == 0 { io.commit(stage)?; } else { io.discard(stage)?; }
         test.expect(is_err(writer.write(b"x")) && is_err(writer.flush()), "closed output");
         test.equal(io.read_all(io.open(dst)?,64)?, if n % 2 == 0 { data } else { b"old" });
+        ok(())
+    })
+}
+
+struct ObservedWriter(task.Slot<int> calls);
+impl s.Writer for ObservedWriter {
+    fn write(self, bytes data) -> result<Self> {
+        let revision = task.slot_read(self.calls).revision;
+        test.expect(task.slot_publish(self.calls,revision,bytes.len(data)), "record write");
+        ok(self)
+    }
+    fn flush(self) -> result<Self> {
+        let revision = task.slot_read(self.calls).revision;
+        test.expect(task.slot_publish(self.calls,revision,0), "record flush");
+        ok(self)
+    }
+}
+
+// Public buffered state may have been assembled by a caller. An error
+// reported after a write cannot retract bytes from the destination.
+fn test_stream_checked_drain() -> result<unit> {
+    trials(|n| {
+        let slot: task.Slot<int> = task.slot();
+        let output = ObservedWriter(slot);
+        let size = 2 + draw(n,0)%31;
+        let data = sample_bytes(n,size);
+        let cap = size + 2;
+        for bad in [0,16777217,MAX_INT] {
+            let state = s.BufferedWriter(output,bad,[data],size);
+            test.expect(is_err(state.flush()), "invalid flush capacity");
+            test.equal(task.slot_read(slot).revision,0);
+        }
+        for bad in [0,size-1,size+1,cap,MAX_INT] {
+            let state = s.BufferedWriter(output,cap,[data[..1],data[1..]],bad);
+            test.expect(is_err(state.flush()), "invalid count on flush");
+            test.expect(is_err(state.write(sample_bytes(n,cap))), "invalid count before bypass");
+            test.equal(task.slot_read(slot).revision,0);
+        }
+        let empty = s.BufferedWriter(output,cap,list<bytes>(),1);
+        test.expect(is_err(empty.flush()), "missing pending bytes");
+        let crossing = s.BufferedWriter(output,cap,[data],size+1);
+        test.expect(is_err(crossing.write(b"!")), "invalid count at threshold");
+        test.equal(task.slot_read(slot).revision,0);
+        let valid = s.buffer_writer(output,cap)?.write(data)?.write(b"!")?;
+        test.equal(task.slot_read(slot).revision,0);
+        let done = valid.flush()?;
+        test.equal(done.count,0);
+        test.equal(task.slot_read(slot).revision,2);
+        test.equal(task.slot_read(slot).value,some(0));
+        ok(())
+    })
+}
+
+fn test_stream_read_limits() -> result<unit> {
+    trials(|n| {
+        let size = 1 + n%64;
+        let data = sample_bytes(n,size);
+        let source = s.from_bytes(data);
+        let sink = s.sink();
+        for bad in [0,16777217+size,MAX_INT] {
+            test.expect(is_err(s.read_chunk(source,bad)) && is_err(source.read(bad)), "read request");
+            test.expect(is_err(s.buffer_reader(source,bad)) && is_err(s.buffer_writer(sink,bad)), "capacity");
+            test.expect(is_err(s.BufferedReader(source,bad,b"",0).read(1)), "buffered capacity");
+            test.expect(is_err(s.buffer_reader(source,size)?.read(bad)), "buffered request");
+            test.expect(is_err(s.BufferedWriter(sink,bad,list<bytes>(),0).write(data)), "write capacity");
+        }
+        for cursor in [size+1,MAX_INT] {
+            test.expect(is_err(s.Memory(data,cursor).read(1)), "memory offset");
+            test.expect(is_err(s.BufferedReader(source,size,data,cursor).read(1)), "pending offset");
+        }
+        let zero = s.read_exact(source,0)?;
+        test.equal((zero.0,zero.1.offset),(b"",0));
+        test.expect(is_err(s.read_exact(source,16777216+size)), "oversize exact request");
+        test.equal(s.read_chunk(source,16777216)?.0,data);
+        test.equal(s.buffer_reader(source,16777216)?.read(16777216)?.0,data);
+        let writer = s.buffer_writer(sink,16777216)?.write(data)?;
+        test.equal(s.contents(writer.flush()?.output),data);
+        test.equal(s.contents(sink.write(b"")?),b"");
+        test.expect(is_err(s.read_chunk(OversizeReader(),1)), "oversized chunk");
+        test.expect(is_err(s.pump(OversizeReader(),sink,1)), "oversized transfer");
         ok(())
     })
 }

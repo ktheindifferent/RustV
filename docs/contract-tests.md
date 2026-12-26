@@ -594,7 +594,11 @@ build/contracts/test-lab --verify-checks stdlib.grid stdlib.ranges build/contrac
 The [stream tests](../tests/contracts/stdlib/streams.rv) supply readers that
 return one byte at a time or exceed the requested size. They check
 pending bytes at a buffer threshold and file contents before and after
-a commit or discard. File tests use temporary directories. Generated
+a commit or discard. They also assemble a writer with an invalid capacity
+or a byte count that disagrees with its parts. A shared counter must stay
+at zero when the writer refuses to drain. Reader checks include an offset
+past the end, a 16 MiB request and the first byte over the limit.
+File tests use temporary directories. Generated
 inputs are reproducible. OS-provided values and worker completion
 order can vary, so the corresponding tests
 check the allowed range of results.

@@ -138,31 +138,52 @@ fn buffer_writer<W: Writer>(W output, int capacity) -> result<BufferedWriter<W>>
     ok(BufferedWriter(output, capacity, list<bytes>(), 0))
 }
 
+fn _check_writer(int capacity, int count) -> result<unit> {
+    if capacity == 0 || capacity > 16777216 { return err("invalid write buffer capacity"); }
+    if count >= capacity { return err("invalid buffered byte count"); }
+    ok(())
+}
+
+// Check caller-supplied parts once per drain. Scanning the entire list
+// on each small write would make filling a buffer quadratic.
+fn _pending(list<bytes> parts, int count) -> result<bytes> {
+    let mut left = count;
+    for part in parts {
+        let size = buf.len(part);
+        if size > left { return err("invalid buffered byte count"); }
+        left -= size;
+    }
+    if left != 0 { return err("invalid buffered byte count"); }
+    ok(buf.join(parts, b""))
+}
+
 impl<W: Writer> Writer for BufferedWriter<W> {
     // Buffer bytes up to capacity and forward overflow to the wrapped writer.
     fn write(mut self, bytes data) -> result<Self> {
         let cap = self.capacity;
-        if cap == 0 || cap > 16777216 { return err("invalid write buffer capacity"); }
-        if self.count >= cap { return err("invalid buffered byte count"); }
+        _check_writer(cap, self.count)?;
         let size = buf.len(data);
         if size == 0 { return ok(self); }
         // Drain pending bytes before passing through a large write.
         if size >= cap {
             let mut inner = self.output;
-            if list_len(self.parts) != 0 { inner = inner.write(buf.join(self.parts, b""))?; }
+            let pending = _pending(self.parts, self.count)?;
+            if self.count != 0 { inner = inner.write(pending)?; }
             return buffer_writer(inner.write(data)?, cap);
         }
         push(self.parts, data);
         self.count += size;
         if self.count < cap { return ok(self); }
-        let joined = buf.join(self.parts, b"");
+        let joined = _pending(self.parts, self.count)?;
         buffer_writer(self.output.write(joined)?, cap)
     }
 
     // Drain the pending buffer before flushing the underlying writer.
     fn flush(self) -> result<Self> {
+        _check_writer(self.capacity, self.count)?;
+        let pending = _pending(self.parts, self.count)?;
         let mut inner = self.output;
-        if list_len(self.parts) != 0 { inner = inner.write(buf.join(self.parts, b""))?; }
+        if self.count != 0 { inner = inner.write(pending)?; }
         buffer_writer(inner.flush()?, self.capacity)
     }
 }

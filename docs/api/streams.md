@@ -47,6 +47,8 @@ Read ahead by up to the given capacity for small requests. Large requests can pa
 
 Accumulate small writes until they reach the given threshold, from 1 through 16,777,216 bytes. A large write first drains pending parts and passes through directly. Call `flush()` to write the remainder. Dropping a value discards pending data.
 
+A buffered writer checks its capacity and pending byte count on `write()` and `flush()`. Before sending pending data, it also verifies that the parts contain exactly that many bytes. If these checks fail, the destination receives no write or flush call.
+
 ### `streams.read_exact`
 
 Return precisely the requested number of bytes and the advanced reader. Zero leaves it unchanged. Reads over 16,777,216 bytes and early ends of input return errors.
