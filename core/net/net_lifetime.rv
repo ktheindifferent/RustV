@@ -88,3 +88,31 @@ fn _tcp_buffered(int pending, int limit) -> option<int> {
     if pending == 0 { return none(); }
     some(if pending < limit { pending } else { limit })
 }
+
+eq enum _TcpEnd { Keep, Flush, Shutdown }
+eq enum _TcpWrite { Prefix(int), Payload(int), Flush, Shutdown }
+eq enum _WriteIssue { Transport, Stalled, Overshoot }
+
+// Keep both slices borrowed under one write lock. A missing result means
+// the writer retained a native error. A zero-length part needs no write.
+fn _tcp_output(int prefix, int payload, _TcpEnd finish,
+               mut fn(_TcpWrite) -> option<int> perform) -> result<unit,_WriteIssue> {
+    for part in 0..2 {
+        let size = if part == 0 { prefix } else { payload };
+        let mut offset = 0;
+        while offset < size {
+            let step = if part == 0 { _TcpWrite::Prefix(offset) } else { _TcpWrite::Payload(offset) };
+            let some(n) = perform(step) else { return err(_WriteIssue::Transport); };
+            if n == 0 { return err(_WriteIssue::Stalled); }
+            if n > size - offset { return err(_WriteIssue::Overshoot); }
+            offset += n;
+        }
+    }
+    let last = match finish {
+        _TcpEnd::Keep { return ok(()); }
+        _TcpEnd::Flush { _TcpWrite::Flush }
+        _TcpEnd::Shutdown { _TcpWrite::Shutdown }
+    };
+    if is_none(perform(last)) { return err(_WriteIssue::Transport); }
+    ok(())
+}

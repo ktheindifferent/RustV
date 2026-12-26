@@ -5,7 +5,8 @@ use super::http_stream::{rv__Phase, rv__decoder, rv__listener_feed, rv__reply_he
 use rustv_std::RvList;
 use std::io;
 use std::time::{SystemTime, UNIX_EPOCH};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use crate::net::{write_parts, WriteEnd};
+use tokio::io::AsyncReadExt;
 use tokio::net::TcpStream;
 
 pub struct Input {
@@ -45,7 +46,7 @@ pub async fn read(stream: &mut TcpStream, limit: u64, local: u16) -> io::Result<
         }
         if decoder.p_peer.p_expect {
             decoder.p_peer.p_expect = false;
-            stream.write_all(b"HTTP/1.1 100 Continue\r\n\r\n").await?;
+            write_parts(stream, b"HTTP/1.1 100 Continue\r\n\r\n", &[], WriteEnd::v_Keep).await?;
         }
     }
 }
@@ -75,9 +76,6 @@ pub async fn write(
     )
     .await
     .map_err(io::Error::other)?;
-    stream.write_all(&headers).await?;
-    if !head {
-        stream.write_all(body).await?;
-    }
-    stream.shutdown().await
+    let payload = if head { &[][..] } else { body };
+    write_parts(stream, &headers, payload, WriteEnd::v_Shutdown).await
 }

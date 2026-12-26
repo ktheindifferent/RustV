@@ -149,3 +149,60 @@ fn test_socket_transfer() -> result<unit> {
         ok(())
     })
 }
+
+fn test_tcp_short_writes() -> result<unit> {
+    trials(|n| {
+        let first = n % 19;
+        let second = draw(n,1) % 47;
+        let batch = draw(n,2) % 7 + 1;
+        for finish in [_TcpEnd::Keep, _TcpEnd::Flush, _TcpEnd::Shutdown] {
+            let mut head = 0;
+            let mut body = 0;
+            let mut ended = false;
+            let result = _tcp_output(first,second,finish,|step| {
+                test.equal(ended,false);
+                match step {
+                    _TcpWrite::Prefix(at) {
+                        test.equal(at,head);
+                        test.equal(body,0);
+                        let count = if batch < first-at { batch } else { first-at };
+                        head += count;
+                        some(count)
+                    }
+                    _TcpWrite::Payload(at) {
+                        test.equal(head,first);
+                        test.equal(body,at);
+                        let count = if batch < second-at { batch } else { second-at };
+                        body += count;
+                        some(count)
+                    }
+                    _TcpWrite::Flush | _TcpWrite::Shutdown {
+                        test.equal(head,first);
+                        test.equal(body,second);
+                        test.equal(step==_TcpWrite::Flush,finish==_TcpEnd::Flush);
+                        ended = true;
+                        some(0)
+                    }
+                }
+            });
+            test.equal(result,ok(()));
+            test.equal(head,first);
+            test.equal(body,second);
+            test.equal(ended,finish!=_TcpEnd::Keep);
+        }
+        let mut seen = list<_TcpWrite>();
+        let failed = _tcp_output(2,3,_TcpEnd::Flush,|step| {
+            push(seen,step);
+            if step==_TcpWrite::Payload(1) { return none(); }
+            some(1)
+        });
+        test.equal(failed,err(_WriteIssue::Transport));
+        test.equal(seen,[_TcpWrite::Prefix(0),_TcpWrite::Prefix(1),
+                         _TcpWrite::Payload(0),_TcpWrite::Payload(1)]);
+        test.equal(_tcp_output(0,0,_TcpEnd::Flush,|step| none()),err(_WriteIssue::Transport));
+        test.equal(_tcp_output(1,1,_TcpEnd::Shutdown,|step| some(0)),err(_WriteIssue::Stalled));
+        test.equal(_tcp_output(0,1,_TcpEnd::Keep,|step| some(2)),err(_WriteIssue::Overshoot));
+        test.equal(_tcp_output(~0,0,_TcpEnd::Keep,|step| some(~0)),ok(()));
+        ok(())
+    })
+}

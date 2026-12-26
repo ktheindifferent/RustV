@@ -332,12 +332,8 @@ pub(super) async fn rv_ws_headers(socket: WebSocket) -> Result<String, String> {
 pub(super) async fn rv_ws_handshake(socket: WebSocket, data: String) -> Result<(), String> {
     let opening = socket.opening().await?;
     let mut writer = opening.output.lock().await;
-    writer
-        .stream
-        .write_all(data.as_bytes())
-        .await
-        .map_err(error)?;
-    writer.stream.flush().await.map_err(error)
+    super::write_parts(&mut writer.stream, data.as_bytes(), &[], super::WriteEnd::v_Flush)
+        .await.map_err(error)
 }
 
 pub(super) async fn rv_ws_validate(response: String, expected: String) -> Result<(), String> {

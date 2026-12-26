@@ -173,17 +173,13 @@ pub(super) async fn rv_transmit(
         .inner
         .wait(ms, |socket| async move {
             let mut output = socket.output.lock().await;
-            if !prefix.is_empty() {
-                output.write_all(&prefix).await.map_err(error)?;
-            }
-            match data {
-                Some(payload) => {
-                    output.write_all(&payload).await.map_err(error)?;
-                    if socket.secure { output.flush().await.map_err(error)?; }
-                    Ok(())
-                }
-                None => output.shutdown().await.map_err(error),
-            }
+            let end = match &data {
+                None => WriteEnd::v_Shutdown,
+                Some(_) if socket.secure => WriteEnd::v_Flush,
+                Some(_) => WriteEnd::v_Keep,
+            };
+            write_parts(&mut **output, &prefix, data.as_deref().unwrap_or_default(), end)
+                .await.map_err(error)
         })
         .await?;
     Ok(result.is_some())

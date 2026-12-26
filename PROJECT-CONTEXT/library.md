@@ -1562,6 +1562,8 @@ without using the SDK frame encoder. Run
 `python3 tools/contracts.py stdlib.websocket stdlib.websocket_io --sdk-coverage --stage 2`
 to measure both paths.
 
+`_tcp_output` in `core/net/net_lifetime.rv` drains prefix and payload in order before any flush or shutdown. TCP frames, WebSocket upgrades, HTTP requests, interim replies and final responses share this loop. `stdlib/modules/net/net_output.rs` borrows both slices and keeps the original I/O error. WebSocket data frames use `_ws_output` because they also need to resume pending replies across cancellation. Check `python3 tools/contracts.py stdlib.net_lifetime` and the native short writer test.
+
 The TCP read half owns a queue of incomplete bytes. `core/net/net_lifetime.rv` requests at most 8 KiB of missing input at a time. `_tcp_message` inspects the prefix before it asks to consume anything. `stdlib/modules/net/net_host.rs` keeps both steps under one lock and deadline. Use named `RvAction` implementations on `Input` and `Fill` for these nested reads. Implicitly captured borrows on two async closures can prevent the backend from proving `Send` when a user calls either reader from `task.submit`. Run `python3 tools/contracts.py stdlib.net_lifetime stdlib.net --stage 2`. A raw read consumes the queue first. `tests/programs/network/net.rv` interrupts headers and payloads and retries the same stream.
 
 ## Files

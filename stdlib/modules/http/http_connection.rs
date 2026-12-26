@@ -15,7 +15,7 @@ use std::{
     time::Duration,
 };
 use tokio::{
-    io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf},
+    io::{AsyncRead, AsyncReadExt, AsyncWrite, ReadBuf},
     net::TcpStream,
     time::{timeout, Instant},
 };
@@ -160,9 +160,7 @@ async fn read(socket: &mut Connection) -> Result<Arc<[u8]>, String> {
 }
 
 async fn send(socket: &mut Connection, wire: &Wire) -> std::io::Result<()> {
-    socket.write_all(&wire.p_head).await?;
-    socket.write_all(&wire.p_body).await?;
-    socket.flush().await
+    crate::net::write_parts(socket, &wire.p_head, &wire.p_body, crate::net::WriteEnd::v_Flush).await
 }
 
 // The RustV client chooses when an idle request may be replayed.
@@ -297,7 +295,7 @@ impl RvAction<(BodyStep,), Result<BodyState, String>> for Incoming {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tokio::io::duplex;
+    use tokio::io::{duplex, AsyncWriteExt};
 
     #[test]
     fn cancelled_read_preserves_a_split_chunk_header() {

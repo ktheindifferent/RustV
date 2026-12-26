@@ -1854,6 +1854,12 @@ Replay `2` to start three tasks for each of TCP accept, TCP read
 and UDP receive on loopback. Each task signals readiness before it
 waits. Closing one handle must release only that group, each with
 the error `socket closed`. The TCP peer stays open throughout.
+The [socket write tests](../tests/contracts/stdlib/net_lifetime.rv)
+split both headers and payloads into short writes. They check that a stalled
+or failed write stops immediately and that flush or shutdown follows the
+last byte. A native writer that accepts one byte at a time checks the
+original operating system error survives a partial write.
+
 The [read tests](../tests/contracts/stdlib/net_lifetime.rv) also simulate
 short reads, early EOF and a read interrupted between the header and
 payload. Run `python3 tests/library/net.py` for a loopback retry of an

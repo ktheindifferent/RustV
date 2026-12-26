@@ -5,11 +5,15 @@ use crate::error::Error;
 use rustv_std::RvList;
 use std::{future::Future, net::SocketAddr, sync::Arc, time::Duration};
 use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
+    io::AsyncReadExt,
     net::{lookup_host, TcpListener, TcpStream, UdpSocket},
     sync::Mutex,
     time::timeout,
 };
+
+#[path = "net/net_output.rs"]
+mod output;
+pub(crate) use output::{write_parts, End as WriteEnd};
 
 #[path = "net/net_websocket.rs"]
 mod websocket;
