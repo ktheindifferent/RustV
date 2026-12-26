@@ -583,6 +583,13 @@ Keep the grid generator in `tests/contracts/stdlib/qr.rv` independent of
 with integer ratios. Vary both perspective coefficients and compare
 the raw bytes, including payloads outside UTF-8.
 
+Run `python3 tools/contracts.py stdlib.raster_hdr --stage 2 --from-input 0 --cases 2048 --sdk-coverage --timeout 2400`.
+Keep two distinct scanlines in `test_radiance_legacy_axes`. Each low
+repeat byte pairs with all eight orientations. Check that a literal
+resets the shift and a new row has no previous pixel. In
+`test_radiance_plane_packets`, 128 is a literal count and 255 encodes
+127 repeats. See `core/raster/raster_hdr.rv`.
+
 Run `python3 tools/contracts.py stdlib.raster_pnm stdlib.raster_tga --stage 1 --cases 256 --seed 857545 --sdk-coverage --timeout 1200`.
 Construct black and white samples independently of `_luma`, include
 padding bits set on input and require zero padding on output. For TGA,

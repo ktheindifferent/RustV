@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std bytes;
+use std encoding;
 use std raster;
 use std test;
 
@@ -29,5 +30,117 @@ fn test_radiance() -> result<unit> {
             test.expect(a <= b + 1 && b <= a + 1,"shared exponent");
         }
         ok(())
+    })
+}
+
+fn radiance_bytes(list<int> octets) -> result<bytes> {
+    option_ok_or(bytes.from_octets(octets),"invalid reference RGBE byte")
+}
+
+fn radiance_error(bytes file, text expected) -> result<unit> {
+    let err(reason) = raster.decode_as(file,"hdr") else { return err("accepted " + expected); };
+    test.equal(reason,expected);
+    ok(())
+}
+
+fn test_radiance_legacy_axes() -> result<unit> {
+    trials(|n| {
+        let low = n%256;
+        let span = 259 + low;
+        let rows = n/256%2 == 0;
+        let left = n/512%2 == 1;
+        let up = n/1024%2 == 1;
+        let w = if rows { span } else { 2 };
+        let h = if rows { 2 } else { span };
+        let horizontal = (if left { "-X " } else { "+X " }) + int_text(w);
+        let vertical = (if up { "+Y " } else { "-Y " }) + int_text(h);
+        let axis = if rows { vertical + " " + horizontal } else { horizontal + " " + vertical };
+        let head = encoding.bytes("#?RGBE\n\n" + axis + "\n");
+
+        // Two markers encode low + 256 copies. A literal resets the shift.
+        let copies = radiance_bytes([1,1,1,low,1,1,1,1])?;
+        let red = hex"80000081";
+        let blue = hex"00008081";
+        let green = hex"00800081";
+        let yellow = hex"80800081";
+        let one = hex"01010101";
+        let file = bytes.join([head,red,copies,blue,one,green,copies,yellow,one],b"");
+        let frame = raster.decode(file)?;
+        test.equal((image_width(frame),image_height(frame)),(w,h));
+        let mut pixels = list<int>();
+        for y in 0..h {
+            for x in 0..w {
+                let u = if left { w-1-x } else { x };
+                let v = if up { h-1-y } else { y };
+                let first = if rows { v == 0 } else { u == 0 };
+                let tail = if rows { u >= span-2 } else { v >= span-2 };
+                if first { push(pixels,if tail { 0x0000ffff } else { 0xff0000ff }); }
+                else { push(pixels,if tail { 0xffff00ff } else { 0x00ff00ff }); }
+            }
+        }
+        test.equal(image_bytes(frame),image_bytes(image_from_pixels(w,h,pixels)?));
+        let extra = hex"01010102";
+        radiance_error(bytes.join([head,red,copies,blue,extra],b""),"Radiance repeat exceeds row")?;
+        radiance_error(bytes.join([head,red,copies,blue,one,one],b""),"invalid Radiance repeat")?;
+        radiance_error(bytes.join([head,red,copies,blue,one,green,copies,yellow],b""),"truncated Radiance pixel")
+    })
+}
+
+fn test_radiance_plane_packets() -> result<unit> {
+    trials(|n| {
+        let width = 8 + n%121;
+        let count = 1 + draw(n,1)%(width-1);
+        let head = encoding.bytes(f"#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1 +X {width}\n");
+        let marker = radiance_bytes([2,2,0,width])?;
+        // 128 is a literal count. Runs can hold at most 127 samples.
+        let mut red = [width];
+        let mut pixels = list<int>();
+        for i in 0..width {
+            let k = (i + n%3)%3;
+            push(red,[0,64,128][k]);
+            let r = [0,128,255][k];
+            let g = if i < count { 255 } else { 0 };
+            let b = if i == width-1 { 128 } else { 0 };
+            push(pixels,(r<<24) | (g<<16) | (b<<8) | 255);
+        }
+        let literal = radiance_bytes(red)?;
+        let green = radiance_bytes([128+count,128,128+width-count,0])?;
+        let blue = radiance_bytes([128+width-1,0,129,64])?;
+        let exponents = radiance_bytes([128+width-1,129,129,129])?;
+        let prefix = bytes.join([head,marker,literal,green,blue],b"");
+        let file = bytes.concat(prefix,exponents);
+        let expected = image_from_pixels(width,1,pixels)?;
+        test.equal(image_bytes(raster.decode_as(file,"hdr")?),image_bytes(expected));
+        test.equal(image_bytes(raster.decode(file)?),image_bytes(expected));
+        let first = radiance_bytes([128+width-1,129])?;
+        for bad in [hex"00",hex"81",hex"8281",hex"01",hex"028181"] {
+            radiance_error(bytes.join([prefix,first,bad],b""),"invalid Radiance packet")?;
+        }
+        let wrong = radiance_bytes([2,2,0,width-1])?;
+        radiance_error(bytes.concat(head,wrong),"Radiance row width mismatch")
+    })
+}
+
+fn test_radiance_headers() -> result<unit> {
+    trials(|n| {
+        let w = 8 + n%121;
+        let head = b"#?RGBE\n";
+        let resolution = encoding.bytes(f"\n-Y 1 +X {w}\n");
+        let blank = bytes.concat(head,b"\n");
+        radiance_error(bytes.concat(b"#?INVALID\n",resolution),"invalid Radiance header")?;
+        radiance_error(bytes.concat(head,b"FORMAT=32-bit_rle_xyze\n"),"unsupported Radiance format")?;
+        radiance_error(bytes.concat(head,b"EXPOSURE=1\n"),"missing Radiance resolution")?;
+        for axis in [f"+G {w}",f"+X{w}",f"X {w}",f"-Z {w}"] {
+            radiance_error(bytes.concat(blank,encoding.bytes("-Y 1 " + axis + "\n")),"invalid Radiance axis")?;
+        }
+        for axis in [f"-Y 1 +Y {w}",f"+X {w} -X 1",f"-Y 1 +X {w} extra"] {
+            radiance_error(bytes.concat(blank,encoding.bytes(axis + "\n")),"invalid Radiance resolution")?;
+        }
+        let rows = bytes.concat(head,resolution);
+        for tail in [b"",hex"80",hex"8000",hex"800000"] {
+            radiance_error(bytes.concat(rows,tail),"truncated Radiance rows")?;
+        }
+        let zeros = hex"010101000101010001010100";
+        radiance_error(bytes.join([rows,hex"80000081",zeros,hex"01010100"],b""),"invalid Radiance repeat")
     })
 }

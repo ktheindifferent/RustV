@@ -2875,6 +2875,12 @@ before any large allocation.
 python3 tools/contracts.py stdlib.raster stdlib.raster_png stdlib.raster_qoi --stage 2 --seed 44756 --cases 256 --sdk-coverage --timeout 1200
 ```
 
+Run `python3 tools/contracts.py stdlib.raster_hdr --stage 2 --from-input 0 --cases 2048`
+to check both Radiance RGBE encodings. The [HDR tests](../tests/contracts/stdlib/raster_hdr.rv)
+build their own rows and compare the entire RGBA image in both axis
+orders and all four directions. They check short packets, repeat counts
+that cross the end of a row and malformed resolution lines.
+
 Run `python3 tools/contracts.py stdlib.raster stdlib.raster_jpeg stdlib.raster_png stdlib.raster_qoi stdlib.raster_svg_input --stage 2 --cases 192 --seed 1292137 --sdk-coverage --timeout 1200 --report build/contracts/raster-review.json`.
 Use `build/contracts/test-lab --verify-checks stdlib.raster build/contracts/raster-review.json`
 to review all 16 raster functions. The [pixel tests](../tests/contracts/stdlib/raster.rv)
