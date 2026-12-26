@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // A container owns values of a single concrete RustV type. Reuse its
 // existing storage for iteration and construct each typed child once.
-use crate::{RvArray, RvBox, RvMap, RvSet};
+use rustv_std::{RvArray, RvBox, RvMap, RvSet};
 use std::{collections::BTreeMap, sync::Arc};
 
 fn sequence<'a, T: Pack + 'a>(values: impl Iterator<Item = &'a T>) -> Written {
@@ -35,14 +35,14 @@ impl<T: Unpack> Unpack for RvList<T> {
 
 impl<T: Pack> Pack for RvBox<T> {
     fn pack(&self) -> Written {
-        self.0.pack()
+        self.as_ref().pack()
     }
 }
 
 impl<T: Unpack> Unpack for RvBox<T> {
     fn unpack(input: Reader) -> Decoded<Self> {
         let (item, end) = T::unpack(input)?;
-        Ok((Self(Arc::new(item)), end))
+        Ok((Self::new(item), end))
     }
 }
 
@@ -68,14 +68,15 @@ impl<T: Unpack, const N: usize> Unpack for RvArray<T, N> {
 
 impl<T: Pack + Ord> Pack for RvSet<T> {
     fn pack(&self) -> Written {
-        sequence(self.0.iter())
+        sequence(self.as_set().iter())
     }
 }
 
 impl<T: Unpack + Ord> Unpack for RvSet<T> {
     fn unpack(input: Reader) -> Decoded<Self> {
         let (items, end) = list(input)?;
-        Ok((Self(Arc::new(items.into_iter().collect())), end))
+        let unique = items.into_iter().collect::<std::collections::BTreeSet<_>>();
+        Ok((Self::from(unique), end))
     }
 }
 
@@ -128,7 +129,7 @@ impl<K: Ord + Unpack, V: Unpack> Unpack for RvMap<K, V> {
                 Err(report) => (report, false),
             }
         })?;
-        Ok((Self(Arc::new(map)), end))
+        Ok((Self::from(map), end))
     }
 }
 

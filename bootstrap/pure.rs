@@ -10,7 +10,7 @@ pub async fn rv_hash_code<T: RvHash>(value: T) -> u64 {
 }
 
 pub async fn rv_box<T>(value: T) -> RvBox<T> {
-    RvBox(Arc::new(value))
+    RvBox::new(value)
 }
 
 pub async fn rv_unbox<T: Clone>(value: RvBox<T>) -> T {

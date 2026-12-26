@@ -9,7 +9,10 @@ mod syntax {
     use rustv_std::prelude::*;
 
     mod host {
+        #[cfg(feature = "serde-records")]
         include!("json/record_values.rs");
+        #[cfg(not(feature = "serde-records"))]
+        include!("toml_binding.rs");
         include!("toml_host.rs");
     }
 

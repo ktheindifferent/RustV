@@ -1,23 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Included by json.rs in native and compiled WebAssembly runtimes.
 
-#[cfg(target_family = "wasm")]
+#[cfg(not(feature = "serde-records"))]
 use self::record::{source as typed, tree as typed_tree, Unpack as Decode};
-#[cfg(not(target_family = "wasm"))]
+#[cfg(feature = "serde-records")]
 use serde::de::DeserializeOwned as Decode;
 
-#[cfg(not(target_family = "wasm"))]
+#[cfg(feature = "serde-records")]
 #[path = "json_input.rs"]
 mod input;
 #[cfg(feature = "full")]
 pub(crate) use input::read_pages;
 
-#[cfg(not(target_family = "wasm"))]
-fn typed<T: Decode>(
-    value: &mut Option<T>,
-    src: syntax::rv__Source,
-    at: u64,
-) -> syntax::rv__Read {
+#[cfg(feature = "serde-records")]
+fn typed<T: Decode>(value: &mut Option<T>, src: syntax::rv__Source, at: u64) -> syntax::rv__Read {
     let mut reader = input::Reader::new(src, at);
     match events::read(&mut reader) {
         Ok(item) => {
@@ -69,9 +65,7 @@ pub async fn rv_decode<T: Decode>(text: String) -> Result<T, String> {
     Ok(item.expect("successful JSON read"))
 }
 
-pub async fn rv_decode_bytes<T: Decode>(
-    bytes: std::sync::Arc<[u8]>,
-) -> Result<T, String> {
+pub async fn rv_decode_bytes<T: Decode>(bytes: std::sync::Arc<[u8]>) -> Result<T, String> {
     read_bytes(bytes)
 }
 
@@ -82,17 +76,17 @@ fn read_bytes<T: Decode>(bytes: std::sync::Arc<[u8]>) -> Result<T, String> {
 }
 
 // Synchronous entry points for native callers with Serde records.
-#[cfg(not(target_family = "wasm"))]
+#[cfg(feature = "serde-records")]
 #[doc(hidden)]
 pub fn read_message<T: Decode>(bytes: &[u8]) -> Result<T, String> {
     read_bytes(std::sync::Arc::from(bytes))
 }
 
-#[cfg(not(target_family = "wasm"))]
+#[cfg(feature = "serde-records")]
 #[path = "json_output.rs"]
 mod output;
 
-#[cfg(not(target_family = "wasm"))]
+#[cfg(feature = "serde-records")]
 #[doc(hidden)]
 pub fn write_message<T: serde::Serialize>(
     target: &mut dyn std::io::Write,
@@ -109,15 +103,12 @@ pub async fn rv_pointer_parts(pointer: String) -> Result<super::RvList<String>, 
     syntax::rv_pointer_parts(pointer).map(|parts| super::RvList::from_shared(parts.into_shared()))
 }
 
-#[cfg(not(target_family = "wasm"))]
+#[cfg(feature = "serde-records")]
 #[path = "json_tree.rs"]
 mod tree;
 
-#[cfg(not(target_family = "wasm"))]
-fn typed_tree<T: Decode>(
-    target: &mut Option<T>,
-    item: Value,
-) -> syntax::rv__Read {
+#[cfg(feature = "serde-records")]
+fn typed_tree<T: Decode>(target: &mut Option<T>, item: Value) -> syntax::rv__Read {
     match events::read(tree::Tree(&item)) {
         Ok(value) => {
             *target = Some(value);
@@ -138,11 +129,10 @@ pub async fn rv_from_value<T: Decode>(value: Value) -> Result<T, String> {
     Ok(item.expect("successful JSON conversion"))
 }
 
-pub async fn rv_decode_at<T: Decode>(
-    value: Value,
-    pointer: String,
-) -> Result<T, String> {
+pub async fn rv_decode_at<T: Decode>(value: Value, pointer: String) -> Result<T, String> {
     let mut item = None;
-    bind_at(value, pointer, &mut |selected| typed_tree(&mut item, selected))?;
+    bind_at(value, pointer, &mut |selected| {
+        typed_tree(&mut item, selected)
+    })?;
     Ok(item.expect("successful JSON selection"))
 }

@@ -131,7 +131,8 @@ def test(folder):
     source.write_text(CLIENT, encoding="utf-8")
     data = "".join(path + "\n" for path, _ in samples).encode()
     for driver in STAGES:
-        for client in [ROOT / "tests/programs/formats/toml_document.rv", ROOT / "tests/programs/formats/toml_queries.rv"]:
+        for name in ("toml_document", "toml_queries", "toml_records"):
+            client = ROOT / f"tests/programs/formats/{name}.rv"
             subprocess.run([driver, "build", client, "-o", program], check=True, timeout=180)
             subprocess.run([program], check=True, timeout=30)
         subprocess.run([driver, "build", source, "-o", program], check=True, timeout=180)

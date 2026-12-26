@@ -1,9 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copies and active iterators keep their original tree. A no-op edit on
 // shared storage should not copy the whole tree just to report false.
+impl<T: Ord> From<std::collections::BTreeSet<T>> for RvSet<T> {
+    fn from(values: std::collections::BTreeSet<T>) -> Self {
+        Self(Arc::new(values))
+    }
+}
+
 impl<T: Ord> RvSet<T> {
     pub fn new() -> Self {
         Self(Arc::default())
+    }
+
+    pub fn as_set(&self) -> &std::collections::BTreeSet<T> {
+        &self.0
     }
 
     pub fn clear(&mut self) {

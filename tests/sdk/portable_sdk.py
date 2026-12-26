@@ -102,7 +102,8 @@ def check_profile(driver, packs, work, env):
         if "data-libs" in lines:
             assert list((pack / "stdlib-deps").glob("libserde_json-*.rlib")), pack
         else:
-            excluded.extend(["serde_json", "zmij"])
+            excluded.extend(["serde", "serde_core", "serde_derive", "serde_json", "zmij"])
+            assert not list((pack / "stdlib-deps").glob("*serde_derive-*")), pack
         if "headless" in lines:
             headless.append(pack)
         for crate in excluded:
@@ -185,7 +186,9 @@ def check_pack(sdk, pack, driver, work):
     target = next(line.split()[1] for line in lines if line.startswith("target: "))
     select = ["--target", target] if pack != sdk else []
     program = work / ("app.exe" if "-windows-" in target else "app")
-    for case in ("programs/text/byte_runs.rv", "programs/text/regex_time.rv", "programs/formats/crypto.rv", "programs/runtime/process.rv"):
+    for case in ("programs/text/byte_runs.rv", "programs/text/regex_time.rv",
+                 "programs/formats/crypto.rv", "programs/runtime/process.rv",
+                 "programs/types/typed_json.rv", "programs/formats/toml_records.rv"):
         subprocess.run([driver, "build", *select, ROOT / "tests" / case, "-o", program],
                        cwd=work, check=True, timeout=120)
         check_target(program, target)

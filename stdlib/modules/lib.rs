@@ -6,6 +6,7 @@ mod native_core {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/native_core.rs"));
 }
 
+#[cfg(feature = "serde-records")]
 pub use serde;
 pub mod cli;
 pub mod algorithms;

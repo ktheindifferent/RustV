@@ -393,7 +393,11 @@ archives.
 All six 0.0.8 release kits include precompiled data libraries. Older
 0.0.3 kits require a rebuild to add them. Check for a `data-libs` line
 in the target's `sdk.version`.
-Custom 0.1.0 kits include `serde_json` only with `--data-libs`. Add that option when rebuilding a kit for a Rust host that imports `serde_json` or exchanges its values with `json.Value`. RustV programs can use [the JSON module](api/json.md) in either profile. The builder
+Custom 0.1.0 kits use the RustV record reader and writer by default.
+Add `--data-libs` if a Rust host imports `serde` or `serde_json`, exchanges
+`serde_json::Value` with `json.Value`, or needs the Serde traits on generated
+records. Rebuild generated Rust code with the matching SDK. RustV programs
+can use [the JSON module](api/json.md) in either profile. The builder
 resolves features once with all selected packages. This option works
 with one or more targets. Custom builds can still select
 `--release-packages` independently.

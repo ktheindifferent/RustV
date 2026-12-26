@@ -52,7 +52,7 @@ pub async fn rv_write_bytes(path: String, data: Arc<[u8]>) {
 }
 
 include!("value_types.rs");
-#[cfg(feature = "shared-runtime")]
+#[cfg(feature = "serde-records")]
 include!("map_serde.rs");
 include!("collections.rs");
 include!("sets.rs");

@@ -2,8 +2,9 @@
 //! Connect the RustV typed reader and ordered writer to generated field
 //! types. The cursor owns delimiters, key policy, positions and numeric
 //! widths. Callbacks move a completed value into its destination.
-use super::{syntax as rv, values::rv__Record as Item, Node, Value};
-use crate::RvList;
+pub(crate) use super::values::rv__Record as Item;
+use super::{syntax as rv, Node, Value};
+use rustv_std::RvList;
 use std::path::PathBuf;
 
 pub type Layout = rv::rv__BindLayout;
@@ -66,7 +67,9 @@ fn complete(end: End) -> rv::rv__Read {
     }
 }
 
-pub struct Reader(rv::rv__Binding);
+// A typed TOML tree can contain non-finite numbers until a field
+// explicitly requests the dynamic JSON view.
+pub struct Reader(rv::rv__Binding, bool);
 
 pub struct Fields {
     layout: &'static Layout,
@@ -123,7 +126,7 @@ impl Reader {
     ) -> Result<Fields, rv::rv__Read> {
         let named = rv::rv__bind_shape(self.0.clone()) == u64::from(b'{');
         let report = rv::rv__bind_fields(self.0, layout.clone(), |slot, input| {
-            complete(bind(slot, Self(input)))
+            complete(bind(slot, Self(input, self.1)))
         });
         Ok(Fields {
             layout,
@@ -139,13 +142,13 @@ impl Reader {
 
     fn entries(self, bind: &mut dyn FnMut(bool, bool, Self) -> (rv::rv__Read, bool)) -> End {
         status(rv::rv__bind_entries(self.0, |key, named, input| {
-            bind(key, named, Self(input))
+            bind(key, named, Self(input, self.1))
         }))
     }
 
     fn outcome(self, bind: &mut dyn FnMut(bool, Self) -> End) -> End {
         status(rv::rv__bind_result(self.0, |ok, input| {
-            complete(bind(ok, Self(input)))
+            complete(bind(ok, Self(input, self.1)))
         }))
     }
 
@@ -155,7 +158,7 @@ impl Reader {
             expected.to_owned(),
             false,
             limit,
-            |_, i, _, input| complete(bind(i, Self(input))),
+            |_, i, _, input| complete(bind(i, Self(input, self.1))),
         ))
     }
 }
@@ -165,11 +168,20 @@ pub(super) fn source<T: Unpack>(
     src: rv::rv__Source,
     at: u64,
 ) -> rv::rv__Read {
-    complete(Reader(rv::rv__bind_source(src, at)).slot(value))
+    complete(Reader(rv::rv__bind_source(src, at), false).slot(value))
 }
 
 pub(super) fn tree<T: Unpack>(value: &mut Option<T>, item: Value) -> rv::rv__Read {
-    complete(Reader(rv::rv__bind_tree(item)).slot(value))
+    complete(Reader(rv::rv__bind_tree(item), false).slot(value))
+}
+
+#[cfg(not(target_family = "wasm"))]
+pub(crate) fn from_toml<T: Unpack>(tree: Value) -> Result<T, String> {
+    let mut value = None;
+    rv::rv_from_value(tree, |item| {
+        complete(Reader(rv::rv__bind_tree(item), true).slot(&mut value))
+    })?;
+    Ok(value.expect("successful TOML conversion"))
 }
 
 macro_rules! integer {
@@ -305,8 +317,17 @@ impl Pack for Value {
 
 impl Unpack for Value {
     fn unpack(input: Reader) -> Decoded<Self> {
-        input.atom("value")
+        let toml = input.1;
+        let (value, end) = input.atom("value")?;
+        Ok((
+            if toml {
+                rv::rv__bind_toml_value(value)
+            } else {
+                value
+            },
+            end,
+        ))
     }
 }
 
-include!("browser_collections.rs");
+include!("record_collections.rs");

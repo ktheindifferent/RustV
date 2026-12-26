@@ -117,9 +117,9 @@ fn test_compiler_record_reader() -> result<unit> {
     })
 }
 
-// Browser records bind the same names to the same slots without
+// Direct records bind the same names to the same slots without
 // requiring native visitor implementations in the target library.
-fn test_compiler_browser_records() -> result<unit> {
+fn test_compiler_direct_records() -> result<unit> {
     trials(|n| {
         let tag = "Entry" + int_text(n);
         let policy = n%2 == 0;
@@ -128,19 +128,21 @@ fn test_compiler_browser_records() -> result<unit> {
         let declaration = "<"+text_join(bounds,",")+">";
         let applied = "<"+text_join(names,",")+">";
         let extra = " where rv_T: rustv_modules::json::Record";
-        test.equal(browser_bounds(names,bounds),extra);
-        test.equal(browser_bounds(names,[]),"");
+        test.equal(direct_bounds(names,bounds),extra);
+        test.equal(direct_bounds(names,[]),"");
         let fields = [RecordInput("count",["\"count\"","\"old\""],""),
                       RecordInput("note",["\"note\""],"missing_note")];
-        let input = browser_reader(tag,applied,names,bounds,fields,policy);
+        let input = direct_reader(tag,applied,names,bounds,fields,policy);
         let source = render_record_reader(tag,applied,names,bounds,fields,policy);
-        test.expect(text_contains(source,input),"browser reader present");
+        test.expect(text_contains(source,input),"direct reader present");
+        test.expect(text_contains(input,"__rustv_record! { direct const"),"direct adapter");
+        test.expect(text_contains(source,"__rustv_record! { serde const"),"host adapter");
         test.expect(text_contains(input,"impl"+declaration+" record::Unpack for rv_"+tag+applied+extra),"bound");
         let strict = if policy { "true" } else { "false" };
         test.expect(text_contains(input,"&[(\"count\",0),(\"old\",0),(\"note\",1)],"+strict),"aliases");
         test.expect(text_contains(input,"end.required(0,p_count)?"),"required field");
         test.expect(text_contains(input,"p_note.unwrap_or_else(missing_note)"),"defaulted field");
-        let output = browser_writer(tag,declaration,applied,names,bounds,[("count",false),("note",policy)]);
+        let output = direct_writer(tag,declaration,applied,names,bounds,[("count",false),("note",policy)]);
         test.equal(text_contains(output,"self.p_note.is_some()"),policy);
         test.expect(!text_contains(output,"serde") && !text_contains(input,"serde"),"native-only protocol");
         test.expect(text_contains(output,"row.field(\"count\",&self.p_count)?;"),"current name");

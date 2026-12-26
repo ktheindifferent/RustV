@@ -26,7 +26,7 @@ host fn flag_node(bool bit) -> json.Value;
 host fn unsigned_node(int n) -> json.Value;
 // Store a negative integer in the signed JSON representation.
 host fn negative_node(i64 n) -> json.Value;
-// Construct a JSON number node from a checked finite double.
+// Store a double. The typed TOML reader also accepts infinities and NaNs.
 host fn real_node(f64 n) -> json.Value;
 // Store a text value in a dynamic JSON node.
 host fn text_node(text s) -> json.Value;
@@ -35,14 +35,15 @@ host fn array_node(list<json.Value> items) -> json.Value;
 // Assemble a JSON object from its field map.
 host fn object_node(map<text, json.Value> fields) -> json.Value;
 
-// Build a numeric node for finite values and a null node otherwise.
-fn _real_node(f64 n) -> json.Value {
-    if math.finite64(n) { real_node(n) } else { null_node() }
+// Keep special TOML numbers until the target type is known. The
+// public dynamic views in either format represent them as null.
+fn _real_node(f64 n, bool typed) -> json.Value {
+    if typed || math.finite64(n) { real_node(n) } else { null_node() }
 }
 
 // Completed siblings occupy one contiguous range. On closing a
 // container, replace that range with the finished node.
-fn _dynamic_value(_Record root) -> json.Value {
+fn _dynamic_value(_Record root, bool typed) -> json.Value {
     let mut stack = [_Frame::Item(root)];
     let mut done = list<json.Value>();
     while let some(frame) = list_pop(stack) {
@@ -86,8 +87,8 @@ fn _dynamic_value(_Record root) -> json.Value {
                 if n < 0i64 { negative_node(n) } else { unsigned_node(math.i64_bits(n)) }
             }
             _Record::String(s) { text_node(s) }
-            _Record::Real(n) { _real_node(n) }
-            _Record::Single(n) { _real_node(math.widen(n)) }
+            _Record::Real(n) { _real_node(n,typed) }
+            _Record::Single(n) { _real_node(math.widen(n),typed) }
             _Record::Array(items) {
                 push(stack, _Frame::Array(items, 0));
                 continue;

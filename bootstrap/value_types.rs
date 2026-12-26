@@ -8,6 +8,18 @@ pub struct RvList<T>(Arc<Vec<T>>);
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct RvBox<T>(Arc<T>);
 
+impl<T> RvBox<T> {
+    pub fn new(value: T) -> Self {
+        Self(Arc::new(value))
+    }
+}
+
+impl<T> AsRef<T> for RvBox<T> {
+    fn as_ref(&self) -> &T {
+        &self.0
+    }
+}
+
 // Both lists and ordered sets serialize as sequences.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct RvSet<T: Ord>(Arc<std::collections::BTreeSet<T>>);

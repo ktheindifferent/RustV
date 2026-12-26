@@ -129,7 +129,9 @@ fn _bind_number(Value value, bool single) -> result<f64> {
             ok(if single { math.widen(math.from_i64(n)) } else { math.real_i64(n) })
         }
         _Node::Real(n) {
-            if single { return ok(math.widen(_json_narrow(n)?)); }
+            // Only an internal typed TOML tree can contain an explicit
+            // infinity or NaN. Finite values must still fit the target.
+            if single && math.finite64(n) { return ok(math.widen(_json_narrow(n)?)); }
             ok(n)
         }
         _ { err("expected number") }
@@ -195,4 +197,25 @@ fn _bind_shape(_Binding item) -> int {
         _Node::Object(_) { 123 }
         _ { 0 }
     }
+}
+
+
+// A TOML field bound to json.Value uses the dynamic view even if
+// other fields in the same record request native floating types.
+fn _bind_toml_value(Value value) -> Value {
+    match value.node {
+        _Node::Real(n) { if !math.finite64(n) { return Value(_Node::Null); } }
+        _Node::Array(items) {
+            let mut result = list<Value>();
+            for item in items { push(result,_bind_toml_value(item)); }
+            return Value(_Node::Array(result));
+        }
+        _Node::Object(fields) {
+            let mut result = map<text,Value>();
+            for key,item in fields { put(result,key,_bind_toml_value(item)); }
+            return Value(_Node::Object(result));
+        }
+        _ {}
+    }
+    value
 }

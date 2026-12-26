@@ -291,10 +291,13 @@ floats intact until the destination type is known. Arrays use their own
 numeric index to avoid constructing and comparing text keys. `toml.parse` and `json.value` use the same iterative
 `_dynamic_value` conversion in `core/runtime/record_values.rv`. The host
 constructors in `stdlib/modules/json/record_nodes.rs` share scanner storage.
-Only typed TOML functions in `core/toml/toml_records.rv` use
-`core/runtime/record_adapter.rv`. Its implementation
-in `stdlib/modules/json/record_values.rs` uses the compiler's generated record visitors
-and reuses field paths from `json_events.rs`. The browser exposes
+Typed TOML functions in `core/toml/toml_records.rv` use the generic boundary
+in `core/runtime/record_adapter.rv`. Hosts with `serde-records` use
+`stdlib/modules/json/record_values.rs` and `json_events.rs`. In base portable
+kits `stdlib/modules/toml_binding.rs` moves the generated record fields between
+the two formats. The typed tree keeps infinities and NaNs until
+`core/json/json_binding.rv` projects a dynamic field to JSON. Run
+`python3 tests/sdk/portable_sdk.py build/base-kit` for the direct path. The browser exposes
 dynamic values, documents and edits. Rust import still needs `toml` 1.x.
 The SDK lock no longer includes `toml_edit`, `nom` or `cexpr`.
 

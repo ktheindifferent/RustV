@@ -8,21 +8,21 @@ mod values {
     use rustv_std::prelude::*;
 
     mod host {
-        #[cfg(not(target_family = "wasm"))]
+        #[cfg(feature = "serde-records")]
         include!("record_values.rs");
 
-        #[cfg(target_family = "wasm")]
+        #[cfg(not(feature = "serde-records"))]
         pub(super) async fn rv_serialized<T: crate::json::record::Pack>(
             value: T,
         ) -> Result<super::rv__Record, String> {
             value.pack()
         }
 
-        #[cfg(target_family = "wasm")]
+        #[cfg(not(feature = "serde-records"))]
         pub(super) async fn rv_deserialized<T: crate::json::record::Unpack>(
             value: super::rv__Record,
         ) -> Result<T, String> {
-            crate::json::rv_from_value(super::rv__dynamic_value(value).await).await
+            crate::json::rv_from_value(super::rv__dynamic_value(value, false).await).await
         }
 
         include!("record_nodes.rs");
@@ -45,7 +45,7 @@ pub use values::{
 };
 
 include!("json_model.rs");
-#[cfg(not(target_family = "wasm"))]
+#[cfg(feature = "serde-records")]
 include!("json_serde.rs");
 
 // Synchronous decoder shared with the Parquet worker.

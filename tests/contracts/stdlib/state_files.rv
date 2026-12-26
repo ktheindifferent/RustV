@@ -930,6 +930,13 @@ fn test_binding_numbers() -> result<unit> {
         test.expect(negative.value.node == _Node::Negative(-9223372036854775808i64),"lowest i64");
         let wide = if n%2==0 { "1e60" } else { "1e62" };
         test.expect(is_some(_bind_scalar(binding_value(wide)?,"f32").report.issue),"f32 range");
+        let special = Value(_Node::Real(math.from_bits64(0x7ff0000000000000 + n%2)));
+        test.equal(_bind_scalar(_bind_tree(special),"f32").report.issue,none());
+        let mut fields = map<text,Value>();
+        put(fields,"items",Value(_Node::Array([special,negative.value,rounded.value])));
+        let projected = _bind_toml_value(Value(_Node::Object(fields)));
+        let expected = binding_value("{\"items\":[null,-9223372036854775808,1.0]}")?;
+        test.expect(projected.node==expected.tree.node,"TOML dynamic field");
         for invalid in ["1e+","{","[","true","null","\"x\"","0.5","[]","{}"] {
             let bad = _bind_scalar(binding_bytes(invalid),"int");
             test.expect(is_some(bad.report.issue),"incorrect integer");
