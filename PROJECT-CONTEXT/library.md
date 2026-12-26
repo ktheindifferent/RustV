@@ -558,7 +558,7 @@ adapts the scanner to the generated record visitors. Do not construct a map
 before the visitor reads field names. A repeated name must still be visible.
 `json_tree.rs` borrows a pre-parsed node for each visit and builds
 `json.Value` fields directly. Keep the `serde_json::Value` conversions
-for native host callers that still exchange their own JSON trees. The WebAssembly targets under `web/` and `playground/` use the RustV model directly. Keep the positional worker protocol in `playground/wire.rs`. The native host compatibility dependencies stay in the SDK manifest. Check both compact and alternate debug output against native JSON values with `python3 tests/library/json_snapshots.py`.
+for native host callers that still exchange their own JSON trees. The WebAssembly targets under `web/` and `playground/` use the RustV model directly. Keep the positional worker protocol in `playground/wire.rs`. It adapts SDK return types to the RustV token writer in `playground/reply.rv`. The writer checks remaining space before it returns a fragment. Discard a partial response on overflow. Check the exact 3 MiB boundary and the next request in `tests/browser/docs_worker.cjs` with `make check-docs`. The native host compatibility dependencies stay in the SDK manifest. Check both compact and alternate debug output against native JSON values with `python3 tests/library/json_snapshots.py`.
 Run `python3 tools/contracts.py stdlib.json` and `python3 tests/stages/json_stream.py`.
 
 `core/json/json_snapshot.rv` selects streaming buffer sizes up to 64 KiB, bounds

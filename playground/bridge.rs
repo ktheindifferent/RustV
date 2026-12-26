@@ -24,22 +24,22 @@ use std::{
 struct Frame(usize);
 type Reply = Result<Frame, String>;
 
-fn reply<T: serde::Serialize>(data: T) -> Reply {
+fn reply<T: wire::Wire>(data: T) -> Reply {
     Ok(Frame(write_response(&Ok::<_, ()>(data))))
 }
 
-fn diagnostic(error: cli::Diagnostic) -> Reply {
-    #[derive(serde::Serialize)]
-    struct Diagnostic {
-        message: String,
-        status: u64,
-        stderr: bool,
+impl wire::Wire for cli::Diagnostic {
+    fn send(&self, out: &mut wire::Output<'_>) -> Result<(), ()> {
+        out.object(|row| {
+            row.field("message", &self.p_message)?;
+            row.field("status", &self.p_status)?;
+            row.field("stderr", &self.p_stderr)
+        })
     }
-    reply(Diagnostic {
-        message: error.p_message,
-        status: error.p_status,
-        stderr: error.p_stderr,
-    })
+}
+
+fn diagnostic(error: cli::Diagnostic) -> Reply {
+    reply(error)
 }
 
 const MAX_WIRE: usize = 3 * 1024 * 1024;
@@ -459,10 +459,13 @@ pub extern "C" fn sprite_rotate(w: usize, h: usize, degrees: f32, smooth: u32) -
 pub extern "C" fn replay_decode(width: u32, height: u32) -> usize {
     let tape = REQUEST
         .with_borrow(|input| crate::replay_format::Tape::read(input, width.into(), height.into()));
-    write_response(&tape)
+    RESPONSE.with_borrow_mut(|out| {
+        wire::encode_replay(out, &tape);
+        out.len()
+    })
 }
 
-fn write_response<T: serde::Serialize>(answer: &T) -> usize {
+fn write_response<T: wire::Wire>(answer: &T) -> usize {
     RESPONSE.with_borrow_mut(|out| {
         wire::encode(out, answer);
         out.len()

@@ -17,12 +17,16 @@ WEB_SDK_SOURCES += stdlib/modules/error.rs stdlib/modules/error_host.rs build/er
 WEB_SDK_SOURCES += stdlib/modules/text_values.rs
 WEB_SDK_SOURCES += stdlib/modules/math_values.rs build/math.rs
 WEB_SDK_SOURCES += stdlib/modules/tracing.rs stdlib/modules/types/tracing_types.rs build/tracing.rs
-WEB_SDK_SOURCES += stdlib/modules/json/json_scan.rs stdlib/modules/json.rs stdlib/modules/json/json_model.rs build/json_scan.rs build/json.rs build/json_records.rs
+WEB_SDK_SOURCES += stdlib/modules/json/json_source.rs stdlib/modules/json.rs stdlib/modules/json/json_model.rs build/playground_json.rs build/json.rs build/json_records.rs
 WEB_SDK_SOURCES += stdlib/modules/json/json_input.rs stdlib/modules/json/json_pages.rs \
     stdlib/modules/json/json_tree.rs stdlib/modules/json/json_typed.rs stdlib/modules/json/json_stream.rs \
     stdlib/modules/json/json_events.rs stdlib/modules/json/json_output.rs
 WEB_SDK_SOURCES += stdlib/modules/regex/regex_text.rs build/regex.rs build/regex_template.rs
 WEB_SDK_SOURCES += stdlib/modules/random/seeded.rs build/random.rs build/seeded.rs
+PLAYGROUND_JSON := $(JSON_SCAN_SOURCES) playground/reply.rv
+build/playground_json.rs: $(PLAYGROUND_JSON) build/rustv0 $(GENERATOR_RULES) mk/playground.mk
+	$(call emit_source,build/rustv0 emit-sync --use-runtime crate::unicode::shared::rustv $(PLAYGROUND_JSON))
+
 build/light_pass.rs: core/lantern/light_pass.rv build/rustv0 $(GENERATOR_RULES) mk/playground.mk
 	$(call emit_source,build/rustv0 emit-sync --slices $<)
 

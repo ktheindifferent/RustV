@@ -1,0 +1,50 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The playground supplies scalar events from its heterogeneous SDK calls.
+// Use the record writer's punctuation and escaping. Long strings arrive
+// in complete UTF-8 slices so the response limit also bounds temporary work.
+use std text as utf8;
+
+enum _ReplyPart {
+    Begin(bool), End, String(text,bool,bool,bool), Atom(_PageAtom), Tree(Value)
+}
+
+// The host owns the shared byte buffer. Only complete fragments are appended.
+// A partially filled buffer is discarded if this step returns an error.
+fn _reply_part(mut list<_PageGroup> groups, _ReplyPart part, int available)
+    -> result<(list<_PageGroup>, text)> {
+    let (before,key,opened,piece) = match part {
+        _ReplyPart::Begin(object) {
+            let (group,head) = _page_begin(object,none(),false)?;
+            (true,false,some(group),head)
+        }
+        _ReplyPart::End {
+            let some(group) = list_pop(groups) else { return err("missing response group"); };
+            (false,false,none(),_page_end(group)?)
+        }
+        _ReplyPart::String(data,first,last,field) {
+            (first,field,none(),_json_piece(data,first,last))
+        }
+        _ReplyPart::Atom(value) { (true,false,none(),_page_atom(value,false)?) }
+        _ReplyPart::Tree(value) {
+            let some((body,_)) = _json_text(value,available,true,false)
+                else { return err("SDK result exceeds playground memory limit"); };
+            (true,false,none(),body)
+        }
+    };
+    let mut prefix = "";
+    if before {
+        if let some(parent) = list_pop(groups) {
+            let (next,separator) = _page_before(parent,key)?;
+            push(groups,next);
+            prefix = separator;
+        }
+    }
+    if let some(group) = opened { push(groups,group); }
+    let used = utf8.byte_len(prefix);
+    if used > available || utf8.byte_len(piece) > available-used {
+        return err("SDK result exceeds playground memory limit");
+    }
+    if used == 0 { return ok((groups,piece)); }
+    text_append(prefix,piece);
+    ok((groups,prefix))
+}

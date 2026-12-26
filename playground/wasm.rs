@@ -116,8 +116,10 @@ mod qr;
 mod raster;
 #[path = "../stdlib/modules/sdl.rs"]
 mod sdl;
-#[path = "../stdlib/modules/json/json_scan.rs"]
-mod json_scan;
+mod json_scan {
+    include!("../stdlib/modules/json/json_source.rs");
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/playground_json.rs"));
+}
 // The shared Lantern replay reader needs the typed JSON reader too.
 #[allow(unused_imports)]
 #[path = "../stdlib/modules/json.rs"]

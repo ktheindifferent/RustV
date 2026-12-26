@@ -646,6 +646,26 @@ fn main() -> result<unit> {
     const quotes = '"'.repeat(limit / 4);
     assert.deepEqual(request(["csv.row", [quotes]]), {Err: "SDK result exceeds playground memory limit"});
     assert.deepEqual(request(["csv.row", ["a", 'b"c']]), {Ok: 'a,"b""c"'});
+    for (const n of [8190, 8191, 8192, 8193, 16383, 16384]) {
+        const head = "A".repeat(n);
+        const payload = head + "🌲\u0000\n\"\\é";
+        assert.deepEqual(request(["text.upper", payload]), {Ok: head + "🌲\u0000\n\"\\É"});
+        const row = [payload, "", "雪"];
+        assert.deepEqual(request(["csv.parse", request(["csv.row", row]).Ok]), {Ok: [row]});
+    }
+    // Two escaped outer quotes, four bytes per original quote and
+    // nine bytes for the response envelope, including its string quotes.
+    const n = Math.floor((limit - 13) / 4);
+    const suffix = "a".repeat(limit - 13 - 4 * n);
+    const boundary = '"'.repeat(n) + suffix;
+    assert.equal(request(["csv.row", [boundary]]).Ok, '"'.repeat(2 * n + 1) + suffix + '"');
+    assert.deepEqual(request(["csv.row", [boundary + "x"]]), {Err: "SDK result exceeds playground memory limit"});
+    assert.deepEqual(request(["csv.dialect"]), {Ok: {
+        p_delimiter: 44, p_headers: true, p_flexible: false, p_quote: 34,
+        p_quoting: true, p_double_quote: true, p_escape: null, p_quote_style: "necessary",
+        p_record_end: null, p_crlf: false,
+    }});
+
     // Frame lengths, handle numbers and payload sizes have distinct roles.
     const vector = request(["json.parse", '[null,"é",18446744073709551615]']).Ok;
     const elements = request(["json.array", vector]).Ok;

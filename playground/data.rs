@@ -37,12 +37,12 @@ macro_rules! csv_dialect {
             })
         }
 
-        impl serde::Serialize for csv::Dialect {
-            fn serialize<S: serde::Serializer>(&self, out: S) -> Result<S::Ok, S::Error> {
-                use serde::ser::SerializeMap;
-                let mut fields = out.serialize_map(None)?;
-                $(fields.serialize_entry(stringify!($field), &self.$field)?;)+
-                fields.end()
+        impl wire::Wire for csv::Dialect {
+            fn send(&self, out: &mut wire::Output<'_>) -> Result<(), ()> {
+                out.object(|row| {
+                    $(row.field(stringify!($field), &self.$field)?;)+
+                    Ok(())
+                })
             }
         }
     }
