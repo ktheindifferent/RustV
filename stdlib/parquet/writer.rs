@@ -5,6 +5,7 @@ use crate::{
     rv__Cell as Cell, rv__Layout as Layout, rv__PageOp as PageOp, rv__footer, rv__layout,
     rv__write_batches, rv__write_group, Failure, Field,
 };
+use rustv_modules::io::{flush_stream, write_span};
 use rustv_std::{block_on, RvList};
 use std::{
     io::{Cursor, Write},
@@ -34,8 +35,8 @@ impl<W: Write> rustv_std::RvAction<(PageOp,), Result<u64, String>> for Writer<W>
                 Ok(self.buffer.len() as u64)
             }
             PageOp::v_Emit(header) => {
-                self.output.write_all(&header).map_err(|e| e.to_string())?;
-                self.output.write_all(&self.buffer).map_err(|e| e.to_string())?;
+                write_span(&mut self.output, &header)?;
+                write_span(&mut self.output, &self.buffer)?;
                 Ok(0)
             }
         }
@@ -45,7 +46,7 @@ impl<W: Write> rustv_std::RvAction<(PageOp,), Result<u64, String>> for Writer<W>
 impl<W: Write> Writer<W> {
     pub(super) fn new(mut output: W, fields: RvList<Field>) -> Result<Self, Failure> {
         let layout = block_on(rv__layout(fields))?;
-        output.write_all(b"PAR1")?;
+        write_span(&mut output, b"PAR1")?;
         Ok(Self {
             output,
             layout,
@@ -84,8 +85,8 @@ impl<W: Write> Writer<W> {
             RvList::from_vec(self.groups),
             entries,
         ))?;
-        self.output.write_all(&footer)?;
-        self.output.flush()?;
+        write_span(&mut self.output, &footer)?;
+        flush_stream(&mut self.output)?;
         Ok(self.output)
     }
 }
@@ -105,4 +106,53 @@ pub(super) fn write(
     block_on(rv__write_batches(fields, rows, &mut writer))?;
     writer.finish()?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{self, ErrorKind};
+
+    // Interrupt both the first write and the final flush. A short write
+    // can split a signature, a header, a compressed block or the footer.
+    #[derive(Default)]
+    struct Chopped {
+        bytes: Vec<u8>,
+        calls: usize,
+        flushes: usize,
+    }
+
+    impl Write for Chopped {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.calls += 1;
+            if self.calls % 7 == 1 {
+                return Err(ErrorKind::Interrupted.into());
+            }
+            let len = bytes.len().min(3);
+            self.bytes.extend_from_slice(&bytes[..len]);
+            Ok(len)
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            self.flushes += 1;
+            if self.flushes == 1 {
+                return Err(ErrorKind::Interrupted.into());
+            }
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn interrupted_page_writes_and_flush_preserve_every_byte() {
+        let field = block_on(crate::rv_boolean("b".into(), false));
+        let fields = RvList::from_vec(vec![field]);
+        let rows = RvList::from_vec(vec![r#"{"b":false}"#.into(), r#"{"b":true}"#.into()]);
+        let mut expected = Vec::new();
+        write(&mut expected, fields.clone(), rows.clone()).unwrap();
+        let mut out = Chopped::default();
+        write(&mut out, fields, rows).unwrap();
+        assert!(out.calls > 7);
+        assert_eq!(out.flushes, 2);
+        assert_eq!(out.bytes, expected);
+    }
 }

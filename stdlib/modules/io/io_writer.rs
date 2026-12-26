@@ -227,11 +227,13 @@ pub fn rv_write_text(value: String) -> TaskFuture<Result<(), String>> {
 
 // A compound operation may already hold the writer lock. Feed its
 // borrowed spans to the same synchronous RustV loop without relocking.
-pub(crate) fn write_span(output: &mut dyn Write, data: &[u8]) -> Result<(), String> {
+#[doc(hidden)]
+pub fn write_span(output: &mut dyn Write, data: &[u8]) -> Result<(), String> {
     rustv::rv_write(data.len() as u64, operations(output, data))
 }
 
-pub(crate) fn flush_stream(output: &mut dyn Write) -> Result<(), String> {
+#[doc(hidden)]
+pub fn flush_stream(output: &mut dyn Write) -> Result<(), String> {
     rustv::rv_flush(operations(output, &[]))
 }
 
