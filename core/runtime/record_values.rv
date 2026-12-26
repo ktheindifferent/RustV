@@ -2,13 +2,102 @@
 // An ordered record boundary for typed formats. Keep the original widths of
 // floats and distinguish an omitted option from a unit or an empty sequence.
 use std json;
+use std math;
 
 enum _Record {
     Absent, Unit, Flag(bool), Unsigned(int), Signed(i64), Single(f32), Real(f64),
     String(text), Array(list<_Record>), Table(list<(text, _Record)>)
 }
 
-// Convert a JSON-compatible value into the runtime record representation.
-host fn serialized<T: json>(T value) -> result<_Record>;
-// Recover a typed value from the runtime record representation.
-host fn deserialized<T: json>(_Record value) -> result<T>;
+// Keep only one pending position per open container. An empty container
+// has no internal whitespace, even in indented output.
+enum _Frame {
+    Item(_Record),
+    Array(list<_Record>, int),
+    Object(list<(text, _Record)>, int)
+}
+
+// Record fields preserve declaration order until a dynamic object is made.
+// Import just the node constructors from the separate scanner runtime.
+host fn null_node() -> json.Value;
+// Construct a dynamic Boolean node.
+host fn flag_node(bool bit) -> json.Value;
+// Store a nonnegative integer as an unsigned JSON node.
+host fn unsigned_node(int n) -> json.Value;
+// Store a negative integer in the signed JSON representation.
+host fn negative_node(i64 n) -> json.Value;
+// Construct a JSON number node from a checked finite double.
+host fn real_node(f64 n) -> json.Value;
+// Store a text value in a dynamic JSON node.
+host fn text_node(text s) -> json.Value;
+// Assemble a JSON array from the prepared child nodes.
+host fn array_node(list<json.Value> items) -> json.Value;
+// Assemble a JSON object from its field map.
+host fn object_node(map<text, json.Value> fields) -> json.Value;
+
+// Build a numeric node for finite values and a null node otherwise.
+fn _real_node(f64 n) -> json.Value {
+    if math.finite64(n) { real_node(n) } else { null_node() }
+}
+
+// Completed siblings occupy one contiguous range. On closing a
+// container, replace that range with the finished node.
+fn _dynamic_value(_Record root) -> json.Value {
+    let mut stack = [_Frame::Item(root)];
+    let mut done = list<json.Value>();
+    while let some(frame) = list_pop(stack) {
+        let data = match frame {
+            _Frame::Item(item) { item }
+            _Frame::Array(items, index) {
+                if index == list_len(items) {
+                    let first = list_len(done) - index;
+                    let result = array_node(done[first..]);
+                    list_truncate(done, first);
+                    push(done, result);
+                } else {
+                    push(stack, _Frame::Array(items, index + 1));
+                    push(stack, _Frame::Item(items[index]));
+                }
+                continue;
+            }
+            _Frame::Object(fields, index) {
+                if index == list_len(fields) {
+                    let first = list_len(done) - index;
+                    let mut object = map<text, json.Value>();
+                    for i in 0..index {
+                        let (key, _) = fields[i];
+                        put(object, key, done[first + i]);
+                    }
+                    list_truncate(done, first);
+                    push(done, object_node(object));
+                } else {
+                    let (_, item) = fields[index];
+                    push(stack, _Frame::Object(fields, index + 1));
+                    push(stack, _Frame::Item(item));
+                }
+                continue;
+            }
+        };
+        let item = match data {
+            _Record::Absent | _Record::Unit { null_node() }
+            _Record::Flag(bit) { flag_node(bit) }
+            _Record::Unsigned(n) { unsigned_node(n) }
+            _Record::Signed(n) {
+                if n < 0i64 { negative_node(n) } else { unsigned_node(math.i64_bits(n)) }
+            }
+            _Record::String(s) { text_node(s) }
+            _Record::Real(n) { _real_node(n) }
+            _Record::Single(n) { _real_node(math.widen(n)) }
+            _Record::Array(items) {
+                push(stack, _Frame::Array(items, 0));
+                continue;
+            }
+            _Record::Table(fields) {
+                push(stack, _Frame::Object(fields, 0));
+                continue;
+            }
+        };
+        push(done, item);
+    }
+    done[0]
+}

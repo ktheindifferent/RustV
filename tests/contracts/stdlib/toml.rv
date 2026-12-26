@@ -406,3 +406,24 @@ fn test_toml_replace_tables() -> result<unit> {
         ok(())
     })
 }
+
+// Cross the typed adapter independently. Containers share a stack of
+// completed siblings, including empty children between populated ones.
+fn test_toml_tree_matches_record_view() -> result<unit> {
+    for source in ["", "d=2024-02-29T00:00:00Z", "float=[nan,+inf,-inf,-0.0]",
+                   "x=[[{}],[],[{a=[],b={},c='雪'}]]", "x=-9223372036854775808\nu=18446744073709551615"] {
+        let tree = toml.parse(source)?;
+        test.equal(json.encode(tree),json.encode(toml.decode::<json.Value>(source)?));
+    }
+    trials(|n| {
+        let number = int_text(n);
+        let tag = int_text(draw(n,2)%997);
+        let source = "k=[{}, {n="+number+",v=[-0.0,[],{id='"+tag+"'}]}, {}]\n"+
+            "[[row]]\nkey='🌳'\n[[row]]\nwhen=2020-02-29\nempty=[]\n";
+        let tree = toml.parse(source)?;
+        test.equal(json.encode(tree),json.encode(toml.decode::<json.Value>(source)?));
+        test.equal(json.int(option_ok_or(json.pointer(tree,"/k/1/n"),"missing integer")?),some(n));
+        test.equal(json.text(option_ok_or(json.pointer(tree,"/k/1/v/2/id"),"missing text")?),some(tag));
+        ok(())
+    })
+}

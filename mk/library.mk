@@ -50,7 +50,7 @@ build/mssql.rs: core/database/mssql/tds_rpc.rv core/database/mssql/tds_rows.rv
 build/mysql.rs: core/database/db_client.rv core/database/mysql/mysql_auth.rv core/database/mysql/mysql_rows.rv
 build/postgres.rs: core/database/db_client.rv core/database/postgres/postgres_auth.rv
 build/music.rs: core/music/notes.rv
-build/json.rs: core/runtime/record_values.rv core/json/json_encode.rv
+build/json.rs: core/runtime/record_values.rv core/runtime/record_adapter.rv core/json/json_encode.rv
 build/source.rs: compiler/scanner.rv compiler/integers.rv compiler/escapes.rv compiler/names.rv
 build/arduino.rs: core/arduino/arduino_records.rv core/arduino/arduino_blocks.rv core/arduino/arduino_control.rv \
     core/arduino/arduino_avr.rv
@@ -86,9 +86,10 @@ build/seeded.rs: $(SEEDED_SOURCES) build/rustv0 $(GENERATOR_RULES)
 UTC_SOURCES := core/time/calendar.rv core/time/utc.rv
 TIME_SOURCES := $(UTC_SOURCES) core/time/zone_lookup.rv core/time/clock_read.rv
 build/time.rs: $(TIME_SOURCES) core/time/zone_offsets.bin
-TOML_SOURCES := core/time/calendar.rv core/toml/toml_scalars.rv core/toml/toml_input.rv core/toml/toml_document.rv \
+TOML_TREE_SOURCES := core/time/calendar.rv core/toml/toml_scalars.rv core/toml/toml_input.rv core/toml/toml_document.rv \
     core/toml/toml_edit.rv core/toml/toml_tables.rv core/runtime/record_values.rv core/toml/toml_value.rv \
     core/toml/toml_codec.rv
+TOML_SOURCES := $(TOML_TREE_SOURCES) core/runtime/record_adapter.rv core/toml/toml_records.rv
 build/toml.rs: $(TOML_SOURCES)
 build/file_time.rs: $(UTC_SOURCES) build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync $(UTC_SOURCES))

@@ -87,11 +87,13 @@ def build_drivers(sdk, target, host, version, *, headless=False):
         if name == "uuid_native":
             sources.extend([ROOT / "core/uuid/uuid.rv", ROOT / "core/ids/uuid_clock.rv"])
         if name == "json":
-            sources.extend(core_source(part) for part in ("record_values", "json_encode"))
+            sources.extend(core_source(part) for part in ("record_values", "record_adapter", "json_encode"))
         if name == "toml":
             sources.append(ROOT / "core/time/calendar.rv")
             sources.extend(ROOT / f"core/toml/toml_{part}.rv" for part in ("scalars", "input", "document", "edit", "tables"))
-            sources.extend(core_source(part) for part in ("record_values", "toml_value", "toml_codec"))
+            sources.extend(core_source(part) for part in (
+                "record_values", "toml_value", "toml_codec", "record_adapter", "toml_records",
+            ))
         if name == "tracing":
             sources.append(ROOT / "core/json/json_string.rv")
         if name == "time":

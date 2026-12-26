@@ -288,7 +288,11 @@ Rust import tool still needs `toml_edit` in the mirror. Keep it out of the SDK b
 `core/runtime/record_values.rv`. The reader accepts positive unsigned integers
 for dynamic and typed values. It keeps dates tagged and non-finite
 floats intact until the destination type is known. Arrays use their own
-numeric index to avoid constructing and comparing text keys. The host
+numeric index to avoid constructing and comparing text keys. `toml.parse` and `json.value` use the same iterative
+`_dynamic_value` conversion in `core/runtime/record_values.rv`. The host
+constructors in `stdlib/modules/json/record_nodes.rs` share scanner storage.
+Only typed TOML functions in `core/toml/toml_records.rv` use
+`core/runtime/record_adapter.rv`. Its implementation
 in `stdlib/modules/json/record_values.rs` adapts the compiler's Serde derives
 and reuses field paths from `json_events.rs`. The browser exposes
 dynamic values, documents and edits. Rust import still needs `toml` 1.x.

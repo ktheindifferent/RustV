@@ -10,6 +10,7 @@ mod syntax {
 
     mod host {
         include!("json/record_values.rs");
+        include!("json/record_nodes.rs");
         pub(super) async fn rv_index_limit() -> u64 {
             usize::MAX as u64
         }

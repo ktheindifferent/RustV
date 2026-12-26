@@ -320,6 +320,7 @@ def rustv_sources():
     yield "toml", ROOT / "core/runtime/record_values.rv"
     yield "toml", ROOT / "core/toml/toml_value.rv"
     yield "toml", ROOT / "core/toml/toml_codec.rv"
+    yield "toml", ROOT / "core/toml/toml_records.rv"
     yield "http_stream", ROOT / "core/http/http_content.rv"
     yield "http_stream", ROOT / "core/http/http_response.rv"
     yield "http_stream", ROOT / "core/http/http_tus.rv"

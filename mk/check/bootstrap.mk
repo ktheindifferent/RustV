@@ -71,7 +71,7 @@ check-bootstrap: compiler build/rustv2 build/sdl_slices.rs build/sound.rs build/
 	cmp build/io.rs build/io-stage2.rs
 	build/rustv2 emit-module core/iter/iter.rv -o build/iter-stage2.rs
 	cmp build/iter.rs build/iter-stage2.rs
-	build/rustv2 emit-module core/json/json.rv core/runtime/record_values.rv core/json/json_encode.rv -o build/json-stage2.rs
+	build/rustv2 emit-module core/json/json.rv core/runtime/record_values.rv core/runtime/record_adapter.rv core/json/json_encode.rv -o build/json-stage2.rs
 	cmp build/json.rs build/json-stage2.rs
 	build/rustv2 emit-module core/json/json_records.rv -o build/json_records-stage2.rs
 	cmp build/json_records.rs build/json_records-stage2.rs
