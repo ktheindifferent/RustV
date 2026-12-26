@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>Traverse a directory tree · RustV 0.1.0-dev</title>
+<link rel="icon" href="../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../site.css">
+<link rel="stylesheet" href="../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="index.html" class="brand" aria-label="RustV reading view home"><img src="../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="index.html">Contents</a><a href="reference.html">API</a>
+<a href="../index.html#api/directory_tree" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="reference.html#module-directory_tree">API / directory_tree</a></div><h1>Traverse a directory tree</h1><p><code>use sdk directory_tree;</code></p><p>Use <code>use sdk directory_tree;</code> in a full SDK or a portable SDK built with <code>--package directory_tree</code>. Walk nested directories in bounded batches without following symbolic links. The root entry is included at depth zero. The operating system determines traversal order.</p>
+<nav class="chapter-menu" aria-label="On this page"><a href="#topic-list-nested-entries">List nested entries</a></nav><h2 id="topic-list-nested-entries">List nested entries</h2><p>Pass a directory and inspect entries a page at a time. This example prints each path, its depth and kind. It reports unreadable entries on stderr and continues.</p>
+<pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-keyword">use</span> sdk directory_tree;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> fs;
+
+<span class="tok-keyword">fn</span> <span class="tok-method">main</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> root = <a class="code-ref" href="module-core.html#option_unwrap_or" title="Return the value inside a present option, falling back to the supplied default on absence."><span class="tok-method">option_unwrap_or</span></a>(<a class="code-ref" href="module-core.html#list_get" title="Read an element at a zero-based index."><span class="tok-method">list_get</span></a>(<a class="code-ref" href="module-core.html#args" title="Collect the program arguments after the executable name as a list of native paths."><span class="tok-method">args</span></a>(), <span class="tok-number">0</span>), <a class="code-ref" href="module-core.html#path" title="Convert text to a native path without accessing the filesystem."><span class="tok-type">path</span></a>(<span class="tok-string">&quot;.&quot;</span>));
+    <span class="tok-keyword">let</span> reader = <a class="code-ref" href="module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value."><span class="tok-method">await_rust</span></a>(directory_tree.<a class="code-ref" href="module-directory_tree.html#directory_tree.open" title="Open a native directory path on a worker."><span class="tok-method">open</span></a>(root))?;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> finished = <span class="tok-number">false</span>;
+    <span class="tok-keyword">while</span> !finished {
+        <span class="tok-keyword">let</span> batch = <a class="code-ref" href="module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value." tabindex="-1"><span class="tok-method">await_rust</span></a>(directory_tree.<a class="code-ref" href="module-directory_tree.html#directory_tree.next" title="Pass a limit from 1 to 4096."><span class="tok-method">next</span></a>(reader, <span class="tok-number">64</span>))?;
+        <span class="tok-keyword">if</span> batch.skipped &gt; <span class="tok-number">0</span> { <a class="code-ref" href="module-core.html#stderr" title="Write one message and a newline to standard error, keeping it separate from normal program output."><span class="tok-method">stderr</span></a>(<span class="tok-string">&quot;Some entries could not be read&quot;</span>); }
+        <span class="tok-keyword">for</span> entry <span class="tok-keyword">in</span> batch.entries {
+            <a class="code-ref" href="module-core.html#print" title="Write a line of text to standard output, adding a newline."><span class="tok-method">print</span></a>(fs.<a class="code-ref" href="module-fs.html#fs.display" title="Format a path for display."><span class="tok-method">display</span></a>(entry.<span class="tok-type">path</span>) + <span class="tok-string">&quot; depth=&quot;</span> + <a class="code-ref" href="module-core.html#int_text" title="Format an unsigned integer in decimal with no padding."><span class="tok-method">int_text</span></a>(entry.depth) + <span class="tok-string">&quot; &quot;</span> + entry.kind);
+        }
+        finished = batch.finished;
+    }
+    <span class="tok-keyword">return</span> <a class="code-ref" href="module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>(());
+}
+</code></pre><p class="read-run"><a href="programs/api-directory_tree-list-nested-entries.rv" download="main.rv">Download source (.rv)</a><a href="api.html#build-a-native-program">Build instructions</a></p><dl class="read-calls details"><dt id="directory_tree.open"><a href="#directory_tree.open">directory_tree.open</a>(<a class="read-type" href="api-types.html#path">path</a> root) → <a class="read-type" href="api-types.html#result">result</a>&lt;<a class="read-type" href="api-types.html#directory_treereader">directory_tree.Reader</a>&gt;</dt><dd><p>Open a native directory path on a worker. A missing path, a regular file or a final symbolic link returns an error. Errors encountered during traversal increment <code>skipped</code>. Nested symbolic links and Windows reparse points are reported as links and left unexpanded. The reader does not take a snapshot. Concurrent filesystem changes may affect later batches.</p>
+<p>Use <code>await_rust</code> to obtain the result shown above.</p><a href="#topic-list-nested-entries">See example ↑</a></dd><dt id="directory_tree.next"><a href="#directory_tree.next">directory_tree.next</a>(<a class="read-type" href="api-types.html#directory_treereader">directory_tree.Reader</a> reader, <a class="read-type" href="api-types.html#int">int</a> limit) → <a class="read-type" href="api-types.html#result">result</a>&lt;<a class="read-type" href="api-types.html#directory_treebatch">directory_tree.Batch</a>&gt;</dt><dd><p>Pass a limit from 1 to 4096. Entries include the root at depth zero. Each batch counts failed traversal observations in <code>skipped</code>. Check <code>finished</code> even when <code>entries</code> is empty. If the final entry exactly fills a batch, one more call observes the end. Copies of the reader share one cursor, and a new reader starts again. A reader keeps at most ten directory streams open. On deeper paths it saves unread siblings in memory.</p>
+<p>Use <code>await_rust</code> to obtain the result shown above.</p><a href="#topic-list-nested-entries">See example ↑</a></dd></dl></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="index.html">Contents</a>
+<a href="../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

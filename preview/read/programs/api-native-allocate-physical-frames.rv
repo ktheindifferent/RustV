@@ -1,0 +1,19 @@
+use native;
+
+export fn try_pool(native.View boot, native.Buffer pool) -> bool {
+    let some(bytes_needed) = native.frame_bytes(262144) else { return false; };
+    if native.capacity(pool) < bytes_needed ||
+        !native.frame_from_boot(pool, 0, 262144, boot) { return false; }
+    let data = native.view(pool);
+    let some(info) = native.frame_stats(data) else { return false; };
+    if info.free < 513 { return false; }
+    if native.frame_state(data, 4096) == some(1) &&
+        !native.frame_reserve(pool, 4096, 1) { return false; }
+    let some(run) = native.frame_alloc(pool, 512, 512) else { return false; };
+    return native.frame_free(pool, run, 512);
+}
+
+export fn single_page(native.Buffer pool, int owned_address) -> bool {
+    if owned_address == 0 || !native.frame_init(pool, owned_address, 1) { return false; }
+    return native.frame_alloc(pool, 1, 1) == some(owned_address);
+}

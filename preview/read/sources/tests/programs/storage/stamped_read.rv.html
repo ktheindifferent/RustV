@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>tests/programs/storage/stamped_read.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../../site.css">
+<link rel="stylesheet" href="../../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../../index.html">Contents</a><a href="../../../../reference.html">API</a>
+<a href="../../../../../index.html#source/tests/programs/storage/stamped_read.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../../standard.html#text-bytes-and-native-paths">← Standard SDK</a></div><h1 class="read-file">tests/programs/storage/stamped_read.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> fs;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> <span class="tok-type">bytes</span>;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> encoding;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> <span class="tok-type">text</span>;
+
+<span class="tok-keyword">fn</span> <span class="tok-method">inspect</span>(<span class="tok-type">path</span> file, <span class="tok-type">text</span> digest) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> stamp = fs.<a class="code-ref" href="../../../../module-fs.html#fs.file_stamp" title="Capture a regular file’s size and identity or modification metadata for later comparisons."><span class="tok-method">file_stamp</span></a>(file)?;
+    <span class="tok-keyword">let</span> marker = hex<span class="tok-string">&quot;ff00746167&quot;</span>;
+    <span class="tok-keyword">if</span> fs.<a class="code-ref" href="../../../../module-fs.html#fs.sha256_stamped" title="Stream a stamped regular file through SHA-256 on a blocking worker."><span class="tok-method">sha256_stamped</span></a>(file, stamp)? != digest {<span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type."><span class="tok-method">err</span></a>(<span class="tok-string">&quot;file SHA-256&quot;</span>);}
+    <span class="tok-keyword">if</span> fs.<a class="code-ref" href="../../../../module-fs.html#fs.find_stamped" title="A match can span two input blocks."><span class="tok-method">find_stamped</span></a>(file, stamp, marker)? != <a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option."><span class="tok-method">some</span></a>(<span class="tok-number">65534</span>)
+        || fs.<a class="code-ref" href="../../../../module-fs.html#fs.find_stamped" title="A match can span two input blocks." tabindex="-1"><span class="tok-method">find_stamped</span></a>(file, stamp, hex<span class="tok-string">&quot;&quot;</span>)? != <a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(<span class="tok-number">0</span>)
+        || fs.<a class="code-ref" href="../../../../module-fs.html#fs.find_stamped" title="A match can span two input blocks." tabindex="-1"><span class="tok-method">find_stamped</span></a>(file, stamp, hex<span class="tok-string">&quot;80&quot;</span>)? != <a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(stamp.size - <span class="tok-number">1</span>)
+        || fs.<a class="code-ref" href="../../../../module-fs.html#fs.find_stamped" title="A match can span two input blocks." tabindex="-1"><span class="tok-method">find_stamped</span></a>(file, stamp, b<span class="tok-string">&quot;absent&quot;</span>)? != <a class="code-ref" href="../../../../module-core.html#none" title="Construct an empty option."><span class="tok-method">none</span></a>() {<span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;binary search&quot;</span>);}
+    <span class="tok-keyword">let</span> suffix = <span class="tok-type">bytes</span>.<a class="code-ref" href="../../../../module-bytes.html#bytes.concat" title="Append the bytes of b to those of a in a new buffer."><span class="tok-method">concat</span></a>(encoding.<a class="code-ref" href="../../../../module-encoding.html#encoding.bytes" title="Encode a text value as a UTF-8 byte buffer."><span class="tok-type">bytes</span></a>(<span class="tok-type">text</span>.<a class="code-ref" href="../../../../module-text.html#text.repeat" title="Concatenate count copies of the entire string."><span class="tok-method">repeat</span></a>(<span class="tok-string">&quot;b&quot;</span>, <span class="tok-number">70000</span>)), hex<span class="tok-string">&quot;80&quot;</span>);
+    <span class="tok-keyword">if</span> fs.<a class="code-ref" href="../../../../module-fs.html#fs.find_stamped" title="A match can span two input blocks." tabindex="-1"><span class="tok-method">find_stamped</span></a>(file, stamp, suffix)? != <a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(<span class="tok-number">65544</span>) {<span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;long pattern&quot;</span>);}
+    <span class="tok-keyword">if</span> fs.<a class="code-ref" href="../../../../module-fs.html#fs.read_range_stamped" title="Read exactly length bytes at the supplied byte offset."><span class="tok-method">read_range_stamped</span></a>(file, stamp, <span class="tok-number">65534</span>, <span class="tok-number">5</span>)? != marker
+        || fs.<a class="code-ref" href="../../../../module-fs.html#fs.read_range_stamped" title="Read exactly length bytes at the supplied byte offset." tabindex="-1"><span class="tok-method">read_range_stamped</span></a>(file, stamp, stamp.size, <span class="tok-number">0</span>)? != hex<span class="tok-string">&quot;&quot;</span> {<span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;file range&quot;</span>);}
+    <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>(data) = fs.<a class="code-ref" href="../../../../module-fs.html#fs.read_range_stamped" title="Read exactly length bytes at the supplied byte offset." tabindex="-1"><span class="tok-method">read_range_stamped</span></a>(file, stamp, stamp.size, <span class="tok-number">1</span>) {<span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;past end&quot;</span>);}
+    <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(data) = fs.<a class="code-ref" href="../../../../module-fs.html#fs.read_range_stamped" title="Read exactly length bytes at the supplied byte offset." tabindex="-1"><span class="tok-method">read_range_stamped</span></a>(file, stamp, <span class="tok-number">1</span>, <span class="tok-number">18446744073709551615</span>) {<span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;overflow&quot;</span>);}
+    <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(());
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">run</span>(<span class="tok-type">list</span>&lt;<span class="tok-type">path</span>&gt; arguments) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">return</span> <span class="tok-method">inspect</span>(arguments[<span class="tok-number">0</span>], <a class="code-ref" href="../../../../module-core.html#path_text" title="Convert a native path to UTF-8 text."><span class="tok-method">path_text</span></a>(arguments[<span class="tok-number">1</span>])?);
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">main</span>() -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">match</span> <span class="tok-method">run</span>(<a class="code-ref" href="../../../../module-core.html#args" title="Collect the program arguments after the executable name as a list of native paths."><span class="tok-method">args</span></a>()) {
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(done) {<span class="tok-keyword">return</span> <span class="tok-number">0</span>;}
+        <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(reason) {<a class="code-ref" href="../../../../module-core.html#stderr" title="Write one message and a newline to standard error, keeping it separate from normal program output."><span class="tok-method">stderr</span></a>(reason);<span class="tok-keyword">return</span> <span class="tok-number">1</span>;}
+    }
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../../index.html">Contents</a>
+<a href="../../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

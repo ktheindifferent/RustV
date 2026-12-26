@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>Distribute a native application · RustV 0.1.0-dev</title>
+<link rel="icon" href="../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../site.css">
+<link rel="stylesheet" href="../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="index.html" class="brand" aria-label="RustV reading view home"><img src="../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="index.html">Contents</a><a href="reference.html">API</a>
+<a href="../index.html#guide/application-bundles" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow">Build / Distribute a native application</div><h1 id="distribute-a-native-application">Distribute a native application</h1><details class="chapter-menu"><summary>On this page</summary><nav><a href="#make-a-folder-or-zip" class="depth-2">Make a folder or ZIP</a><a href="#find-a-file-beside-the-program" class="depth-2">Find a file beside the program</a><a href="#include-shared-libraries" class="depth-2">Include shared libraries</a></nav></details>
+<p>Use <code>rustv bundle</code> to give someone a native program they can run without
+installing RustV, Cargo or your build directory. Build once on each
+operating system and architecture you support. The command targets the
+local SDK host on Linux, macOS and Windows, on x86-64 and ARM64.</p>
+<h2 id="make-a-folder-or-zip">Make a folder or ZIP</h2>
+<p>From a source checkout with the compiler on your path, try the
+<a href="sources/examples/word_count.rv.html">word counter</a>.</p>
+<pre><code tabindex="0" class="language-sh">rustv bundle examples/word_count.rv -o counter
+./counter/word_count &quot;rain sun rain&quot;
+rustv bundle -O examples/word_count.rv -o counter.zip
+</code></pre>
+<p>On Windows run <code>.\counter\word_count.exe &quot;rain sun rain&quot;</code>. Extract the
+whole ZIP before running the program. On Unix choose an extractor that
+preserves execute permissions. Keep the files together when moving a
+folder. ZIP entries use the stored method and preserve UTF-8 names.</p>
+<p>For a project, use a directory, its <code>RustV.toml</code> or the current directory.
+Choose a new destination with an existing parent. Neither form replaces an
+existing output. Use <code>--locked</code> to require the current
+<a href="toolchain.html#rustv-projects">dependency lock</a>.</p>
+<pre><code tabindex="0" class="language-sh">rustv lock report
+rustv bundle report --locked -O -o report.zip
+</code></pre>
+<p>The executable takes the package name or the source file stem.
+<code>dependencies.json</code> identifies the platform, processor, packages, asset
+names, imported libraries and host requirements. <code>SHA256SUMS</code> covers
+every other file in the folder, including the report. Verify it inside
+the extracted directory with <code>sha256sum -c SHA256SUMS</code> when available.
+Use a separate trusted channel to authenticate a download.</p>
+<h2 id="find-a-file-beside-the-program">Find a file beside the program</h2>
+<p>In <code>RustV.toml</code>, declare the runtime files and additional notices for
+the project. Use regular files within the package. Symbolic links,
+parent traversal and colliding names fail the build.</p>
+<pre><code tabindex="0" class="language-toml">[package]
+name = &quot;report&quot;
+assets = [&quot;data/stations.csv&quot;]
+licenses = [&quot;data/ATTRIBUTION.txt&quot;]
+</code></pre>
+<p>The application keeps <code>data/stations.csv</code> at that same relative path.
+Resolve it from <a href="module-fs.html#topic-locate-an-application-asset"><code>fs.application_dir()</code></a>
+so the caller can start the program in another directory.</p>
+<pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-keyword">use</span> <span class="tok-keyword">std</span> fs;
+
+<span class="tok-keyword">fn</span> <span class="tok-method">main</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> file = fs.<a class="code-ref" href="module-fs.html#fs.join" title="Append a text component using native path rules."><span class="tok-method">join</span></a>(fs.<a class="code-ref" href="module-fs.html#fs.application_dir" title="Return the directory of the running native executable."><span class="tok-method">application_dir</span></a>()?, <span class="tok-string">&quot;data/stations.csv&quot;</span>);
+    <a class="code-ref" href="module-core.html#print" title="Write a line of text to standard output, adding a newline."><span class="tok-method">print</span></a>(fs.<a class="code-ref" href="module-fs.html#fs.read_text_bounded" title="Read a regular file up to maximum bytes and decode UTF-8."><span class="tok-method">read_text_bounded</span></a>(file, <span class="tok-number">1048576</span>)?);
+    <a class="code-ref" href="module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>(())
+}
+</code></pre>
+<p>Dependencies keep their assets under <code>dependencies/dep-0001/</code>,
+<code>dependencies/dep-0002/</code> and so on. See the package labels in
+<code>dependencies.json</code>. Embedded data already travels with the executable.
+Application and dependency notices appear in <code>notices/</code>, including
+recognized top-level license files and declared notices. The SDK
+contributes its license and available dependency notices. Include other
+notices with <code>--notice FILE</code>. Review the contents before distribution,
+especially when including external libraries.</p>
+<p>A bundle can contain up to 4,096 files including checksums, up to 512 MiB
+per input file and 2 GiB of input data. The dependency scan accepts at
+most 512 native images.</p>
+<h2 id="include-shared-libraries">Include shared libraries</h2>
+<p>Use <code>--executable FILE</code> to package an existing native executable. Add a
+project argument to include its assets and notices. This mode skips the
+application build. The SDK still compiles the RustV packaging tools.
+When building from source, the compiler rejects calls to <a href="module-core.html#sdk_path"><code>sdk_path()</code></a>
+because the recipient may have no SDK. Check prebuilt programs for
+these calls yourself.
+Repeat <code>--library FILE</code> for every additional library, including libraries
+loaded by name at runtime.</p>
+<pre><code tabindex="0" class="language-sh">rustv bundle report --executable build/report --library build/libreadings.so --notice COPYING -o report.zip
+</code></pre>
+<p>The dependency reader follows the binary import tables without starting
+the application. It cannot discover optional plugins opened at runtime,
+child commands, external services or files your program selects from
+input. Test the result in a clean environment on the intended host.
+The recipient needs any libraries listed under <code>host</code>. For an additional
+system-provided library on Linux or Windows, declare its exact name with
+<code>--host-library NAME</code>. This records a requirement and leaves installation
+to the recipient.</p>
+<ul>
+<li>Linux accepts little-endian ELF64 programs. Ordinary applications use
+the host loader. Applications with included libraries use a <code>/bin/sh</code>
+launcher and a private <code>lib/</code> directory. Avoid <code>:</code> and <code>;</code> in the
+installation path because the loader treats them as separators.</li>
+<li>The bundled x86-64 Linux SDK normally links programs to its own absolute
+loader and search paths. Run <code>rustv bundle</code> on the project to link it
+for relocation. The launcher selects the packaged loader, libraries
+and certificate file. An existing <code>SSL_CERT_FILE</code> still takes priority.
+A prebuilt executable pointing into the SDK fails inspection.</li>
+<li>macOS accepts thin 64-bit Mach-O images. Use <code>@executable_path/lib/</code>
+or a matching <code>@rpath/</code> for included dylibs. System frameworks and
+libraries under <code>/usr/lib/</code> stay on the host.</li>
+<li>Windows accepts PE32+ executables. DLLs sit beside the program.
+The report includes ordinary imports and delay-loaded libraries,
+including any system or Visual C++ runtime DLLs required by the program.</li>
+</ul>
+<p>The bundle command does not sign, notarize or publish the application.</p>
+<nav class="pager" aria-label="Chapters"><a rel="prev" href="portable-sdk.html">← Portable SDKs</a><a rel="next" href="station-project.html">Build and upgrade a station report →</a></nav></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="index.html">Contents</a>
+<a href="../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

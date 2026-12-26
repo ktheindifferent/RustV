@@ -1,0 +1,43 @@
+use lantern as art;
+use std ui;
+use std layout as l;
+use std forms as f;
+
+fn settings() -> result<ui.View> {
+    let data = f.create([f.choice("paper","Paper","p",[("p","Portrait"),("l","Landscape")])])?;
+    let p = ui.panel(data,[
+        ui.control("paper",l.Rect(94,104,180,64)),
+        ui.button("done","Done",l.Rect(94,188,180,32))
+    ])?;
+    ui.view(p,list<ui.Pane>())
+}
+
+fn frame(art.Frame page, art.Input e, ui.Desktop old) -> result<option<ui.Desktop>> {
+    if art.pressed(e,"Escape") && is_none(ui.popup(old)) && ui.front(old).name=="" {
+        return ok(none());
+    }
+    let mut d = art.desktop_input(old,e,e.frame*20)?;
+    let layer = ui.front(d);
+    let action = ui.action(ui.view_panel(layer.view));
+    if action == some("settings") { d = ui.push_dialog(d,"Settings",settings()?)?; }
+    if action == some("done") { d = ui.close_dialog(d)?; }
+    let style = art.panel_style(true);
+    art.clear(page,0x142333);
+    if is_some(ui.popup(d)) {
+        art.draw_view(page,ui.front(d).view,style)?;
+        art.draw_popup(page,d,style)?;
+    } else {
+        art.draw_desktop(page,d,style)?;
+    }
+    ok(some(d))
+}
+
+fn main() -> result<unit> {
+    let data = f.create(list<f.Field>())?;
+    let p = ui.panel(data,[ui.button("settings","Settings",l.Rect(12,12,140,34))])?;
+    let desktop = ui.desktop(ui.view(p,list<ui.Pane>())?,l.Rect(0,0,368,276),28)?;
+    let mut w = art.window("Paper",368,276);
+    w.fps = 50;
+    w.text_input = true;
+    art.run(w,desktop,frame)
+}

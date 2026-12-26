@@ -1,0 +1,17 @@
+use std http;
+
+fn main() -> result<unit> {
+    let base = path_text(args()[0])?;
+    let pool = http.client(4, 5000)?;
+    let lookup = http.request("GET", f"{base}/echo")?;
+    let call = http.set_header(http.query(lookup, "q", "a b"), "X-Test", "sample")?;
+    let found = http.send(pool, call, 4096)?;
+    if found.status != 200 { return err(f"lookup failed ({found.status})"); }
+    print(found.body);
+    let post = http.request("POST", f"{base}/echo")?;
+    let form = http.form_body(post, [("x", "a b"), ("x", "2")]);
+    print(http.send(pool, form, 4096)?.body);
+    let saved = http.send(pool, http.text_body(post, "copy"), 4096)?;
+    if saved.body != "copy" { return err("echo changed the text"); }
+    ok(())
+}

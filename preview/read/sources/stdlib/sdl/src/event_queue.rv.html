@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>stdlib/sdl/src/event_queue.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../../site.css">
+<link rel="stylesheet" href="../../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../../index.html">Contents</a><a href="../../../../reference.html">API</a>
+<a href="../../../../../index.html#source/stdlib/sdl/src/event_queue.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../../sdl.html#follow-a-pointer-through-the-renderer">← RustV-SDL</a></div><h1 class="read-file">stdlib/sdl/src/event_queue.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// RustV-SDL, an independent port based on SDL 3.4.14.</span>
+<span class="tok-comment">// Original SDL copyright (C) 1997-2026 Sam Lantinga &lt;slouken@libsdl.org&gt;.</span>
+<span class="tok-comment">// SPDX-License-Identifier: Zlib</span>
+<span class="tok-comment">// See ../LICENSE.txt.</span>
+
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> math;
+
+<span class="tok-comment">// A read is a count, a peek or a removal. The host traverses the linked</span>
+<span class="tok-comment">// list under SDL&#39;s mutex and remains responsible for event-owned memory.</span>
+<span class="tok-keyword">copy</span> <span class="tok-keyword">struct</span> <span class="tok-type">SdlEventQuery</span>(<span class="tok-type">int</span> first, <span class="tok-type">int</span> last, <span class="tok-type">bool</span> buffer, <span class="tok-type">bool</span> take, <span class="tok-type">bool</span> polling);
+<span class="tok-keyword">copy</span> <span class="tok-keyword">struct</span> <span class="tok-type">SdlEventRead</span>(<span class="tok-type">bool</span> write, <span class="tok-type">bool</span> cut, <span class="tok-type">bool</span> count, <span class="tok-type">int</span> skipped);
+
+<span class="tok-comment">// Decide how an event query treats a pending entry or sentinel.</span>
+export <span class="tok-keyword">fn</span> <span class="tok-method">sdl_event_read</span>(<span class="tok-type">SdlEventQuery</span> query, <span class="tok-type">int</span> kind, <span class="tok-type">int</span> pending, <span class="tok-type">int</span> skipped) -&gt; <span class="tok-type">SdlEventRead</span> {
+    <span class="tok-keyword">if</span> kind &lt; query.first || kind &gt; query.last {
+        <span class="tok-keyword">return</span> <span class="tok-type">SdlEventRead</span>(<span class="tok-number">false</span>, <span class="tok-number">false</span>, <span class="tok-number">false</span>, skipped);
+    }
+    <span class="tok-keyword">let</span> cut = query.buffer &amp;&amp; query.take;
+    <span class="tok-keyword">if</span> kind != <span class="tok-number">0x7f00</span> {
+        <span class="tok-keyword">return</span> <span class="tok-type">SdlEventRead</span>(query.buffer, cut, <span class="tok-number">true</span>, skipped);
+    }
+    <span class="tok-comment">// SDL_PeepEvents never counts poll boundaries. Internal polling stops</span>
+    <span class="tok-comment">// at the latest boundary only. The host supplies the pre-cut count.</span>
+    <span class="tok-keyword">if</span> !query.polling { <span class="tok-keyword">return</span> <span class="tok-type">SdlEventRead</span>(query.buffer, cut, <span class="tok-number">false</span>, skipped); }
+    <span class="tok-keyword">let</span> final = pending &lt;= skipped || pending - skipped &lt;= <span class="tok-number">1</span>;
+    <span class="tok-keyword">let</span> next = <span class="tok-keyword">if</span> cut || skipped &gt;= <span class="tok-number">65535</span> { skipped } <span class="tok-keyword">else</span> { skipped + <span class="tok-number">1</span> };
+    <span class="tok-keyword">return</span> <span class="tok-type">SdlEventRead</span>(query.buffer, cut, final, next);
+}
+
+<span class="tok-comment">// Disabled events sit in a sparse 256 by 256 bit table. Absent pages</span>
+<span class="tok-comment">// stand for zero bits, so enabling a default event allocates nothing.</span>
+<span class="tok-keyword">copy</span> <span class="tok-keyword">struct</span> <span class="tok-type">SdlEventBit</span>(<span class="tok-type">int</span> page, <span class="tok-type">int</span> word, <span class="tok-type">int</span> mask);
+
+<span class="tok-comment">// Locate the bit group and mask for an event type.</span>
+export <span class="tok-keyword">fn</span> <span class="tok-method">sdl_event_bit</span>(<span class="tok-type">int</span> kind) -&gt; <span class="tok-type">SdlEventBit</span> {
+    <span class="tok-keyword">return</span> <span class="tok-type">SdlEventBit</span>((kind &gt;&gt; <span class="tok-number">8</span>) &amp; <span class="tok-number">255</span>, (kind &gt;&gt; <span class="tok-number">5</span>) &amp; <span class="tok-number">7</span>, <span class="tok-number">1</span> &lt;&lt; (kind &amp; <span class="tok-number">31</span>));
+}
+
+<span class="tok-comment">// Each bit selects the corresponding joystick source starting at 0x600.</span>
+<span class="tok-comment">// Enabling a gamepad axis/button needs axes, hats and both button edges.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">event_dependencies</span>(<span class="tok-type">int</span> kind) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">if</span> kind &gt;= <span class="tok-number">0x650</span> &amp;&amp; kind &lt;= <span class="tok-number">0x652</span> { <span class="tok-keyword">return</span> <span class="tok-number">0x01d</span>; }
+    <span class="tok-keyword">return</span> <span class="tok-keyword">match</span> kind {
+        <span class="tok-number">0x653</span> { <span class="tok-number">0x020</span> }
+        <span class="tok-number">0x654</span> { <span class="tok-number">0x040</span> }
+        <span class="tok-number">0x65a</span> { <span class="tok-number">0x100</span> }
+        _ { <span class="tok-number">0</span> }
+    };
+}
+
+<span class="tok-keyword">copy</span> <span class="tok-keyword">struct</span> <span class="tok-type">SdlEventToggle</span>(<span class="tok-type">int</span> bits, <span class="tok-type">int</span> sources, <span class="tok-type">bool</span> changed, <span class="tok-type">bool</span> flush, <span class="tok-type">bool</span> drag);
+
+<span class="tok-comment">// Update event enablement and identify required dependent changes.</span>
+export <span class="tok-keyword">fn</span> <span class="tok-method">sdl_event_toggle</span>(<span class="tok-type">int</span> kind, <span class="tok-type">int</span> bits, <span class="tok-type">bool</span> enabled) -&gt; <span class="tok-type">SdlEventToggle</span> {
+    <span class="tok-keyword">let</span> mask = <span class="tok-method">sdl_event_bit</span>(kind).mask;
+    <span class="tok-keyword">if</span> (bits &amp; mask == <span class="tok-number">0</span>) == enabled {
+        <span class="tok-keyword">return</span> <span class="tok-type">SdlEventToggle</span>(bits, <span class="tok-number">0</span>, <span class="tok-number">false</span>, <span class="tok-number">false</span>, <span class="tok-number">false</span>);
+    }
+    <span class="tok-keyword">let</span> sources = <span class="tok-keyword">if</span> enabled { <span class="tok-method">event_dependencies</span>(kind) } <span class="tok-keyword">else</span> { <span class="tok-number">0</span> };
+    <span class="tok-keyword">let</span> drag = kind == <span class="tok-number">0x1000</span> || kind == <span class="tok-number">0x1001</span>;
+    <span class="tok-keyword">return</span> <span class="tok-type">SdlEventToggle</span>(bits ^ mask, sources, <span class="tok-number">true</span>, !enabled, drag);
+}
+
+<span class="tok-comment">// The whole reservation must fit in SDL_EVENT_USER..=SDL_EVENT_LAST.</span>
+<span class="tok-comment">// Subtract before adding so an invalid request can never wrap the counter.</span>
+export <span class="tok-keyword">fn</span> <span class="tok-method">sdl_event_base</span>(<span class="tok-type">int</span> used, <span class="tok-type">int</span> count) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">if</span> count == <span class="tok-number">0</span> || used &gt;= <span class="tok-number">0x8000</span> || count &gt; <span class="tok-number">0x8000</span> - used { <span class="tok-keyword">return</span> <span class="tok-number">0</span>; }
+    <span class="tok-keyword">return</span> <span class="tok-number">0x8000</span> + used;
+}
+
+<span class="tok-comment">// An open device needs frequent updates. Enumeration and desktop bus</span>
+<span class="tok-comment">// dispatch can wait longer. SDL_MAX_SINT64 means no periodic wakeup.</span>
+export <span class="tok-keyword">fn</span> <span class="tok-method">sdl_event_poll_interval</span>(<span class="tok-type">bool</span> watches, <span class="tok-type">bool</span> opened, <span class="tok-type">bool</span> sensors, <span class="tok-type">bool</span> tray, <span class="tok-type">bool</span> dbus) -&gt; <span class="tok-type">i64</span> {
+    <span class="tok-keyword">if</span> (watches &amp;&amp; opened) || sensors { <span class="tok-keyword">return</span> <span class="tok-number">1000000i64</span>; }
+    <span class="tok-keyword">if</span> tray { <span class="tok-keyword">return</span> <span class="tok-number">50000000i64</span>; }
+    <span class="tok-keyword">if</span> watches || dbus { <span class="tok-keyword">return</span> <span class="tok-number">3000000000i64</span>; }
+    <span class="tok-keyword">return</span> <span class="tok-number">9223372036854775807i64</span>;
+}
+
+<span class="tok-comment">// Keep the caller&#39;s original deadline across repeated maintenance wakes.</span>
+<span class="tok-comment">// Negative timeouts are unbounded. A duration beyond the signed range</span>
+<span class="tok-comment">// has expired for every finite request.</span>
+export <span class="tok-keyword">fn</span> <span class="tok-method">sdl_event_delay</span>(<span class="tok-type">i64</span> timeout, <span class="tok-type">int</span> elapsed, <span class="tok-type">i64</span> interval) -&gt; <span class="tok-type">i64</span> {
+    <span class="tok-keyword">if</span> timeout == <span class="tok-number">0i64</span> { <span class="tok-keyword">return</span> <span class="tok-number">0i64</span>; }
+    <span class="tok-keyword">if</span> timeout &lt; <span class="tok-number">0i64</span> {
+        <span class="tok-keyword">return</span> <span class="tok-keyword">if</span> interval == <span class="tok-number">9223372036854775807i64</span> { timeout } <span class="tok-keyword">else</span> { interval };
+    }
+    <span class="tok-keyword">if</span> elapsed &gt;= math.<a class="code-ref" href="../../../../module-math.html#math.magnitude" title="Return the absolute size of a signed integer as an unsigned int."><span class="tok-method">magnitude</span></a>(timeout) { <span class="tok-keyword">return</span> <span class="tok-number">0i64</span>; }
+    <span class="tok-keyword">let</span> remaining = timeout - math.<a class="code-ref" href="../../../../module-math.html#math.i64_from_bits" title="Reinterpret an unsigned integer as a signed i64."><span class="tok-method">i64_from_bits</span></a>(elapsed);
+    <span class="tok-keyword">return</span> <span class="tok-keyword">if</span> remaining &lt; interval { remaining } <span class="tok-keyword">else</span> { interval };
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../../index.html">Contents</a>
+<a href="../../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

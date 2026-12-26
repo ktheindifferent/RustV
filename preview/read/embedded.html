@@ -1,0 +1,492 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>Embedding RustV · RustV 0.1.0-dev</title>
+<link rel="icon" href="../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../site.css">
+<link rel="stylesheet" href="../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="index.html" class="brand" aria-label="RustV reading view home"><img src="../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="index.html">Contents</a><a href="reference.html">API</a>
+<a href="../index.html#guide/embedded" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow">Build / Embedding RustV</div><h1 id="embedding-rustv-in-a-game">Embedding RustV in a game</h1><details class="chapter-menu"><summary>On this page</summary><nav><a href="#try-a-fixed-time-step" class="depth-2">Try a fixed time step</a><a href="#native-lanternengine-application" class="depth-3">Native LanternEngine application</a><a href="#existing-rust-or-webassembly-application" class="depth-3">Existing Rust or WebAssembly application</a><a href="#share-a-runtime-across-modules" class="depth-2">Share a runtime across modules</a><a href="#names-at-the-boundary" class="depth-2">Names at the boundary</a><a href="#typed-host-functions" class="depth-3">Typed host functions</a><a href="#share-an-ordered-map-with-rust" class="depth-2">Share an ordered map with Rust</a><a href="#read-from-a-host-iterator" class="depth-2">Read from a host iterator</a><a href="#engine-colors" class="depth-2">Engine colors</a><a href="#draw-into-a-host-frame" class="depth-2">Draw into a host frame</a><a href="#format-a-label" class="depth-3">Format a label</a><a href="#keyboard-mouse-and-gamepad" class="depth-2">Keyboard, mouse and gamepad</a><a href="#geometry-with-lanternengine" class="depth-2">Geometry with LanternEngine</a><a href="#camera-and-projection" class="depth-2">Camera and projection</a><a href="#bounds-and-picking" class="depth-2">Bounds and picking</a><a href="#first-person-movement" class="depth-2">First-person movement</a><a href="#read-binary-records-from-a-host" class="depth-2">Read binary records from a host</a><a href="#scope" class="depth-2">Scope</a></nav></details>
+<p>For a C or C++ engine, follow <a href="native.html">building a static RustV library</a>. You can pass small records across the C interface by value.</p>
+<p>Game engines call many small functions during an update. A synchronous RustV module gives a Rust host direct functions for these callbacks. A movement function can accept an actor, a velocity and a time step, then return a new position. The engine keeps its window, assets, input devices and frame buffers.</p>
+<p>Use this mode when you already have an event loop. For a new program with a RustV-owned window, start with <a href="lantern.html#open-a-window">lantern.run</a>.</p>
+<p>The staged compiler carries translated standard modules. Each invocation
+selects the modules your program uses, including their dependencies. The
+generated source stays self-contained with the default runtime. When
+updating the SDK, regenerate the Rust source before rebuilding the host.</p>
+<h2 id="try-a-fixed-time-step">Try a fixed time step</h2>
+<p>The <a href="sources/examples/embedded/motion.rv.html">RustV source</a> defines a copyable body. At four units per second, starting at x = 1, one quarter-second step ends at x = 2.</p>
+<pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-keyword">use</span> host;
+<span class="tok-keyword">use</span> lantern;
+
+<span class="tok-keyword">copy</span> <span class="tok-keyword">struct</span> <span class="tok-type">Body</span>(lantern.<span class="tok-type">Vec3</span> position, lantern.<span class="tok-type">Vec3</span> velocity);
+
+<span class="tok-keyword">fn</span> <span class="tok-method">step</span>(<span class="tok-type">Body</span> body, <span class="tok-type">f32</span> dt) -&gt; <span class="tok-type">Body</span> {
+    <span class="tok-keyword">let</span> delta = lantern.<a class="code-ref" href="module-lantern.html#lantern.scale3" title="Multiply all three components by a scalar to change length or reverse orientation."><span class="tok-method">scale3</span></a>(body.velocity, dt);
+    <span class="tok-keyword">return</span> <span class="tok-type">Body</span>(lantern.<a class="code-ref" href="module-lantern.html#lantern.add3" title="Sum corresponding coordinates to translate a point or combine three-dimensional vectors."><span class="tok-method">add3</span></a>(body.position, delta), body.velocity);
+}
+</code></pre>
+<p>The <a href="sources/examples/embedded/host.rs.html">host</a> implements <code>host.delta()</code> and a test for <code>step</code>. The complete example also defines <code>main</code> to print the position. Change the velocity or time step and run it again. The <a href="lessons/perspective.html">perspective lesson</a> lets you explore these vectors right in the browser.</p>
+<h3 id="native-lanternengine-application">Native LanternEngine application</h3>
+<p>With a <a href="lantern.html#build-the-development-sdk">LanternEngine SDK</a>, build the example from the SDK root. The Linux archive contains the compiler backend, linker and matching libraries.</p>
+<pre><code tabindex="0" class="language-sh">./rustv1 --lantern
+./rustv1 build -O --lantern-host examples/embedded/host.rs \
+    examples/embedded/motion.rv -o motion
+./motion
+./rustv1 build --lantern-host examples/embedded/host.rs --test \
+    examples/embedded/motion.rv -o motion-tests
+./motion-tests
+</code></pre>
+<p>The first executable prints <code>2.0</code>. The second runs the host's Rust test against the RustV function. More than one <code>.rv</code> file can follow the host. Put <code>--test</code> immediately after the host path. Place <code>-O</code> before <code>--lantern-host</code> to optimize the program with integer overflow checks enabled.</p>
+<p>The compiler includes the host source at the crate root, sets <code>cfg(rustv_host)</code>, emits <code>pub mod rustv</code> and supplies an entry point for your RustV <code>main</code>. A host file supplies items, without a second <code>main</code> or crate-level inner attributes. Relative modules and <code>include_bytes!</code> assets resolve from the host source. The backend uses Rust 2024. The full SDK provides <code>lantern_engine</code>, <code>serde</code> with derive support, <code>serde_json</code>, <code>url</code>, <code>rustv_std</code> and <code>rustv_modules</code>. The precompiled versions come from the SDK. It never invokes a project's Cargo build script. Set any environment variables used by <code>env!</code> yourself.</p>
+<p>For hosts upgrading from 0.0.9, replace the standalone <code>png</code> import with
+<a href="lantern.html#use-the-engine-codecs">Lantern’s texture and capture methods</a>
+and change <code>reqwest::Url</code> to <code>url::Url</code>.
+For a blocking text request from a synchronous host thread, use the
+<a href="module-http.html">SDK client</a>. The example uses the same timeout and
+redirect rules as <a href="module-http.html#http.get_text"><code>http.get_text</code></a>.</p>
+<pre role="group" aria-label="Rust"><code tabindex="0" class="language-rust"><span class="tok-keyword">fn</span> <span class="tok-method">download</span>(address: &amp;str) -&gt; <span class="tok-type">Result</span>&lt;<span class="tok-type">String</span>, <span class="tok-type">String</span>&gt; {
+    rustv_std::<span class="tok-method">block_on</span>(rustv_modules::http::<span class="tok-method">rv_get_text</span>(address.<span class="tok-method">to_owned</span>()))
+}
+</code></pre>
+<p>Inside a task, await <code>rv_get_text</code> directly. For a JSON response, decode
+the returned text with <code>serde_json::from_str</code>. Hosts that depend on
+other <code>reqwest</code> APIs need a separate Cargo build with that dependency.</p>
+<p>Host builds recompile even if the <code>.rv</code> sources are unchanged, because assets and sibling Rust modules can change independently. The native compiler exposes the SDK's engine commit as <code>env!(&quot;RUSTV_LANTERN_REVISION&quot;)</code> and <code>cfg(rustv_lantern_revision = &quot;...&quot;)</code>. Both use the full commit ID. Treat the host as trusted native code. The RustV module forbids unsafe Rust, while the application's own Rust items retain their normal permissions. The engine repository is public. Keep this development SDK and built programs within the project.</p>
+<h3 id="existing-rust-or-webassembly-application">Existing Rust or WebAssembly application</h3>
+<p>The regular development compiler can emit just the RustV module. Use the <a href="sources/examples/embedded/caller.rs.html">caller</a> with an installed Rust compiler for a minimal example. Run inside a writable copy of the examples directory.</p>
+<pre><code tabindex="0" class="language-sh">cp -R examples/embedded motion-example
+./rustv1 emit-sync motion-example/motion.rv -o motion-example/motion.rs
+rustc --edition=2024 motion-example/caller.rs -o motion
+./motion
+</code></pre>
+<p><code>emit-sync</code> generates Rust source, so type checking finishes when the host compiles it. A library can omit <code>main</code>. For Cargo projects, write the generated file under <code>OUT_DIR</code> in <code>build.rs</code> and include it once from the crate root. Track every input and the RustV compiler with <code>cargo:rerun-if-changed</code>. A browser host can compile that same source for its WebAssembly target. It supplies its own platform bindings and any engine dependencies. The documentation playground runs the portable subset in a worker and has no native host.</p>
+<p>When your host already defines the enclosing module, use
+<code>rustv1 emit-sync --inline motion.rv -o motion.rs</code>. This places the functions
+and their runtime directly inside the module you choose. Set the module's
+visibility and lint attributes in Rust. For instance, a host that defines
+<code>host</code> alongside <code>motion</code> can call <code>motion::rv_main()</code>.</p>
+<pre role="group" aria-label="Rust"><code tabindex="0" class="language-rust">#[<span class="tok-method">allow</span>(unused, nonstandard_style)]
+#[<span class="tok-method">forbid</span>(unsafe_code)]
+mod motion {
+    include!(<span class="tok-string">&quot;motion.rs&quot;</span>);
+}
+</code></pre>
+<p>Keep each generated file in its own module to avoid duplicate runtime names.
+The <code>--slices</code> adapter has its own layout and cannot use <code>--inline</code>.</p>
+<p>For editor integration, <code>rustv1 emit-sync --source-map motion.rv -o motion.rs</code>
+writes four space-separated integers per line to stdout. Each row gives the
+start and end of a generated range followed by the start and end of its
+RustV source range. Offsets are zero-based UTF-8 bytes and ends are exclusive.
+Take the first range containing the reported offset for the most specific
+origin. This option accepts one input and works with <code>--slices</code> or <code>--inline</code>. The
+generated module is identical with or without the map. See
+<a href="native-projects.html#show-editor-locations">project diagnostics</a> for Cargo.</p>
+<h2 id="share-a-runtime-across-modules">Share a runtime across modules</h2>
+<p>By default each <code>emit-sync</code> output includes its own collection types,
+value operations and imported libraries. A Rust host with several modules
+can compile these helpers once. Use the same compiler for all the files.</p>
+<p>Save the following root module as <code>names.rv</code>.</p>
+<pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-keyword">use</span> <span class="tok-keyword">std</span> <span class="tok-type">text</span>;
+<span class="tok-keyword">fn</span> <span class="tok-method">names</span>(<span class="tok-type">text</span> first) -&gt; <span class="tok-type">list</span>&lt;<span class="tok-type">text</span>&gt; { <span class="tok-keyword">return</span> [<span class="tok-type">text</span>.<a class="code-ref" href="module-text.html#text.trim" title="Remove Unicode whitespace from both ends."><span class="tok-method">trim</span></a>(first), <span class="tok-string">&quot;Guest&quot;</span>]; }
+</code></pre>
+<p>Save the second module as <code>labels.rv</code>.</p>
+<pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-keyword">use</span> <span class="tok-keyword">std</span> <span class="tok-type">text</span>;
+<span class="tok-keyword">fn</span> <span class="tok-method">first_label</span>(<span class="tok-type">list</span>&lt;<span class="tok-type">text</span>&gt; names) -&gt; <span class="tok-type">text</span> {
+    <span class="tok-keyword">return</span> <span class="tok-type">text</span>.<a class="code-ref" href="module-text.html#text.ascii_lower" title="Change ASCII letters A through Z to lowercase and leave all other characters unchanged."><span class="tok-method">ascii_lower</span></a>(names[<span class="tok-number">0</span>]);
+}
+</code></pre>
+<p>Generate both files in the directory containing <code>main.rs</code>.</p>
+<pre><code tabindex="0" class="language-sh">rustv1 emit-sync --export-runtime names.rv -o names.rs
+rustv1 emit-sync --use-root-runtime labels.rv -o labels.rs
+</code></pre>
+<p>Include the owner at the crate root so its module is <code>crate::rustv</code>.
+Include each consumer inside its own Rust module. For example, use
+the following as <code>main.rs</code> and compile with <code>rustc --edition=2021 main.rs</code>.</p>
+<pre role="group" aria-label="Rust"><code tabindex="0" class="language-rust">include!(<span class="tok-string">&quot;names.rs&quot;</span>);
+mod labels { include!(<span class="tok-string">&quot;labels.rs&quot;</span>); }
+
+<span class="tok-keyword">fn</span> <span class="tok-method">main</span>() {
+    <span class="tok-keyword">let</span> names = rustv::<span class="tok-method">rv_names</span>(<span class="tok-string">&quot; Blue &quot;</span>.<span class="tok-method">into</span>());
+    assert_eq!(labels::rustv::<span class="tok-method">rv_first_label</span>(names), <span class="tok-string">&quot;blue&quot;</span>);
+}
+</code></pre>
+<p>The owner can also live inside a module. For a host that includes
+<code>names.rs</code> under <code>mod inventory</code>, select the path to the generated
+<code>rustv</code> module when emitting each consumer.</p>
+<pre><code tabindex="0" class="language-sh">rustv1 emit-sync --export-runtime names.rv -o names.rs
+rustv1 emit-sync --use-runtime crate::inventory::rustv labels.rv -o labels.rs
+</code></pre>
+<p>Use ASCII module identifiers separated by <code>::</code> after <code>crate::</code>. Avoid Rust keywords, including those reserved through the 2024 edition.
+Make the owner visible to each consumer. Rust checks name resolution
+and visibility when it compiles the host. The shorter
+<code>--use-root-runtime</code> means <code>--use-runtime crate::rustv</code>. Supply only
+one import option on each command.</p>
+<p>The owner must import all standard modules used by the consumers.
+Rust checks these bindings when compiling the host. Host functions
+still resolve in the consumer's own parent module. The owner's program
+functions and records stay separate. You can pass collections directly
+when their element types agree. Independently declared records remain
+distinct even if the fields have identical names.</p>
+<p>Sharing works with <code>--source-map</code>. The runtime options cannot be
+combined with <code>--inline</code> or <code>--slices</code>. Consumers with Lantern or native ABI imports
+need the default self-contained output.</p>
+<h2 id="names-at-the-boundary">Names at the boundary</h2>
+<p>RustV source uses its regular names. In Rust, import only the callbacks and types you need. These names describe the current generated source interface. Rebuild the host with its matching compiler when upgrading.</p>
+<div class="table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>RustV</th>
+<th>Rust</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>step(body, dt)</code></td>
+<td><code>rustv::rv_step(body, dt)</code></td>
+</tr>
+<tr>
+<td><code>Body(position, velocity)</code></td>
+<td><code>rustv::rv_Body(position, velocity)</code></td>
+</tr>
+<tr>
+<td><code>body.position.x</code></td>
+<td><code>body.p_position.p_x</code></td>
+</tr>
+<tr>
+<td><code>Event::Move(point)</code></td>
+<td><code>rustv::rv_Event::v_Move(point)</code></td>
+</tr>
+<tr>
+<td><a href="api-types.html#lanternvec3"><code>lantern.Vec3</code></a></td>
+<td><code>rustv::lantern::rv_Vec3</code></td>
+</tr>
+<tr>
+<td><code>host.delta()</code></td>
+<td><code>crate::host::rv_delta()</code></td>
+</tr>
+<tr>
+<td><code>int</code>, <code>i64</code>, <code>f32</code></td>
+<td><code>u64</code>, <code>i64</code>, <code>f32</code></td>
+</tr>
+<tr>
+<td><code>u8</code>, <code>u16</code>, <code>u32</code>, <code>i8</code>, <code>i16</code>, <code>i32</code></td>
+<td>The Rust primitive with the same name</td>
+</tr>
+<tr>
+<td><code>text</code>, <code>option&lt;T&gt;</code>, <code>result&lt;T&gt;</code></td>
+<td><code>String</code>, <code>Option&lt;T&gt;</code>, <code>Result&lt;T, String&gt;</code></td>
+</tr>
+<tr>
+<td><code>list&lt;T&gt;</code>, <code>map&lt;K,V&gt;</code></td>
+<td><code>rustv::RvList&lt;T&gt;</code>, <code>rustv::RvMap&lt;K,V&gt;</code></td>
+</tr>
+</tbody>
+</table></div>
+<p><code>use host;</code> exposes functions and types defined in the application's <code>host</code> module. Give functions an <code>rv_</code> prefix and make them public within the crate. Each source file declares its own imports.</p>
+<h3 id="typed-host-functions">Typed host functions</h3>
+<p>Declare a function that the Rust host supplies with <code>host fn</code>. The declaration
+ends in a semicolon. Call it by its local name. No <code>use host;</code> is needed.</p>
+<pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv">host <span class="tok-keyword">fn</span> <span class="tok-method">read_count</span>(<span class="tok-type">int</span> sensor) -&gt; <span class="tok-type">int</span>;
+
+<span class="tok-keyword">fn</span> <span class="tok-method">sample</span>(<span class="tok-type">int</span> id) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-method">read_count</span>(sensor: id)
+}
+</code></pre>
+<p>Run <code>rustv check --fast --lib readings.rv</code> on the source. RustV checks the
+arguments, labels, generic bounds, callbacks and result types before the
+host exists. Declarations follow normal module privacy. They cannot supply
+a body, parameter defaults or the program's <code>main</code>.</p>
+<p>For <code>emit-sync</code>, place a sibling Rust module named <code>host</code> beside the generated
+module. Give each function its RustV name with an <code>rv_</code> prefix.</p>
+<pre role="group" aria-label="Rust"><code tabindex="0" class="language-rust">mod host {
+    <span class="tok-keyword">pub</span>(crate) <span class="tok-keyword">fn</span> <span class="tok-method">rv_read_count</span>(sensor: u64) -&gt; u64 { sensor + <span class="tok-number">1</span> }
+}
+</code></pre>
+<p>With <code>emit-module</code>, bring <code>host</code> into scope where you include the generated
+code and use <code>async fn</code> for the Rust implementation. Rust checks each
+declaration against the host when compiling the combined crate, including
+functions that have no callers. The generated wrappers are private to the
+crate. For C or C++ entry points see <a href="native.html">native libraries</a>.</p>
+<p>Regenerate asynchronous modules when upgrading the SDK and import
+<code>rustv_std::prelude::*</code> where you include the module. In 0.0.8, an
+owned RustV function of type <code>fn(int) -&gt; int</code> has the Rust type
+<code>RvFunction&lt;(u64,), u64&gt;</code>. Call it with <code>value.rv_call((3,)).await</code>.
+The input tuple is <code>()</code> for zero arguments and <code>(a, b)</code> for two.</p>
+<p>When Rust <strong>calls</strong> a generated asynchronous function with a
+<code>mut fn(int) -&gt; int</code> parameter, it can supply
+<code>RvDirect(async |(n,)| n + 1)</code>. When RustV calls a <code>host fn</code> with that
+parameter, the generated wrapper supplies an ordinary Rust
+<code>impl AsyncFnMut(u64) -&gt; u64</code>. Synchronous modules still use <code>FnMut</code>.</p>
+<h2 id="share-an-ordered-map-with-rust">Share an ordered map with Rust</h2>
+<p>Pass a shop's price list from Rust to RustV and back. Save this function
+as <code>prices.rv</code>. It adds one item and returns the updated list.</p>
+<pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-keyword">fn</span> <span class="tok-method">with_price</span>(<span class="tok-type">map</span>&lt;<span class="tok-type">text</span>,<span class="tok-type">int</span>&gt; prices, <span class="tok-type">text</span> item, <span class="tok-type">int</span> cost) -&gt; <span class="tok-type">map</span>&lt;<span class="tok-type">text</span>,<span class="tok-type">int</span>&gt; {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> updated = prices;
+    <a class="code-ref" href="module-core.html#put" title="Insert a key and value or replace the value already stored there."><span class="tok-method">put</span></a>(updated, item, cost);
+    <span class="tok-keyword">return</span> updated;
+}
+</code></pre>
+<p>Save the Rust host as <code>shop.rs</code>. It moves a <code>BTreeMap</code> into RustV with
+<code>RvMap::from</code>. The first lookup borrows the original tree.</p>
+<pre role="group" aria-label="Rust"><code tabindex="0" class="language-rust">include!(env!(<span class="tok-string">&quot;RUSTV_MODULE&quot;</span>));
+
+<span class="tok-keyword">fn</span> <span class="tok-method">main</span>() {
+    <span class="tok-keyword">let</span> prices = <span class="tok-keyword">std</span>::collections::<span class="tok-type">BTreeMap</span>::<span class="tok-method">from</span>([(<span class="tok-type">String</span>::<span class="tok-method">from</span>(<span class="tok-string">&quot;apple&quot;</span>), 3_u64)]);
+    <span class="tok-keyword">let</span> index = rustv::<span class="tok-type">RvMap</span>::<span class="tok-method">from</span>(prices);
+    assert_eq!(index.<span class="tok-method">as_map</span>()[<span class="tok-string">&quot;apple&quot;</span>], <span class="tok-number">3</span>);
+    <span class="tok-keyword">let</span> <span class="tok-type">result</span> = rustv::<span class="tok-method">rv_with_price</span>(index, <span class="tok-string">&quot;pear&quot;</span>.<span class="tok-method">into</span>(), <span class="tok-number">4</span>);
+    <span class="tok-keyword">let</span> prices = <span class="tok-type">result</span>.<span class="tok-method">into_map</span>();
+    assert_eq!(prices[<span class="tok-string">&quot;pear&quot;</span>], <span class="tok-number">4</span>);
+}
+</code></pre>
+<p>Build both files with the <a href="portable-sdk.html#compile-a-rust-host">portable SDK</a>.
+The program exits quietly when both prices match.</p>
+<pre><code tabindex="0" class="language-sh">rustv build --rust-host shop.rs --sdk-only prices.rv -o shop
+./shop
+</code></pre>
+<p>Use <code>as_map()</code> for borrowed lookups, ranges or serialization. Neither
+keys nor values need to implement <code>Clone</code> to borrow the tree.
+<code>into_map()</code> consumes the result and requires both to implement <code>Clone</code>.
+With a single owner it returns the existing tree and its allocations.
+When another snapshot shares the tree, it clones the entries so each
+owner can edit independently. The corresponding list operations are
+<code>from_vec</code>, <code>as_slice</code> and <code>into_vec</code>.</p>
+<h2 id="read-from-a-host-iterator">Read from a host iterator</h2>
+<p>A <code>mut fn</code> parameter accepts a Rust <code>FnMut</code> closure. This lets an iterator
+stay on the host stack while RustV consumes some of its items. Return an
+option when the input may end early.</p>
+<pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-keyword">fn</span> <span class="tok-method">read_pair</span>(<span class="tok-keyword">mut</span> <span class="tok-keyword">fn</span>() -&gt; <span class="tok-type">option</span>&lt;<span class="tok-type">int</span>&gt; next) -&gt; <span class="tok-type">option</span>&lt;<span class="tok-type">int</span>&gt; {
+    <span class="tok-keyword">let</span> first = <span class="tok-method">next</span>()?;
+    <span class="tok-keyword">let</span> second = <span class="tok-method">next</span>()?;
+    <span class="tok-keyword">return</span> <a class="code-ref" href="module-core.html#some" title="Wrap a value as the present case of an option."><span class="tok-method">some</span></a>(first + second);
+}
+</code></pre>
+<p>After <code>emit-sync</code>, the host can continue using the same iterator.</p>
+<pre role="group" aria-label="Rust"><code tabindex="0" class="language-rust"><span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> values = <span class="tok-type">IntoIterator</span>::<span class="tok-method">into_iter</span>([10_u64, <span class="tok-number">32</span>, <span class="tok-number">8</span>]);
+assert_eq!(rustv::<span class="tok-method">rv_read_pair</span>(|| values.<span class="tok-method">next</span>()), <span class="tok-type">Some</span>(<span class="tok-number">42</span>));
+assert_eq!(values.<span class="tok-method">next</span>(), <span class="tok-type">Some</span>(<span class="tok-number">8</span>));
+</code></pre>
+<p>If the second read returns <a href="module-core.html#none"><code>none()</code></a>, the first value has already been
+consumed. Use a cloned iterator when the caller needs to roll back a read.</p>
+<h2 id="engine-colors">Engine colors</h2>
+<p><a href="api-types.html#enginecolor"><code>engine.Color</code></a> passes a LanternEngine color between RustV and the host by value. Use <a href="module-engine.html#engine.rgb"><code>engine.rgb(red, green, blue)</code></a> for channels from 0 to 255. Larger values saturate. <a href="module-engine.html#engine.rgb24"><code>engine.rgb24(pixel)</code></a> reads the low 24 bits of a packed <code>0xRRGGBB</code> value and <a href="module-engine.html#engine.pixel"><code>engine.pixel(color)</code></a> packs it again. Read individual channels with <a href="module-engine.html#engine.red"><code>engine.red</code></a>, <a href="module-engine.html#engine.green"><code>engine.green</code></a> and <a href="module-engine.html#engine.blue"><code>engine.blue</code></a>.</p>
+<pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-keyword">use</span> lantern engine;
+
+<span class="tok-keyword">fn</span> <span class="tok-method">evening_tint</span>(engine.<span class="tok-type">Color</span> base, <span class="tok-type">f32</span> light) -&gt; engine.<span class="tok-type">Color</span> {
+    <span class="tok-keyword">let</span> sunset = engine.<a class="code-ref" href="module-engine.html#engine.rgb24" title="Read the low 24 bits of an integer as 0xRRGGBB."><span class="tok-method">rgb24</span></a>(<span class="tok-number">0xff8844</span>);
+    <span class="tok-keyword">let</span> warm = engine.<a class="code-ref" href="module-engine.html#engine.mix" title="Interpolate between two colors."><span class="tok-method">mix</span></a>(base, sunset, <span class="tok-number">0.25</span>);
+    <span class="tok-keyword">return</span> engine.<a class="code-ref" href="module-engine.html#engine.shade" title="Scale all three channels by a brightness factor."><span class="tok-method">shade</span></a>(warm, light);
+}
+</code></pre>
+<p><a href="module-engine.html#engine.mix"><code>engine.mix(a, b, amount)</code></a> interpolates each channel with the amount clamped to the interval from 0 to 1. <a href="module-engine.html#engine.shade"><code>engine.shade(color, factor)</code></a> scales each channel and clamps the result. <a href="module-engine.html#engine.multiply"><code>engine.multiply(a, b)</code></a> multiplies corresponding channels and divides by 255. All three use the engine's integer channel rounding.</p>
+<h2 id="draw-into-a-host-frame">Draw into a host frame</h2>
+<p>In a Rust game that already owns the render loop, pass a mutable LanternEngine frame to <code>rustv::engine::with_canvas</code>. It lends a drawing handle to your synchronous callback. The callback can pass it to helpers without copying the frame or allocating another pixel buffer. Canvas handles cannot outlive that call.</p>
+<pre role="group" aria-label="Rust"><code tabindex="0" class="language-rust"><span class="tok-comment">// Rust host</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">overlay</span>(frame: &amp;<span class="tok-keyword">mut</span> lantern_engine::<span class="tok-type">Frame</span>) {
+    rustv::engine::<span class="tok-method">with_canvas</span>(frame, rustv::rv_status);
+}
+</code></pre>
+<pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// RustV</span>
+<span class="tok-keyword">use</span> lantern engine;
+
+<span class="tok-keyword">fn</span> <span class="tok-method">status</span>(engine.<span class="tok-type">Canvas</span> canvas) {
+    <span class="tok-keyword">let</span> width = engine.<a class="code-ref" href="module-engine.html#engine.canvas_width" title="Get the logical width of the borrowed frame."><span class="tok-method">canvas_width</span></a>(canvas);
+    <span class="tok-keyword">let</span> height = engine.<a class="code-ref" href="module-engine.html#engine.canvas_height" title="Get the frame’s logical height in drawing units."><span class="tok-method">canvas_height</span></a>(canvas);
+    <span class="tok-keyword">let</span> label = <span class="tok-string">&quot;CHECKPOINT&quot;</span>;
+    <span class="tok-keyword">let</span> size = engine.<a class="code-ref" href="module-engine.html#engine.measure" title="Compute the logical width and height of scaled engine text."><span class="tok-method">measure</span></a>(label, <span class="tok-number">2i64</span>);
+    <span class="tok-keyword">let</span> x = (width - size.width) / <span class="tok-number">2i64</span>;
+    <span class="tok-keyword">let</span> y = height - size.height - <span class="tok-number">16i64</span>;
+    engine.<a class="code-ref" href="module-engine.html#engine.blend_rounded_rect" title="Composite a rounded panel over the existing frame."><span class="tok-method">blend_rounded_rect</span></a>(canvas, x - <span class="tok-number">8i64</span>, y - <span class="tok-number">6i64</span>,
+        size.width + <span class="tok-number">16i64</span>, size.height + <span class="tok-number">12i64</span>, <span class="tok-number">5i64</span>, engine.<a class="code-ref" href="module-engine.html#engine.rgb24" title="Read the low 24 bits of an integer as 0xRRGGBB."><span class="tok-method">rgb24</span></a>(<span class="tok-number">0x123642</span>), <span class="tok-number">210</span>);
+    engine.<a class="code-ref" href="module-engine.html#engine.label" title="Draw text at a logical top-left position with the engine’s scaled font."><span class="tok-method">label</span></a>(canvas, x, y, <span class="tok-number">2i64</span>, label, engine.<a class="code-ref" href="module-engine.html#engine.rgb24" title="Read the low 24 bits of an integer as 0xRRGGBB." tabindex="-1"><span class="tok-method">rgb24</span></a>(<span class="tok-number">0xffffff</span>));
+}
+</code></pre>
+<p>Drawing uses signed <code>i64</code> logical coordinates. A negative origin lets an object scroll in from the left or top. The host decides the ratio of logical to physical pixels. <a href="module-engine.html#engine.canvas_width"><code>engine.canvas_width</code></a>, <a href="module-engine.html#engine.canvas_height"><code>engine.canvas_height</code></a> and <a href="module-engine.html#engine.measure"><code>engine.measure</code></a> all use logical units. Alpha is an <code>int</code> from 0 to 255.</p>
+<p>Use <a href="module-engine.html#engine.rect"><code>engine.rect</code></a>, <a href="module-engine.html#engine.rect_outline"><code>engine.rect_outline</code></a>, <a href="module-engine.html#engine.rounded_rect"><code>engine.rounded_rect</code></a> and <a href="module-engine.html#engine.vertical_gradient"><code>engine.vertical_gradient</code></a> for panels. The canvas also supports pixels, lines, circles, triangles and scaled text. <a href="module-engine.html#engine.push_clip"><code>engine.push_clip(canvas, x, y, width, height)</code></a> intersects the current clip with a rectangle. <a href="module-engine.html#engine.pop_clip"><code>engine.pop_clip(canvas)</code></a> restores the previous clip and returns <code>false</code> when there are no RustV clips to remove. Leaving the callback restores any outstanding clips. <a href="module-engine.html#engine.clear"><code>engine.clear</code></a> and <a href="module-engine.html#engine.clear_transparent"><code>engine.clear_transparent</code></a> affect the entire frame, including areas outside the clip.</p>
+<h3 id="format-a-label">Format a label</h3>
+<p>The synchronous compiler includes the <a href="standard.html">text module</a> when a file imports it. It shares the normal SDK's UTF-8 slicing, line and word iterators, integer formatting and decimal rounding. This example formats a single-precision speed to one decimal place. Widening an <code>f32</code> preserves its exact value. The fallback covers nonfinite measurements.</p>
+<pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-keyword">use</span> <span class="tok-keyword">std</span> math;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> <span class="tok-type">text</span>;
+
+<span class="tok-keyword">fn</span> <span class="tok-method">speed_label</span>(<span class="tok-type">f32</span> speed) -&gt; <span class="tok-type">text</span> {
+    <span class="tok-keyword">let</span> <a class="code-ref" href="module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>(number) = <span class="tok-type">text</span>.<a class="code-ref" href="module-text.html#text.fixed" title="Round a finite double to the specified number of decimal places and retain trailing zeroes."><span class="tok-method">fixed</span></a>(math.<a class="code-ref" href="module-math.html#math.widen" title="Convert an f32 to f64."><span class="tok-method">widen</span></a>(speed), <span class="tok-number">1</span>) <span class="tok-keyword">else</span> { <span class="tok-keyword">return</span> <span class="tok-string">&quot;-- M/S&quot;</span>; };
+    <span class="tok-keyword">return</span> <a class="code-ref" href="module-core.html#text_join" title="Combine text elements in order with the separator between adjacent values."><span class="tok-method">text_join</span></a>([number, <span class="tok-string">&quot; M/S&quot;</span>], <span class="tok-string">&quot;&quot;</span>);
+}
+</code></pre>
+<p>Pass <code>speed_label(8.75)</code> to <a href="module-engine.html#engine.label"><code>engine.label</code></a> to draw <code>8.8 M/S</code>. For a timer, <a href="module-text.html#text.radix"><code>text.radix(7, 10, 2, false)</code></a> returns <a href="module-core.html#ok"><code>ok(&quot;07&quot;)</code></a>. Formatting allocates strings, so format each visible label once per update and reuse it for measurement and drawing.</p>
+<h2 id="keyboard-mouse-and-gamepad">Keyboard, mouse and gamepad</h2>
+<p>The host can pass a borrowed LanternEngine <code>&amp;Input</code> to a callback that accepts <a href="api-types.html#engineinput"><code>engine.Input</code></a>. Read the controls while the callback runs. To carry information across ticks, return ordinary values such as a direction or a pressed flag.</p>
+<pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-keyword">use</span> lantern engine;
+
+<span class="tok-keyword">fn</span> <span class="tok-method">move_forward</span>(engine.<span class="tok-type">Input</span> input) -&gt; <span class="tok-type">bool</span> {
+    <span class="tok-keyword">return</span> engine.<a class="code-ref" href="module-engine.html#engine.down" title="Check whether a keyboard key is held in the current snapshot."><span class="tok-method">down</span></a>(input, engine.<span class="tok-type">Key</span>::<span class="tok-type">W</span>) ||
+           engine.<a class="code-ref" href="module-engine.html#engine.gamepad_axis" title="Read the floating-point value of the chosen controller axis."><span class="tok-method">gamepad_axis</span></a>(input, engine.<span class="tok-type">GamepadAxis</span>::<span class="tok-type">LeftY</span>) &lt; -<span class="tok-number">0.2</span>;
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">confirm</span>(engine.<span class="tok-type">Input</span> input) -&gt; <span class="tok-type">bool</span> {
+    <span class="tok-keyword">return</span> engine.<a class="code-ref" href="module-engine.html#engine.pressed" title="Test for a new key press during the update."><span class="tok-method">pressed</span></a>(input, engine.<span class="tok-type">Key</span>::<span class="tok-type">Return</span>) ||
+           engine.<a class="code-ref" href="module-engine.html#engine.mouse_pressed" title="Detect a button’s transition to pressed."><span class="tok-method">mouse_pressed</span></a>(input, engine.<span class="tok-type">MouseButton</span>::<span class="tok-type">Left</span>) ||
+           engine.<a class="code-ref" href="module-engine.html#engine.gamepad_pressed" title="Detect the start of a gamepad button press."><span class="tok-method">gamepad_pressed</span></a>(input, engine.<span class="tok-type">GamepadButton</span>::<span class="tok-type">South</span>);
+}
+</code></pre>
+<p>Use <code>down</code> for a held key, <code>pressed</code> for a new press and <code>repeated</code> for keyboard repeats. Read typed characters with <a href="module-engine.html#engine.text_input"><code>engine.text_input(input)</code></a>. Mouse position, motion and precise scroll are <a href="api-types.html#lanternvec2"><code>lantern.Vec2</code></a> values returned by <code>mouse</code>, <code>mouse_delta</code> and <code>wheel</code>. Check <code>gamepad_connected</code> to update device prompts. <code>gamepad_down</code>, <code>gamepad_pressed</code> and <code>gamepad_released</code> take the physical button position.</p>
+<p>The compiler accepts native unit variants in values and patterns, including <code>engine.GamepadAxis::RightX</code> and <code>host.Mode::Paused</code>. Names follow the imported type in the selected engine or host. Match alternatives and guards work as for RustV enums. Variants with payloads use a host conversion function.</p>
+<h2 id="geometry-with-lanternengine">Geometry with LanternEngine</h2>
+<p><code>use lantern engine;</code> provides the portable vector functions and the synchronous <code>engine</code> namespace. An emitting host needs a compatible <code>lantern_engine</code> crate. Direct builds get it from the Lantern SDK. <a href="api-types.html#enginemat4"><code>engine.Mat4</code></a> and <a href="api-types.html#enginequat"><code>engine.Quat</code></a> are the real engine types. Engine <code>Vec2</code> and <code>Vec3</code> values convert to their RustV counterparts with Rust's <code>.into()</code>.</p>
+<pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-keyword">use</span> lantern engine;
+
+<span class="tok-keyword">fn</span> <span class="tok-method">local_to_world</span>(lantern.<span class="tok-type">Vec3</span> offset, engine.<span class="tok-type">Quat</span> orientation, lantern.<span class="tok-type">Vec3</span> point) -&gt; lantern.<span class="tok-type">Vec3</span> {
+    <span class="tok-keyword">let</span> scale = lantern.<a class="code-ref" href="module-lantern.html#lantern.Vec3" title="Construct a three-component point or vector with f32 fields x, y and z."><span class="tok-type">Vec3</span></a>(<span class="tok-number">1.0</span>, <span class="tok-number">1.0</span>, <span class="tok-number">1.0</span>);
+    <span class="tok-keyword">let</span> matrix = engine.<a class="code-ref" href="module-engine.html#engine.transform" title="Combine translation, quaternion orientation and scale into a model matrix."><span class="tok-method">transform</span></a>(offset, orientation, scale);
+    <span class="tok-keyword">return</span> engine.<a class="code-ref" href="module-engine.html#engine.transform_point" title="Move an affine position into a new coordinate space, including translation."><span class="tok-method">transform_point</span></a>(matrix, point);
+}
+</code></pre>
+<p>Build rotations with <a href="module-engine.html#engine.axis_angle"><code>engine.axis_angle(axis, radians)</code></a>, or interpolate between two orientations with <a href="module-engine.html#engine.slerp"><code>engine.slerp(a, b, amount)</code></a>. <a href="module-engine.html#engine.compose"><code>engine.compose(left, right)</code></a> multiplies the matrices in that order. Apply <code>transform_point</code> to positions, <code>transform_vector</code> to directions and <code>transform_normal</code> to surface normals, especially when scale differs by axis. These helpers operate on affine transforms. For Euler angles use <a href="module-engine.html#engine.euler_transform"><code>engine.euler_transform(position, angles, scale)</code></a>. Set <code>angles</code> to a <a href="api-types.html#lanternvec3"><code>lantern.Vec3</code></a> containing pitch, yaw and roll in radians. The engine composes translation, yaw, pitch, roll and scale in that order.</p>
+<h2 id="camera-and-projection">Camera and projection</h2>
+<p>An <a href="api-types.html#enginecamera"><code>engine.Camera</code></a> contains <code>position</code>, <code>yaw</code>, <code>pitch</code>, vertical <code>fov</code>, <code>near</code> and <code>far</code>. Angles are in radians. Use <a href="module-math.html#math.radians"><code>math.radians(60.0)</code></a> to convert degrees. <a href="module-engine.html#engine.look"><code>engine.look(camera, delta, sensitivity)</code></a> returns a camera with updated angles. The <code>forward</code>, <code>right</code> and <code>up</code> functions return its unit basis vectors. Use <a href="module-engine.html#engine.view_projection"><code>engine.view_projection(camera, width / height)</code></a> for the combined matrix.</p>
+<p><a href="module-engine.html#engine.screen_ray"><code>engine.screen_ray(camera, pixel, size)</code></a> returns <code>option&lt;engine.Ray&gt;</code>. Pixels start at the top left of the viewport. The ray has <code>origin</code> and <code>direction</code> fields. Check for <a href="module-core.html#none"><code>none()</code></a> when the window is minimized or coordinates are invalid.</p>
+<p>To project a world position into a viewport, build a view-projection matrix once per frame. <a href="module-engine.html#engine.project"><code>engine.project(matrix, world, viewport)</code></a> returns <a href="module-core.html#some"><code>some(engine.Projected)</code></a> for a finite projection in front of the camera. Its <code>pixel</code> field uses the same top-left origin as <code>screen_ray</code>. The signed <code>depth</code> runs from −1 at the near plane to 1 at the far plane. The <code>inside</code> flag covers both the viewport and depth range. An off-screen point can still supply coordinates for a directional marker. A nonpositive viewport size, a point behind a perspective camera or a nonfinite result gives <a href="module-core.html#none"><code>none()</code></a>.</p>
+<pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-keyword">use</span> lantern engine;
+
+<span class="tok-keyword">fn</span> <span class="tok-method">label</span>(engine.<span class="tok-type">Camera</span> camera, lantern.<span class="tok-type">Vec3</span> point, lantern.<span class="tok-type">Vec2</span> size) -&gt; <span class="tok-type">option</span>&lt;lantern.<span class="tok-type">Vec2</span>&gt; {
+    <span class="tok-keyword">if</span> size.x &lt;= <span class="tok-number">0.0</span> || size.y &lt;= <span class="tok-number">0.0</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="module-core.html#none" title="Construct an empty option."><span class="tok-method">none</span></a>(); }
+    <span class="tok-keyword">let</span> matrix = engine.<a class="code-ref" href="module-engine.html#engine.view_projection" title="Build the combined projection times view matrix."><span class="tok-method">view_projection</span></a>(camera, size.x / size.y);
+    <span class="tok-keyword">let</span> <a class="code-ref" href="module-core.html#some" title="Wrap a value as the present case of an option."><span class="tok-method">some</span></a>(p) = engine.<a class="code-ref" href="module-engine.html#engine.project" title="Map a world point to top-left pixel coordinates and signed depth."><span class="tok-method">project</span></a>(matrix, point, size) <span class="tok-keyword">else</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="module-core.html#none" title="Construct an empty option." tabindex="-1"><span class="tok-method">none</span></a>(); };
+    <span class="tok-keyword">return</span> <span class="tok-keyword">if</span> p.inside { <a class="code-ref" href="module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(p.pixel) } <span class="tok-keyword">else</span> { <a class="code-ref" href="module-core.html#none" title="Construct an empty option." tabindex="-1"><span class="tok-method">none</span></a>() };
+}
+</code></pre>
+<p>Build a custom view with <a href="module-engine.html#engine.look_at"><code>engine.look_at(eye, target, up)</code></a>. For an orthographic camera, <a href="module-engine.html#engine.orthographic"><code>engine.orthographic(left, right, bottom, top, near, far)</code></a> returns an optional projection matrix. A zero span or nonfinite matrix gives <a href="module-core.html#none"><code>none()</code></a>. Compose the projection on the left and view on the right.</p>
+<h2 id="bounds-and-picking">Bounds and picking</h2>
+<p>Build an axis-aligned box with <a href="module-engine.html#engine.bounds"><code>engine.bounds(minimum, maximum)</code></a> or <a href="module-engine.html#engine.centered_bounds"><code>engine.centered_bounds(center, size)</code></a>. The latter takes full dimensions on each axis. The returned <a href="api-types.html#engineaabb"><code>engine.Aabb</code></a> supports <code>bounds_min</code>, <code>bounds_max</code>, <code>bounds_center</code>, <code>bounds_size</code>, <code>bounds_union</code>, <code>intersects</code> and <code>contains</code> in the <code>engine</code> namespace. <a href="module-engine.html#engine.transform_bounds"><code>engine.transform_bounds(box, model)</code></a> returns the axis-aligned box around the transformed object.</p>
+<p>For a group of objects, construct one <a href="api-types.html#enginefrustum"><code>engine.Frustum</code></a> with <a href="module-engine.html#engine.frustum"><code>engine.frustum(view_projection)</code></a>. Use <a href="module-engine.html#engine.visible"><code>engine.visible(frustum, world_bounds)</code></a> for a box in world coordinates or <a href="module-engine.html#engine.visible_instance"><code>engine.visible_instance(frustum, local_bounds, model)</code></a> for an instance of a mesh. A true result means the bounds intersect the camera volume. Geometry may still be hidden by another object.</p>
+<pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-keyword">use</span> lantern engine;
+
+<span class="tok-keyword">fn</span> <span class="tok-method">pick</span>(engine.<span class="tok-type">Camera</span> camera, lantern.<span class="tok-type">Vec2</span> pixel, lantern.<span class="tok-type">Vec2</span> viewport,
+        engine.<span class="tok-type">Aabb</span> world_bounds) -&gt; <span class="tok-type">option</span>&lt;lantern.<span class="tok-type">Vec3</span>&gt; {
+    <span class="tok-keyword">let</span> <a class="code-ref" href="module-core.html#some" title="Wrap a value as the present case of an option."><span class="tok-method">some</span></a>(ray) = engine.<a class="code-ref" href="module-engine.html#engine.screen_ray" title="Construct a ray through a pixel measured from the viewport’s top left."><span class="tok-method">screen_ray</span></a>(camera, pixel, viewport) <span class="tok-keyword">else</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="module-core.html#none" title="Construct an empty option."><span class="tok-method">none</span></a>(); };
+    <span class="tok-keyword">let</span> <a class="code-ref" href="module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(distance) = engine.<a class="code-ref" href="module-engine.html#engine.ray_distance" title="Find the first ray intersection with a box up to a finite nonnegative limit."><span class="tok-method">ray_distance</span></a>(ray, world_bounds, camera.far)
+        <span class="tok-keyword">else</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="module-core.html#none" title="Construct an empty option." tabindex="-1"><span class="tok-method">none</span></a>(); };
+    <span class="tok-keyword">return</span> <a class="code-ref" href="module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(engine.<a class="code-ref" href="module-engine.html#engine.ray_at" title="Evaluate a ray at a given distance by adding its scaled direction to its origin."><span class="tok-method">ray_at</span></a>(ray, distance));
+}
+</code></pre>
+<p>Pass a finite, nonnegative search distance. If the ray starts inside the box, the first intersection is at distance zero.</p>
+<h2 id="first-person-movement">First-person movement</h2>
+<pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-keyword">use</span> lantern engine;
+
+<span class="tok-keyword">fn</span> <span class="tok-method">floor</span>(<span class="tok-type">f32</span> height, lantern.<span class="tok-type">Vec3</span> point) -&gt; <span class="tok-type">f32</span> {
+    <span class="tok-keyword">return</span> height;
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">wall</span>(<span class="tok-type">f32</span> height, lantern.<span class="tok-type">Vec3</span> point) -&gt; <span class="tok-type">bool</span> {
+    <span class="tok-keyword">return</span> point.z &lt; -<span class="tok-number">4.0</span>;
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">step</span>(engine.<span class="tok-type">Controller</span> state, <span class="tok-type">f32</span> dt) -&gt; engine.<span class="tok-type">Controller</span> {
+    <span class="tok-keyword">let</span> forward = lantern.<a class="code-ref" href="module-lantern.html#lantern.Vec2" title="Construct a two-component vector or point from f32 coordinates."><span class="tok-type">Vec2</span></a>(<span class="tok-number">0.0</span>, <span class="tok-number">1.0</span>);
+    <span class="tok-keyword">return</span> engine.<a class="code-ref" href="module-engine.html#engine.move" title="Advance a controller by a time step in seconds and return the updated state."><span class="tok-method">move</span></a>(<span class="tok-number">0.0</span>, state, dt, forward, <span class="tok-number">false</span>, <span class="tok-number">false</span>, floor, wall);
+}
+</code></pre>
+<p>Create the initial state with <a href="module-engine.html#engine.controller"><code>engine.controller(engine.default_camera())</code></a>. Pass the result of each step into the next. Movement x points right, y points forward. Time is in seconds. The two flags request a sprint and a jump. The controller carries its <code>camera</code>, <code>velocity</code>, <code>grounded</code>, <code>walk_speed</code>, <code>sprint_speed</code>, <code>jump_speed</code>, <code>gravity</code>, <code>eye_height</code>, <code>ground_acceleration</code> and <code>air_acceleration</code>. Set a field on a mutable copy to tune it.</p>
+<p>The first argument is shared with both callbacks. Here it is a floor height. For a larger world pass a small copyable record, or a host type that borrows the scene. A qualified callback like <code>host.ground</code> can query a spatial index. The controller uses LanternEngine's <code>update_with_movement</code>, with the engine revision's default device and stance settings. Native Rust hosts can convert <code>(FirstPersonController, Camera3D)</code> with <code>.into()</code> and copy the shared fields back with <code>state.apply_to(&amp;mut body, &amp;mut camera)</code>. This leaves host-specific input settings intact.</p>
+<h2 id="read-binary-records-from-a-host">Read binary records from a host</h2>
+<p>Import <a href="module-bytes.html"><code>std bytes</code></a> to accept immutable byte buffers.
+The Rust argument type is <code>std::sync::Arc&lt;[u8]&gt;</code>. The host can pass a
+partial read directly, without converting the whole buffer to UTF-8.
+This example skips the final fragment of an interrupted read and ignores
+lines with invalid text. LF remains part of the iterator's output.</p>
+<pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-keyword">use</span> <span class="tok-keyword">std</span> <span class="tok-type">bytes</span>;
+
+<span class="tok-keyword">fn</span> <span class="tok-method">complete_lines</span>(<span class="tok-type">bytes</span> data, <span class="tok-type">bool</span> truncated) -&gt; <span class="tok-type">list</span>&lt;<span class="tok-type">text</span>&gt; {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> lines = <a class="code-ref" href="module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()."><span class="tok-type">list</span></a>&lt;<span class="tok-type">text</span>&gt;();
+    <span class="tok-keyword">for</span> raw <span class="tok-keyword">in</span> <span class="tok-type">bytes</span>.<a class="code-ref" href="module-bytes.html#bytes.iter_first_lines" title="Traverse a repeatable view of the first count lines, keeping LF and CRLF terminators."><span class="tok-method">iter_first_lines</span></a>(data, <span class="tok-type">bytes</span>.<a class="code-ref" href="module-bytes.html#bytes.len" title="Return the number of octets in the buffer."><span class="tok-method">len</span></a>(data)) {
+        <span class="tok-keyword">if</span> truncated &amp;&amp; !<span class="tok-type">bytes</span>.<a class="code-ref" href="module-bytes.html#bytes.ends_with" title="Test for an exact suffix at the end of a buffer."><span class="tok-method">ends_with</span></a>(raw, b<span class="tok-string">&quot;\n&quot;</span>) { <span class="tok-keyword">break</span>; }
+        <span class="tok-keyword">let</span> line = <a class="code-ref" href="module-core.html#option_unwrap_or" title="Return the value inside a present option, falling back to the supplied default on absence."><span class="tok-method">option_unwrap_or</span></a>(<span class="tok-type">bytes</span>.<a class="code-ref" href="module-bytes.html#bytes.strip_suffix" title="Remove one matching suffix."><span class="tok-method">strip_suffix</span></a>(raw, b<span class="tok-string">&quot;\n&quot;</span>), raw);
+        <span class="tok-keyword">if</span> <span class="tok-type">bytes</span>.<a class="code-ref" href="module-bytes.html#bytes.valid_utf8" title="Test the entire buffer for valid UTF-8."><span class="tok-method">valid_utf8</span></a>(line) { <a class="code-ref" href="module-core.html#push" title="Add one element at the end of a mutable list."><span class="tok-method">push</span></a>(lines, <span class="tok-type">bytes</span>.<a class="code-ref" href="module-bytes.html#bytes.utf8_lossy" title="Decode UTF-8 and substitute the Unicode replacement character for malformed sequences."><span class="tok-method">utf8_lossy</span></a>(line)); }
+    }
+    <span class="tok-keyword">return</span> lines;
+}
+</code></pre>
+<p>The generated source requires only Rust's standard library. This also
+works in a <a href="toolchain.html">portable Rust host</a> with <code>--rust-host</code>.</p>
+<h2 id="scope">Scope</h2>
+<p>Run <code>rustv --modules --sync</code> to list the standard modules accepted by <code>emit-sync</code>. A generated module includes the dependencies of those imports automatically. For example, <code>use std stats;</code> brings in matrix operations and the sequence functions that they use. Your own source still needs an import to call another module directly.</p>
+<p>Synchronous code supports value operations, records, enums, lists, sets, maps, sorting, <code>print</code> and <code>stderr</code>. Use <a href="module-core.html#path"><code>path(name)</code></a> to build a native path from text. <a href="module-core.html#path_text"><code>path_text(value)</code></a> returns an error if the host supplies a path that cannot be represented as UTF-8. Neither conversion accesses the filesystem. Calls return directly. A host can pass data into a callback and handle I/O after it returns.</p>
+<div class="table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Task</th>
+<th>Available imports</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Trace events and timed operations</td>
+<td><a href="module-tracing.html">tracing</a></td>
+</tr>
+<tr>
+<td>Parse IP addresses, compare CIDR networks or convert a path segment</td>
+<td><a href="module-url.html">url</a> (<code>ip</code>, <code>Ip</code>, <code>network</code>, <code>Network</code>, <code>contains_ip</code>, <code>contains_network</code>, <code>segment</code> and <code>decode_segment</code>)</td>
+</tr>
+<tr>
+<td>Convert UTF-16 code units, lengths and offsets</td>
+<td><a href="module-unicode.html#topic-convert-utf-16-positions">unicode conversions</a></td>
+</tr>
+<tr>
+<td>Work with text and bytes</td>
+<td><a href="module-buffer.html">buffer</a>, <a href="module-binary.html">binary</a>, <a href="module-packed.html">packed</a>, <a href="module-bytes.html">bytes</a>, <a href="module-editing.html">editing</a>, <a href="module-source.html">source</a>, <a href="module-text.html">text</a></td>
+</tr>
+<tr>
+<td>Organize values and iterate</td>
+<td><a href="module-algorithms.html">algorithms</a>, <a href="module-collections.html">collections</a>, <a href="module-graph.html">graph</a>, <a href="module-grid.html">grid</a>, <a href="module-navigation.html">navigation</a>, <a href="module-physics.html">physics</a>, <a href="module-plot.html">plot</a>, <a href="module-atlas.html">atlas</a>, <a href="module-strokes.html">strokes</a>, <a href="module-history.html">history</a>, <a href="module-iter.html">iter</a>, <a href="module-ranges.html">ranges</a>, <a href="module-seq.html">seq</a></td>
+</tr>
+<tr>
+<td>Handle optional values and errors</td>
+<td><a href="module-error.html">error</a>, <a href="module-option.html">option</a>, <a href="module-result.html">result</a></td>
+</tr>
+<tr>
+<td>Compute and analyze</td>
+<td><a href="module-geo.html">geo</a>, <a href="module-math.html">math</a>, <a href="module-matrix.html">matrix</a>, <a href="module-autodiff.html">autodiff</a>, <a href="module-neural.html">neural</a>, <a href="module-safetensors.html">safetensors</a>, <a href="module-numeric.html">numeric</a>, <a href="module-tensor.html">tensor</a>, <a href="module-vision.html">vision</a>, <a href="module-tokenizer.html">tokenizer</a>, <a href="module-transformer.html">transformer</a>, <a href="module-random.html#topic-replay-any-turn">seeded random draws and noise</a>, <a href="module-stats.html#topic-measure-variation-in-a-moving-window">numerical statistics</a></td>
+</tr>
+<tr>
+<td>Convert UTF-8, UTF-16, integers, hex and Base64</td>
+<td><a href="module-encoding.html">encoding</a> (conversions only)</td>
+</tr>
+<tr>
+<td>Compile firmware and process sensor readings</td>
+<td><a href="module-arduino.html">arduino</a>, <a href="module-firmware.html">firmware</a>, <a href="module-devices.html">devices</a>, <a href="module-sensors.html">sensors</a>, <a href="module-wire.html">wire</a>, <a href="module-modbus.html">modbus</a>, <a href="module-mqtt.html">mqtt</a></td>
+</tr>
+<tr>
+<td>Inspect ELF, build UEFI images and read disks</td>
+<td><a href="module-disk.html">disk</a>, <a href="module-fat.html">fat</a>, <a href="module-initrd.html">initrd</a>, <a href="module-elf.html">elf</a>, <a href="module-pe.html">pe</a>, <a href="module-uefi.html">uefi</a></td>
+</tr>
+<tr>
+<td>Build forms, panels and web pages</td>
+<td><a href="module-forms.html">forms</a>, <a href="module-layout.html">layout</a>, <a href="module-datagrid.html">datagrid</a>, <a href="module-ui.html">ui</a>, <a href="module-html.html">html</a>, <a href="module-webapp.html">webapp</a>, <a href="module-http_stream.html">http_stream</a>, <a href="module-multipart.html">multipart</a>, <a href="module-sse.html">sse</a></td>
+</tr>
+<tr>
+<td>Generate sound and motion</td>
+<td><a href="module-music.html">music</a>, <a href="module-pcm.html">pcm</a>, <a href="module-dsp.html">dsp</a>, <a href="module-resample.html">resample</a>, <a href="module-tween.html">tween</a> and the portable Lantern vector library</td>
+</tr>
+</tbody>
+</table></div>
+<p>With <code>use std url;</code>, an embedded module can call <a href="module-url.html#url.ip"><code>url.ip</code></a> to read a bare address without DNS or a third-party URL library. It returns an optional <a href="api-types.html#urlip"><code>url.Ip</code></a> with canonical text, version and octets. Use <a href="module-url.html#topic-check-a-cidr-block"><code>url.network</code></a>, <a href="module-url.html#url.contains_ip"><code>url.contains_ip</code></a> and <a href="module-url.html#url.contains_network"><code>url.contains_network</code></a> to test membership of numeric addresses and subnets. Use <a href="module-url.html#url.segment"><code>url.segment</code></a> or <a href="module-url.html#url.decode_segment"><code>url.decode_segment</code></a> to work with one path component. Parsing and resolving full addresses, including <a href="api-types.html#urlvalue"><code>url.Value</code></a>, require the native runtime.</p>
+<p>The regular native runtime provides timers, <code>spawn</code>, <a href="module-core.html#await_rust"><code>await_rust</code></a>, the asynchronous window loop, statistics on CSV byte tables and other standard modules. See the <a href="language.html">language guide</a> for the default task model and the <a href="toolchain.html">toolchain guide</a> for importing supported Rust source.</p>
+<nav class="pager" aria-label="Chapters"><a rel="prev" href="sdl.html">← RustV-SDL</a><a rel="next" href="boards.html">Arduino and firmware →</a></nav></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="index.html">Contents</a>
+<a href="../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

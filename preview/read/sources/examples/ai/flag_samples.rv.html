@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>examples/ai/flag_samples.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../site.css">
+<link rel="stylesheet" href="../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../index.html">Contents</a><a href="../../../reference.html">API</a>
+<a href="../../../../index.html#source/examples/ai/flag_samples.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../text-models.html#train-and-check-flagwatch">← Build text models</a></div><h1 class="read-file">examples/ai/flag_samples.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-comment">// Split assignments before generating order and query variants. Both</span>
+<span class="tok-comment">// questions in either order always stay in the same partition.</span>
+<span class="tok-keyword">module</span> flag_samples;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> tensor <span class="tok-keyword">as</span> t;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> random;
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">struct</span> <span class="tok-type">Case</span>(<span class="tok-type">list</span>&lt;<span class="tok-type">int</span>&gt; tokens, <span class="tok-type">int</span> answer);
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">fn</span> <span class="tok-method">rows</span>(<span class="tok-type">int</span> part) -&gt; <span class="tok-type">list</span>&lt;<span class="tok-type">Case</span>&gt; {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> out = <a class="code-ref" href="../../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()."><span class="tok-type">list</span></a>&lt;<span class="tok-type">Case</span>&gt;();
+    <span class="tok-keyword">let</span> order = random.<a class="code-ref" href="../../../module-random.html#random.shuffled" title="Return a Fisher–Yates permutation of the input."><span class="tok-method">shuffled</span></a>([<span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">180</span> { i }],<span class="tok-number">7819</span>);
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> index = <span class="tok-number">0</span>;
+    <span class="tok-keyword">for</span> a <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">6</span> {
+        <span class="tok-keyword">for</span> b <span class="tok-keyword">in</span> a+<span class="tok-number">1</span>..<span class="tok-number">6</span> {
+            <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">6</span>..<span class="tok-number">10</span> {
+                <span class="tok-keyword">for</span> j <span class="tok-keyword">in</span> <span class="tok-number">6</span>..<span class="tok-number">10</span> {
+                    <span class="tok-keyword">if</span> i == j { <span class="tok-keyword">continue</span>; }
+                    <span class="tok-keyword">let</span> group = order[index] % <span class="tok-number">5</span>;
+                    index += <span class="tok-number">1</span>;
+                    <span class="tok-keyword">if</span> (part == <span class="tok-number">0</span> &amp;&amp; group &gt; <span class="tok-number">2</span>) || (part != <span class="tok-number">0</span> &amp;&amp; group != part+<span class="tok-number">2</span>) { <span class="tok-keyword">continue</span>; }
+                    <span class="tok-keyword">for</span> q <span class="tok-keyword">in</span> [a,b] {
+                        <span class="tok-keyword">let</span> answer = <span class="tok-keyword">if</span> q == a { i } <span class="tok-keyword">else</span> { j };
+                        <a class="code-ref" href="../../../module-core.html#push" title="Add one element at the end of a mutable list."><span class="tok-method">push</span></a>(out, <span class="tok-type">Case</span>([a,i,b,j,<span class="tok-number">10</span>,q],answer));
+                        <a class="code-ref" href="../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(out, <span class="tok-type">Case</span>([b,j,a,i,<span class="tok-number">10</span>,q],answer));
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">fn</span> <span class="tok-method">batch</span>(<span class="tok-type">list</span>&lt;<span class="tok-type">Case</span>&gt; cases) -&gt; <span class="tok-type">result</span>&lt;(t.<span class="tok-type">Tensor</span>,t.<span class="tok-type">Tensor</span>)&gt; {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> ids = <a class="code-ref" href="../../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()." tabindex="-1"><span class="tok-type">list</span></a>&lt;<span class="tok-type">int</span>&gt;();
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> answers = <a class="code-ref" href="../../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()." tabindex="-1"><span class="tok-type">list</span></a>&lt;<span class="tok-type">int</span>&gt;();
+    <span class="tok-keyword">for</span> row <span class="tok-keyword">in</span> cases {
+        <a class="code-ref" href="../../../module-core.html#list_extend" title="Append every item of a second list in order."><span class="tok-method">list_extend</span></a>(ids,row.tokens);
+        <a class="code-ref" href="../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(answers,row.answer);
+    }
+    <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>((t.<a class="code-ref" href="../../../module-tensor.html#tensor.indices" title="Convert unsigned IDs to an ordinary tensor with the given shape."><span class="tok-method">indices</span></a>([<a class="code-ref" href="../../../module-core.html#list_len" title="Count the elements of a list in constant time."><span class="tok-method">list_len</span></a>(cases),<span class="tok-number">6</span>],ids)?,t.<a class="code-ref" href="../../../module-tensor.html#tensor.indices" title="Convert unsigned IDs to an ordinary tensor with the given shape." tabindex="-1"><span class="tok-method">indices</span></a>([<a class="code-ref" href="../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(cases),<span class="tok-number">1</span>],answers)?))
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../index.html">Contents</a>
+<a href="../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>examples/ai/ink_test.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../site.css">
+<link rel="stylesheet" href="../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../index.html">Contents</a><a href="../../../reference.html">API</a>
+<a href="../../../../index.html#source/examples/ai/ink_test.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../learning.html#test-the-model-on-damaged-marks">← Train an image classifier</a></div><h1 class="read-file">examples/ai/ink_test.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-keyword">use</span> <span class="tok-keyword">local</span> ink;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> random;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> math;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> tensor <span class="tok-keyword">as</span> t;
+
+<span class="tok-keyword">fn</span> <span class="tok-method">test_ink_model</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> weights = ink.<span class="tok-method">load</span>(<a class="code-ref" href="../../../module-core.html#embed_bytes" title="Include a file as immutable bytes."><span class="tok-method">embed_bytes</span></a>(<span class="tok-string">&quot;ink.safetensors&quot;</span>))?;
+    <span class="tok-keyword">let</span> graph = ink.<span class="tok-method">network</span>()?;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> clean = <a class="code-ref" href="../../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()."><span class="tok-type">list</span></a>&lt;<span class="tok-type">f64</span>&gt;();
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> expected = <a class="code-ref" href="../../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()." tabindex="-1"><span class="tok-type">list</span></a>&lt;<span class="tok-type">int</span>&gt;();
+    <span class="tok-keyword">for</span> label <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">4</span> {
+        <span class="tok-keyword">for</span> y <span class="tok-keyword">in</span> <span class="tok-number">2</span>..<span class="tok-number">6</span> {
+            <span class="tok-keyword">for</span> x <span class="tok-keyword">in</span> <span class="tok-number">2</span>..<span class="tok-number">6</span> {
+                <a class="code-ref" href="../../../module-core.html#list_extend" title="Append every item of a second list in order."><span class="tok-method">list_extend</span></a>(clean, ink.<span class="tok-method">mark</span>(label, x, y));
+                <a class="code-ref" href="../../../module-core.html#push" title="Add one element at the end of a mutable list."><span class="tok-method">push</span></a>(expected, label);
+            }
+        }
+    }
+    <span class="tok-keyword">let</span> <span class="tok-type">result</span> = ink.<span class="tok-method">predict</span>(graph, weights, t.<a class="code-ref" href="../../../module-tensor.html#tensor.create" title="Build from a shape and an exact number of flat values."><span class="tok-method">create</span></a>([<span class="tok-number">64</span>, <span class="tok-number">8</span>, <span class="tok-number">8</span>, <span class="tok-number">1</span>], clean)?)?;
+    <span class="tok-keyword">let</span> labels = t.<a class="code-ref" href="../../../module-tensor.html#tensor.argmax" title="Return the first index of the largest value along the chosen axis."><span class="tok-method">argmax</span></a>(<span class="tok-type">result</span>, <span class="tok-number">1</span>)?;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> right = <span class="tok-number">0</span>;
+    <span class="tok-keyword">for</span> i, label <span class="tok-keyword">in</span> labels {
+        <span class="tok-keyword">if</span> label == expected[i] { right += <span class="tok-number">1</span>; }
+    }
+    <a class="code-ref" href="../../../module-core.html#print" title="Write a line of text to standard output, adding a newline."><span class="tok-method">print</span></a>(<span class="tok-keyword">f</span><span class="tok-string">&quot;Clean </span><span class="tok-keyword">{</span>right<span class="tok-keyword">}</span><span class="tok-string"> / 64&quot;</span>);
+    <span class="tok-keyword">if</span> right != <span class="tok-number">64</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type."><span class="tok-method">err</span></a>(<span class="tok-string">&quot;clean mark misclassified&quot;</span>); }
+    <span class="tok-keyword">if</span> <a class="code-ref" href="../../../module-core.html#is_ok" title="Test whether a result succeeded."><span class="tok-method">is_ok</span></a>(ink.<span class="tok-method">load</span>(b<span class="tok-string">&quot;&quot;</span>)) || <a class="code-ref" href="../../../module-core.html#is_ok" title="Test whether a result succeeded." tabindex="-1"><span class="tok-method">is_ok</span></a>(ink.<span class="tok-method">load</span>(b<span class="tok-string">&quot;not a model&quot;</span>)) { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;bad model accepted&quot;</span>); }
+    <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>(())
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">test_ink_damaged_marks</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> weights = ink.<span class="tok-method">load</span>(<a class="code-ref" href="../../../module-core.html#embed_bytes" title="Include a file as immutable bytes." tabindex="-1"><span class="tok-method">embed_bytes</span></a>(<span class="tok-string">&quot;ink.safetensors&quot;</span>))?;
+    <span class="tok-keyword">let</span> graph = ink.<span class="tok-method">network</span>()?;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> samples = <a class="code-ref" href="../../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()." tabindex="-1"><span class="tok-type">list</span></a>&lt;<span class="tok-type">f64</span>&gt;();
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> labels = <a class="code-ref" href="../../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()." tabindex="-1"><span class="tok-type">list</span></a>&lt;<span class="tok-type">int</span>&gt;();
+    <span class="tok-keyword">for</span> version <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">16</span> {
+        <span class="tok-keyword">for</span> label <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">4</span> {
+            <span class="tok-keyword">for</span> y <span class="tok-keyword">in</span> <span class="tok-number">2</span>..<span class="tok-number">6</span> {
+                <span class="tok-keyword">for</span> x <span class="tok-keyword">in</span> <span class="tok-number">2</span>..<span class="tok-number">6</span> {
+                    <span class="tok-keyword">if</span> (x + y) % <span class="tok-number">4</span> != <span class="tok-number">0</span> { <span class="tok-keyword">continue</span>; }
+                    <span class="tok-keyword">let</span> glyph = ink.<span class="tok-method">mark</span>(label, x, y);
+                    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> strokes = <a class="code-ref" href="../../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()." tabindex="-1"><span class="tok-type">list</span></a>&lt;<span class="tok-type">int</span>&gt;();
+                    <span class="tok-keyword">for</span> i, v <span class="tok-keyword">in</span> glyph { <span class="tok-keyword">if</span> v &gt; <span class="tok-number">0f64</span> { <a class="code-ref" href="../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(strokes, i); } }
+                    <span class="tok-keyword">let</span> hole = strokes[version % <a class="code-ref" href="../../../module-core.html#list_len" title="Count the elements of a list in constant time."><span class="tok-method">list_len</span></a>(strokes)];
+                    <span class="tok-keyword">for</span> i, v <span class="tok-keyword">in</span> glyph {
+                        <span class="tok-keyword">let</span> noise = math.<a class="code-ref" href="../../../module-math.html#math.widen" title="Convert an f32 to f64."><span class="tok-method">widen</span></a>(random.<a class="code-ref" href="../../../module-random.html#random.unit_at" title="Return an f32 from zero up to but excluding one."><span class="tok-method">unit_at</span></a>(<span class="tok-number">80777</span>, <a class="code-ref" href="../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(samples))) * <span class="tok-number">0.20f64</span>;
+                        <a class="code-ref" href="../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(samples, <span class="tok-keyword">if</span> i == hole || v == <span class="tok-number">0f64</span> { noise } <span class="tok-keyword">else</span> { <span class="tok-number">1f64</span> - noise });
+                    }
+                    <a class="code-ref" href="../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(labels, label);
+                }
+            }
+        }
+    }
+    <span class="tok-keyword">let</span> images = t.<a class="code-ref" href="../../../module-tensor.html#tensor.create" title="Build from a shape and an exact number of flat values." tabindex="-1"><span class="tok-method">create</span></a>([<a class="code-ref" href="../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(labels), <span class="tok-number">8</span>, <span class="tok-number">8</span>, <span class="tok-number">1</span>], samples)?;
+    <span class="tok-keyword">let</span> guesses = t.<a class="code-ref" href="../../../module-tensor.html#tensor.argmax" title="Return the first index of the largest value along the chosen axis." tabindex="-1"><span class="tok-method">argmax</span></a>(ink.<span class="tok-method">predict</span>(graph, weights, images)?, <span class="tok-number">1</span>)?;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> correct = <span class="tok-number">0</span>;
+    <span class="tok-keyword">for</span> i, guess <span class="tok-keyword">in</span> guesses { <span class="tok-keyword">if</span> guess == labels[i] { correct += <span class="tok-number">1</span>; } }
+    <a class="code-ref" href="../../../module-core.html#print" title="Write a line of text to standard output, adding a newline." tabindex="-1"><span class="tok-method">print</span></a>(<span class="tok-keyword">f</span><span class="tok-string">&quot;Missing ink </span><span class="tok-keyword">{</span>correct<span class="tok-keyword">}</span><span class="tok-string"> / </span><span class="tok-keyword">{</span><a class="code-ref" href="../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(labels)<span class="tok-keyword">}</span><span class="tok-string">&quot;</span>);
+    <span class="tok-keyword">if</span> correct &lt; <span class="tok-number">224</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;too many damaged marks misclassified&quot;</span>); }
+    <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../index.html">Contents</a>
+<a href="../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

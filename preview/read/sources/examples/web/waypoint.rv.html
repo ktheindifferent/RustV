@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>examples/web/waypoint.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../site.css">
+<link rel="stylesheet" href="../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../index.html">Contents</a><a href="../../../reference.html">API</a>
+<a href="../../../../index.html#source/examples/web/waypoint.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../web-forms.html#resume-with-waypoint-and-carry">← Build a local CSV dashboard</a></div><h1 class="read-file">examples/web/waypoint.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-comment">// Waypoint is a local file drop for carry.rv and tus 1.0 clients.</span>
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> fs;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> http;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> http_stream <span class="tok-keyword">as</span> wire;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> io;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> net;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> task;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> uuid;
+
+<span class="tok-keyword">const</span> <span class="tok-type">MAX_FILE</span> = <span class="tok-number">268435456</span>;
+
+<span class="tok-keyword">struct</span> <span class="tok-type">Station</span>(<span class="tok-type">path</span> root, <span class="tok-type">text</span> host, <span class="tok-type">text</span> base);
+
+<span class="tok-keyword">fn</span> <span class="tok-method">station</span>(<span class="tok-type">path</span> root, <span class="tok-type">text</span> host) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">Station</span>&gt; {
+    fs.<a class="code-ref" href="../../../module-fs.html#fs.create_dirs" title="Create a directory and any missing ancestors."><span class="tok-method">create_dirs</span></a>(root)?;
+    <span class="tok-keyword">let</span> file = fs.<a class="code-ref" href="../../../module-fs.html#fs.join" title="Append a text component using native path rules."><span class="tok-method">join</span></a>(root,<span class="tok-string">&quot;station.txt&quot;</span>);
+    <span class="tok-keyword">if</span> !fs.<a class="code-ref" href="../../../module-fs.html#fs.entry_exists" title="Check for a directory entry without following the final symbolic link."><span class="tok-method">entry_exists</span></a>(file)? {
+        <span class="tok-keyword">let</span> initial = fs.<a class="code-ref" href="../../../module-fs.html#fs.stage_text" title="Prepare and sync a private replacement in the destination’s directory."><span class="tok-method">stage_text</span></a>(file,uuid.<a class="code-ref" href="../../../module-uuid.html#uuid.simple" title="Format 32 lowercase hexadecimal digits without separators."><span class="tok-method">simple</span></a>(uuid.<a class="code-ref" href="../../../module-uuid.html#uuid.v4" title="Generate a fresh random version 4 UUID."><span class="tok-method">v4</span></a>()),<a class="code-ref" href="../../../module-core.html#none" title="Construct an empty option."><span class="tok-method">none</span></a>())?;
+        <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type."><span class="tok-method">err</span></a>(reason) = fs.<a class="code-ref" href="../../../module-fs.html#fs.publish_staged" title="Consume a staged replacement and publish it after checking the staged file and destination."><span class="tok-method">publish_staged</span></a>(initial) {
+            <span class="tok-keyword">if</span> !fs.<a class="code-ref" href="../../../module-fs.html#fs.entry_exists" title="Check for a directory entry without following the final symbolic link." tabindex="-1"><span class="tok-method">entry_exists</span></a>(file)? { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(reason); }
+        }
+    }
+    <span class="tok-keyword">let</span> key = fs.<a class="code-ref" href="../../../module-fs.html#fs.read_text_bounded" title="Read a regular file up to maximum bytes and decode UTF-8."><span class="tok-method">read_text_bounded</span></a>(file,<span class="tok-number">32</span>)?;
+    <span class="tok-keyword">if</span> uuid.<a class="code-ref" href="../../../module-uuid.html#uuid.simple" title="Format 32 lowercase hexadecimal digits without separators." tabindex="-1"><span class="tok-method">simple</span></a>(uuid.<a class="code-ref" href="../../../module-uuid.html#uuid.parse" title="Parse a simple, hyphenated, braced or UUID URN spelling."><span class="tok-method">parse</span></a>(key)?) != key { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;invalid station file&quot;</span>); }
+    <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>(<span class="tok-type">Station</span>(root,host,<span class="tok-string">&quot;/&quot;</span>+key+<span class="tok-string">&quot;/files&quot;</span>))
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">admit</span>(<span class="tok-type">Station</span> site, wire.<span class="tok-type">Request</span> head) -&gt; <span class="tok-type">result</span>&lt;wire.<span class="tok-type">UploadSink</span>,<span class="tok-type">int</span>&gt; {
+    <span class="tok-keyword">if</span> wire.<a class="code-ref" href="../../../module-http_stream.html#http_stream.headers" title="Collect every matching header in arrival order."><span class="tok-method">headers</span></a>(head,<span class="tok-string">&quot;host&quot;</span>) != [site.host] { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-number">400</span>); }
+    <span class="tok-keyword">if</span> <a class="code-ref" href="../../../module-core.html#is_some" title="Test whether an option contains a value."><span class="tok-method">is_some</span></a>(wire.<a class="code-ref" href="../../../module-http_stream.html#http_stream.header" title="Look up the first header by ASCII case-insensitive name."><span class="tok-method">header</span></a>(head,<span class="tok-string">&quot;origin&quot;</span>)) { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-number">403</span>); }
+    http.<a class="code-ref" href="../../../module-http.html#http.tus_store" title="Accept a request head, an existing application-owned directory, a mount path and a maximum total file size in bytes."><span class="tok-method">tus_store</span></a>(head,site.root,site.base,<span class="tok-type">MAX_FILE</span>)
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">main</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> inputs = <a class="code-ref" href="../../../module-core.html#args" title="Collect the program arguments after the executable name as a list of native paths."><span class="tok-method">args</span></a>();
+    <span class="tok-keyword">if</span> <a class="code-ref" href="../../../module-core.html#list_len" title="Count the elements of a list in constant time."><span class="tok-method">list_len</span></a>(inputs) &lt; <span class="tok-number">1</span> || <a class="code-ref" href="../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(inputs) &gt; <span class="tok-number">2</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;usage: waypoint FOLDER [PORT]&quot;</span>); }
+    <span class="tok-keyword">let</span> port = <span class="tok-keyword">if</span> <a class="code-ref" href="../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(inputs) == <span class="tok-number">1</span> { <span class="tok-number">0</span> } <span class="tok-keyword">else</span> { <a class="code-ref" href="../../../module-core.html#parse_int" title="Parse a decimal unsigned 64-bit integer from text."><span class="tok-method">parse_int</span></a>(<a class="code-ref" href="../../../module-core.html#path_text" title="Convert a native path to UTF-8 text."><span class="tok-method">path_text</span></a>(inputs[<span class="tok-number">1</span>])?)? };
+    <span class="tok-keyword">if</span> port &gt; <span class="tok-number">65535</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;invalid port&quot;</span>); }
+    <span class="tok-keyword">let</span> room = net.<a class="code-ref" href="../../../module-net.html#net.tcp_listen" title="Bind a numeric address such as 127.0.0.1:0 or [::1]:0."><span class="tok-method">tcp_listen</span></a>(<span class="tok-keyword">f</span><span class="tok-string">&quot;127.0.0.1:</span><span class="tok-keyword">{</span>port<span class="tok-keyword">}</span><span class="tok-string">&quot;</span>)?;
+    <span class="tok-keyword">let</span> site = <span class="tok-method">station</span>(inputs[<span class="tok-number">0</span>],room.address)?;
+    <span class="tok-keyword">let</span> application = wire.<a class="code-ref" href="../../../module-http_stream.html#http_stream.UploadHandler" title="Supply accept to select a sink."><span class="tok-type">UploadHandler</span></a>(|head| <span class="tok-method">admit</span>(site,head));
+    <span class="tok-keyword">let</span> rejected = wire.<a class="code-ref" href="../../../module-http_stream.html#http_stream.Rejections" title="Supply a callback receiving the accepted request head and a failure status."><span class="tok-type">Rejections</span></a>(|_,code| wire.<a class="code-ref" href="../../../module-http_stream.html#http_stream.tus_error" title="Build an empty 400–599 reply with the resumable version."><span class="tok-method">tus_error</span></a>(code));
+    io.<a class="code-ref" href="../../../module-io.html#io.write_line" title="Write text followed by LF and flush standard output."><span class="tok-method">write_line</span></a>(<span class="tok-string">&quot;http://&quot;</span>+site.host+site.base)?;
+    <span class="tok-keyword">let</span> limits = wire.<a class="code-ref" href="../../../module-http_stream.html#http_stream.Limits" title="Supply a worker count from 1 to 128, the request body budget in bytes, then milliseconds for the whole request read, each write and the entire exchange."><span class="tok-type">Limits</span></a>(<span class="tok-number">4</span>,<span class="tok-type">MAX_FILE</span>,<span class="tok-number">120000</span>,<span class="tok-number">30000</span>,<span class="tok-number">180000</span>);
+    <span class="tok-keyword">let</span> served = http.<a class="code-ref" href="../../../module-http.html#http.serve_uploads_with" title="Pass the same listener, connection count, limits, stop token and upload handler as serve_uploads, followed by Rejections."><span class="tok-method">serve_uploads_with</span></a>(room,<span class="tok-number">0</span>,limits,task.<a class="code-ref" href="../../../module-task.html#task.cancellation" title="Create a fresh task.Cancellation token."><span class="tok-method">cancellation</span></a>(),application,rejected);
+    net.<a class="code-ref" href="../../../module-net.html#net.listener_close" title="Stop accepting connections on all copies of a listener."><span class="tok-method">listener_close</span></a>(room);
+    <span class="tok-keyword">let</span> _ = served?;
+    <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">test_waypoint_station</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> folder = fs.<a class="code-ref" href="../../../module-fs.html#fs.temporary" title="Create a uniquely named directory under the system temporary directory and return a shared handle."><span class="tok-method">temporary</span></a>()?;
+    <span class="tok-keyword">let</span> site = <span class="tok-method">station</span>(folder.<span class="tok-type">path</span>,<span class="tok-string">&quot;drop&quot;</span>)?;
+    <span class="tok-keyword">let</span> again = <span class="tok-method">station</span>(folder.<span class="tok-type">path</span>,<span class="tok-string">&quot;next&quot;</span>)?;
+    <span class="tok-keyword">let</span> other = fs.<a class="code-ref" href="../../../module-fs.html#fs.temporary" title="Create a uniquely named directory under the system temporary directory and return a shared handle." tabindex="-1"><span class="tok-method">temporary</span></a>()?;
+    <span class="tok-keyword">if</span> site.base != again.base || site.base == <span class="tok-method">station</span>(other.<span class="tok-type">path</span>,<span class="tok-string">&quot;drop&quot;</span>)?.base {
+        <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;changed station identity&quot;</span>);
+    }
+    <span class="tok-keyword">for</span> (data,status) <span class="tok-keyword">in</span> [
+        (b<span class="tok-string">&quot;OPTIONS / HTTP/1.1\r\nHost: drop\r\n\r\n&quot;</span>,<span class="tok-number">404</span>),
+        (b<span class="tok-string">&quot;POST / HTTP/1.1\r\nHost: outside\r\n\r\n&quot;</span>,<span class="tok-number">400</span>),
+        (b<span class="tok-string">&quot;POST / HTTP/1.1\r\nHost: drop\r\nOrigin: null\r\n\r\n&quot;</span>,<span class="tok-number">403</span>)
+    ] {
+        <span class="tok-keyword">let</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(code) = <span class="tok-method">admit</span>(site,wire.<a class="code-ref" href="../../../module-http_stream.html#http_stream.parse" title="Parse one complete message and return a text error on failure or incomplete input."><span class="tok-method">parse</span></a>(data,<span class="tok-number">0</span>)?) <span class="tok-keyword">else</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;expected refusal&quot;</span>); };
+        <span class="tok-keyword">if</span> code != status { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;wrong refusal&quot;</span>); }
+    }
+    fs.<a class="code-ref" href="../../../module-fs.html#fs.replace_text" title="Publish a complete UTF-8 replacement with a default creation mode of 0o600."><span class="tok-method">replace_text</span></a>(fs.<a class="code-ref" href="../../../module-fs.html#fs.join" title="Append a text component using native path rules." tabindex="-1"><span class="tok-method">join</span></a>(folder.<span class="tok-type">path</span>,<span class="tok-string">&quot;station.txt&quot;</span>),<span class="tok-string">&quot;../external&quot;</span>)?;
+    <span class="tok-keyword">if</span> <a class="code-ref" href="../../../module-core.html#is_ok" title="Test whether a result succeeded."><span class="tok-method">is_ok</span></a>(<span class="tok-method">station</span>(folder.<span class="tok-type">path</span>,<span class="tok-string">&quot;drop&quot;</span>)) { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;accepted corrupt station&quot;</span>); }
+    <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../index.html">Contents</a>
+<a href="../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

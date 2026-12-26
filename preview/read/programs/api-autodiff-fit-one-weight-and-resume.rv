@@ -1,0 +1,22 @@
+use std autodiff as ad;
+use std tensor as t;
+
+fn main() -> result<unit> {
+    let mut g = ad.graph(["w", "x", "y"])?;
+    g = ad.multiply(g, "prediction", "w", "x")?;
+    g = ad.mean_squared_error(g, "loss", "prediction", "y")?;
+    let mut model = ad.adam(map["w" => t.filled([1], 0f64)?])?;
+    for i in 0..3 {
+        let mut batch = ad.parameters(model);
+        put(batch, "x", t.filled([1], 2f64)?);
+        put(batch, "y", t.filled([1], 4f64)?);
+        let pass = ad.train(g, batch, "loss", i)?;
+        let d = ad.gradients(pass)?;
+        let restored = ad.resume(ad.checkpoint(model)?)?;
+        model = ad.step(model, d, 0.1f64, 1f64)?;
+        let same = model == ad.step(restored, d, 0.1f64, 1f64)?;
+        let loss = t.data(ad.output(pass))[0];
+        print(f"step {ad.updates(model)} loss {loss:.2} replay {same}");
+    }
+    ok(())
+}

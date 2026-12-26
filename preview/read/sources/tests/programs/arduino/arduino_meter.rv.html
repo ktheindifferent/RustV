@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>tests/programs/arduino/arduino_meter.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../../site.css">
+<link rel="stylesheet" href="../../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../../index.html">Contents</a><a href="../../../../reference.html">API</a>
+<a href="../../../../../index.html#source/tests/programs/arduino/arduino_meter.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../../boards.html#run-the-rolling-meter">← Arduino and firmware</a></div><h1 class="read-file">tests/programs/arduino/arduino_meter.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-comment">// Test the rolling window without a clock or a physical board.</span>
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> math;
+
+<span class="tok-keyword">fn</span> <span class="tok-method">pin_input</span>(<span class="tok-type">int</span> pin, <span class="tok-type">bool</span> pullup) { }
+<span class="tok-keyword">fn</span> <span class="tok-method">pin_output</span>(<span class="tok-type">int</span> pin) { }
+<span class="tok-keyword">fn</span> <span class="tok-method">digital_write</span>(<span class="tok-type">int</span> pin, <span class="tok-type">bool</span> high) { }
+<span class="tok-keyword">fn</span> <span class="tok-method">digital_read</span>(<span class="tok-type">int</span> pin) -&gt; <span class="tok-type">bool</span> { <span class="tok-number">false</span> }
+<span class="tok-keyword">fn</span> <span class="tok-method">analog_read</span>(<span class="tok-type">int</span> channel) -&gt; u16 { 65535u16 }
+<span class="tok-keyword">fn</span> <span class="tok-method">millis</span>() -&gt; u16 { 0u16 }
+
+<span class="tok-keyword">fn</span> <span class="tok-method">test_meter</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> s = <span class="tok-method">begin</span>(65500u16,<span class="tok-number">false</span>);
+    <span class="tok-keyword">if</span> <span class="tok-method">observe</span>(s,88u16,800u16) != s || <span class="tok-method">observe</span>(s,89u16,65535u16) != s {
+        <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type."><span class="tok-method">err</span></a>(<span class="tok-string">&quot;premature or invalid reading&quot;</span>);
+    }
+    s = <span class="tok-method">observe</span>(s,89u16,640u16);
+    <span class="tok-keyword">if</span> s.last != 89u16 || s.mean != 640u16 || !s.lit || s.used != <span class="tok-number">1</span> {
+        <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;first sample or wrap&quot;</span>);
+    }
+    s = <span class="tok-method">observe</span>(s,483u16,128u16);
+    <span class="tok-keyword">if</span> s.last != 464u16 || s.count != 2u16 || s.lit || s.mean != 384u16 {
+        <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;late poll or lower threshold&quot;</span>);
+    }
+    s = <span class="tok-method">begin</span>(0u16,<span class="tok-number">false</span>);
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> series = <a class="code-ref" href="../../../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()."><span class="tok-type">list</span></a>&lt;<span class="tok-type">int</span>&gt;();
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> active = <span class="tok-number">false</span>;
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">1</span>..<span class="tok-number">2049</span> {
+        <span class="tok-keyword">let</span> now = <a class="code-ref" href="../../../../module-core.html#option_ok_or" title="Turn a present option into a successful result, or use the given error for a missing value."><span class="tok-method">option_ok_or</span></a>(<a class="code-ref" href="../../../../module-core.html#to_u16" title="Convert to u16 in the range 0 through 65,535."><span class="tok-method">to_u16</span></a>((i*<span class="tok-number">125</span>)%<span class="tok-number">65536</span>),<span class="tok-string">&quot;millis&quot;</span>)?;
+        <span class="tok-keyword">let</span> value = (i*<span class="tok-number">19</span>+i/<span class="tok-number">17</span>)%<span class="tok-number">1024</span>;
+        <span class="tok-keyword">let</span> raw = <a class="code-ref" href="../../../../module-core.html#option_ok_or" title="Turn a present option into a successful result, or use the given error for a missing value." tabindex="-1"><span class="tok-method">option_ok_or</span></a>(<a class="code-ref" href="../../../../module-core.html#to_u16" title="Convert to u16 in the range 0 through 65,535." tabindex="-1"><span class="tok-method">to_u16</span></a>(value),<span class="tok-string">&quot;ADC&quot;</span>)?;
+        <span class="tok-keyword">let</span> old = s;
+        s = <span class="tok-method">observe</span>(s,now,raw);
+        <a class="code-ref" href="../../../../module-core.html#push" title="Add one element at the end of a mutable list."><span class="tok-method">push</span></a>(series,value);
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> sum = <span class="tok-number">0</span>;
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> low = <span class="tok-number">1023</span>;
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> high = <span class="tok-number">0</span>;
+        <span class="tok-keyword">let</span> start = <span class="tok-keyword">if</span> i &gt; <span class="tok-number">8</span> { i-<span class="tok-number">8</span> } <span class="tok-keyword">else</span> { <span class="tok-number">0</span> };
+        <span class="tok-keyword">for</span> j <span class="tok-keyword">in</span> start..i {
+            <span class="tok-keyword">let</span> v = series[j];
+            sum += v;
+            <span class="tok-keyword">if</span> v &gt; high { high = v; }
+            <span class="tok-keyword">if</span> v &lt; low { low = v; }
+        }
+        <span class="tok-keyword">let</span> mean = sum/(i-start);
+        <span class="tok-keyword">if</span> mean &gt;= <span class="tok-number">640</span> { active = <span class="tok-number">true</span>; }
+        <span class="tok-keyword">if</span> mean &lt;= <span class="tok-number">384</span> { active = <span class="tok-number">false</span>; }
+        <span class="tok-keyword">if</span> s.used != i-start || s.cursor != i%<span class="tok-number">8</span> || s.last != now ||
+            <a class="code-ref" href="../../../../module-core.html#to_int" title="Convert any integer to an unsigned int."><span class="tok-method">to_int</span></a>(s.count) != <a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option."><span class="tok-method">some</span></a>(i) || <a class="code-ref" href="../../../../module-core.html#to_int" title="Convert any integer to an unsigned int." tabindex="-1"><span class="tok-method">to_int</span></a>(s.mean) != <a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(mean) ||
+            <a class="code-ref" href="../../../../module-core.html#to_int" title="Convert any integer to an unsigned int." tabindex="-1"><span class="tok-method">to_int</span></a>(s.low) != <a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(low) || <a class="code-ref" href="../../../../module-core.html#to_int" title="Convert any integer to an unsigned int." tabindex="-1"><span class="tok-method">to_int</span></a>(s.high) != <a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(high) ||
+            s.lit != active || old == s || <span class="tok-method">observe</span>(s,now,raw) != s {
+            <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-keyword">f</span><span class="tok-string">&quot;meter sample </span><span class="tok-keyword">{</span>i<span class="tok-keyword">}</span><span class="tok-string">&quot;</span>);
+        }
+    }
+    s.count = 65535u16;
+    <span class="tok-keyword">if</span> <span class="tok-method">observe</span>(s,math.<a class="code-ref" href="../../../../module-math.html#math.wrapping_add" title="Add at the operand width."><span class="tok-method">wrapping_add</span></a>(s.last,125u16),777u16).count != 0u16 { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;serial index wrap&quot;</span>); }
+    <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>(())
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../../index.html">Contents</a>
+<a href="../../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

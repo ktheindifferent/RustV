@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>stdlib/sdl/src/mixer.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../../site.css">
+<link rel="stylesheet" href="../../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../../index.html">Contents</a><a href="../../../../reference.html">API</a>
+<a href="../../../../../index.html#source/stdlib/sdl/src/mixer.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../../sdl.html#follow-a-pointer-through-the-renderer">← RustV-SDL</a></div><h1 class="read-file">stdlib/sdl/src/mixer.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// RustV-SDL, an independent port based on SDL 3.4.14.</span>
+<span class="tok-comment">// Original SDL copyright (C) 1997-2026 Sam Lantinga &lt;slouken@libsdl.org&gt;.</span>
+<span class="tok-comment">// SPDX-License-Identifier: Zlib</span>
+<span class="tok-comment">// See ../LICENSE.txt.</span>
+
+<span class="tok-keyword">use</span> native;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> math;
+
+<span class="tok-comment">// SDL multiplies integer samples by an integral gain and divides by 128.</span>
+<span class="tok-comment">// Divide toward zero. The result is saturated only after adding the old mix.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">limit_sample</span>(<span class="tok-type">i64</span> n, <span class="tok-type">i64</span> low, <span class="tok-type">i64</span> high) -&gt; <span class="tok-type">i64</span> {
+    <span class="tok-keyword">return</span> <span class="tok-keyword">if</span> n &gt; high { high } <span class="tok-keyword">else</span> { <span class="tok-keyword">if</span> n &lt; low { low } <span class="tok-keyword">else</span> { n } };
+}
+
+<span class="tok-comment">// Interpret the low byte as a signed eight-bit sample.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">signed_byte</span>(<span class="tok-type">i64</span> n) -&gt; <span class="tok-type">i64</span> {
+    <span class="tok-keyword">return</span> ((n + <span class="tok-number">128i64</span>) &amp; <span class="tok-number">255i64</span>) - <span class="tok-number">128i64</span>;
+}
+
+<span class="tok-comment">// Blend byte-width samples with gain and output clamping.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">mix_bytes</span>(native.<span class="tok-type">Buffer</span> out, native.<span class="tok-type">View</span> src, <span class="tok-type">i64</span> gain, <span class="tok-type">bool</span> signed) {
+    <span class="tok-keyword">let</span> dst = native.<a class="code-ref" href="../../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer."><span class="tok-method">view</span></a>(out);
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..native.<span class="tok-method">length</span>(src) {
+        <span class="tok-keyword">if</span> signed {
+            <span class="tok-keyword">let</span> sample = <span class="tok-method">signed_byte</span>(native.<a class="code-ref" href="../../../../module-native.html#native.i8" title="Interpret one byte as a signed value from −128 through 127 and extend to i64."><span class="tok-method">i8</span></a>(src, i) * gain / <span class="tok-number">128i64</span>);
+            native.<a class="code-ref" href="../../../../module-native.html#native.put_i8" title="Write the low eight bits of an i64 as a signed byte."><span class="tok-method">put_i8</span></a>(out, i, <span class="tok-method">limit_sample</span>(native.<a class="code-ref" href="../../../../module-native.html#native.i8" title="Interpret one byte as a signed value from −128 through 127 and extend to i64." tabindex="-1"><span class="tok-method">i8</span></a>(dst, i) + sample, -<span class="tok-number">128i64</span>, <span class="tok-number">127i64</span>));
+        } <span class="tok-keyword">else</span> {
+            <span class="tok-keyword">let</span> sample = (math.<a class="code-ref" href="../../../../module-math.html#math.i64_from_bits" title="Reinterpret an unsigned integer as a signed i64."><span class="tok-method">i64_from_bits</span></a>(native.<a class="code-ref" href="../../../../module-native.html#native.u8" title="Read a single unsigned byte as an int from 0 through 255."><span class="tok-method">u8</span></a>(src, i)) - <span class="tok-number">128i64</span>) * gain / <span class="tok-number">128i64</span>;
+            <span class="tok-keyword">let</span> old = math.<a class="code-ref" href="../../../../module-math.html#math.i64_from_bits" title="Reinterpret an unsigned integer as a signed i64." tabindex="-1"><span class="tok-method">i64_from_bits</span></a>(native.<a class="code-ref" href="../../../../module-native.html#native.u8" title="Read a single unsigned byte as an int from 0 through 255." tabindex="-1"><span class="tok-method">u8</span></a>(dst, i));
+            native.<a class="code-ref" href="../../../../module-native.html#native.put_u8" title="Store the low eight bits of an unsigned integer in one byte."><span class="tok-method">put_u8</span></a>(out, i, math.<a class="code-ref" href="../../../../module-math.html#math.i64_bits" title="Reinterpret a signed integer’s two’s-complement bits as an unsigned int."><span class="tok-method">i64_bits</span></a>(<span class="tok-method">limit_sample</span>(old + <span class="tok-method">signed_byte</span>(sample), <span class="tok-number">0i64</span>, <span class="tok-number">255i64</span>)));
+        }
+    }
+}
+
+<span class="tok-comment">// Read a signed sixteen-bit sample with the selected byte order.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">short_sample</span>(native.<span class="tok-type">View</span> src, <span class="tok-type">int</span> offset, <span class="tok-type">bool</span> swap) -&gt; <span class="tok-type">i64</span> {
+    <span class="tok-keyword">let</span> raw = native.<a class="code-ref" href="../../../../module-native.html#native.u16" title="Read an unsigned 16-bit value in host order and widen it to int."><span class="tok-method">u16</span></a>(src, offset);
+    <span class="tok-keyword">let</span> bits = <span class="tok-keyword">if</span> swap { math.<a class="code-ref" href="../../../../module-math.html#math.swap_bytes16" title="Reverse the two bytes of the low 16 bits, returning an unsigned value with all higher bits clear."><span class="tok-method">swap_bytes16</span></a>(raw) } <span class="tok-keyword">else</span> { raw };
+    <span class="tok-keyword">return</span> math.<a class="code-ref" href="../../../../module-math.html#math.i64_from_bits" title="Reinterpret an unsigned integer as a signed i64." tabindex="-1"><span class="tok-method">i64_from_bits</span></a>(bits ^ <span class="tok-number">0x8000</span>) - <span class="tok-number">32768i64</span>;
+}
+
+<span class="tok-comment">// Mix and clamp interleaved sixteen-bit samples.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">mix_shorts</span>(native.<span class="tok-type">Buffer</span> out, native.<span class="tok-type">View</span> src, <span class="tok-type">i64</span> gain, <span class="tok-type">bool</span> swap) {
+    <span class="tok-keyword">let</span> dst = native.<a class="code-ref" href="../../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer." tabindex="-1"><span class="tok-method">view</span></a>(out);
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..native.<span class="tok-method">length</span>(src) / <span class="tok-number">2</span> {
+        <span class="tok-keyword">let</span> offset = i * <span class="tok-number">2</span>;
+        <span class="tok-keyword">let</span> scaled = <span class="tok-method">short_sample</span>(src, offset, swap) * gain / <span class="tok-number">128i64</span>;
+        <span class="tok-keyword">let</span> sample = ((scaled + <span class="tok-number">32768i64</span>) &amp; <span class="tok-number">65535i64</span>) - <span class="tok-number">32768i64</span>;
+        <span class="tok-keyword">let</span> sum = <span class="tok-method">short_sample</span>(dst, offset, swap) + sample;
+        <span class="tok-keyword">let</span> bits = math.<a class="code-ref" href="../../../../module-math.html#math.i64_bits" title="Reinterpret a signed integer’s two’s-complement bits as an unsigned int." tabindex="-1"><span class="tok-method">i64_bits</span></a>(<span class="tok-method">limit_sample</span>(sum, -<span class="tok-number">32768i64</span>, <span class="tok-number">32767i64</span>));
+        native.<a class="code-ref" href="../../../../module-native.html#native.put_u16" title="Store the low 16 bits of an integer in two bytes in host order."><span class="tok-method">put_u16</span></a>(out, offset, <span class="tok-keyword">if</span> swap { math.<a class="code-ref" href="../../../../module-math.html#math.swap_bytes16" title="Reverse the two bytes of the low 16 bits, returning an unsigned value with all higher bits clear." tabindex="-1"><span class="tok-method">swap_bytes16</span></a>(bits) } <span class="tok-keyword">else</span> { bits });
+    }
+}
+
+<span class="tok-comment">// Read a 32-bit sample word with optional byte reversal.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">word_sample</span>(native.<span class="tok-type">View</span> src, <span class="tok-type">int</span> offset, <span class="tok-type">bool</span> swap) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">let</span> value = native.<a class="code-ref" href="../../../../module-native.html#native.u32" title="Load four bytes in host order and widen the unsigned value to int."><span class="tok-method">u32</span></a>(src, offset);
+    <span class="tok-keyword">return</span> <span class="tok-keyword">if</span> swap { math.<a class="code-ref" href="../../../../module-math.html#math.swap_bytes32" title="Reverse the four bytes of the low 32 bits."><span class="tok-method">swap_bytes32</span></a>(value) } <span class="tok-keyword">else</span> { value };
+}
+
+<span class="tok-comment">// Interpret an unsigned word as a signed 32-bit sample.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">signed_word</span>(<span class="tok-type">int</span> value) -&gt; <span class="tok-type">i64</span> {
+    <span class="tok-keyword">return</span> math.<a class="code-ref" href="../../../../module-math.html#math.i64_from_bits" title="Reinterpret an unsigned integer as a signed i64." tabindex="-1"><span class="tok-method">i64_from_bits</span></a>(value ^ <span class="tok-number">0x80000000</span>) - <span class="tok-number">2147483648i64</span>;
+}
+
+<span class="tok-comment">// Mix four-byte samples and store them in the target byte order.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">mix_words</span>(native.<span class="tok-type">Buffer</span> out, native.<span class="tok-type">View</span> src, <span class="tok-type">i64</span> gain, <span class="tok-type">f32</span> volume, <span class="tok-type">bool</span> swap, <span class="tok-type">bool</span> real) {
+    <span class="tok-keyword">let</span> dst = native.<a class="code-ref" href="../../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer." tabindex="-1"><span class="tok-method">view</span></a>(out);
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..native.<span class="tok-method">length</span>(src) / <span class="tok-number">4</span> {
+        <span class="tok-keyword">let</span> offset = i * <span class="tok-number">4</span>;
+        <span class="tok-keyword">let</span> incoming = <span class="tok-method">word_sample</span>(src, offset, swap);
+        <span class="tok-keyword">let</span> current = <span class="tok-method">word_sample</span>(dst, offset, swap);
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> bits = <span class="tok-number">0</span>;
+        <span class="tok-keyword">if</span> real {
+            <span class="tok-keyword">let</span> sum = math.<a class="code-ref" href="../../../../module-math.html#math.from_bits" title="Interpret the low 32 bits of an integer as an f32."><span class="tok-method">from_bits</span></a>(incoming) * volume + math.<a class="code-ref" href="../../../../module-math.html#math.from_bits" title="Interpret the low 32 bits of an integer as an f32." tabindex="-1"><span class="tok-method">from_bits</span></a>(current);
+            bits = math.<a class="code-ref" href="../../../../module-math.html#math.bits" title="Read the IEEE 754 bit pattern of a single-precision value as an unsigned integer."><span class="tok-method">bits</span></a>(<a class="code-ref" href="../../../../module-core.html#clamp" title="Restrict a single-precision number to the inclusive interval between lower and upper."><span class="tok-method">clamp</span></a>(sum, -<span class="tok-number">1.0</span>, <span class="tok-number">1.0</span>));
+        } <span class="tok-keyword">else</span> {
+            <span class="tok-keyword">let</span> sum = <span class="tok-method">signed_word</span>(incoming) * gain / <span class="tok-number">128i64</span> + <span class="tok-method">signed_word</span>(current);
+            bits = math.<a class="code-ref" href="../../../../module-math.html#math.i64_bits" title="Reinterpret a signed integer’s two’s-complement bits as an unsigned int." tabindex="-1"><span class="tok-method">i64_bits</span></a>(<span class="tok-method">limit_sample</span>(sum, -<span class="tok-number">2147483648i64</span>, <span class="tok-number">2147483647i64</span>));
+        }
+        native.<a class="code-ref" href="../../../../module-native.html#native.put_u32" title="Store the low 32 bits in four bytes using host order."><span class="tok-method">put_u32</span></a>(out, offset, <span class="tok-keyword">if</span> swap { math.<a class="code-ref" href="../../../../module-math.html#math.swap_bytes32" title="Reverse the four bytes of the low 32 bits." tabindex="-1"><span class="tok-method">swap_bytes32</span></a>(bits) } <span class="tok-keyword">else</span> { bits });
+    }
+}
+
+<span class="tok-comment">// Format IDs come from SDL_AudioFormat. A zero rounded gain is a no-op,</span>
+<span class="tok-comment">// including for floating-point buffers. An incomplete final sample is left alone.</span>
+export <span class="tok-keyword">fn</span> <span class="tok-method">sdl_mix_audio</span>(native.<span class="tok-type">Buffer</span> out, native.<span class="tok-type">View</span> src, <span class="tok-type">int</span> format, <span class="tok-type">f32</span> volume) -&gt; <span class="tok-type">bool</span> {
+    <span class="tok-keyword">let</span> rounded = math.<a class="code-ref" href="../../../../module-math.html#math.saturating_i64" title="Convert f32 to i64 by truncating toward zero."><span class="tok-method">saturating_i64</span></a>(math.<a class="code-ref" href="../../../../module-math.html#math.round" title="Return the nearest integer as an f32, breaking exact ties away from zero."><span class="tok-method">round</span></a>(volume * <span class="tok-number">128.0</span>));
+    <span class="tok-keyword">let</span> gain = <span class="tok-method">limit_sample</span>(rounded, -<span class="tok-number">2147483648i64</span>, <span class="tok-number">2147483647i64</span>);
+    <span class="tok-keyword">if</span> gain == <span class="tok-number">0i64</span> { <span class="tok-keyword">return</span> <span class="tok-number">true</span>; }
+    <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../../module-native.html#native.capacity" title="Return the writable byte count of a buffer."><span class="tok-method">capacity</span></a>(out) != native.<a class="code-ref" href="../../../../module-native.html#native.length" title="Return the readable byte count of a view."><span class="tok-method">length</span></a>(src) { <span class="tok-keyword">return</span> <span class="tok-number">false</span>; }
+    <span class="tok-keyword">let</span> swap = native.<a class="code-ref" href="../../../../module-native.html#native.little_endian" title="Test whether the target stores the least significant byte first."><span class="tok-method">little_endian</span></a>() == ((format &amp; <span class="tok-number">0x1000</span>) != <span class="tok-number">0</span>);
+    <span class="tok-keyword">match</span> format {
+        <span class="tok-number">0x0008</span> { <span class="tok-method">mix_bytes</span>(out, src, gain, <span class="tok-number">false</span>); }
+        <span class="tok-number">0x8008</span> { <span class="tok-method">mix_bytes</span>(out, src, gain, <span class="tok-number">true</span>); }
+        <span class="tok-number">0x8010</span> | <span class="tok-number">0x9010</span> { <span class="tok-method">mix_shorts</span>(out, src, gain, swap); }
+        <span class="tok-number">0x8020</span> | <span class="tok-number">0x9020</span> { <span class="tok-method">mix_words</span>(out, src, gain, volume, swap, <span class="tok-number">false</span>); }
+        <span class="tok-number">0x8120</span> | <span class="tok-number">0x9120</span> { <span class="tok-method">mix_words</span>(out, src, gain, volume, swap, <span class="tok-number">true</span>); }
+        _ { <span class="tok-keyword">return</span> <span class="tok-number">false</span>; }
+    }
+    <span class="tok-keyword">return</span> <span class="tok-number">true</span>;
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../../index.html">Contents</a>
+<a href="../../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>Connect to databases · RustV 0.1.0-dev</title>
+<link rel="icon" href="../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../site.css">
+<link rel="stylesheet" href="../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="index.html" class="brand" aria-label="RustV reading view home"><img src="../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="index.html">Contents</a><a href="reference.html">API</a>
+<a href="../index.html#guide/databases" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow">Build / Connect to databases</div><h1 id="connect-to-databases">Connect to databases</h1><details class="chapter-menu"><summary>On this page</summary><nav><a href="#choose-a-connection" class="depth-2">Choose a connection</a><a href="#configure-a-local-project" class="depth-2">Configure a local project</a><a href="#build-a-query-from-application-input" class="depth-2">Build a query from application input</a><a href="#set-limits-and-handle-failures" class="depth-2">Set limits and handle failures</a></nav></details>
+<p>Choose a driver by the service and transport available to your program. RustV supplies SQL builders, PostgreSQL and MySQL clients, a SQL Server service client and TDS codecs. A server or REST service runs separately. The <a href="sqlite.html">SQLite packages</a> work with local files.</p>
+<h2 id="choose-a-connection">Choose a connection</h2>
+<div class="table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Use case</th>
+<th>Import</th>
+<th>Requirements</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Build SQL, bind text and read results</td>
+<td><a href="module-db.html"><code>use std db;</code></a></td>
+<td>No connection needed.</td>
+</tr>
+<tr>
+<td>Local PostgreSQL</td>
+<td><a href="module-postgres.html"><code>use std postgres;</code></a></td>
+<td>Protocol 3.0, UTF-8, SCRAM-SHA-256 or explicitly configured passwordless access.</td>
+</tr>
+<tr>
+<td>Local MySQL or MariaDB</td>
+<td><a href="module-mysql.html"><code>use std mysql;</code></a></td>
+<td>Protocol 4.1, prepared statements, a supported plugin and a compatible server authentication state.</td>
+</tr>
+<tr>
+<td>SQL Server or Azure SQL through REST</td>
+<td><a href="module-mssql.html"><code>use std mssql;</code></a></td>
+<td>Full SDK and a configured Data API builder service. Use HTTPS for bearer credentials.</td>
+</tr>
+<tr>
+<td>TDS 7.4 requests and replies</td>
+<td><a href="module-mssql.html#topic-work-with-an-authenticated-tds-session"><code>use std mssql;</code></a></td>
+<td>Full SDK and an application-owned, authenticated session with its own transport.</td>
+</tr>
+<tr>
+<td>SQLite read or write</td>
+<td><a href="module-sqlite.html"><code>use sdk sqlite;</code></a>, <a href="module-sqlite_store.html"><code>use sdk sqlite_store;</code></a></td>
+<td>An installed SDK package and a file path. Follow the package's value format.</td>
+</tr>
+</tbody>
+</table></div>
+<p>The PostgreSQL and MySQL clients only open <code>127.0.0.1</code> and exchange unencrypted protocol data. Use a trusted local service on a host where other processes cannot impersonate that endpoint. A local address alone does not authenticate the server. For remote deployments use an appropriately secured service or a trusted local proxy that authenticates its upstream and protects the remote connection. Do not expose the local listener on the network.</p>
+<p>The MySQL client supports the fast path of <code>caching_sha2_password</code> and the legacy <code>mysql_native_password</code> plugin for compatible installations. It refuses a request for a full password exchange. A server can require this after a restart or cache miss. Keep server authentication policy in place and use a compatible transport when required.</p>
+<h2 id="configure-a-local-project">Configure a local project</h2>
+<p>In the directory of a <a href="toolchain.html#configure-project-settings">RustV project</a>, run <code>rustv env</code>. Add the keys below and fill in the values locally. Use a dedicated database account with only the required privileges. Keep the actual <code>.env</code> file out of version control and deployment bundles. Share only an empty template.</p>
+<pre><code tabindex="0" class="language-text">DB_PORT=
+DB_NAME=
+DB_USER=
+DB_PASSWORD=
+</code></pre>
+<p>Choose port 5432 for a default PostgreSQL installation or 3306 for MySQL. Use the actual listener port if it differs. This program reads only a file you pass on the command line. It binds a parameter even though the query needs no application table.</p>
+<pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-keyword">use</span> <span class="tok-keyword">std</span> db;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> dotenv;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> postgres;
+
+<span class="tok-keyword">fn</span> <span class="tok-method">main</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> file = <a class="code-ref" href="module-core.html#option_ok_or" title="Turn a present option into a successful result, or use the given error for a missing value."><span class="tok-method">option_ok_or</span></a>(<a class="code-ref" href="module-core.html#list_first" title="Return the first element inside some or none() for an empty list."><span class="tok-method">list_first</span></a>(<a class="code-ref" href="module-core.html#args" title="Collect the program arguments after the executable name as a list of native paths."><span class="tok-method">args</span></a>()), <span class="tok-string">&quot;supply the local settings path&quot;</span>)?;
+    <span class="tok-keyword">let</span> settings = dotenv.<a class="code-ref" href="module-dotenv.html#dotenv.load" title="Read the specified regular file with a 1 MiB limit."><span class="tok-method">load</span></a>(file)?;
+    <span class="tok-keyword">let</span> port = <a class="code-ref" href="module-core.html#parse_int" title="Parse a decimal unsigned 64-bit integer from text."><span class="tok-method">parse_int</span></a>(<a class="code-ref" href="module-core.html#option_ok_or" title="Turn a present option into a successful result, or use the given error for a missing value." tabindex="-1"><span class="tok-method">option_ok_or</span></a>(<a class="code-ref" href="module-core.html#map_get" title="Return a copy of the value for an exact key as an option."><span class="tok-method">map_get</span></a>(settings, <span class="tok-string">&quot;DB_PORT&quot;</span>), <span class="tok-string">&quot;missing port&quot;</span>)?)?;
+    <span class="tok-keyword">let</span> user = <a class="code-ref" href="module-core.html#option_ok_or" title="Turn a present option into a successful result, or use the given error for a missing value." tabindex="-1"><span class="tok-method">option_ok_or</span></a>(<a class="code-ref" href="module-core.html#map_get" title="Return a copy of the value for an exact key as an option." tabindex="-1"><span class="tok-method">map_get</span></a>(settings, <span class="tok-string">&quot;DB_USER&quot;</span>), <span class="tok-string">&quot;missing user&quot;</span>)?;
+    <span class="tok-keyword">let</span> name = <a class="code-ref" href="module-core.html#option_ok_or" title="Turn a present option into a successful result, or use the given error for a missing value." tabindex="-1"><span class="tok-method">option_ok_or</span></a>(<a class="code-ref" href="module-core.html#map_get" title="Return a copy of the value for an exact key as an option." tabindex="-1"><span class="tok-method">map_get</span></a>(settings, <span class="tok-string">&quot;DB_NAME&quot;</span>), <span class="tok-string">&quot;missing database&quot;</span>)?;
+    <span class="tok-keyword">let</span> password = <a class="code-ref" href="module-core.html#option_ok_or" title="Turn a present option into a successful result, or use the given error for a missing value." tabindex="-1"><span class="tok-method">option_ok_or</span></a>(<a class="code-ref" href="module-core.html#map_get" title="Return a copy of the value for an exact key as an option." tabindex="-1"><span class="tok-method">map_get</span></a>(settings, <span class="tok-string">&quot;DB_PASSWORD&quot;</span>), <span class="tok-string">&quot;missing password&quot;</span>)?;
+    <span class="tok-keyword">let</span> server = db.<a class="code-ref" href="module-db.html#db.local" title="Validate a TCP port from 1 through 65535 and a timeout of 1 through 300000 milliseconds."><span class="tok-keyword">local</span></a>(port, user, name, <span class="tok-number">30000</span>)?;
+    <span class="tok-keyword">let</span> cmd = db.<a class="code-ref" href="module-db.html#db.statement" title="Reject a blank statement, SQL over 256 KiB, more than 1024 parameters, zero bytes in the text or a combined size over 4 MiB."><span class="tok-method">statement</span></a>(<span class="tok-string">&quot;SELECT $1::text AS greeting&quot;</span>, [<a class="code-ref" href="module-core.html#some" title="Wrap a value as the present case of an option."><span class="tok-method">some</span></a>(<span class="tok-string">&quot;Hello&quot;</span>)])?;
+    <span class="tok-keyword">let</span> table = postgres.<a class="code-ref" href="module-postgres.html#postgres.query" title="Connect, run a single parameterized statement and close the connection, including on error."><span class="tok-method">query</span></a>(server, password, cmd)?;
+    <a class="code-ref" href="module-core.html#print" title="Write a line of text to standard output, adding a newline."><span class="tok-method">print</span></a>(<a class="code-ref" href="module-core.html#option_unwrap_or" title="Return the value inside a present option, falling back to the supplied default on absence."><span class="tok-method">option_unwrap_or</span></a>(db.<a class="code-ref" href="module-db.html#db.cell" title="Find a cell by zero-based row index and exact column label."><span class="tok-method">cell</span></a>(table, <span class="tok-number">0</span>, <span class="tok-string">&quot;greeting&quot;</span>)?, <span class="tok-string">&quot;NULL&quot;</span>));
+    <a class="code-ref" href="module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>(())
+}
+</code></pre>
+<p>Save the example as <code>main.rv</code>. Run <code>rustv run main.rv -- .env</code>. A configured PostgreSQL service returns <code>Hello</code>. For MySQL, use the <a href="module-mysql.html#topic-query-a-local-service">MySQL query example</a>. Keep passwords out of process arguments, logs, public HTTP responses and generated client code.</p>
+<h2 id="build-a-query-from-application-input">Build a query from application input</h2>
+<p>Keep identifiers and operations under application control. For example, map a sort option to a small list of permitted columns. Check authorization independently from syntax. Parameter binding protects values in a fixed query. It cannot decide which records a user may access.</p>
+<pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-keyword">use</span> <span class="tok-keyword">std</span> db;
+
+<span class="tok-keyword">fn</span> <span class="tok-method">find_book</span>(<span class="tok-type">text</span> supplied_id) -&gt; <span class="tok-type">result</span>&lt;db.<span class="tok-type">Statement</span>&gt; {
+    db.<a class="code-ref" href="module-db.html#db.select_by" title="Select named columns using a single equality predicate."><span class="tok-method">select_by</span></a>(db.<span class="tok-type">Dialect</span>::<span class="tok-type">Postgres</span>, <span class="tok-string">&quot;books&quot;</span>, [<span class="tok-string">&quot;title&quot;</span>, <span class="tok-string">&quot;author&quot;</span>], <span class="tok-string">&quot;id&quot;</span>, supplied_id)
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">main</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> query = <span class="tok-method">find_book</span>(<span class="tok-string">&quot;42&quot;</span>)?;
+    <a class="code-ref" href="module-core.html#print" title="Write a line of text to standard output, adding a newline."><span class="tok-method">print</span></a>(query.sql);
+    <a class="code-ref" href="module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>(())
+}
+</code></pre>
+<p>The result is <code>SELECT &quot;title&quot;, &quot;author&quot; FROM &quot;books&quot; WHERE &quot;id&quot; = $1</code> with one separate value. Use <a href="module-db.html#db.cell"><code>db.cell</code></a> to distinguish a missing row from SQL null. In an HTTP handler, check for an empty table before reading a cell. Choose a response such as 404 for a missing resource. Avoid exposing server errors or a complete database row by default.</p>
+<h2 id="set-limits-and-handle-failures">Set limits and handle failures</h2>
+<ul>
+<li>Use <code>query</code> for one request or serialize access to a reused connection. Close the handle on every path. Reconnect after an exchange error.</li>
+<li>Bound results in SQL. One PostgreSQL or MySQL exchange accepts up to 16 MiB of response frames, 1024 columns, 65536 rows and 262144 cells. These wire limits do not specify the memory size of the decoded table.</li>
+<li>A transaction accepts up to 128 commands with one shared deadline and an additional aggregate result budget. Use transactional statements and storage. Some database operations commit implicitly. A failed connection while committing can leave the outcome unknown. Confirm the outcome before retrying.</li>
+<li>Bind plain text or null. Explicit casts help the server resolve types. Use SQL conversion functions for other encodings. In the MySQL binary protocol, select arbitrary binary columns as <code>HEX(column)</code> when their contents may be invalid UTF-8.</li>
+<li>For SQL Server, configure the service to expose only the necessary entities and operations. Pass a trusted service root to <a href="module-mssql.html#mssql.client"><code>mssql.client</code></a>. The REST client uses HTTP paths and JSON, while <a href="module-mssql.html#mssql.rpc"><code>mssql.rpc</code></a> emits TDS packets for an existing session. Neither API implements native SQL Server login.</li>
+</ul>
+<nav class="pager" aria-label="Chapters"><a rel="prev" href="text-models.html">← Build text models</a><a rel="next" href="sqlite.html">SQLite snapshots →</a></nav></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="index.html">Contents</a>
+<a href="../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

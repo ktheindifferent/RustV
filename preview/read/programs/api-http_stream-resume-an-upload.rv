@@ -1,0 +1,22 @@
+use std http_stream as wire;
+use std bytes as buf;
+
+fn main() -> result<unit> {
+    let saved = wire.tus_restore(16,2,some(5),"")?;
+    let head = wire.tus_head(saved)?;
+    let raw = wire.start(head,true,1700000000)?;
+    let resume = wire.response(raw,"HEAD",0)?.head;
+    let at = wire.tus_resume(resume.status,16,|name| wire.response_headers(resume,name))?;
+    let data = b"PATCH /files/id HTTP/1.1\r\nHost: local\r\nTus-Resumable: 1.0.0\r\nUpload-Offset: 2\r\nContent-Type: application/offset+octet-stream\r\nContent-Length: 3\r\n\r\nabc";
+    let message = wire.parse(data,16)?;
+    let ok(plan) = wire.tus_patch(at,message) else { return err("bad headers"); };
+    let ok(written) = wire.tus_write(plan,buf.len(message.body)) else { return err("size"); };
+    let ok(next) = wire.tus_finish(written,message) else { return err("incomplete"); };
+    print(f"{saved.offset} -> {next.offset}");
+    let receipt = wire.tus_patched(next)?;
+    let reply = wire.response(wire.start(receipt,false,1700000000)?,"PATCH",0)?.head;
+    if wire.tus_confirm(reply.status,5,|key| wire.response_headers(reply,key)) {
+        print("Confirmed");
+    }
+    ok(())
+}

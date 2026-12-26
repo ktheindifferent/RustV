@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>tests/contracts/compiler/dispatch.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../../site.css">
+<link rel="stylesheet" href="../../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../../index.html">Contents</a><a href="../../../../reference.html">API</a>
+<a href="../../../../../index.html#source/tests/contracts/compiler/dispatch.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../../contract-tests.html#check-compiler-scans-and-record-layouts">← Run contract tests</a></div><h1 class="read-file">tests/contracts/compiler/dispatch.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> task;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> test;
+
+<span class="tok-keyword">fn</span> <span class="tok-method">test_compiler_saved_receiver</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-method">trials</span>(|n| {
+        <span class="tok-keyword">let</span> call = <span class="tok-type">MethodCall</span>(n,<span class="tok-number">2</span>,<span class="tok-number">3</span>,<span class="tok-number">4</span>,<span class="tok-number">5</span>,[],<span class="tok-number">0</span>,<span class="tok-number">0</span>,<span class="tok-number">false</span>);
+        <span class="tok-keyword">let</span> <a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option."><span class="tok-method">some</span></a>(checked) = <span class="tok-method">check_method</span>(call,<span class="tok-number">0</span>,<span class="tok-number">false</span>,<span class="tok-number">true</span>,<span class="tok-number">true</span>) <span class="tok-keyword">else</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type."><span class="tok-method">err</span></a>(<span class="tok-string">&quot;empty method&quot;</span>); };
+        <span class="tok-keyword">let</span> base = <span class="tok-string">&quot;get&quot;</span>+<a class="code-ref" href="../../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding."><span class="tok-method">int_text</span></a>(n)+<span class="tok-string">&quot;()&quot;</span>;
+        <span class="tok-comment">// The saved receiver must be defined even if a later pass</span>
+        <span class="tok-comment">// removes the last argument temporary from the setup string.</span>
+        <span class="tok-keyword">let</span> actual = <span class="tok-method">method_expression</span>(checked,base,<span class="tok-string">&quot;read&quot;</span>,<span class="tok-string">&quot;&quot;</span>,<span class="tok-string">&quot;&quot;</span>,<span class="tok-string">&quot;&quot;</span>,<span class="tok-number">0</span>);
+        <span class="tok-keyword">let</span> expected = <span class="tok-string">&quot;{ let __receiver = &quot;</span>+base+<span class="tok-string">&quot;; (__receiver).rv_read() }&quot;</span>;
+        <span class="tok-keyword">if</span> actual != expected { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;receiver emitted as &quot;</span>+actual); }
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>(())
+    })
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">test_compiler_method_inputs</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-method">trials</span>(|n| {
+        <span class="tok-keyword">let</span> arity = <span class="tok-number">2</span>+n%<span class="tok-number">13</span>;
+        <span class="tok-keyword">let</span> last = arity-<span class="tok-number">1</span>;
+        <span class="tok-keyword">let</span> known = <span class="tok-number">1</span>+<span class="tok-method">draw</span>(n,<span class="tok-number">0</span>)%<span class="tok-number">100</span>;
+        <span class="tok-keyword">let</span> params = [<span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..last { <span class="tok-keyword">if</span> i == <span class="tok-number">0</span> { <span class="tok-number">0</span> } <span class="tok-keyword">else</span> { known+i } }];
+        <span class="tok-keyword">let</span> ready = <span class="tok-type">MethodCall</span>(n,<span class="tok-number">0</span>,known,known+<span class="tok-number">1</span>,<span class="tok-number">0</span>,params,<span class="tok-number">0</span>,arity,<span class="tok-number">false</span>);
+        <span class="tok-keyword">let</span> pending = <span class="tok-type">MethodCall</span>(n,<span class="tok-number">0</span>,known,known+<span class="tok-number">1</span>,<span class="tok-number">0</span>,params,<span class="tok-number">7</span>,arity,<span class="tok-number">false</span>);
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal."><span class="tok-method">equal</span></a>(<span class="tok-method">method_receiver</span>(ready),<a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>((n,known+<span class="tok-number">1</span>,known)));
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">method_receiver</span>(pending),<a class="code-ref" href="../../../../module-core.html#none" title="Construct an empty option."><span class="tok-method">none</span></a>());
+        <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..arity {
+            <span class="tok-keyword">let</span> slot = <span class="tok-keyword">if</span> i == <span class="tok-number">0</span> || i == last { <span class="tok-type">MethodInput</span>::<span class="tok-type">Opaque</span> } <span class="tok-keyword">else</span> { <span class="tok-type">MethodInput</span>::<span class="tok-type">Known</span>(known+i) };
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">method_input</span>(ready,i),slot);
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">method_input</span>(pending,i),<span class="tok-type">MethodInput</span>::<span class="tok-type">Project</span>(<span class="tok-number">7</span>,i));
+        }
+        <span class="tok-keyword">for</span> extra <span class="tok-keyword">in</span> [arity,arity+<span class="tok-number">1</span>,<span class="tok-type">MAX_INT</span>] {
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">method_input</span>(ready,extra),<span class="tok-type">MethodInput</span>::<span class="tok-type">Opaque</span>);
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">method_input</span>(pending,extra),<span class="tok-type">MethodInput</span>::<span class="tok-type">Opaque</span>);
+        }
+        <span class="tok-keyword">for</span> bad <span class="tok-keyword">in</span> [<span class="tok-number">0</span>,last,arity+<span class="tok-number">1</span>,<span class="tok-type">MAX_INT</span>] {
+            test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition."><span class="tok-method">expect</span></a>(<a class="code-ref" href="../../../../module-core.html#is_none" title="Test whether an option has no value."><span class="tok-method">is_none</span></a>(<span class="tok-method">check_method</span>(ready,bad,<span class="tok-number">true</span>,<span class="tok-number">true</span>,<span class="tok-number">true</span>)),<span class="tok-string">&quot;method arity&quot;</span>);
+        }
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+    })
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">test_compiler_method_spelling</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-method">trials</span>(|n| {
+        <span class="tok-keyword">let</span> base = <span class="tok-string">&quot;M&quot;</span>+<a class="code-ref" href="../../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding." tabindex="-1"><span class="tok-method">int_text</span></a>(n);
+        <span class="tok-keyword">let</span> tag = <span class="tok-string">&quot;::&lt;T&quot;</span>+<a class="code-ref" href="../../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding." tabindex="-1"><span class="tok-method">int_text</span></a>(<span class="tok-method">draw</span>(n,<span class="tok-number">0</span>))+<span class="tok-string">&quot;&gt;&quot;</span>;
+        <span class="tok-keyword">let</span> name = <span class="tok-string">&quot;make&quot;</span>+<a class="code-ref" href="../../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding." tabindex="-1"><span class="tok-method">int_text</span></a>(<span class="tok-method">draw</span>(n,<span class="tok-number">1</span>));
+        <span class="tok-keyword">for</span> associated <span class="tok-keyword">in</span> [<span class="tok-number">true</span>,<span class="tok-number">false</span>] {
+            <span class="tok-keyword">let</span> call = <span class="tok-type">MethodCall</span>(<span class="tok-number">1</span>,<span class="tok-number">0</span>,<span class="tok-number">2</span>,<span class="tok-number">3</span>,<span class="tok-number">4</span>,[<span class="tok-number">7</span>],<span class="tok-number">0</span>,<span class="tok-number">1</span>,associated);
+            <span class="tok-keyword">for</span> mask <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">8</span> {
+                <span class="tok-keyword">let</span> defaults = mask&amp;<span class="tok-number">1</span> != <span class="tok-number">0</span>;
+                <span class="tok-keyword">let</span> setup = mask&amp;<span class="tok-number">2</span> != <span class="tok-number">0</span>;
+                <span class="tok-keyword">let</span> sync = mask&amp;<span class="tok-number">4</span> != <span class="tok-number">0</span>;
+                <span class="tok-keyword">let</span> <a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(plan) = <span class="tok-method">check_method</span>(call,<span class="tok-number">1</span>,defaults,setup,sync) <span class="tok-keyword">else</span> {
+                    <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;valid method plan&quot;</span>);
+                };
+                test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(plan.snapshot,setup &amp;&amp; !associated);
+                <span class="tok-keyword">let</span> owner = <span class="tok-keyword">if</span> associated { base+<span class="tok-string">&quot;::&quot;</span> } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> setup { <span class="tok-string">&quot;(__receiver).&quot;</span> }
+                            <span class="tok-keyword">else</span> { <span class="tok-string">&quot;(&quot;</span>+base+<span class="tok-string">&quot;).&quot;</span> };
+                <span class="tok-keyword">let</span> entry = <span class="tok-keyword">if</span> defaults { <span class="tok-string">&quot;__defaults_rv_&quot;</span> } <span class="tok-keyword">else</span> { <span class="tok-string">&quot;rv_&quot;</span> };
+                <span class="tok-keyword">let</span> args = <span class="tok-keyword">if</span> setup { <span class="tok-string">&quot;arg&quot;</span> } <span class="tok-keyword">else</span> { <span class="tok-string">&quot;init()&quot;</span> };
+                <span class="tok-keyword">let</span> prelude = <span class="tok-keyword">if</span> setup { <span class="tok-string">&quot;let arg = init(); &quot;</span> } <span class="tok-keyword">else</span> { <span class="tok-string">&quot;&quot;</span> };
+                <span class="tok-keyword">let</span> value = owner+entry+name+tag+<span class="tok-string">&quot;(&quot;</span>+args+<span class="tok-string">&quot;)&quot;</span>;
+                <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> expected = <span class="tok-keyword">if</span> n == <span class="tok-number">0</span> { value }
+                    <span class="tok-keyword">else</span> { <span class="tok-string">&quot;rustv_std::trace::located(&amp;__RUSTV_SITES[&quot;</span>+<a class="code-ref" href="../../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding." tabindex="-1"><span class="tok-method">int_text</span></a>(n-<span class="tok-number">1</span>)+<span class="tok-string">&quot;], &quot;</span>+value+<span class="tok-string">&quot;)&quot;</span> };
+                <span class="tok-keyword">if</span> !sync { expected = <span class="tok-string">&quot;Box::pin(&quot;</span>+expected+<span class="tok-string">&quot;).await&quot;</span>; }
+                <span class="tok-keyword">if</span> setup {
+                    <span class="tok-keyword">let</span> save = <span class="tok-keyword">if</span> associated { <span class="tok-string">&quot;&quot;</span> } <span class="tok-keyword">else</span> { <span class="tok-string">&quot;let __receiver = &quot;</span>+base+<span class="tok-string">&quot;; &quot;</span> };
+                    expected = <span class="tok-string">&quot;{ &quot;</span>+save+prelude+expected+<span class="tok-string">&quot; }&quot;</span>;
+                }
+                test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">method_expression</span>(plan,base,name,tag,args,prelude,n),expected);
+            }
+        }
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+    })
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">test_compiler_widening_calls</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-method">trials</span>(|n| {
+        <span class="tok-keyword">let</span> bits = [<span class="tok-number">8</span>,<span class="tok-number">16</span>,<span class="tok-number">32</span>,<span class="tok-number">64</span>][n%<span class="tok-number">4</span>];
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> invalid = n;
+        <span class="tok-keyword">if</span> n == <span class="tok-number">8</span> || n == <span class="tok-number">16</span> || n == <span class="tok-number">32</span> || n == <span class="tok-number">64</span> { invalid += <span class="tok-number">1</span>; }
+        <span class="tok-keyword">let</span> source = <span class="tok-type">CallInteger</span>::<span class="tok-type">Unsigned</span>(bits);
+        test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(<span class="tok-method">call_width</span>(bits),<span class="tok-string">&quot;known integer&quot;</span>);
+        <span class="tok-keyword">for</span> width <span class="tok-keyword">in</span> [<span class="tok-number">0</span>,<span class="tok-number">1</span>,<span class="tok-number">7</span>,<span class="tok-number">33</span>,<span class="tok-number">65</span>,invalid,<span class="tok-type">MAX_INT</span>] {
+            test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(!<span class="tok-method">call_width</span>(width),<span class="tok-string">&quot;unsupported integer width&quot;</span>);
+            <span class="tok-keyword">for</span> bad <span class="tok-keyword">in</span> [<span class="tok-type">CallInteger</span>::<span class="tok-type">Signed</span>(width),<span class="tok-type">CallInteger</span>::<span class="tok-type">Unsigned</span>(width)] {
+                test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(!<span class="tok-method">fits_integer</span>(source,bad) &amp;&amp; !<span class="tok-method">fits_integer</span>(bad,source) &amp;&amp;
+                            !<span class="tok-method">fits_integer</span>(bad,bad),<span class="tok-string">&quot;unknown width used for widening&quot;</span>);
+            }
+        }
+        <span class="tok-keyword">for</span> mask <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">8</span> {
+            <span class="tok-keyword">let</span> scalar = mask&amp;<span class="tok-number">1</span> != <span class="tok-number">0</span>;
+            <span class="tok-keyword">let</span> sync = mask&amp;<span class="tok-number">2</span> != <span class="tok-number">0</span>;
+            <span class="tok-keyword">let</span> direct = mask&amp;<span class="tok-number">4</span> != <span class="tok-number">0</span>;
+            <span class="tok-keyword">let</span> ordinary = <span class="tok-keyword">if</span> scalar { <span class="tok-type">Invocation</span>::<span class="tok-type">Scalar</span> } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> sync { <span class="tok-type">Invocation</span>::<span class="tok-type">Plain</span> }
+                           <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> direct { <span class="tok-type">Invocation</span>::<span class="tok-type">Direct</span> } <span class="tok-keyword">else</span> { <span class="tok-type">Invocation</span>::<span class="tok-type">Indirect</span> };
+            <span class="tok-keyword">for</span> target <span class="tok-keyword">in</span> [<span class="tok-type">CallInteger</span>::<span class="tok-type">Unknown</span>,<span class="tok-type">CallInteger</span>::<span class="tok-type">Unsigned</span>(invalid),<span class="tok-type">CallInteger</span>::<span class="tok-type">Signed</span>(bits)] {
+                test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">plan_call</span>(source,target,scalar,sync,direct),ordinary);
+            }
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">plan_call</span>(source,<span class="tok-type">CallInteger</span>::<span class="tok-type">Unsigned</span>(<span class="tok-number">64</span>),scalar,sync,direct),<span class="tok-type">Invocation</span>::<span class="tok-type">Widen</span>);
+        }
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+    })
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">test_compiler_target_columns</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-method">trials</span>(|n| {
+        <span class="tok-keyword">let</span> column = n%<span class="tok-number">5</span>;
+        <span class="tok-keyword">let</span> available = <span class="tok-string">&quot;FPSWB&quot;</span>;
+        <span class="tok-keyword">let</span> host = <span class="tok-string">&quot;-----&quot;</span>;
+        <span class="tok-keyword">let</span> graphics = n%<span class="tok-number">2</span> == <span class="tok-number">1</span>;
+        <span class="tok-keyword">let</span> lantern = (n&gt;&gt;<span class="tok-number">1</span>)%<span class="tok-number">2</span> == <span class="tok-number">1</span>;
+        <span class="tok-keyword">let</span> installed = (n&gt;&gt;<span class="tok-number">2</span>)%<span class="tok-number">2</span> == <span class="tok-number">1</span>;
+        <span class="tok-keyword">for</span> kind <span class="tok-keyword">in</span> [<span class="tok-string">&quot;lantern&quot;</span>,<span class="tok-string">&quot;graphics&quot;</span>,<span class="tok-string">&quot;package&quot;</span>,<span class="tok-string">&quot;http&quot;</span>,<span class="tok-string">&quot;&quot;</span>] {
+            <span class="tok-keyword">let</span> absent = <span class="tok-keyword">if</span> column &gt;= <span class="tok-number">2</span> { <span class="tok-string">&quot;&quot;</span> }
+                <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> kind == <span class="tok-string">&quot;lantern&quot;</span> &amp;&amp; !lantern { <span class="tok-string">&quot;lantern&quot;</span> }
+                <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> (kind == <span class="tok-string">&quot;graphics&quot;</span> || kind == <span class="tok-string">&quot;lantern&quot;</span>) &amp;&amp; !graphics { <span class="tok-string">&quot;graphics&quot;</span> }
+                <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> (kind == <span class="tok-string">&quot;package&quot;</span> || kind == <span class="tok-string">&quot;http&quot;</span>) &amp;&amp; !installed { kind }
+                <span class="tok-keyword">else</span> { <span class="tok-string">&quot;&quot;</span> };
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">target_access</span>(available,column,kind,graphics,lantern,installed),absent);
+            <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> [<span class="tok-number">0</span>,<span class="tok-number">1</span>] {
+                test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">target_access</span>(available,i,kind,<span class="tok-number">false</span>,<span class="tok-number">false</span>,<span class="tok-number">false</span>),kind);
+                test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">target_access</span>(available,i,<span class="tok-string">&quot;lantern&quot;</span>,<span class="tok-number">false</span>,<span class="tok-number">true</span>,<span class="tok-number">false</span>),<span class="tok-string">&quot;graphics&quot;</span>);
+                test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">target_access</span>(available,i,kind,<span class="tok-number">true</span>,<span class="tok-number">true</span>,<span class="tok-number">true</span>),<span class="tok-string">&quot;&quot;</span>);
+            }
+            <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> [<span class="tok-number">2</span>,<span class="tok-number">3</span>,<span class="tok-number">4</span>] {
+                test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">target_access</span>(<span class="tok-string">&quot;FP---&quot;</span>,i,kind,<span class="tok-number">true</span>,<span class="tok-number">true</span>,<span class="tok-number">true</span>),<span class="tok-string">&quot;portable&quot;</span>);
+                test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">target_access</span>(<span class="tok-string">&quot;F----&quot;</span>,i,kind,<span class="tok-number">true</span>,<span class="tok-number">true</span>,<span class="tok-number">true</span>),<span class="tok-string">&quot;full&quot;</span>);
+                test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">target_access</span>(host,i,kind,<span class="tok-number">true</span>,<span class="tok-number">true</span>,<span class="tok-number">true</span>),<span class="tok-string">&quot;host&quot;</span>);
+            }
+        }
+        <span class="tok-keyword">for</span> modes <span class="tok-keyword">in</span> [available[..column],available+<span class="tok-string">&quot;B&quot;</span>,<span class="tok-string">&quot;&quot;</span>] {
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">target_access</span>(modes,column,<span class="tok-string">&quot;&quot;</span>,<span class="tok-number">true</span>,<span class="tok-number">true</span>,<span class="tok-number">true</span>),<span class="tok-string">&quot;host&quot;</span>);
+        }
+        <span class="tok-keyword">for</span> index <span class="tok-keyword">in</span> [<span class="tok-number">5</span>,<span class="tok-number">6</span>,<span class="tok-type">MAX_INT</span>] {
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">target_access</span>(available,index,<span class="tok-string">&quot;&quot;</span>,<span class="tok-number">true</span>,<span class="tok-number">true</span>,<span class="tok-number">true</span>),<span class="tok-string">&quot;host&quot;</span>);
+        }
+        <span class="tok-keyword">for</span> reserved <span class="tok-keyword">in</span> [<span class="tok-string">&quot;_&quot;</span>,<span class="tok-string">&quot;self&quot;</span>,<span class="tok-string">&quot;Self&quot;</span>,<span class="tok-string">&quot;async&quot;</span>,<span class="tok-string">&quot;await&quot;</span>,<span class="tok-string">&quot;dyn&quot;</span>,<span class="tok-string">&quot;gen&quot;</span>,<span class="tok-string">&quot;try&quot;</span>,<span class="tok-string">&quot;abstract&quot;</span>] {
+            test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(!<span class="tok-method">runtime_component</span>(reserved),<span class="tok-string">&quot;reserved host token&quot;</span>);
+            test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(<span class="tok-method">runtime_component</span>(reserved+<a class="code-ref" href="../../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding." tabindex="-1"><span class="tok-method">int_text</span></a>(n)),<span class="tok-string">&quot;ordinary identifier&quot;</span>);
+        }
+        <span class="tok-keyword">for</span> bad <span class="tok-keyword">in</span> [<span class="tok-string">&quot;&quot;</span>,<a class="code-ref" href="../../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding." tabindex="-1"><span class="tok-method">int_text</span></a>(n),<span class="tok-string">&quot;é&quot;</span>+<a class="code-ref" href="../../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding." tabindex="-1"><span class="tok-method">int_text</span></a>(n),<span class="tok-string">&quot;rv-&quot;</span>+<a class="code-ref" href="../../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding." tabindex="-1"><span class="tok-method">int_text</span></a>(n),<span class="tok-string">&quot;rv::&quot;</span>+<a class="code-ref" href="../../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding." tabindex="-1"><span class="tok-method">int_text</span></a>(n)] {
+            test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(!<span class="tok-method">runtime_component</span>(bad),<span class="tok-string">&quot;invalid runtime path component&quot;</span>);
+        }
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+    })
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">test_compiler_embedded_imports</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-method">trials</span>(|n| {
+        <span class="tok-keyword">let</span> shared = <span class="tok-string">&quot;base&quot;</span> + <a class="code-ref" href="../../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding." tabindex="-1"><span class="tok-method">int_text</span></a>(n);
+        <span class="tok-keyword">let</span> roots = [<span class="tok-string">&quot;host&quot;</span>, <span class="tok-string">&quot;app&quot;</span>, <span class="tok-string">&quot;theme&quot;</span>, <span class="tok-string">&quot;app&quot;</span>];
+        <span class="tok-keyword">let</span> visits: task.<span class="tok-type">Slot</span>&lt;<span class="tok-type">text</span>&gt; = task.<a class="code-ref" href="../../../../module-task.html#task.slot" title="Create a shared slot with revision zero and no value."><span class="tok-method">slot</span></a>();
+        <span class="tok-keyword">let</span> expected = [<span class="tok-string">&quot;app&quot;</span>, shared, <span class="tok-string">&quot;theme&quot;</span>, <span class="tok-string">&quot;host&quot;</span>];
+        <span class="tok-keyword">let</span> order = <span class="tok-method">embedded_imports</span>(roots, |name| {
+            <span class="tok-keyword">let</span> pos = task.<a class="code-ref" href="../../../../module-task.html#task.slot_read" title="Snapshot a slot’s revision and optional value together."><span class="tok-method">slot_read</span></a>(visits).revision;
+            test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(pos &lt; <a class="code-ref" href="../../../../module-core.html#list_len" title="Count the elements of a list in constant time."><span class="tok-method">list_len</span></a>(expected), <span class="tok-string">&quot;duplicate dependency lookup&quot;</span>);
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(name, expected[pos]);
+            test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(task.<a class="code-ref" href="../../../../module-task.html#task.slot_publish" title="Store the supplied value and increment the revision only if it equals expected."><span class="tok-method">slot_publish</span></a>(visits, pos, name), <span class="tok-string">&quot;visit order&quot;</span>);
+            <span class="tok-keyword">match</span> name {
+                <span class="tok-string">&quot;app&quot;</span> { [<span class="tok-string">&quot;theme&quot;</span>, shared, <span class="tok-string">&quot;app&quot;</span>] }
+                <span class="tok-string">&quot;theme&quot;</span> { [shared, <span class="tok-string">&quot;app&quot;</span>] }
+                <span class="tok-string">&quot;host&quot;</span> { [] }
+                _ { [shared] }
+            }
+        });
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(order, expected);
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(task.<a class="code-ref" href="../../../../module-task.html#task.slot_read" title="Snapshot a slot’s revision and optional value together." tabindex="-1"><span class="tok-method">slot_read</span></a>(visits).revision, <a class="code-ref" href="../../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(expected));
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">embedded_imports</span>([], |name| {
+            test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(<span class="tok-number">false</span>, <span class="tok-string">&quot;dependency lookup without a root&quot;</span>);
+            [name]
+        }), []);
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">embedded_imports</span>([shared, shared], |s| [s]), [shared]);
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+    })
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">test_native_host_libraries</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-method">trials</span>(|n| {
+        <span class="tok-keyword">let</span> hash = <span class="tok-string">&quot;Afe&quot;</span> + <a class="code-ref" href="../../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding." tabindex="-1"><span class="tok-method">int_text</span></a>(n);
+        <span class="tok-keyword">let</span> file = <span class="tok-string">&quot;liburl-&quot;</span>+hash+<span class="tok-string">&quot;.rlib&quot;</span>;
+        <span class="tok-keyword">let</span> url = <span class="tok-string">&quot;url &quot;</span>+file+<span class="tok-string">&quot;\n&quot;</span>;
+        <span class="tok-keyword">let</span> marker = <span class="tok-string">&quot;records direct\n&quot;</span>;
+        <span class="tok-keyword">let</span> serde = <span class="tok-string">&quot;serde libserde-a.rlib\nserde_json libserde_json-02F.rlib\n&quot;</span>;
+        test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(<span class="tok-method">native_artifact</span>(file,<span class="tok-string">&quot;url&quot;</span>),<span class="tok-string">&quot;canonical artifact&quot;</span>);
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">host_libraries</span>(marker+url),<a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>([(<span class="tok-string">&quot;url&quot;</span>,file)]));
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">host_libraries</span>(<span class="tok-string">&quot;records direct\r\nurl &quot;</span>+file+<span class="tok-string">&quot;\r\n&quot;</span>),<a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>([(<span class="tok-string">&quot;url&quot;</span>,file)]));
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">host_libraries</span>(url+serde),<a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>([(<span class="tok-string">&quot;url&quot;</span>,file),(<span class="tok-string">&quot;serde&quot;</span>,<span class="tok-string">&quot;libserde-a.rlib&quot;</span>),
+            (<span class="tok-string">&quot;serde_json&quot;</span>,<span class="tok-string">&quot;libserde_json-02F.rlib&quot;</span>)]));
+        <span class="tok-keyword">for</span> bad <span class="tok-keyword">in</span> [<span class="tok-string">&quot;&quot;</span>,url,serde,marker,marker+serde,marker+url+url,marker+marker+url,
+                    url+marker,url+serde+<span class="tok-string">&quot;\n&quot;</span>,url+serde+<span class="tok-string">&quot;unknown libunknown-b.rlib&quot;</span>] {
+            test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(<a class="code-ref" href="../../../../module-core.html#is_err" title="Test whether a result contains an error."><span class="tok-method">is_err</span></a>(<span class="tok-method">host_libraries</span>(bad)),<span class="tok-string">&quot;incomplete or ambiguous library list&quot;</span>);
+        }
+        <span class="tok-keyword">for</span> bad <span class="tok-keyword">in</span> [<span class="tok-string">&quot;liburl-.rlib&quot;</span>,<span class="tok-string">&quot;liburl-aZ.rlib&quot;</span>,<span class="tok-string">&quot;../&quot;</span>+file,file+<span class="tok-string">&quot;.bak&quot;</span>,<span class="tok-string">&quot;liburl-ä.rlib&quot;</span>,
+                    <span class="tok-string">&quot;liburl-../&quot;</span>+hash+<span class="tok-string">&quot;.rlib&quot;</span>,<span class="tok-string">&quot;liburl-1/2.rlib&quot;</span>,<span class="tok-string">&quot;libother-0.rlib&quot;</span>,file+<span class="tok-string">&quot; &quot;</span>] {
+            test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(!<span class="tok-method">native_artifact</span>(bad,<span class="tok-string">&quot;url&quot;</span>),<span class="tok-string">&quot;exact basename and full hash&quot;</span>);
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">host_libraries</span>(marker+<span class="tok-string">&quot;url &quot;</span>+bad),<a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;invalid native host library url&quot;</span>));
+        }
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+    })
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../../index.html">Contents</a>
+<a href="../../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

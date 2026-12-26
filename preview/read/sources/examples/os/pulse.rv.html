@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>examples/os/pulse.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../site.css">
+<link rel="stylesheet" href="../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../index.html">Contents</a><a href="../../../reference.html">API</a>
+<a href="../../../../index.html#source/examples/os/pulse.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../kernels.html#sleep-between-interrupts">← Boot a RustV kernel</a></div><h1 class="read-file">examples/os/pulse.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-comment">// Boot with --interrupts --keyboard. The CPU sleeps between callbacks.</span>
+<span class="tok-comment">// Green marks count delivered timer events. Amber marks count key presses.</span>
+<span class="tok-keyword">use</span> native;
+
+<span class="tok-keyword">const</span> <span class="tok-type">BACK</span> = <span class="tok-number">0x0f1823</span>;
+<span class="tok-keyword">const</span> <span class="tok-type">PANEL</span> = <span class="tok-number">0x1c2a39</span>;
+<span class="tok-keyword">const</span> <span class="tok-type">MINT</span> = <span class="tok-number">0x66dbb4</span>;
+<span class="tok-keyword">const</span> <span class="tok-type">GOLD</span> = <span class="tok-number">0xffbd6a</span>;
+
+<span class="tok-comment">// Center the header and two 40-column histories on the framebuffer.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">caption</span>(native.<span class="tok-type">Buffer</span> pixels, native.<span class="tok-type">Surface</span> s, <span class="tok-type">int</span> y, <span class="tok-type">int</span> color, native.<span class="tok-type">View</span> <span class="tok-type">text</span>) {
+    <span class="tok-keyword">let</span> <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option."><span class="tok-method">some</span></a>(c) = native.<a class="code-ref" href="../../../module-native.html#native.console" title="Create a console over a pixel rectangle at x and y with the given width, height and positive integer scale."><span class="tok-method">console</span></a>(s,(s.width-<span class="tok-number">600</span>)/<span class="tok-number">2</span>,y,<span class="tok-number">600</span>,<span class="tok-number">20</span>,<span class="tok-number">2</span>) <span class="tok-keyword">else</span> { <span class="tok-keyword">return</span>; };
+    native.<a class="code-ref" href="../../../module-native.html#native.console_write" title="Write UTF-8 from a separate byte view."><span class="tok-method">console_write</span></a>(pixels,native.<a class="code-ref" href="../../../module-native.html#native.console_colors" title="Set the foreground and background for future drawing."><span class="tok-method">console_colors</span></a>(c,color,<span class="tok-type">BACK</span>),<span class="tok-type">text</span>);
+}
+
+<span class="tok-comment">// Fill one column and erase the next one so the head is always visible.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">mark</span>(native.<span class="tok-type">Buffer</span> pixels, native.<span class="tok-type">Surface</span> s, <span class="tok-type">int</span> y, <span class="tok-type">int</span> index, <span class="tok-type">int</span> color) {
+    <span class="tok-keyword">let</span> x = (s.width-<span class="tok-number">600</span>)/<span class="tok-number">2</span>;
+    native.<a class="code-ref" href="../../../module-native.html#native.surface_fill" title="Fill a visible rectangle."><span class="tok-method">surface_fill</span></a>(pixels,s,x+<span class="tok-number">15</span>*(index%<span class="tok-number">40</span>),y,<span class="tok-number">12</span>,<span class="tok-number">28</span>,color);
+    native.<a class="code-ref" href="../../../module-native.html#native.surface_fill" title="Fill a visible rectangle." tabindex="-1"><span class="tok-method">surface_fill</span></a>(pixels,s,x+<span class="tok-number">15</span>*((index+<span class="tok-number">1</span>)%<span class="tok-number">40</span>),y,<span class="tok-number">12</span>,<span class="tok-number">28</span>,<span class="tok-type">PANEL</span>);
+}
+
+<span class="tok-comment">// Draw only changed cells after startup. One key-state block and a</span>
+<span class="tok-comment">// counter survive across sleep cycles in the kernel&#39;s own workspace.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">kernel</span>(native.<span class="tok-type">Buffer</span> video, native.<span class="tok-type">View</span> boot, native.<span class="tok-type">Buffer</span> work,
+    native.<span class="tok-type">Interrupt</span> event) -&gt; <span class="tok-type">option</span>&lt;<span class="tok-type">int</span>&gt; {
+    <span class="tok-keyword">let</span> <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(s) = native.<a class="code-ref" href="../../../module-native.html#native.boot_surface" title="Read geometry and format from a checked boot record."><span class="tok-method">boot_surface</span></a>(boot) <span class="tok-keyword">else</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(<span class="tok-number">1</span>); };
+    <span class="tok-keyword">if</span> s.width &lt; <span class="tok-number">640</span> || s.height &lt; <span class="tok-number">320</span> || native.<a class="code-ref" href="../../../module-native.html#native.capacity" title="Return the writable byte count of a buffer."><span class="tok-method">capacity</span></a>(work) &lt; <span class="tok-number">48</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(<span class="tok-number">2</span>); }
+    <span class="tok-keyword">let</span> keys = native.<a class="code-ref" href="../../../module-native.html#native.region" title="Borrow a writable window inside a buffer."><span class="tok-method">region</span></a>(work,<span class="tok-number">8</span>,<span class="tok-number">40</span>);
+    <span class="tok-keyword">let</span> top = (s.height-<span class="tok-number">252</span>)/<span class="tok-number">2</span>;
+    <span class="tok-keyword">if</span> event.opened {
+        <span class="tok-keyword">if</span> !native.<a class="code-ref" href="../../../module-native.html#native.keyboard_init" title="Initialize the first 40 bytes."><span class="tok-method">keyboard_init</span></a>(keys) { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(<span class="tok-number">3</span>); }
+        native.<a class="code-ref" href="../../../module-native.html#native.put_u64" title="Write all 64 bits of an int to eight consecutive bytes in host order."><span class="tok-method">put_u64</span></a>(work,<span class="tok-number">0</span>,<span class="tok-number">0</span>);
+        native.<a class="code-ref" href="../../../module-native.html#native.surface_fill" title="Fill a visible rectangle." tabindex="-1"><span class="tok-method">surface_fill</span></a>(video,s,<span class="tok-number">0</span>,<span class="tok-number">0</span>,s.width,s.height,<span class="tok-type">BACK</span>);
+        <span class="tok-method">caption</span>(video,s,top,<span class="tok-number">0xe6edf5</span>,b<span class="tok-string">&quot;PULSE   /   RUSTV INTERRUPTS&quot;</span>);
+        <span class="tok-method">caption</span>(video,s,top+<span class="tok-number">52</span>,<span class="tok-type">MINT</span>,b<span class="tok-string">&quot;TIMER     10 TICKS PER MARK&quot;</span>);
+        <span class="tok-method">caption</span>(video,s,top+<span class="tok-number">128</span>,<span class="tok-type">GOLD</span>,b<span class="tok-string">&quot;KEYS      1 PRESS PER MARK&quot;</span>);
+        <span class="tok-method">caption</span>(video,s,top+<span class="tok-number">224</span>,<span class="tok-number">0xa3b7cb</span>,b<span class="tok-string">&quot;TYPE TO RECORD A PRESS   /   ESC TO STOP&quot;</span>);
+        <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">40</span> {
+            <span class="tok-method">mark</span>(video,s,top+<span class="tok-number">80</span>,i,<span class="tok-type">PANEL</span>);
+            <span class="tok-method">mark</span>(video,s,top+<span class="tok-number">156</span>,i,<span class="tok-type">PANEL</span>);
+        }
+    } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(sample) = event.keyboard {
+        <span class="tok-keyword">if</span> sample.parity || sample.timeout {
+            native.<a class="code-ref" href="../../../module-native.html#native.key_release_all" title="Clear held keys and partial sequences after losing input."><span class="tok-method">key_release_all</span></a>(keys);
+            <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#none" title="Construct an empty option."><span class="tok-method">none</span></a>();
+        }
+        <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(key) = native.<a class="code-ref" href="../../../module-native.html#native.key_step" title="Consume one byte."><span class="tok-method">key_step</span></a>(keys,sample.data) {
+            <span class="tok-keyword">if</span> key.pressed &amp;&amp; !key.repeat {
+                <span class="tok-keyword">if</span> key.code == <span class="tok-number">1</span> {
+                    <span class="tok-method">caption</span>(video,s,top+<span class="tok-number">224</span>,<span class="tok-type">MINT</span>,b<span class="tok-string">&quot;STOPPED                                 &quot;</span>);
+                    <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(<span class="tok-number">0</span>);
+                }
+                <span class="tok-keyword">let</span> count = native.<a class="code-ref" href="../../../module-native.html#native.u64" title="Load eight bytes as an unsigned int using host order."><span class="tok-method">u64</span></a>(native.<a class="code-ref" href="../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer."><span class="tok-method">view</span></a>(work),<span class="tok-number">0</span>);
+                <span class="tok-method">mark</span>(video,s,top+<span class="tok-number">156</span>,count,<span class="tok-type">GOLD</span>);
+                native.<a class="code-ref" href="../../../module-native.html#native.put_u64" title="Write all 64 bits of an int to eight consecutive bytes in host order." tabindex="-1"><span class="tok-method">put_u64</span></a>(work,<span class="tok-number">0</span>,(count+<span class="tok-number">1</span>)%<span class="tok-number">40</span>);
+            }
+        }
+    } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> event.ticks%<span class="tok-number">10</span> == <span class="tok-number">0</span> {
+        <span class="tok-method">mark</span>(video,s,top+<span class="tok-number">80</span>,(event.ticks/<span class="tok-number">10</span>+<span class="tok-number">39</span>)%<span class="tok-number">40</span>,<span class="tok-type">MINT</span>);
+    }
+    <a class="code-ref" href="../../../module-core.html#none" title="Construct an empty option." tabindex="-1"><span class="tok-method">none</span></a>()
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../index.html">Contents</a>
+<a href="../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

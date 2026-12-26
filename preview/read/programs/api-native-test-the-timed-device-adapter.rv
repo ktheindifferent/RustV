@@ -1,0 +1,15 @@
+use native;
+
+export fn early_byte(native.View table, native.View pair, native.Buffer packet) -> bool {
+    let tail = native.region(packet,0,72);
+    let state = native.region(tail,8,64);
+    if native.timer_open(state,table) == none() { return false; }
+    let some(t) = native.timer_sample(state,5) else { return false; };
+    let some(start) = native.poll_event(pair,0,0,true,false) else { return false; };
+    let reply = native.io_until(native.io_wait(native.writer()),1000000);
+    if native.poll_control(tail,t,start,reply,true) != some(3580 << 32) { return false; }
+    let some(next) = native.timer_sample(state,6) else { return false; };
+    let some(rx) = native.poll_event(pair,0,256+65,true,false) else { return false; };
+    let stop = native.io_exit(native.writer(),0);
+    !next.ready && native.poll_control(tail,next,rx,stop,true) == some(1 << 32)
+}

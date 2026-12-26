@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>examples/web/receive.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../site.css">
+<link rel="stylesheet" href="../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../index.html">Contents</a><a href="../../../reference.html">API</a>
+<a href="../../../../index.html#source/examples/web/receive.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../web-forms.html#receive-a-file">← Build a local CSV dashboard</a></div><h1 class="read-file">examples/web/receive.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-comment">// Pair with download.rv. Fetch one loopback resource into a staged file.</span>
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> <span class="tok-type">bytes</span> <span class="tok-keyword">as</span> buf;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> encoding;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> fs;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> http_stream <span class="tok-keyword">as</span> wire;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> io;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> net;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> test;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> <span class="tok-type">text</span>;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> time;
+
+<span class="tok-keyword">fn</span> <span class="tok-method">endpoint</span>(<span class="tok-type">text</span> url) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">text</span>&gt; {
+    <span class="tok-keyword">let</span> after = <a class="code-ref" href="../../../module-core.html#option_ok_or" title="Turn a present option into a successful result, or use the given error for a missing value."><span class="tok-method">option_ok_or</span></a>(<span class="tok-type">text</span>.<a class="code-ref" href="../../../module-text.html#text.strip_prefix" title="Remove one matching prefix and return the rest as optional text."><span class="tok-method">strip_prefix</span></a>(url,<span class="tok-string">&quot;http://127.0.0.1:&quot;</span>),<span class="tok-string">&quot;expected a loopback URL&quot;</span>)?;
+    <span class="tok-keyword">let</span> port = <a class="code-ref" href="../../../module-core.html#option_ok_or" title="Turn a present option into a successful result, or use the given error for a missing value." tabindex="-1"><span class="tok-method">option_ok_or</span></a>(<span class="tok-type">text</span>.<a class="code-ref" href="../../../module-text.html#text.strip_suffix" title="Remove one matching suffix and return the prefix left behind."><span class="tok-method">strip_suffix</span></a>(after,<span class="tok-string">&quot;/download&quot;</span>),<span class="tok-string">&quot;expected /download&quot;</span>)?;
+    <span class="tok-keyword">let</span> number = <a class="code-ref" href="../../../module-core.html#parse_int" title="Parse a decimal unsigned 64-bit integer from text."><span class="tok-method">parse_int</span></a>(port)?;
+    <span class="tok-keyword">if</span> number==<span class="tok-number">0</span> || number&gt;<span class="tok-number">65535</span> || <a class="code-ref" href="../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding."><span class="tok-method">int_text</span></a>(number)!=port { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type."><span class="tok-method">err</span></a>(<span class="tok-string">&quot;invalid port&quot;</span>); }
+    <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>(<span class="tok-keyword">f</span><span class="tok-string">&quot;127.0.0.1:</span><span class="tok-keyword">{</span>number<span class="tok-keyword">}</span><span class="tok-string">&quot;</span>)
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">accepted</span>(wire.<span class="tok-type">ResponseHead</span> head) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">if</span> head.status!=<span class="tok-number">200</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-keyword">f</span><span class="tok-string">&quot;unexpected HTTP </span><span class="tok-keyword">{</span>head.status<span class="tok-keyword">}</span><span class="tok-string">&quot;</span>); }
+    <span class="tok-keyword">if</span> <a class="code-ref" href="../../../module-core.html#is_some" title="Test whether an option contains a value."><span class="tok-method">is_some</span></a>(wire.<a class="code-ref" href="../../../module-http_stream.html#http_stream.response_header" title="Return the first value by case-insensitive name."><span class="tok-method">response_header</span></a>(head,<span class="tok-string">&quot;content-encoding&quot;</span>)) { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;unexpected encoding&quot;</span>); }
+    <span class="tok-keyword">if</span> <a class="code-ref" href="../../../module-core.html#is_none" title="Test whether an option has no value."><span class="tok-method">is_none</span></a>(wire.<a class="code-ref" href="../../../module-http_stream.html#http_stream.response_header" title="Return the first value by case-insensitive name." tabindex="-1"><span class="tok-method">response_header</span></a>(head,<span class="tok-string">&quot;content-length&quot;</span>)) &amp;&amp;
+       <a class="code-ref" href="../../../module-core.html#is_none" title="Test whether an option has no value." tabindex="-1"><span class="tok-method">is_none</span></a>(wire.<a class="code-ref" href="../../../module-http_stream.html#http_stream.response_header" title="Return the first value by case-insensitive name." tabindex="-1"><span class="tok-method">response_header</span></a>(head,<span class="tok-string">&quot;transfer-encoding&quot;</span>)) {
+        <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;download has no explicit message length&quot;</span>);
+    }
+    <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">download</span>(net.<span class="tok-type">Connection</span> peer, <span class="tok-type">text</span> address, io.<span class="tok-type">Writer</span> file) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">int</span>&gt; {
+    <span class="tok-keyword">let</span> request = <span class="tok-keyword">f</span><span class="tok-string">&quot;GET /download HTTP/1.1\r\nHost: </span><span class="tok-keyword">{</span>address<span class="tok-keyword">}</span><span class="tok-string">\r\nConnection: close\r\n\r\n&quot;</span>;
+    net.<a class="code-ref" href="../../../module-net.html#net.tcp_write" title="Write all bytes within the timeout."><span class="tok-method">tcp_write</span></a>(peer,encoding.<a class="code-ref" href="../../../module-encoding.html#encoding.bytes" title="Encode a text value as a UTF-8 byte buffer."><span class="tok-type">bytes</span></a>(request),<span class="tok-number">5000</span>)?;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> reader = wire.<a class="code-ref" href="../../../module-http_stream.html#http_stream.receiver" title="Use the original case-sensitive method and a total body budget in bytes."><span class="tok-method">receiver</span></a>(<span class="tok-string">&quot;GET&quot;</span>,<span class="tok-number">256</span>*<span class="tok-number">1024</span>*<span class="tok-number">1024</span>)?;
+    <span class="tok-keyword">let</span> start = time.<a class="code-ref" href="../../../module-time.html#time.monotonic_ms" title="Return whole milliseconds since this process first called the monotonic clock."><span class="tok-method">monotonic_ms</span></a>();
+    <span class="tok-keyword">loop</span> {
+        <span class="tok-keyword">let</span> elapsed = time.<a class="code-ref" href="../../../module-time.html#time.monotonic_ms" title="Return whole milliseconds since this process first called the monotonic clock." tabindex="-1"><span class="tok-method">monotonic_ms</span></a>()-start;
+        <span class="tok-keyword">if</span> elapsed&gt;=<span class="tok-number">120000</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;download deadline expired&quot;</span>); }
+        <span class="tok-keyword">let</span> timeout = <span class="tok-keyword">if</span> elapsed&gt;<span class="tok-number">115000</span> { <span class="tok-number">120000</span>-elapsed } <span class="tok-keyword">else</span> { <span class="tok-number">5000</span> };
+        <span class="tok-keyword">let</span> <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option."><span class="tok-method">some</span></a>(block) = net.<a class="code-ref" href="../../../module-net.html#net.tcp_read" title="Wait for up to limit bytes."><span class="tok-method">tcp_read</span></a>(peer,<span class="tok-number">65536</span>,timeout)? <span class="tok-keyword">else</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;read timed out&quot;</span>); };
+        <span class="tok-keyword">if</span> buf.<a class="code-ref" href="../../../module-bytes.html#bytes.len" title="Return the number of octets in the buffer."><span class="tok-method">len</span></a>(block)==<span class="tok-number">0</span> {
+            <span class="tok-keyword">let</span> final = wire.<a class="code-ref" href="../../../module-http_stream.html#http_stream.end_response" title="Signal an orderly end of stream."><span class="tok-method">end_response</span></a>(reader)?;
+            <span class="tok-method">accepted</span>(<a class="code-ref" href="../../../module-core.html#option_ok_or" title="Turn a present option into a successful result, or use the given error for a missing value." tabindex="-1"><span class="tok-method">option_ok_or</span></a>(final.head,<span class="tok-string">&quot;missing final status&quot;</span>)?)?;
+            <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(final.received);
+        }
+        <span class="tok-keyword">let</span> part = wire.<a class="code-ref" href="../../../module-http_stream.html#http_stream.receive" title="Pass any byte fragment and keep the returned state unchanged."><span class="tok-method">receive</span></a>(reader,block)?;
+        <span class="tok-keyword">if</span> buf.<a class="code-ref" href="../../../module-bytes.html#bytes.len" title="Return the number of octets in the buffer." tabindex="-1"><span class="tok-method">len</span></a>(part.rest)!=<span class="tok-number">0</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;unexpected bytes after download&quot;</span>); }
+        <span class="tok-keyword">if</span> <a class="code-ref" href="../../../module-core.html#is_none" title="Test whether an option has no value." tabindex="-1"><span class="tok-method">is_none</span></a>(reader.head) {
+            <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(head) = part.state.head { <span class="tok-method">accepted</span>(head)?; }
+        }
+        <span class="tok-keyword">if</span> buf.<a class="code-ref" href="../../../module-bytes.html#bytes.len" title="Return the number of octets in the buffer." tabindex="-1"><span class="tok-method">len</span></a>(part.data)!=<span class="tok-number">0</span> { io.<a class="code-ref" href="../../../module-io.html#io.write" title="Write the complete buffer to a writer."><span class="tok-method">write</span></a>(file,part.data)?; }
+        reader = part.state;
+    }
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">main</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> inputs = <a class="code-ref" href="../../../module-core.html#args" title="Collect the program arguments after the executable name as a list of native paths."><span class="tok-method">args</span></a>();
+    <span class="tok-keyword">if</span> <a class="code-ref" href="../../../module-core.html#list_len" title="Count the elements of a list in constant time."><span class="tok-method">list_len</span></a>(inputs)!=<span class="tok-number">2</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;usage: receive URL OUTPUT&quot;</span>); }
+    <span class="tok-keyword">let</span> address = <span class="tok-method">endpoint</span>(<a class="code-ref" href="../../../module-core.html#path_text" title="Convert a native path to UTF-8 text."><span class="tok-method">path_text</span></a>(inputs[<span class="tok-number">0</span>])?)?;
+    <span class="tok-keyword">let</span> peer = net.<a class="code-ref" href="../../../module-net.html#net.tcp_connect" title="Connect to an address such as localhost:9000."><span class="tok-method">tcp_connect</span></a>(address,<span class="tok-number">5000</span>)?;
+    <span class="tok-keyword">let</span> saved = io.<a class="code-ref" href="../../../module-io.html#io.with_writer" title="Stage output and run a callback."><span class="tok-method">with_writer</span></a>(inputs[<span class="tok-number">1</span>], |out| <span class="tok-method">download</span>(peer,address,out));
+    net.<a class="code-ref" href="../../../module-net.html#net.tcp_close" title="Drop both halves of the connection."><span class="tok-method">tcp_close</span></a>(peer);
+    <span class="tok-keyword">let</span> count = saved?;
+    io.<a class="code-ref" href="../../../module-io.html#io.write_line" title="Write text followed by LF and flush standard output."><span class="tok-method">write_line</span></a>(<span class="tok-keyword">f</span><span class="tok-string">&quot;Saved </span><span class="tok-keyword">{</span>count<span class="tok-keyword">}</span><span class="tok-string"> bytes&quot;</span>)
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">test_receive_address</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> prefix = <span class="tok-string">&quot;http://127.0.0.1:&quot;</span>;
+    test.<a class="code-ref" href="../../../module-test.html#test.equal" title="Require two values of the same type to be equal."><span class="tok-method">equal</span></a>(<span class="tok-method">endpoint</span>(prefix+<span class="tok-string">&quot;321/download&quot;</span>)?,<span class="tok-string">&quot;127.0.0.1:321&quot;</span>);
+    <span class="tok-keyword">for</span> port <span class="tok-keyword">in</span> [<span class="tok-string">&quot;0&quot;</span>,<span class="tok-string">&quot;01&quot;</span>,<span class="tok-string">&quot;65536&quot;</span>,<span class="tok-string">&quot;+80&quot;</span>,<span class="tok-string">&quot; 80&quot;</span>,<span class="tok-string">&quot;80@other:80&quot;</span>,<span class="tok-string">&quot;80\r\nHost:x&quot;</span>,<span class="tok-string">&quot;80/query&quot;</span>] {
+        test.<a class="code-ref" href="../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<a class="code-ref" href="../../../module-core.html#is_err" title="Test whether a result contains an error."><span class="tok-method">is_err</span></a>(<span class="tok-method">endpoint</span>(prefix+port+<span class="tok-string">&quot;/download&quot;</span>)),<span class="tok-number">true</span>);
+    }
+    <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">rx_loopback</span>(<span class="tok-type">path</span> file, <span class="tok-type">bytes</span> raw) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">result</span>&lt;<span class="tok-type">int</span>&gt;&gt; {
+    <span class="tok-keyword">let</span> room = net.<a class="code-ref" href="../../../module-net.html#net.tcp_listen" title="Bind a numeric address such as 127.0.0.1:0 or [::1]:0."><span class="tok-method">tcp_listen</span></a>(<span class="tok-string">&quot;127.0.0.1:0&quot;</span>)?;
+    <span class="tok-keyword">let</span> client = net.<a class="code-ref" href="../../../module-net.html#net.tcp_connect" title="Connect to an address such as localhost:9000." tabindex="-1"><span class="tok-method">tcp_connect</span></a>(room.address,<span class="tok-number">5000</span>)?;
+    <span class="tok-keyword">let</span> server = <a class="code-ref" href="../../../module-core.html#option_ok_or" title="Turn a present option into a successful result, or use the given error for a missing value." tabindex="-1"><span class="tok-method">option_ok_or</span></a>(net.<a class="code-ref" href="../../../module-net.html#net.tcp_accept" title="Wait for one incoming connection."><span class="tok-method">tcp_accept</span></a>(room,<span class="tok-number">5000</span>)?,<span class="tok-string">&quot;timed out&quot;</span>)?;
+    net.<a class="code-ref" href="../../../module-net.html#net.listener_close" title="Stop accepting connections on all copies of a listener."><span class="tok-method">listener_close</span></a>(room);
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..buf.<span class="tok-method">len</span>(raw) { net.<a class="code-ref" href="../../../module-net.html#net.tcp_write" title="Write all bytes within the timeout." tabindex="-1"><span class="tok-method">tcp_write</span></a>(server,raw[i..i+<span class="tok-number">1</span>],<span class="tok-number">5000</span>)?; }
+    net.<a class="code-ref" href="../../../module-net.html#net.tcp_finish" title="Finish writing and keep reading the peer&#39;s response."><span class="tok-method">tcp_finish</span></a>(server,<span class="tok-number">5000</span>)?;
+    <span class="tok-keyword">let</span> got = io.<a class="code-ref" href="../../../module-io.html#io.with_writer" title="Stage output and run a callback." tabindex="-1"><span class="tok-method">with_writer</span></a>(file,|f| <span class="tok-method">download</span>(client,room.address,f));
+    net.<a class="code-ref" href="../../../module-net.html#net.tcp_close" title="Drop both halves of the connection." tabindex="-1"><span class="tok-method">tcp_close</span></a>(client);
+    net.<a class="code-ref" href="../../../module-net.html#net.tcp_close" title="Drop both halves of the connection." tabindex="-1"><span class="tok-method">tcp_close</span></a>(server);
+    <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(got)
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">test_receive_staged_file</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> temp = fs.<a class="code-ref" href="../../../module-fs.html#fs.temporary" title="Create a uniquely named directory under the system temporary directory and return a shared handle."><span class="tok-method">temporary</span></a>()?;
+    <span class="tok-keyword">let</span> file = fs.<a class="code-ref" href="../../../module-fs.html#fs.join" title="Append a text component using native path rules."><span class="tok-method">join</span></a>(temp.<span class="tok-type">path</span>,<span class="tok-string">&quot;result&quot;</span>);
+    io.<a class="code-ref" href="../../../module-io.html#io.with_writer" title="Stage output and run a callback." tabindex="-1"><span class="tok-method">with_writer</span></a>(file,|w| io.<a class="code-ref" href="../../../module-io.html#io.write" title="Write the complete buffer to a writer." tabindex="-1"><span class="tok-method">write</span></a>(w,b<span class="tok-string">&quot;existing&quot;</span>))?;
+    <span class="tok-keyword">for</span> raw <span class="tok-keyword">in</span> [
+        b<span class="tok-string">&quot;HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nab&quot;</span>,
+        b<span class="tok-string">&quot;HTTP/1.1 200 OK\r\nContent-Length: 1\r\n\r\nab&quot;</span>,
+        b<span class="tok-string">&quot;HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: 1\r\n\r\na&quot;</span>,
+        b<span class="tok-string">&quot;HTTP/1.1 200 OK\r\n\r\nab&quot;</span>,
+        b<span class="tok-string">&quot;HTTP/1.1 404 No\r\nContent-Length: 1\r\n\r\nx&quot;</span>,
+        b<span class="tok-string">&quot;HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nok\r\n&quot;</span>
+    ] {
+        test.<a class="code-ref" href="../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<a class="code-ref" href="../../../module-core.html#is_err" title="Test whether a result contains an error." tabindex="-1"><span class="tok-method">is_err</span></a>(<span class="tok-method">rx_loopback</span>(file,raw)?),<span class="tok-number">true</span>);
+        test.<a class="code-ref" href="../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(fs.<a class="code-ref" href="../../../module-fs.html#fs.read_bounded" title="Read the complete file as bytes with a maximum length."><span class="tok-method">read_bounded</span></a>(file,<span class="tok-number">64</span>)?,b<span class="tok-string">&quot;existing&quot;</span>);
+    }
+    <span class="tok-keyword">let</span> raw = b<span class="tok-string">&quot;HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nok\r\n0\r\nX-End: yes\r\n\r\n&quot;</span>;
+    <span class="tok-keyword">let</span> saved = <span class="tok-method">rx_loopback</span>(file,raw)?;
+    test.<a class="code-ref" href="../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(saved?,<span class="tok-number">2</span>);
+    test.<a class="code-ref" href="../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(fs.<a class="code-ref" href="../../../module-fs.html#fs.read_bounded" title="Read the complete file as bytes with a maximum length." tabindex="-1"><span class="tok-method">read_bounded</span></a>(file,<span class="tok-number">64</span>)?,b<span class="tok-string">&quot;ok&quot;</span>);
+    <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../index.html">Contents</a>
+<a href="../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

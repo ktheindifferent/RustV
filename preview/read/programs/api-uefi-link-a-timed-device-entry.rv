@@ -1,0 +1,17 @@
+use std elf;
+use std pe;
+use std uefi;
+
+fn main() -> result<unit> {
+    let code = elf.Part(".text",6,16,hex"31c0c3b878000000c3",0);
+    let symbols = [elf.Symbol("tables",1,2,0,1,0,3),elf.Symbol("events",1,2,0,1,3,6)];
+    let object = elf.relocatable64(62,true,[code],symbols,list<elf.Relocation>())?;
+    let app = uefi.link_events(object,"events","tables","",true,false)?;
+    let keys = uefi.link_keyboard(object,"events","tables","",false,false)?;
+    let mouse = uefi.link_mouse(object,"events","tables","",false,false)?;
+    if uefi.summary(mouse).entry != uefi.summary(keys).entry { return err("pointer layout"); }
+    if uefi.summary(keys).entry != uefi.summary(app).entry { return err("loader size changed"); }
+    let image = pe.parse(uefi.application(app,uefi.defaults(),b"")?)?;
+    if pe.header(image).image_size > 0 { print(int_text(uefi.summary(app).entry)); }
+    ok(())
+}

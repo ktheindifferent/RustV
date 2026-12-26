@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>core/geo/geo.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../site.css">
+<link rel="stylesheet" href="../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../index.html">Contents</a><a href="../../../reference.html">API</a>
+<a href="../../../../index.html#source/core/geo/geo.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow">Source file</div><h1 class="read-file">core/geo/geo.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-comment">// Linear latitude/longitude viewports and separate Web Mercator XYZ tiles.</span>
+<span class="tok-comment">// Geographic coordinates are degrees. Pixel coordinates start at top left.</span>
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> math;
+
+<span class="tok-keyword">copy</span> <span class="tok-keyword">struct</span> <span class="tok-type">Point</span>(<span class="tok-type">f64</span> lat, <span class="tok-type">f64</span> lon);
+<span class="tok-keyword">copy</span> <span class="tok-keyword">struct</span> <span class="tok-type">Pixel</span>(<span class="tok-type">f64</span> x, <span class="tok-type">f64</span> y);
+<span class="tok-keyword">copy</span> <span class="tok-keyword">struct</span> <span class="tok-type">View</span>(<span class="tok-type">Point</span> center, <span class="tok-type">f64</span> span_lat);
+<span class="tok-keyword">copy</span> <span class="tok-keyword">struct</span> <span class="tok-type">Bounds</span>(<span class="tok-type">f64</span> south, <span class="tok-type">f64</span> west, <span class="tok-type">f64</span> north, <span class="tok-type">f64</span> east);
+<span class="tok-keyword">copy</span> ord <span class="tok-keyword">struct</span> <span class="tok-type">Tile</span>(<span class="tok-type">int</span> x, <span class="tok-type">int</span> y, <span class="tok-type">int</span> zoom);
+
+<span class="tok-comment">// Use the short longitude difference. Near an antipode the usual</span>
+<span class="tok-comment">// haversine rounds to 1. Measure the small remaining angle directly.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">great_circle</span>(<span class="tok-type">Point</span> start, <span class="tok-type">Point</span> finish, <span class="tok-type">f64</span> radius) -&gt; <span class="tok-type">option</span>&lt;<span class="tok-type">f64</span>&gt; {
+    <span class="tok-keyword">if</span> !math.<a class="code-ref" href="../../../module-math.html#math.finite64" title="Test whether a double-precision number is finite."><span class="tok-method">finite64</span></a>(radius) || radius &lt; <span class="tok-number">0f64</span> ||
+       !math.<a class="code-ref" href="../../../module-math.html#math.finite64" title="Test whether a double-precision number is finite." tabindex="-1"><span class="tok-method">finite64</span></a>(start.lat) || !math.<a class="code-ref" href="../../../module-math.html#math.finite64" title="Test whether a double-precision number is finite." tabindex="-1"><span class="tok-method">finite64</span></a>(start.lon) ||
+       !math.<a class="code-ref" href="../../../module-math.html#math.finite64" title="Test whether a double-precision number is finite." tabindex="-1"><span class="tok-method">finite64</span></a>(finish.lat) || !math.<a class="code-ref" href="../../../module-math.html#math.finite64" title="Test whether a double-precision number is finite." tabindex="-1"><span class="tok-method">finite64</span></a>(finish.lon) ||
+       math.<a class="code-ref" href="../../../module-math.html#math.abs64" title="Return the absolute value of a double."><span class="tok-method">abs64</span></a>(start.lat) &gt; <span class="tok-number">90f64</span> || math.<a class="code-ref" href="../../../module-math.html#math.abs64" title="Return the absolute value of a double." tabindex="-1"><span class="tok-method">abs64</span></a>(finish.lat) &gt; <span class="tok-number">90f64</span> {
+        <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#none" title="Construct an empty option."><span class="tok-method">none</span></a>();
+    }
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> delta = math.<a class="code-ref" href="../../../module-math.html#math.abs64" title="Return the absolute value of a double." tabindex="-1"><span class="tok-method">abs64</span></a>(finish.lon - start.lon);
+    <span class="tok-keyword">if</span> delta &gt; <span class="tok-number">360f64</span> {
+        delta = math.<a class="code-ref" href="../../../module-math.html#math.abs64" title="Return the absolute value of a double." tabindex="-1"><span class="tok-method">abs64</span></a>(math.<a class="code-ref" href="../../../module-math.html#math.rem_euclid64" title="Return the Euclidean remainder of two double-precision numbers."><span class="tok-method">rem_euclid64</span></a>(finish.lon, <span class="tok-number">360f64</span>) -
+                           math.<a class="code-ref" href="../../../module-math.html#math.rem_euclid64" title="Return the Euclidean remainder of two double-precision numbers." tabindex="-1"><span class="tok-method">rem_euclid64</span></a>(start.lon, <span class="tok-number">360f64</span>));
+    }
+    <span class="tok-keyword">if</span> delta &gt; <span class="tok-number">180f64</span> { delta = <span class="tok-number">360f64</span> - delta; }
+    <span class="tok-keyword">let</span> poles = math.<a class="code-ref" href="../../../module-math.html#math.abs64" title="Return the absolute value of a double." tabindex="-1"><span class="tok-method">abs64</span></a>(start.lat) == <span class="tok-number">90f64</span> || math.<a class="code-ref" href="../../../module-math.html#math.abs64" title="Return the absolute value of a double." tabindex="-1"><span class="tok-method">abs64</span></a>(finish.lat) == <span class="tok-number">90f64</span>;
+    <span class="tok-keyword">let</span> factor = <span class="tok-keyword">if</span> poles { <span class="tok-number">0f64</span> }
+                 <span class="tok-keyword">else</span> { math.<a class="code-ref" href="../../../module-math.html#math.cos64" title="Compute the cosine of an angle in radians."><span class="tok-method">cos64</span></a>(math.<a class="code-ref" href="../../../module-math.html#math.radians64" title="Convert an angle in degrees to radians for the trigonometric functions."><span class="tok-method">radians64</span></a>(start.lat)) * math.<a class="code-ref" href="../../../module-math.html#math.cos64" title="Compute the cosine of an angle in radians." tabindex="-1"><span class="tok-method">cos64</span></a>(math.<a class="code-ref" href="../../../module-math.html#math.radians64" title="Convert an angle in degrees to radians for the trigonometric functions." tabindex="-1"><span class="tok-method">radians64</span></a>(finish.lat)) };
+    <span class="tok-keyword">let</span> y = math.<a class="code-ref" href="../../../module-math.html#math.sin64" title="Compute the sine of an angle in radians."><span class="tok-method">sin64</span></a>(math.<a class="code-ref" href="../../../module-math.html#math.radians64" title="Convert an angle in degrees to radians for the trigonometric functions." tabindex="-1"><span class="tok-method">radians64</span></a>(finish.lat - start.lat) * <span class="tok-number">0.5f64</span>);
+    <span class="tok-keyword">let</span> x = math.<a class="code-ref" href="../../../module-math.html#math.sin64" title="Compute the sine of an angle in radians." tabindex="-1"><span class="tok-method">sin64</span></a>(math.<a class="code-ref" href="../../../module-math.html#math.radians64" title="Convert an angle in degrees to radians for the trigonometric functions." tabindex="-1"><span class="tok-method">radians64</span></a>(delta) * <span class="tok-number">0.5f64</span>);
+    <span class="tok-keyword">let</span> a = y * y + factor * (x * x);
+    <span class="tok-keyword">let</span> angle = <span class="tok-keyword">if</span> a &gt; <span class="tok-number">0.99f64</span> {
+        <span class="tok-keyword">let</span> dy = math.<a class="code-ref" href="../../../module-math.html#math.sin64" title="Compute the sine of an angle in radians." tabindex="-1"><span class="tok-method">sin64</span></a>(math.<a class="code-ref" href="../../../module-math.html#math.radians64" title="Convert an angle in degrees to radians for the trigonometric functions." tabindex="-1"><span class="tok-method">radians64</span></a>(finish.lat + start.lat) * <span class="tok-number">0.5f64</span>);
+        <span class="tok-keyword">let</span> dx = math.<a class="code-ref" href="../../../module-math.html#math.sin64" title="Compute the sine of an angle in radians." tabindex="-1"><span class="tok-method">sin64</span></a>(math.<a class="code-ref" href="../../../module-math.html#math.radians64" title="Convert an angle in degrees to radians for the trigonometric functions." tabindex="-1"><span class="tok-method">radians64</span></a>(<span class="tok-number">180f64</span> - delta) * <span class="tok-number">0.5f64</span>);
+        math.<a class="code-ref" href="../../../module-math.html#math.pi64" title="Return the closest f64 to π."><span class="tok-method">pi64</span></a>() - <span class="tok-number">2f64</span> * math.<a class="code-ref" href="../../../module-math.html#math.asin64" title="Return the inverse sine in radians from −π/2 to π/2."><span class="tok-method">asin64</span></a>(math.<a class="code-ref" href="../../../module-math.html#math.sqrt64" title="Compute the principal square root of an f64."><span class="tok-method">sqrt64</span></a>(dy * dy + factor * (dx * dx)))
+    } <span class="tok-keyword">else</span> {
+        <span class="tok-number">2f64</span> * math.<a class="code-ref" href="../../../module-math.html#math.asin64" title="Return the inverse sine in radians from −π/2 to π/2." tabindex="-1"><span class="tok-method">asin64</span></a>(math.<a class="code-ref" href="../../../module-math.html#math.sqrt64" title="Compute the principal square root of an f64." tabindex="-1"><span class="tok-method">sqrt64</span></a>(a))
+    };
+    <span class="tok-keyword">let</span> distance = radius * angle;
+    <span class="tok-keyword">return</span> <span class="tok-keyword">if</span> math.<a class="code-ref" href="../../../module-math.html#math.finite64" title="Test whether a double-precision number is finite." tabindex="-1"><span class="tok-method">finite64</span></a>(distance) { <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option."><span class="tok-method">some</span></a>(distance) } <span class="tok-keyword">else</span> { <a class="code-ref" href="../../../module-core.html#none" title="Construct an empty option." tabindex="-1"><span class="tok-method">none</span></a>() };
+}
+
+<span class="tok-comment">// Compute the visible rectangle from a view and the frame dimensions.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">bounds</span>(<span class="tok-type">View</span> view, <span class="tok-type">int</span> width, <span class="tok-type">int</span> height) -&gt; <span class="tok-type">Bounds</span> {
+    <span class="tok-keyword">let</span> p = view.center;
+    <span class="tok-keyword">if</span> width == <span class="tok-number">0</span> || height == <span class="tok-number">0</span> { <span class="tok-keyword">return</span> <span class="tok-type">Bounds</span>(p.lat, p.lon, p.lat, p.lon); }
+    <span class="tok-keyword">let</span> horizontal = view.span_lat * math.<a class="code-ref" href="../../../module-math.html#math.real" title="Convert an unsigned integer to f64."><span class="tok-method">real</span></a>(width) / math.<a class="code-ref" href="../../../module-math.html#math.real" title="Convert an unsigned integer to f64." tabindex="-1"><span class="tok-method">real</span></a>(height) * <span class="tok-number">0.5f64</span>;
+    <span class="tok-keyword">let</span> vertical = view.span_lat * <span class="tok-number">0.5f64</span>;
+    <span class="tok-keyword">return</span> <span class="tok-type">Bounds</span>(p.lat - vertical, p.lon - horizontal, p.lat + vertical, p.lon + horizontal);
+}
+
+<span class="tok-comment">// Convert a point to a pixel position relative to the top left.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">project</span>(<span class="tok-type">View</span> view, <span class="tok-type">Point</span> point, <span class="tok-type">int</span> width, <span class="tok-type">int</span> height) -&gt; <span class="tok-type">Pixel</span> {
+    <span class="tok-keyword">let</span> area = <span class="tok-method">bounds</span>(view, width, height);
+    <span class="tok-keyword">if</span> area.east == area.west || area.north == area.south { <span class="tok-keyword">return</span> <span class="tok-type">Pixel</span>(<span class="tok-number">0f64</span>, <span class="tok-number">0f64</span>); }
+    <span class="tok-keyword">return</span> <span class="tok-type">Pixel</span>((point.lon - area.west) / (area.east - area.west) * math.<a class="code-ref" href="../../../module-math.html#math.real" title="Convert an unsigned integer to f64." tabindex="-1"><span class="tok-method">real</span></a>(width),
+                 (area.north - point.lat) / (area.north - area.south) * math.<a class="code-ref" href="../../../module-math.html#math.real" title="Convert an unsigned integer to f64." tabindex="-1"><span class="tok-method">real</span></a>(height));
+}
+
+<span class="tok-comment">// Convert a pixel position to a geographic point.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">unproject</span>(<span class="tok-type">View</span> view, <span class="tok-type">Pixel</span> pixel, <span class="tok-type">int</span> width, <span class="tok-type">int</span> height) -&gt; <span class="tok-type">Point</span> {
+    <span class="tok-keyword">if</span> width == <span class="tok-number">0</span> || height == <span class="tok-number">0</span> { <span class="tok-keyword">return</span> view.center; }
+    <span class="tok-keyword">let</span> area = <span class="tok-method">bounds</span>(view, width, height);
+    <span class="tok-keyword">return</span> <span class="tok-type">Point</span>(area.north - pixel.y / math.<a class="code-ref" href="../../../module-math.html#math.real" title="Convert an unsigned integer to f64." tabindex="-1"><span class="tok-method">real</span></a>(height) * (area.north - area.south),
+                 area.west + pixel.x / math.<a class="code-ref" href="../../../module-math.html#math.real" title="Convert an unsigned integer to f64." tabindex="-1"><span class="tok-method">real</span></a>(width) * (area.east - area.west));
+}
+
+<span class="tok-comment">// Move a map by a pixel delta.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">pan</span>(<span class="tok-type">View</span> view, <span class="tok-type">Pixel</span> drag, <span class="tok-type">int</span> width, <span class="tok-type">int</span> height) -&gt; <span class="tok-type">View</span> {
+    <span class="tok-keyword">if</span> width == <span class="tok-number">0</span> || height == <span class="tok-number">0</span> || !math.<a class="code-ref" href="../../../module-math.html#math.finite64" title="Test whether a double-precision number is finite." tabindex="-1"><span class="tok-method">finite64</span></a>(drag.x) || !math.<a class="code-ref" href="../../../module-math.html#math.finite64" title="Test whether a double-precision number is finite." tabindex="-1"><span class="tok-method">finite64</span></a>(drag.y) {
+        <span class="tok-keyword">return</span> view;
+    }
+    <span class="tok-keyword">let</span> span = view.span_lat * math.<a class="code-ref" href="../../../module-math.html#math.real" title="Convert an unsigned integer to f64." tabindex="-1"><span class="tok-method">real</span></a>(width) / math.<a class="code-ref" href="../../../module-math.html#math.real" title="Convert an unsigned integer to f64." tabindex="-1"><span class="tok-method">real</span></a>(height);
+    <span class="tok-keyword">let</span> center = <span class="tok-type">Point</span>(view.center.lat + drag.y / math.<a class="code-ref" href="../../../module-math.html#math.real" title="Convert an unsigned integer to f64." tabindex="-1"><span class="tok-method">real</span></a>(height) * view.span_lat,
+                       view.center.lon - drag.x / math.<a class="code-ref" href="../../../module-math.html#math.real" title="Convert an unsigned integer to f64." tabindex="-1"><span class="tok-method">real</span></a>(width) * span);
+    <span class="tok-keyword">return</span> <span class="tok-type">View</span>(center, view.span_lat);
+}
+
+<span class="tok-comment">// Scale the vertical span by a factor while keeping the anchor pixel fixed.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">zoom_at</span>(<span class="tok-type">View</span> view, <span class="tok-type">Pixel</span> anchor, <span class="tok-type">f64</span> factor, <span class="tok-type">int</span> width, <span class="tok-type">int</span> height) -&gt; <span class="tok-type">View</span> {
+    <span class="tok-keyword">if</span> width == <span class="tok-number">0</span> || height == <span class="tok-number">0</span> || !math.<a class="code-ref" href="../../../module-math.html#math.finite64" title="Test whether a double-precision number is finite." tabindex="-1"><span class="tok-method">finite64</span></a>(factor) ||
+       !math.<a class="code-ref" href="../../../module-math.html#math.finite64" title="Test whether a double-precision number is finite." tabindex="-1"><span class="tok-method">finite64</span></a>(anchor.x) || !math.<a class="code-ref" href="../../../module-math.html#math.finite64" title="Test whether a double-precision number is finite." tabindex="-1"><span class="tok-method">finite64</span></a>(anchor.y) { <span class="tok-keyword">return</span> view; }
+    <span class="tok-keyword">let</span> before = <span class="tok-method">unproject</span>(view, anchor, width, height);
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> span = view.span_lat * factor;
+    <span class="tok-keyword">if</span> span &lt; <span class="tok-number">0.003f64</span> { span = <span class="tok-number">0.003f64</span>; }
+    <span class="tok-keyword">if</span> span &gt; <span class="tok-number">180f64</span> { span = <span class="tok-number">180f64</span>; }
+    <span class="tok-keyword">let</span> after = <span class="tok-method">unproject</span>(<span class="tok-type">View</span>(view.center, span), anchor, width, height);
+    <span class="tok-keyword">return</span> <span class="tok-type">View</span>(<span class="tok-type">Point</span>(view.center.lat + (before.lat - after.lat),
+                      view.center.lon + (before.lon - after.lon)), span);
+}
+
+<span class="tok-comment">// Web Mercator has a finite north/south extent. Clamp to that extent</span>
+<span class="tok-comment">// before computing a logarithm so both poles land on the correct edge.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">tile</span>(<span class="tok-type">Point</span> point, <span class="tok-type">int</span> zoom) -&gt; <span class="tok-type">option</span>&lt;<span class="tok-type">Tile</span>&gt; {
+    <span class="tok-keyword">if</span> zoom &gt; <span class="tok-number">31</span> || !math.<a class="code-ref" href="../../../module-math.html#math.finite64" title="Test whether a double-precision number is finite." tabindex="-1"><span class="tok-method">finite64</span></a>(point.lat) || !math.<a class="code-ref" href="../../../module-math.html#math.finite64" title="Test whether a double-precision number is finite." tabindex="-1"><span class="tok-method">finite64</span></a>(point.lon) { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#none" title="Construct an empty option." tabindex="-1"><span class="tok-method">none</span></a>(); }
+    <span class="tok-keyword">let</span> n = <span class="tok-number">1</span> &lt;&lt; zoom;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> lat = point.lat;
+    <span class="tok-keyword">if</span> lat &gt; <span class="tok-number">85.0511287798066f64</span> { lat = <span class="tok-number">85.0511287798066f64</span>; }
+    <span class="tok-keyword">if</span> lat &lt; -<span class="tok-number">85.0511287798066f64</span> { lat = -<span class="tok-number">85.0511287798066f64</span>; }
+    <span class="tok-keyword">let</span> radians = math.<a class="code-ref" href="../../../module-math.html#math.radians64" title="Convert an angle in degrees to radians for the trigonometric functions." tabindex="-1"><span class="tok-method">radians64</span></a>(lat);
+    <span class="tok-keyword">let</span> mercator = math.<a class="code-ref" href="../../../module-math.html#math.ln64" title="Compute the natural logarithm of a double."><span class="tok-method">ln64</span></a>(math.<a class="code-ref" href="../../../module-math.html#math.tan64" title="Compute the tangent of an angle in radians with binary64 precision."><span class="tok-method">tan64</span></a>(radians) + <span class="tok-number">1f64</span> / math.<a class="code-ref" href="../../../module-math.html#math.cos64" title="Compute the cosine of an angle in radians." tabindex="-1"><span class="tok-method">cos64</span></a>(radians));
+    <span class="tok-keyword">let</span> x = (point.lon + <span class="tok-number">180f64</span>) / <span class="tok-number">360f64</span> * math.<a class="code-ref" href="../../../module-math.html#math.real" title="Convert an unsigned integer to f64." tabindex="-1"><span class="tok-method">real</span></a>(n);
+    <span class="tok-keyword">let</span> y = (<span class="tok-number">1f64</span> - mercator / math.<a class="code-ref" href="../../../module-math.html#math.pi64" title="Return the closest f64 to π." tabindex="-1"><span class="tok-method">pi64</span></a>()) / <span class="tok-number">2f64</span> * math.<a class="code-ref" href="../../../module-math.html#math.real" title="Convert an unsigned integer to f64." tabindex="-1"><span class="tok-method">real</span></a>(n);
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> xi = <span class="tok-number">0</span>;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> yi = <span class="tok-number">0</span>;
+    <span class="tok-keyword">if</span> x &gt;= math.<a class="code-ref" href="../../../module-math.html#math.real" title="Convert an unsigned integer to f64." tabindex="-1"><span class="tok-method">real</span></a>(n) { xi = n - <span class="tok-number">1</span>; } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> x &gt; <span class="tok-number">0f64</span> { xi = math.<a class="code-ref" href="../../../module-math.html#math.floor_int" title="Round a finite, nonnegative f64 down to an unsigned integer."><span class="tok-method">floor_int</span></a>(x)?; }
+    <span class="tok-keyword">if</span> y &gt;= math.<a class="code-ref" href="../../../module-math.html#math.real" title="Convert an unsigned integer to f64." tabindex="-1"><span class="tok-method">real</span></a>(n) { yi = n - <span class="tok-number">1</span>; } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> y &gt; <span class="tok-number">0f64</span> { yi = math.<a class="code-ref" href="../../../module-math.html#math.floor_int" title="Round a finite, nonnegative f64 down to an unsigned integer." tabindex="-1"><span class="tok-method">floor_int</span></a>(y)?; }
+    <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(<span class="tok-type">Tile</span>(xi, yi, zoom));
+}
+
+<span class="tok-comment">// Return the geographic edges of a tile, or `none()` for an invalid zoom level or a row or</span>
+<span class="tok-comment">// column outside the grid.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">tile_bounds</span>(<span class="tok-type">Tile</span> cell) -&gt; <span class="tok-type">option</span>&lt;<span class="tok-type">Bounds</span>&gt; {
+    <span class="tok-keyword">if</span> cell.zoom &gt; <span class="tok-number">31</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#none" title="Construct an empty option." tabindex="-1"><span class="tok-method">none</span></a>(); }
+    <span class="tok-keyword">let</span> n = <span class="tok-number">1</span> &lt;&lt; cell.zoom;
+    <span class="tok-keyword">if</span> cell.x &gt;= n || cell.y &gt;= n { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#none" title="Construct an empty option." tabindex="-1"><span class="tok-method">none</span></a>(); }
+    <span class="tok-keyword">let</span> width = math.<a class="code-ref" href="../../../module-math.html#math.real" title="Convert an unsigned integer to f64." tabindex="-1"><span class="tok-method">real</span></a>(n);
+    <span class="tok-keyword">let</span> north = math.<a class="code-ref" href="../../../module-math.html#math.pi64" title="Return the closest f64 to π." tabindex="-1"><span class="tok-method">pi64</span></a>() * (<span class="tok-number">1f64</span> - <span class="tok-number">2f64</span> * math.<a class="code-ref" href="../../../module-math.html#math.real" title="Convert an unsigned integer to f64." tabindex="-1"><span class="tok-method">real</span></a>(cell.y) / width);
+    <span class="tok-keyword">let</span> south = math.<a class="code-ref" href="../../../module-math.html#math.pi64" title="Return the closest f64 to π." tabindex="-1"><span class="tok-method">pi64</span></a>() * (<span class="tok-number">1f64</span> - <span class="tok-number">2f64</span> * math.<a class="code-ref" href="../../../module-math.html#math.real" title="Convert an unsigned integer to f64." tabindex="-1"><span class="tok-method">real</span></a>(cell.y + <span class="tok-number">1</span>) / width);
+    <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(<span class="tok-type">Bounds</span>(math.<a class="code-ref" href="../../../module-math.html#math.degrees64" title="Convert radians to degrees without normalizing the number of revolutions."><span class="tok-method">degrees64</span></a>(math.<a class="code-ref" href="../../../module-math.html#math.atan2_64" title="Find the signed angle from the positive x axis in radians."><span class="tok-method">atan2_64</span></a>(math.<a class="code-ref" href="../../../module-math.html#math.sinh64" title="Compute the hyperbolic sine."><span class="tok-method">sinh64</span></a>(south), <span class="tok-number">1f64</span>)),
+                       math.<a class="code-ref" href="../../../module-math.html#math.real" title="Convert an unsigned integer to f64." tabindex="-1"><span class="tok-method">real</span></a>(cell.x) / width * <span class="tok-number">360f64</span> - <span class="tok-number">180f64</span>,
+                       math.<a class="code-ref" href="../../../module-math.html#math.degrees64" title="Convert radians to degrees without normalizing the number of revolutions." tabindex="-1"><span class="tok-method">degrees64</span></a>(math.<a class="code-ref" href="../../../module-math.html#math.atan2_64" title="Find the signed angle from the positive x axis in radians." tabindex="-1"><span class="tok-method">atan2_64</span></a>(math.<a class="code-ref" href="../../../module-math.html#math.sinh64" title="Compute the hyperbolic sine." tabindex="-1"><span class="tok-method">sinh64</span></a>(north), <span class="tok-number">1f64</span>)),
+                       math.<a class="code-ref" href="../../../module-math.html#math.real" title="Convert an unsigned integer to f64." tabindex="-1"><span class="tok-method">real</span></a>(cell.x + <span class="tok-number">1</span>) / width * <span class="tok-number">360f64</span> - <span class="tok-number">180f64</span>));
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../index.html">Contents</a>
+<a href="../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

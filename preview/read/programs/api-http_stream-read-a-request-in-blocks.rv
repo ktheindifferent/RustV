@@ -1,0 +1,18 @@
+use std bytes as buf;
+use std http_stream as wire;
+
+fn main() -> result<unit> {
+    let input = wire.incoming(64000000);
+    let data = b"PUT /clip HTTP/1.1\r\nHost: lab\r\nTransfer-Encoding: chunked\r\nExpect: 100-continue\r\n\r\n";
+    let ok(opened) = wire.receive_request(input,data) else { return err("headers"); };
+    let some(head) = opened.head else { return err("need headers"); };
+    if opened.send_continue { print(head.path); }
+
+    let ok(first) = wire.receive_request(opened.next,b"4\r\nab") else { return err("first"); };
+    let ok(last) = wire.receive_request(first.next,b"cd\r\n0\r\nX-Count: 4\r\n\r\n") else { return err("last"); };
+    print(f"{first.offset} + {buf.len(first.data)}");
+    print(f"{last.offset} + {buf.len(last.data)}");
+    let ok(req) = wire.end_request(last.next) else { return err("incomplete"); };
+    for (name,value) in wire.trailers(req) { print(f"{name} {value}"); }
+    ok(())
+}

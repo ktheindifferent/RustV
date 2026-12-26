@@ -1,0 +1,20 @@
+use std autodiff as ad;
+use std tensor as t;
+
+fn main() -> result<unit> {
+    let p = t.Conv2d(1,2,1,1,0,0,0,0,1);
+    let mut g = ad.graph(["x","w"])?;
+    g = ad.pixel_unshuffle(g,"packed","x",2)?;
+    g = ad.pixel_shuffle(g,"restored","packed",2)?;
+    g = ad.conv2d_with(g,"encoded","restored","w",p)?;
+    g = ad.conv_transpose2d(g,"image","encoded","w",p,0,1)?;
+    g = ad.avg_pool2d(g,"summary","image",2,2)?;
+    let x = t.create([1,2,4,1],[2f64,3f64,5f64,7f64,0f64,0f64,0f64,0f64])?;
+    let w = t.filled([1,1,1,1],2f64)?;
+    let pass = ad.run(g,map["x"=>x,"w"=>w],"summary")?;
+    let y = ad.output(pass);
+    let seed = t.filled(t.shape(y),1f64)?;
+    let dw = ad.gradient(ad.backward(pass,seed)?,"w")?;
+    print(f"means {t.data(y)[0]:.0} {t.data(y)[1]:.0}   weight gradient {t.data(dw)[0]:.0}");
+    ok(())
+}

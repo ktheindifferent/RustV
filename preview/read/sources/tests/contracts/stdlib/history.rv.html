@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>tests/contracts/stdlib/history.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../../site.css">
+<link rel="stylesheet" href="../../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../../index.html">Contents</a><a href="../../../../reference.html">API</a>
+<a href="../../../../../index.html#source/tests/contracts/stdlib/history.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../../contract-tests.html#check-history-files-and-workers">← Run contract tests</a></div><h1 class="read-file">tests/contracts/stdlib/history.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> history <span class="tok-keyword">as</span> h;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> test;
+
+<span class="tok-keyword">fn</span> <span class="tok-method">test_history_timeline</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-method">trials</span>(|n| {
+        <span class="tok-keyword">let</span> limit = <span class="tok-keyword">if</span> n == <span class="tok-type">MAX_INT</span> { n } <span class="tok-keyword">else</span> { n % <span class="tok-number">9</span> };
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> line = h.<a class="code-ref" href="../../../../module-history.html#history.start" title="Start with a current value and room for up to limit earlier states."><span class="tok-method">start</span></a>(<span class="tok-number">0</span>, limit);
+        test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition."><span class="tok-method">expect</span></a>(!h.<a class="code-ref" href="../../../../module-history.html#history.can_undo" title="Return whether an earlier value is available."><span class="tok-method">can_undo</span></a>(line) &amp;&amp; !h.<a class="code-ref" href="../../../../module-history.html#history.can_redo" title="Return whether a later value is available on this branch."><span class="tok-method">can_redo</span></a>(line), <span class="tok-string">&quot;initial state&quot;</span>);
+        <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">1</span>..<span class="tok-number">17</span> {
+            line = h.<a class="code-ref" href="../../../../module-history.html#history.record" title="Save the outgoing value, set the new current value and clear redo."><span class="tok-method">record</span></a>(line, i);
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal."><span class="tok-method">equal</span></a>(line.current, i);
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<a class="code-ref" href="../../../../module-core.html#list_len" title="Count the elements of a list in constant time."><span class="tok-method">list_len</span></a>(line.past), <span class="tok-keyword">if</span> i &gt; limit { limit } <span class="tok-keyword">else</span> { i });
+            test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(!h.<a class="code-ref" href="../../../../module-history.html#history.can_redo" title="Return whether a later value is available on this branch." tabindex="-1"><span class="tok-method">can_redo</span></a>(line), <span class="tok-string">&quot;record left redo entries&quot;</span>);
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(h.<a class="code-ref" href="../../../../module-history.html#history.record_if_changed" title="Record a different value."><span class="tok-method">record_if_changed</span></a>(line, i), line);
+        }
+        <span class="tok-keyword">let</span> snapshot = line;
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> steps = <span class="tok-number">0</span>;
+        <span class="tok-keyword">while</span> h.<a class="code-ref" href="../../../../module-history.html#history.can_undo" title="Return whether an earlier value is available." tabindex="-1"><span class="tok-method">can_undo</span></a>(line) {
+            line = h.<a class="code-ref" href="../../../../module-history.html#history.undo" title="Step back one value and keep the outgoing value for redo."><span class="tok-method">undo</span></a>(line);
+            steps += <span class="tok-number">1</span>;
+            test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(steps &lt;= limit &amp;&amp; steps &lt;= <span class="tok-number">16</span>, <span class="tok-string">&quot;undo exceeded history&quot;</span>);
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(line.current, <span class="tok-number">16</span> - steps);
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(h.<a class="code-ref" href="../../../../module-history.html#history.record_if_changed" title="Record a different value." tabindex="-1"><span class="tok-method">record_if_changed</span></a>(line, line.current), line);
+            test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(!h.<a class="code-ref" href="../../../../module-history.html#history.can_redo" title="Return whether a later value is available on this branch." tabindex="-1"><span class="tok-method">can_redo</span></a>(h.<a class="code-ref" href="../../../../module-history.html#history.edit" title="Call the supplied function once and record its return value as one edit."><span class="tok-method">edit</span></a>(line, |x| x + <span class="tok-number">100</span>)), <span class="tok-string">&quot;edit branches history&quot;</span>);
+        }
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(h.<a class="code-ref" href="../../../../module-history.html#history.undo" title="Step back one value and keep the outgoing value for redo." tabindex="-1"><span class="tok-method">undo</span></a>(line), line);
+        <span class="tok-keyword">while</span> h.<a class="code-ref" href="../../../../module-history.html#history.can_redo" title="Return whether a later value is available on this branch." tabindex="-1"><span class="tok-method">can_redo</span></a>(line) {
+            line = h.<a class="code-ref" href="../../../../module-history.html#history.redo" title="Step forward one value."><span class="tok-method">redo</span></a>(line);
+            steps -= <span class="tok-number">1</span>;
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(line.current, <span class="tok-number">16</span> - steps);
+        }
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(line, snapshot);
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(h.<a class="code-ref" href="../../../../module-history.html#history.redo" title="Step forward one value." tabindex="-1"><span class="tok-method">redo</span></a>(line), snapshot);
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(h.<a class="code-ref" href="../../../../module-history.html#history.try_edit" title="Record the callback&#39;s successful value or return its error."><span class="tok-method">try_edit</span></a>(line, |x| <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>(x + <span class="tok-number">1</span>))?, h.<a class="code-ref" href="../../../../module-history.html#history.record" title="Save the outgoing value, set the new current value and clear redo." tabindex="-1"><span class="tok-method">record</span></a>(line, <span class="tok-number">17</span>));
+        test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(<a class="code-ref" href="../../../../module-core.html#is_err" title="Test whether a result contains an error."><span class="tok-method">is_err</span></a>(h.<a class="code-ref" href="../../../../module-history.html#history.try_edit" title="Record the callback&#39;s successful value or return its error." tabindex="-1"><span class="tok-method">try_edit</span></a>(line, |x| <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type.">err</a>::&lt;<span class="tok-type">int</span>&gt;(<span class="tok-string">&quot;denied&quot;</span>))), <span class="tok-string">&quot;edit error&quot;</span>);
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(h.<a class="code-ref" href="../../../../module-history.html#history.clear" title="Discard both stacks while keeping the current value and the limit."><span class="tok-method">clear</span></a>(line), h.<a class="code-ref" href="../../../../module-history.html#history.start" title="Start with a current value and room for up to limit earlier states." tabindex="-1"><span class="tok-method">start</span></a>(<span class="tok-number">16</span>, limit));
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+    })
+}
+
+<span class="tok-comment">// Model a timeline as one chronological list with a cursor. The SDK</span>
+<span class="tok-comment">// instead stores a current value and two stacks in opposite directions.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">test_history_branches</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-method">trials</span>(|n| {
+        <span class="tok-keyword">let</span> limit = <span class="tok-keyword">if</span> n==<span class="tok-type">MAX_INT</span> { n } <span class="tok-keyword">else</span> { n%<span class="tok-number">6</span> };
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> line = h.<a class="code-ref" href="../../../../module-history.html#history.start" title="Start with a current value and room for up to limit earlier states." tabindex="-1"><span class="tok-method">start</span></a>(n,limit);
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> <span class="tok-type">path</span> = [n];
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> at = <span class="tok-number">0</span>;
+        <span class="tok-keyword">for</span> step <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">32</span> {
+            <span class="tok-keyword">let</span> word = <span class="tok-method">draw</span>(n,step);
+            <span class="tok-keyword">let</span> op = word%<span class="tok-number">12</span>;
+            <span class="tok-keyword">if</span> op&lt;<span class="tok-number">3</span> {
+                line = h.<a class="code-ref" href="../../../../module-history.html#history.undo" title="Step back one value and keep the outgoing value for redo." tabindex="-1"><span class="tok-method">undo</span></a>(line);
+                <span class="tok-keyword">if</span> at&gt;<span class="tok-number">0</span> { at -= <span class="tok-number">1</span>; }
+            } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> op&lt;<span class="tok-number">5</span> {
+                line = h.<a class="code-ref" href="../../../../module-history.html#history.redo" title="Step forward one value." tabindex="-1"><span class="tok-method">redo</span></a>(line);
+                <span class="tok-keyword">if</span> at+<span class="tok-number">1</span>&lt;<a class="code-ref" href="../../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(<span class="tok-type">path</span>) { at += <span class="tok-number">1</span>; }
+            } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> op==<span class="tok-number">5</span> {
+                line = h.<a class="code-ref" href="../../../../module-history.html#history.clear" title="Discard both stacks while keeping the current value and the limit." tabindex="-1"><span class="tok-method">clear</span></a>(line);
+                <span class="tok-type">path</span> = [<span class="tok-type">path</span>[at]];
+                at = <span class="tok-number">0</span>;
+            } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> op==<span class="tok-number">6</span> {
+                <span class="tok-keyword">let</span> error = <a class="code-ref" href="../../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding."><span class="tok-method">int_text</span></a>(word);
+                test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(h.<a class="code-ref" href="../../../../module-history.html#history.try_edit" title="Record the callback&#39;s successful value or return its error." tabindex="-1"><span class="tok-method">try_edit</span></a>(line,|x| <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1">err</a>::&lt;<span class="tok-type">int</span>&gt;(error)),<a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(error));
+            } <span class="tok-keyword">else</span> {
+                <span class="tok-keyword">let</span> next = <span class="tok-keyword">if</span> op==<span class="tok-number">7</span> { <span class="tok-type">path</span>[at] } <span class="tok-keyword">else</span> { word&amp;<span class="tok-number">15</span> };
+                <span class="tok-keyword">if</span> op&lt;=<span class="tok-number">8</span> {
+                    line = h.<a class="code-ref" href="../../../../module-history.html#history.record_if_changed" title="Record a different value." tabindex="-1"><span class="tok-method">record_if_changed</span></a>(line,next);
+                } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> op==<span class="tok-number">9</span> {
+                    line = h.<a class="code-ref" href="../../../../module-history.html#history.try_edit" title="Record the callback&#39;s successful value or return its error." tabindex="-1"><span class="tok-method">try_edit</span></a>(line,|x| <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(next))?;
+                } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> op==<span class="tok-number">10</span> {
+                    line = h.<a class="code-ref" href="../../../../module-history.html#history.edit" title="Call the supplied function once and record its return value as one edit." tabindex="-1"><span class="tok-method">edit</span></a>(line,|x| next);
+                } <span class="tok-keyword">else</span> {
+                    line = h.<a class="code-ref" href="../../../../module-history.html#history.record" title="Save the outgoing value, set the new current value and clear redo." tabindex="-1"><span class="tok-method">record</span></a>(line,next);
+                }
+                <span class="tok-keyword">if</span> op&gt;<span class="tok-number">8</span> || next!=<span class="tok-type">path</span>[at] {
+                    <span class="tok-type">path</span> = <span class="tok-type">path</span>[..at+<span class="tok-number">1</span>];
+                    <a class="code-ref" href="../../../../module-core.html#push" title="Add one element at the end of a mutable list."><span class="tok-method">push</span></a>(<span class="tok-type">path</span>,next);
+                    <span class="tok-keyword">if</span> at==limit { <span class="tok-type">path</span> = <span class="tok-type">path</span>[<span class="tok-number">1</span>..]; } <span class="tok-keyword">else</span> { at += <span class="tok-number">1</span>; }
+                }
+            }
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(line.current,<span class="tok-type">path</span>[at]);
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(line.past,<span class="tok-type">path</span>[..at]);
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<a class="code-ref" href="../../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(line.future),<a class="code-ref" href="../../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(<span class="tok-type">path</span>)-at-<span class="tok-number">1</span>);
+            <span class="tok-keyword">for</span> i,item <span class="tok-keyword">in</span> line.future { test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(item,<span class="tok-type">path</span>[<a class="code-ref" href="../../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(<span class="tok-type">path</span>)-<span class="tok-number">1</span>-i]); }
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(h.<a class="code-ref" href="../../../../module-history.html#history.can_undo" title="Return whether an earlier value is available." tabindex="-1"><span class="tok-method">can_undo</span></a>(line),at!=<span class="tok-number">0</span>);
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(h.<a class="code-ref" href="../../../../module-history.html#history.can_redo" title="Return whether a later value is available on this branch." tabindex="-1"><span class="tok-method">can_redo</span></a>(line),at+<span class="tok-number">1</span>&lt;<a class="code-ref" href="../../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(<span class="tok-type">path</span>));
+            test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(line.limit==limit &amp;&amp; <a class="code-ref" href="../../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(<span class="tok-type">path</span>)-<span class="tok-number">1</span>&lt;=limit,<span class="tok-string">&quot;retained too many edits&quot;</span>);
+        }
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+    })
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../../index.html">Contents</a>
+<a href="../../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

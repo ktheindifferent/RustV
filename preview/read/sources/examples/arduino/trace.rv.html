@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>examples/arduino/trace.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../site.css">
+<link rel="stylesheet" href="../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../index.html">Contents</a><a href="../../../reference.html">API</a>
+<a href="../../../../index.html#source/examples/arduino/trace.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../boards.html#capture-two-channels">← Arduino and firmware</a></div><h1 class="read-file">examples/arduino/trace.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-comment">// Sample A0 and A1 without waiting on the UART. Ground D2 at reset</span>
+<span class="tok-comment">// for a 256-frame demonstration. At 115200 baud send p, r, + or -.</span>
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> math;
+
+host <span class="tok-keyword">fn</span> <span class="tok-method">pin_input</span>(<span class="tok-type">int</span> pin, <span class="tok-type">bool</span> pullup);
+host <span class="tok-keyword">fn</span> <span class="tok-method">digital_read</span>(<span class="tok-type">int</span> pin) -&gt; <span class="tok-type">bool</span>;
+host <span class="tok-keyword">fn</span> <span class="tok-method">analog_read</span>(<span class="tok-type">int</span> channel) -&gt; u16;
+host <span class="tok-keyword">fn</span> <span class="tok-method">millis</span>() -&gt; u16;
+host <span class="tok-keyword">fn</span> <span class="tok-method">micros</span>() -&gt; u16;
+host <span class="tok-keyword">fn</span> <span class="tok-method">serial_begin</span>(<span class="tok-type">int</span> baud);
+host <span class="tok-keyword">fn</span> <span class="tok-method">serial_put</span>(u16 value);
+host <span class="tok-keyword">fn</span> <span class="tok-method">serial_writable</span>() -&gt; <span class="tok-type">bool</span>;
+host <span class="tok-keyword">fn</span> <span class="tok-method">serial_poll</span>() -&gt; u16;
+
+<span class="tok-keyword">const</span> <span class="tok-type">BYTES</span> = <span class="tok-number">14</span>;
+
+<span class="tok-keyword">fn</span> <span class="tok-method">checksum</span>(u16 previous, u16 octet) -&gt; u16 {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> crc = previous ^ (octet &lt;&lt; <span class="tok-number">8</span>);
+    <span class="tok-keyword">for</span> _ <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">8</span> {
+        <span class="tok-keyword">let</span> high = (crc &amp; 32768u16) != 0u16;
+        crc = crc &lt;&lt; <span class="tok-number">1</span>;
+        <span class="tok-keyword">if</span> high { crc = crc ^ 0x1021u16; }
+    }
+    crc
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">triangle</span>(u16 index) -&gt; u16 {
+    <span class="tok-keyword">let</span> phase = index &amp; 63u16;
+    <span class="tok-keyword">if</span> phase &lt; 32u16 { <span class="tok-keyword">return</span> 32u16 * phase; }
+    32u16 * (63u16 - phase)
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">setup</span>() {
+    <span class="tok-method">pin_input</span>(<span class="tok-number">2</span>, <span class="tok-number">true</span>);
+    <span class="tok-method">serial_begin</span>(<span class="tok-number">115200</span>);
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">capture</span>(<span class="tok-type">bool</span> demo, u16 limit) {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> period = 4u16;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> last = <span class="tok-method">millis</span>();
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> count = 0u16;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> paused = <span class="tok-number">false</span>;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> flags = 0u16;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> frame = array[0u16; <span class="tok-type">BYTES</span>];
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> cursor: <span class="tok-type">int</span> = <span class="tok-type">BYTES</span> + <span class="tok-number">1</span>;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> escaped = 0u16;
+    <span class="tok-keyword">loop</span> {
+        <span class="tok-keyword">let</span> key = <span class="tok-method">serial_poll</span>();
+        <span class="tok-keyword">if</span> key != 65535u16 {
+            <span class="tok-keyword">if</span> key &gt; 255u16 { flags = flags | 0x8000u16; }
+            <span class="tok-keyword">if</span> key == 112u16 { paused = <span class="tok-number">true</span>; }
+            <span class="tok-keyword">if</span> key == 114u16 {
+                <span class="tok-keyword">if</span> paused { last = <span class="tok-method">millis</span>(); flags = flags | 0x2000u16; }
+                paused = <span class="tok-number">false</span>;
+            }
+            <span class="tok-keyword">if</span> key == 43u16 &amp;&amp; period &gt; 4u16 { period /= 2u16; }
+            <span class="tok-keyword">if</span> key == 45u16 &amp;&amp; period &lt; 128u16 { period *= 2u16; }
+        }
+
+        <span class="tok-comment">// Keep polling between bytes. A pause completes the current frame.</span>
+        <span class="tok-keyword">if</span> cursor &lt;= <span class="tok-type">BYTES</span> {
+            <span class="tok-keyword">if</span> !<span class="tok-method">serial_writable</span>() { <span class="tok-keyword">continue</span>; }
+            <span class="tok-keyword">if</span> escaped != 0u16 {
+                <span class="tok-method">serial_put</span>(escaped);
+                escaped = 0u16;
+                <span class="tok-keyword">continue</span>;
+            }
+            <span class="tok-keyword">if</span> cursor == <span class="tok-type">BYTES</span> {
+                <span class="tok-method">serial_put</span>(192u16);
+                cursor += <span class="tok-number">1</span>;
+                <span class="tok-keyword">continue</span>;
+            }
+            <span class="tok-keyword">let</span> octet = frame[cursor];
+            cursor += <span class="tok-number">1</span>;
+            <span class="tok-keyword">if</span> octet == 192u16 || octet == 219u16 {
+                <span class="tok-method">serial_put</span>(219u16);
+                escaped = 220u16;
+                <span class="tok-keyword">if</span> octet == 219u16 { escaped = 221u16; }
+            } <span class="tok-keyword">else</span> {
+                <span class="tok-method">serial_put</span>(octet);
+            }
+            <span class="tok-keyword">continue</span>;
+        }
+        <span class="tok-keyword">if</span> limit != 0u16 &amp;&amp; count == limit { <span class="tok-keyword">return</span>; }
+        <span class="tok-keyword">if</span> paused { <span class="tok-keyword">continue</span>; }
+        <span class="tok-keyword">let</span> now = <span class="tok-method">millis</span>();
+        <span class="tok-keyword">let</span> age = math.<a class="code-ref" href="../../../module-math.html#math.wrapping_sub" title="Subtract at the operand width, discarding any borrow."><span class="tok-method">wrapping_sub</span></a>(now, last);
+        <span class="tok-keyword">if</span> age &lt; period { <span class="tok-keyword">continue</span>; }
+        <span class="tok-keyword">if</span> age &gt;= period * 2u16 { flags = flags | 0x1000u16; }
+        last = math.<a class="code-ref" href="../../../module-math.html#math.wrapping_sub" title="Subtract at the operand width, discarding any borrow." tabindex="-1"><span class="tok-method">wrapping_sub</span></a>(now, age % period);
+
+        <span class="tok-keyword">let</span> start = <span class="tok-method">micros</span>();
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> a = 0u16;
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> b = 0u16;
+        <span class="tok-keyword">if</span> demo {
+            a = <span class="tok-method">triangle</span>(count);
+            b = <span class="tok-method">triangle</span>(count + 12u16);
+            flags = flags | 0x4000u16;
+        } <span class="tok-keyword">else</span> {
+            a = <span class="tok-method">analog_read</span>(<span class="tok-number">0</span>);
+            b = <span class="tok-method">analog_read</span>(<span class="tok-number">1</span>);
+        }
+        <span class="tok-keyword">let</span> duration = math.<a class="code-ref" href="../../../module-math.html#math.wrapping_sub" title="Subtract at the operand width, discarding any borrow." tabindex="-1"><span class="tok-method">wrapping_sub</span></a>(<span class="tok-method">micros</span>(), start);
+        <span class="tok-comment">// Six little-endian fields, then the wire module&#39;s big-endian CRC.</span>
+        <span class="tok-keyword">let</span> words = array[count, now, a, b, duration, period | flags];
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> crc = 65535u16;
+        <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">6</span> {
+            <span class="tok-keyword">let</span> low = words[i] &amp; 255u16;
+            <span class="tok-keyword">let</span> high = words[i] &gt;&gt; <span class="tok-number">8</span>;
+            frame[<span class="tok-number">2</span> * i] = low;
+            frame[<span class="tok-number">2</span> * i + <span class="tok-number">1</span>] = high;
+            crc = <span class="tok-method">checksum</span>(<span class="tok-method">checksum</span>(crc, low), high);
+        }
+        frame[<span class="tok-number">12</span>] = crc &gt;&gt; <span class="tok-number">8</span>;
+        frame[<span class="tok-number">13</span>] = crc &amp; 255u16;
+        count = math.<a class="code-ref" href="../../../module-math.html#math.wrapping_add" title="Add at the operand width."><span class="tok-method">wrapping_add</span></a>(count, 1u16);
+        flags = 0u16;
+        cursor = <span class="tok-number">0</span>;
+    }
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">cycle</span>() {
+    <span class="tok-keyword">if</span> !<span class="tok-method">digital_read</span>(<span class="tok-number">2</span>) {
+        <span class="tok-method">capture</span>(<span class="tok-number">true</span>, 256u16);
+        <span class="tok-keyword">loop</span> {}
+    }
+    <span class="tok-method">capture</span>(<span class="tok-number">false</span>, 0u16);
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../index.html">Contents</a>
+<a href="../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

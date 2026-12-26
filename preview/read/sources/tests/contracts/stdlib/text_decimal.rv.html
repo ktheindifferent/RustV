@@ -1,0 +1,423 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>tests/contracts/stdlib/text_decimal.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../../site.css">
+<link rel="stylesheet" href="../../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../../index.html">Contents</a><a href="../../../../reference.html">API</a>
+<a href="../../../../../index.html#source/tests/contracts/stdlib/text_decimal.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../../contract-tests.html#check-decimal-input-and-output">← Run contract tests</a></div><h1 class="read-file">tests/contracts/stdlib/text_decimal.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> <span class="tok-type">text</span> <span class="tok-keyword">as</span> t;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> math;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> test;
+
+<span class="tok-comment">// Exact reference for 2^shift times or divided by 10^power. Factor out</span>
+<span class="tok-comment">// powers of two, normalize the small ratio and divide one bit at a time.</span>
+<span class="tok-comment">// The largest denominator or numerator before normalization is 5^23.</span>
+<span class="tok-comment">// All generated results are normal and finite in their target format.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">decimal_power_bits</span>(<span class="tok-type">int</span> shift, <span class="tok-type">int</span> power, <span class="tok-type">bool</span> divide, <span class="tok-type">int</span> width) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> fives = <span class="tok-number">1</span>;
+    <span class="tok-keyword">for</span> _ <span class="tok-keyword">in</span> <span class="tok-number">0</span>..power { fives *= <span class="tok-number">5</span>; }
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> numerator = <span class="tok-keyword">if</span> divide { <span class="tok-number">1</span> } <span class="tok-keyword">else</span> { fives };
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> denominator = <span class="tok-keyword">if</span> divide { fives } <span class="tok-keyword">else</span> { <span class="tok-number">1</span> };
+    <span class="tok-keyword">let</span> bias = <span class="tok-keyword">if</span> width == <span class="tok-number">23</span> { <span class="tok-number">127</span> } <span class="tok-keyword">else</span> { <span class="tok-number">1023</span> };
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> exponent = <span class="tok-keyword">if</span> divide { bias+shift-power } <span class="tok-keyword">else</span> { bias+shift+power };
+    <span class="tok-keyword">while</span> numerator &lt; denominator { numerator *= <span class="tok-number">2</span>; exponent -= <span class="tok-number">1</span>; }
+    <span class="tok-keyword">while</span> numerator &gt;= <span class="tok-number">2</span>*denominator { denominator *= <span class="tok-number">2</span>; exponent += <span class="tok-number">1</span>; }
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> remainder = numerator-denominator;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> bits = exponent;
+    <span class="tok-keyword">for</span> _ <span class="tok-keyword">in</span> <span class="tok-number">0</span>..width {
+        bits *= <span class="tok-number">2</span>;
+        remainder *= <span class="tok-number">2</span>;
+        <span class="tok-keyword">if</span> remainder &gt;= denominator {
+            remainder -= denominator;
+            bits += <span class="tok-number">1</span>;
+        }
+    }
+    <span class="tok-keyword">let</span> twice = <span class="tok-number">2</span>*remainder;
+    <span class="tok-keyword">if</span> twice &gt; denominator || twice == denominator &amp;&amp; bits%<span class="tok-number">2</span> == <span class="tok-number">1</span> { bits += <span class="tok-number">1</span>; }
+    bits
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">decimal_check</span>(<span class="tok-type">text</span> digits, <span class="tok-type">int</span> width, <span class="tok-type">int</span> expected) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">if</span> width == <span class="tok-number">23</span> {
+        <span class="tok-keyword">let</span> <a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option."><span class="tok-method">some</span></a>(value) = t.<a class="code-ref" href="../../../../module-text.html#text.parse_f32" title="Parse decimal text directly to a finite f32, including optional sign and exponent."><span class="tok-method">parse_f32</span></a>(digits) <span class="tok-keyword">else</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type."><span class="tok-method">err</span></a>(<span class="tok-string">&quot;missing binary32&quot;</span>); };
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal."><span class="tok-method">equal</span></a>(math.<a class="code-ref" href="../../../../module-math.html#math.bits" title="Read the IEEE 754 bit pattern of a single-precision value as an unsigned integer."><span class="tok-method">bits</span></a>(value),expected);
+    } <span class="tok-keyword">else</span> {
+        <span class="tok-keyword">let</span> <a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(value) = t.<a class="code-ref" href="../../../../module-text.html#text.parse_f64" title="Parse a finite double, including scientific notation."><span class="tok-method">parse_f64</span></a>(digits) <span class="tok-keyword">else</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;missing binary64&quot;</span>); };
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(math.<a class="code-ref" href="../../../../module-math.html#math.bits64" title="Read all 64 bits of a double as an unsigned integer, preserving sign and exponent bits."><span class="tok-method">bits64</span></a>(value),expected);
+    }
+    <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>(())
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">test_text_compact_powers</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-method">trials</span>(|n| {
+        <span class="tok-keyword">let</span> negative = n%<span class="tok-number">2</span> == <span class="tok-number">1</span>;
+        <span class="tok-keyword">let</span> sign = <span class="tok-keyword">if</span> negative { <span class="tok-string">&quot;-&quot;</span> } <span class="tok-keyword">else</span> { <span class="tok-string">&quot;+&quot;</span> };
+        <span class="tok-keyword">let</span> tail = t.<a class="code-ref" href="../../../../module-text.html#text.repeat" title="Concatenate count copies of the entire string."><span class="tok-method">repeat</span></a>(<span class="tok-string">&quot;0&quot;</span>,<span class="tok-method">draw</span>(n,<span class="tok-number">0</span>)%<span class="tok-number">48</span>);
+        <span class="tok-keyword">for</span> width <span class="tok-keyword">in</span> [<span class="tok-number">23</span>,<span class="tok-number">52</span>] {
+            <span class="tok-keyword">let</span> small = width == <span class="tok-number">23</span>;
+            <span class="tok-keyword">let</span> shifts = <span class="tok-keyword">if</span> small { [<span class="tok-number">0</span>,<span class="tok-number">1</span>,<span class="tok-number">19</span>,<span class="tok-number">22</span>,<span class="tok-number">23</span>,<span class="tok-number">24</span>,<span class="tok-number">25</span>,<span class="tok-number">31</span>] } <span class="tok-keyword">else</span> { [<span class="tok-number">0</span>,<span class="tok-number">1</span>,<span class="tok-number">45</span>,<span class="tok-number">49</span>,<span class="tok-number">50</span>,<span class="tok-number">53</span>,<span class="tok-number">59</span>,<span class="tok-number">61</span>,<span class="tok-number">63</span>] };
+            <span class="tok-keyword">let</span> powers = <span class="tok-keyword">if</span> small { [<span class="tok-number">0</span>,<span class="tok-number">1</span>,<span class="tok-number">9</span>,<span class="tok-number">10</span>,<span class="tok-number">11</span>,n%<span class="tok-number">12</span>] } <span class="tok-keyword">else</span> { [<span class="tok-number">0</span>,<span class="tok-number">1</span>,<span class="tok-number">17</span>,<span class="tok-number">18</span>,<span class="tok-number">19</span>,<span class="tok-number">21</span>,<span class="tok-number">22</span>,<span class="tok-number">23</span>,n%<span class="tok-number">24</span>] };
+            <span class="tok-keyword">let</span> shift = shifts[<span class="tok-method">draw</span>(n,<span class="tok-number">1</span>)%<a class="code-ref" href="../../../../module-core.html#list_len" title="Count the elements of a list in constant time."><span class="tok-method">list_len</span></a>(shifts)];
+            <span class="tok-keyword">let</span> power = powers[<span class="tok-method">draw</span>(n,<span class="tok-number">2</span>)%<a class="code-ref" href="../../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(powers)];
+            <span class="tok-keyword">let</span> mask = <span class="tok-keyword">if</span> negative { <span class="tok-number">1</span> &lt;&lt; (<span class="tok-keyword">if</span> small { <span class="tok-number">31</span> } <span class="tok-keyword">else</span> { <span class="tok-number">63</span> }) } <span class="tok-keyword">else</span> { <span class="tok-number">0</span> };
+            <span class="tok-keyword">let</span> word = <a class="code-ref" href="../../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding."><span class="tok-method">int_text</span></a>(<span class="tok-number">1</span> &lt;&lt; shift);
+            <span class="tok-keyword">for</span> divide <span class="tok-keyword">in</span> [<span class="tok-number">true</span>,<span class="tok-number">false</span>] {
+                <span class="tok-keyword">let</span> e = (<span class="tok-keyword">if</span> divide { <span class="tok-string">&quot;e-&quot;</span> } <span class="tok-keyword">else</span> { <span class="tok-string">&quot;E+&quot;</span> }) + <a class="code-ref" href="../../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding." tabindex="-1"><span class="tok-method">int_text</span></a>(power);
+                <span class="tok-keyword">let</span> bits = <span class="tok-method">decimal_power_bits</span>(shift,power,divide,width) | mask;
+                <span class="tok-method">decimal_check</span>(sign+word+e,width,bits)?;
+                <span class="tok-method">decimal_check</span>(sign+<span class="tok-string">&quot;000&quot;</span>+word+<span class="tok-string">&quot;.&quot;</span>+tail+<span class="tok-string">&quot;0&quot;</span>+e,width,bits)?;
+            }
+        }
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+    })
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">test_text_decimal_retained_digits</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-method">trials</span>(|n| {
+        <span class="tok-keyword">let</span> negative = n &amp; <span class="tok-number">1</span> != <span class="tok-number">0</span>;
+        <span class="tok-keyword">let</span> sign = <span class="tok-keyword">if</span> negative { <span class="tok-string">&quot;-&quot;</span> } <span class="tok-keyword">else</span> { <span class="tok-string">&quot;&quot;</span> };
+        <span class="tok-keyword">let</span> lengths = [<span class="tok-number">0</span>,<span class="tok-number">1</span>,<span class="tok-number">10</span>,<span class="tok-number">11</span>,<span class="tok-number">12</span>,<span class="tok-number">18</span>,<span class="tok-number">19</span>,<span class="tok-number">20</span>,<span class="tok-number">64</span>,<span class="tok-number">779</span>,<span class="tok-number">780</span>,<span class="tok-number">781</span>,<span class="tok-number">1024</span>];
+        <span class="tok-keyword">let</span> size = lengths[<span class="tok-method">draw</span>(n,<span class="tok-number">1</span>)%<a class="code-ref" href="../../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(lengths)];
+        <span class="tok-keyword">let</span> zeros = t.<a class="code-ref" href="../../../../module-text.html#text.repeat" title="Concatenate count copies of the entire string." tabindex="-1"><span class="tok-method">repeat</span></a>(<span class="tok-string">&quot;0&quot;</span>,size);
+        <span class="tok-comment">// In the binade starting at 2^63 one binary64 unit is 2048.</span>
+        <span class="tok-comment">// These midpoints all have exactly 19 decimal digits. At 2^25</span>
+        <span class="tok-comment">// the binary32 unit is four and the midpoints have eight digits.</span>
+        <span class="tok-keyword">for</span> width <span class="tok-keyword">in</span> [<span class="tok-number">23</span>,<span class="tok-number">52</span>] {
+            <span class="tok-keyword">let</span> small = width == <span class="tok-number">23</span>;
+            <span class="tok-keyword">let</span> base = <span class="tok-keyword">if</span> small { <span class="tok-number">1</span> &lt;&lt; <span class="tok-number">25</span> } <span class="tok-keyword">else</span> { <span class="tok-number">1</span> &lt;&lt; <span class="tok-number">63</span> };
+            <span class="tok-keyword">let</span> <span class="tok-type">unit</span> = <span class="tok-keyword">if</span> small { <span class="tok-number">4</span> } <span class="tok-keyword">else</span> { <span class="tok-number">2048</span> };
+            <span class="tok-keyword">let</span> steps = <span class="tok-method">draw</span>(n,<span class="tok-number">2</span>) % (<span class="tok-keyword">if</span> small { <span class="tok-number">1</span> &lt;&lt; <span class="tok-number">22</span> } <span class="tok-keyword">else</span> { <span class="tok-number">1</span> &lt;&lt; <span class="tok-number">48</span> });
+            <span class="tok-keyword">let</span> midpoint = base+steps*<span class="tok-type">unit</span>+<span class="tok-type">unit</span>/<span class="tok-number">2</span>;
+            <span class="tok-keyword">let</span> sign_bit = <span class="tok-keyword">if</span> small { <span class="tok-number">31</span> } <span class="tok-keyword">else</span> { <span class="tok-number">63</span> };
+            <span class="tok-keyword">let</span> initial = <span class="tok-keyword">if</span> small { <span class="tok-number">0x4c000000</span> } <span class="tok-keyword">else</span> { <span class="tok-number">0x43e0000000000000</span> };
+            <span class="tok-keyword">let</span> lower = (initial+steps) | (<span class="tok-keyword">if</span> negative { <span class="tok-number">1</span> &lt;&lt; sign_bit } <span class="tok-keyword">else</span> { <span class="tok-number">0</span> });
+            <span class="tok-keyword">let</span> even = lower+steps%<span class="tok-number">2</span>;
+            <span class="tok-keyword">let</span> exact = sign+<a class="code-ref" href="../../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding." tabindex="-1"><span class="tok-method">int_text</span></a>(midpoint);
+            <span class="tok-method">decimal_check</span>(sign+<a class="code-ref" href="../../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding." tabindex="-1"><span class="tok-method">int_text</span></a>(midpoint-<span class="tok-number">1</span>),width,lower)?;
+            <span class="tok-method">decimal_check</span>(exact,width,even)?;
+            <span class="tok-method">decimal_check</span>(sign+<a class="code-ref" href="../../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding." tabindex="-1"><span class="tok-method">int_text</span></a>(midpoint+<span class="tok-number">1</span>),width,lower+<span class="tok-number">1</span>)?;
+            <span class="tok-method">decimal_check</span>(exact+zeros+<span class="tok-string">&quot;e-&quot;</span>+<a class="code-ref" href="../../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding." tabindex="-1"><span class="tok-method">int_text</span></a>(size),width,even)?;
+            <span class="tok-method">decimal_check</span>(exact+<span class="tok-string">&quot;.&quot;</span>+zeros+<span class="tok-string">&quot;1&quot;</span>,width,lower+<span class="tok-number">1</span>)?;
+        }
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+    })
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">test_text_decimal_extreme_exponents</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-method">trials</span>(|n| {
+        <span class="tok-keyword">let</span> negative = n%<span class="tok-number">2</span> == <span class="tok-number">1</span>;
+        <span class="tok-keyword">let</span> sign = <span class="tok-keyword">if</span> negative { <span class="tok-string">&quot;-&quot;</span> } <span class="tok-keyword">else</span> { <span class="tok-string">&quot;+&quot;</span> };
+        <span class="tok-keyword">let</span> single = <span class="tok-keyword">if</span> negative { <span class="tok-number">1</span> &lt;&lt; <span class="tok-number">31</span> } <span class="tok-keyword">else</span> { <span class="tok-number">0</span> };
+        <span class="tok-keyword">let</span> double = <span class="tok-keyword">if</span> negative { <span class="tok-number">1</span> &lt;&lt; <span class="tok-number">63</span> } <span class="tok-keyword">else</span> { <span class="tok-number">0</span> };
+        <span class="tok-keyword">let</span> places = <span class="tok-number">4</span> + <span class="tok-method">draw</span>(n,<span class="tok-number">1</span>)%<span class="tok-number">80</span>;
+        <span class="tok-keyword">let</span> huge = t.<a class="code-ref" href="../../../../module-text.html#text.repeat" title="Concatenate count copies of the entire string." tabindex="-1"><span class="tok-method">repeat</span></a>(<span class="tok-string">&quot;9&quot;</span>,places);
+        <span class="tok-keyword">let</span> tiny = sign + <a class="code-ref" href="../../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding." tabindex="-1"><span class="tok-method">int_text</span></a>(<span class="tok-number">1</span>+n%<span class="tok-number">100000</span>) + <span class="tok-string">&quot;e-&quot;</span> + huge;
+        <span class="tok-keyword">let</span> zero = sign + <span class="tok-string">&quot;0.000E+&quot;</span> + huge;
+        <span class="tok-keyword">let</span> overflow = sign + <span class="tok-string">&quot;1e+&quot;</span> + huge;
+        <span class="tok-keyword">for</span> digits <span class="tok-keyword">in</span> [tiny,zero] {
+            <span class="tok-method">decimal_check</span>(digits,<span class="tok-number">23</span>,single)?;
+            <span class="tok-method">decimal_check</span>(digits,<span class="tok-number">52</span>,double)?;
+        }
+        <span class="tok-comment">// A large exponent can saturate the magnitude calculation but</span>
+        <span class="tok-comment">// the parser still has to validate the rest of the field.</span>
+        <span class="tok-keyword">let</span> suffixes = [<span class="tok-string">&quot;\0&quot;</span>,<span class="tok-string">&quot;e1&quot;</span>,<span class="tok-string">&quot;.0&quot;</span>,<span class="tok-string">&quot;−1&quot;</span>,<span class="tok-string">&quot;_0&quot;</span>,<span class="tok-string">&quot; &quot;</span>,<span class="tok-string">&quot;٣&quot;</span>,<span class="tok-string">&quot;!&quot;</span>];
+        <span class="tok-keyword">let</span> end = suffixes[<span class="tok-method">draw</span>(n,<span class="tok-number">2</span>)%<a class="code-ref" href="../../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(suffixes)];
+        <span class="tok-keyword">for</span> invalid <span class="tok-keyword">in</span> [overflow,tiny+end,zero+end,sign,sign+<span class="tok-string">&quot;.e1&quot;</span>,sign+<span class="tok-string">&quot;NaN&quot;</span>,
+                        sign+<span class="tok-string">&quot;iNf&quot;</span>,sign+<span class="tok-string">&quot;InFiNiTy&quot;</span>,sign+<span class="tok-string">&quot;N/A&quot;</span>,sign+<span class="tok-string">&quot;Infinity!&quot;</span>] {
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(t.<a class="code-ref" href="../../../../module-text.html#text.parse_f32" title="Parse decimal text directly to a finite f32, including optional sign and exponent." tabindex="-1"><span class="tok-method">parse_f32</span></a>(invalid),<a class="code-ref" href="../../../../module-core.html#none" title="Construct an empty option."><span class="tok-method">none</span></a>());
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(t.<a class="code-ref" href="../../../../module-text.html#text.parse_f64" title="Parse a finite double, including scientific notation." tabindex="-1"><span class="tok-method">parse_f64</span></a>(invalid),<a class="code-ref" href="../../../../module-core.html#none" title="Construct an empty option." tabindex="-1"><span class="tok-method">none</span></a>());
+        }
+        <span class="tok-comment">// Both a short mantissa and a coefficient longer than one</span>
+        <span class="tok-comment">// machine word can overflow at the last accepted exponent.</span>
+        <span class="tok-keyword">let</span> lead = <a class="code-ref" href="../../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding." tabindex="-1"><span class="tok-method">int_text</span></a>(<span class="tok-number">4</span>+n%<span class="tok-number">6</span>);
+        <span class="tok-keyword">for</span> digits <span class="tok-keyword">in</span> [lead,lead+<span class="tok-string">&quot;.&quot;</span>+t.<a class="code-ref" href="../../../../module-text.html#text.repeat" title="Concatenate count copies of the entire string." tabindex="-1"><span class="tok-method">repeat</span></a>(<span class="tok-string">&quot;0&quot;</span>,<span class="tok-number">19</span>+n%<span class="tok-number">700</span>)+<span class="tok-string">&quot;1&quot;</span>] {
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(t.<a class="code-ref" href="../../../../module-text.html#text.parse_f32" title="Parse decimal text directly to a finite f32, including optional sign and exponent." tabindex="-1"><span class="tok-method">parse_f32</span></a>(sign+digits+<span class="tok-string">&quot;e38&quot;</span>),<a class="code-ref" href="../../../../module-core.html#none" title="Construct an empty option." tabindex="-1"><span class="tok-method">none</span></a>());
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(t.<a class="code-ref" href="../../../../module-text.html#text.parse_f64" title="Parse a finite double, including scientific notation." tabindex="-1"><span class="tok-method">parse_f64</span></a>(sign+digits+<span class="tok-string">&quot;e308&quot;</span>),<a class="code-ref" href="../../../../module-core.html#none" title="Construct an empty option." tabindex="-1"><span class="tok-method">none</span></a>());
+        }
+        <span class="tok-method">decimal_check</span>(sign+<span class="tok-string">&quot;7e-46&quot;</span>,<span class="tok-number">23</span>,single)?;
+        <span class="tok-method">decimal_check</span>(sign+<span class="tok-string">&quot;8e-46&quot;</span>,<span class="tok-number">23</span>,single+<span class="tok-number">1</span>)?;
+        <span class="tok-comment">// Keep all 19 significant digits at the subnormal boundary.</span>
+        <span class="tok-keyword">let</span> low_tail = <a class="code-ref" href="../../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding." tabindex="-1"><span class="tok-method">int_text</span></a>(<span class="tok-number">1</span>+<span class="tok-number">2</span>*(n%<span class="tok-number">5</span>));
+        <span class="tok-method">decimal_check</span>(sign+<span class="tok-string">&quot;2&quot;</span>+t.<a class="code-ref" href="../../../../module-text.html#text.repeat" title="Concatenate count copies of the entire string." tabindex="-1"><span class="tok-method">repeat</span></a>(<span class="tok-string">&quot;0&quot;</span>,<span class="tok-number">17</span>)+low_tail+<span class="tok-string">&quot;e-342&quot;</span>,<span class="tok-number">52</span>,double)?;
+        <span class="tok-method">decimal_check</span>(sign+<span class="tok-string">&quot;3&quot;</span>+t.<a class="code-ref" href="../../../../module-text.html#text.repeat" title="Concatenate count copies of the entire string." tabindex="-1"><span class="tok-method">repeat</span></a>(<span class="tok-string">&quot;0&quot;</span>,<span class="tok-number">17</span>)+low_tail+<span class="tok-string">&quot;e-342&quot;</span>,<span class="tok-number">52</span>,double+<span class="tok-number">1</span>)?;
+        <span class="tok-method">decimal_check</span>(sign+<span class="tok-string">&quot;2e-324&quot;</span>,<span class="tok-number">52</span>,double)?;
+        <span class="tok-method">decimal_check</span>(sign+<span class="tok-string">&quot;3e-324&quot;</span>,<span class="tok-number">52</span>,double+<span class="tok-number">1</span>)?;
+        <span class="tok-method">decimal_check</span>(sign+<span class="tok-string">&quot;3.4028235e38&quot;</span>,<span class="tok-number">23</span>,single+<span class="tok-number">0x7f7fffff</span>)?;
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(t.<a class="code-ref" href="../../../../module-text.html#text.parse_f32" title="Parse decimal text directly to a finite f32, including optional sign and exponent." tabindex="-1"><span class="tok-method">parse_f32</span></a>(sign+<span class="tok-string">&quot;3.4028236e38&quot;</span>),<a class="code-ref" href="../../../../module-core.html#none" title="Construct an empty option." tabindex="-1"><span class="tok-method">none</span></a>());
+        <span class="tok-method">decimal_check</span>(sign+<span class="tok-string">&quot;1.7976931348623157e308&quot;</span>,<span class="tok-number">52</span>,double+<span class="tok-number">0x7fefffffffffffff</span>)?;
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(t.<a class="code-ref" href="../../../../module-text.html#text.parse_f64" title="Parse a finite double, including scientific notation." tabindex="-1"><span class="tok-method">parse_f64</span></a>(sign+<span class="tok-string">&quot;1.7976931348623159e308&quot;</span>),<a class="code-ref" href="../../../../module-core.html#none" title="Construct an empty option." tabindex="-1"><span class="tok-method">none</span></a>());
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+    })
+}
+
+<span class="tok-comment">// Expand an exact dyadic fraction as decimal digits. A denominator of</span>
+<span class="tok-comment">// 2^k becomes 10^k by multiplying the numerator by 5^k. The reference</span>
+<span class="tok-comment">// works on groups of eight digits and uses no floating point operations.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">decimal_coefficient</span>(<span class="tok-keyword">mut</span> <span class="tok-type">int</span> value, <span class="tok-type">bool</span> fractional, <span class="tok-keyword">mut</span> <span class="tok-type">int</span> power) -&gt; <span class="tok-type">text</span> {
+    <span class="tok-keyword">let</span> base = <span class="tok-number">100000000</span>;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> groups = [value%base];
+    value /= base;
+    <span class="tok-keyword">while</span> value != <span class="tok-number">0</span> {
+        <a class="code-ref" href="../../../../module-core.html#push" title="Add one element at the end of a mutable list."><span class="tok-method">push</span></a>(groups,value%base);
+        value /= base;
+    }
+    <span class="tok-keyword">let</span> radix = <span class="tok-keyword">if</span> fractional { <span class="tok-number">5</span> } <span class="tok-keyword">else</span> { <span class="tok-number">2</span> };
+    <span class="tok-keyword">while</span> power != <span class="tok-number">0</span> {
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> factor = <span class="tok-number">1</span>;
+        <span class="tok-keyword">while</span> power != <span class="tok-number">0</span> &amp;&amp; factor &lt; <span class="tok-number">1000000000</span> {
+            factor *= radix;
+            power -= <span class="tok-number">1</span>;
+        }
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> carry = <span class="tok-number">0</span>;
+        <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-method">list_len</span>(groups) {
+            <span class="tok-keyword">let</span> product = groups[i]*factor+carry;
+            groups[i] = product%base;
+            carry = product/base;
+        }
+        <span class="tok-keyword">while</span> carry != <span class="tok-number">0</span> {
+            <a class="code-ref" href="../../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(groups,carry%base);
+            carry /= base;
+        }
+    }
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> i = <a class="code-ref" href="../../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(groups)-<span class="tok-number">1</span>;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> digits = <a class="code-ref" href="../../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding." tabindex="-1"><span class="tok-method">int_text</span></a>(groups[i]);
+    <span class="tok-keyword">while</span> i != <span class="tok-number">0</span> {
+        i -= <span class="tok-number">1</span>;
+        <span class="tok-keyword">let</span> word = <a class="code-ref" href="../../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding." tabindex="-1"><span class="tok-method">int_text</span></a>(groups[i]);
+        digits += t.<a class="code-ref" href="../../../../module-text.html#text.repeat" title="Concatenate count copies of the entire string." tabindex="-1"><span class="tok-method">repeat</span></a>(<span class="tok-string">&quot;0&quot;</span>,<span class="tok-number">8</span>-t.<a class="code-ref" href="../../../../module-text.html#text.byte_len" title="Return the size of the UTF-8 encoding in bytes."><span class="tok-method">byte_len</span></a>(word))+word;
+    }
+    digits
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">test_text_decimal_exponent_range</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-method">trials</span>(|n| {
+        <span class="tok-keyword">let</span> negative = n &amp; <span class="tok-number">1</span> != <span class="tok-number">0</span>;
+        <span class="tok-keyword">let</span> sign = <span class="tok-keyword">if</span> negative { <span class="tok-string">&quot;-&quot;</span> } <span class="tok-keyword">else</span> { <span class="tok-string">&quot;&quot;</span> };
+        <span class="tok-keyword">for</span> width <span class="tok-keyword">in</span> [<span class="tok-number">23</span>,<span class="tok-number">52</span>] {
+            <span class="tok-keyword">let</span> small = width == <span class="tok-number">23</span>;
+            <span class="tok-keyword">let</span> bias = <span class="tok-keyword">if</span> small { <span class="tok-number">127</span> } <span class="tok-keyword">else</span> { <span class="tok-number">1023</span> };
+            <span class="tok-keyword">let</span> hidden = <span class="tok-number">1</span> &lt;&lt; width;
+            <span class="tok-keyword">let</span> last = <span class="tok-number">2</span>*bias;
+            <span class="tok-keyword">let</span> highest = n == <span class="tok-type">MAX_INT</span> || n == <span class="tok-type">MAX_INT</span>-<span class="tok-number">1</span>;
+            <span class="tok-keyword">let</span> field = <span class="tok-keyword">if</span> highest { last } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> n &lt; <span class="tok-number">4</span> { n/<span class="tok-number">2</span> } <span class="tok-keyword">else</span> { <span class="tok-method">draw</span>(n,width)%(last+<span class="tok-number">1</span>) };
+            <span class="tok-keyword">let</span> tail = <span class="tok-keyword">if</span> highest || n == <span class="tok-number">1</span> { hidden-<span class="tok-number">1</span> } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> n == <span class="tok-number">0</span> { <span class="tok-number">0</span> }
+                <span class="tok-keyword">else</span> { <span class="tok-method">draw</span>(n,width+<span class="tok-number">1</span>)%hidden };
+            <span class="tok-keyword">let</span> mantissa = <span class="tok-keyword">if</span> field == <span class="tok-number">0</span> { tail } <span class="tok-keyword">else</span> { hidden+tail };
+            <span class="tok-keyword">let</span> exponent = <span class="tok-keyword">if</span> field == <span class="tok-number">0</span> { <span class="tok-number">1</span> } <span class="tok-keyword">else</span> { field };
+            <span class="tok-keyword">let</span> mask = <span class="tok-keyword">if</span> negative { <span class="tok-number">1</span> &lt;&lt; (<span class="tok-keyword">if</span> small { <span class="tok-number">31</span> } <span class="tok-keyword">else</span> { <span class="tok-number">63</span> }) } <span class="tok-keyword">else</span> { <span class="tok-number">0</span> };
+            <span class="tok-keyword">let</span> lower = mask | (field &lt;&lt; width) | tail;
+            <span class="tok-keyword">let</span> midpoint = n%<span class="tok-number">3</span> == <span class="tok-number">0</span> || highest;
+            <span class="tok-keyword">let</span> units = <span class="tok-number">2</span>*mantissa + <span class="tok-keyword">if</span> midpoint { <span class="tok-number">1</span> } <span class="tok-keyword">else</span> { <span class="tok-number">0</span> };
+            <span class="tok-keyword">let</span> point = bias+width+<span class="tok-number">1</span>;
+            <span class="tok-keyword">let</span> fractional = point &gt; exponent;
+            <span class="tok-keyword">let</span> power = <span class="tok-keyword">if</span> fractional { point-exponent } <span class="tok-keyword">else</span> { exponent-point };
+            <span class="tok-keyword">let</span> digits = <span class="tok-method">decimal_coefficient</span>(units,fractional,power);
+            <span class="tok-keyword">let</span> places = <span class="tok-keyword">if</span> fractional { power } <span class="tok-keyword">else</span> { <span class="tok-number">0</span> };
+            <span class="tok-keyword">let</span> scale = <span class="tok-string">&quot;e-&quot;</span> + <a class="code-ref" href="../../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding." tabindex="-1"><span class="tok-method">int_text</span></a>(places);
+            <span class="tok-keyword">if</span> midpoint {
+                <span class="tok-comment">// One more digit above the exact halfway value must</span>
+                <span class="tok-comment">// round up, including at the first subnormal and overflow.</span>
+                <span class="tok-keyword">let</span> exact = sign+digits+scale;
+                <span class="tok-keyword">let</span> above = sign+digits+<span class="tok-string">&quot;.1&quot;</span>+scale;
+                <span class="tok-keyword">if</span> field == last &amp;&amp; tail == hidden-<span class="tok-number">1</span> {
+                    <span class="tok-keyword">for</span> value <span class="tok-keyword">in</span> [exact,above] {
+                        <span class="tok-keyword">if</span> small { test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(t.<a class="code-ref" href="../../../../module-text.html#text.parse_f32" title="Parse decimal text directly to a finite f32, including optional sign and exponent." tabindex="-1"><span class="tok-method">parse_f32</span></a>(value),<a class="code-ref" href="../../../../module-core.html#none" title="Construct an empty option." tabindex="-1"><span class="tok-method">none</span></a>()); }
+                        <span class="tok-keyword">else</span> { test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(t.<a class="code-ref" href="../../../../module-text.html#text.parse_f64" title="Parse a finite double, including scientific notation." tabindex="-1"><span class="tok-method">parse_f64</span></a>(value),<a class="code-ref" href="../../../../module-core.html#none" title="Construct an empty option." tabindex="-1"><span class="tok-method">none</span></a>()); }
+                    }
+                } <span class="tok-keyword">else</span> {
+                    <span class="tok-method">decimal_check</span>(exact,width,lower+tail%<span class="tok-number">2</span>)?;
+                    <span class="tok-method">decimal_check</span>(above,width,lower+<span class="tok-number">1</span>)?;
+                }
+            } <span class="tok-keyword">else</span> {
+                <span class="tok-comment">// Truncating a nonzero binary value to 19 significant</span>
+                <span class="tok-comment">// decimal digits has relative error below 10^-18, well</span>
+                <span class="tok-comment">// inside half a unit at either destination precision.</span>
+                <span class="tok-keyword">let</span> length = t.<a class="code-ref" href="../../../../module-text.html#text.byte_len" title="Return the size of the UTF-8 encoding in bytes." tabindex="-1"><span class="tok-method">byte_len</span></a>(digits);
+                <span class="tok-keyword">let</span> prefix = (digits+t.<a class="code-ref" href="../../../../module-text.html#text.repeat" title="Concatenate count copies of the entire string." tabindex="-1"><span class="tok-method">repeat</span></a>(<span class="tok-string">&quot;0&quot;</span>,<span class="tok-number">19</span>))[..<span class="tok-number">19</span>];
+                <span class="tok-keyword">let</span> shift = places+<span class="tok-number">19</span>;
+                <span class="tok-keyword">let</span> e = <span class="tok-keyword">if</span> shift &gt; length { <span class="tok-string">&quot;e-&quot;</span>+<a class="code-ref" href="../../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding." tabindex="-1"><span class="tok-method">int_text</span></a>(shift-length) } <span class="tok-keyword">else</span> { <span class="tok-string">&quot;e+&quot;</span>+<a class="code-ref" href="../../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding." tabindex="-1"><span class="tok-method">int_text</span></a>(length-shift) };
+                <span class="tok-method">decimal_check</span>(sign+prefix+e,width,lower)?;
+                <span class="tok-method">decimal_check</span>(sign+digits+scale,width,lower)?;
+            }
+        }
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+    })
+}
+
+<span class="tok-comment">// Compare all discarded digits to the halfway string. Increment the</span>
+<span class="tok-comment">// retained decimal characters directly, including a carry through 9s.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">rounded_characters</span>(<span class="tok-type">text</span> digits, <span class="tok-type">int</span> drop) -&gt; <span class="tok-type">text</span> {
+    <span class="tok-keyword">let</span> size = t.<a class="code-ref" href="../../../../module-text.html#text.byte_len" title="Return the size of the UTF-8 encoding in bytes." tabindex="-1"><span class="tok-method">byte_len</span></a>(digits);
+    <span class="tok-keyword">if</span> drop == <span class="tok-number">0</span> { <span class="tok-keyword">return</span> digits; }
+    <span class="tok-keyword">if</span> drop &gt; size { <span class="tok-keyword">return</span> <span class="tok-string">&quot;0&quot;</span>; }
+    <span class="tok-keyword">let</span> keep = size-drop;
+    <span class="tok-keyword">let</span> head = <span class="tok-keyword">if</span> keep == <span class="tok-number">0</span> { <span class="tok-string">&quot;0&quot;</span> } <span class="tok-keyword">else</span> { digits[..keep] };
+    <span class="tok-keyword">let</span> rest = digits[keep..];
+    <span class="tok-keyword">let</span> half = <span class="tok-string">&quot;5&quot;</span>+t.<a class="code-ref" href="../../../../module-text.html#text.repeat" title="Concatenate count copies of the entire string." tabindex="-1"><span class="tok-method">repeat</span></a>(<span class="tok-string">&quot;0&quot;</span>,drop-<span class="tok-number">1</span>);
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> i = t.<a class="code-ref" href="../../../../module-text.html#text.byte_len" title="Return the size of the UTF-8 encoding in bytes." tabindex="-1"><span class="tok-method">byte_len</span></a>(head);
+    <span class="tok-keyword">if</span> rest &lt; half || (rest == half &amp;&amp; <a class="code-ref" href="../../../../module-core.html#text_byte_at" title="Read one byte from the UTF-8 representation of text."><span class="tok-method">text_byte_at</span></a>(head,i-<span class="tok-number">1</span>)%<span class="tok-number">2</span> == <span class="tok-number">0</span>) { <span class="tok-keyword">return</span> head; }
+    <span class="tok-keyword">while</span> i &gt; <span class="tok-number">0</span> &amp;&amp; <a class="code-ref" href="../../../../module-core.html#text_byte_at" title="Read one byte from the UTF-8 representation of text." tabindex="-1"><span class="tok-method">text_byte_at</span></a>(head,i-<span class="tok-number">1</span>) == <span class="tok-number">57</span> { i -= <span class="tok-number">1</span>; }
+    <span class="tok-keyword">if</span> i == <span class="tok-number">0</span> { <span class="tok-keyword">return</span> <span class="tok-string">&quot;1&quot;</span>+t.<a class="code-ref" href="../../../../module-text.html#text.repeat" title="Concatenate count copies of the entire string." tabindex="-1"><span class="tok-method">repeat</span></a>(<span class="tok-string">&quot;0&quot;</span>,t.<a class="code-ref" href="../../../../module-text.html#text.byte_len" title="Return the size of the UTF-8 encoding in bytes." tabindex="-1"><span class="tok-method">byte_len</span></a>(head)); }
+    head[..i-<span class="tok-number">1</span>]+<a class="code-ref" href="../../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding." tabindex="-1"><span class="tok-method">int_text</span></a>(<a class="code-ref" href="../../../../module-core.html#text_byte_at" title="Read one byte from the UTF-8 representation of text." tabindex="-1"><span class="tok-method">text_byte_at</span></a>(head,i-<span class="tok-number">1</span>)-<span class="tok-number">47</span>)+t.<a class="code-ref" href="../../../../module-text.html#text.repeat" title="Concatenate count copies of the entire string." tabindex="-1"><span class="tok-method">repeat</span></a>(<span class="tok-string">&quot;0&quot;</span>,t.<a class="code-ref" href="../../../../module-text.html#text.byte_len" title="Return the size of the UTF-8 encoding in bytes." tabindex="-1"><span class="tok-method">byte_len</span></a>(head)-i)
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">place_decimal_point</span>(<span class="tok-type">text</span> digits, <span class="tok-type">int</span> places) -&gt; <span class="tok-type">text</span> {
+    <span class="tok-keyword">if</span> places == <span class="tok-number">0</span> { <span class="tok-keyword">return</span> digits; }
+    <span class="tok-keyword">let</span> size = t.<a class="code-ref" href="../../../../module-text.html#text.byte_len" title="Return the size of the UTF-8 encoding in bytes." tabindex="-1"><span class="tok-method">byte_len</span></a>(digits);
+    <span class="tok-keyword">let</span> pad = <span class="tok-keyword">if</span> size &gt; places { <span class="tok-string">&quot;&quot;</span> } <span class="tok-keyword">else</span> { t.<a class="code-ref" href="../../../../module-text.html#text.repeat" title="Concatenate count copies of the entire string." tabindex="-1"><span class="tok-method">repeat</span></a>(<span class="tok-string">&quot;0&quot;</span>,places+<span class="tok-number">1</span>-size) };
+    <span class="tok-keyword">let</span> whole = pad+digits;
+    <span class="tok-keyword">let</span> point = t.<a class="code-ref" href="../../../../module-text.html#text.byte_len" title="Return the size of the UTF-8 encoding in bytes." tabindex="-1"><span class="tok-method">byte_len</span></a>(whole)-places;
+    whole[..point]+<span class="tok-string">&quot;.&quot;</span>+whole[point..]
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">test_text_decimal_precision</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-method">trials</span>(|n| {
+        <span class="tok-comment">// Include signed zeros, powers of two, halfway cases and the</span>
+        <span class="tok-comment">// largest normal and subnormal magnitudes alongside random bits.</span>
+        <span class="tok-keyword">let</span> edges = [<span class="tok-number">0</span>,<span class="tok-number">1</span>,<span class="tok-number">0xfffffffffffff</span>,<span class="tok-number">0x10000000000000</span>,<span class="tok-number">0x7fefffffffffffff</span>,
+                     <span class="tok-number">0x4023000000000000</span>,<span class="tok-number">0x3fc0000000000000</span>,<span class="tok-number">0x3fd8000000000000</span>,
+                     <span class="tok-number">0x41cdcd64ffc00000</span>,<span class="tok-number">0x41cdcd64ffbfffff</span>,<span class="tok-number">0x41cdcd64ffc00001</span>,
+                     <span class="tok-number">0x420bf08eb0000000</span>,<span class="tok-number">0x420bf08eb0000001</span>,<span class="tok-number">0x420bf08eafffffff</span>];
+        <span class="tok-keyword">let</span> magnitude = <span class="tok-keyword">if</span> n%<span class="tok-number">3</span> == <span class="tok-number">0</span> { edges[<span class="tok-method">draw</span>(n,<span class="tok-number">0</span>)%<a class="code-ref" href="../../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(edges)] }
+            <span class="tok-keyword">else</span> { <span class="tok-method">draw</span>(n,<span class="tok-number">1</span>)%<span class="tok-number">0x7ff0000000000000</span> };
+        <span class="tok-keyword">let</span> sign = <span class="tok-keyword">if</span> n &amp; <span class="tok-number">1</span> == <span class="tok-number">1</span> { <span class="tok-string">&quot;-&quot;</span> } <span class="tok-keyword">else</span> { <span class="tok-string">&quot;&quot;</span> };
+        <span class="tok-keyword">let</span> bits = magnitude | ((n &amp; <span class="tok-number">1</span>) &lt;&lt; <span class="tok-number">63</span>);
+        <span class="tok-keyword">let</span> value = math.<a class="code-ref" href="../../../../module-math.html#math.from_bits64" title="Reconstruct an f64 from its 64-bit IEEE 754 representation."><span class="tok-method">from_bits64</span></a>(bits);
+        <span class="tok-keyword">let</span> field = magnitude &gt;&gt; <span class="tok-number">52</span>;
+        <span class="tok-keyword">let</span> mantissa = <span class="tok-keyword">if</span> field == <span class="tok-number">0</span> { magnitude } <span class="tok-keyword">else</span> { (<span class="tok-number">1</span> &lt;&lt; <span class="tok-number">52</span>) | (magnitude &amp; <span class="tok-number">0xfffffffffffff</span>) };
+        <span class="tok-keyword">let</span> e = <span class="tok-keyword">if</span> field == <span class="tok-number">0</span> { <span class="tok-number">1</span> } <span class="tok-keyword">else</span> { field };
+        <span class="tok-keyword">let</span> scale = <span class="tok-keyword">if</span> e &lt; <span class="tok-number">1075</span> { <span class="tok-number">1075</span>-e } <span class="tok-keyword">else</span> { <span class="tok-number">0</span> };
+        <span class="tok-keyword">let</span> digits = <span class="tok-method">decimal_coefficient</span>(mantissa,e &lt; <span class="tok-number">1075</span>,<span class="tok-keyword">if</span> e &lt; <span class="tok-number">1075</span> { scale } <span class="tok-keyword">else</span> { e-<span class="tok-number">1075</span> });
+        <span class="tok-keyword">let</span> length = t.<a class="code-ref" href="../../../../module-text.html#text.byte_len" title="Return the size of the UTF-8 encoding in bytes." tabindex="-1"><span class="tok-method">byte_len</span></a>(digits);
+        <span class="tok-keyword">for</span> places <span class="tok-keyword">in</span> [<span class="tok-number">0</span>,n%<span class="tok-number">21</span>,<span class="tok-number">20</span>] {
+            <span class="tok-keyword">let</span> rounded = <span class="tok-keyword">if</span> scale &lt; places { digits+t.<a class="code-ref" href="../../../../module-text.html#text.repeat" title="Concatenate count copies of the entire string." tabindex="-1"><span class="tok-method">repeat</span></a>(<span class="tok-string">&quot;0&quot;</span>,places-scale) }
+                <span class="tok-keyword">else</span> { <span class="tok-method">rounded_characters</span>(digits,scale-places) };
+            <span class="tok-keyword">let</span> fixed = t.<a class="code-ref" href="../../../../module-text.html#text.fixed" title="Round a finite double to the specified number of decimal places and retain trailing zeroes."><span class="tok-method">fixed</span></a>(value,places)?;
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(fixed,sign+<span class="tok-method">place_decimal_point</span>(rounded,places));
+            test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition."><span class="tok-method">expect</span></a>(t.<a class="code-ref" href="../../../../module-text.html#text.byte_len" title="Return the size of the UTF-8 encoding in bytes." tabindex="-1"><span class="tok-method">byte_len</span></a>(fixed) &lt;= <span class="tok-number">331</span>,<span class="tok-string">&quot;fixed output length&quot;</span>);
+            <span class="tok-keyword">let</span> count = <span class="tok-number">1</span>+places;
+            <span class="tok-keyword">let</span> head = <span class="tok-keyword">if</span> length &lt;= count { digits+t.<a class="code-ref" href="../../../../module-text.html#text.repeat" title="Concatenate count copies of the entire string." tabindex="-1"><span class="tok-method">repeat</span></a>(<span class="tok-string">&quot;0&quot;</span>,count-length) }
+                <span class="tok-keyword">else</span> { <span class="tok-method">rounded_characters</span>(digits,length-count) };
+            <span class="tok-comment">// Bias by 2000 to represent a negative exponent in an int.</span>
+            <span class="tok-keyword">let</span> carry = t.<a class="code-ref" href="../../../../module-text.html#text.byte_len" title="Return the size of the UTF-8 encoding in bytes." tabindex="-1"><span class="tok-method">byte_len</span></a>(head)-count;
+            <span class="tok-keyword">let</span> exponent = <span class="tok-keyword">if</span> magnitude == <span class="tok-number">0</span> { <span class="tok-number">2000</span> } <span class="tok-keyword">else</span> { <span class="tok-number">2000</span>+length-<span class="tok-number">1</span>-scale+carry };
+            <span class="tok-keyword">let</span> label = <span class="tok-keyword">if</span> exponent &lt; <span class="tok-number">2000</span> { <span class="tok-string">&quot;-&quot;</span>+<a class="code-ref" href="../../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding." tabindex="-1"><span class="tok-method">int_text</span></a>(<span class="tok-number">2000</span>-exponent) } <span class="tok-keyword">else</span> { <a class="code-ref" href="../../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding." tabindex="-1"><span class="tok-method">int_text</span></a>(exponent-<span class="tok-number">2000</span>) };
+            <span class="tok-keyword">let</span> scientific = t.<a class="code-ref" href="../../../../module-text.html#text.scientific" title="Format a finite double in scientific notation."><span class="tok-method">scientific</span></a>(value,places)?;
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(scientific,sign+<span class="tok-method">place_decimal_point</span>(head[..count],places)+<span class="tok-string">&quot;e&quot;</span>+label);
+            test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(t.<a class="code-ref" href="../../../../module-text.html#text.byte_len" title="Return the size of the UTF-8 encoding in bytes." tabindex="-1"><span class="tok-method">byte_len</span></a>(scientific) &lt;= <span class="tok-number">28</span>,<span class="tok-string">&quot;scientific output length&quot;</span>);
+            <span class="tok-keyword">if</span> places == <span class="tok-number">20</span> { <span class="tok-method">decimal_check</span>(scientific,<span class="tok-number">52</span>,bits)?; }
+        }
+        <span class="tok-keyword">let</span> invalid = <span class="tok-keyword">if</span> n%<span class="tok-number">2</span> == <span class="tok-number">0</span> { <span class="tok-number">21</span> } <span class="tok-keyword">else</span> { <span class="tok-type">MAX_INT</span> };
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(t.<a class="code-ref" href="../../../../module-text.html#text.fixed" title="Round a finite double to the specified number of decimal places and retain trailing zeroes." tabindex="-1"><span class="tok-method">fixed</span></a>(value,invalid),<a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;decimal precision exceeds 20&quot;</span>));
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(t.<a class="code-ref" href="../../../../module-text.html#text.scientific" title="Format a finite double in scientific notation." tabindex="-1"><span class="tok-method">scientific</span></a>(value,invalid),<a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;scientific precision exceeds 20&quot;</span>));
+        <span class="tok-keyword">let</span> bad = math.<a class="code-ref" href="../../../../module-math.html#math.from_bits64" title="Reconstruct an f64 from its 64-bit IEEE 754 representation." tabindex="-1"><span class="tok-method">from_bits64</span></a>((bits &amp; <span class="tok-number">0x8000000000000000</span>) | <span class="tok-number">0x7ff0000000000000</span> |
+            (<span class="tok-keyword">if</span> n%<span class="tok-number">3</span> == <span class="tok-number">0</span> { <span class="tok-number">0</span> } <span class="tok-keyword">else</span> { magnitude &amp; <span class="tok-number">0xfffffffffffff</span> }));
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(t.<a class="code-ref" href="../../../../module-text.html#text.fixed" title="Round a finite double to the specified number of decimal places and retain trailing zeroes." tabindex="-1"><span class="tok-method">fixed</span></a>(bad,n%<span class="tok-number">21</span>),<a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;expected a finite number&quot;</span>));
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(t.<a class="code-ref" href="../../../../module-text.html#text.scientific" title="Format a finite double in scientific notation." tabindex="-1"><span class="tok-method">scientific</span></a>(bad,n%<span class="tok-number">21</span>),<a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;expected a finite number&quot;</span>));
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+    })
+}
+
+<span class="tok-comment">// Enumerate decimal prefixes in order of increasing length. For each</span>
+<span class="tok-comment">// length the closest candidates below and above the exact value are the</span>
+<span class="tok-comment">// only ones worth trying. Compare complete strings of the same width,</span>
+<span class="tok-comment">// including every trailing digit of both exact rounding boundaries.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">shortest_decimal</span>(<span class="tok-type">int</span> field, <span class="tok-type">int</span> tail, <span class="tok-type">int</span> width) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">text</span>&gt; {
+    <span class="tok-keyword">if</span> field == <span class="tok-number">0</span> &amp;&amp; tail == <span class="tok-number">0</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(<span class="tok-string">&quot;0&quot;</span>); }
+    <span class="tok-keyword">let</span> bias = <span class="tok-keyword">if</span> width == <span class="tok-number">23</span> { <span class="tok-number">127</span> } <span class="tok-keyword">else</span> { <span class="tok-number">1023</span> };
+    <span class="tok-keyword">let</span> last = <span class="tok-keyword">if</span> width == <span class="tok-number">23</span> { <span class="tok-number">9</span> } <span class="tok-keyword">else</span> { <span class="tok-number">17</span> };
+    <span class="tok-keyword">let</span> m = <span class="tok-keyword">if</span> field == <span class="tok-number">0</span> { tail } <span class="tok-keyword">else</span> { (<span class="tok-number">1</span> &lt;&lt; width)+tail };
+    <span class="tok-keyword">let</span> e = <span class="tok-keyword">if</span> field == <span class="tok-number">0</span> { <span class="tok-number">1</span> } <span class="tok-keyword">else</span> { field };
+    <span class="tok-keyword">let</span> offset = bias+width+<span class="tok-number">2</span>;
+    <span class="tok-keyword">let</span> scale = <span class="tok-keyword">if</span> e &lt; offset { offset-e } <span class="tok-keyword">else</span> { <span class="tok-number">0</span> };
+    <span class="tok-keyword">let</span> power = <span class="tok-keyword">if</span> e &lt; offset { scale } <span class="tok-keyword">else</span> { e-offset };
+    <span class="tok-keyword">let</span> exact = <span class="tok-method">decimal_coefficient</span>(<span class="tok-number">4</span>*m,e &lt; offset,power);
+    <span class="tok-keyword">let</span> length = t.<a class="code-ref" href="../../../../module-text.html#text.byte_len" title="Return the size of the UTF-8 encoding in bytes." tabindex="-1"><span class="tok-method">byte_len</span></a>(exact);
+    <span class="tok-comment">// At a normal power of two the value on the left can be closer.</span>
+    <span class="tok-keyword">let</span> step = <span class="tok-keyword">if</span> field &gt; <span class="tok-number">1</span> &amp;&amp; tail == <span class="tok-number">0</span> { <span class="tok-number">1</span> } <span class="tok-keyword">else</span> { <span class="tok-number">2</span> };
+    <span class="tok-keyword">let</span> lower = <span class="tok-method">decimal_coefficient</span>(<span class="tok-number">4</span>*m-step,e &lt; offset,power);
+    <span class="tok-keyword">let</span> upper = <span class="tok-method">decimal_coefficient</span>(<span class="tok-number">4</span>*m+<span class="tok-number">2</span>,e &lt; offset,power);
+    <span class="tok-keyword">let</span> low = t.<a class="code-ref" href="../../../../module-text.html#text.repeat" title="Concatenate count copies of the entire string." tabindex="-1"><span class="tok-method">repeat</span></a>(<span class="tok-string">&quot;0&quot;</span>,<span class="tok-number">1</span>+length-t.<a class="code-ref" href="../../../../module-text.html#text.byte_len" title="Return the size of the UTF-8 encoding in bytes." tabindex="-1"><span class="tok-method">byte_len</span></a>(lower))+lower;
+    <span class="tok-keyword">let</span> high = t.<a class="code-ref" href="../../../../module-text.html#text.repeat" title="Concatenate count copies of the entire string." tabindex="-1"><span class="tok-method">repeat</span></a>(<span class="tok-string">&quot;0&quot;</span>,<span class="tok-number">1</span>+length-t.<a class="code-ref" href="../../../../module-text.html#text.byte_len" title="Return the size of the UTF-8 encoding in bytes." tabindex="-1"><span class="tok-method">byte_len</span></a>(upper))+upper;
+    <span class="tok-keyword">let</span> even = m%<span class="tok-number">2</span> == <span class="tok-number">0</span>;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> prefix = <span class="tok-number">0</span>;
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..last {
+        prefix = prefix*<span class="tok-number">10</span>+<a class="code-ref" href="../../../../module-core.html#text_byte_at" title="Read one byte from the UTF-8 representation of text." tabindex="-1"><span class="tok-method">text_byte_at</span></a>(exact,i)-<span class="tok-number">48</span>;
+        <span class="tok-keyword">let</span> drop = length-i-<span class="tok-number">1</span>;
+        <span class="tok-keyword">let</span> zeros = t.<a class="code-ref" href="../../../../module-text.html#text.repeat" title="Concatenate count copies of the entire string." tabindex="-1"><span class="tok-method">repeat</span></a>(<span class="tok-string">&quot;0&quot;</span>,drop);
+        <span class="tok-keyword">let</span> down = <span class="tok-string">&quot;0&quot;</span>+<a class="code-ref" href="../../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding." tabindex="-1"><span class="tok-method">int_text</span></a>(prefix)+zeros;
+        <span class="tok-keyword">let</span> next = <a class="code-ref" href="../../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding." tabindex="-1"><span class="tok-method">int_text</span></a>(prefix+<span class="tok-number">1</span>)+zeros;
+        <span class="tok-keyword">let</span> up = <span class="tok-keyword">if</span> t.<a class="code-ref" href="../../../../module-text.html#text.byte_len" title="Return the size of the UTF-8 encoding in bytes." tabindex="-1"><span class="tok-method">byte_len</span></a>(next) &gt; length { next } <span class="tok-keyword">else</span> { <span class="tok-string">&quot;0&quot;</span>+next };
+        <span class="tok-keyword">let</span> floor_ok = down &gt; low || (even &amp;&amp; down == low);
+        <span class="tok-keyword">let</span> ceil_ok = up &lt; high || (even &amp;&amp; up == high);
+        <span class="tok-keyword">if</span> !floor_ok &amp;&amp; !ceil_ok { <span class="tok-keyword">continue</span>; }
+        <span class="tok-comment">// Text chooses the larger magnitude when distances are equal.</span>
+        <span class="tok-keyword">let</span> closer_up = drop &gt; <span class="tok-number">0</span> &amp;&amp; <a class="code-ref" href="../../../../module-core.html#text_byte_at" title="Read one byte from the UTF-8 representation of text." tabindex="-1"><span class="tok-method">text_byte_at</span></a>(exact,i+<span class="tok-number">1</span>) &gt;= <span class="tok-number">53</span>;
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> value = <span class="tok-keyword">if</span> !floor_ok || (ceil_ok &amp;&amp; closer_up) { prefix+<span class="tok-number">1</span> } <span class="tok-keyword">else</span> { prefix };
+        <span class="tok-keyword">if</span> drop &gt;= scale { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(<a class="code-ref" href="../../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding." tabindex="-1"><span class="tok-method">int_text</span></a>(value)+t.<a class="code-ref" href="../../../../module-text.html#text.repeat" title="Concatenate count copies of the entire string." tabindex="-1"><span class="tok-method">repeat</span></a>(<span class="tok-string">&quot;0&quot;</span>,drop-scale)); }
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> places = scale-drop;
+        <span class="tok-keyword">while</span> places &gt; <span class="tok-number">0</span> &amp;&amp; value%<span class="tok-number">10</span> == <span class="tok-number">0</span> { value /= <span class="tok-number">10</span>; places -= <span class="tok-number">1</span>; }
+        <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(<span class="tok-method">place_decimal_point</span>(<a class="code-ref" href="../../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding." tabindex="-1"><span class="tok-method">int_text</span></a>(value),places));
+    }
+    <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;no decimal inside the binary rounding interval&quot;</span>)
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">test_text_decimal_shortest</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-method">trials</span>(|n| {
+        <span class="tok-keyword">let</span> sign = <span class="tok-keyword">if</span> n%<span class="tok-number">2</span> == <span class="tok-number">0</span> { <span class="tok-string">&quot;&quot;</span> } <span class="tok-keyword">else</span> { <span class="tok-string">&quot;-&quot;</span> };
+        <span class="tok-keyword">for</span> width <span class="tok-keyword">in</span> [<span class="tok-number">23</span>,<span class="tok-number">52</span>] {
+            <span class="tok-keyword">let</span> small = width == <span class="tok-number">23</span>;
+            <span class="tok-keyword">let</span> bias = <span class="tok-keyword">if</span> small { <span class="tok-number">127</span> } <span class="tok-keyword">else</span> { <span class="tok-number">1023</span> };
+            <span class="tok-keyword">let</span> last = <span class="tok-number">2</span>*bias;
+            <span class="tok-keyword">let</span> limit = (<span class="tok-number">1</span> &lt;&lt; width)-<span class="tok-number">1</span>;
+            <span class="tok-keyword">let</span> fields = [<span class="tok-number">0</span>,<span class="tok-number">1</span>,<span class="tok-number">2</span>,bias-<span class="tok-number">1</span>,bias,bias+<span class="tok-number">1</span>,bias+width-<span class="tok-number">2</span>,bias+width,last-<span class="tok-number">1</span>,last];
+            <span class="tok-keyword">let</span> powers = [<span class="tok-number">0x4480f0cf064dd592</span>,<span class="tok-number">0x44b52d02c7e14af6</span>,<span class="tok-number">0x44ea784379d99db4</span>];
+            <span class="tok-keyword">let</span> near_power = powers[<span class="tok-method">draw</span>(n,<span class="tok-number">6</span>)%<span class="tok-number">3</span>]+<span class="tok-method">draw</span>(n,<span class="tok-number">7</span>)%<span class="tok-number">3</span>-<span class="tok-number">1</span>;
+            <span class="tok-keyword">let</span> field = <span class="tok-keyword">if</span> n &lt; <span class="tok-number">2</span> { <span class="tok-number">0</span> } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> !small &amp;&amp; n%<span class="tok-number">7</span> == <span class="tok-number">0</span> { near_power &gt;&gt; width }
+                <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> n%<span class="tok-number">3</span> == <span class="tok-number">0</span> { fields[<span class="tok-method">draw</span>(n,<span class="tok-number">2</span>)%<a class="code-ref" href="../../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(fields)] }
+                <span class="tok-keyword">else</span> { <span class="tok-method">draw</span>(n,<span class="tok-number">3</span>)%(last+<span class="tok-number">1</span>) };
+            <span class="tok-keyword">let</span> edges = [<span class="tok-number">0</span>,<span class="tok-number">1</span>,<span class="tok-number">2</span>,limit-<span class="tok-number">1</span>,limit];
+            <span class="tok-keyword">let</span> tail = <span class="tok-keyword">if</span> n &lt; <span class="tok-number">2</span> { <span class="tok-number">0</span> } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> !small &amp;&amp; n%<span class="tok-number">7</span> == <span class="tok-number">0</span> { near_power &amp; limit }
+                <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> n%<span class="tok-number">5</span> &lt; <span class="tok-number">2</span> { edges[<span class="tok-method">draw</span>(n,<span class="tok-number">4</span>)%<a class="code-ref" href="../../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(edges)] }
+                <span class="tok-keyword">else</span> { <span class="tok-method">draw</span>(n,<span class="tok-number">5</span>) &amp; limit };
+            <span class="tok-keyword">let</span> mask = (n &amp; <span class="tok-number">1</span>) &lt;&lt; (<span class="tok-keyword">if</span> small { <span class="tok-number">31</span> } <span class="tok-keyword">else</span> { <span class="tok-number">63</span> });
+            <span class="tok-keyword">let</span> bits = mask | (field &lt;&lt; width) | tail;
+            <span class="tok-keyword">let</span> expected = <span class="tok-method">shortest_decimal</span>(field,tail,width)?;
+            <span class="tok-keyword">let</span> actual = <span class="tok-keyword">if</span> small { t.<a class="code-ref" href="../../../../module-text.html#text.decimal32" title="Format an f32 without an exponent."><span class="tok-method">decimal32</span></a>(math.<a class="code-ref" href="../../../../module-math.html#math.from_bits" title="Interpret the low 32 bits of an integer as an f32."><span class="tok-method">from_bits</span></a>(bits)) }
+                <span class="tok-keyword">else</span> { t.<a class="code-ref" href="../../../../module-text.html#text.decimal" title="Format an f64 without an exponent or extra trailing fractional zeroes."><span class="tok-method">decimal</span></a>(math.<a class="code-ref" href="../../../../module-math.html#math.from_bits64" title="Reconstruct an f64 from its 64-bit IEEE 754 representation." tabindex="-1"><span class="tok-method">from_bits64</span></a>(bits)) };
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(actual,sign+expected);
+            test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(t.<a class="code-ref" href="../../../../module-text.html#text.byte_len" title="Return the size of the UTF-8 encoding in bytes." tabindex="-1"><span class="tok-method">byte_len</span></a>(actual) &lt;= (<span class="tok-keyword">if</span> small { <span class="tok-number">49</span> } <span class="tok-keyword">else</span> { <span class="tok-number">327</span> }),<span class="tok-string">&quot;plain decimal length&quot;</span>);
+            <span class="tok-method">decimal_check</span>(actual,width,bits)?;
+            <span class="tok-keyword">let</span> invalid = mask | ((last+<span class="tok-number">1</span>) &lt;&lt; width);
+            <span class="tok-keyword">let</span> payload = <span class="tok-number">1</span>+(<span class="tok-method">draw</span>(n,<span class="tok-number">8</span>)%limit);
+            <span class="tok-keyword">if</span> small {
+                test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(t.<a class="code-ref" href="../../../../module-text.html#text.decimal32" title="Format an f32 without an exponent." tabindex="-1"><span class="tok-method">decimal32</span></a>(math.<a class="code-ref" href="../../../../module-math.html#math.from_bits" title="Interpret the low 32 bits of an integer as an f32." tabindex="-1"><span class="tok-method">from_bits</span></a>(invalid)),sign+<span class="tok-string">&quot;inf&quot;</span>);
+                test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(t.<a class="code-ref" href="../../../../module-text.html#text.decimal32" title="Format an f32 without an exponent." tabindex="-1"><span class="tok-method">decimal32</span></a>(math.<a class="code-ref" href="../../../../module-math.html#math.from_bits" title="Interpret the low 32 bits of an integer as an f32." tabindex="-1"><span class="tok-method">from_bits</span></a>(invalid|payload)),<span class="tok-string">&quot;NaN&quot;</span>);
+            } <span class="tok-keyword">else</span> {
+                test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(t.<a class="code-ref" href="../../../../module-text.html#text.decimal" title="Format an f64 without an exponent or extra trailing fractional zeroes." tabindex="-1"><span class="tok-method">decimal</span></a>(math.<a class="code-ref" href="../../../../module-math.html#math.from_bits64" title="Reconstruct an f64 from its 64-bit IEEE 754 representation." tabindex="-1"><span class="tok-method">from_bits64</span></a>(invalid)),sign+<span class="tok-string">&quot;inf&quot;</span>);
+                test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(t.<a class="code-ref" href="../../../../module-text.html#text.decimal" title="Format an f64 without an exponent or extra trailing fractional zeroes." tabindex="-1"><span class="tok-method">decimal</span></a>(math.<a class="code-ref" href="../../../../module-math.html#math.from_bits64" title="Reconstruct an f64 from its 64-bit IEEE 754 representation." tabindex="-1"><span class="tok-method">from_bits64</span></a>(invalid|payload)),<span class="tok-string">&quot;NaN&quot;</span>);
+            }
+        }
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+    })
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../../index.html">Contents</a>
+<a href="../../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

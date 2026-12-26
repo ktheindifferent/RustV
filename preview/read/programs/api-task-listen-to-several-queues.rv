@@ -1,0 +1,20 @@
+use std task;
+
+struct Goal(text player, int points);
+
+fn main() -> result<unit> {
+    let home: task.Channel<Goal> = task.channel_of(4)?;
+    let away: task.Channel<Goal> = task.channel_of(4)?;
+    let teams = ["Comets", "Owls"];
+    let feeds = [home.receiver, away.receiver];
+    if let some(warmup) = task.try_receive(home.receiver)? { print(warmup.player); }
+    task.close(home.receiver);
+    if !task.try_send(away.sender, Goal("Amal", 3))? { return err("Scoreboard busy"); }
+    task.close(away.receiver);
+    while let some(hit) = task.select(feeds) {
+        let goal = hit.value;
+        print(f"{teams[hit.index]} score {goal.points} through {goal.player}");
+    }
+    if let some(late) = task.select_timeout(feeds, 20) { print(late.value.player); }
+    return ok(());
+}

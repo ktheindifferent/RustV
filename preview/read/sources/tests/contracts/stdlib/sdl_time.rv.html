@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>tests/contracts/stdlib/sdl_time.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../../site.css">
+<link rel="stylesheet" href="../../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../../index.html">Contents</a><a href="../../../../reference.html">API</a>
+<a href="../../../../../index.html#source/tests/contracts/stdlib/sdl_time.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../../contract-tests.html#check-sdl-input-and-output-limits">← Run contract tests</a></div><h1 class="read-file">tests/contracts/stdlib/sdl_time.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> sdl;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> math;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> test;
+
+<span class="tok-comment">// Count whole years since January 1 of year 1. Unix day zero is a</span>
+<span class="tok-comment">// Thursday, 719162 days later. Keep all generated times inside i64.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">test_sdl_calendar</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-method">trials</span>(|n| {
+        <span class="tok-keyword">let</span> year = <span class="tok-number">1700</span>+n%<span class="tok-number">500</span>;
+        <span class="tok-keyword">let</span> month = <span class="tok-number">1</span>+<span class="tok-method">draw</span>(n,<span class="tok-number">0</span>)%<span class="tok-number">12</span>;
+        <span class="tok-keyword">let</span> leap = year%<span class="tok-number">4</span>==<span class="tok-number">0</span> &amp;&amp; (year%<span class="tok-number">100</span>!=<span class="tok-number">0</span> || year%<span class="tok-number">400</span>==<span class="tok-number">0</span>);
+        <span class="tok-keyword">let</span> lengths = [<span class="tok-number">31</span>,<span class="tok-keyword">if</span> leap { <span class="tok-number">29</span> } <span class="tok-keyword">else</span> { <span class="tok-number">28</span> },<span class="tok-number">31</span>,<span class="tok-number">30</span>,<span class="tok-number">31</span>,<span class="tok-number">30</span>,<span class="tok-number">31</span>,<span class="tok-number">31</span>,<span class="tok-number">30</span>,<span class="tok-number">31</span>,<span class="tok-number">30</span>,<span class="tok-number">31</span>];
+        <span class="tok-keyword">let</span> days = lengths[month-<span class="tok-number">1</span>];
+        <span class="tok-keyword">let</span> day = <span class="tok-keyword">if</span> n%<span class="tok-number">2</span>==<span class="tok-number">0</span> { days } <span class="tok-keyword">else</span> { <span class="tok-number">1</span>+<span class="tok-method">draw</span>(n,<span class="tok-number">1</span>)%days };
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> ordinal = day-<span class="tok-number">1</span>;
+        <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..month-<span class="tok-number">1</span> { ordinal+=lengths[i]; }
+        <span class="tok-keyword">let</span> y = year-<span class="tok-number">1</span>;
+        <span class="tok-keyword">let</span> absolute = y*<span class="tok-number">365</span>+y/<span class="tok-number">4</span>-y/<span class="tok-number">100</span>+y/<span class="tok-number">400</span>+ordinal;
+        <span class="tok-keyword">let</span> elapsed = math.<a class="code-ref" href="../../../../module-math.html#math.i64_from_bits" title="Reinterpret an unsigned integer as a signed i64."><span class="tok-method">i64_from_bits</span></a>(absolute)-<span class="tok-number">719162i64</span>;
+        <span class="tok-keyword">let</span> signed = math.<a class="code-ref" href="../../../../module-math.html#math.i64_from_bits" title="Reinterpret an unsigned integer as a signed i64." tabindex="-1"><span class="tok-method">i64_from_bits</span></a>(year);
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> date = sdl.<a class="code-ref" href="../../../../module-sdl.html#sdl.date" title="Create midnight UTC for a Gregorian year, month and day."><span class="tok-method">date</span></a>(signed,month,day)?;
+        <span class="tok-keyword">let</span> info = sdl.<a class="code-ref" href="../../../../module-sdl.html#sdl.day_info" title="Read the written date’s weekday, day of year, month length and signed day count since January 1, 1970."><span class="tok-method">day_info</span></a>(date)?;
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal."><span class="tok-method">equal</span></a>((info.days_since_epoch,info.weekday),(elapsed,(absolute+<span class="tok-number">1</span>)%<span class="tok-number">7</span>));
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>((info.day_of_year,info.days_in_month),(ordinal,days));
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(sdl.<a class="code-ref" href="../../../../module-sdl.html#sdl.timestamp" title="Convert a date and time to signed nanoseconds since the Unix epoch."><span class="tok-method">timestamp</span></a>(date)?,elapsed*<span class="tok-number">86400000000000i64</span>);
+        date.hour = <span class="tok-method">draw</span>(n,<span class="tok-number">2</span>)%<span class="tok-number">24</span>;
+        date.minute = <span class="tok-method">draw</span>(n,<span class="tok-number">3</span>)%<span class="tok-number">60</span>;
+        date.second = <span class="tok-method">draw</span>(n,<span class="tok-number">4</span>)%<span class="tok-number">61</span>;
+        date.nanosecond = <span class="tok-method">draw</span>(n,<span class="tok-number">5</span>)%<span class="tok-number">1000000000</span>;
+        date.utc_offset = math.<a class="code-ref" href="../../../../module-math.html#math.i64_from_bits" title="Reinterpret an unsigned integer as a signed i64." tabindex="-1"><span class="tok-method">i64_from_bits</span></a>(<span class="tok-method">draw</span>(n,<span class="tok-number">6</span>)%<span class="tok-number">86401</span>)-<span class="tok-number">43200i64</span>;
+        <span class="tok-keyword">let</span> clock = math.<a class="code-ref" href="../../../../module-math.html#math.i64_from_bits" title="Reinterpret an unsigned integer as a signed i64." tabindex="-1"><span class="tok-method">i64_from_bits</span></a>(<span class="tok-number">3600</span>*date.hour+<span class="tok-number">60</span>*date.minute+date.second);
+        <span class="tok-keyword">let</span> sec = elapsed*<span class="tok-number">86400i64</span>+clock-date.utc_offset;
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(sdl.<a class="code-ref" href="../../../../module-sdl.html#sdl.timestamp" title="Convert a date and time to signed nanoseconds since the Unix epoch." tabindex="-1"><span class="tok-method">timestamp</span></a>(date)?,sec*<span class="tok-number">1000000000i64</span>+math.<a class="code-ref" href="../../../../module-math.html#math.i64_from_bits" title="Reinterpret an unsigned integer as a signed i64." tabindex="-1"><span class="tok-method">i64_from_bits</span></a>(date.nanosecond));
+        <span class="tok-keyword">for</span> invalid <span class="tok-keyword">in</span> [<span class="tok-number">0</span>,days+<span class="tok-number">1</span>,<span class="tok-type">MAX_INT</span>] {
+            test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition."><span class="tok-method">expect</span></a>(<a class="code-ref" href="../../../../module-core.html#is_err" title="Test whether a result contains an error."><span class="tok-method">is_err</span></a>(sdl.<a class="code-ref" href="../../../../module-sdl.html#sdl.date" title="Create midnight UTC for a Gregorian year, month and day." tabindex="-1"><span class="tok-method">date</span></a>(signed,month,invalid)),<span class="tok-string">&quot;day outside month&quot;</span>);
+        }
+        <span class="tok-keyword">for</span> invalid <span class="tok-keyword">in</span> [<span class="tok-number">0</span>,<span class="tok-number">13</span>,<span class="tok-type">MAX_INT</span>] {
+            test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(<a class="code-ref" href="../../../../module-core.html#is_err" title="Test whether a result contains an error." tabindex="-1"><span class="tok-method">is_err</span></a>(sdl.<a class="code-ref" href="../../../../module-sdl.html#sdl.date" title="Create midnight UTC for a Gregorian year, month and day." tabindex="-1"><span class="tok-method">date</span></a>(signed,invalid,day)),<span class="tok-string">&quot;month outside year&quot;</span>);
+        }
+        <span class="tok-keyword">for</span> field <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">8</span> {
+            <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> bad = date;
+            <span class="tok-keyword">match</span> field {
+                <span class="tok-number">0</span> { bad.hour = <span class="tok-number">24</span>; }
+                <span class="tok-number">1</span> { bad.minute = <span class="tok-number">60</span>; }
+                <span class="tok-number">2</span> { bad.second = <span class="tok-number">61</span>; }
+                <span class="tok-number">3</span> { bad.nanosecond = <span class="tok-number">1000000000</span>; }
+                <span class="tok-number">4</span> { bad.utc_offset = <span class="tok-number">2147483648i64</span>; }
+                <span class="tok-number">5</span> { bad.year = -<span class="tok-number">2147483649i64</span>; }
+                <span class="tok-number">6</span> { bad.month = <span class="tok-type">MAX_INT</span>; }
+                _ { bad.day = days+<span class="tok-number">1</span>; }
+            }
+            test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(<a class="code-ref" href="../../../../module-core.html#is_err" title="Test whether a result contains an error." tabindex="-1"><span class="tok-method">is_err</span></a>(sdl.<a class="code-ref" href="../../../../module-sdl.html#sdl.timestamp" title="Convert a date and time to signed nanoseconds since the Unix epoch." tabindex="-1"><span class="tok-method">timestamp</span></a>(bad)),<span class="tok-string">&quot;invalid calendar field&quot;</span>);
+            <span class="tok-keyword">if</span> field&gt;=<span class="tok-number">5</span> { test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(<a class="code-ref" href="../../../../module-core.html#is_err" title="Test whether a result contains an error." tabindex="-1"><span class="tok-method">is_err</span></a>(sdl.<a class="code-ref" href="../../../../module-sdl.html#sdl.day_info" title="Read the written date’s weekday, day of year, month length and signed day count since January 1, 1970." tabindex="-1"><span class="tok-method">day_info</span></a>(bad)),<span class="tok-string">&quot;invalid day info&quot;</span>); }
+        }
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>(())
+    })
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">test_sdl_time_limits</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-method">trials</span>(|n| {
+        <span class="tok-keyword">let</span> time = math.<a class="code-ref" href="../../../../module-math.html#math.i64_from_bits" title="Reinterpret an unsigned integer as a signed i64." tabindex="-1"><span class="tok-method">i64_from_bits</span></a>(n);
+        <span class="tok-keyword">let</span> utc = sdl.<a class="code-ref" href="../../../../module-sdl.html#sdl.utc" title="Split signed nanoseconds since the Unix epoch into UTC fields."><span class="tok-method">utc</span></a>(time);
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(utc.utc_offset,<span class="tok-number">0i64</span>);
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(sdl.<a class="code-ref" href="../../../../module-sdl.html#sdl.timestamp" title="Convert a date and time to signed nanoseconds since the Unix epoch." tabindex="-1"><span class="tok-method">timestamp</span></a>(utc)?,time);
+        <span class="tok-keyword">let</span> ticks = sdl.<a class="code-ref" href="../../../../module-sdl.html#sdl.to_filetime" title="Convert signed Unix nanoseconds into Windows ticks of 100 nanoseconds since 1601."><span class="tok-method">to_filetime</span></a>(time);
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(ticks,math.<a class="code-ref" href="../../../../module-math.html#math.i64_bits" title="Reinterpret a signed integer’s two’s-complement bits as an unsigned int."><span class="tok-method">i64_bits</span></a>(time/<span class="tok-number">100i64</span>+<span class="tok-number">116444736000000000i64</span>));
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(sdl.<a class="code-ref" href="../../../../module-sdl.html#sdl.from_filetime" title="Convert a Windows tick count to Unix nanoseconds."><span class="tok-method">from_filetime</span></a>(ticks),time-time%<span class="tok-number">100i64</span>);
+        <span class="tok-keyword">let</span> limit = <span class="tok-number">9223372036854775800i64</span>;
+        <span class="tok-keyword">let</span> low = sdl.<a class="code-ref" href="../../../../module-sdl.html#sdl.to_filetime" title="Convert signed Unix nanoseconds into Windows ticks of 100 nanoseconds since 1601." tabindex="-1"><span class="tok-method">to_filetime</span></a>(-limit);
+        <span class="tok-keyword">let</span> high = sdl.<a class="code-ref" href="../../../../module-sdl.html#sdl.to_filetime" title="Convert signed Unix nanoseconds into Windows ticks of 100 nanoseconds since 1601." tabindex="-1"><span class="tok-method">to_filetime</span></a>(limit);
+        <span class="tok-keyword">let</span> excess = n%<span class="tok-number">100000</span>;
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(sdl.<a class="code-ref" href="../../../../module-sdl.html#sdl.from_filetime" title="Convert a Windows tick count to Unix nanoseconds." tabindex="-1"><span class="tok-method">from_filetime</span></a>(low-<span class="tok-number">1</span>-excess),-limit);
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(sdl.<a class="code-ref" href="../../../../module-sdl.html#sdl.from_filetime" title="Convert a Windows tick count to Unix nanoseconds." tabindex="-1"><span class="tok-method">from_filetime</span></a>(high+<span class="tok-number">1</span>+excess),limit);
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> first = sdl.<a class="code-ref" href="../../../../module-sdl.html#sdl.utc" title="Split signed nanoseconds since the Unix epoch into UTC fields." tabindex="-1"><span class="tok-method">utc</span></a>(math.<a class="code-ref" href="../../../../module-math.html#math.i64_from_bits" title="Reinterpret an unsigned integer as a signed i64." tabindex="-1"><span class="tok-method">i64_from_bits</span></a>(<span class="tok-number">1</span>&lt;&lt;<span class="tok-number">63</span>));
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> last = sdl.<a class="code-ref" href="../../../../module-sdl.html#sdl.utc" title="Split signed nanoseconds since the Unix epoch into UTC fields." tabindex="-1"><span class="tok-method">utc</span></a>(math.<a class="code-ref" href="../../../../module-math.html#math.i64_from_bits" title="Reinterpret an unsigned integer as a signed i64." tabindex="-1"><span class="tok-method">i64_from_bits</span></a>(<span class="tok-type">MAX_INT</span>&gt;&gt;<span class="tok-number">1</span>));
+        first.nanosecond-=<span class="tok-number">1</span>;
+        last.nanosecond+=<span class="tok-number">1</span>;
+        test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(<a class="code-ref" href="../../../../module-core.html#is_err" title="Test whether a result contains an error." tabindex="-1"><span class="tok-method">is_err</span></a>(sdl.<a class="code-ref" href="../../../../module-sdl.html#sdl.timestamp" title="Convert a date and time to signed nanoseconds since the Unix epoch." tabindex="-1"><span class="tok-method">timestamp</span></a>(first)) &amp;&amp; <a class="code-ref" href="../../../../module-core.html#is_err" title="Test whether a result contains an error." tabindex="-1"><span class="tok-method">is_err</span></a>(sdl.<a class="code-ref" href="../../../../module-sdl.html#sdl.timestamp" title="Convert a date and time to signed nanoseconds since the Unix epoch." tabindex="-1"><span class="tok-method">timestamp</span></a>(last)),<span class="tok-string">&quot;timestamp overflow&quot;</span>);
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+    })
+}
+
+<span class="tok-comment">// Scale one counter bit at a time. Only the quotient can wrap, even</span>
+<span class="tok-comment">// when the full product needs more than 64 bits.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">sdl_counter</span>(<span class="tok-type">int</span> delta, <span class="tok-type">int</span> units, <span class="tok-type">int</span> hz) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> whole = <span class="tok-number">0</span>;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> rest = <span class="tok-number">0</span>;
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">64</span> {
+        <span class="tok-keyword">let</span> partial = rest*<span class="tok-number">2</span>+((delta&gt;&gt;(<span class="tok-number">63</span>-i))&amp;<span class="tok-number">1</span>)*units;
+        whole = math.<a class="code-ref" href="../../../../module-math.html#math.wrapping_add" title="Add at the operand width."><span class="tok-method">wrapping_add</span></a>(math.<a class="code-ref" href="../../../../module-math.html#math.wrapping_add" title="Add at the operand width." tabindex="-1"><span class="tok-method">wrapping_add</span></a>(whole,whole),partial/hz);
+        rest = partial%hz;
+    }
+    whole
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">test_sdl_tick_scaling</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-method">trials</span>(|n| {
+        <span class="tok-keyword">let</span> start = <span class="tok-method">draw</span>(n,<span class="tok-number">0</span>);
+        <span class="tok-keyword">let</span> now = math.<a class="code-ref" href="../../../../module-math.html#math.wrapping_add" title="Add at the operand width." tabindex="-1"><span class="tok-method">wrapping_add</span></a>(start,n);
+        <span class="tok-keyword">for</span> hz <span class="tok-keyword">in</span> [<span class="tok-number">1</span>,<span class="tok-number">1000</span>,<span class="tok-number">48000</span>,<span class="tok-number">1000000000</span>,<span class="tok-number">0xffffffff</span>,<span class="tok-number">1</span>+<span class="tok-method">draw</span>(n,<span class="tok-number">1</span>)%<span class="tok-number">0xffffffff</span>] {
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(sdl.<a class="code-ref" href="../../../../module-sdl.html#sdl.ticks_ns" title="Scale the unsigned difference between two counter readings to whole nanoseconds."><span class="tok-method">ticks_ns</span></a>(start,now,hz)?,<span class="tok-method">sdl_counter</span>(n,<span class="tok-number">1000000000</span>,hz));
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(sdl.<a class="code-ref" href="../../../../module-sdl.html#sdl.ticks_ms" title="Measure the same interval in whole milliseconds."><span class="tok-method">ticks_ms</span></a>(start,now,hz)?,<span class="tok-method">sdl_counter</span>(n,<span class="tok-number">1000</span>,hz));
+        }
+        <span class="tok-keyword">for</span> hz <span class="tok-keyword">in</span> [<span class="tok-number">0</span>,<span class="tok-number">0x100000000</span>,<span class="tok-type">MAX_INT</span>] {
+            test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(<a class="code-ref" href="../../../../module-core.html#is_err" title="Test whether a result contains an error." tabindex="-1"><span class="tok-method">is_err</span></a>(sdl.<a class="code-ref" href="../../../../module-sdl.html#sdl.ticks_ns" title="Scale the unsigned difference between two counter readings to whole nanoseconds." tabindex="-1"><span class="tok-method">ticks_ns</span></a>(start,now,hz)) &amp;&amp; <a class="code-ref" href="../../../../module-core.html#is_err" title="Test whether a result contains an error." tabindex="-1"><span class="tok-method">is_err</span></a>(sdl.<a class="code-ref" href="../../../../module-sdl.html#sdl.ticks_ms" title="Measure the same interval in whole milliseconds." tabindex="-1"><span class="tok-method">ticks_ms</span></a>(start,now,hz)),
+                        <span class="tok-string">&quot;invalid counter frequency&quot;</span>);
+        }
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+    })
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../../index.html">Contents</a>
+<a href="../../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

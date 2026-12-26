@@ -1,0 +1,29 @@
+use native;
+
+fn kernel(native.Buffer video, native.View boot, native.Buffer work, native.Tick tick,
+    native.IoEvent event, native.View data, native.Buffer out) -> native.IoReply {
+    let w = native.writer();
+    if tick.first {
+        let prompt = native.write_bytes(out,w,b"Press a key\r\n");
+        return native.io_until(native.io_wait(prompt),5000000000);
+    }
+    if tick.ready { return native.io_exit(native.write_bytes(out,w,b"Timeout\r\n"),1); }
+    if let some(input) = event.serial {
+        if input.data != none() { return native.io_exit(w,0); }
+    }
+    native.io_until(native.io_wait(w),tick.deadline)
+}
+
+// Supply a FADT, a 1,024-byte sector pair, 72 scratch bytes and 13 output bytes.
+export fn check_prompt(native.View table, native.View pair, native.Buffer scratch,
+    native.Buffer out) -> bool {
+    let tail = native.region(scratch,0,72);
+    let state = native.region(tail,8,64);
+    if native.timer_open(state,table) == none() { return false; }
+    let some(tick) = native.timer_sample(state,0) else { return false; };
+    let some(start) = native.poll_event(pair,0,0,true,false) else { return false; };
+    let empty = native.region(scratch,0,0);
+    let reply = kernel(empty,b"",empty,tick,start,b"",out);
+    let some(control) = native.poll_control(tail,tick,start,reply,true) else { return false; };
+    (control & 65535) == 13 && native.equal(native.slice(native.view(out),0,13),b"Press a key\r\n")
+}

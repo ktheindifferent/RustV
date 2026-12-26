@@ -1,0 +1,248 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>tests/contracts/kernel/events.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../../site.css">
+<link rel="stylesheet" href="../../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../../index.html">Contents</a><a href="../../../../reference.html">API</a>
+<a href="../../../../../index.html#source/tests/contracts/kernel/events.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../../contract-tests.html#check-sdl-inputs-and-wave-streams">← Run contract tests</a></div><h1 class="read-file">tests/contracts/kernel/events.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-keyword">use</span> native;
+
+export <span class="tok-keyword">fn</span> <span class="tok-method">test_kernel_event_queue</span>(<span class="tok-type">int</span> n, native.<span class="tok-type">View</span> data, native.<span class="tok-type">Buffer</span> out,
+    native.<span class="tok-type">Buffer</span> work, native.<span class="tok-type">Buffer</span> report) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">let</span> kind = n &amp; <span class="tok-number">65535</span>;
+    <span class="tok-keyword">let</span> bit = <span class="tok-method">sdl_event_bit</span>(n);
+    <span class="tok-keyword">if</span> bit.page != kind / <span class="tok-number">256</span> || bit.word != kind % <span class="tok-number">256</span> / <span class="tok-number">32</span> ||
+        bit.mask != <span class="tok-number">1</span> &lt;&lt; (kind % <span class="tok-number">32</span>) || bit.mask &gt; <span class="tok-number">0x80000000</span> {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report, b<span class="tok-string">&quot;event bit address&quot;</span>);
+    }
+    <span class="tok-keyword">let</span> bits = <span class="tok-method">_draw</span>(n, <span class="tok-number">0</span>) &amp; <span class="tok-number">0xffffffff</span>;
+    <span class="tok-keyword">let</span> off = <span class="tok-method">sdl_event_toggle</span>(kind, bits, <span class="tok-number">false</span>);
+    <span class="tok-keyword">let</span> on = <span class="tok-method">sdl_event_toggle</span>(kind, off.bits, <span class="tok-number">true</span>);
+    <span class="tok-keyword">let</span> again = <span class="tok-method">sdl_event_toggle</span>(kind, on.bits, <span class="tok-number">true</span>);
+    <span class="tok-keyword">if</span> off.bits != (bits | bit.mask) || off.changed != ((bits &amp; bit.mask) == <span class="tok-number">0</span>) ||
+        off.flush != off.changed || !on.changed || on.bits != (bits &amp; (~bit.mask)) ||
+        again.changed || on.flush || again.bits != on.bits {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report, b<span class="tok-string">&quot;disable mask&quot;</span>);
+    }
+    <span class="tok-keyword">let</span> controls = <span class="tok-method">sdl_event_toggle</span>(<span class="tok-number">0x650</span>, ~<span class="tok-number">0</span>, <span class="tok-number">true</span>);
+    <span class="tok-keyword">if</span> controls.sources != <span class="tok-number">0x1d</span> || !<span class="tok-method">sdl_event_toggle</span>(<span class="tok-number">0x1000</span>, <span class="tok-number">0</span>, <span class="tok-number">false</span>).drag {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report, b<span class="tok-string">&quot;dependent event routing&quot;</span>);
+    }
+    <span class="tok-keyword">let</span> used = <span class="tok-method">_draw</span>(n, <span class="tok-number">1</span>) % <span class="tok-number">32769</span>;
+    <span class="tok-keyword">let</span> count = n % <span class="tok-number">32770</span>;
+    <span class="tok-keyword">let</span> base = <span class="tok-method">sdl_event_base</span>(used, count);
+    <span class="tok-keyword">let</span> fits = count &gt; <span class="tok-number">0</span> &amp;&amp; used + count &lt;= <span class="tok-number">32768</span>;
+    <span class="tok-keyword">if</span> base != (<span class="tok-keyword">if</span> fits { <span class="tok-number">32768</span> + used } <span class="tok-keyword">else</span> { <span class="tok-number">0</span> }) ||
+        <span class="tok-method">sdl_event_base</span>(~<span class="tok-number">0</span>, <span class="tok-number">1</span>) != <span class="tok-number">0</span> || <span class="tok-method">sdl_event_base</span>(<span class="tok-number">1</span>, ~<span class="tok-number">0</span>) != <span class="tok-number">0</span> {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report, b<span class="tok-string">&quot;user event allocation&quot;</span>);
+    }
+    <span class="tok-keyword">let</span> take = n % <span class="tok-number">2</span> == <span class="tok-number">0</span>;
+    <span class="tok-keyword">let</span> query = <span class="tok-type">SdlEventQuery</span>(<span class="tok-number">0x100</span>, <span class="tok-number">0x7f00</span>, <span class="tok-number">true</span>, take, <span class="tok-number">true</span>);
+    <span class="tok-keyword">let</span> read = <span class="tok-method">sdl_event_read</span>(query, kind, n, <span class="tok-number">0</span>);
+    <span class="tok-keyword">let</span> selected = kind &gt;= <span class="tok-number">0x100</span> &amp;&amp; kind &lt;= <span class="tok-number">0x7f00</span>;
+    <span class="tok-keyword">if</span> read.write != selected || read.cut != (selected &amp;&amp; take) ||
+        (kind != <span class="tok-number">0x7f00</span> &amp;&amp; read.count != selected) ||
+        <span class="tok-method">sdl_event_read</span>(query, <span class="tok-number">0x7f00</span>, <span class="tok-number">2</span>, <span class="tok-number">0</span>).count ||
+        !<span class="tok-method">sdl_event_read</span>(query, <span class="tok-number">0x7f00</span>, <span class="tok-number">2</span>, <span class="tok-number">1</span>).count ||
+        <span class="tok-method">sdl_event_read</span>(query, <span class="tok-number">0x7f00</span>, n, <span class="tok-number">65535</span>).skipped != <span class="tok-number">65535</span> {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report, b<span class="tok-string">&quot;queue removal or poll sentinel&quot;</span>);
+    }
+    <span class="tok-keyword">return</span> <span class="tok-number">0</span>;
+}
+
+export <span class="tok-keyword">fn</span> <span class="tok-method">test_kernel_event_routing</span>(<span class="tok-type">int</span> n, native.<span class="tok-type">View</span> data, native.<span class="tok-type">Buffer</span> out,
+    native.<span class="tok-type">Buffer</span> work, native.<span class="tok-type">Buffer</span> report) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">let</span> kind = n &amp; <span class="tok-number">65535</span>;
+    <span class="tok-keyword">let</span> group = <span class="tok-method">sdl_event_category</span>(kind);
+    <span class="tok-keyword">let</span> route = <span class="tok-method">sdl_event_window</span>(kind);
+    <span class="tok-keyword">if</span> group &gt; <span class="tok-number">37</span> || route &gt; <span class="tok-number">4</span> || <span class="tok-method">sdl_event_category</span>(<span class="tok-number">0x100</span>) != <span class="tok-number">27</span> ||
+        <span class="tok-method">sdl_event_category</span>(<span class="tok-number">0x301</span>) != <span class="tok-number">5</span> || <span class="tok-method">sdl_event_window</span>(<span class="tok-number">0x702</span>) != <span class="tok-number">2</span> ||
+        <span class="tok-method">sdl_event_window</span>(<span class="tok-number">0x710</span>) != <span class="tok-number">3</span> || <span class="tok-method">sdl_event_window</span>(<span class="tok-number">0x300</span>) != <span class="tok-number">1</span> ||
+        <span class="tok-method">sdl_event_window</span>(<span class="tok-number">0x600</span>) != <span class="tok-number">0</span> || <span class="tok-method">sdl_event_window</span>(~<span class="tok-number">0</span>) != <span class="tok-number">4</span> ||
+        <span class="tok-method">sdl_event_category</span>(~<span class="tok-number">0</span>) != <span class="tok-number">0</span> || (kind &gt;= <span class="tok-number">0x8000</span> &amp;&amp; (group != <span class="tok-number">28</span> || route != <span class="tok-number">1</span>)) {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report, b<span class="tok-string">&quot;event category and window source&quot;</span>);
+    }
+    <span class="tok-keyword">let</span> active = <span class="tok-type">SdlWindowState</span>(<span class="tok-number">0</span>, n, <span class="tok-number">4</span>, <span class="tok-number">16</span>, <span class="tok-number">8</span>, <span class="tok-number">32</span>, <span class="tok-number">16</span>, <span class="tok-number">1</span>, <span class="tok-number">false</span>, <span class="tok-number">0</span>, <span class="tok-number">false</span>, <span class="tok-number">false</span>);
+    <span class="tok-keyword">let</span> close = <span class="tok-type">SdlWindowState</span>(<span class="tok-number">8</span>, n, <span class="tok-number">4</span>, <span class="tok-number">16</span>, <span class="tok-number">8</span>, <span class="tok-number">32</span>, <span class="tok-number">16</span>, <span class="tok-number">1</span>, <span class="tok-number">true</span>, <span class="tok-number">1</span>, <span class="tok-number">false</span>, <span class="tok-number">true</span>);
+    <span class="tok-keyword">let</span> moved = <span class="tok-method">sdl_window_change</span>(active, <span class="tok-number">0x205</span>, n ^ <span class="tok-number">1</span>, <span class="tok-number">4</span>);
+    <span class="tok-keyword">let</span> refresh = <span class="tok-method">sdl_window_change</span>(active, <span class="tok-number">0x206</span>, <span class="tok-number">16</span>, <span class="tok-number">8</span>);
+    <span class="tok-keyword">let</span> resize = <span class="tok-method">sdl_window_change</span>(active, <span class="tok-number">0x206</span>, n, <span class="tok-number">8</span>);
+    <span class="tok-keyword">let</span> changed = <span class="tok-method">sdl_window_change</span>(active, <span class="tok-number">0x213</span>, n, <span class="tok-number">0</span>);
+    <span class="tok-keyword">if</span> !moved.position || !moved.clear_display || !moved.dispatch || !moved.replace ||
+        <span class="tok-method">sdl_window_change</span>(active, <span class="tok-number">0x205</span>, n, <span class="tok-number">4</span>).dispatch || refresh.dispatch || !refresh.refresh ||
+        resize.dispatch != (n != <span class="tok-number">16</span>) || !resize.size || !resize.replace ||
+        changed.display != (n &gt; <span class="tok-number">1</span>) || changed.dispatch != changed.display ||
+        <span class="tok-method">sdl_window_change</span>(close, <span class="tok-number">0x202</span>, n, <span class="tok-number">0</span>).dispatch ||
+        !<span class="tok-method">sdl_window_change</span>(close, <span class="tok-number">0x219</span>, n, <span class="tok-number">0</span>).dispatch ||
+        <span class="tok-method">sdl_window_change</span>(active, <span class="tok-number">0x203</span>, n, <span class="tok-number">0</span>).flags != <span class="tok-number">8</span> ||
+        <span class="tok-method">sdl_window_change</span>(active, <span class="tok-number">0x217</span>, n, <span class="tok-number">0</span>).flags != <span class="tok-number">1</span> {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report, b<span class="tok-string">&quot;coalescing, display selection and window lifetime&quot;</span>);
+    }
+    <span class="tok-keyword">return</span> <span class="tok-number">0</span>;
+}
+
+<span class="tok-comment">// Numeric categories come from SDL 3.4.14&#39;s SDL_EventCategory table.</span>
+<span class="tok-comment">// Each row begins at a public event code and ends before an unassigned</span>
+<span class="tok-comment">// code. Route bits mark the members with the common windowID offset.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">check_event_group</span>(<span class="tok-type">int</span> start, native.<span class="tok-type">View</span> categories, <span class="tok-type">int</span> windows) -&gt; <span class="tok-type">bool</span> {
+    <span class="tok-keyword">let</span> count = native.<a class="code-ref" href="../../../../module-native.html#native.length" title="Return the readable byte count of a view."><span class="tok-method">length</span></a>(categories);
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..count {
+        <span class="tok-keyword">let</span> kind = start+i;
+        <span class="tok-keyword">let</span> route = <span class="tok-keyword">if</span> start == <span class="tok-number">0x700</span> { <span class="tok-number">2</span> } <span class="tok-keyword">else</span> { (windows &gt;&gt; i) &amp; <span class="tok-number">1</span> };
+        <span class="tok-keyword">if</span> <span class="tok-method">sdl_event_category</span>(kind) != native.<a class="code-ref" href="../../../../module-native.html#native.u8" title="Read a single unsigned byte as an int from 0 through 255."><span class="tok-method">u8</span></a>(categories, i) ||
+            <span class="tok-method">sdl_event_window</span>(kind) != route { <span class="tok-keyword">return</span> <span class="tok-number">false</span>; }
+    }
+    <span class="tok-keyword">return</span> <span class="tok-method">sdl_event_category</span>(start-<span class="tok-number">1</span>) == <span class="tok-number">0</span> &amp;&amp; <span class="tok-method">sdl_event_window</span>(start-<span class="tok-number">1</span>) == <span class="tok-number">4</span> &amp;&amp;
+        <span class="tok-method">sdl_event_category</span>(start+count) == <span class="tok-number">0</span> &amp;&amp; <span class="tok-method">sdl_event_window</span>(start+count) == <span class="tok-number">4</span>;
+}
+
+export <span class="tok-keyword">fn</span> <span class="tok-method">test_kernel_event_groups</span>(<span class="tok-type">int</span> n, native.<span class="tok-type">View</span> data, native.<span class="tok-type">Buffer</span> out,
+    native.<span class="tok-type">Buffer</span> work, native.<span class="tok-type">Buffer</span> report) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-comment">// Quit and lifecycle, displays, windows, keyboards and mice.</span>
+    <span class="tok-keyword">if</span> !<span class="tok-method">check_event_group</span>(<span class="tok-number">0x100</span>, hex<span class="tok-string">&quot;1b0101010101010101&quot;</span>, <span class="tok-number">0</span>) ||
+        !<span class="tok-method">check_event_group</span>(<span class="tok-number">0x151</span>, hex<span class="tok-string">&quot;0202020202020202&quot;</span>, <span class="tok-number">0</span>) ||
+        !<span class="tok-method">check_event_group</span>(<span class="tok-number">0x202</span>, hex<span class="tok-string">&quot;03030303030303030303030303030303030303030303030303&quot;</span>, <span class="tok-number">0x1ffffff</span>) ||
+        !<span class="tok-method">check_event_group</span>(<span class="tok-number">0x300</span>, hex<span class="tok-string">&quot;0505060801040407&quot;</span>, <span class="tok-number">0x8f</span>) ||
+        !<span class="tok-method">check_event_group</span>(<span class="tok-number">0x400</span>, hex<span class="tok-string">&quot;0a0b0b0c0909&quot;</span>, <span class="tok-number">0x0f</span>) {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report, b<span class="tok-string">&quot;display, window, mouse or keyboard event layout&quot;</span>);
+    }
+    <span class="tok-comment">// Joysticks, gamepads, fingers, clipboard and file drops.</span>
+    <span class="tok-keyword">if</span> !<span class="tok-method">check_event_group</span>(<span class="tok-number">0x600</span>, hex<span class="tok-string">&quot;0e0f1011110d0d120d&quot;</span>, <span class="tok-number">0</span>) ||
+        !<span class="tok-method">check_event_group</span>(<span class="tok-number">0x650</span>, hex<span class="tok-string">&quot;141515131313161616171313&quot;</span>, <span class="tok-number">0</span>) ||
+        !<span class="tok-method">check_event_group</span>(<span class="tok-number">0x700</span>, hex<span class="tok-string">&quot;1d1d1d1d&quot;</span>, <span class="tok-number">0</span>) ||
+        !<span class="tok-method">check_event_group</span>(<span class="tok-number">0x900</span>, hex<span class="tok-string">&quot;24&quot;</span>, <span class="tok-number">0</span>) ||
+        !<span class="tok-method">check_event_group</span>(<span class="tok-number">0x1000</span>, hex<span class="tok-string">&quot;2323232323&quot;</span>, <span class="tok-number">31</span>) {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report, b<span class="tok-string">&quot;device, finger, clipboard or drop event layout&quot;</span>);
+    }
+    <span class="tok-comment">// Audio, sensors, pens, cameras and renderers.</span>
+    <span class="tok-keyword">if</span> !<span class="tok-method">check_event_group</span>(<span class="tok-number">0x1100</span>, hex<span class="tok-string">&quot;181818&quot;</span>, <span class="tok-number">0</span>) ||
+        !<span class="tok-method">check_event_group</span>(<span class="tok-number">0x1200</span>, hex<span class="tok-string">&quot;1a&quot;</span>, <span class="tok-number">0</span>) ||
+        !<span class="tok-method">check_event_group</span>(<span class="tok-number">0x1300</span>, hex<span class="tok-string">&quot;1e1e1f1f21212022&quot;</span>, <span class="tok-number">255</span>) ||
+        !<span class="tok-method">check_event_group</span>(<span class="tok-number">0x1400</span>, hex<span class="tok-string">&quot;19191919&quot;</span>, <span class="tok-number">0</span>) ||
+        !<span class="tok-method">check_event_group</span>(<span class="tok-number">0x2000</span>, hex<span class="tok-string">&quot;252525&quot;</span>, <span class="tok-number">7</span>) {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report, b<span class="tok-string">&quot;audio, sensor, pen, camera or renderer event layout&quot;</span>);
+    }
+    <span class="tok-keyword">for</span> kind <span class="tok-keyword">in</span> <span class="tok-number">0x70f</span>..<span class="tok-number">0x714</span> {
+        <span class="tok-keyword">let</span> expected = <span class="tok-keyword">if</span> kind == <span class="tok-number">0x70f</span> || kind == <span class="tok-number">0x713</span> { <span class="tok-number">4</span> } <span class="tok-keyword">else</span> { <span class="tok-number">3</span> };
+        <span class="tok-keyword">if</span> <span class="tok-method">sdl_event_category</span>(kind) != <span class="tok-number">0</span> || <span class="tok-method">sdl_event_window</span>(kind) != expected {
+            <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report, b<span class="tok-string">&quot;pinch events have a window but no category&quot;</span>);
+        }
+    }
+    <span class="tok-keyword">let</span> user = <span class="tok-number">0x8000</span> + n % <span class="tok-number">32768</span>;
+    <span class="tok-keyword">let</span> outside = <span class="tok-number">0x10000</span> | n;
+    <span class="tok-keyword">if</span> <span class="tok-method">sdl_event_category</span>(user) != <span class="tok-number">28</span> || <span class="tok-method">sdl_event_window</span>(user) != <span class="tok-number">1</span> ||
+        <span class="tok-method">sdl_event_category</span>(<span class="tok-number">0x7fff</span>) != <span class="tok-number">0</span> || <span class="tok-method">sdl_event_category</span>(<span class="tok-number">0x8000</span>) != <span class="tok-number">28</span> ||
+        <span class="tok-method">sdl_event_category</span>(<span class="tok-number">0xffff</span>) != <span class="tok-number">28</span> || <span class="tok-method">sdl_event_category</span>(<span class="tok-number">0x10000</span>) != <span class="tok-number">0</span> ||
+        <span class="tok-method">sdl_event_category</span>(outside) != <span class="tok-number">0</span> || <span class="tok-method">sdl_event_window</span>(outside) != <span class="tok-number">4</span> {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report, b<span class="tok-string">&quot;user event range was truncated&quot;</span>);
+    }
+    <span class="tok-keyword">return</span> <span class="tok-number">0</span>;
+}
+
+export <span class="tok-keyword">fn</span> <span class="tok-method">test_kernel_poll_boundaries</span>(<span class="tok-type">int</span> n, native.<span class="tok-type">View</span> data, native.<span class="tok-type">Buffer</span> out,
+    native.<span class="tok-type">Buffer</span> work, native.<span class="tok-type">Buffer</span> report) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">let</span> pending = <span class="tok-method">_draw</span>(n, <span class="tok-number">0</span>);
+    <span class="tok-keyword">let</span> skipped = n % <span class="tok-number">65536</span>;
+    <span class="tok-keyword">for</span> mode <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">8</span> {
+        <span class="tok-keyword">let</span> buffered = (mode &amp; <span class="tok-number">1</span>) != <span class="tok-number">0</span>;
+        <span class="tok-keyword">let</span> take = (mode &amp; <span class="tok-number">2</span>) != <span class="tok-number">0</span>;
+        <span class="tok-keyword">let</span> poll = (mode &amp; <span class="tok-number">4</span>) != <span class="tok-number">0</span>;
+        <span class="tok-keyword">let</span> query = <span class="tok-type">SdlEventQuery</span>(<span class="tok-number">0x7f00</span>, <span class="tok-number">0x7f00</span>, buffered, take, poll);
+        <span class="tok-keyword">let</span> cut = buffered &amp;&amp; take;
+        <span class="tok-keyword">let</span> next = <span class="tok-keyword">if</span> poll &amp;&amp; !cut &amp;&amp; skipped != <span class="tok-number">65535</span> { skipped+<span class="tok-number">1</span> } <span class="tok-keyword">else</span> { skipped };
+        <span class="tok-keyword">let</span> sample = <span class="tok-method">sdl_event_read</span>(query, <span class="tok-number">0x7f00</span>, pending, skipped);
+        <span class="tok-keyword">let</span> near = <span class="tok-method">sdl_event_read</span>(query, <span class="tok-number">0x7f00</span>, skipped+<span class="tok-number">1</span>, skipped);
+        <span class="tok-keyword">let</span> far = <span class="tok-method">sdl_event_read</span>(query, <span class="tok-number">0x7f00</span>, skipped+<span class="tok-number">2</span>, skipped);
+        <span class="tok-keyword">let</span> outside = <span class="tok-method">sdl_event_read</span>(query, <span class="tok-number">0x7eff</span>, pending, skipped);
+        <span class="tok-keyword">if</span> sample.write != buffered || sample.cut != cut || sample.skipped != next ||
+            sample.count != (poll &amp;&amp; pending &lt;= skipped+<span class="tok-number">1</span>) || near.count != poll || far.count ||
+            outside.count || outside.write || outside.cut || outside.skipped != skipped {
+            <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report, b<span class="tok-string">&quot;count, peek or take at a poll boundary&quot;</span>);
+        }
+    }
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">12</span> {
+        <span class="tok-keyword">let</span> kind = <span class="tok-number">0x650</span>+i;
+        <span class="tok-keyword">let</span> mask = <span class="tok-method">sdl_event_bit</span>(kind).mask;
+        <span class="tok-keyword">let</span> bits = n &amp; <span class="tok-number">0xffffffff</span>;
+        <span class="tok-keyword">let</span> change = <span class="tok-method">sdl_event_toggle</span>(kind, bits | mask, <span class="tok-number">true</span>);
+        <span class="tok-keyword">let</span> expected = <span class="tok-keyword">match</span> i {
+            <span class="tok-number">0</span> { <span class="tok-number">29</span> } <span class="tok-number">1</span> { <span class="tok-number">29</span> } <span class="tok-number">2</span> { <span class="tok-number">29</span> } <span class="tok-number">3</span> { <span class="tok-number">32</span> } <span class="tok-number">4</span> { <span class="tok-number">64</span> } <span class="tok-number">10</span> { <span class="tok-number">256</span> } _ { <span class="tok-number">0</span> }
+        };
+        <span class="tok-keyword">let</span> again = <span class="tok-method">sdl_event_toggle</span>(kind, change.bits, <span class="tok-number">true</span>);
+        <span class="tok-keyword">if</span> change.sources != expected || !change.changed || change.flush || change.drag ||
+            change.bits != (bits &amp; ~mask) || again.changed || again.sources != <span class="tok-number">0</span> {
+            <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report, b<span class="tok-string">&quot;gamepad dependency or unrelated event bit&quot;</span>);
+        }
+    }
+    <span class="tok-keyword">return</span> <span class="tok-number">0</span>;
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">event_state</span>(<span class="tok-type">int</span> flags) -&gt; <span class="tok-type">SdlWindowState</span> {
+    <span class="tok-keyword">return</span> <span class="tok-type">SdlWindowState</span>(flags, <span class="tok-number">1</span>, <span class="tok-number">2</span>, <span class="tok-number">5</span>, <span class="tok-number">7</span>, <span class="tok-number">10</span>, <span class="tok-number">14</span>, <span class="tok-number">6</span>, <span class="tok-number">false</span>, <span class="tok-number">0</span>, <span class="tok-number">false</span>, <span class="tok-number">false</span>);
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">window_pair</span>(<span class="tok-type">int</span> enter, <span class="tok-type">int</span> leave, <span class="tok-type">int</span> flag, <span class="tok-type">int</span> base) -&gt; <span class="tok-type">bool</span> {
+    <span class="tok-keyword">let</span> chosen = base | flag;
+    <span class="tok-keyword">let</span> first = <span class="tok-method">sdl_window_change</span>(<span class="tok-method">event_state</span>(base), enter, <span class="tok-number">0</span>, <span class="tok-number">0</span>);
+    <span class="tok-keyword">let</span> duplicate = <span class="tok-method">sdl_window_change</span>(<span class="tok-method">event_state</span>(chosen), enter, <span class="tok-number">0</span>, <span class="tok-number">0</span>);
+    <span class="tok-keyword">let</span> clear = <span class="tok-method">sdl_window_change</span>(<span class="tok-method">event_state</span>(chosen), leave, <span class="tok-number">0</span>, <span class="tok-number">0</span>);
+    <span class="tok-keyword">let</span> again = <span class="tok-method">sdl_window_change</span>(<span class="tok-method">event_state</span>(base), leave, <span class="tok-number">0</span>, <span class="tok-number">0</span>);
+    <span class="tok-comment">// Exposing an already visible window still requests a repaint.</span>
+    <span class="tok-keyword">return</span> first.flags == chosen &amp;&amp; first.dispatch &amp;&amp;
+        duplicate.flags == chosen &amp;&amp; !duplicate.dispatch &amp;&amp;
+        clear.flags == base &amp;&amp; clear.dispatch &amp;&amp;
+        again.flags == base &amp;&amp; again.dispatch == (leave == <span class="tok-number">0x204</span>);
+}
+
+export <span class="tok-keyword">fn</span> <span class="tok-method">test_kernel_window_flags</span>(<span class="tok-type">int</span> n, native.<span class="tok-type">View</span> data, native.<span class="tok-type">Buffer</span> out,
+    native.<span class="tok-type">Buffer</span> work, native.<span class="tok-type">Buffer</span> report) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-comment">// Keep arbitrary bits outside the flags changed by these events.</span>
+    <span class="tok-keyword">let</span> base = n &amp; ~<span class="tok-number">0x6cd</span>;
+    <span class="tok-keyword">if</span> !<span class="tok-method">window_pair</span>(<span class="tok-number">0x203</span>, <span class="tok-number">0x202</span>, <span class="tok-number">8</span>, base) || !<span class="tok-method">window_pair</span>(<span class="tok-number">0x209</span>, <span class="tok-number">0x20b</span>, <span class="tok-number">64</span>, base) ||
+        !<span class="tok-method">window_pair</span>(<span class="tok-number">0x20a</span>, <span class="tok-number">0x20b</span>, <span class="tok-number">128</span>, base) || !<span class="tok-method">window_pair</span>(<span class="tok-number">0x20c</span>, <span class="tok-number">0x20d</span>, <span class="tok-number">1024</span>, base) ||
+        !<span class="tok-method">window_pair</span>(<span class="tok-number">0x20e</span>, <span class="tok-number">0x20f</span>, <span class="tok-number">512</span>, base) || !<span class="tok-method">window_pair</span>(<span class="tok-number">0x216</span>, <span class="tok-number">0x204</span>, <span class="tok-number">4</span>, base) ||
+        !<span class="tok-method">window_pair</span>(<span class="tok-number">0x217</span>, <span class="tok-number">0x218</span>, <span class="tok-number">1</span>, base) {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report, b<span class="tok-string">&quot;paired flag update, preservation or duplicate dispatch&quot;</span>);
+    }
+    <span class="tok-keyword">let</span> low = <span class="tok-method">event_state</span>(base | <span class="tok-number">64</span>);
+    <span class="tok-keyword">let</span> high = <span class="tok-method">event_state</span>(base | <span class="tok-number">128</span>);
+    <span class="tok-keyword">if</span> <span class="tok-method">sdl_window_change</span>(high, <span class="tok-number">0x209</span>, <span class="tok-number">0</span>, <span class="tok-number">0</span>).flags != (base | <span class="tok-number">64</span>) ||
+        <span class="tok-method">sdl_window_change</span>(low, <span class="tok-number">0x20a</span>, <span class="tok-number">0</span>, <span class="tok-number">0</span>).flags != (base | <span class="tok-number">128</span>) ||
+        <span class="tok-method">sdl_window_change</span>(<span class="tok-method">event_state</span>(base | <span class="tok-number">72</span>), <span class="tok-number">0x202</span>, <span class="tok-number">0</span>, <span class="tok-number">0</span>).flags != base ||
+        <span class="tok-method">sdl_window_change</span>(low, <span class="tok-number">0x202</span>, <span class="tok-number">0</span>, <span class="tok-number">0</span>).flags != (base | <span class="tok-number">64</span>) {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report, b<span class="tok-string">&quot;mutually exclusive sizes or visibility&quot;</span>);
+    }
+    <span class="tok-keyword">let</span> pending = n % <span class="tok-number">2</span> == <span class="tok-number">1</span>;
+    <span class="tok-keyword">let</span> flags = <span class="tok-method">_draw</span>(n, <span class="tok-number">2</span>);
+    <span class="tok-keyword">let</span> tiled = n % <span class="tok-number">3</span> == <span class="tok-number">0</span>;
+    <span class="tok-keyword">let</span> state = <span class="tok-type">SdlWindowState</span>(n, <span class="tok-number">1</span>, <span class="tok-number">2</span>, <span class="tok-number">5</span>, <span class="tok-number">7</span>, <span class="tok-number">10</span>, <span class="tok-number">14</span>, <span class="tok-number">6</span>, pending, flags, tiled, <span class="tok-number">false</span>);
+    <span class="tok-keyword">let</span> move = <span class="tok-method">sdl_window_change</span>(state, <span class="tok-number">0x205</span>, <span class="tok-number">1</span>, <span class="tok-number">2</span>);
+    <span class="tok-keyword">let</span> same = <span class="tok-method">sdl_window_change</span>(state, <span class="tok-number">0x207</span>, <span class="tok-number">10</span>, <span class="tok-number">14</span>);
+    <span class="tok-keyword">let</span> next = <span class="tok-method">sdl_window_change</span>(state, <span class="tok-number">0x207</span>, <span class="tok-number">10</span>, <span class="tok-number">15</span>);
+    <span class="tok-keyword">if</span> move.dispatch || move.windowed != (n % <span class="tok-number">2</span> == <span class="tok-number">0</span>) || move.floating != (!tiled &amp;&amp; (n &amp; <span class="tok-number">129</span>) == <span class="tok-number">0</span>) ||
+        move.clear_display != (!pending &amp;&amp; flags % <span class="tok-number">2</span> == <span class="tok-number">0</span>) || !same.pixels || same.dispatch ||
+        !next.dispatch || !next.replace || !next.pixels || next.size || next.refresh {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report, b<span class="tok-string">&quot;saved dimensions, pending move or pixel change&quot;</span>);
+    }
+    <span class="tok-keyword">return</span> <span class="tok-number">0</span>;
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../../index.html">Contents</a>
+<a href="../../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

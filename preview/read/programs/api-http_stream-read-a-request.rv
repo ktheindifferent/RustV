@@ -1,0 +1,22 @@
+use std http_stream as wire;
+use std encoding;
+
+fn main() -> result<unit> {
+    let mut state = wire.decoder(4096)?;
+    let first = b"POST /note?new HTTP/1.1\r\nHost: desk\r\nTransfer-Encoding: chunked\r\n\r\n3\r";
+    for packet in [first,b"\npen\r\n0\r\nX-Count: 1\r\n\r\n"] {
+        match wire.feed(state,packet) {
+            ok(next) { state = next; }
+            err(code) { return err(f"HTTP error {code}"); }
+        }
+    }
+    let some(req) = wire.request(state) else { return err("short request"); };
+    print(f"{req.method} {req.path} {req.query}");
+    print(option_unwrap_or(wire.header(req,"Host"),""));
+    print(encoding.text(req.body)?);
+    let (_,count) = wire.trailers(req)[0];
+    print(count);
+    let get = wire.parse(b"GET / HTTP/1.1\r\nHost: desk\r\nX-Tag: a\r\nX-Tag: b\r\n\r\n",0)?;
+    print(text_join(wire.headers(get,"x-tag")," / "));
+    ok(())
+}

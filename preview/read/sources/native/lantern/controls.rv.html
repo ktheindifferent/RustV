@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>native/lantern/controls.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../site.css">
+<link rel="stylesheet" href="../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../index.html">Contents</a><a href="../../../reference.html">API</a>
+<a href="../../../../index.html#source/native/lantern/controls.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../toolchain.html#local-linux-measurements">← Native toolchain</a></div><h1 class="read-file">native/lantern/controls.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-comment">// These helpers run as RustV in a desktop game, compiled web game, or lesson.</span>
+<span class="tok-keyword">use</span> lantern;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> sdl;
+
+<span class="tok-keyword">copy</span> <span class="tok-keyword">struct</span> <span class="tok-type">Button</span>(<span class="tok-type">bool</span> down, <span class="tok-type">bool</span> pressed, <span class="tok-type">bool</span> released);
+
+<span class="tok-comment">// A press followed by release within the same tick still counts as a tap.</span>
+<span class="tok-comment">// When two controls overlap, all of them must be up to release the action.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">action</span>(lantern.<span class="tok-type">Input</span> event, <span class="tok-type">list</span>&lt;<span class="tok-type">text</span>&gt; controls) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">Button</span>&gt; {
+    <span class="tok-keyword">if</span> <a class="code-ref" href="../../../module-core.html#list_len" title="Count the elements of a list in constant time."><span class="tok-method">list_len</span></a>(controls) == <span class="tok-number">0</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type."><span class="tok-method">err</span></a>(<span class="tok-string">&quot;an action needs at least one control&quot;</span>); }
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> down = <span class="tok-number">false</span>;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> pressed = <span class="tok-number">false</span>;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> released = <span class="tok-number">false</span>;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> previous = <span class="tok-number">false</span>;
+    <span class="tok-keyword">for</span> name <span class="tok-keyword">in</span> controls {
+        <span class="tok-keyword">let</span> kind = lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.control_kind" title="Identify a control as &quot;key&quot;, &quot;pad&quot; or &quot;pointer&quot;."><span class="tok-method">control_kind</span></a>(name)?;
+        <span class="tok-keyword">let</span> sample = <span class="tok-keyword">if</span> kind == <span class="tok-string">&quot;key&quot;</span> {
+            <span class="tok-type">Button</span>(lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.down" title="Test whether a named keyboard key is held during this update."><span class="tok-method">down</span></a>(event, name), lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.pressed" title="Detect a key press on the current update."><span class="tok-method">pressed</span></a>(event, name), lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.released" title="Detect a key’s transition to the released state on this update."><span class="tok-method">released</span></a>(event, name))
+        } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> kind == <span class="tok-string">&quot;pad&quot;</span> {
+            <span class="tok-type">Button</span>(lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.gamepad_down" title="Test a held gamepad button by physical name such as South."><span class="tok-method">gamepad_down</span></a>(event, name), lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.gamepad_pressed" title="Detect a gamepad button press during this update."><span class="tok-method">gamepad_pressed</span></a>(event, name),
+                   lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.gamepad_released" title="Detect a gamepad button release during this update."><span class="tok-method">gamepad_released</span></a>(event, name))
+        } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> name == <span class="tok-string">&quot;Tap&quot;</span> {
+            <span class="tok-type">Button</span>(event.left, event.left_pressed, event.left_released)
+        } <span class="tok-keyword">else</span> {
+            <span class="tok-type">Button</span>(event.right, event.right_pressed, event.right_released)
+        };
+        down = down || sample.down;
+        pressed = pressed || sample.pressed;
+        released = released || sample.released;
+        previous = previous || (!sample.pressed &amp;&amp; (sample.down || sample.released));
+    }
+    <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>(<span class="tok-type">Button</span>(down, pressed &amp;&amp; !previous, released &amp;&amp; !down));
+}
+
+<span class="tok-comment">// Turn two button snapshots into a signed direction.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">axis</span>(<span class="tok-type">Button</span> negative, <span class="tok-type">Button</span> positive) -&gt; <span class="tok-type">f32</span> {
+    <span class="tok-keyword">if</span> negative.down == positive.down { <span class="tok-keyword">return</span> <span class="tok-number">0.0</span>; }
+    <span class="tok-keyword">return</span> <span class="tok-keyword">if</span> negative.down { -<span class="tok-number">1.0</span> } <span class="tok-keyword">else</span> { <span class="tok-number">1.0</span> };
+}
+
+<span class="tok-comment">// Show the same controls that trigger the action, in the order chosen by</span>
+<span class="tok-comment">// the author. Position names become the corresponding physical legends.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">action_prompt</span>(<span class="tok-type">list</span>&lt;<span class="tok-type">text</span>&gt; controls, <span class="tok-type">text</span> model) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">text</span>&gt; {
+    <span class="tok-keyword">if</span> <a class="code-ref" href="../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(controls) == <span class="tok-number">0</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;an action needs at least one control&quot;</span>); }
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> prompt = <span class="tok-string">&quot;&quot;</span>;
+    <span class="tok-keyword">for</span> name <span class="tok-keyword">in</span> controls {
+        <span class="tok-keyword">let</span> kind = lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.control_kind" title="Identify a control as &quot;key&quot;, &quot;pad&quot; or &quot;pointer&quot;." tabindex="-1"><span class="tok-method">control_kind</span></a>(name)?;
+        <span class="tok-keyword">if</span> prompt != <span class="tok-string">&quot;&quot;</span> { <a class="code-ref" href="../../../module-core.html#text_append" title="Append a suffix to a mutable text binding or field."><span class="tok-method">text_append</span></a>(prompt, <span class="tok-string">&quot; / &quot;</span>); }
+        <span class="tok-keyword">if</span> kind == <span class="tok-string">&quot;pad&quot;</span> &amp;&amp; (name == <span class="tok-string">&quot;South&quot;</span> || name == <span class="tok-string">&quot;East&quot;</span> || name == <span class="tok-string">&quot;West&quot;</span> || name == <span class="tok-string">&quot;North&quot;</span>) {
+            <span class="tok-keyword">let</span> label = sdl.<a class="code-ref" href="../../../module-sdl.html#sdl.gamepad_label" title="Get the label printed at a face position on a controller model."><span class="tok-method">gamepad_label</span></a>(model, name)?;
+            <a class="code-ref" href="../../../module-core.html#text_append" title="Append a suffix to a mutable text binding or field." tabindex="-1"><span class="tok-method">text_append</span></a>(prompt, label);
+        } <span class="tok-keyword">else</span> {
+            <a class="code-ref" href="../../../module-core.html#text_append" title="Append a suffix to a mutable text binding or field." tabindex="-1"><span class="tok-method">text_append</span></a>(prompt, name);
+        }
+    }
+    <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(prompt);
+}
+
+<span class="tok-comment">// Replace the controls for one family where the first used to be.</span>
+<span class="tok-comment">// A player changing the jump key should still be able to tap to jump.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">rebind</span>(<span class="tok-type">list</span>&lt;<span class="tok-type">text</span>&gt; controls, <span class="tok-type">text</span> replacement) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">list</span>&lt;<span class="tok-type">text</span>&gt;&gt; {
+    <span class="tok-keyword">let</span> family = lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.control_kind" title="Identify a control as &quot;key&quot;, &quot;pad&quot; or &quot;pointer&quot;." tabindex="-1"><span class="tok-method">control_kind</span></a>(replacement)?;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> changed = <a class="code-ref" href="../../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()."><span class="tok-type">list</span></a>&lt;<span class="tok-type">text</span>&gt;();
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> inserted = <span class="tok-number">false</span>;
+    <span class="tok-keyword">for</span> name <span class="tok-keyword">in</span> controls {
+        <span class="tok-keyword">if</span> lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.control_kind" title="Identify a control as &quot;key&quot;, &quot;pad&quot; or &quot;pointer&quot;." tabindex="-1"><span class="tok-method">control_kind</span></a>(name)? != family {
+            <a class="code-ref" href="../../../module-core.html#push" title="Add one element at the end of a mutable list."><span class="tok-method">push</span></a>(changed, name);
+        } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> !inserted {
+            <a class="code-ref" href="../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(changed, replacement);
+            inserted = <span class="tok-number">true</span>;
+        }
+    }
+    <span class="tok-keyword">if</span> !inserted { <a class="code-ref" href="../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(changed, replacement); }
+    <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(changed);
+}
+
+<span class="tok-keyword">struct</span> <span class="tok-type">MoveBindings</span>(<span class="tok-type">list</span>&lt;<span class="tok-type">text</span>&gt; left, <span class="tok-type">list</span>&lt;<span class="tok-type">text</span>&gt; right, <span class="tok-type">list</span>&lt;<span class="tok-type">text</span>&gt; up, <span class="tok-type">list</span>&lt;<span class="tok-type">text</span>&gt; down,
+                    <span class="tok-type">text</span> stick, <span class="tok-type">f32</span> dead_zone);
+
+<span class="tok-comment">// Start with the defaults used by `movement`.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">move_bindings</span>() -&gt; <span class="tok-type">MoveBindings</span> {
+    <span class="tok-keyword">return</span> <span class="tok-type">MoveBindings</span>([<span class="tok-string">&quot;Left&quot;</span>, <span class="tok-string">&quot;A&quot;</span>, <span class="tok-string">&quot;DpadLeft&quot;</span>], [<span class="tok-string">&quot;Right&quot;</span>, <span class="tok-string">&quot;D&quot;</span>, <span class="tok-string">&quot;DpadRight&quot;</span>],
+                        [<span class="tok-string">&quot;Up&quot;</span>, <span class="tok-string">&quot;W&quot;</span>, <span class="tok-string">&quot;DpadUp&quot;</span>], [<span class="tok-string">&quot;Down&quot;</span>, <span class="tok-string">&quot;S&quot;</span>, <span class="tok-string">&quot;DpadDown&quot;</span>], <span class="tok-string">&quot;left&quot;</span>, <span class="tok-number">0.18</span>);
+}
+
+<span class="tok-comment">// Pressing opposite directions deliberately cancels movement, including</span>
+<span class="tok-comment">// a tilted stick. Empty directions are useful for one-axis games.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">bound_movement</span>(lantern.<span class="tok-type">Input</span> event, <span class="tok-type">MoveBindings</span> bindings) -&gt; <span class="tok-type">result</span>&lt;lantern.<span class="tok-type">Vec2</span>&gt; {
+    <span class="tok-keyword">if</span> bindings.stick != <span class="tok-string">&quot;left&quot;</span> &amp;&amp; bindings.stick != <span class="tok-string">&quot;right&quot;</span> &amp;&amp; bindings.stick != <span class="tok-string">&quot;off&quot;</span> {
+        <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;movement stick must be left, right or off&quot;</span>);
+    }
+    <span class="tok-keyword">if</span> !(bindings.dead_zone &gt;= <span class="tok-number">0.0</span> &amp;&amp; bindings.dead_zone &lt;= <span class="tok-number">0.95</span>) {
+        <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;movement dead zone must be between 0 and 0.95&quot;</span>);
+    }
+    <span class="tok-keyword">let</span> idle = <span class="tok-type">Button</span>(<span class="tok-number">false</span>, <span class="tok-number">false</span>, <span class="tok-number">false</span>);
+    <span class="tok-keyword">let</span> left = <span class="tok-keyword">if</span> <a class="code-ref" href="../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(bindings.left) == <span class="tok-number">0</span> { idle } <span class="tok-keyword">else</span> { <span class="tok-method">action</span>(event, bindings.left)? };
+    <span class="tok-keyword">let</span> right = <span class="tok-keyword">if</span> <a class="code-ref" href="../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(bindings.right) == <span class="tok-number">0</span> { idle } <span class="tok-keyword">else</span> { <span class="tok-method">action</span>(event, bindings.right)? };
+    <span class="tok-keyword">let</span> up = <span class="tok-keyword">if</span> <a class="code-ref" href="../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(bindings.up) == <span class="tok-number">0</span> { idle } <span class="tok-keyword">else</span> { <span class="tok-method">action</span>(event, bindings.up)? };
+    <span class="tok-keyword">let</span> down = <span class="tok-keyword">if</span> <a class="code-ref" href="../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(bindings.down) == <span class="tok-number">0</span> { idle } <span class="tok-keyword">else</span> { <span class="tok-method">action</span>(event, bindings.down)? };
+    <span class="tok-keyword">if</span> left.down || right.down || up.down || down.down {
+        <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.normalize" title="Return a unit direction with the original orientation."><span class="tok-method">normalize</span></a>(lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.Vec2" title="Construct a two-component vector or point from f32 coordinates."><span class="tok-type">Vec2</span></a>(<span class="tok-method">axis</span>(left, right), <span class="tok-method">axis</span>(up, down))));
+    }
+    <span class="tok-keyword">if</span> bindings.stick == <span class="tok-string">&quot;right&quot;</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.right_stick" title="Return a filtered two-axis vector for the right joystick."><span class="tok-method">right_stick</span></a>(event, bindings.dead_zone)); }
+    <span class="tok-keyword">if</span> bindings.stick == <span class="tok-string">&quot;left&quot;</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.left_stick" title="Return the left joystick vector after applying a radial dead zone."><span class="tok-method">left_stick</span></a>(event, bindings.dead_zone)); }
+    <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.Vec2" title="Construct a two-component vector or point from f32 coordinates." tabindex="-1"><span class="tok-type">Vec2</span></a>(<span class="tok-number">0.0</span>, <span class="tok-number">0.0</span>));
+}
+
+<span class="tok-comment">// Use distinct press and release thresholds so small changes near one</span>
+<span class="tok-comment">// threshold cannot trigger a second press.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">trigger</span>(lantern.<span class="tok-type">Input</span> event, <span class="tok-type">text</span> name, <span class="tok-type">bool</span> was_down, <span class="tok-type">f32</span> press_at, <span class="tok-type">f32</span> release_at) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">Button</span>&gt; {
+    <span class="tok-keyword">if</span> name != <span class="tok-string">&quot;LeftTrigger&quot;</span> &amp;&amp; name != <span class="tok-string">&quot;RightTrigger&quot;</span> {
+        <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;expected LeftTrigger or RightTrigger&quot;</span>);
+    }
+    <span class="tok-keyword">if</span> !(<span class="tok-number">0.0</span> &lt;= release_at &amp;&amp; release_at &lt; press_at &amp;&amp; press_at &lt;= <span class="tok-number">1.0</span>) {
+        <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;trigger thresholds need 0 &lt;= release &lt; press &lt;= 1&quot;</span>);
+    }
+    <span class="tok-keyword">let</span> value = lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.gamepad_axis" title="Read a named control such as LeftX, RightY or RightTrigger."><span class="tok-method">gamepad_axis</span></a>(event, name);
+    <span class="tok-keyword">let</span> held = <span class="tok-keyword">if</span> was_down { value &gt; release_at } <span class="tok-keyword">else</span> { value &gt;= press_at };
+    <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(<span class="tok-type">Button</span>(held, held &amp;&amp; !was_down, !held &amp;&amp; was_down));
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../index.html">Contents</a>
+<a href="../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

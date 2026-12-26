@@ -1,0 +1,292 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>tests/contracts/stdlib/raster_avif.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../../site.css">
+<link rel="stylesheet" href="../../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../../index.html">Contents</a><a href="../../../../reference.html">API</a>
+<a href="../../../../../index.html#source/tests/contracts/stdlib/raster_avif.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../../contract-tests.html#check-image-formats">← Run contract tests</a></div><h1 class="read-file">tests/contracts/stdlib/raster_avif.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> <span class="tok-type">bytes</span>;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> raster;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> hash;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> test;
+
+<span class="tok-keyword">fn</span> <span class="tok-method">avif_word</span>(<span class="tok-type">bytes</span> data, <span class="tok-type">int</span> pos) -&gt; <span class="tok-type">int</span> {
+    (data[pos] &lt;&lt; <span class="tok-number">24</span>) | (data[pos+<span class="tok-number">1</span>] &lt;&lt; <span class="tok-number">16</span>) | (data[pos+<span class="tok-number">2</span>] &lt;&lt; <span class="tok-number">8</span>) | data[pos+<span class="tok-number">3</span>]
+}
+
+<span class="tok-comment">// Read item properties independently of the writer&#39;s fixed offsets.</span>
+<span class="tok-comment">// A child box must fit inside its own parent, including its header.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">avif_end</span>(<span class="tok-type">bytes</span> data,<span class="tok-type">int</span> pos,<span class="tok-type">int</span> limit,<span class="tok-type">bytes</span> name) -&gt; <span class="tok-type">int</span> {
+    test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition."><span class="tok-method">expect</span></a>(limit &lt;= <span class="tok-type">bytes</span>.<a class="code-ref" href="../../../../module-bytes.html#bytes.len" title="Return the number of octets in the buffer."><span class="tok-method">len</span></a>(data) &amp;&amp; pos &lt;= limit &amp;&amp; limit-pos &gt;= <span class="tok-number">8</span>,<span class="tok-string">&quot;short AVIF box&quot;</span>);
+    <span class="tok-keyword">let</span> size = <span class="tok-method">avif_word</span>(data,pos);
+    test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(size &gt;= <span class="tok-number">8</span> &amp;&amp; size &lt;= limit-pos,<span class="tok-string">&quot;AVIF child crossed parent&quot;</span>);
+    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal."><span class="tok-method">equal</span></a>(data[(pos+<span class="tok-number">4</span>)..(pos+<span class="tok-number">8</span>)],name);
+    pos+size
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">avif_bits</span>(<span class="tok-type">bytes</span> data,<span class="tok-type">int</span> offset,<span class="tok-type">int</span> count) -&gt; <span class="tok-type">int</span> {
+    test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(count &lt;= <span class="tok-number">32</span> &amp;&amp; offset+count &lt;= <span class="tok-number">8</span>*<span class="tok-type">bytes</span>.<a class="code-ref" href="../../../../module-bytes.html#bytes.len" title="Return the number of octets in the buffer." tabindex="-1"><span class="tok-method">len</span></a>(data),<span class="tok-string">&quot;short sequence bits&quot;</span>);
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> result_bits = <span class="tok-number">0</span>;
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> offset..(offset+count) {
+        result_bits = (result_bits&lt;&lt;<span class="tok-number">1</span>)|((data[i/<span class="tok-number">8</span>]&gt;&gt;(<span class="tok-number">7</span>-i%<span class="tok-number">8</span>))&amp;<span class="tok-number">1</span>);
+    }
+    result_bits
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">avif_sequence</span>(<span class="tok-type">bytes</span> stream,<span class="tok-type">int</span> w,<span class="tok-type">int</span> h,<span class="tok-type">bool</span> alpha,<span class="tok-type">int</span> level) {
+    test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(<span class="tok-type">bytes</span>.<a class="code-ref" href="../../../../module-bytes.html#bytes.len" title="Return the number of octets in the buffer." tabindex="-1"><span class="tok-method">len</span></a>(stream) &gt;= <span class="tok-number">9</span>,<span class="tok-string">&quot;short AV1 item&quot;</span>);
+    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(stream[<span class="tok-number">0</span>],<span class="tok-number">10</span>);
+    <span class="tok-keyword">let</span> frame = stream[<span class="tok-number">1</span>]+<span class="tok-number">2</span>;
+    test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(frame+<span class="tok-number">6</span> &lt; <span class="tok-type">bytes</span>.<a class="code-ref" href="../../../../module-bytes.html#bytes.len" title="Return the number of octets in the buffer." tabindex="-1"><span class="tok-method">len</span></a>(stream),<span class="tok-string">&quot;short AV1 frame&quot;</span>);
+    <span class="tok-keyword">let</span> seq = stream[<span class="tok-number">2</span>..frame];
+    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">avif_bits</span>(seq,<span class="tok-number">0</span>,<span class="tok-number">5</span>),<span class="tok-keyword">if</span> alpha { <span class="tok-number">3</span> } <span class="tok-keyword">else</span> { <span class="tok-number">7</span> });
+    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">avif_bits</span>(seq,<span class="tok-number">5</span>,<span class="tok-number">5</span>),level);
+    <span class="tok-keyword">let</span> xb = <span class="tok-method">avif_bits</span>(seq,<span class="tok-number">10</span>,<span class="tok-number">4</span>)+<span class="tok-number">1</span>;
+    <span class="tok-keyword">let</span> yb = <span class="tok-method">avif_bits</span>(seq,<span class="tok-number">14</span>,<span class="tok-number">4</span>)+<span class="tok-number">1</span>;
+    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">avif_bits</span>(seq,<span class="tok-number">18</span>,xb)+<span class="tok-number">1</span>,w);
+    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">avif_bits</span>(seq,<span class="tok-number">18</span>+xb,yb)+<span class="tok-number">1</span>,h);
+    <span class="tok-keyword">let</span> options = <span class="tok-number">18</span>+xb+yb;
+    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">avif_bits</span>(seq,options,<span class="tok-number">7</span>),<span class="tok-number">0</span>);
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> stop = options+<span class="tok-number">7</span>;
+    <span class="tok-keyword">if</span> alpha {
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">avif_bits</span>(seq,stop,<span class="tok-number">3</span>),<span class="tok-number">5</span>);
+        stop += <span class="tok-number">3</span>;
+    } <span class="tok-keyword">else</span> {
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">avif_bits</span>(seq,stop,<span class="tok-number">26</span>),<span class="tok-number">0x2021a00</span>);
+        stop += <span class="tok-number">26</span>;
+    }
+    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">avif_bits</span>(seq,stop,<span class="tok-number">2</span>),<span class="tok-number">1</span>);
+    <span class="tok-keyword">let</span> end = stop+<span class="tok-number">2</span>;
+    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>((end+<span class="tok-number">7</span>)/<span class="tok-number">8</span>,<span class="tok-type">bytes</span>.<a class="code-ref" href="../../../../module-bytes.html#bytes.len" title="Return the number of octets in the buffer." tabindex="-1"><span class="tok-method">len</span></a>(seq));
+    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">avif_bits</span>(seq,end,<span class="tok-number">8</span>*<span class="tok-type">bytes</span>.<a class="code-ref" href="../../../../module-bytes.html#bytes.len" title="Return the number of octets in the buffer." tabindex="-1"><span class="tok-method">len</span></a>(seq)-end),<span class="tok-number">0</span>);
+    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(stream[frame],<span class="tok-number">0x32</span>);
+    <span class="tok-comment">// The frame length occupies five LEB128 bytes. It excludes the</span>
+    <span class="tok-comment">// OBU header and includes all tile lengths and compressed bytes.</span>
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> size = <span class="tok-number">0</span>;
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">5</span> {
+        <span class="tok-keyword">let</span> byte = stream[frame+<span class="tok-number">1</span>+i];
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(byte &gt;= <span class="tok-number">128</span>,i &lt; <span class="tok-number">4</span>);
+        size += (byte&amp;<span class="tok-number">127</span>)&lt;&lt;(<span class="tok-number">7</span>*i);
+    }
+    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(size,<span class="tok-type">bytes</span>.<a class="code-ref" href="../../../../module-bytes.html#bytes.len" title="Return the number of octets in the buffer." tabindex="-1"><span class="tok-method">len</span></a>(stream)-frame-<span class="tok-number">6</span>);
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">avif_config</span>(<span class="tok-type">bytes</span> data,<span class="tok-type">int</span> pos,<span class="tok-type">int</span> end,<span class="tok-type">bool</span> alpha,<span class="tok-type">int</span> level) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">let</span> config = <span class="tok-method">avif_end</span>(data,pos,end,b<span class="tok-string">&quot;pixi&quot;</span>);
+    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(data[(pos+<span class="tok-number">8</span>)..config],<span class="tok-keyword">if</span> alpha { hex<span class="tok-string">&quot;000000000108&quot;</span> } <span class="tok-keyword">else</span> { hex<span class="tok-string">&quot;0000000003080808&quot;</span> });
+    <span class="tok-keyword">let</span> next = <span class="tok-method">avif_end</span>(data,config,end,b<span class="tok-string">&quot;av1C&quot;</span>);
+    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(next,config+<span class="tok-number">12</span>);
+    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(data[config+<span class="tok-number">8</span>],<span class="tok-number">0x81</span>);
+    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(data[config+<span class="tok-number">9</span>],<span class="tok-keyword">if</span> alpha { level } <span class="tok-keyword">else</span> { <span class="tok-number">32</span>+level });
+    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(data[config+<span class="tok-number">10</span>],<span class="tok-keyword">if</span> alpha { <span class="tok-number">28</span> } <span class="tok-keyword">else</span> { <span class="tok-number">0</span> });
+    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(data[config+<span class="tok-number">11</span>],<span class="tok-number">0</span>);
+    <span class="tok-keyword">if</span> alpha {
+        <span class="tok-keyword">let</span> last = <span class="tok-method">avif_end</span>(data,next,end,b<span class="tok-string">&quot;auxC&quot;</span>);
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(data[(next+<span class="tok-number">12</span>)..last],b<span class="tok-string">&quot;urn:mpeg:mpegB:cicp:systems:auxiliary:alpha\0&quot;</span>);
+        <span class="tok-keyword">return</span> last;
+    }
+    <span class="tok-keyword">let</span> last = <span class="tok-method">avif_end</span>(data,next,end,b<span class="tok-string">&quot;colr&quot;</span>);
+    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(data[(next+<span class="tok-number">8</span>)..last],hex<span class="tok-string">&quot;6e636c780001000d000080&quot;</span>);
+    last
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">avif_check</span>(<span class="tok-type">bytes</span> data,<span class="tok-type">int</span> w,<span class="tok-type">int</span> h,<span class="tok-type">bool</span> alpha,<span class="tok-type">int</span> level) {
+    <span class="tok-keyword">let</span> size = <span class="tok-type">bytes</span>.<a class="code-ref" href="../../../../module-bytes.html#bytes.len" title="Return the number of octets in the buffer." tabindex="-1"><span class="tok-method">len</span></a>(data);
+    <span class="tok-keyword">let</span> meta = <span class="tok-method">avif_end</span>(data,<span class="tok-number">0</span>,size,b<span class="tok-string">&quot;ftyp&quot;</span>);
+    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(data[<span class="tok-number">8</span>..meta],b<span class="tok-string">&quot;avif\0\0\0\0avifmif1miaf&quot;</span>);
+    <span class="tok-keyword">let</span> mdat = <span class="tok-method">avif_end</span>(data,meta,size,b<span class="tok-string">&quot;meta&quot;</span>);
+    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">avif_end</span>(data,mdat,size,b<span class="tok-string">&quot;mdat&quot;</span>),size);
+    <span class="tok-keyword">let</span> primary = <span class="tok-method">avif_end</span>(data,meta+<span class="tok-number">12</span>,mdat,b<span class="tok-string">&quot;hdlr&quot;</span>);
+    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(data[(meta+<span class="tok-number">28</span>)..(meta+<span class="tok-number">32</span>)],b<span class="tok-string">&quot;pict&quot;</span>);
+    <span class="tok-keyword">let</span> location = <span class="tok-method">avif_end</span>(data,primary,mdat,b<span class="tok-string">&quot;pitm&quot;</span>);
+    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(data[(primary+<span class="tok-number">8</span>)..location],hex<span class="tok-string">&quot;000000000001&quot;</span>);
+    <span class="tok-keyword">let</span> info = <span class="tok-method">avif_end</span>(data,location,mdat,b<span class="tok-string">&quot;iloc&quot;</span>);
+    <span class="tok-keyword">let</span> count = <span class="tok-keyword">if</span> alpha { <span class="tok-number">2</span> } <span class="tok-keyword">else</span> { <span class="tok-number">1</span> };
+    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(info-location,<span class="tok-number">16</span>+<span class="tok-number">14</span>*count);
+    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(data[location+<span class="tok-number">12</span>],<span class="tok-number">0x44</span>);
+    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(data[location+<span class="tok-number">15</span>],count);
+    <span class="tok-keyword">let</span> references = <span class="tok-method">avif_end</span>(data,info,mdat,b<span class="tok-string">&quot;iinf&quot;</span>);
+    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(data[info+<span class="tok-number">13</span>],count);
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> entry = info+<span class="tok-number">14</span>;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> next = mdat+<span class="tok-number">8</span>;
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..count {
+        <span class="tok-keyword">let</span> pos = location+<span class="tok-number">16</span>+<span class="tok-number">14</span>*i;
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(data[(pos+<span class="tok-number">1</span>)..(pos+<span class="tok-number">6</span>)],<span class="tok-keyword">if</span> i == <span class="tok-number">0</span> { hex<span class="tok-string">&quot;0100000001&quot;</span> } <span class="tok-keyword">else</span> { hex<span class="tok-string">&quot;0200000001&quot;</span> });
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">avif_word</span>(data,pos+<span class="tok-number">6</span>),next);
+        <span class="tok-keyword">let</span> length = <span class="tok-method">avif_word</span>(data,pos+<span class="tok-number">10</span>);
+        test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(length &gt; <span class="tok-number">12</span> &amp;&amp; length &lt;= size-next,<span class="tok-string">&quot;AVIF item length&quot;</span>);
+        <span class="tok-method">avif_sequence</span>(data[next..(next+length)],w,h,i != <span class="tok-number">0</span>,level);
+        next += length;
+        <span class="tok-keyword">let</span> stop = <span class="tok-method">avif_end</span>(data,entry,references,b<span class="tok-string">&quot;infe&quot;</span>);
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(data[entry+<span class="tok-number">13</span>],i+<span class="tok-number">1</span>);
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(data[(entry+<span class="tok-number">16</span>)..stop],b<span class="tok-string">&quot;av01\0&quot;</span>);
+        entry = stop;
+    }
+    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(next,size);
+    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(entry,references);
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> props = references;
+    <span class="tok-keyword">if</span> alpha {
+        props = <span class="tok-method">avif_end</span>(data,references,mdat,b<span class="tok-string">&quot;iref&quot;</span>);
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">avif_end</span>(data,references+<span class="tok-number">12</span>,props,b<span class="tok-string">&quot;auxl&quot;</span>),props);
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(data[(references+<span class="tok-number">20</span>)..props],hex<span class="tok-string">&quot;000200010001&quot;</span>);
+    }
+    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">avif_end</span>(data,props,mdat,b<span class="tok-string">&quot;iprp&quot;</span>),mdat);
+    <span class="tok-keyword">let</span> assoc = <span class="tok-method">avif_end</span>(data,props+<span class="tok-number">8</span>,mdat,b<span class="tok-string">&quot;ipco&quot;</span>);
+    <span class="tok-keyword">let</span> pixi = <span class="tok-method">avif_end</span>(data,props+<span class="tok-number">16</span>,assoc,b<span class="tok-string">&quot;ispe&quot;</span>);
+    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>((<span class="tok-method">avif_word</span>(data,pixi-<span class="tok-number">8</span>),<span class="tok-method">avif_word</span>(data,pixi-<span class="tok-number">4</span>)),(w,h));
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> after = <span class="tok-method">avif_config</span>(data,pixi,assoc,<span class="tok-number">false</span>,level);
+    <span class="tok-keyword">if</span> alpha { after = <span class="tok-method">avif_config</span>(data,after,assoc,<span class="tok-number">true</span>,level); }
+    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(after,assoc);
+    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">avif_end</span>(data,assoc,mdat,b<span class="tok-string">&quot;ipma&quot;</span>),mdat);
+    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">avif_word</span>(data,assoc+<span class="tok-number">12</span>),count);
+    <span class="tok-keyword">let</span> entries = <span class="tok-keyword">if</span> alpha { hex<span class="tok-string">&quot;0001040102830400020401058607&quot;</span> } <span class="tok-keyword">else</span> { hex<span class="tok-string">&quot;00010401028304&quot;</span> };
+    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(data[(assoc+<span class="tok-number">16</span>)..mdat],entries);
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">test_avif_items</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> plain = <a class="code-ref" href="../../../../module-core.html#image_from_pixels" title="Construct an image from one packed 0xRRGGBBAA integer per pixel."><span class="tok-method">image_from_pixels</span></a>(<span class="tok-number">3</span>,<span class="tok-number">1</span>,[<span class="tok-number">0x20f030ff</span>,<span class="tok-number">0xaabbccff</span>,<span class="tok-number">0x112233ff</span>])?;
+    <span class="tok-keyword">let</span> alpha = <a class="code-ref" href="../../../../module-core.html#image_from_pixels" title="Construct an image from one packed 0xRRGGBBAA integer per pixel." tabindex="-1"><span class="tok-method">image_from_pixels</span></a>(<span class="tok-number">3</span>,<span class="tok-number">1</span>,[<span class="tok-number">0x20f030ff</span>,<span class="tok-number">0xaabbcc00</span>,<span class="tok-number">0x11223320</span>])?;
+    <span class="tok-method">avif_check</span>(raster.<a class="code-ref" href="../../../../module-raster.html#raster.encode" title="PNG output stores 8-bit RGBA channels."><span class="tok-method">encode</span></a>(plain,<span class="tok-string">&quot;AVIF&quot;</span>)?,<span class="tok-number">3</span>,<span class="tok-number">1</span>,<span class="tok-number">false</span>,<span class="tok-number">0</span>);
+    <span class="tok-method">avif_check</span>(raster.<a class="code-ref" href="../../../../module-raster.html#raster.encode" title="PNG output stores 8-bit RGBA channels." tabindex="-1"><span class="tok-method">encode</span></a>(alpha,<span class="tok-string">&quot;avif&quot;</span>)?,<span class="tok-number">3</span>,<span class="tok-number">1</span>,<span class="tok-number">true</span>,<span class="tok-number">0</span>);
+    <span class="tok-keyword">let</span> wide = <a class="code-ref" href="../../../../module-core.html#image_from_pixels" title="Construct an image from one packed 0xRRGGBBAA integer per pixel." tabindex="-1"><span class="tok-method">image_from_pixels</span></a>(<span class="tok-number">2051</span>,<span class="tok-number">1</span>,[<span class="tok-number">0x6789ab45</span>;<span class="tok-number">2051</span>])?;
+    <span class="tok-method">avif_check</span>(raster.<a class="code-ref" href="../../../../module-raster.html#raster.encode" title="PNG output stores 8-bit RGBA channels." tabindex="-1"><span class="tok-method">encode</span></a>(wide,<span class="tok-string">&quot;avif&quot;</span>)?,<span class="tok-number">2051</span>,<span class="tok-number">1</span>,<span class="tok-number">true</span>,<span class="tok-number">1</span>);
+    <span class="tok-method">trials</span>(|n| {
+        <span class="tok-keyword">let</span> w = <span class="tok-number">1</span> + <span class="tok-method">draw</span>(n,<span class="tok-number">0</span>) % <span class="tok-number">51</span>;
+        <span class="tok-keyword">let</span> h = <span class="tok-number">1</span> + <span class="tok-method">draw</span>(n,<span class="tok-number">1</span>) % <span class="tok-number">31</span>;
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> pixels = <a class="code-ref" href="../../../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()."><span class="tok-type">list</span></a>&lt;<span class="tok-type">int</span>&gt;();
+        <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..(w*h) {
+            <span class="tok-keyword">let</span> rgb = <span class="tok-method">draw</span>(n,<span class="tok-number">2</span>+i) &amp; <span class="tok-number">0xffffff00</span>;
+            <a class="code-ref" href="../../../../module-core.html#push" title="Add one element at the end of a mutable list."><span class="tok-method">push</span></a>(pixels,rgb | (n % <span class="tok-number">256</span>));
+        }
+        <span class="tok-keyword">let</span> source = <a class="code-ref" href="../../../../module-core.html#image_from_pixels" title="Construct an image from one packed 0xRRGGBBAA integer per pixel." tabindex="-1"><span class="tok-method">image_from_pixels</span></a>(w,h,pixels)?;
+        <span class="tok-keyword">let</span> encoded = raster.<a class="code-ref" href="../../../../module-raster.html#raster.encode" title="PNG output stores 8-bit RGBA channels." tabindex="-1"><span class="tok-method">encode</span></a>(source,<span class="tok-string">&quot;avif&quot;</span>)?;
+        <span class="tok-method">avif_check</span>(encoded,w,h,n%<span class="tok-number">256</span> != <span class="tok-number">255</span>,<span class="tok-number">0</span>);
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(encoded,raster.<a class="code-ref" href="../../../../module-raster.html#raster.encode" title="PNG output stores 8-bit RGBA channels." tabindex="-1"><span class="tok-method">encode</span></a>(source,<span class="tok-string">&quot;avif&quot;</span>)?);
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>(())
+    })
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">avif_pattern</span>(<span class="tok-type">int</span> w,<span class="tok-type">int</span> h,<span class="tok-type">int</span> mode) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">image</span>&gt; {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> pixels = <a class="code-ref" href="../../../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()." tabindex="-1"><span class="tok-type">list</span></a>&lt;<span class="tok-type">int</span>&gt;();
+    <span class="tok-keyword">for</span> y <span class="tok-keyword">in</span> <span class="tok-number">0</span>..h {
+        <span class="tok-keyword">for</span> x <span class="tok-keyword">in</span> <span class="tok-number">0</span>..w {
+            <span class="tok-keyword">let</span> v = (x*<span class="tok-number">13</span>+y*<span class="tok-number">131</span>+x*y*<span class="tok-number">7</span>)&amp;<span class="tok-number">255</span>;
+            <span class="tok-keyword">let</span> r = <span class="tok-keyword">if</span> mode == <span class="tok-number">0</span> { <span class="tok-number">255</span> } <span class="tok-keyword">else</span> { (x*<span class="tok-number">19</span>+v)&amp;<span class="tok-number">255</span> };
+            <span class="tok-keyword">let</span> g = <span class="tok-keyword">if</span> mode == <span class="tok-number">0</span> { <span class="tok-number">0</span> } <span class="tok-keyword">else</span> { (y*<span class="tok-number">53</span>+v)&amp;<span class="tok-number">255</span> };
+            <span class="tok-keyword">let</span> b = <span class="tok-keyword">if</span> mode == <span class="tok-number">0</span> { <span class="tok-number">64</span> } <span class="tok-keyword">else</span> { <span class="tok-number">255</span>-v };
+            <span class="tok-keyword">let</span> a = <span class="tok-keyword">if</span> mode &lt; <span class="tok-number">2</span> { <span class="tok-number">255</span> } <span class="tok-keyword">else</span> { (x*<span class="tok-number">61</span>+y*<span class="tok-number">89</span>)&amp;<span class="tok-number">255</span> };
+            <a class="code-ref" href="../../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(pixels,(r&lt;&lt;<span class="tok-number">24</span>)|(g&lt;&lt;<span class="tok-number">16</span>)|(b&lt;&lt;<span class="tok-number">8</span>)|a);
+        }
+    }
+    <a class="code-ref" href="../../../../module-core.html#image_from_pixels" title="Construct an image from one packed 0xRRGGBBAA integer per pixel." tabindex="-1"><span class="tok-method">image_from_pixels</span></a>(w,h,pixels)
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">avif_item</span>(<span class="tok-type">bytes</span> encoded,<span class="tok-type">int</span> i) -&gt; <span class="tok-type">bytes</span> {
+    <span class="tok-keyword">let</span> loc = <span class="tok-number">109</span>+<span class="tok-number">14</span>*i;
+    <span class="tok-keyword">let</span> start = <span class="tok-method">avif_word</span>(encoded,loc);
+    <span class="tok-keyword">let</span> size = <span class="tok-method">avif_word</span>(encoded,loc+<span class="tok-number">4</span>);
+    test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(start &lt; <span class="tok-type">bytes</span>.<a class="code-ref" href="../../../../module-bytes.html#bytes.len" title="Return the number of octets in the buffer." tabindex="-1"><span class="tok-method">len</span></a>(encoded) &amp;&amp; size &lt;= <span class="tok-type">bytes</span>.<a class="code-ref" href="../../../../module-bytes.html#bytes.len" title="Return the number of octets in the buffer." tabindex="-1"><span class="tok-method">len</span></a>(encoded)-start,<span class="tok-string">&quot;AVIF payload bounds&quot;</span>);
+    encoded[start..(start+size)]
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">test_avif_plane_independence</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-method">trials</span>(|n| {
+        <span class="tok-keyword">let</span> w = <span class="tok-number">1</span>+<span class="tok-method">draw</span>(n,<span class="tok-number">0</span>)%<span class="tok-number">13</span>;
+        <span class="tok-keyword">let</span> h = <span class="tok-number">1</span>+<span class="tok-method">draw</span>(n,<span class="tok-number">1</span>)%<span class="tok-number">13</span>;
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> rgb = <a class="code-ref" href="../../../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()." tabindex="-1"><span class="tok-type">list</span></a>&lt;<span class="tok-type">int</span>&gt;();
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> rgba = <a class="code-ref" href="../../../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()." tabindex="-1"><span class="tok-type">list</span></a>&lt;<span class="tok-type">int</span>&gt;();
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> negative = <a class="code-ref" href="../../../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()." tabindex="-1"><span class="tok-type">list</span></a>&lt;<span class="tok-type">int</span>&gt;();
+        <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..(w*h) {
+            <span class="tok-keyword">let</span> color = <span class="tok-method">draw</span>(n,<span class="tok-number">2</span>+i)&amp;<span class="tok-number">0xffffff00</span>;
+            <span class="tok-comment">// Sometimes only the final pixel requires an alpha item.</span>
+            <span class="tok-keyword">let</span> a = <span class="tok-keyword">if</span> n%<span class="tok-number">2</span> == <span class="tok-number">0</span> &amp;&amp; i+<span class="tok-number">1</span> &lt; w*h { <span class="tok-number">255</span> } <span class="tok-keyword">else</span> { <span class="tok-method">draw</span>(n,<span class="tok-number">2</span>+i)%<span class="tok-number">255</span> };
+            <a class="code-ref" href="../../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(rgb,color|<span class="tok-number">255</span>);
+            <a class="code-ref" href="../../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(rgba,color|a);
+            <a class="code-ref" href="../../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(negative,(color^<span class="tok-number">0xffffff00</span>)|a);
+        }
+        <span class="tok-keyword">let</span> opaque = raster.<a class="code-ref" href="../../../../module-raster.html#raster.encode" title="PNG output stores 8-bit RGBA channels." tabindex="-1"><span class="tok-method">encode</span></a>(<a class="code-ref" href="../../../../module-core.html#image_from_pixels" title="Construct an image from one packed 0xRRGGBBAA integer per pixel." tabindex="-1"><span class="tok-method">image_from_pixels</span></a>(w,h,rgb)?,<span class="tok-string">&quot;avif&quot;</span>)?;
+        <span class="tok-keyword">let</span> source = <a class="code-ref" href="../../../../module-core.html#image_from_pixels" title="Construct an image from one packed 0xRRGGBBAA integer per pixel." tabindex="-1"><span class="tok-method">image_from_pixels</span></a>(w,h,rgba)?;
+        <span class="tok-keyword">let</span> before = <a class="code-ref" href="../../../../module-core.html#image_bytes" title="Return raw RGBA bytes in row-major order."><span class="tok-method">image_bytes</span></a>(source);
+        <span class="tok-keyword">let</span> normal = raster.<a class="code-ref" href="../../../../module-raster.html#raster.encode" title="PNG output stores 8-bit RGBA channels." tabindex="-1"><span class="tok-method">encode</span></a>(source,<span class="tok-string">&quot;AVIF&quot;</span>)?;
+        <span class="tok-keyword">let</span> inverted = raster.<a class="code-ref" href="../../../../module-raster.html#raster.encode" title="PNG output stores 8-bit RGBA channels." tabindex="-1"><span class="tok-method">encode</span></a>(<a class="code-ref" href="../../../../module-core.html#image_from_pixels" title="Construct an image from one packed 0xRRGGBBAA integer per pixel." tabindex="-1"><span class="tok-method">image_from_pixels</span></a>(w,h,negative)?,<span class="tok-string">&quot;avif&quot;</span>)?;
+        <span class="tok-method">avif_check</span>(opaque,w,h,<span class="tok-number">false</span>,<span class="tok-number">0</span>);
+        <span class="tok-method">avif_check</span>(normal,w,h,<span class="tok-number">true</span>,<span class="tok-number">0</span>);
+        <span class="tok-method">avif_check</span>(inverted,w,h,<span class="tok-number">true</span>,<span class="tok-number">0</span>);
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">avif_item</span>(normal,<span class="tok-number">0</span>),<span class="tok-method">avif_item</span>(opaque,<span class="tok-number">0</span>));
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">avif_item</span>(normal,<span class="tok-number">1</span>),<span class="tok-method">avif_item</span>(inverted,<span class="tok-number">1</span>));
+        test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(<span class="tok-method">avif_item</span>(normal,<span class="tok-number">0</span>) != <span class="tok-method">avif_item</span>(inverted,<span class="tok-number">0</span>),<span class="tok-string">&quot;RGB data ignored&quot;</span>);
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<a class="code-ref" href="../../../../module-core.html#image_bytes" title="Return raw RGBA bytes in row-major order." tabindex="-1"><span class="tok-method">image_bytes</span></a>(source),before);
+        test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(<a class="code-ref" href="../../../../module-core.html#is_err" title="Test whether a result contains an error."><span class="tok-method">is_err</span></a>(raster.<a class="code-ref" href="../../../../module-raster.html#raster.decode_as" title="Decode with an explicit extension such as tga or png without a leading dot."><span class="tok-method">decode_as</span></a>(normal,<span class="tok-string">&quot;avif&quot;</span>)),<span class="tok-string">&quot;unexpected AVIF reader&quot;</span>);
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+    })
+}
+
+<span class="tok-comment">// The checksums pin files whose decoded RGBA bytes were verified with</span>
+<span class="tok-comment">// an independent AVIF reader, including the edge pixels of each tile.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">test_avif_reference_frames</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-method">trials</span>(|n| {
+        <span class="tok-keyword">let</span> cases = [(<span class="tok-number">1</span>,<span class="tok-number">1</span>,<span class="tok-number">0</span>,<span class="tok-number">301</span>,<span class="tok-number">0x722b6199</span>),(<span class="tok-number">4</span>,<span class="tok-number">4</span>,<span class="tok-number">1</span>,<span class="tok-number">405</span>,<span class="tok-number">0xef83d845</span>),
+                     (<span class="tok-number">5</span>,<span class="tok-number">7</span>,<span class="tok-number">2</span>,<span class="tok-number">732</span>,<span class="tok-number">0x139ef440</span>),(<span class="tok-number">9</span>,<span class="tok-number">8</span>,<span class="tok-number">1</span>,<span class="tok-number">671</span>,<span class="tok-number">0x49dd34e7</span>),
+                     (<span class="tok-number">17</span>,<span class="tok-number">19</span>,<span class="tok-number">2</span>,<span class="tok-number">2657</span>,<span class="tok-number">0x19dda221</span>)];
+        <span class="tok-keyword">let</span> (w,h,mode,length,check) = cases[n%<a class="code-ref" href="../../../../module-core.html#list_len" title="Count the elements of a list in constant time."><span class="tok-method">list_len</span></a>(cases)];
+        <span class="tok-keyword">let</span> data = raster.<a class="code-ref" href="../../../../module-raster.html#raster.encode" title="PNG output stores 8-bit RGBA channels." tabindex="-1"><span class="tok-method">encode</span></a>(<span class="tok-method">avif_pattern</span>(w,h,mode)?,<span class="tok-string">&quot;avif&quot;</span>)?;
+        <span class="tok-method">avif_check</span>(data,w,h,mode == <span class="tok-number">2</span>,<span class="tok-number">0</span>);
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>((<span class="tok-type">bytes</span>.<a class="code-ref" href="../../../../module-bytes.html#bytes.len" title="Return the number of octets in the buffer." tabindex="-1"><span class="tok-method">len</span></a>(data),hash.<a class="code-ref" href="../../../../module-hash.html#hash.crc32" title="Calculate the IEEE CRC-32 of a byte buffer, as used by gzip, PNG and ZIP."><span class="tok-method">crc32</span></a>(data)),(length,check));
+        <span class="tok-keyword">if</span> n == <span class="tok-number">1</span> || n == <span class="tok-number">2</span> {
+            <span class="tok-keyword">let</span> (x,y,level,size,expected) = <span class="tok-keyword">if</span> n == <span class="tok-number">1</span> { (<span class="tok-number">2049</span>,<span class="tok-number">1</span>,<span class="tok-number">1</span>,<span class="tok-number">23162</span>,<span class="tok-number">0x6c9bc7e6</span>) }
+                <span class="tok-keyword">else</span> { (<span class="tok-number">1</span>,<span class="tok-number">2049</span>,<span class="tok-number">4</span>,<span class="tok-number">25616</span>,<span class="tok-number">0xc98e83eb</span>) };
+            <span class="tok-keyword">let</span> two = raster.<a class="code-ref" href="../../../../module-raster.html#raster.encode" title="PNG output stores 8-bit RGBA channels." tabindex="-1"><span class="tok-method">encode</span></a>(<span class="tok-method">avif_pattern</span>(x,y,<span class="tok-number">2</span>)?,<span class="tok-string">&quot;avif&quot;</span>)?;
+            <span class="tok-method">avif_check</span>(two,x,y,<span class="tok-number">true</span>,level);
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>((<span class="tok-type">bytes</span>.<a class="code-ref" href="../../../../module-bytes.html#bytes.len" title="Return the number of octets in the buffer." tabindex="-1"><span class="tok-method">len</span></a>(two),hash.<a class="code-ref" href="../../../../module-hash.html#hash.crc32" title="Calculate the IEEE CRC-32 of a byte buffer, as used by gzip, PNG and ZIP." tabindex="-1"><span class="tok-method">crc32</span></a>(two)),(size,expected));
+        }
+        <span class="tok-keyword">if</span> n == <span class="tok-number">7</span> {
+            <span class="tok-comment">// Check the advertised level at each change of the still</span>
+            <span class="tok-comment">// picture height limit, including the maximum image edge.</span>
+            <span class="tok-keyword">for</span> shape <span class="tok-keyword">in</span> [(<span class="tok-number">1152</span>,<span class="tok-number">0</span>),(<span class="tok-number">1153</span>,<span class="tok-number">1</span>),(<span class="tok-number">1585</span>,<span class="tok-number">4</span>),(<span class="tok-number">2449</span>,<span class="tok-number">5</span>),(<span class="tok-number">3097</span>,<span class="tok-number">8</span>),(<span class="tok-number">3457</span>,<span class="tok-number">12</span>),
+                          (<span class="tok-number">4353</span>,<span class="tok-number">16</span>),(<span class="tok-number">8704</span>,<span class="tok-number">16</span>),(<span class="tok-number">8705</span>,<span class="tok-number">31</span>),(<span class="tok-number">16384</span>,<span class="tok-number">31</span>)] {
+                <span class="tok-keyword">let</span> (height,level) = shape;
+                <span class="tok-keyword">let</span> bar = <a class="code-ref" href="../../../../module-core.html#image_from_pixels" title="Construct an image from one packed 0xRRGGBBAA integer per pixel." tabindex="-1"><span class="tok-method">image_from_pixels</span></a>(<span class="tok-number">1</span>,height,[<span class="tok-number">0x808080ff</span>;height])?;
+                <span class="tok-method">avif_check</span>(raster.<a class="code-ref" href="../../../../module-raster.html#raster.encode" title="PNG output stores 8-bit RGBA channels." tabindex="-1"><span class="tok-method">encode</span></a>(bar,<span class="tok-string">&quot;avif&quot;</span>)?,<span class="tok-number">1</span>,height,<span class="tok-number">false</span>,level);
+            }
+            test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(<a class="code-ref" href="../../../../module-core.html#is_err" title="Test whether a result contains an error." tabindex="-1"><span class="tok-method">is_err</span></a>(<a class="code-ref" href="../../../../module-core.html#image_from_pixels" title="Construct an image from one packed 0xRRGGBBAA integer per pixel." tabindex="-1"><span class="tok-method">image_from_pixels</span></a>(<span class="tok-number">1</span>,<span class="tok-number">16385</span>,[<span class="tok-number">0x808080ff</span>;<span class="tok-number">16385</span>])),<span class="tok-string">&quot;image edge limit&quot;</span>);
+        }
+        <span class="tok-keyword">if</span> n == <span class="tok-number">0</span> {
+            <span class="tok-comment">// One extra column takes the padded area over 2^22. Both</span>
+            <span class="tok-comment">// planes need a sizing pass before the final allocation.</span>
+            <span class="tok-keyword">let</span> source = <a class="code-ref" href="../../../../module-core.html#image_from_pixels" title="Construct an image from one packed 0xRRGGBBAA integer per pixel." tabindex="-1"><span class="tok-method">image_from_pixels</span></a>(<span class="tok-number">2049</span>,<span class="tok-number">2048</span>,[<span class="tok-number">0x80808080</span>;<span class="tok-number">2049</span>*<span class="tok-number">2048</span>])?;
+            <span class="tok-keyword">let</span> large = raster.<a class="code-ref" href="../../../../module-raster.html#raster.encode" title="PNG output stores 8-bit RGBA channels." tabindex="-1"><span class="tok-method">encode</span></a>(source,<span class="tok-string">&quot;avif&quot;</span>)?;
+            <span class="tok-method">avif_check</span>(large,<span class="tok-number">2049</span>,<span class="tok-number">2048</span>,<span class="tok-number">true</span>,<span class="tok-number">12</span>);
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>((<span class="tok-type">bytes</span>.<a class="code-ref" href="../../../../module-bytes.html#bytes.len" title="Return the number of octets in the buffer." tabindex="-1"><span class="tok-method">len</span></a>(large),hash.<a class="code-ref" href="../../../../module-hash.html#hash.crc32" title="Calculate the IEEE CRC-32 of a byte buffer, as used by gzip, PNG and ZIP." tabindex="-1"><span class="tok-method">crc32</span></a>(large)),(<span class="tok-number">2507</span>,<span class="tok-number">0xf1ffb3b5</span>));
+            <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">2</span> {
+                <span class="tok-keyword">let</span> stream = <span class="tok-method">avif_item</span>(large,i);
+                <span class="tok-keyword">let</span> at = stream[<span class="tok-number">1</span>]+<span class="tok-number">12</span>;
+                <span class="tok-comment">// The first of the two tiles has a little-endian</span>
+                <span class="tok-comment">// length minus one. The second uses the rest of the OBU.</span>
+                <span class="tok-keyword">let</span> first = <span class="tok-number">1</span>+stream[at]+<span class="tok-number">256</span>*stream[at+<span class="tok-number">1</span>]+<span class="tok-number">65536</span>*stream[at+<span class="tok-number">2</span>]+<span class="tok-number">16777216</span>*stream[at+<span class="tok-number">3</span>];
+                test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(first,[<span class="tok-number">722</span>,<span class="tok-number">347</span>][i]);
+                test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(at+<span class="tok-number">4</span>+first &lt; <span class="tok-type">bytes</span>.<a class="code-ref" href="../../../../module-bytes.html#bytes.len" title="Return the number of octets in the buffer." tabindex="-1"><span class="tok-method">len</span></a>(stream),<span class="tok-string">&quot;last tile missing&quot;</span>);
+            }
+        }
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+    })
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../../index.html">Contents</a>
+<a href="../../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

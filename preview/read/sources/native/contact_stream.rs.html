@@ -1,0 +1,320 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>native/contact_stream.rs · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../site.css">
+<link rel="stylesheet" href="../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../index.html">Contents</a><a href="../../reference.html">API</a>
+<a href="../../../index.html#source/native/contact_stream.rs" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../lantern.html#use-a-matching-checkout">← LanternEngine</a></div><h1 class="read-file">native/contact_stream.rs</h1><pre role="group" aria-label="Rust"><code tabindex="0" class="language-rust"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-comment">//! Desktop extension compiled into the staged engine by build_lantern.py.</span>
+<span class="tok-comment">//! Observe the events the game actually polled, after logical presentation.</span>
+<span class="tok-comment">//! An SDL event watch would run before conversion, sometimes on another thread.</span>
+<span class="tok-keyword">use</span> sdl3_sys::{
+    events::*,
+    pen::*,
+    touch::<span class="tok-type">SDL_MOUSE_TOUCHID</span>,
+    video::{<span class="tok-type">SDL_GetWindowID</span>, <span class="tok-type">SDL_Window</span>, <span class="tok-type">SDL_WindowID</span>},
+};
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span>::cell::<span class="tok-type">RefCell</span>;
+
+<span class="tok-comment">// Do not expose hardware or operating system identifiers in saved input.</span>
+<span class="tok-keyword">const</span> <span class="tok-type">MAX</span>: usize = <span class="tok-number">16</span>;
+
+#[<span class="tok-method">derive</span>(<span class="tok-type">Clone</span>, <span class="tok-type">Copy</span>, <span class="tok-type">Debug</span>, <span class="tok-type">Default</span>)]
+<span class="tok-keyword">pub</span> <span class="tok-keyword">struct</span> <span class="tok-type">Sample</span> {
+    <span class="tok-keyword">pub</span> id: u32,
+    <span class="tok-keyword">pub</span> pen: <span class="tok-type">bool</span>,
+    <span class="tok-keyword">pub</span> x: <span class="tok-type">f32</span>,
+    <span class="tok-keyword">pub</span> y: <span class="tok-type">f32</span>,
+    <span class="tok-keyword">pub</span> dx: <span class="tok-type">f32</span>,
+    <span class="tok-keyword">pub</span> dy: <span class="tok-type">f32</span>,
+    <span class="tok-keyword">pub</span> pressure: <span class="tok-type">f32</span>,
+    <span class="tok-keyword">pub</span> tilt_x: <span class="tok-type">f32</span>,
+    <span class="tok-keyword">pub</span> tilt_y: <span class="tok-type">f32</span>,
+    <span class="tok-keyword">pub</span> eraser: <span class="tok-type">bool</span>,
+    <span class="tok-keyword">pub</span> barrel: <span class="tok-type">bool</span>,
+    <span class="tok-keyword">pub</span> pressed: <span class="tok-type">bool</span>,
+    <span class="tok-keyword">pub</span> released: <span class="tok-type">bool</span>,
+    <span class="tok-keyword">pub</span> canceled: <span class="tok-type">bool</span>,
+}
+
+#[<span class="tok-method">derive</span>(<span class="tok-type">Clone</span>, <span class="tok-type">Copy</span>, <span class="tok-type">PartialEq</span>)]
+<span class="tok-keyword">enum</span> <span class="tok-type">Device</span> {
+    <span class="tok-type">Pen</span>(<span class="tok-type">SDL_PenID</span>),
+    <span class="tok-type">Finger</span>(u64, u64),
+}
+
+#[<span class="tok-method">derive</span>(<span class="tok-type">Default</span>)]
+<span class="tok-keyword">struct</span> <span class="tok-type">Stream</span> {
+    serial: u32,
+    unfocused: <span class="tok-type">bool</span>,
+    lost_focus: <span class="tok-type">bool</span>,
+    gained_focus: <span class="tok-type">bool</span>,
+    active: <span class="tok-type">Vec</span>&lt;(<span class="tok-type">Device</span>, <span class="tok-type">Sample</span>)&gt;,
+    <span class="tok-comment">// Some tablets report pressure and tilt before the tip touches.</span>
+    axes: <span class="tok-type">Vec</span>&lt;(<span class="tok-type">SDL_PenID</span>, [<span class="tok-type">f32</span>; <span class="tok-number">3</span>])&gt;,
+}
+
+<span class="tok-keyword">impl</span> <span class="tok-type">Stream</span> {
+    <span class="tok-keyword">fn</span> <span class="tok-method">point</span>(&amp;<span class="tok-keyword">mut</span> <span class="tok-keyword">self</span>, device: <span class="tok-type">Device</span>) -&gt; <span class="tok-type">Option</span>&lt;&amp;<span class="tok-keyword">mut</span> <span class="tok-type">Sample</span>&gt; {
+        <span class="tok-keyword">self</span>.active
+            .<span class="tok-method">iter_mut</span>()
+            .<span class="tok-method">rev</span>()
+            .<span class="tok-method">find</span>(|(key, s)| *key == device &amp;&amp; !s.released)
+            .<span class="tok-type">map</span>(|(_, s)| s)
+    }
+
+    <span class="tok-keyword">fn</span> <span class="tok-method">begin</span>(&amp;<span class="tok-keyword">mut</span> <span class="tok-keyword">self</span>, device: <span class="tok-type">Device</span>, x: <span class="tok-type">f32</span>, y: <span class="tok-type">f32</span>) {
+        <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <span class="tok-type">Some</span>(old) = <span class="tok-keyword">self</span>.<span class="tok-method">point</span>(device) {
+            old.canceled = <span class="tok-number">true</span>;
+            old.released = <span class="tok-number">true</span>;
+        }
+        <span class="tok-keyword">if</span> <span class="tok-keyword">self</span>.active.<span class="tok-method">len</span>() &gt;= <span class="tok-type">MAX</span> {
+            <span class="tok-keyword">return</span>;
+        }
+        <span class="tok-keyword">loop</span> {
+            <span class="tok-keyword">self</span>.serial = <span class="tok-keyword">self</span>.serial.<span class="tok-method">wrapping_add</span>(<span class="tok-number">1</span>).<span class="tok-method">max</span>(<span class="tok-number">1</span>);
+            <span class="tok-keyword">if</span> !<span class="tok-keyword">self</span>.active.<span class="tok-method">iter</span>().<span class="tok-method">any</span>(|(_, s)| s.id == <span class="tok-keyword">self</span>.serial) {
+                <span class="tok-keyword">break</span>;
+            }
+        }
+        <span class="tok-keyword">self</span>.active.<span class="tok-method">push</span>((
+            device,
+            <span class="tok-type">Sample</span> {
+                id: <span class="tok-keyword">self</span>.serial,
+                pen: matches!(device, <span class="tok-type">Device</span>::<span class="tok-type">Pen</span>(_)),
+                pressed: <span class="tok-number">true</span>,
+                x,
+                y,
+                ..<span class="tok-type">Sample</span>::<span class="tok-method">default</span>()
+            },
+        ));
+    }
+
+    <span class="tok-keyword">fn</span> <span class="tok-method">cancel</span>(&amp;<span class="tok-keyword">mut</span> <span class="tok-keyword">self</span>, device: <span class="tok-type">Option</span>&lt;<span class="tok-type">Device</span>&gt;) {
+        <span class="tok-keyword">for</span> (key, sample) <span class="tok-keyword">in</span> &amp;<span class="tok-keyword">mut</span> <span class="tok-keyword">self</span>.active {
+            <span class="tok-keyword">if</span> !sample.released &amp;&amp; device.<span class="tok-method">is_none_or</span>(|d| d == *key) {
+                sample.canceled = <span class="tok-number">true</span>;
+                sample.released = <span class="tok-number">true</span>;
+                sample.pressure = <span class="tok-number">0.0</span>;
+            }
+        }
+    }
+
+    <span class="tok-keyword">fn</span> <span class="tok-method">read</span>(&amp;<span class="tok-keyword">mut</span> <span class="tok-keyword">self</span>) -&gt; <span class="tok-type">Vec</span>&lt;<span class="tok-type">Sample</span>&gt; {
+        <span class="tok-keyword">let</span> <span class="tok-type">result</span> = <span class="tok-keyword">self</span>.active.<span class="tok-method">iter</span>().<span class="tok-type">map</span>(|(_, s)| *s).<span class="tok-method">collect</span>();
+        <span class="tok-keyword">self</span>.active.<span class="tok-method">retain_mut</span>(|(_, sample)| {
+            sample.pressed = <span class="tok-number">false</span>;
+            sample.dx = <span class="tok-number">0.0</span>;
+            sample.dy = <span class="tok-number">0.0</span>;
+            !sample.released
+        });
+        <span class="tok-type">result</span>
+    }
+
+    <span class="tok-keyword">fn</span> <span class="tok-method">pen</span>(
+        &amp;<span class="tok-keyword">mut</span> <span class="tok-keyword">self</span>,
+        which: <span class="tok-type">SDL_PenID</span>,
+        x: <span class="tok-type">f32</span>,
+        y: <span class="tok-type">f32</span>,
+        state: <span class="tok-type">SDL_PenInputFlags</span>,
+        axis: <span class="tok-type">Option</span>&lt;(<span class="tok-type">SDL_PenAxis</span>, <span class="tok-type">f32</span>)&gt;,
+        kind: <span class="tok-type">SDL_EventType</span>,
+    ) {
+        <span class="tok-keyword">let</span> id = <span class="tok-type">Device</span>::<span class="tok-type">Pen</span>(which);
+        <span class="tok-keyword">if</span> kind == <span class="tok-type">SDL_EVENT_PEN_DOWN</span> {
+            <span class="tok-keyword">self</span>.<span class="tok-method">begin</span>(id, x, y);
+        }
+        <span class="tok-keyword">let</span> slot = <span class="tok-keyword">self</span>.axes.<span class="tok-method">iter</span>().<span class="tok-method">position</span>(|(pen, _)| *pen == which);
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> axes = slot.<span class="tok-type">map</span>(|i| <span class="tok-keyword">self</span>.axes[i].<span class="tok-number">1</span>).<span class="tok-method">unwrap_or_default</span>();
+        <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <span class="tok-type">Some</span>((axis, value)) = axis {
+            <span class="tok-keyword">if</span> !value.<span class="tok-method">is_finite</span>() {
+                <span class="tok-keyword">return</span>;
+            }
+            <span class="tok-keyword">match</span> axis {
+                <span class="tok-type">SDL_PEN_AXIS_PRESSURE</span> =&gt; axes[<span class="tok-number">0</span>] = value.<span class="tok-method">clamp</span>(<span class="tok-number">0.0</span>, <span class="tok-number">1.0</span>),
+                <span class="tok-type">SDL_PEN_AXIS_XTILT</span> =&gt; axes[<span class="tok-number">1</span>] = value.<span class="tok-method">clamp</span>(-<span class="tok-number">90.0</span>, <span class="tok-number">90.0</span>),
+                <span class="tok-type">SDL_PEN_AXIS_YTILT</span> =&gt; axes[<span class="tok-number">2</span>] = value.<span class="tok-method">clamp</span>(-<span class="tok-number">90.0</span>, <span class="tok-number">90.0</span>),
+                _ =&gt; <span class="tok-keyword">return</span>,
+            }
+            <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <span class="tok-type">Some</span>(i) = slot {
+                <span class="tok-keyword">self</span>.axes.<span class="tok-method">remove</span>(i);
+            }
+            <span class="tok-keyword">if</span> <span class="tok-keyword">self</span>.axes.<span class="tok-method">len</span>() == <span class="tok-type">MAX</span> {
+                <span class="tok-keyword">self</span>.axes.<span class="tok-method">remove</span>(<span class="tok-number">0</span>);
+            }
+            <span class="tok-keyword">self</span>.axes.<span class="tok-method">push</span>((which, axes));
+        }
+        <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <span class="tok-type">Some</span>(s) = <span class="tok-keyword">self</span>.<span class="tok-method">point</span>(id) {
+            s.<span class="tok-method">move_to</span>(x, y);
+            [s.pressure, s.tilt_x, s.tilt_y] = axes;
+            s.eraser = state.<span class="tok-number">0</span> &amp; <span class="tok-type">SDL_PEN_INPUT_ERASER_TIP</span>.<span class="tok-number">0</span> != <span class="tok-number">0</span>;
+            s.barrel = state.<span class="tok-number">0</span> &amp; <span class="tok-type">SDL_PEN_INPUT_BUTTON_1</span>.<span class="tok-number">0</span> != <span class="tok-number">0</span>;
+            s.released = kind == <span class="tok-type">SDL_EVENT_PEN_UP</span>;
+        }
+    }
+
+    <span class="tok-comment">// SAFETY: a polled SDL event&#39;s type determines its initialized union member.</span>
+    <span class="tok-comment">// No pointers or borrowed event data escape this call.</span>
+    unsafe <span class="tok-keyword">fn</span> <span class="tok-method">event</span>(&amp;<span class="tok-keyword">mut</span> <span class="tok-keyword">self</span>, event: &amp;<span class="tok-type">SDL_Event</span>, kind: <span class="tok-type">SDL_EventType</span>, window: <span class="tok-type">SDL_WindowID</span>) {
+        <span class="tok-keyword">match</span> kind {
+            <span class="tok-type">SDL_EVENT_FINGER_DOWN</span>
+            | <span class="tok-type">SDL_EVENT_FINGER_UP</span>
+            | <span class="tok-type">SDL_EVENT_FINGER_CANCELED</span>
+            | <span class="tok-type">SDL_EVENT_FINGER_MOTION</span> =&gt; {
+                <span class="tok-keyword">let</span> e = unsafe { event.tfinger };
+                <span class="tok-keyword">if</span> e.windowID != window || matches!(e.touchID, <span class="tok-type">SDL_MOUSE_TOUCHID</span> | <span class="tok-type">SDL_PEN_TOUCHID</span>)
+                {
+                    <span class="tok-keyword">return</span>;
+                }
+                <span class="tok-keyword">let</span> device = <span class="tok-type">Device</span>::<span class="tok-type">Finger</span>(e.touchID.<span class="tok-number">0</span>, e.fingerID.<span class="tok-number">0</span>);
+                <span class="tok-keyword">if</span> kind == <span class="tok-type">SDL_EVENT_FINGER_DOWN</span> {
+                    <span class="tok-keyword">self</span>.<span class="tok-method">begin</span>(device, e.x, e.y);
+                }
+                <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <span class="tok-type">Some</span>(s) = <span class="tok-keyword">self</span>.<span class="tok-method">point</span>(device) {
+                    s.<span class="tok-method">move_to</span>(e.x, e.y);
+                    s.pressure = e.pressure.<span class="tok-method">clamp</span>(<span class="tok-number">0.0</span>, <span class="tok-number">1.0</span>);
+                    s.canceled = kind == <span class="tok-type">SDL_EVENT_FINGER_CANCELED</span>;
+                    s.released = s.canceled || kind == <span class="tok-type">SDL_EVENT_FINGER_UP</span>;
+                }
+            }
+            <span class="tok-type">SDL_EVENT_PEN_DOWN</span> | <span class="tok-type">SDL_EVENT_PEN_UP</span> =&gt; {
+                <span class="tok-keyword">let</span> e = unsafe { event.ptouch };
+                <span class="tok-keyword">if</span> e.windowID == window {
+                    <span class="tok-keyword">self</span>.<span class="tok-method">pen</span>(e.which, e.x, e.y, e.pen_state, <span class="tok-type">None</span>, kind);
+                    <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <span class="tok-type">Some</span>((_, s)) = <span class="tok-keyword">self</span>
+                        .active
+                        .<span class="tok-method">iter_mut</span>()
+                        .<span class="tok-method">rev</span>()
+                        .<span class="tok-method">find</span>(|(d, _)| *d == <span class="tok-type">Device</span>::<span class="tok-type">Pen</span>(e.which))
+                    {
+                        s.eraser = e.eraser;
+                    }
+                }
+            }
+            <span class="tok-type">SDL_EVENT_PEN_MOTION</span> =&gt; {
+                <span class="tok-keyword">let</span> e = unsafe { event.pmotion };
+                <span class="tok-keyword">if</span> e.windowID == window {
+                    <span class="tok-keyword">self</span>.<span class="tok-method">pen</span>(e.which, e.x, e.y, e.pen_state, <span class="tok-type">None</span>, kind);
+                }
+            }
+            <span class="tok-type">SDL_EVENT_PEN_BUTTON_DOWN</span> | <span class="tok-type">SDL_EVENT_PEN_BUTTON_UP</span> =&gt; {
+                <span class="tok-keyword">let</span> e = unsafe { event.pbutton };
+                <span class="tok-keyword">if</span> e.windowID == window {
+                    <span class="tok-keyword">self</span>.<span class="tok-method">pen</span>(e.which, e.x, e.y, e.pen_state, <span class="tok-type">None</span>, kind);
+                }
+            }
+            <span class="tok-type">SDL_EVENT_PEN_AXIS</span> =&gt; {
+                <span class="tok-keyword">let</span> e = unsafe { event.paxis };
+                <span class="tok-keyword">if</span> e.windowID == window {
+                    <span class="tok-keyword">self</span>.<span class="tok-method">pen</span>(
+                        e.which,
+                        e.x,
+                        e.y,
+                        e.pen_state,
+                        <span class="tok-type">Some</span>((e.axis, e.value)),
+                        kind,
+                    );
+                }
+            }
+            <span class="tok-type">SDL_EVENT_PEN_PROXIMITY_OUT</span> =&gt; {
+                <span class="tok-keyword">let</span> e = unsafe { event.pproximity };
+                <span class="tok-keyword">if</span> e.windowID == window || e.windowID.<span class="tok-number">0</span> == <span class="tok-number">0</span> {
+                    <span class="tok-keyword">self</span>.<span class="tok-method">cancel</span>(<span class="tok-type">Some</span>(<span class="tok-type">Device</span>::<span class="tok-type">Pen</span>(e.which)));
+                    <span class="tok-keyword">self</span>.axes.<span class="tok-method">retain</span>(|(pen, _)| *pen != e.which);
+                }
+            }
+            <span class="tok-type">SDL_EVENT_WINDOW_FOCUS_LOST</span> <span class="tok-keyword">if</span> unsafe { event.window.windowID } == window =&gt; {
+                <span class="tok-keyword">self</span>.lost_focus |= !<span class="tok-keyword">self</span>.unfocused;
+                <span class="tok-keyword">self</span>.unfocused = <span class="tok-number">true</span>;
+                <span class="tok-keyword">self</span>.<span class="tok-method">cancel</span>(<span class="tok-type">None</span>);
+                <span class="tok-keyword">self</span>.axes.<span class="tok-method">clear</span>();
+            }
+            <span class="tok-type">SDL_EVENT_WINDOW_FOCUS_GAINED</span> <span class="tok-keyword">if</span> unsafe { event.window.windowID } == window =&gt; {
+                <span class="tok-keyword">self</span>.gained_focus |= <span class="tok-keyword">self</span>.unfocused;
+                <span class="tok-keyword">self</span>.unfocused = <span class="tok-number">false</span>;
+            }
+            _ =&gt; {}
+        }
+    }
+}
+
+<span class="tok-keyword">impl</span> <span class="tok-type">Sample</span> {
+    <span class="tok-keyword">fn</span> <span class="tok-method">move_to</span>(&amp;<span class="tok-keyword">mut</span> <span class="tok-keyword">self</span>, x: <span class="tok-type">f32</span>, y: <span class="tok-type">f32</span>) {
+        <span class="tok-keyword">self</span>.dx += x - <span class="tok-keyword">self</span>.x;
+        <span class="tok-keyword">self</span>.dy += y - <span class="tok-keyword">self</span>.y;
+        <span class="tok-keyword">self</span>.x = x;
+        <span class="tok-keyword">self</span>.y = y;
+    }
+}
+
+thread_local! {
+    static <span class="tok-type">CONTACTS</span>: <span class="tok-type">RefCell</span>&lt;<span class="tok-type">Stream</span>&gt; = <span class="tok-type">RefCell</span>::<span class="tok-method">new</span>(<span class="tok-type">Stream</span>::<span class="tok-method">default</span>());
+}
+
+<span class="tok-comment">/// Start each new window with an empty contact history.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">fn</span> <span class="tok-method">reset</span>() {
+    <span class="tok-type">CONTACTS</span>.<span class="tok-method">with_borrow_mut</span>(|s| *s = <span class="tok-type">Stream</span>::<span class="tok-method">default</span>());
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">fn</span> <span class="tok-method">read</span>() -&gt; <span class="tok-type">Vec</span>&lt;<span class="tok-type">Sample</span>&gt; {
+    <span class="tok-type">CONTACTS</span>.<span class="tok-method">with_borrow_mut</span>(<span class="tok-type">Stream</span>::read)
+}
+
+<span class="tok-comment">/// Retain both transitions when focus leaves and returns between updates.</span>
+<span class="tok-comment">/// A headless window starts focused until SDL reports otherwise.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">fn</span> <span class="tok-method">read_focus</span>() -&gt; (<span class="tok-type">bool</span>, <span class="tok-type">bool</span>, <span class="tok-type">bool</span>) {
+    <span class="tok-type">CONTACTS</span>.<span class="tok-method">with_borrow_mut</span>(|s| {
+        (
+            !s.unfocused,
+            <span class="tok-keyword">std</span>::mem::<span class="tok-method">take</span>(&amp;<span class="tok-keyword">mut</span> s.lost_focus),
+            <span class="tok-keyword">std</span>::mem::<span class="tok-method">take</span>(&amp;<span class="tok-keyword">mut</span> s.gained_focus),
+        )
+    })
+}
+
+<span class="tok-comment">/// Called exclusively inside the staged engine&#39;s SDL_PollEvent loop.</span>
+<span class="tok-comment">/// SAFETY: window belongs to this loop and event is a valid SDL event.</span>
+<span class="tok-keyword">pub</span>(crate) unsafe <span class="tok-keyword">fn</span> <span class="tok-method">capture</span>(window: *<span class="tok-keyword">mut</span> <span class="tok-type">SDL_Window</span>, event: &amp;<span class="tok-type">SDL_Event</span>) {
+    <span class="tok-keyword">let</span> kind = <span class="tok-type">SDL_EventType</span>(unsafe { event.r#<span class="tok-keyword">type</span> });
+    <span class="tok-keyword">if</span> matches!(
+        kind,
+        <span class="tok-type">SDL_EVENT_FINGER_DOWN</span>
+            | <span class="tok-type">SDL_EVENT_FINGER_UP</span>
+            | <span class="tok-type">SDL_EVENT_FINGER_MOTION</span>
+            | <span class="tok-type">SDL_EVENT_FINGER_CANCELED</span>
+            | <span class="tok-type">SDL_EVENT_PEN_DOWN</span>
+            | <span class="tok-type">SDL_EVENT_PEN_UP</span>
+            | <span class="tok-type">SDL_EVENT_PEN_MOTION</span>
+            | <span class="tok-type">SDL_EVENT_PEN_BUTTON_DOWN</span>
+            | <span class="tok-type">SDL_EVENT_PEN_BUTTON_UP</span>
+            | <span class="tok-type">SDL_EVENT_PEN_AXIS</span>
+            | <span class="tok-type">SDL_EVENT_PEN_PROXIMITY_OUT</span>
+            | <span class="tok-type">SDL_EVENT_WINDOW_FOCUS_LOST</span>
+            | <span class="tok-type">SDL_EVENT_WINDOW_FOCUS_GAINED</span>
+    ) {
+        <span class="tok-keyword">let</span> id = unsafe { <span class="tok-type">SDL_GetWindowID</span>(window) };
+        <span class="tok-keyword">if</span> id.<span class="tok-number">0</span> != <span class="tok-number">0</span> {
+            <span class="tok-type">CONTACTS</span>.<span class="tok-method">with_borrow_mut</span>(|s| unsafe { s.<span class="tok-method">event</span>(event, kind, id) });
+        }
+    }
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../index.html">Contents</a>
+<a href="../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

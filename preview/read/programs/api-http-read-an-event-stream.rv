@@ -1,0 +1,31 @@
+use std http;
+use std sse;
+use std task;
+
+fn updates(http.Request request) -> result<http.Reply> {
+    let previous = http.request_header(request,"Last-Event-ID");
+    if previous == some("2") { return http.plain(204,""); }
+    let end = sse.Event("progress","done","2");
+    if previous == some("1") { return http.event_reply([end]); }
+    http.event_reply([sse.Event("progress","ready","1"),end])
+}
+
+fn serve(http.Listener listener) -> result<unit> {
+    http.serve(listener,1,updates)
+}
+
+fn main() -> result<unit> {
+    let server = http.listen("127.0.0.1:0",1024)?;
+    let jobs: task.Group<result<unit>> = task.group();
+    task.submit(jobs,server,serve);
+    let client = http.client(1,5000)?;
+    let get = http.request("GET","http://" + server.address + "/")?;
+    let mut state = sse.decoder(512,"")?;
+    let stream = http.event_stream(client,get,state,4096)?;
+    while let some(batch) = http.read_events(stream,state,11)? {
+        state = batch.next;
+        for event in batch.events { print(f"{event.id} {event.data}"); }
+    }
+    if let some(done) = task.next(jobs)? { done?; }
+    ok(())
+}

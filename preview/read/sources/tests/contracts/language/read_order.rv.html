@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>tests/contracts/language/read_order.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../../site.css">
+<link rel="stylesheet" href="../../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../../index.html">Contents</a><a href="../../../../reference.html">API</a>
+<a href="../../../../../index.html#source/tests/contracts/language/read_order.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../../contract-tests.html#check-evaluation-order-in-buffer-reads">← Run contract tests</a></div><h1 class="read-file">tests/contracts/language/read_order.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-comment">// Lowering a read must preserve operand order, snapshots and side effects.</span>
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> <span class="tok-type">bytes</span>;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> encoding;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> test;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> <span class="tok-type">text</span>;
+
+<span class="tok-keyword">fn</span> read_step&lt;<span class="tok-type">T</span>&gt;(<span class="tok-keyword">mut</span> <span class="tok-keyword">fn</span>() -&gt; <span class="tok-type">T</span> f) -&gt; <span class="tok-type">T</span> { <span class="tok-method">f</span>() }
+<span class="tok-keyword">fn</span> <span class="tok-method">read_joined</span>(<span class="tok-type">text</span> a, <span class="tok-type">text</span> b, <span class="tok-type">text</span> c) -&gt; <span class="tok-type">text</span> { a + b + c }
+<span class="tok-keyword">fn</span> <span class="tok-method">read_width</span>(<span class="tok-type">text</span> s, <span class="tok-keyword">fn</span>(<span class="tok-type">text</span>) -&gt; <span class="tok-type">int</span> width) -&gt; <span class="tok-type">int</span> { <span class="tok-method">width</span>(s) }
+
+<span class="tok-keyword">fn</span> <span class="tok-method">test_language_temporary_lengths</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-method">trials</span>(|n| {
+        <span class="tok-keyword">let</span> left = <span class="tok-method">sample_text</span>(n);
+        <span class="tok-keyword">let</span> right = <span class="tok-method">sample_text</span>(<span class="tok-method">draw</span>(n, <span class="tok-number">0</span>));
+        <span class="tok-keyword">let</span> middle = <span class="tok-string">&quot;\0é雪🌱&quot;</span>;
+        <span class="tok-keyword">let</span> width = <span class="tok-type">bytes</span>.<a class="code-ref" href="../../../../module-bytes.html#bytes.len" title="Return the number of octets in the buffer."><span class="tok-method">len</span></a>(encoding.<a class="code-ref" href="../../../../module-encoding.html#encoding.bytes" title="Encode a text value as a UTF-8 byte buffer."><span class="tok-type">bytes</span></a>(left)) + <span class="tok-number">10</span> + <span class="tok-type">bytes</span>.<a class="code-ref" href="../../../../module-bytes.html#bytes.len" title="Return the number of octets in the buffer." tabindex="-1"><span class="tok-method">len</span></a>(encoding.<a class="code-ref" href="../../../../module-encoding.html#encoding.bytes" title="Encode a text value as a UTF-8 byte buffer." tabindex="-1"><span class="tok-type">bytes</span></a>(right));
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> order = <a class="code-ref" href="../../../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()."><span class="tok-type">list</span></a>&lt;<span class="tok-type">int</span>&gt;();
+        <span class="tok-keyword">let</span> length = <span class="tok-type">text</span>.<a class="code-ref" href="../../../../module-text.html#text.byte_len" title="Return the size of the UTF-8 encoding in bytes."><span class="tok-method">byte_len</span></a>(<span class="tok-method">read_joined</span>(
+            <span class="tok-method">read_step</span>(|| { <a class="code-ref" href="../../../../module-core.html#push" title="Add one element at the end of a mutable list."><span class="tok-method">push</span></a>(order, <span class="tok-number">1</span>); left }),
+            <span class="tok-method">read_step</span>(|| { <a class="code-ref" href="../../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(order, <span class="tok-number">2</span>); middle }),
+            <span class="tok-method">read_step</span>(|| { <a class="code-ref" href="../../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(order, <span class="tok-number">3</span>); right }),
+        ),);
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal."><span class="tok-method">equal</span></a>(order, [<span class="tok-number">1</span>,<span class="tok-number">2</span>,<span class="tok-number">3</span>]);
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(length, width);
+        <span class="tok-keyword">let</span> snapshot = order;
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> value = left + middle + right;
+        <span class="tok-keyword">let</span> borrowed = <span class="tok-type">text</span>.<a class="code-ref" href="../../../../module-text.html#text.view" title="Create an immutable view over a text value."><span class="tok-method">view</span></a>(value);
+        <span class="tok-keyword">let</span> direct = <span class="tok-type">text</span>.<a class="code-ref" href="../../../../module-text.html#text.byte_len" title="Return the size of the UTF-8 encoding in bytes." tabindex="-1"><span class="tok-method">byte_len</span></a>(value);
+        <span class="tok-keyword">let</span> through = <span class="tok-method">read_width</span>(<span class="tok-method">read_step</span>(|| {
+            <a class="code-ref" href="../../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(order, <span class="tok-number">4</span>);
+            <span class="tok-keyword">let</span> saved = value;
+            value = <span class="tok-string">&quot;new&quot;</span>;
+            saved
+        }), <span class="tok-type">text</span>.byte_len);
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>((direct, through, <span class="tok-type">text</span>.<a class="code-ref" href="../../../../module-text.html#text.view_len" title="Read the UTF-8 byte length in constant time."><span class="tok-method">view_len</span></a>(borrowed)), (width, width, width));
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-type">text</span>.<a class="code-ref" href="../../../../module-text.html#text.view_text" title="Materialize the selected bytes as ordinary text."><span class="tok-method">view_text</span></a>(borrowed), left + middle + right);
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>((value, order, snapshot), (<span class="tok-string">&quot;new&quot;</span>, [<span class="tok-number">1</span>,<span class="tok-number">2</span>,<span class="tok-number">3</span>,<span class="tok-number">4</span>], [<span class="tok-number">1</span>,<span class="tok-number">2</span>,<span class="tok-number">3</span>]));
+
+        <span class="tok-keyword">let</span> take = n % <span class="tok-number">2</span> == <span class="tok-number">0</span>;
+        <span class="tok-keyword">let</span> checked = take &amp;&amp; <span class="tok-type">text</span>.<a class="code-ref" href="../../../../module-text.html#text.byte_len" title="Return the size of the UTF-8 encoding in bytes." tabindex="-1"><span class="tok-method">byte_len</span></a>(<span class="tok-method">read_step</span>(|| { <a class="code-ref" href="../../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(order, <span class="tok-number">5</span>); value })) == <span class="tok-number">3</span>;
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(checked, take);
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(order, <span class="tok-keyword">if</span> take { [<span class="tok-number">1</span>,<span class="tok-number">2</span>,<span class="tok-number">3</span>,<span class="tok-number">4</span>,<span class="tok-number">5</span>] } <span class="tok-keyword">else</span> { [<span class="tok-number">1</span>,<span class="tok-number">2</span>,<span class="tok-number">3</span>,<span class="tok-number">4</span>] });
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>(())
+    })
+}
+
+<span class="tok-comment">// The second argument replaces the binding used by the first. Use a</span>
+<span class="tok-comment">// different length and sentinel bytes to expose reads of the new value.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">test_language_read_snapshots</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-method">trials</span>(|n| {
+        <span class="tok-keyword">let</span> part = <span class="tok-method">sample_text</span>(n);
+        <span class="tok-keyword">let</span> original = <span class="tok-string">&quot;A&quot;</span> + part + <span class="tok-string">&quot;雪&quot;</span>;
+        <span class="tok-keyword">let</span> encoded = encoding.<a class="code-ref" href="../../../../module-encoding.html#encoding.bytes" title="Encode a text value as a UTF-8 byte buffer." tabindex="-1"><span class="tok-type">bytes</span></a>(original);
+        <span class="tok-keyword">let</span> size = <span class="tok-type">bytes</span>.<a class="code-ref" href="../../../../module-bytes.html#bytes.len" title="Return the number of octets in the buffer." tabindex="-1"><span class="tok-method">len</span></a>(encoded);
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> label = original;
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> data = encoded;
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> effects = <span class="tok-number">0</span>;
+        <span class="tok-keyword">let</span> start = <span class="tok-type">text</span>.<a class="code-ref" href="../../../../module-text.html#text.starts_with" title="Test for an exact, case-sensitive prefix."><span class="tok-method">starts_with</span></a>(label, <span class="tok-method">read_step</span>(|| {
+            label = <span class="tok-string">&quot;B&quot;</span>;
+            effects += <span class="tok-number">1</span>;
+            <span class="tok-string">&quot;A&quot;</span> + part
+        }));
+        <span class="tok-keyword">let</span> end = <span class="tok-type">bytes</span>.<a class="code-ref" href="../../../../module-bytes.html#bytes.ends_with" title="Test for an exact suffix at the end of a buffer."><span class="tok-method">ends_with</span></a>(data, <span class="tok-method">read_step</span>(|| {
+            data = b<span class="tok-string">&quot;Z&quot;</span>;
+            effects += <span class="tok-number">1</span>;
+            encoding.<a class="code-ref" href="../../../../module-encoding.html#encoding.bytes" title="Encode a text value as a UTF-8 byte buffer." tabindex="-1"><span class="tok-type">bytes</span></a>(part + <span class="tok-string">&quot;雪&quot;</span>)
+        }));
+        test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition."><span class="tok-method">expect</span></a>(start &amp;&amp; end, <span class="tok-string">&quot;predicate lost the first operand&quot;</span>);
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>((label, data, effects), (<span class="tok-string">&quot;B&quot;</span>, b<span class="tok-string">&quot;Z&quot;</span>, <span class="tok-number">2</span>));
+
+        <span class="tok-keyword">for</span> at <span class="tok-keyword">in</span> [<span class="tok-number">0</span>, size - <span class="tok-number">1</span>, size, size + <span class="tok-number">1</span>, <span class="tok-method">draw</span>(n,<span class="tok-number">1</span>) % size, <span class="tok-type">MAX_INT</span>] {
+            label = original;
+            data = encoded;
+            <span class="tok-keyword">let</span> before = effects;
+            <span class="tok-keyword">let</span> actual = <a class="code-ref" href="../../../../module-core.html#text_byte_at" title="Read one byte from the UTF-8 representation of text."><span class="tok-method">text_byte_at</span></a>(label, <span class="tok-method">read_step</span>(|| {
+                label = <span class="tok-string">&quot;B&quot;</span>;
+                effects += <span class="tok-number">1</span>;
+                at
+            }));
+            <span class="tok-keyword">let</span> octet = <a class="code-ref" href="../../../../module-core.html#byte_at" title="Read one octet at a zero-based index."><span class="tok-method">byte_at</span></a>(data, <span class="tok-method">read_step</span>(|| {
+                data = b<span class="tok-string">&quot;Z&quot;</span>;
+                effects += <span class="tok-number">1</span>;
+                at
+            }));
+            <span class="tok-keyword">let</span> expected = <span class="tok-keyword">if</span> at &lt; size { encoded[at] } <span class="tok-keyword">else</span> { <span class="tok-number">256</span> };
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>((actual, octet), (expected, expected));
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>((label, data, effects), (<span class="tok-string">&quot;B&quot;</span>, b<span class="tok-string">&quot;Z&quot;</span>, before + <span class="tok-number">2</span>));
+        }
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+    })
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../../index.html">Contents</a>
+<a href="../../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

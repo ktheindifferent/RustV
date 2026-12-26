@@ -1,0 +1,19 @@
+use std http;
+use std json;
+
+json struct Item(text label, int quantity);
+
+fn main() -> result<unit> {
+    let base = path_text(args()[0])?;
+    let pool = http.client(2, 5000)?;
+    let post = http.request("POST", f"{base}/echo")?;
+    let call = http.json_body(post, Item("milk", 7))?;
+    let stream = http.open(pool, call, 16384)?;
+    if stream.status != 201 || http.stream_header(stream, "content-type") != some("application/json") {
+        let message = http.read_text(stream)?;
+        return err(f"unexpected response {stream.status} {message}");
+    }
+    let saved: Item = http.read_json(stream)?;
+    print(f"{saved.label} {saved.quantity}");
+    ok(())
+}

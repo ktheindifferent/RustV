@@ -1,0 +1,15 @@
+use native;
+
+export fn inspect(native.View file, native.Buffer work) -> int {
+    let some(minimum) = native.gpt_storage(512,128,128) else { return 0; };
+    if native.capacity(work) < minimum || native.length(file)%512 != 0 { return 0; }
+    let mut step = native.gpt_begin(work,512,native.length(file)/512);
+    while step.fault == 0 && !step.done {
+        let sector = native.slice(file,step.lba*512,512);
+        step = native.gpt_feed(work,step.lba,sector);
+    }
+    let state = native.view(work);
+    if step.fault != 0 || !native.gpt_next(state).done { return 0; }
+    let some(disk) = native.gpt_disk(state) else { return 0; };
+    return disk.count;
+}

@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>tests/contracts/stdlib/arduino_settings.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../../site.css">
+<link rel="stylesheet" href="../../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../../index.html">Contents</a><a href="../../../../reference.html">API</a>
+<a href="../../../../../index.html#source/tests/contracts/stdlib/arduino_settings.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../../contract-tests.html#check-settings-after-an-interrupted-write">← Run contract tests</a></div><h1 class="read-file">tests/contracts/stdlib/arduino_settings.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-comment">// Link the board library itself. Each test process has a private file</span>
+<span class="tok-comment">// for the EEPROM cells and two bytes for the update count and fault.</span>
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> <span class="tok-type">bytes</span> <span class="tok-keyword">as</span> buf;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> env;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> fs;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> io;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> test;
+
+<span class="tok-keyword">const</span> <span class="tok-type">CHIP_SIZE</span> = <span class="tok-number">104</span>;
+<span class="tok-keyword">const</span> <span class="tok-type">CHIP_COUNT</span> = <span class="tok-number">104</span>;
+<span class="tok-keyword">const</span> <span class="tok-type">CHIP_FAULT</span> = <span class="tok-number">105</span>;
+
+<span class="tok-keyword">fn</span> <span class="tok-method">chip_path</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">path</span>&gt; {
+    <span class="tok-keyword">let</span> <a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option."><span class="tok-method">some</span></a>(folder) = env.<a class="code-ref" href="../../../../module-env.html#env.path" title="Read an environment variable as an optional native path, preserving non-Unicode bytes."><span class="tok-type">path</span></a>(<span class="tok-string">&quot;RUSTV_CONTRACT_EEPROM&quot;</span>) <span class="tok-keyword">else</span> {
+        <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type."><span class="tok-method">err</span></a>(<span class="tok-string">&quot;run the Arduino settings suite through tools/contracts.py&quot;</span>);
+    };
+    <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>(fs.<a class="code-ref" href="../../../../module-fs.html#fs.join" title="Append a text component using native path rules."><span class="tok-method">join</span></a>(folder,<span class="tok-string">&quot;chip-&quot;</span>+<a class="code-ref" href="../../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding."><span class="tok-method">int_text</span></a>(env.<a class="code-ref" href="../../../../module-env.html#env.process_id" title="Return the current process ID as an unsigned integer."><span class="tok-method">process_id</span></a>())))
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">chip_store</span>(<span class="tok-type">bytes</span> <span class="tok-type">image</span>) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal."><span class="tok-method">equal</span></a>(buf.<a class="code-ref" href="../../../../module-bytes.html#bytes.len" title="Return the number of octets in the buffer."><span class="tok-method">len</span></a>(<span class="tok-type">image</span>),<span class="tok-type">CHIP_SIZE</span>+<span class="tok-number">2</span>);
+    io.<a class="code-ref" href="../../../../module-io.html#io.with_writer" title="Stage output and run a callback."><span class="tok-method">with_writer</span></a>(<span class="tok-method">chip_path</span>()?,|writer| io.<a class="code-ref" href="../../../../module-io.html#io.write" title="Write the complete buffer to a writer."><span class="tok-method">write</span></a>(writer,<span class="tok-type">image</span>))
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">chip_bytes</span>() -&gt; <span class="tok-type">bytes</span> {
+    <span class="tok-keyword">let</span> <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(file) = <span class="tok-method">chip_path</span>() <span class="tok-keyword">else</span> { test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition."><span class="tok-method">expect</span></a>(<span class="tok-number">false</span>,<span class="tok-string">&quot;missing chip&quot;</span>); <span class="tok-keyword">return</span> b<span class="tok-string">&quot;&quot;</span>; };
+    <span class="tok-keyword">let</span> <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(<span class="tok-type">image</span>) = fs.<a class="code-ref" href="../../../../module-fs.html#fs.read_bounded" title="Read the complete file as bytes with a maximum length."><span class="tok-method">read_bounded</span></a>(file,<span class="tok-type">CHIP_SIZE</span>+<span class="tok-number">2</span>) <span class="tok-keyword">else</span> {
+        test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(<span class="tok-number">false</span>,<span class="tok-string">&quot;unreadable chip&quot;</span>);
+        <span class="tok-keyword">return</span> b<span class="tok-string">&quot;&quot;</span>;
+    };
+    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(buf.<a class="code-ref" href="../../../../module-bytes.html#bytes.len" title="Return the number of octets in the buffer." tabindex="-1"><span class="tok-method">len</span></a>(<span class="tok-type">image</span>),<span class="tok-type">CHIP_SIZE</span>+<span class="tok-number">2</span>);
+    <span class="tok-type">image</span>
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">eeprom_size</span>() -&gt; <span class="tok-type">int</span> { <span class="tok-type">CHIP_SIZE</span> }
+
+<span class="tok-keyword">fn</span> <span class="tok-method">eeprom_read</span>(<span class="tok-type">int</span> at) -&gt; u16 {
+    test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(at&lt;<span class="tok-type">CHIP_SIZE</span>,<span class="tok-string">&quot;read outside EEPROM&quot;</span>);
+    <a class="code-ref" href="../../../../module-core.html#option_unwrap_or" title="Return the value inside a present option, falling back to the supplied default on absence."><span class="tok-method">option_unwrap_or</span></a>(<a class="code-ref" href="../../../../module-core.html#to_u16" title="Convert to u16 in the range 0 through 65,535."><span class="tok-method">to_u16</span></a>(<span class="tok-method">chip_bytes</span>()[at]),0u16)
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">eeprom_update</span>(<span class="tok-type">int</span> at, u16 value) {
+    test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(at&lt;<span class="tok-type">CHIP_SIZE</span> &amp;&amp; value&lt;=255u16,<span class="tok-string">&quot;write outside EEPROM&quot;</span>);
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> <span class="tok-type">image</span> = <span class="tok-method">chip_bytes</span>();
+    <span class="tok-keyword">let</span> call = <span class="tok-type">image</span>[<span class="tok-type">CHIP_COUNT</span>]+<span class="tok-number">1</span>;
+    test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(call&lt;=<span class="tok-number">25</span>,<span class="tok-string">&quot;unexpected write after commit&quot;</span>);
+    <span class="tok-keyword">let</span> octet = <a class="code-ref" href="../../../../module-core.html#option_unwrap_or" title="Return the value inside a present option, falling back to the supplied default on absence." tabindex="-1"><span class="tok-method">option_unwrap_or</span></a>(<a class="code-ref" href="../../../../module-core.html#to_int" title="Convert any integer to an unsigned int."><span class="tok-method">to_int</span></a>(value),<span class="tok-number">256</span>);
+    <span class="tok-type">image</span>[at] = <span class="tok-keyword">if</span> call==<span class="tok-type">image</span>[<span class="tok-type">CHIP_FAULT</span>] { octet^<span class="tok-number">1</span> } <span class="tok-keyword">else</span> { octet };
+    <span class="tok-type">image</span>[<span class="tok-type">CHIP_COUNT</span>] = call;
+    test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(<a class="code-ref" href="../../../../module-core.html#is_ok" title="Test whether a result succeeded."><span class="tok-method">is_ok</span></a>(<span class="tok-method">chip_store</span>(<span class="tok-type">image</span>)),<span class="tok-string">&quot;persist simulated byte&quot;</span>);
+}
+
+<span class="tok-comment">// Build records independently of the settings writer and the Modbus SDK.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">chip_record</span>(u16 schema, u16 generation, array&lt;u16,<span class="tok-number">8</span>&gt; values) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">bytes</span>&gt; {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> record = [<span class="tok-number">165</span>,<span class="tok-number">1</span>];
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> words = [schema,generation];
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">8</span> { <a class="code-ref" href="../../../../module-core.html#push" title="Add one element at the end of a mutable list."><span class="tok-method">push</span></a>(words,values[i]); }
+    <span class="tok-keyword">for</span> word <span class="tok-keyword">in</span> words {
+        <span class="tok-keyword">let</span> value = <a class="code-ref" href="../../../../module-core.html#option_ok_or" title="Turn a present option into a successful result, or use the given error for a missing value."><span class="tok-method">option_ok_or</span></a>(<a class="code-ref" href="../../../../module-core.html#to_int" title="Convert any integer to an unsigned int." tabindex="-1"><span class="tok-method">to_int</span></a>(word),<span class="tok-string">&quot;word&quot;</span>)?;
+        <a class="code-ref" href="../../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(record,value&amp;<span class="tok-number">255</span>);
+        <a class="code-ref" href="../../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(record,value&gt;&gt;<span class="tok-number">8</span>);
+    }
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> crc = <span class="tok-number">65535</span>;
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">1</span>..<span class="tok-number">22</span> {
+        crc ^= record[i];
+        <span class="tok-keyword">for</span> bit <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">8</span> {
+            <span class="tok-keyword">let</span> low = crc&amp;<span class="tok-number">1</span>;
+            crc &gt;&gt;= <span class="tok-number">1</span>;
+            <span class="tok-keyword">if</span> low!=<span class="tok-number">0</span> { crc ^= <span class="tok-number">0xa001</span>; }
+        }
+    }
+    <a class="code-ref" href="../../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(record,crc&amp;<span class="tok-number">255</span>);
+    <a class="code-ref" href="../../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(record,crc&gt;&gt;<span class="tok-number">8</span>);
+    <a class="code-ref" href="../../../../module-core.html#option_ok_or" title="Turn a present option into a successful result, or use the given error for a missing value." tabindex="-1"><span class="tok-method">option_ok_or</span></a>(buf.<a class="code-ref" href="../../../../module-bytes.html#bytes.from_octets" title="Convert a list of unsigned integers into a contiguous buffer."><span class="tok-method">from_octets</span></a>(record),<span class="tok-string">&quot;record bytes&quot;</span>)
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">test_arduino_settings_bounds</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-method">trials</span>(|n| {
+        <span class="tok-keyword">let</span> slots = <span class="tok-number">2</span>+n%<span class="tok-number">3</span>;
+        <span class="tok-keyword">let</span> base = <span class="tok-type">CHIP_SIZE</span>-<span class="tok-number">24</span>*slots;
+        test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(<span class="tok-method">settings_fit</span>(base,slots),<span class="tok-string">&quot;last full slot&quot;</span>);
+        <span class="tok-keyword">for</span> (start,count) <span class="tok-keyword">in</span> [(base+<span class="tok-number">1</span>,slots),(base,slots+<span class="tok-number">1</span>),(base,<span class="tok-number">0</span>),(base,<span class="tok-number">1</span>),
+                              (<span class="tok-type">MAX_INT</span>,slots),(base,<span class="tok-type">MAX_INT</span>)] {
+            test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(!<span class="tok-method">settings_fit</span>(start,count),<span class="tok-string">&quot;region outside EEPROM&quot;</span>);
+            test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(!<span class="tok-method">settings_load</span>(start,count).valid,<span class="tok-string">&quot;read outside region&quot;</span>);
+            test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(!<span class="tok-method">settings_save</span>(start,count,1u16,array[0u16;<span class="tok-number">8</span>]),<span class="tok-string">&quot;write outside region&quot;</span>);
+        }
+        <span class="tok-keyword">let</span> empty = <span class="tok-method">settings_read</span>(base,slots);
+        test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(!empty.valid &amp;&amp; empty.schema==0u16 &amp;&amp; empty.generation==0u16,<span class="tok-string">&quot;bad index&quot;</span>);
+        test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(!<span class="tok-method">settings_read</span>(<span class="tok-type">MAX_INT</span>,n).valid &amp;&amp; !<span class="tok-method">settings_read</span>(base,<span class="tok-type">MAX_INT</span>).valid,<span class="tok-string">&quot;slot overflow&quot;</span>);
+        test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(!<span class="tok-method">settings_equal</span>(<span class="tok-method">settings_empty</span>(),0u16,array[0u16;<span class="tok-number">8</span>]),<span class="tok-string">&quot;empty slot matched&quot;</span>);
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+    })
+}
+
+<span class="tok-comment">// Corrupt one cell of the replacement. The previous slot must still</span>
+<span class="tok-comment">// load after interruption, including on the last (commit) byte.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">test_arduino_settings_restart</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-method">trials</span>(|n| {
+        <span class="tok-keyword">let</span> slots = <span class="tok-number">2</span>+<span class="tok-method">draw</span>(n,<span class="tok-number">0</span>)%<span class="tok-number">3</span>;
+        <span class="tok-keyword">let</span> base = <span class="tok-type">CHIP_SIZE</span>-<span class="tok-number">24</span>*slots;
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> values = array[0u16;<span class="tok-number">8</span>];
+        <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">8</span> { values[i] = <a class="code-ref" href="../../../../module-core.html#option_ok_or" title="Turn a present option into a successful result, or use the given error for a missing value." tabindex="-1"><span class="tok-method">option_ok_or</span></a>(<a class="code-ref" href="../../../../module-core.html#to_u16" title="Convert to u16 in the range 0 through 65,535." tabindex="-1"><span class="tok-method">to_u16</span></a>(<span class="tok-method">draw</span>(n,i+<span class="tok-number">1</span>)&amp;<span class="tok-number">65535</span>),<span class="tok-string">&quot;value&quot;</span>)?; }
+        <span class="tok-keyword">let</span> schema = <a class="code-ref" href="../../../../module-core.html#option_ok_or" title="Turn a present option into a successful result, or use the given error for a missing value." tabindex="-1"><span class="tok-method">option_ok_or</span></a>(<a class="code-ref" href="../../../../module-core.html#to_u16" title="Convert to u16 in the range 0 through 65,535." tabindex="-1"><span class="tok-method">to_u16</span></a>(n&amp;<span class="tok-number">65535</span>),<span class="tok-string">&quot;schema&quot;</span>)?;
+        <span class="tok-keyword">let</span> generation = <span class="tok-keyword">if</span> n%<span class="tok-number">2</span>==<span class="tok-number">0</span> { 65535u16 } <span class="tok-keyword">else</span> { schema };
+        <span class="tok-keyword">let</span> expected = <span class="tok-keyword">if</span> generation==65535u16 { 0u16 } <span class="tok-keyword">else</span> { generation+1u16 };
+        <span class="tok-keyword">let</span> old = <span class="tok-method">chip_record</span>(schema,generation,values)?;
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> <span class="tok-type">image</span> = <span class="tok-method">sample_bytes</span>(n,<span class="tok-type">CHIP_SIZE</span>+<span class="tok-number">2</span>);
+        <span class="tok-keyword">for</span> slot <span class="tok-keyword">in</span> <span class="tok-number">0</span>..slots { <span class="tok-type">image</span>[base+<span class="tok-number">24</span>*slot] = <span class="tok-number">0</span>; }
+        <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">24</span> { <span class="tok-type">image</span>[<span class="tok-type">CHIP_SIZE</span>-<span class="tok-number">24</span>+i] = old[i]; }
+        <span class="tok-type">image</span>[<span class="tok-type">CHIP_COUNT</span>] = <span class="tok-number">0</span>;
+        <span class="tok-type">image</span>[<span class="tok-type">CHIP_FAULT</span>] = <span class="tok-number">1</span>+n%<span class="tok-number">25</span>;
+        <span class="tok-method">chip_store</span>(<span class="tok-type">image</span>)?;
+        <span class="tok-keyword">let</span> loaded = <span class="tok-method">settings_load</span>(base,slots);
+        test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(<span class="tok-method">settings_equal</span>(loaded,schema,values),<span class="tok-string">&quot;load independent record&quot;</span>);
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>((loaded.slot,loaded.generation),(slots-<span class="tok-number">1</span>,generation));
+        test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(<span class="tok-method">settings_save</span>(base,slots,schema,values),<span class="tok-string">&quot;unchanged record&quot;</span>);
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">chip_bytes</span>(),<span class="tok-type">image</span>);
+
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> changed = values;
+        changed[n%<span class="tok-number">8</span>] ^= 0x8080u16;
+        <span class="tok-keyword">let</span> next = <span class="tok-keyword">if</span> n%<span class="tok-number">2</span>==<span class="tok-number">0</span> { schema } <span class="tok-keyword">else</span> { schema^1u16 };
+        test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(!<span class="tok-method">settings_save</span>(base,slots,next,changed),<span class="tok-string">&quot;bad cell committed&quot;</span>);
+        <span class="tok-keyword">let</span> failed = <span class="tok-method">chip_bytes</span>();
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(failed[<span class="tok-type">CHIP_COUNT</span>],<span class="tok-type">image</span>[<span class="tok-type">CHIP_FAULT</span>]);
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(failed[..base],<span class="tok-type">image</span>[..base]);
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(failed[base+<span class="tok-number">24</span>..<span class="tok-type">CHIP_SIZE</span>],<span class="tok-type">image</span>[base+<span class="tok-number">24</span>..<span class="tok-type">CHIP_SIZE</span>]);
+        test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(!<span class="tok-method">settings_read</span>(base,<span class="tok-number">0</span>).valid,<span class="tok-string">&quot;partial record&quot;</span>);
+        <span class="tok-keyword">let</span> recovered = <span class="tok-method">settings_load</span>(base,slots);
+        test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(<span class="tok-method">settings_equal</span>(recovered,schema,values),<span class="tok-string">&quot;lost previous values&quot;</span>);
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(recovered.generation,generation);
+
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> retry = failed;
+        retry[<span class="tok-type">CHIP_COUNT</span>] = <span class="tok-number">0</span>;
+        retry[<span class="tok-type">CHIP_FAULT</span>] = <span class="tok-number">0</span>;
+        <span class="tok-method">chip_store</span>(retry)?;
+        test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(<span class="tok-method">settings_save</span>(base,slots,next,changed),<span class="tok-string">&quot;commit&quot;</span>);
+        <span class="tok-keyword">let</span> saved = <span class="tok-method">chip_bytes</span>();
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(saved[<span class="tok-type">CHIP_COUNT</span>],<span class="tok-number">25</span>);
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(saved[base..base+<span class="tok-number">24</span>],<span class="tok-method">chip_record</span>(next,expected,changed)?);
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(saved[..base],<span class="tok-type">image</span>[..base]);
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(saved[base+<span class="tok-number">24</span>..<span class="tok-type">CHIP_SIZE</span>],<span class="tok-type">image</span>[base+<span class="tok-number">24</span>..<span class="tok-type">CHIP_SIZE</span>]);
+        <span class="tok-keyword">let</span> latest = <span class="tok-method">settings_load</span>(base,slots);
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>((latest.slot,latest.generation),(<span class="tok-number">0</span>,expected));
+        test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(<span class="tok-method">settings_equal</span>(latest,next,changed),<span class="tok-string">&quot;read new values&quot;</span>);
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> damaged = saved;
+        damaged[base+<span class="tok-method">draw</span>(n,<span class="tok-number">9</span>)%<span class="tok-number">24</span>] ^= <span class="tok-number">1</span>&lt;&lt;(n%<span class="tok-number">8</span>);
+        <span class="tok-method">chip_store</span>(damaged)?;
+        test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(!<span class="tok-method">settings_read</span>(base,<span class="tok-number">0</span>).valid,<span class="tok-string">&quot;bad record accepted&quot;</span>);
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">settings_load</span>(base,slots).slot,slots-<span class="tok-number">1</span>);
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+    })
+}
+
+<span class="tok-comment">// Start without a valid slot, then compare two complete records at the</span>
+<span class="tok-comment">// equal, half-range and wrap boundaries of the generation counter.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">test_arduino_settings_order</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-method">trials</span>(|n| {
+        <span class="tok-keyword">let</span> base = <span class="tok-method">draw</span>(n,<span class="tok-number">0</span>)%(<span class="tok-type">CHIP_SIZE</span>-<span class="tok-number">48</span>+<span class="tok-number">1</span>);
+        <span class="tok-keyword">let</span> value = <a class="code-ref" href="../../../../module-core.html#option_ok_or" title="Turn a present option into a successful result, or use the given error for a missing value." tabindex="-1"><span class="tok-method">option_ok_or</span></a>(<a class="code-ref" href="../../../../module-core.html#to_u16" title="Convert to u16 in the range 0 through 65,535." tabindex="-1"><span class="tok-method">to_u16</span></a>(n&amp;<span class="tok-number">65535</span>),<span class="tok-string">&quot;value&quot;</span>)?;
+        <span class="tok-keyword">let</span> values = array[value;<span class="tok-number">8</span>];
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> <span class="tok-type">image</span> = <span class="tok-method">sample_bytes</span>(n,<span class="tok-type">CHIP_SIZE</span>+<span class="tok-number">2</span>);
+        <span class="tok-type">image</span>[base] = <span class="tok-number">255</span>;
+        <span class="tok-type">image</span>[base+<span class="tok-number">24</span>] = <span class="tok-number">255</span>;
+        <span class="tok-type">image</span>[<span class="tok-type">CHIP_COUNT</span>] = <span class="tok-number">0</span>;
+        <span class="tok-type">image</span>[<span class="tok-type">CHIP_FAULT</span>] = <span class="tok-number">0</span>;
+        <span class="tok-method">chip_store</span>(<span class="tok-type">image</span>)?;
+        test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(!<span class="tok-method">settings_load</span>(base,<span class="tok-number">2</span>).valid,<span class="tok-string">&quot;empty chip&quot;</span>);
+        test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(<span class="tok-method">settings_save</span>(base,<span class="tok-number">2</span>,value,values),<span class="tok-string">&quot;first save&quot;</span>);
+        <span class="tok-keyword">let</span> first = <span class="tok-method">chip_bytes</span>();
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(first[<span class="tok-type">CHIP_COUNT</span>],<span class="tok-number">25</span>);
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(first[..base],<span class="tok-type">image</span>[..base]);
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(first[base..base+<span class="tok-number">24</span>],<span class="tok-method">chip_record</span>(value,0u16,values)?);
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(first[base+<span class="tok-number">24</span>..<span class="tok-type">CHIP_SIZE</span>],<span class="tok-type">image</span>[base+<span class="tok-number">24</span>..<span class="tok-type">CHIP_SIZE</span>]);
+        <span class="tok-keyword">let</span> gap = [<span class="tok-number">0</span>,<span class="tok-number">1</span>,<span class="tok-number">32767</span>,<span class="tok-number">32768</span>,<span class="tok-number">32769</span>,<span class="tok-number">65535</span>,<span class="tok-method">draw</span>(n,<span class="tok-number">1</span>)&amp;<span class="tok-number">65535</span>][n%<span class="tok-number">7</span>];
+        <span class="tok-keyword">let</span> generation = <a class="code-ref" href="../../../../module-core.html#option_ok_or" title="Turn a present option into a successful result, or use the given error for a missing value." tabindex="-1"><span class="tok-method">option_ok_or</span></a>(<a class="code-ref" href="../../../../module-core.html#to_u16" title="Convert to u16 in the range 0 through 65,535." tabindex="-1"><span class="tok-method">to_u16</span></a>(((n&amp;<span class="tok-number">65535</span>)+gap)&amp;<span class="tok-number">65535</span>),<span class="tok-string">&quot;generation&quot;</span>)?;
+        <span class="tok-keyword">let</span> left = <span class="tok-method">chip_record</span>(1u16,value,values)?;
+        <span class="tok-keyword">let</span> right = <span class="tok-method">chip_record</span>(2u16,generation,values)?;
+        <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">24</span> {
+            <span class="tok-type">image</span>[base+i] = left[i];
+            <span class="tok-type">image</span>[base+<span class="tok-number">24</span>+i] = right[i];
+        }
+        <span class="tok-method">chip_store</span>(<span class="tok-type">image</span>)?;
+        <span class="tok-keyword">let</span> read = <span class="tok-method">settings_load</span>(base,<span class="tok-number">2</span>);
+        test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(read.valid,<span class="tok-string">&quot;pair of complete records&quot;</span>);
+        <span class="tok-keyword">if</span> gap&gt;<span class="tok-number">0</span> &amp;&amp; gap&lt;<span class="tok-number">32768</span> {
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>((read.slot,read.schema,read.generation),(<span class="tok-number">1</span>,2u16,generation));
+        } <span class="tok-keyword">else</span> {
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>((read.slot,read.schema,read.generation),(<span class="tok-number">0</span>,1u16,value));
+        }
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">chip_bytes</span>(),<span class="tok-type">image</span>);
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+    })
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../../index.html">Contents</a>
+<a href="../../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

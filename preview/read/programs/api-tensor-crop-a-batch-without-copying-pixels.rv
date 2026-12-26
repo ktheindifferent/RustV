@@ -1,0 +1,21 @@
+use std tensor as t;
+
+fn main() -> result<unit> {
+    let image = t.from_rows([[1f64,2f64,3f64],[4f64,5f64,6f64]])?;
+    let crop = t.view_slice(t.view(image),1,0,3,2)?;
+    let flipped = t.view_reverse(crop,0)?;
+    let tile = t.view_permute(flipped,[1,0])?;
+    let batch = t.view_broadcast(tile,[2,2,2])?;
+    if t.view_shape(batch) != [2,2,2] || t.view_at(batch,[1,0,1]) != some(1f64) {
+        return err("unexpected pixel");
+    }
+    let exported = t.materialize(batch,64)?;
+    let kernel = t.view(t.from_rows([[1f64],[2f64]])?);
+    let response = t.data(t.matmul_views(batch,kernel,32)?);
+    let gradient = t.view_backward(batch,t.filled([2,2,2],1f64)?,48)?;
+    let original = t.data(gradient);
+    print(f"{t.view_size(batch)} values, first {t.data(exported)[0]:.0}");
+    print(f"response {response[0]:.0} {response[1]:.0}");
+    print(f"used twice {original[0]:.0}, skipped {original[1]:.0}");
+    ok(())
+}

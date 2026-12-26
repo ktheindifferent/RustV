@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>tests/contracts/stdlib/service_state.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../../site.css">
+<link rel="stylesheet" href="../../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../../index.html">Contents</a><a href="../../../../reference.html">API</a>
+<a href="../../../../../index.html#source/tests/contracts/stdlib/service_state.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../../contract-tests.html#check-timer-and-vault-state">← Run contract tests</a></div><h1 class="read-file">tests/contracts/stdlib/service_state.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-comment">// The service host records operations in an isolated directory. No processes,</span>
+<span class="tok-comment">// login items, real schedules or user directories participate.</span>
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> env;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> fs;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> test;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> <span class="tok-type">text</span> <span class="tok-keyword">as</span> utf8;
+
+<span class="tok-keyword">fn</span> <span class="tok-method">journal</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">path</span>&gt; {
+    <span class="tok-keyword">let</span> <a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option."><span class="tok-method">some</span></a>(dir) = env.<a class="code-ref" href="../../../../module-env.html#env.get" title="Read the named environment variable as text."><span class="tok-method">get</span></a>(<span class="tok-string">&quot;RUSTV_CONTRACT_SERVICE&quot;</span>) <span class="tok-keyword">else</span> {
+        <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type."><span class="tok-method">err</span></a>(<span class="tok-string">&quot;use tools/contracts.py stdlib.service_state for the test host&quot;</span>);
+    };
+    <span class="tok-keyword">if</span> env.<a class="code-ref" href="../../../../module-env.html#env.get" title="Read the named environment variable as text." tabindex="-1"><span class="tok-method">get</span></a>(<span class="tok-string">&quot;TMPDIR&quot;</span>)!=<a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(dir) { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;missing isolated test host&quot;</span>); }
+    <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>(fs.<a class="code-ref" href="../../../../module-fs.html#fs.join" title="Append a text component using native path rules."><span class="tok-method">join</span></a>(<a class="code-ref" href="../../../../module-core.html#path" title="Convert text to a native path without accessing the filesystem."><span class="tok-type">path</span></a>(dir),<span class="tok-string">&quot;service-events&quot;</span>))
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">begin_events</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> dir = <span class="tok-method">journal</span>()?;
+    fs.<a class="code-ref" href="../../../../module-fs.html#fs.create_dirs" title="Create a directory and any missing ancestors."><span class="tok-method">create_dirs</span></a>(dir)?;
+    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal."><span class="tok-method">equal</span></a>(<a class="code-ref" href="../../../../module-core.html#list_len" title="Count the elements of a list in constant time."><span class="tok-method">list_len</span></a>(fs.<a class="code-ref" href="../../../../module-fs.html#fs.entries" title="List immediate entries in sorted native path order."><span class="tok-method">entries</span></a>(dir)?),<span class="tok-number">0</span>);
+    <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+}
+
+<span class="tok-comment">// Each event leaves an empty numbered file. There is no need to write</span>
+<span class="tok-comment">// and sync the full history at every simulated host boundary.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">note</span>(<span class="tok-type">text</span> event) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> dir = <span class="tok-method">journal</span>()?;
+    <span class="tok-keyword">let</span> index = <a class="code-ref" href="../../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(fs.<a class="code-ref" href="../../../../module-fs.html#fs.entries" title="List immediate entries in sorted native path order." tabindex="-1"><span class="tok-method">entries</span></a>(dir)?);
+    <span class="tok-keyword">if</span> index&gt;=<span class="tok-number">32</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;unexpected timer loop&quot;</span>); }
+    <span class="tok-keyword">let</span> _ = fs.<a class="code-ref" href="../../../../module-fs.html#fs.lock" title="Create or open a regular file without truncation and wait for an exclusive lock."><span class="tok-method">lock</span></a>(fs.<a class="code-ref" href="../../../../module-fs.html#fs.join" title="Append a text component using native path rules." tabindex="-1"><span class="tok-method">join</span></a>(dir,<a class="code-ref" href="../../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding."><span class="tok-method">int_text</span></a>(<span class="tok-number">100</span>+index)+<span class="tok-string">&quot;-&quot;</span>+event))?;
+    <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">check_events</span>(<span class="tok-type">text</span> expected) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> dir = <span class="tok-method">journal</span>()?;
+    <span class="tok-keyword">let</span> events = fs.<a class="code-ref" href="../../../../module-fs.html#fs.entries" title="List immediate entries in sorted native path order." tabindex="-1"><span class="tok-method">entries</span></a>(dir)?;
+    <span class="tok-keyword">let</span> words = <a class="code-ref" href="../../../../module-core.html#text_split" title="Split on every non-overlapping occurrence of the exact separator and collect all fields."><span class="tok-method">text_split</span></a>(expected,<span class="tok-string">&quot; &quot;</span>);
+    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<a class="code-ref" href="../../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(events),<a class="code-ref" href="../../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(words));
+    <span class="tok-keyword">for</span> i,word <span class="tok-keyword">in</span> words {
+        <span class="tok-keyword">let</span> file = fs.<a class="code-ref" href="../../../../module-fs.html#fs.join" title="Append a text component using native path rules." tabindex="-1"><span class="tok-method">join</span></a>(dir,<a class="code-ref" href="../../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding." tabindex="-1"><span class="tok-method">int_text</span></a>(<span class="tok-number">100</span>+i)+<span class="tok-string">&quot;-&quot;</span>+word);
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(events[i].<span class="tok-type">path</span>,file);
+        fs.<a class="code-ref" href="../../../../module-fs.html#fs.remove_file" title="Remove the named file entry."><span class="tok-method">remove_file</span></a>(file)?;
+    }
+    <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">prior_timer</span>() -&gt; _Job {
+    <span class="tok-method">_Job</span>(<span class="tok-string">&quot;prior&quot;</span>,<span class="tok-string">&quot;old&quot;</span>,[<span class="tok-string">&quot;original&quot;</span>],<span class="tok-number">2</span>,<span class="tok-number">5</span>,<a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(<span class="tok-string">&quot;first.login&quot;</span>))
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">directory</span>(<span class="tok-type">text</span> name) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">path</span>&gt; { <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(<a class="code-ref" href="../../../../module-core.html#path" title="Convert text to a native path without accessing the filesystem." tabindex="-1"><span class="tok-type">path</span></a>(name)) }
+
+<span class="tok-keyword">fn</span> exclusive&lt;<span class="tok-type">T</span>&gt;(<span class="tok-type">path</span> root, <span class="tok-keyword">fn</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">T</span>&gt; operation) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">T</span>&gt; {
+    <span class="tok-method">note</span>(<span class="tok-string">&quot;lock&quot;</span>)?;
+    <span class="tok-keyword">let</span> reply = <span class="tok-method">operation</span>();
+    <span class="tok-method">note</span>(<span class="tok-string">&quot;unlock&quot;</span>)?;
+    reply
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">current</span>(<span class="tok-type">path</span> root) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">option</span>&lt;_Job&gt;&gt; {
+    <span class="tok-method">note</span>(<span class="tok-string">&quot;read&quot;</span>)?;
+    <span class="tok-keyword">if</span> root==<a class="code-ref" href="../../../../module-core.html#path" title="Convert text to a native path without accessing the filesystem." tabindex="-1"><span class="tok-type">path</span></a>(<span class="tok-string">&quot;new&quot;</span>) { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(<a class="code-ref" href="../../../../module-core.html#none" title="Construct an empty option."><span class="tok-method">none</span></a>()); }
+    <span class="tok-keyword">if</span> root==<a class="code-ref" href="../../../../module-core.html#path" title="Convert text to a native path without accessing the filesystem." tabindex="-1"><span class="tok-type">path</span></a>(<span class="tok-string">&quot;damaged&quot;</span>) { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;bad schedule&quot;</span>); }
+    <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(<a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(<span class="tok-method">prior_timer</span>()))
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">prepare</span>(<span class="tok-type">text</span> name, <span class="tok-type">list</span>&lt;<span class="tok-type">path</span>&gt; args, <span class="tok-type">int</span> first, <span class="tok-type">int</span> interval, <span class="tok-type">bool</span> login) -&gt; <span class="tok-type">result</span>&lt;_Job&gt; {
+    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(args,[<a class="code-ref" href="../../../../module-core.html#path" title="Convert text to a native path without accessing the filesystem." tabindex="-1"><span class="tok-type">path</span></a>(<a class="code-ref" href="../../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding." tabindex="-1"><span class="tok-method">int_text</span></a>(first)),<a class="code-ref" href="../../../../module-core.html#path" title="Convert text to a native path without accessing the filesystem." tabindex="-1"><span class="tok-type">path</span></a>(<a class="code-ref" href="../../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding." tabindex="-1"><span class="tok-method">int_text</span></a>(interval))]);
+    <span class="tok-method">note</span>(<span class="tok-string">&quot;prepare&quot;</span>)?;
+    <span class="tok-keyword">let</span> file = <span class="tok-keyword">if</span> login { <a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(<span class="tok-string">&quot;next.login&quot;</span>) } <span class="tok-keyword">else</span> { <a class="code-ref" href="../../../../module-core.html#none" title="Construct an empty option." tabindex="-1">none</a>::&lt;<span class="tok-type">text</span>&gt;() };
+    <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(<span class="tok-method">_Job</span>(<span class="tok-string">&quot;next&quot;</span>,<span class="tok-string">&quot;work&quot;</span>,[<span class="tok-string">&quot;arg&quot;</span>],first,interval,file))
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">save</span>(<span class="tok-type">path</span> root, _Job job) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">if</span> job.executable==<span class="tok-string">&quot;prior&quot;</span> {
+        test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition."><span class="tok-method">expect</span></a>(job==<span class="tok-method">prior_timer</span>(),<span class="tok-string">&quot;partial rollback&quot;</span>);
+        <span class="tok-keyword">return</span> <span class="tok-method">note</span>(<span class="tok-string">&quot;restore&quot;</span>);
+    }
+    <span class="tok-method">note</span>(<span class="tok-string">&quot;save&quot;</span>)?;
+    <span class="tok-keyword">if</span> root==<a class="code-ref" href="../../../../module-core.html#path" title="Convert text to a native path without accessing the filesystem." tabindex="-1"><span class="tok-type">path</span></a>(<span class="tok-string">&quot;write&quot;</span>) { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;write failed&quot;</span>); }
+    <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">erase</span>(<span class="tok-type">path</span> root) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; { <span class="tok-method">note</span>(<span class="tok-string">&quot;erase&quot;</span>) }
+
+<span class="tok-keyword">fn</span> <span class="tok-method">running</span>(<span class="tok-type">path</span> root) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">bool</span>&gt; {
+    <span class="tok-method">note</span>(<span class="tok-string">&quot;running&quot;</span>)?;
+    <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(root==<a class="code-ref" href="../../../../module-core.html#path" title="Convert text to a native path without accessing the filesystem." tabindex="-1"><span class="tok-type">path</span></a>(<span class="tok-string">&quot;active&quot;</span>))
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">launch</span>(<span class="tok-type">text</span> name, <span class="tok-type">text</span> entry, <span class="tok-type">text</span> executable) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-method">note</span>(<span class="tok-string">&quot;launch-&quot;</span>+executable)?;
+    <span class="tok-keyword">if</span> entry==<span class="tok-string">&quot;fail&quot;</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;launch failed&quot;</span>); }
+    <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">add_login</span>(<span class="tok-type">path</span> root, <span class="tok-type">text</span> name, <span class="tok-type">text</span> executable, <span class="tok-type">text</span> file, <span class="tok-type">list</span>&lt;<span class="tok-type">path</span>&gt; args) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">option</span>&lt;<span class="tok-type">bytes</span>&gt;&gt; {
+    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>((executable,file,args),(<span class="tok-string">&quot;next&quot;</span>,<span class="tok-string">&quot;next.login&quot;</span>,[<a class="code-ref" href="../../../../module-core.html#path" title="Convert text to a native path without accessing the filesystem." tabindex="-1"><span class="tok-type">path</span></a>(<span class="tok-string">&quot;login&quot;</span>)]));
+    <span class="tok-method">note</span>(<span class="tok-string">&quot;add&quot;</span>)?;
+    <span class="tok-keyword">if</span> root==<a class="code-ref" href="../../../../module-core.html#path" title="Convert text to a native path without accessing the filesystem." tabindex="-1"><span class="tok-type">path</span></a>(<span class="tok-string">&quot;blocked&quot;</span>) { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;occupied&quot;</span>); }
+    <span class="tok-keyword">if</span> root==<a class="code-ref" href="../../../../module-core.html#path" title="Convert text to a native path without accessing the filesystem." tabindex="-1"><span class="tok-type">path</span></a>(<span class="tok-string">&quot;new&quot;</span>) { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(<a class="code-ref" href="../../../../module-core.html#none" title="Construct an empty option." tabindex="-1"><span class="tok-method">none</span></a>()); }
+    <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(<a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(b<span class="tok-string">&quot;previous login&quot;</span>))
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">remove_login</span>(<span class="tok-type">text</span> name, <span class="tok-type">text</span> file) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; { <span class="tok-method">note</span>(<span class="tok-string">&quot;remove-&quot;</span>+file) }
+
+<span class="tok-keyword">fn</span> <span class="tok-method">restore_login</span>(<span class="tok-type">text</span> file, <span class="tok-type">bytes</span> data) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>((file,data),(<span class="tok-string">&quot;next.login&quot;</span>,b<span class="tok-string">&quot;previous login&quot;</span>));
+    <span class="tok-method">note</span>(<span class="tok-string">&quot;backup&quot;</span>)
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">reset_link</span>(<span class="tok-type">path</span> root, <span class="tok-type">option</span>&lt;<span class="tok-type">text</span>&gt; executable) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-method">note</span>(<span class="tok-string">&quot;link-&quot;</span>+<a class="code-ref" href="../../../../module-core.html#option_unwrap_or" title="Return the value inside a present option, falling back to the supplied default on absence."><span class="tok-method">option_unwrap_or</span></a>(executable,<span class="tok-string">&quot;none&quot;</span>))
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">lease</span>(<span class="tok-type">path</span> root, <span class="tok-keyword">fn</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; operation) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-method">note</span>(<span class="tok-string">&quot;lease&quot;</span>)?;
+    <span class="tok-keyword">let</span> reply = <span class="tok-method">operation</span>();
+    <span class="tok-method">note</span>(<span class="tok-string">&quot;release&quot;</span>)?;
+    reply
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">ready</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; { <span class="tok-method">note</span>(<span class="tok-string">&quot;ready&quot;</span>) }
+
+<span class="tok-keyword">fn</span> <span class="tok-method">clock</span>() -&gt; <span class="tok-type">int</span> { <span class="tok-number">500</span> }
+
+<span class="tok-comment">// A reload defers launch. The next step launches immediately, then</span>
+<span class="tok-comment">// removal ends the loop. Repeating a job or deadline fails the test.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">step</span>(<span class="tok-type">path</span> root, _Job job, <span class="tok-type">int</span> due) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">option</span>&lt;_Step&gt;&gt; {
+    <span class="tok-method">note</span>(job.executable)?;
+    <span class="tok-keyword">if</span> root==<a class="code-ref" href="../../../../module-core.html#path" title="Convert text to a native path without accessing the filesystem." tabindex="-1"><span class="tok-type">path</span></a>(<span class="tok-string">&quot;failed&quot;</span>) { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;step failed&quot;</span>); }
+    <span class="tok-keyword">if</span> job.executable==<span class="tok-string">&quot;prior&quot;</span> {
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(due,<span class="tok-number">2000000500</span>);
+        <span class="tok-keyword">let</span> next = <span class="tok-method">_Job</span>(<span class="tok-string">&quot;reload&quot;</span>,<span class="tok-string">&quot;cwd&quot;</span>,[],<span class="tok-number">1</span>,<span class="tok-number">4</span>,<a class="code-ref" href="../../../../module-core.html#none" title="Construct an empty option." tabindex="-1"><span class="tok-method">none</span></a>());
+        <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(<a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(<span class="tok-method">_Step</span>(next,<span class="tok-number">1000000500</span>,<span class="tok-number">false</span>)));
+    }
+    <span class="tok-keyword">if</span> job.executable==<span class="tok-string">&quot;reload&quot;</span> {
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(due,<span class="tok-number">1000000500</span>);
+        <span class="tok-keyword">let</span> last = <span class="tok-method">_Job</span>(<span class="tok-string">&quot;done&quot;</span>,<span class="tok-string">&quot;cwd&quot;</span>,[],<span class="tok-number">0</span>,<span class="tok-number">4</span>,<a class="code-ref" href="../../../../module-core.html#none" title="Construct an empty option." tabindex="-1"><span class="tok-method">none</span></a>());
+        <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(<a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(<span class="tok-method">_Step</span>(last,<span class="tok-number">500</span>,<span class="tok-number">true</span>)));
+    }
+    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(job.executable,<span class="tok-string">&quot;done&quot;</span>);
+    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(due,<span class="tok-number">500</span>);
+    <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(<a class="code-ref" href="../../../../module-core.html#none" title="Construct an empty option." tabindex="-1"><span class="tok-method">none</span></a>())
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">pause</span>(<span class="tok-type">int</span> nanos) -&gt; <span class="tok-type">unit</span> {
+    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(nanos,<span class="tok-number">250000000</span>);
+    test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(<a class="code-ref" href="../../../../module-core.html#is_ok" title="Test whether a result succeeded."><span class="tok-method">is_ok</span></a>(<span class="tok-method">note</span>(<span class="tok-string">&quot;pause&quot;</span>)),<span class="tok-string">&quot;missing pause&quot;</span>);
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">test_timer_rollback</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-method">trials</span>(|n| {
+        <span class="tok-keyword">let</span> first = n%<span class="tok-number">31536001</span>;
+        <span class="tok-keyword">let</span> interval = <span class="tok-number">1</span>+<span class="tok-method">draw</span>(n,<span class="tok-number">0</span>)%<span class="tok-number">31536000</span>;
+        <span class="tok-keyword">let</span> args = [<a class="code-ref" href="../../../../module-core.html#path" title="Convert text to a native path without accessing the filesystem." tabindex="-1"><span class="tok-type">path</span></a>(<a class="code-ref" href="../../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding." tabindex="-1"><span class="tok-method">int_text</span></a>(first)),<a class="code-ref" href="../../../../module-core.html#path" title="Convert text to a native path without accessing the filesystem." tabindex="-1"><span class="tok-type">path</span></a>(<a class="code-ref" href="../../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding." tabindex="-1"><span class="tok-method">int_text</span></a>(interval))];
+        <span class="tok-comment">// The prior job and the previous login bytes are independent.</span>
+        <span class="tok-keyword">let</span> (name,login,entry,events,error) = <span class="tok-keyword">match</span> n%<span class="tok-number">8</span> {
+            <span class="tok-number">0</span> { (<span class="tok-string">&quot;new&quot;</span>,<span class="tok-number">true</span>,<span class="tok-string">&quot;ok&quot;</span>,<span class="tok-string">&quot;add save running launch-next&quot;</span>,<span class="tok-string">&quot;&quot;</span>) }
+            <span class="tok-number">1</span> { (<span class="tok-string">&quot;new&quot;</span>,<span class="tok-number">true</span>,<span class="tok-string">&quot;fail&quot;</span>,<span class="tok-string">&quot;add save running launch-next erase remove-next.login&quot;</span>,<span class="tok-string">&quot;launch failed&quot;</span>) }
+            <span class="tok-number">2</span> { (<span class="tok-string">&quot;write&quot;</span>,<span class="tok-number">true</span>,<span class="tok-string">&quot;ok&quot;</span>,<span class="tok-string">&quot;add save restore link-prior backup&quot;</span>,<span class="tok-string">&quot;write failed&quot;</span>) }
+            <span class="tok-number">3</span> { (<span class="tok-string">&quot;stopped&quot;</span>,<span class="tok-number">true</span>,<span class="tok-string">&quot;fail&quot;</span>,<span class="tok-string">&quot;add save running launch-next restore link-prior backup&quot;</span>,<span class="tok-string">&quot;launch failed&quot;</span>) }
+            <span class="tok-number">4</span> { (<span class="tok-string">&quot;active&quot;</span>,<span class="tok-number">true</span>,<span class="tok-string">&quot;ok&quot;</span>,<span class="tok-string">&quot;add save running remove-first.login&quot;</span>,<span class="tok-string">&quot;&quot;</span>) }
+            <span class="tok-number">5</span> { (<span class="tok-string">&quot;blocked&quot;</span>,<span class="tok-number">true</span>,<span class="tok-string">&quot;ok&quot;</span>,<span class="tok-string">&quot;add&quot;</span>,<span class="tok-string">&quot;occupied&quot;</span>) }
+            <span class="tok-number">6</span> { (<span class="tok-string">&quot;stopped&quot;</span>,<span class="tok-number">false</span>,<span class="tok-string">&quot;ok&quot;</span>,<span class="tok-string">&quot;save running launch-next remove-first.login&quot;</span>,<span class="tok-string">&quot;&quot;</span>) }
+            _ { (<span class="tok-string">&quot;stopped&quot;</span>,<span class="tok-number">false</span>,<span class="tok-string">&quot;fail&quot;</span>,<span class="tok-string">&quot;save running launch-next restore link-prior&quot;</span>,<span class="tok-string">&quot;launch failed&quot;</span>) }
+        };
+        <span class="tok-method">begin_events</span>()?;
+        <span class="tok-keyword">let</span> reply = <span class="tok-keyword">if</span> login {
+            <span class="tok-method">install_on_login</span>(name,entry,args,first,interval,[<a class="code-ref" href="../../../../module-core.html#path" title="Convert text to a native path without accessing the filesystem." tabindex="-1"><span class="tok-type">path</span></a>(<span class="tok-string">&quot;login&quot;</span>)])
+        } <span class="tok-keyword">else</span> { <span class="tok-method">install</span>(name,entry,args,first,interval) };
+        <span class="tok-keyword">if</span> error==<span class="tok-string">&quot;&quot;</span> { reply?; } <span class="tok-keyword">else</span> { test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(reply,<a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(error)); }
+        <span class="tok-method">check_events</span>(<span class="tok-string">&quot;prepare lock read &quot;</span>+events+<span class="tok-string">&quot; unlock&quot;</span>)?;
+        <span class="tok-comment">// Reject invalid intervals before even preparing a job.</span>
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">install</span>(name,entry,args,first,<span class="tok-number">0</span>),<a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;invalid timer interval&quot;</span>));
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">install</span>(name,entry,args,<span class="tok-number">31536001</span>,interval),<a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;invalid timer interval&quot;</span>));
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+    })
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">test_timer_control</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-method">trials</span>(|n| {
+        <span class="tok-method">begin_events</span>()?;
+        <span class="tok-keyword">let</span> tag = <span class="tok-string">&quot;9&quot;</span>+utf8.<a class="code-ref" href="../../../../module-text.html#text.repeat" title="Concatenate count copies of the entire string."><span class="tok-method">repeat</span></a>(<span class="tok-string">&quot;r&quot;</span>,n%<span class="tok-number">100</span>);
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">_location</span>(tag),<a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(<a class="code-ref" href="../../../../module-core.html#path" title="Convert text to a native path without accessing the filesystem." tabindex="-1"><span class="tok-type">path</span></a>(tag)));
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">_location</span>(utf8.<a class="code-ref" href="../../../../module-text.html#text.repeat" title="Concatenate count copies of the entire string." tabindex="-1"><span class="tok-method">repeat</span></a>(<span class="tok-string">&quot;z&quot;</span>,<span class="tok-number">101</span>+n%<span class="tok-number">32</span>)),<a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;invalid SDK timer name&quot;</span>));
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">_location</span>(tag+<span class="tok-string">&quot;.&quot;</span>),<a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;invalid SDK timer name&quot;</span>));
+        <span class="tok-keyword">let</span> expected = <span class="tok-keyword">match</span> n%<span class="tok-number">10</span> {
+            <span class="tok-number">0</span> {
+                test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">status</span>(<span class="tok-string">&quot;new&quot;</span>)?,<span class="tok-string">&quot;not installed&quot;</span>);
+                <span class="tok-string">&quot;lock read unlock&quot;</span>
+            }
+            <span class="tok-number">1</span> {
+                test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">status</span>(<span class="tok-string">&quot;active&quot;</span>)?,<span class="tok-string">&quot;active (every 5 seconds)&quot;</span>);
+                <span class="tok-string">&quot;lock read running unlock&quot;</span>
+            }
+            <span class="tok-number">2</span> {
+                test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">status</span>(<span class="tok-string">&quot;stopped&quot;</span>)?,<span class="tok-string">&quot;stopped (every 5 seconds)&quot;</span>);
+                <span class="tok-string">&quot;lock read running unlock&quot;</span>
+            }
+            <span class="tok-number">3</span> {
+                test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">start</span>(<span class="tok-string">&quot;new&quot;</span>,<span class="tok-string">&quot;entry&quot;</span>),<a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;SDK timer is not installed&quot;</span>));
+                <span class="tok-string">&quot;lock read unlock&quot;</span>
+            }
+            <span class="tok-number">4</span> {
+                <span class="tok-method">start</span>(<span class="tok-string">&quot;stopped&quot;</span>,<span class="tok-string">&quot;entry&quot;</span>)?;
+                <span class="tok-string">&quot;lock read running launch-prior unlock&quot;</span>
+            }
+            <span class="tok-number">5</span> {
+                <span class="tok-method">remove</span>(<span class="tok-string">&quot;damaged&quot;</span>)?;
+                <span class="tok-string">&quot;lock read link-none erase unlock&quot;</span>
+            }
+            <span class="tok-number">6</span> {
+                <span class="tok-method">remove</span>(<span class="tok-string">&quot;stopped&quot;</span>)?;
+                <span class="tok-string">&quot;lock read remove-first.login link-none erase unlock&quot;</span>
+            }
+            <span class="tok-number">7</span> {
+                <span class="tok-method">serve</span>(<span class="tok-string">&quot;stopped&quot;</span>)?;
+                <span class="tok-string">&quot;lease read ready prior pause reload done release&quot;</span>
+            }
+            <span class="tok-number">8</span> {
+                test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">serve</span>(<span class="tok-string">&quot;failed&quot;</span>),<a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;step failed&quot;</span>));
+                <span class="tok-string">&quot;lease read ready prior release&quot;</span>
+            }
+            _ {
+                test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">serve</span>(<span class="tok-string">&quot;damaged&quot;</span>),<a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;bad schedule&quot;</span>));
+                <span class="tok-string">&quot;lease read release&quot;</span>
+            }
+        };
+        <span class="tok-method">check_events</span>(expected)
+    })
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../../index.html">Contents</a>
+<a href="../../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

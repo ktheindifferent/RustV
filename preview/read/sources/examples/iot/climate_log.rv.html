@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>examples/iot/climate_log.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../site.css">
+<link rel="stylesheet" href="../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../index.html">Contents</a><a href="../../../reference.html">API</a>
+<a href="../../../../index.html#source/examples/iot/climate_log.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../boards.html#graph-a-climate-capture">← Arduino and firmware</a></div><h1 class="read-file">examples/iot/climate_log.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-comment">// Convert a complete SLIP capture to one series for examples/web/fieldbook.rv.</span>
+<span class="tok-comment">// Every frame must have both valid CRCs before any CSV is written.</span>
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> csv;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> encoding;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> io;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> sensors;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> wire;
+
+csv <span class="tok-keyword">struct</span> <span class="tok-type">Observation</span>(<span class="tok-type">text</span> label, <span class="tok-type">f64</span> value);
+
+<span class="tok-keyword">fn</span> <span class="tok-method">decode</span>(<span class="tok-type">bytes</span> data, <span class="tok-type">bool</span> fourth, <span class="tok-type">bool</span> temperature) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">text</span>&gt; {
+    <span class="tok-keyword">let</span> packets = wire.<a class="code-ref" href="../../../module-wire.html#wire.feed" title="Feed at most 1 MiB at a time."><span class="tok-method">feed</span></a>(wire.<a class="code-ref" href="../../../module-wire.html#wire.decoder" title="Create a stream decoder for a maximum payload length of 0 to 65,535 bytes."><span class="tok-method">decoder</span></a>(wire.<span class="tok-type">Format</span>::<span class="tok-type">Slip</span>, <span class="tok-number">6</span>, <span class="tok-number">false</span>)?, data)?;
+    wire.<a class="code-ref" href="../../../module-wire.html#wire.finish" title="At the end of the stream, check for an incomplete packet or an unfinished discard."><span class="tok-method">finish</span></a>(packets.next)?;
+    <span class="tok-keyword">if</span> packets.invalid + packets.oversized != <span class="tok-number">0</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type."><span class="tok-method">err</span></a>(<span class="tok-string">&quot;invalid SLIP frame&quot;</span>); }
+    <span class="tok-keyword">if</span> <a class="code-ref" href="../../../module-core.html#list_len" title="Count the elements of a list in constant time."><span class="tok-method">list_len</span></a>(packets.frames) == <span class="tok-number">0</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;capture contains no readings&quot;</span>); }
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> series = <a class="code-ref" href="../../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()."><span class="tok-type">list</span></a>&lt;<span class="tok-type">Observation</span>&gt;();
+    <span class="tok-keyword">for</span> i, frame <span class="tok-keyword">in</span> packets.frames {
+        <span class="tok-keyword">let</span> reading = <span class="tok-keyword">if</span> fourth { sensors.<a class="code-ref" href="../../../module-sensors.html#sensors.sht4x" title="Read the same layout using the SHT4x conversion."><span class="tok-method">sht4x</span></a>(frame) } <span class="tok-keyword">else</span> { sensors.<a class="code-ref" href="../../../module-sensors.html#sensors.sht3x" title="Read a big-endian temperature word and humidity word, each followed by its CRC."><span class="tok-method">sht3x</span></a>(frame) };
+        <span class="tok-keyword">let</span> sample = <span class="tok-keyword">match</span> reading {
+            <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>(value) { value }
+            <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(why) { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-keyword">f</span><span class="tok-string">&quot;reading </span><span class="tok-keyword">{</span>i + <span class="tok-number">1</span><span class="tok-keyword">}</span><span class="tok-string"> failed: </span><span class="tok-keyword">{</span>why<span class="tok-keyword">}</span><span class="tok-string">&quot;</span>); }
+        };
+        <span class="tok-keyword">let</span> value = <span class="tok-keyword">if</span> temperature { sample.celsius } <span class="tok-keyword">else</span> { sample.humidity };
+        <a class="code-ref" href="../../../module-core.html#push" title="Add one element at the end of a mutable list."><span class="tok-method">push</span></a>(series, <span class="tok-type">Observation</span>(<span class="tok-keyword">f</span><span class="tok-string">&quot;Sample </span><span class="tok-keyword">{</span>i + <span class="tok-number">1</span><span class="tok-keyword">}</span><span class="tok-string">&quot;</span>, value));
+    }
+    csv.<a class="code-ref" href="../../../module-csv.html#csv.encode" title="Write a header followed by one line per record, including a final newline."><span class="tok-method">encode</span></a>(series)
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">main</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> options = <a class="code-ref" href="../../../module-core.html#args" title="Collect the program arguments after the executable name as a list of native paths."><span class="tok-method">args</span></a>();
+    <span class="tok-keyword">let</span> usage = <span class="tok-string">&quot;climate_log sht3x|sht4x temperature|humidity CAPTURE|- OUTPUT|-&quot;</span>;
+    <span class="tok-keyword">if</span> <a class="code-ref" href="../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(options) != <span class="tok-number">4</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(usage); }
+    <span class="tok-keyword">let</span> family = <a class="code-ref" href="../../../module-core.html#path_text" title="Convert a native path to UTF-8 text."><span class="tok-method">path_text</span></a>(options[<span class="tok-number">0</span>])?;
+    <span class="tok-keyword">let</span> channel = <a class="code-ref" href="../../../module-core.html#path_text" title="Convert a native path to UTF-8 text." tabindex="-1"><span class="tok-method">path_text</span></a>(options[<span class="tok-number">1</span>])?;
+    <span class="tok-keyword">if</span> (family != <span class="tok-string">&quot;sht3x&quot;</span> &amp;&amp; family != <span class="tok-string">&quot;sht4x&quot;</span>) || (channel != <span class="tok-string">&quot;temperature&quot;</span> &amp;&amp; channel != <span class="tok-string">&quot;humidity&quot;</span>) {
+        <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(usage);
+    }
+    <span class="tok-keyword">let</span> streamed = options[<span class="tok-number">2</span>] == <a class="code-ref" href="../../../module-core.html#path" title="Convert text to a native path without accessing the filesystem."><span class="tok-type">path</span></a>(<span class="tok-string">&quot;-&quot;</span>);
+    <span class="tok-keyword">let</span> input = <span class="tok-keyword">if</span> streamed { io.<a class="code-ref" href="../../../module-io.html#io.stdin" title="Get a reader for the process-wide standard input buffer."><span class="tok-method">stdin</span></a>() } <span class="tok-keyword">else</span> { io.<a class="code-ref" href="../../../module-io.html#io.open" title="Open a buffered file reader positioned at the start."><span class="tok-method">open</span></a>(options[<span class="tok-number">2</span>])? };
+    <span class="tok-keyword">let</span> data = io.<a class="code-ref" href="../../../module-io.html#io.read_all" title="Read the remaining bytes and fail if they exceed limit."><span class="tok-method">read_all</span></a>(input, <span class="tok-number">65536</span>);
+    <span class="tok-keyword">if</span> !streamed { io.<a class="code-ref" href="../../../module-io.html#io.close" title="Close a file opened with io.open, including all its aliases."><span class="tok-method">close</span></a>(input)?; }
+    <span class="tok-keyword">let</span> rows = <span class="tok-method">decode</span>(data?, family == <span class="tok-string">&quot;sht4x&quot;</span>, channel == <span class="tok-string">&quot;temperature&quot;</span>)?;
+    <span class="tok-keyword">let</span> output = <span class="tok-keyword">if</span> options[<span class="tok-number">3</span>] == <a class="code-ref" href="../../../module-core.html#path" title="Convert text to a native path without accessing the filesystem." tabindex="-1"><span class="tok-type">path</span></a>(<span class="tok-string">&quot;-&quot;</span>) { io.<a class="code-ref" href="../../../module-io.html#io.stdout" title="Get a writer for standard output."><span class="tok-method">stdout</span></a>() } <span class="tok-keyword">else</span> { io.<a class="code-ref" href="../../../module-io.html#io.stage" title="Create a temporary output file in the destination’s existing parent directory."><span class="tok-method">stage</span></a>(options[<span class="tok-number">3</span>])? };
+    io.<a class="code-ref" href="../../../module-io.html#io.write" title="Write the complete buffer to a writer."><span class="tok-method">write</span></a>(output, encoding.<a class="code-ref" href="../../../module-encoding.html#encoding.bytes" title="Encode a text value as a UTF-8 byte buffer."><span class="tok-type">bytes</span></a>(rows))?;
+    io.<a class="code-ref" href="../../../module-io.html#io.commit" title="Flush and sync a staged file, replace its destination and close every copy of the writer."><span class="tok-method">commit</span></a>(output)
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../index.html">Contents</a>
+<a href="../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

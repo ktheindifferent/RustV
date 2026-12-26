@@ -1,0 +1,351 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>examples/os/finch.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../site.css">
+<link rel="stylesheet" href="../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../index.html">Contents</a><a href="../../../reference.html">API</a>
+<a href="../../../../index.html#source/examples/os/finch.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../kernels.html#paint-a-sprite-in-finch">← Boot a RustV kernel</a></div><h1 class="read-file">examples/os/finch.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-comment">// Finch, a three-frame pixel editor. See docs/kernels.md for keys and</span>
+<span class="tok-comment">// a round trip from the boot screen through COM1 to a desktop atlas.</span>
+<span class="tok-keyword">use</span> native;
+
+<span class="tok-keyword">const</span> <span class="tok-type">DEEP</span> = <span class="tok-number">0x10162d</span>;
+<span class="tok-keyword">const</span> <span class="tok-type">NIGHT</span> = <span class="tok-number">0x1c2344</span>;
+<span class="tok-keyword">const</span> <span class="tok-type">MID</span> = <span class="tok-number">0x303b63</span>;
+<span class="tok-keyword">const</span> <span class="tok-type">CLOUD</span> = <span class="tok-number">0xe2ebf7</span>;
+<span class="tok-keyword">const</span> <span class="tok-type">PAPER</span> = <span class="tok-number">0xfffaf0</span>;
+<span class="tok-keyword">const</span> <span class="tok-type">SUB</span> = <span class="tok-number">0xb0c1e0</span>;
+<span class="tok-keyword">const</span> <span class="tok-type">LOW</span> = <span class="tok-number">0x52608a</span>;
+<span class="tok-keyword">const</span> <span class="tok-type">SUN</span> = <span class="tok-number">0xffcf5a</span>;
+<span class="tok-keyword">const</span> <span class="tok-type">ICE</span> = <span class="tok-number">0x9cf2cd</span>;
+<span class="tok-keyword">const</span> <span class="tok-type">MINT</span> = <span class="tok-number">0x47d8bd</span>;
+<span class="tok-keyword">const</span> <span class="tok-type">ROSE</span> = <span class="tok-number">0xff988b</span>;
+
+<span class="tok-keyword">fn</span> <span class="tok-method">smaller</span>(<span class="tok-type">int</span> a, <span class="tok-type">int</span> b) -&gt; <span class="tok-type">int</span> { <span class="tok-keyword">if</span> a &lt; b { a } <span class="tok-keyword">else</span> { b } }
+
+<span class="tok-keyword">fn</span> <span class="tok-method">box</span>(native.<span class="tok-type">Buffer</span> v, native.<span class="tok-type">Canvas</span> c, <span class="tok-type">int</span> x, <span class="tok-type">int</span> y, <span class="tok-type">int</span> w, <span class="tok-type">int</span> h, <span class="tok-type">int</span> ink) {
+    native.<a class="code-ref" href="../../../module-native.html#native.canvas_fill" title="Fill a logical rectangle."><span class="tok-method">canvas_fill</span></a>(v,c,x,y,w,h,ink);
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">tile</span>(native.<span class="tok-type">Buffer</span> v, native.<span class="tok-type">Canvas</span> c, <span class="tok-type">int</span> x, <span class="tok-type">int</span> y, <span class="tok-type">int</span> w, <span class="tok-type">int</span> h, <span class="tok-type">int</span> r, <span class="tok-type">int</span> ink) {
+    native.<a class="code-ref" href="../../../module-native.html#native.canvas_round" title="Fill a rectangle with rounded corners."><span class="tok-method">canvas_round</span></a>(v,c,x,y,w,h,r,ink);
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">label</span>(native.<span class="tok-type">Buffer</span> v, native.<span class="tok-type">Canvas</span> c, <span class="tok-type">int</span> x, <span class="tok-type">int</span> y, <span class="tok-type">int</span> size, <span class="tok-type">int</span> ink, native.<span class="tok-type">View</span> msg) {
+    native.<a class="code-ref" href="../../../module-native.html#native.canvas_text" title="Draw a single line of printable ASCII in transparent six-by-nine cells using the console font."><span class="tok-method">canvas_text</span></a>(v,c,x,y,size,ink,msg);
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">center</span>(native.<span class="tok-type">Buffer</span> v, native.<span class="tok-type">Canvas</span> c, <span class="tok-type">int</span> x, <span class="tok-type">int</span> y, <span class="tok-type">int</span> w, <span class="tok-type">int</span> h,
+    <span class="tok-type">int</span> size, <span class="tok-type">int</span> ink, native.<span class="tok-type">View</span> msg) {
+    <span class="tok-keyword">let</span> left = x+(w+size-<span class="tok-number">6</span>*size*native.<a class="code-ref" href="../../../module-native.html#native.length" title="Return the readable byte count of a view."><span class="tok-method">length</span></a>(msg))/<span class="tok-number">2</span>;
+    <span class="tok-method">label</span>(v,c,left,y+(h-<span class="tok-number">7</span>*size)/<span class="tok-number">2</span>,size,ink,msg);
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">button</span>(native.<span class="tok-type">Buffer</span> v, native.<span class="tok-type">Canvas</span> c, <span class="tok-type">Studio</span> s, <span class="tok-type">int</span> id, <span class="tok-type">int</span> x, <span class="tok-type">int</span> y,
+    <span class="tok-type">int</span> w, <span class="tok-type">int</span> h, <span class="tok-type">int</span> color, <span class="tok-type">int</span> ink, <span class="tok-type">int</span> size, native.<span class="tok-type">View</span> msg) {
+    <span class="tok-keyword">let</span> n = <span class="tok-keyword">if</span> s.capture == id { <span class="tok-number">2</span> } <span class="tok-keyword">else</span> { <span class="tok-number">0</span> };
+    <span class="tok-method">tile</span>(v,c,x,y+<span class="tok-number">2</span>,w,h,<span class="tok-number">5</span>,<span class="tok-type">DEEP</span>);
+    <span class="tok-method">tile</span>(v,c,x,y+n,w,h-<span class="tok-number">1</span>,<span class="tok-number">5</span>,color);
+    <span class="tok-method">center</span>(v,c,x,y+n,w,h,size,ink,msg);
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">badge</span>(native.<span class="tok-type">Buffer</span> v, native.<span class="tok-type">Canvas</span> c, <span class="tok-type">Studio</span> s) {
+    <span class="tok-comment">// An eight-pixel mark above the drawing surface.</span>
+    <span class="tok-method">tile</span>(v,c,<span class="tok-number">17</span>,<span class="tok-number">8</span>,<span class="tok-number">32</span>,<span class="tok-number">32</span>,<span class="tok-number">7</span>,<span class="tok-type">MINT</span>);
+    <span class="tok-method">box</span>(v,c,<span class="tok-number">23</span>,<span class="tok-number">13</span>,<span class="tok-number">4</span>,<span class="tok-number">14</span>,<span class="tok-type">NIGHT</span>);
+    <span class="tok-method">box</span>(v,c,<span class="tok-number">27</span>,<span class="tok-number">17</span>,<span class="tok-number">3</span>,<span class="tok-number">13</span>,<span class="tok-type">NIGHT</span>);
+    <span class="tok-method">box</span>(v,c,<span class="tok-number">30</span>,<span class="tok-number">21</span>,<span class="tok-number">8</span>,<span class="tok-number">9</span>,<span class="tok-type">NIGHT</span>);
+    <span class="tok-method">box</span>(v,c,<span class="tok-number">34</span>,<span class="tok-number">17</span>,<span class="tok-number">8</span>,<span class="tok-number">10</span>,<span class="tok-type">NIGHT</span>);
+    <span class="tok-method">box</span>(v,c,<span class="tok-number">36</span>,<span class="tok-number">19</span>,<span class="tok-number">2</span>,<span class="tok-number">2</span>,<span class="tok-type">PAPER</span>);
+    <span class="tok-method">box</span>(v,c,<span class="tok-number">42</span>,<span class="tok-number">21</span>,<span class="tok-number">4</span>,<span class="tok-number">3</span>,<span class="tok-type">SUN</span>);
+    <span class="tok-method">box</span>(v,c,<span class="tok-number">23</span>,<span class="tok-number">30</span>,<span class="tok-number">6</span>,<span class="tok-number">3</span>,<span class="tok-type">NIGHT</span>);
+    <span class="tok-method">label</span>(v,c,<span class="tok-number">58</span>,<span class="tok-number">14</span>,<span class="tok-number">3</span>,<span class="tok-type">PAPER</span>,b<span class="tok-string">&quot;FINCH&quot;</span>);
+    <span class="tok-method">box</span>(v,c,<span class="tok-number">163</span>,<span class="tok-number">13</span>,<span class="tok-number">2</span>,<span class="tok-number">22</span>,<span class="tok-type">MID</span>);
+    <span class="tok-keyword">let</span> warning = s.confirm != <span class="tok-number">0</span> || s.notice == <span class="tok-number">2</span> || s.notice == <span class="tok-number">3</span>;
+    <span class="tok-keyword">let</span> color = <span class="tok-keyword">if</span> warning { <span class="tok-type">ROSE</span> } <span class="tok-keyword">else</span> { <span class="tok-type">ICE</span> };
+    <span class="tok-keyword">let</span> msg = <span class="tok-keyword">if</span> s.confirm == <span class="tok-type">QUIT</span> { b<span class="tok-string">&quot;QUIT STUDIO?&quot;</span> }
+        <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> s.confirm == <span class="tok-type">CLEAR</span> { b<span class="tok-string">&quot;CLEAR THIS FRAME?&quot;</span> }
+        <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> s.notice == <span class="tok-number">1</span> { b<span class="tok-string">&quot;EXPORTED TO COM1&quot;</span> }
+        <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> s.notice == <span class="tok-number">2</span> { b<span class="tok-string">&quot;NO SERIAL PORT&quot;</span> }
+        <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> s.notice == <span class="tok-number">3</span> { b<span class="tok-string">&quot;INVALID SHEET&quot;</span> }
+        <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> s.notice == <span class="tok-number">4</span> { b<span class="tok-string">&quot;SHEET RESTORED&quot;</span> }
+        <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> s.notice == <span class="tok-number">5</span> { b<span class="tok-string">&quot;COPIED TO NEXT&quot;</span> }
+        <span class="tok-keyword">else</span> { b<span class="tok-string">&quot;SPRITE STUDIO&quot;</span> };
+    <span class="tok-method">label</span>(v,c,<span class="tok-number">182</span>,<span class="tok-number">11</span>,<span class="tok-number">2</span>,color,msg);
+    <span class="tok-keyword">if</span> s.confirm != <span class="tok-number">0</span> { <span class="tok-method">label</span>(v,c,<span class="tok-number">182</span>,<span class="tok-number">31</span>,<span class="tok-number">1</span>,<span class="tok-type">PAPER</span>,b<span class="tok-string">&quot;ENTER OR CLICK AGAIN   ESC CANCELS&quot;</span>); }
+    <span class="tok-keyword">else</span> { <span class="tok-method">label</span>(v,c,<span class="tok-number">182</span>,<span class="tok-number">31</span>,<span class="tok-number">1</span>,<span class="tok-type">SUB</span>,b<span class="tok-string">&quot;16 X 16 PX   /   3 FRAMES   /   RGBA&quot;</span>); }
+    <span class="tok-method">button</span>(v,c,s,<span class="tok-type">SAVE</span>,<span class="tok-number">444</span>,<span class="tok-number">10</span>,<span class="tok-number">96</span>,<span class="tok-number">28</span>,<span class="tok-type">MINT</span>,<span class="tok-type">NIGHT</span>,<span class="tok-number">2</span>,b<span class="tok-string">&quot;EXPORT&quot;</span>);
+    <span class="tok-method">button</span>(v,c,s,<span class="tok-type">QUIT</span>,<span class="tok-number">550</span>,<span class="tok-number">10</span>,<span class="tok-number">58</span>,<span class="tok-number">28</span>,<span class="tok-type">MID</span>,<span class="tok-type">CLOUD</span>,<span class="tok-number">2</span>,b<span class="tok-string">&quot;QUIT&quot;</span>);
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">checker</span>(native.<span class="tok-type">Buffer</span> v, native.<span class="tok-type">Canvas</span> c, <span class="tok-type">int</span> x, <span class="tok-type">int</span> y, <span class="tok-type">int</span> size) {
+    <span class="tok-keyword">let</span> <span class="tok-type">unit</span> = size/<span class="tok-number">8</span>;
+    <span class="tok-method">box</span>(v,c,x,y,size,size,<span class="tok-number">0xf4f6fb</span>);
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">32</span> {
+        <span class="tok-keyword">let</span> row = i/<span class="tok-number">4</span>;
+        <span class="tok-method">box</span>(v,c,x+<span class="tok-type">unit</span>*(<span class="tok-number">2</span>*(i%<span class="tok-number">4</span>)+row%<span class="tok-number">2</span>),y+row*<span class="tok-type">unit</span>,<span class="tok-type">unit</span>,<span class="tok-type">unit</span>,<span class="tok-number">0xdde4f1</span>);
+    }
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">stamp</span>(native.<span class="tok-type">Buffer</span> v, native.<span class="tok-type">Canvas</span> c, native.<span class="tok-type">Buffer</span> work, <span class="tok-type">int</span> frame, <span class="tok-type">int</span> x, <span class="tok-type">int</span> y,
+    <span class="tok-type">int</span> size) {
+    <span class="tok-method">take_frame</span>(work,frame,<span class="tok-type">TILE</span>);
+    <span class="tok-keyword">let</span> raw = native.<a class="code-ref" href="../../../module-native.html#native.slice" title="Borrow a read-only window at a byte offset and size."><span class="tok-method">slice</span></a>(native.<a class="code-ref" href="../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer."><span class="tok-method">view</span></a>(work),<span class="tok-type">TILE</span>,<span class="tok-number">1024</span>);
+    <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option."><span class="tok-method">some</span></a>(sprite) = native.<a class="code-ref" href="../../../module-native.html#native.sprite" title="Describe raw, tightly packed RGBA bytes."><span class="tok-method">sprite</span></a>(raw,<span class="tok-number">16</span>,<span class="tok-number">16</span>) {
+        native.<a class="code-ref" href="../../../module-native.html#native.canvas_sprite" title="Draw a frame into a logical rectangle starting at at, blending each color over the current opaque framebuffer."><span class="tok-method">canvas_sprite</span></a>(v,c,native.<a class="code-ref" href="../../../module-native.html#native.Point" title="A logical integer position measured from the upper left, with x increasing to the right and y increasing downwards."><span class="tok-type">Point</span></a>(x,y),size,size,raw,sprite);
+    }
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">board</span>(native.<span class="tok-type">Buffer</span> v, native.<span class="tok-type">Canvas</span> c, native.<span class="tok-type">Buffer</span> work, <span class="tok-type">Studio</span> s) {
+    <span class="tok-method">checker</span>(v,c,<span class="tok-number">24</span>,<span class="tok-number">72</span>,<span class="tok-number">256</span>);
+    <span class="tok-method">stamp</span>(v,c,work,s.frame,<span class="tok-number">24</span>,<span class="tok-number">72</span>,<span class="tok-number">256</span>);
+    <span class="tok-keyword">if</span> s.grid == <span class="tok-number">1</span> {
+        <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">1</span>..<span class="tok-number">16</span> {
+            <span class="tok-keyword">let</span> x = <span class="tok-number">16</span>*i;
+            <span class="tok-method">box</span>(v,c,<span class="tok-number">24</span>+x,<span class="tok-number">72</span>,<span class="tok-number">1</span>,<span class="tok-number">256</span>,<span class="tok-number">0x9ba8c0</span>);
+            <span class="tok-method">box</span>(v,c,<span class="tok-number">24</span>,<span class="tok-number">72</span>+x,<span class="tok-number">256</span>,<span class="tok-number">1</span>,<span class="tok-number">0x9ba8c0</span>);
+        }
+    }
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">canvas_panel</span>(native.<span class="tok-type">Buffer</span> v, native.<span class="tok-type">Canvas</span> c, native.<span class="tok-type">Buffer</span> work, <span class="tok-type">Studio</span> s) {
+    <span class="tok-method">tile</span>(v,c,<span class="tok-number">14</span>,<span class="tok-number">48</span>,<span class="tok-number">276</span>,<span class="tok-number">286</span>,<span class="tok-number">8</span>,<span class="tok-type">MID</span>);
+    <span class="tok-method">label</span>(v,c,<span class="tok-number">24</span>,<span class="tok-number">56</span>,<span class="tok-number">1</span>,<span class="tok-type">PAPER</span>,b<span class="tok-string">&quot;DRAWING BOARD&quot;</span>);
+    <span class="tok-method">tile</span>(v,c,<span class="tok-number">125</span>,<span class="tok-number">51</span>,<span class="tok-number">52</span>,<span class="tok-number">17</span>,<span class="tok-number">4</span>,<span class="tok-keyword">if</span> s.grid == <span class="tok-number">1</span> { <span class="tok-type">ICE</span> } <span class="tok-keyword">else</span> { <span class="tok-type">LOW</span> });
+    <span class="tok-keyword">let</span> ink = <span class="tok-keyword">if</span> s.grid == <span class="tok-number">1</span> { <span class="tok-type">NIGHT</span> } <span class="tok-keyword">else</span> { <span class="tok-type">PAPER</span> };
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">3</span> {
+        <span class="tok-method">box</span>(v,c,<span class="tok-number">132</span>+<span class="tok-number">4</span>*i,<span class="tok-number">55</span>,<span class="tok-number">1</span>,<span class="tok-number">9</span>,ink);
+        <span class="tok-method">box</span>(v,c,<span class="tok-number">132</span>,<span class="tok-number">55</span>+<span class="tok-number">4</span>*i,<span class="tok-number">9</span>,<span class="tok-number">1</span>,ink);
+    }
+    <span class="tok-method">label</span>(v,c,<span class="tok-number">146</span>,<span class="tok-number">56</span>,<span class="tok-number">1</span>,ink,b<span class="tok-string">&quot;GRID&quot;</span>);
+    <span class="tok-method">label</span>(v,c,<span class="tok-number">224</span>,<span class="tok-number">56</span>,<span class="tok-number">1</span>,<span class="tok-type">SUB</span>,b<span class="tok-string">&quot;FRAME 0&quot;</span>);
+    native.<a class="code-ref" href="../../../module-native.html#native.canvas_number" title="Draw an unsigned number in base 2 through 36, using uppercase digits."><span class="tok-method">canvas_number</span></a>(v,c,<span class="tok-number">266</span>,<span class="tok-number">56</span>,<span class="tok-number">1</span>,<span class="tok-type">PAPER</span>,<span class="tok-number">1</span>+s.frame,<span class="tok-number">10</span>,<span class="tok-number">1</span>);
+    <span class="tok-method">box</span>(v,c,<span class="tok-number">23</span>,<span class="tok-number">71</span>,<span class="tok-number">258</span>,<span class="tok-number">258</span>,<span class="tok-type">DEEP</span>);
+    <span class="tok-method">board</span>(v,c,work,s);
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">controls</span>(native.<span class="tok-type">Buffer</span> v, native.<span class="tok-type">Canvas</span> c, <span class="tok-type">Studio</span> s) {
+    <span class="tok-method">box</span>(v,c,<span class="tok-number">18</span>,<span class="tok-number">340</span>,<span class="tok-number">266</span>,<span class="tok-number">34</span>,<span class="tok-type">NIGHT</span>);
+    <span class="tok-method">button</span>(v,c,s,<span class="tok-type">UNDO</span>,<span class="tok-number">20</span>,<span class="tok-number">340</span>,<span class="tok-number">82</span>,<span class="tok-number">30</span>,<span class="tok-type">MID</span>,<span class="tok-keyword">if</span> s.past &gt; <span class="tok-number">0</span> { <span class="tok-type">PAPER</span> } <span class="tok-keyword">else</span> { <span class="tok-number">0x909fc1</span> },<span class="tok-number">2</span>,b<span class="tok-string">&quot;UNDO&quot;</span>);
+    <span class="tok-method">button</span>(v,c,s,<span class="tok-type">REDO</span>,<span class="tok-number">110</span>,<span class="tok-number">340</span>,<span class="tok-number">82</span>,<span class="tok-number">30</span>,<span class="tok-type">MID</span>,<span class="tok-keyword">if</span> s.changes &gt; s.past { <span class="tok-type">PAPER</span> } <span class="tok-keyword">else</span> { <span class="tok-number">0x909fc1</span> },<span class="tok-number">2</span>,b<span class="tok-string">&quot;REDO&quot;</span>);
+    <span class="tok-method">button</span>(v,c,s,<span class="tok-type">CLEAR</span>,<span class="tok-number">200</span>,<span class="tok-number">340</span>,<span class="tok-number">82</span>,<span class="tok-number">30</span>,<span class="tok-number">0x523956</span>,<span class="tok-type">ROSE</span>,<span class="tok-number">2</span>,b<span class="tok-string">&quot;CLEAR&quot;</span>);
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">preview</span>(native.<span class="tok-type">Buffer</span> v, native.<span class="tok-type">Canvas</span> c, native.<span class="tok-type">Buffer</span> work, <span class="tok-type">int</span> frame) {
+    <span class="tok-method">box</span>(v,c,<span class="tok-number">310</span>,<span class="tok-number">76</span>,<span class="tok-number">96</span>,<span class="tok-number">96</span>,<span class="tok-number">0x7cd5ef</span>);
+    <span class="tok-method">box</span>(v,c,<span class="tok-number">310</span>,<span class="tok-number">131</span>,<span class="tok-number">96</span>,<span class="tok-number">41</span>,<span class="tok-number">0xa8e5f9</span>);
+    <span class="tok-method">box</span>(v,c,<span class="tok-number">310</span>,<span class="tok-number">151</span>,<span class="tok-number">96</span>,<span class="tok-number">21</span>,<span class="tok-number">0xd4f8f8</span>);
+    <span class="tok-method">box</span>(v,c,<span class="tok-number">316</span>,<span class="tok-number">87</span>,<span class="tok-number">23</span>,<span class="tok-number">4</span>,<span class="tok-type">PAPER</span>);
+    <span class="tok-method">box</span>(v,c,<span class="tok-number">322</span>,<span class="tok-number">84</span>,<span class="tok-number">11</span>,<span class="tok-number">4</span>,<span class="tok-type">PAPER</span>);
+    <span class="tok-method">box</span>(v,c,<span class="tok-number">382</span>,<span class="tok-number">138</span>,<span class="tok-number">19</span>,<span class="tok-number">3</span>,<span class="tok-type">PAPER</span>);
+    <span class="tok-method">box</span>(v,c,<span class="tok-number">389</span>,<span class="tok-number">134</span>,<span class="tok-number">8</span>,<span class="tok-number">4</span>,<span class="tok-type">PAPER</span>);
+    <span class="tok-method">box</span>(v,c,<span class="tok-number">314</span>,<span class="tok-number">122</span>,<span class="tok-number">12</span>,<span class="tok-number">3</span>,<span class="tok-number">0xc2edf9</span>);
+    <span class="tok-method">box</span>(v,c,<span class="tok-number">364</span>,<span class="tok-number">165</span>,<span class="tok-number">30</span>,<span class="tok-number">3</span>,<span class="tok-type">PAPER</span>);
+    <span class="tok-method">stamp</span>(v,c,work,frame,<span class="tok-number">310</span>,<span class="tok-number">76</span>,<span class="tok-number">96</span>);
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">thumb</span>(native.<span class="tok-type">Buffer</span> v, native.<span class="tok-type">Canvas</span> c, native.<span class="tok-type">Buffer</span> work, <span class="tok-type">Studio</span> s, <span class="tok-type">int</span> i) {
+    <span class="tok-keyword">let</span> x = <span class="tok-number">424</span>+<span class="tok-number">63</span>*i;
+    <span class="tok-method">tile</span>(v,c,x,<span class="tok-number">70</span>,<span class="tok-number">56</span>,<span class="tok-number">56</span>,<span class="tok-number">5</span>,<span class="tok-keyword">if</span> s.frame == i { <span class="tok-type">SUN</span> } <span class="tok-keyword">else</span> { <span class="tok-type">MID</span> });
+    <span class="tok-method">checker</span>(v,c,x+<span class="tok-number">4</span>,<span class="tok-number">74</span>,<span class="tok-number">48</span>);
+    <span class="tok-method">stamp</span>(v,c,work,i,x+<span class="tok-number">4</span>,<span class="tok-number">74</span>,<span class="tok-number">48</span>);
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">timeline</span>(native.<span class="tok-type">Buffer</span> v, native.<span class="tok-type">Canvas</span> c, native.<span class="tok-type">Buffer</span> work, <span class="tok-type">Studio</span> s, <span class="tok-type">int</span> frame) {
+    <span class="tok-method">label</span>(v,c,<span class="tok-number">305</span>,<span class="tok-number">56</span>,<span class="tok-number">1</span>,<span class="tok-type">ICE</span>,b<span class="tok-string">&quot;PREVIEW&quot;</span>);
+    <span class="tok-method">label</span>(v,c,<span class="tok-number">425</span>,<span class="tok-number">56</span>,<span class="tok-number">1</span>,<span class="tok-type">PAPER</span>,b<span class="tok-string">&quot;FRAMES&quot;</span>);
+    <span class="tok-method">label</span>(v,c,<span class="tok-number">508</span>,<span class="tok-number">56</span>,<span class="tok-number">1</span>,<span class="tok-type">SUB</span>,b<span class="tok-string">&quot;SELECT WITH 1 2 3&quot;</span>);
+    <span class="tok-method">tile</span>(v,c,<span class="tok-number">304</span>,<span class="tok-number">70</span>,<span class="tok-number">108</span>,<span class="tok-number">108</span>,<span class="tok-number">6</span>,<span class="tok-type">MID</span>);
+    <span class="tok-method">preview</span>(v,c,work,frame);
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">3</span> { <span class="tok-method">thumb</span>(v,c,work,s,i); }
+    <span class="tok-method">playback</span>(v,c,s);
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">playback</span>(native.<span class="tok-type">Buffer</span> v, native.<span class="tok-type">Canvas</span> c, <span class="tok-type">Studio</span> s) {
+    <span class="tok-method">box</span>(v,c,<span class="tok-number">422</span>,<span class="tok-number">139</span>,<span class="tok-number">188</span>,<span class="tok-number">36</span>,<span class="tok-type">NIGHT</span>);
+    <span class="tok-method">button</span>(v,c,s,<span class="tok-type">PLAY</span>,<span class="tok-number">424</span>,<span class="tok-number">139</span>,<span class="tok-number">66</span>,<span class="tok-number">33</span>,<span class="tok-type">ICE</span>,<span class="tok-type">NIGHT</span>,<span class="tok-number">2</span>,<span class="tok-keyword">if</span> s.playing == <span class="tok-number">1</span> { b<span class="tok-string">&quot;PAUSE&quot;</span> } <span class="tok-keyword">else</span> { b<span class="tok-string">&quot;PLAY&quot;</span> });
+    <span class="tok-method">button</span>(v,c,s,<span class="tok-type">COPY</span>,<span class="tok-number">496</span>,<span class="tok-number">139</span>,<span class="tok-number">112</span>,<span class="tok-number">33</span>,<span class="tok-type">MID</span>,<span class="tok-type">PAPER</span>,<span class="tok-number">2</span>,b<span class="tok-string">&quot;COPY NEXT&quot;</span>);
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">equipment</span>(native.<span class="tok-type">Buffer</span> v, native.<span class="tok-type">Canvas</span> c, <span class="tok-type">Studio</span> s) {
+    <span class="tok-method">label</span>(v,c,<span class="tok-number">305</span>,<span class="tok-number">190</span>,<span class="tok-number">1</span>,<span class="tok-type">PAPER</span>,b<span class="tok-string">&quot;TOOLS&quot;</span>);
+    <span class="tok-method">label</span>(v,c,<span class="tok-number">519</span>,<span class="tok-number">190</span>,<span class="tok-number">1</span>,<span class="tok-type">SUB</span>,b<span class="tok-string">&quot;D   L   F   E&quot;</span>);
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">4</span> {
+        <span class="tok-keyword">let</span> name = <span class="tok-keyword">if</span> i == <span class="tok-number">0</span> { b<span class="tok-string">&quot;PEN&quot;</span> } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> i == <span class="tok-number">1</span> { b<span class="tok-string">&quot;LINE&quot;</span> }
+            <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> i == <span class="tok-number">2</span> { b<span class="tok-string">&quot;FILL&quot;</span> } <span class="tok-keyword">else</span> { b<span class="tok-string">&quot;ERASE&quot;</span> };
+        <span class="tok-keyword">let</span> active = s.tool == i;
+        <span class="tok-keyword">let</span> back = <span class="tok-keyword">if</span> active { <span class="tok-type">SUN</span> } <span class="tok-keyword">else</span> { <span class="tok-type">MID</span> };
+        <span class="tok-keyword">let</span> ink = <span class="tok-keyword">if</span> active { <span class="tok-type">NIGHT</span> } <span class="tok-keyword">else</span> { <span class="tok-type">CLOUD</span> };
+        <span class="tok-method">button</span>(v,c,s,<span class="tok-number">20</span>+i,<span class="tok-number">304</span>+<span class="tok-number">78</span>*i,<span class="tok-number">204</span>,<span class="tok-number">70</span>,<span class="tok-number">34</span>,back,ink,<span class="tok-number">2</span>,name);
+    }
+    <span class="tok-method">label</span>(v,c,<span class="tok-number">305</span>,<span class="tok-number">248</span>,<span class="tok-number">1</span>,<span class="tok-type">PAPER</span>,b<span class="tok-string">&quot;PALETTE&quot;</span>);
+    <span class="tok-method">label</span>(v,c,<span class="tok-number">490</span>,<span class="tok-number">248</span>,<span class="tok-number">1</span>,<span class="tok-type">SUB</span>,b<span class="tok-string">&quot;WHEEL TO CHANGE INK&quot;</span>);
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">16</span> {
+        <span class="tok-keyword">let</span> x = <span class="tok-number">305</span>+<span class="tok-number">38</span>*(i%<span class="tok-number">8</span>);
+        <span class="tok-keyword">let</span> y = <span class="tok-number">261</span>+<span class="tok-number">34</span>*(i/<span class="tok-number">8</span>);
+        <span class="tok-keyword">let</span> color = <span class="tok-method">swatch</span>(i);
+        <span class="tok-keyword">if</span> s.ink == color {
+            <span class="tok-method">tile</span>(v,c,x,y,<span class="tok-number">34</span>,<span class="tok-number">30</span>,<span class="tok-number">5</span>,<span class="tok-type">PAPER</span>);
+            <span class="tok-method">tile</span>(v,c,x+<span class="tok-number">2</span>,y+<span class="tok-number">2</span>,<span class="tok-number">30</span>,<span class="tok-number">26</span>,<span class="tok-number">4</span>,<span class="tok-type">NIGHT</span>);
+            <span class="tok-method">tile</span>(v,c,x+<span class="tok-number">4</span>,y+<span class="tok-number">4</span>,<span class="tok-number">26</span>,<span class="tok-number">22</span>,<span class="tok-number">2</span>,color &gt;&gt; <span class="tok-number">8</span>);
+        } <span class="tok-keyword">else</span> {
+            <span class="tok-method">tile</span>(v,c,x,y,<span class="tok-number">34</span>,<span class="tok-number">30</span>,<span class="tok-number">5</span>,<span class="tok-keyword">if</span> i == <span class="tok-number">0</span> { <span class="tok-type">LOW</span> } <span class="tok-keyword">else</span> { <span class="tok-type">DEEP</span> });
+            <span class="tok-method">tile</span>(v,c,x+<span class="tok-number">1</span>,y+<span class="tok-number">1</span>,<span class="tok-number">32</span>,<span class="tok-number">28</span>,<span class="tok-number">4</span>,color &gt;&gt; <span class="tok-number">8</span>);
+        }
+    }
+    <span class="tok-method">box</span>(v,c,<span class="tok-number">306</span>,<span class="tok-number">333</span>,<span class="tok-number">299</span>,<span class="tok-number">1</span>,<span class="tok-type">MID</span>);
+    <span class="tok-method">tile</span>(v,c,<span class="tok-number">305</span>,<span class="tok-number">342</span>,<span class="tok-number">26</span>,<span class="tok-number">26</span>,<span class="tok-number">4</span>,<span class="tok-type">LOW</span>);
+    <span class="tok-keyword">if</span> (s.ink&amp;<span class="tok-number">255</span>) == <span class="tok-number">0</span> {
+        <span class="tok-method">checker</span>(v,c,<span class="tok-number">310</span>,<span class="tok-number">347</span>,<span class="tok-number">16</span>);
+        <span class="tok-method">label</span>(v,c,<span class="tok-number">339</span>,<span class="tok-number">348</span>,<span class="tok-number">2</span>,<span class="tok-type">CLOUD</span>,b<span class="tok-string">&quot;ALPHA&quot;</span>);
+    } <span class="tok-keyword">else</span> {
+        <span class="tok-method">tile</span>(v,c,<span class="tok-number">307</span>,<span class="tok-number">344</span>,<span class="tok-number">22</span>,<span class="tok-number">22</span>,<span class="tok-number">3</span>,s.ink &gt;&gt; <span class="tok-number">8</span>);
+        <span class="tok-method">label</span>(v,c,<span class="tok-number">337</span>,<span class="tok-number">348</span>,<span class="tok-number">2</span>,<span class="tok-type">SUB</span>,b<span class="tok-string">&quot;#&quot;</span>);
+        native.<a class="code-ref" href="../../../module-native.html#native.canvas_number" title="Draw an unsigned number in base 2 through 36, using uppercase digits." tabindex="-1"><span class="tok-method">canvas_number</span></a>(v,c,<span class="tok-number">349</span>,<span class="tok-number">348</span>,<span class="tok-number">2</span>,<span class="tok-type">PAPER</span>,s.ink &gt;&gt; <span class="tok-number">8</span>,<span class="tok-number">16</span>,<span class="tok-number">6</span>);
+    }
+    <span class="tok-method">label</span>(v,c,<span class="tok-number">438</span>,<span class="tok-number">345</span>,<span class="tok-number">1</span>,<span class="tok-type">CLOUD</span>,b<span class="tok-string">&quot;RIGHT ERASE    MIDDLE SAMPLE&quot;</span>);
+    <span class="tok-method">label</span>(v,c,<span class="tok-number">438</span>,<span class="tok-number">360</span>,<span class="tok-number">1</span>,<span class="tok-type">SUB</span>,b<span class="tok-string">&quot;U / Y HISTORY  SPACE PREVIEW&quot;</span>);
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">captured</span>(<span class="tok-type">Studio</span> before, <span class="tok-type">Studio</span> after, <span class="tok-type">int</span> first, <span class="tok-type">int</span> last) -&gt; <span class="tok-type">bool</span> {
+    before.capture != after.capture &amp;&amp;
+        ((before.capture &gt;= first &amp;&amp; before.capture &lt;= last) ||
+         (after.capture &gt;= first &amp;&amp; after.capture &lt;= last))
+}
+
+<span class="tok-comment">// Each area has its own invalidation conditions. Moving the pointer does</span>
+<span class="tok-comment">// no drawing outside its patch. Animation alone refreshes the preview.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">display</span>(native.<span class="tok-type">Buffer</span> v, native.<span class="tok-type">Canvas</span> c, native.<span class="tok-type">Buffer</span> work,
+    <span class="tok-type">Studio</span> old, <span class="tok-type">Studio</span> s, native.<span class="tok-type">Tick</span> t) {
+    <span class="tok-keyword">let</span> frame = <span class="tok-method">phase</span>(s,t.now);
+    <span class="tok-keyword">if</span> t.first { <span class="tok-method">box</span>(v,c,<span class="tok-number">0</span>,<span class="tok-number">0</span>,<span class="tok-number">624</span>,<span class="tok-number">384</span>,<span class="tok-type">NIGHT</span>); }
+    <span class="tok-keyword">if</span> t.first || old.confirm != s.confirm || old.notice != s.notice || <span class="tok-method">captured</span>(old,s,<span class="tok-type">SAVE</span>,<span class="tok-type">QUIT</span>) {
+        <span class="tok-method">box</span>(v,c,<span class="tok-number">0</span>,<span class="tok-number">0</span>,<span class="tok-number">624</span>,<span class="tok-number">46</span>,<span class="tok-type">NIGHT</span>);
+        <span class="tok-method">badge</span>(v,c,s);
+    }
+    <span class="tok-keyword">let</span> edit = old.past != s.past || old.oldest != s.oldest;
+    <span class="tok-keyword">let</span> painting = (old.drag != <span class="tok-number">0</span> || s.drag != <span class="tok-number">0</span>) &amp;&amp; old != s;
+    <span class="tok-keyword">let</span> changed = edit || painting;
+    <span class="tok-keyword">let</span> selected = old.frame != s.frame;
+    <span class="tok-keyword">if</span> t.first || selected || old.grid != s.grid { <span class="tok-method">canvas_panel</span>(v,c,work,s); }
+    <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> changed { <span class="tok-method">board</span>(v,c,work,s); }
+    <span class="tok-keyword">if</span> t.first || edit || <span class="tok-method">captured</span>(old,s,<span class="tok-type">UNDO</span>,<span class="tok-type">CLEAR</span>) { <span class="tok-method">controls</span>(v,c,s); }
+    <span class="tok-keyword">if</span> t.first { <span class="tok-method">timeline</span>(v,c,work,s,frame); }
+    <span class="tok-keyword">else</span> {
+        <span class="tok-keyword">if</span> t.ready || old.playing != s.playing || selected || (changed &amp;&amp; frame == s.frame) {
+            <span class="tok-method">preview</span>(v,c,work,frame);
+        }
+        <span class="tok-keyword">if</span> selected { <span class="tok-method">thumb</span>(v,c,work,s,old.frame); }
+        <span class="tok-keyword">if</span> selected || changed { <span class="tok-method">thumb</span>(v,c,work,s,s.frame); }
+        <span class="tok-keyword">if</span> old.playing != s.playing || <span class="tok-method">captured</span>(old,s,<span class="tok-type">PLAY</span>,<span class="tok-type">COPY</span>) { <span class="tok-method">playback</span>(v,c,s); }
+    }
+    <span class="tok-keyword">if</span> t.first || s.ink != old.ink || s.tool != old.tool || <span class="tok-method">captured</span>(old,s,<span class="tok-number">20</span>,<span class="tok-number">23</span>) {
+        <span class="tok-method">box</span>(v,c,<span class="tok-number">302</span>,<span class="tok-number">186</span>,<span class="tok-number">310</span>,<span class="tok-number">188</span>,<span class="tok-type">NIGHT</span>);
+        <span class="tok-method">equipment</span>(v,c,s);
+    }
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">layout</span>(native.<span class="tok-type">Surface</span> screen) -&gt; <span class="tok-type">option</span>&lt;native.<span class="tok-type">Canvas</span>&gt; {
+    <span class="tok-keyword">let</span> c = native.<a class="code-ref" href="../../../module-native.html#native.canvas_fit" title="Choose the largest integer scale that fits, then center the logical rectangle."><span class="tok-method">canvas_fit</span></a>(screen,<span class="tok-number">624</span>,<span class="tok-number">384</span>)?;
+    <span class="tok-keyword">if</span> c.scale &lt;= <span class="tok-number">6</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(c); }
+    native.<a class="code-ref" href="../../../module-native.html#native.canvas_at" title="Create a view with a physical top left and a logical width and height."><span class="tok-method">canvas_at</span></a>(screen,(screen.width-<span class="tok-number">3744</span>)/<span class="tok-number">2</span>,(screen.height-<span class="tok-number">2304</span>)/<span class="tok-number">2</span>,<span class="tok-number">624</span>,<span class="tok-number">384</span>,<span class="tok-number">6</span>)
+}
+
+<span class="tok-comment">// Save only the rows under the cursor. The 11 by 15 sprite at 6x</span>
+<span class="tok-comment">// requires at most 23,760 bytes, including the four bytes per pixel.</span>
+<span class="tok-comment">// The pointer can move through the matte and right up to each edge.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">patch</span>(native.<span class="tok-type">Buffer</span> v, native.<span class="tok-type">Surface</span> screen, native.<span class="tok-type">Buffer</span> work,
+    native.<span class="tok-type">Pointer</span> p, <span class="tok-type">int</span> scale, <span class="tok-type">bool</span> save) {
+    <span class="tok-keyword">let</span> <span class="tok-type">bytes</span> = <span class="tok-number">4</span>*<span class="tok-method">smaller</span>(<span class="tok-number">11</span>*scale,screen.width-p.x);
+    <span class="tok-keyword">let</span> rows = <span class="tok-method">smaller</span>(<span class="tok-number">15</span>*scale,screen.height-p.y);
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..rows {
+        <span class="tok-keyword">let</span> a = <span class="tok-number">4</span>*((p.y+i)*screen.pitch+p.x);
+        <span class="tok-keyword">let</span> b = <span class="tok-type">SAVED</span>+i*<span class="tok-type">bytes</span>;
+        <span class="tok-keyword">if</span> save { native.<a class="code-ref" href="../../../module-native.html#native.copy" title="Move size bytes from source offset from to destination offset to, including overlapping ranges."><span class="tok-keyword">copy</span></a>(work,b,native.<a class="code-ref" href="../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer." tabindex="-1"><span class="tok-method">view</span></a>(v),a,<span class="tok-type">bytes</span>); }
+        <span class="tok-keyword">else</span> { native.<a class="code-ref" href="../../../module-native.html#native.copy" title="Move size bytes from source offset from to destination offset to, including overlapping ranges." tabindex="-1"><span class="tok-keyword">copy</span></a>(v,a,native.<a class="code-ref" href="../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer." tabindex="-1"><span class="tok-method">view</span></a>(work),b,<span class="tok-type">bytes</span>); }
+    }
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">cursor</span>(native.<span class="tok-type">Buffer</span> v, native.<span class="tok-type">Surface</span> screen, native.<span class="tok-type">Pointer</span> p, <span class="tok-type">int</span> scale) {
+    <span class="tok-keyword">let</span> edge = array[<span class="tok-number">1</span>,<span class="tok-number">2</span>,<span class="tok-number">3</span>,<span class="tok-number">4</span>,<span class="tok-number">5</span>,<span class="tok-number">6</span>,<span class="tok-number">7</span>,<span class="tok-number">8</span>,<span class="tok-number">9</span>,<span class="tok-number">10</span>,<span class="tok-number">11</span>,<span class="tok-number">8</span>,<span class="tok-number">9</span>,<span class="tok-number">9</span>,<span class="tok-number">8</span>];
+    <span class="tok-keyword">let</span> left = array[<span class="tok-number">0</span>,<span class="tok-number">0</span>,<span class="tok-number">0</span>,<span class="tok-number">0</span>,<span class="tok-number">0</span>,<span class="tok-number">0</span>,<span class="tok-number">0</span>,<span class="tok-number">0</span>,<span class="tok-number">0</span>,<span class="tok-number">0</span>,<span class="tok-number">0</span>,<span class="tok-number">4</span>,<span class="tok-number">5</span>,<span class="tok-number">5</span>,<span class="tok-number">6</span>];
+    <span class="tok-keyword">let</span> tip = <span class="tok-keyword">if</span> p.buttons == <span class="tok-number">0</span> { <span class="tok-number">0xffffff</span> } <span class="tok-keyword">else</span> { <span class="tok-type">SUN</span> };
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">15</span> {
+        <span class="tok-keyword">let</span> y = i*scale;
+        <span class="tok-keyword">if</span> y &gt;= screen.height-p.y { <span class="tok-keyword">break</span>; }
+        <span class="tok-keyword">let</span> h = <span class="tok-method">smaller</span>(scale,screen.height-p.y-y);
+        <span class="tok-keyword">for</span> j <span class="tok-keyword">in</span> left[i]..edge[i] {
+            <span class="tok-keyword">let</span> x = j*scale;
+            <span class="tok-keyword">if</span> x &gt;= screen.width-p.x { <span class="tok-keyword">break</span>; }
+            <span class="tok-keyword">let</span> w = <span class="tok-method">smaller</span>(scale,screen.width-p.x-x);
+            <span class="tok-keyword">let</span> outline = j == left[i] || j+<span class="tok-number">1</span> == edge[i] || i == <span class="tok-number">14</span> || (i == <span class="tok-number">10</span> &amp;&amp; (j &lt; <span class="tok-number">4</span> || j &gt; <span class="tok-number">6</span>));
+            native.<a class="code-ref" href="../../../module-native.html#native.surface_fill" title="Fill a visible rectangle."><span class="tok-method">surface_fill</span></a>(v,screen,p.x+x,p.y+y,w,h,<span class="tok-keyword">if</span> outline { <span class="tok-type">DEEP</span> } <span class="tok-keyword">else</span> { tip });
+        }
+    }
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">kernel</span>(native.<span class="tok-type">Buffer</span> video, native.<span class="tok-type">View</span> boot, native.<span class="tok-type">Buffer</span> work, native.<span class="tok-type">Tick</span> t,
+    native.<span class="tok-type">IoEvent</span> event, native.<span class="tok-type">View</span> data, native.<span class="tok-type">Buffer</span> out) -&gt; native.<span class="tok-type">IoReply</span> {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> w = native.<a class="code-ref" href="../../../module-native.html#native.writer" title="Create a cursor at offset zero."><span class="tok-method">writer</span></a>();
+    <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../module-native.html#native.capacity" title="Return the writable byte count of a buffer."><span class="tok-method">capacity</span></a>(work) &lt; <span class="tok-type">WORKSPACE</span> || <span class="tok-method">size_Studio</span>() &gt; <span class="tok-number">128</span> { <span class="tok-keyword">return</span> native.<a class="code-ref" href="../../../module-native.html#native.io_exit" title="Drain the output and stop with status 0 to 127."><span class="tok-method">io_exit</span></a>(w,<span class="tok-number">1</span>); }
+    <span class="tok-keyword">let</span> <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(screen) = native.<a class="code-ref" href="../../../module-native.html#native.boot_surface" title="Read geometry and format from a checked boot record."><span class="tok-method">boot_surface</span></a>(boot) <span class="tok-keyword">else</span> { <span class="tok-keyword">return</span> native.<a class="code-ref" href="../../../module-native.html#native.io_exit" title="Drain the output and stop with status 0 to 127." tabindex="-1"><span class="tok-method">io_exit</span></a>(w,<span class="tok-number">2</span>); };
+    <span class="tok-keyword">let</span> <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(c) = <span class="tok-method">layout</span>(screen) <span class="tok-keyword">else</span> { <span class="tok-keyword">return</span> native.<a class="code-ref" href="../../../module-native.html#native.io_exit" title="Drain the output and stop with status 0 to 127." tabindex="-1"><span class="tok-method">io_exit</span></a>(w,<span class="tok-number">3</span>); };
+    <span class="tok-keyword">let</span> keys = native.<a class="code-ref" href="../../../module-native.html#native.region" title="Borrow a writable window inside a buffer."><span class="tok-method">region</span></a>(work,<span class="tok-number">128</span>,<span class="tok-number">40</span>);
+    <span class="tok-keyword">let</span> mouse = native.<a class="code-ref" href="../../../module-native.html#native.region" title="Borrow a writable window inside a buffer." tabindex="-1"><span class="tok-method">region</span></a>(work,<span class="tok-number">168</span>,<span class="tok-number">32</span>);
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> s = <span class="tok-method">new_studio</span>();
+    <span class="tok-keyword">if</span> t.first {
+        <span class="tok-keyword">if</span> !native.<a class="code-ref" href="../../../module-native.html#native.keyboard_init" title="Initialize the first 40 bytes."><span class="tok-method">keyboard_init</span></a>(keys) || !native.<a class="code-ref" href="../../../module-native.html#native.mouse_init" title="Start at (width/2,height/2) with all buttons up."><span class="tok-method">mouse_init</span></a>(mouse,<span class="tok-number">0</span>,screen.width,screen.height) ||
+            !native.<a class="code-ref" href="../../../module-native.html#native.mouse_place" title="Reposition the pointer without altering held buttons or pending bytes."><span class="tok-method">mouse_place</span></a>(mouse,native.<a class="code-ref" href="../../../module-native.html#native.Point" title="A logical integer position measured from the upper left, with x increasing to the right and y increasing downwards." tabindex="-1"><span class="tok-type">Point</span></a>(c.left+<span class="tok-number">292</span>*c.scale,c.top+<span class="tok-number">184</span>*c.scale)) ||
+            !native.<a class="code-ref" href="../../../module-native.html#native.surface_fill" title="Fill a visible rectangle." tabindex="-1"><span class="tok-method">surface_fill</span></a>(video,screen,<span class="tok-number">0</span>,<span class="tok-number">0</span>,screen.width,screen.height,<span class="tok-type">DEEP</span>) {
+            <span class="tok-keyword">return</span> native.<a class="code-ref" href="../../../module-native.html#native.io_exit" title="Drain the output and stop with status 0 to 127." tabindex="-1"><span class="tok-method">io_exit</span></a>(w,<span class="tok-number">4</span>);
+        }
+        s = <span class="tok-method">begin_studio</span>(work,native.<a class="code-ref" href="../../../module-native.html#native.boot_resource" title="Borrow just the embedded resource."><span class="tok-method">boot_resource</span></a>(boot),event.serial != <a class="code-ref" href="../../../module-core.html#none" title="Construct an empty option."><span class="tok-method">none</span></a>());
+    } <span class="tok-keyword">else</span> {
+        <span class="tok-keyword">let</span> <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(prev) = <span class="tok-method">read_Studio</span>(native.<a class="code-ref" href="../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer." tabindex="-1"><span class="tok-method">view</span></a>(work),<span class="tok-number">0</span>) <span class="tok-keyword">else</span> { <span class="tok-keyword">return</span> native.<a class="code-ref" href="../../../module-native.html#native.io_exit" title="Drain the output and stop with status 0 to 127." tabindex="-1"><span class="tok-method">io_exit</span></a>(w,<span class="tok-number">5</span>); };
+        s = prev;
+    }
+    <span class="tok-keyword">let</span> old = s;
+    <span class="tok-keyword">let</span> <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(before) = native.<a class="code-ref" href="../../../module-native.html#native.mouse_pointer" title="Read the last complete position and held buttons, including while waiting for the rest of a packet."><span class="tok-method">mouse_pointer</span></a>(native.<a class="code-ref" href="../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer." tabindex="-1"><span class="tok-method">view</span></a>(mouse)) <span class="tok-keyword">else</span> { <span class="tok-keyword">return</span> native.<a class="code-ref" href="../../../module-native.html#native.io_exit" title="Drain the output and stop with status 0 to 127." tabindex="-1"><span class="tok-method">io_exit</span></a>(w,<span class="tok-number">6</span>); };
+    <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(e) = native.<a class="code-ref" href="../../../module-native.html#native.read_mouse" title="Pass each IoEvent to this function with a buffer initialized by native.mouse_init."><span class="tok-method">read_mouse</span></a>(mouse,event) {
+        <span class="tok-keyword">let</span> at = native.<a class="code-ref" href="../../../module-native.html#native.Point" title="A logical integer position measured from the upper left, with x increasing to the right and y increasing downwards." tabindex="-1"><span class="tok-type">Point</span></a>(e.after.x,e.after.y);
+        <span class="tok-keyword">let</span> hit = <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(p) = native.<a class="code-ref" href="../../../module-native.html#native.canvas_pick" title="Convert a physical screen point to a logical pixel inside a canvas or a nested region."><span class="tok-method">canvas_pick</span></a>(c,at) { <span class="tok-method">target</span>(p) } <span class="tok-keyword">else</span> { <span class="tok-number">0</span> };
+        s = <span class="tok-method">gesture</span>(work,s,e,hit);
+    }
+    <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(key) = native.<a class="code-ref" href="../../../module-native.html#native.read_key" title="Advance the keyboard decoder by one event."><span class="tok-method">read_key</span></a>(keys,event) { s = <span class="tok-method">shortcut</span>(work,s,key); }
+    <span class="tok-keyword">if</span> s.request == <span class="tok-number">2</span> { <span class="tok-keyword">return</span> native.<a class="code-ref" href="../../../module-native.html#native.io_exit" title="Drain the output and stop with status 0 to 127." tabindex="-1"><span class="tok-method">io_exit</span></a>(w,<span class="tok-number">0</span>); }
+    <span class="tok-keyword">let</span> changed = s != old;
+    <span class="tok-keyword">if</span> s.request == <span class="tok-number">1</span> {
+        w = <span class="tok-method">save_sheet</span>(out,native.<a class="code-ref" href="../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer." tabindex="-1"><span class="tok-method">view</span></a>(work));
+        s.request = <span class="tok-number">0</span>;
+    }
+    <span class="tok-keyword">let</span> <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(after) = native.<a class="code-ref" href="../../../module-native.html#native.mouse_pointer" title="Read the last complete position and held buttons, including while waiting for the rest of a packet." tabindex="-1"><span class="tok-method">mouse_pointer</span></a>(native.<a class="code-ref" href="../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer." tabindex="-1"><span class="tok-method">view</span></a>(mouse)) <span class="tok-keyword">else</span> { <span class="tok-keyword">return</span> native.<a class="code-ref" href="../../../module-native.html#native.io_exit" title="Drain the output and stop with status 0 to 127." tabindex="-1"><span class="tok-method">io_exit</span></a>(w,<span class="tok-number">7</span>); };
+    <span class="tok-keyword">if</span> t.first || changed || t.ready || before != after {
+        <span class="tok-keyword">if</span> !t.first { <span class="tok-method">patch</span>(video,screen,work,before,c.scale,<span class="tok-number">false</span>); }
+        <span class="tok-method">display</span>(video,c,work,old,s,t);
+        <span class="tok-method">patch</span>(video,screen,work,after,c.scale,<span class="tok-number">true</span>);
+        <span class="tok-method">cursor</span>(video,screen,after,c.scale);
+    }
+    <span class="tok-keyword">if</span> !<span class="tok-method">write_Studio</span>(work,<span class="tok-number">0</span>,s) { <span class="tok-keyword">return</span> native.<a class="code-ref" href="../../../module-native.html#native.io_exit" title="Drain the output and stop with status 0 to 127." tabindex="-1"><span class="tok-method">io_exit</span></a>(w,<span class="tok-number">8</span>); }
+    <span class="tok-keyword">let</span> next = <span class="tok-keyword">if</span> s.playing == <span class="tok-number">1</span> { t.now+(<span class="tok-type">PERIOD</span>-t.now%<span class="tok-type">PERIOD</span>) } <span class="tok-keyword">else</span> { ~<span class="tok-number">0</span> };
+    native.<a class="code-ref" href="../../../module-native.html#native.io_until" title="Attach an absolute nanosecond deadline to a wait, output continuation or disk read."><span class="tok-method">io_until</span></a>(native.<a class="code-ref" href="../../../module-native.html#native.io_wait" title="Drain the writer&#39;s output and wait."><span class="tok-method">io_wait</span></a>(w),next)
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../index.html">Contents</a>
+<a href="../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

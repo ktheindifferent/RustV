@@ -1,0 +1,19 @@
+use std http_stream as wire;
+use std bytes as buf;
+
+fn main() -> result<unit> {
+    let fixed = wire.reply(200,"text/plain",b"ready")?;
+    let fields = wire.with_header(fixed,"Cache-Control","no-store")?;
+    let first = wire.start(fields,false,0)?;
+    if buf.ends_with(first,b"\r\n\r\nready") { print("ready"); }
+    let response = wire.stream(200,"text/plain")?;
+    if wire.streaming(response) {
+        let header = wire.start(response,false,0)?;
+        let body = buf.concat(wire.chunk(b"yes")?,wire.finish());
+        if buf.ends_with(header,b"chunked\r\n\r\n") && body == b"3\r\nyes\r\n0\r\n\r\n" {
+            print("chunked");
+        }
+    }
+    if wire.streaming(wire.events()?) { print("events"); }
+    ok(())
+}

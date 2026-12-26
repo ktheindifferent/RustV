@@ -1,0 +1,752 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>tests/contracts/stdlib/arduino_math.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../../site.css">
+<link rel="stylesheet" href="../../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../../index.html">Contents</a><a href="../../../../reference.html">API</a>
+<a href="../../../../../index.html#source/tests/contracts/stdlib/arduino_math.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../../contract-tests.html#run-from-a-terminal">← Run contract tests</a></div><h1 class="read-file">tests/contracts/stdlib/arduino_math.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-comment">// Decode the small instruction subset used by these AVR sketches.</span>
+<span class="tok-comment">// Stop at the end of setup and reject all unexpected accesses.</span>
+<span class="tok-comment">// tests/programs/arduino/arduino_qemu.rv checks complete boards with a separate emulator.</span>
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> arduino <span class="tok-keyword">as</span> a;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> <span class="tok-type">bytes</span> <span class="tok-keyword">as</span> buf;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> test;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> <span class="tok-type">text</span>;
+
+<span class="tok-keyword">copy</span> <span class="tok-keyword">struct</span> <span class="tok-type">AvrInputs</span>(<span class="tok-type">int</span> status, <span class="tok-type">int</span> octet, <span class="tok-type">int</span> millis, <span class="tok-type">int</span> ticks, <span class="tok-type">bool</span> interrupt);
+
+<span class="tok-keyword">fn</span> <span class="tok-method">avr_word</span>(<span class="tok-type">bytes</span> <span class="tok-type">image</span>, <span class="tok-type">int</span> pc) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-type">image</span>[pc*<span class="tok-number">2</span>] | (<span class="tok-type">image</span>[pc*<span class="tok-number">2</span>+<span class="tok-number">1</span>]&lt;&lt;<span class="tok-number">8</span>)
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">avr_relative</span>(<span class="tok-type">int</span> pc, <span class="tok-type">int</span> encoded, <span class="tok-type">int</span> span) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">int</span>&gt; {
+    <span class="tok-keyword">if</span> encoded &lt; span/<span class="tok-number">2</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>(pc+encoded); }
+    <span class="tok-keyword">if</span> span-encoded &gt; pc { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type."><span class="tok-method">err</span></a>(<span class="tok-string">&quot;jump before reset&quot;</span>); }
+    <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(pc-(span-encoded))
+}
+
+<span class="tok-comment">// Decode the two calls in the reset sequence. The clock-enabled image</span>
+<span class="tok-comment">// has vectors and an interrupt handler before the reset code.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">avr_setup</span>(<span class="tok-type">bytes</span> <span class="tok-type">image</span>) -&gt; <span class="tok-type">result</span>&lt;(<span class="tok-type">int</span>,<span class="tok-type">int</span>)&gt; {
+    <span class="tok-keyword">let</span> words = buf.<a class="code-ref" href="../../../../module-bytes.html#bytes.len" title="Return the number of octets in the buffer."><span class="tok-method">len</span></a>(<span class="tok-type">image</span>)/<span class="tok-number">2</span>;
+    <span class="tok-keyword">if</span> buf.<a class="code-ref" href="../../../../module-bytes.html#bytes.len" title="Return the number of octets in the buffer." tabindex="-1"><span class="tok-method">len</span></a>(<span class="tok-type">image</span>)%<span class="tok-number">2</span> != <span class="tok-number">0</span> || words &lt; <span class="tok-number">13</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;short AVR image&quot;</span>); }
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..words-<span class="tok-number">4</span> {
+        <span class="tok-keyword">if</span> <span class="tok-method">avr_word</span>(<span class="tok-type">image</span>,i) == <span class="tok-number">0x940e</span> &amp;&amp; <span class="tok-method">avr_word</span>(<span class="tok-type">image</span>,i+<span class="tok-number">2</span>) == <span class="tok-number">0x940e</span> &amp;&amp;
+            <span class="tok-method">avr_word</span>(<span class="tok-type">image</span>,i+<span class="tok-number">4</span>) == <span class="tok-number">0xcffd</span> {
+            <span class="tok-keyword">let</span> begin = <span class="tok-method">avr_word</span>(<span class="tok-type">image</span>,i+<span class="tok-number">1</span>);
+            <span class="tok-keyword">let</span> end = <span class="tok-method">avr_word</span>(<span class="tok-type">image</span>,i+<span class="tok-number">3</span>);
+            <span class="tok-keyword">if</span> begin &lt; i+<span class="tok-number">5</span> || begin &gt;= end || end &gt;= words || <span class="tok-method">avr_word</span>(<span class="tok-type">image</span>,end) != <span class="tok-number">0x9508</span> {
+                <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;invalid setup or cycle address&quot;</span>);
+            }
+            <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>((begin,end));
+        }
+    }
+    <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;missing startup calls&quot;</span>)
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">avr_result</span>(a.<span class="tok-type">Program</span> program, <span class="tok-type">AvrInputs</span> input, <span class="tok-type">bool</span> timed, <span class="tok-type">bool</span> checked) -&gt; <span class="tok-type">result</span>&lt;(<span class="tok-type">int</span>,<span class="tok-type">int</span>)&gt; {
+    <span class="tok-method">avr_execution</span>(program,input,timed,checked,<span class="tok-number">false</span>)
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">avr_execution</span>(a.<span class="tok-type">Program</span> program, <span class="tok-type">AvrInputs</span> input, <span class="tok-type">bool</span> timed, <span class="tok-type">bool</span> checked, <span class="tok-type">bool</span> early) -&gt; <span class="tok-type">result</span>&lt;(<span class="tok-type">int</span>,<span class="tok-type">int</span>)&gt; {
+    <span class="tok-keyword">let</span> size = <span class="tok-keyword">if</span> checked { <span class="tok-number">3</span> } <span class="tok-keyword">else</span> { <span class="tok-number">2</span> };
+    <span class="tok-method">avr_run</span>(program,input,timed,early,size,[],<span class="tok-number">0</span>)
+}
+
+<span class="tok-comment">// The expression tests store one value. For record and assignment tests,</span>
+<span class="tok-comment">// compare every write with its expected byte and relative address.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">avr_run</span>(a.<span class="tok-type">Program</span> program, <span class="tok-type">AvrInputs</span> input, <span class="tok-type">bool</span> timed, <span class="tok-type">bool</span> early,
+           <span class="tok-type">int</span> size, <span class="tok-type">list</span>&lt;(<span class="tok-type">int</span>,<span class="tok-type">int</span>)&gt; writes, <span class="tok-type">int</span> calls) -&gt; <span class="tok-type">result</span>&lt;(<span class="tok-type">int</span>,<span class="tok-type">int</span>)&gt; {
+    <span class="tok-keyword">let</span> <span class="tok-type">image</span> = program.flash;
+    <span class="tok-keyword">let</span> info = a.<a class="code-ref" href="../../../../module-arduino.html#arduino.profile" title="Select a classic 16 MHz AVR model."><span class="tok-method">profile</span></a>(program.target);
+    <span class="tok-keyword">let</span> base = <span class="tok-keyword">if</span> program.target == a.<span class="tok-type">Board</span>::<span class="tok-type">Mega2560</span> { <span class="tok-number">512</span> } <span class="tok-keyword">else</span> { <span class="tok-number">256</span> };
+    <span class="tok-keyword">let</span> first = base + (<span class="tok-keyword">if</span> timed { <span class="tok-number">2</span> } <span class="tok-keyword">else</span> { <span class="tok-number">0</span> });
+    <span class="tok-keyword">if</span> program.static_ram != first-base+size || buf.<a class="code-ref" href="../../../../module-bytes.html#bytes.len" title="Return the number of octets in the buffer." tabindex="-1"><span class="tok-method">len</span></a>(<span class="tok-type">image</span>) &gt; info.flash ||
+        program.static_ram+program.stack &gt; info.ram { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;AVR storage budget&quot;</span>); }
+    <span class="tok-keyword">let</span> (setup,cycle) = <span class="tok-method">avr_setup</span>(<span class="tok-type">image</span>)?;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> begin = setup;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> end = cycle;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> pc = begin;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> resume = <span class="tok-number">0</span>;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> called = <span class="tok-number">0</span>;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> r = array[<span class="tok-number">0</span>;<span class="tok-number">32</span>];
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> ram = array[<span class="tok-number">0</span>;<span class="tok-number">64</span>];
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> initialized = array[<span class="tok-number">false</span>;<span class="tok-number">64</span>];
+    <span class="tok-keyword">if</span> size&gt;<a class="code-ref" href="../../../../module-core.html#array_len" title="Returns the compile-time length as an int, including zero for an empty array."><span class="tok-method">array_len</span></a>(ram) { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;test SRAM capacity&quot;</span>); }
+    <span class="tok-keyword">let</span> traced = <a class="code-ref" href="../../../../module-core.html#list_len" title="Count the elements of a list in constant time."><span class="tok-method">list_len</span></a>(writes)&gt;<span class="tok-number">0</span>;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> stack = array[<span class="tok-number">0</span>;<span class="tok-number">16</span>];
+    <span class="tok-keyword">let</span> ret = <span class="tok-keyword">if</span> program.target == a.<span class="tok-type">Board</span>::<span class="tok-type">Mega2560</span> { <span class="tok-number">3</span> } <span class="tok-keyword">else</span> { <span class="tok-number">2</span> };
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> depth = <span class="tok-number">0</span>;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> written = <span class="tok-number">0</span>;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> carry = <span class="tok-number">false</span>;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> zero = <span class="tok-number">false</span>;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> consumed = <span class="tok-number">false</span>;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> stamp = input.millis;
+    <span class="tok-comment">// Even restoring division takes fewer than 512 instructions here.</span>
+    <span class="tok-keyword">for</span> step <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">512</span> {
+        <span class="tok-keyword">if</span> pc &lt; begin || pc &gt;= end { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;control left routine&quot;</span>); }
+        <span class="tok-keyword">let</span> code = <span class="tok-method">avr_word</span>(<span class="tok-type">image</span>,pc);
+        pc += <span class="tok-number">1</span>;
+        <span class="tok-keyword">let</span> pair = code&amp;<span class="tok-number">0xfc00</span>;
+        <span class="tok-keyword">let</span> single = code&amp;<span class="tok-number">0xfe0f</span>;
+        <span class="tok-keyword">let</span> d = (code&gt;&gt;<span class="tok-number">4</span>)&amp;<span class="tok-number">31</span>;
+        <span class="tok-keyword">let</span> s = (code&amp;<span class="tok-number">15</span>)|((code&gt;&gt;<span class="tok-number">5</span>)&amp;<span class="tok-number">16</span>);
+        <span class="tok-keyword">let</span> imm = (code&amp;<span class="tok-number">15</span>)|((code&gt;&gt;<span class="tok-number">4</span>)&amp;<span class="tok-number">240</span>);
+        <span class="tok-keyword">if</span> code == <span class="tok-number">0x940e</span> {
+            <span class="tok-comment">// Only the record-return fixture has a helper. It is the</span>
+            <span class="tok-comment">// first routine after the eleven-word reset stub. No nested</span>
+            <span class="tok-comment">// calls or live operands are allowed at this call site.</span>
+            <span class="tok-keyword">if</span> called &gt;= calls || resume != <span class="tok-number">0</span> || pc+<span class="tok-number">1</span> &gt;= end || depth != <span class="tok-number">0</span> ||
+               setup &lt;= <span class="tok-number">11</span> || <span class="tok-method">avr_word</span>(<span class="tok-type">image</span>,pc) != <span class="tok-number">11</span> || program.stack &lt; <span class="tok-number">2</span>*ret {
+                <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;unexpected or out-of-budget AVR call&quot;</span>);
+            }
+            called += <span class="tok-number">1</span>;
+            resume = pc+<span class="tok-number">1</span>;
+            begin = <span class="tok-number">11</span>;
+            end = setup;
+            pc = begin;
+        } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> code == <span class="tok-number">0x9508</span> {
+            <span class="tok-keyword">if</span> resume != <span class="tok-number">0</span> {
+                <span class="tok-keyword">if</span> pc != end || depth != <span class="tok-number">0</span> || r[<span class="tok-number">1</span>] != <span class="tok-number">0</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;invalid helper return&quot;</span>); }
+                pc = resume;
+                resume = <span class="tok-number">0</span>;
+                begin = setup;
+                end = cycle;
+                <span class="tok-keyword">continue</span>;
+            }
+            <span class="tok-keyword">if</span> called != calls { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;missing helper call&quot;</span>); }
+            <span class="tok-keyword">let</span> stored = <span class="tok-keyword">if</span> early { <span class="tok-number">0</span> } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> traced { <a class="code-ref" href="../../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(writes) } <span class="tok-keyword">else</span> { size };
+            <span class="tok-keyword">if</span> (pc &lt; end) != early || depth != <span class="tok-number">0</span> || written != stored || r[<span class="tok-number">1</span>] != <span class="tok-number">0</span> {
+                <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;unfinished store, unbalanced stack or clobbered zero register&quot;</span>);
+            }
+            <span class="tok-keyword">if</span> (input.status &gt;= <span class="tok-number">128</span>) != consumed { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;UART consumption&quot;</span>); }
+            <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>((ram[<span class="tok-number">0</span>]+<span class="tok-number">256</span>*ram[<span class="tok-number">1</span>],ram[<span class="tok-number">2</span>]));
+        } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> code == <span class="tok-number">0x940c</span> {
+            <span class="tok-keyword">if</span> pc &gt;= end { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;truncated absolute jump&quot;</span>); }
+            pc = <span class="tok-method">avr_word</span>(<span class="tok-type">image</span>,pc);
+        } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> (code&amp;<span class="tok-number">0xf000</span>) == <span class="tok-number">0xc000</span> {
+            pc = <span class="tok-method">avr_relative</span>(pc,code&amp;<span class="tok-number">4095</span>,<span class="tok-number">4096</span>)?;
+        } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> pair == <span class="tok-number">0xf000</span> || pair == <span class="tok-number">0xf400</span> {
+            <span class="tok-keyword">let</span> flag = code&amp;<span class="tok-number">7</span>;
+            <span class="tok-keyword">if</span> flag &gt; <span class="tok-number">1</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;unknown status flag&quot;</span>); }
+            <span class="tok-keyword">let</span> <span class="tok-type">set</span> = <span class="tok-keyword">if</span> flag == <span class="tok-number">0</span> { carry } <span class="tok-keyword">else</span> { zero };
+            <span class="tok-keyword">if</span> <span class="tok-type">set</span> == (pair == <span class="tok-number">0xf000</span>) { pc = <span class="tok-method">avr_relative</span>(pc,(code&gt;&gt;<span class="tok-number">3</span>)&amp;<span class="tok-number">127</span>,<span class="tok-number">128</span>)?; }
+        } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> (code&amp;<span class="tok-number">0xfe08</span>) == <span class="tok-number">0xfc00</span> {
+            <span class="tok-comment">// SBRC in a bit read conditionally skips one LDI.</span>
+            <span class="tok-keyword">if</span> pc &gt;= end || (<span class="tok-method">avr_word</span>(<span class="tok-type">image</span>,pc)&amp;<span class="tok-number">0xf000</span>) != <span class="tok-number">0xe000</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;invalid bit read&quot;</span>); }
+            <span class="tok-keyword">if</span> (r[d]&amp;(<span class="tok-number">1</span>&lt;&lt;(code&amp;<span class="tok-number">7</span>))) == <span class="tok-number">0</span> { pc += <span class="tok-number">1</span>; }
+        } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> (code&amp;<span class="tok-number">0xfe08</span>) == <span class="tok-number">0xfe00</span> {
+            <span class="tok-comment">// SBRS in the UART poll skips a one-word relative jump.</span>
+            <span class="tok-keyword">if</span> pc &gt;= end || (<span class="tok-method">avr_word</span>(<span class="tok-type">image</span>,pc)&amp;<span class="tok-number">0xf000</span>) != <span class="tok-number">0xc000</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;invalid skip&quot;</span>); }
+            <span class="tok-keyword">if</span> (r[d]&amp;(<span class="tok-number">1</span>&lt;&lt;(code&amp;<span class="tok-number">7</span>))) != <span class="tok-number">0</span> { pc += <span class="tok-number">1</span>; }
+        } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> single == <span class="tok-number">0x920f</span> {
+            <span class="tok-keyword">let</span> returns = <span class="tok-keyword">if</span> resume == <span class="tok-number">0</span> { ret } <span class="tok-keyword">else</span> { <span class="tok-number">2</span>*ret };
+            <span class="tok-keyword">if</span> depth == <a class="code-ref" href="../../../../module-core.html#array_len" title="Returns the compile-time length as an int, including zero for an empty array." tabindex="-1"><span class="tok-method">array_len</span></a>(stack) || depth+returns &gt;= program.stack {
+                <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;operand stack overflow&quot;</span>);
+            }
+            stack[depth] = r[d];
+            depth += <span class="tok-number">1</span>;
+        } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> single == <span class="tok-number">0x900f</span> {
+            <span class="tok-keyword">if</span> depth == <span class="tok-number">0</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;operand stack underflow&quot;</span>); }
+            depth -= <span class="tok-number">1</span>;
+            r[d] = stack[depth];
+        } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> code == <span class="tok-number">0x9721</span> {
+            <span class="tok-comment">// SBIW Y,1 controls the copy loop. It must count down to zero.</span>
+            <span class="tok-keyword">let</span> count = r[<span class="tok-number">28</span>]+<span class="tok-number">256</span>*r[<span class="tok-number">29</span>];
+            <span class="tok-keyword">if</span> !traced || count==<span class="tok-number">0</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;invalid copy counter&quot;</span>); }
+            r[<span class="tok-number">28</span>] = (count-<span class="tok-number">1</span>)&amp;<span class="tok-number">255</span>;
+            r[<span class="tok-number">29</span>] = (count-<span class="tok-number">1</span>)&gt;&gt;<span class="tok-number">8</span>;
+            zero = count==<span class="tok-number">1</span>;
+            carry = <span class="tok-number">false</span>;
+        } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> single == <span class="tok-number">0x9200</span> || single == <span class="tok-number">0x9000</span> || single == <span class="tok-number">0x9201</span> || single == <span class="tok-number">0x900d</span> {
+            <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> at = <span class="tok-number">0</span>;
+            <span class="tok-keyword">if</span> single==<span class="tok-number">0x9201</span> || single==<span class="tok-number">0x900d</span> {
+                <span class="tok-comment">// ST Z+ and LD X+ each advance by one byte.</span>
+                <span class="tok-keyword">if</span> !traced { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;unexpected indirect access&quot;</span>); }
+                <span class="tok-keyword">let</span> p = <span class="tok-keyword">if</span> single==<span class="tok-number">0x9201</span> { <span class="tok-number">30</span> } <span class="tok-keyword">else</span> { <span class="tok-number">26</span> };
+                at = r[p]+<span class="tok-number">256</span>*r[p+<span class="tok-number">1</span>];
+                <span class="tok-keyword">if</span> at==<span class="tok-number">65535</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;wrapped SRAM pointer&quot;</span>); }
+                r[p] = (at+<span class="tok-number">1</span>)&amp;<span class="tok-number">255</span>;
+                r[p+<span class="tok-number">1</span>] = (at+<span class="tok-number">1</span>)&gt;&gt;<span class="tok-number">8</span>;
+            } <span class="tok-keyword">else</span> {
+                <span class="tok-keyword">if</span> pc &gt;= end { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;truncated data address&quot;</span>); }
+                at = <span class="tok-method">avr_word</span>(<span class="tok-type">image</span>,pc);
+                pc += <span class="tok-number">1</span>;
+            }
+            <span class="tok-keyword">if</span> single==<span class="tok-number">0x9200</span> || single==<span class="tok-number">0x9201</span> {
+                <span class="tok-keyword">if</span> at&lt;first || at&gt;=first+size { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;write outside local storage&quot;</span>); }
+                <span class="tok-keyword">let</span> offset = at-first;
+                <span class="tok-keyword">if</span> traced {
+                    <span class="tok-keyword">if</span> <a class="code-ref" href="../../../../module-core.html#list_get" title="Read an element at a zero-based index."><span class="tok-method">list_get</span></a>(writes,written)!=<a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option."><span class="tok-method">some</span></a>((offset,r[d])) {
+                        <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-keyword">f</span><span class="tok-string">&quot;unexpected store </span><span class="tok-keyword">{</span>written<span class="tok-keyword">}</span><span class="tok-string"> to </span><span class="tok-keyword">{</span>offset<span class="tok-keyword">}</span><span class="tok-string"> of </span><span class="tok-keyword">{</span>r[d]<span class="tok-keyword">}</span><span class="tok-string">&quot;</span>);
+                    }
+                } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> at!=first+written { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;unexpected write address&quot;</span>); }
+                ram[offset] = r[d];
+                initialized[offset] = <span class="tok-number">true</span>;
+                written += <span class="tok-number">1</span>;
+            } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> traced {
+                <span class="tok-keyword">if</span> at&lt;first || at&gt;=first+size || !initialized[at-first] {
+                    <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-keyword">f</span><span class="tok-string">&quot;invalid local read at </span><span class="tok-keyword">{</span>at<span class="tok-keyword">}</span><span class="tok-string">&quot;</span>);
+                }
+                r[d] = ram[at-first];
+            } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> at == <span class="tok-number">0xc0</span> {
+                r[d] = input.status;
+            } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> at == <span class="tok-number">0xc6</span> {
+                <span class="tok-keyword">if</span> consumed || input.status &lt; <span class="tok-number">128</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;read from empty UART&quot;</span>); }
+                consumed = <span class="tok-number">true</span>;
+                r[d] = input.octet;
+            } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> timed &amp;&amp; (at == base || at == base+<span class="tok-number">1</span>) {
+                <span class="tok-comment">// On request, interrupt after the first pair of loads.</span>
+                <span class="tok-keyword">if</span> at == base { r[d] = stamp&amp;<span class="tok-number">255</span>; }
+                <span class="tok-keyword">else</span> {
+                    r[d] = stamp&gt;&gt;<span class="tok-number">8</span>;
+                    <span class="tok-keyword">if</span> input.interrupt { stamp = (input.millis+<span class="tok-number">1</span>)&amp;<span class="tok-number">65535</span>; }
+                }
+            } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> timed &amp;&amp; (at == <span class="tok-number">0x84</span> || at == <span class="tok-number">0x85</span>) {
+                r[d] = <span class="tok-keyword">if</span> at == <span class="tok-number">0x84</span> { input.ticks&amp;<span class="tok-number">255</span> } <span class="tok-keyword">else</span> { input.ticks&gt;&gt;<span class="tok-number">8</span> };
+            } <span class="tok-keyword">else</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-keyword">f</span><span class="tok-string">&quot;unexpected read address </span><span class="tok-keyword">{</span>at<span class="tok-keyword">}</span><span class="tok-string">&quot;</span>); }
+        } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> (code&amp;<span class="tok-number">0xf000</span>) == <span class="tok-number">0xe000</span> {
+            r[<span class="tok-number">16</span>+(d&amp;<span class="tok-number">15</span>)] = imm;
+        } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> (code&amp;<span class="tok-number">0xf000</span>) == <span class="tok-number">0x6000</span> || (code&amp;<span class="tok-number">0xf000</span>) == <span class="tok-number">0x7000</span> {
+            <span class="tok-keyword">let</span> reg = <span class="tok-number">16</span>+(d&amp;<span class="tok-number">15</span>);
+            r[reg] = <span class="tok-keyword">if</span> (code&amp;<span class="tok-number">0xf000</span>) == <span class="tok-number">0x6000</span> { r[reg]|imm } <span class="tok-keyword">else</span> { r[reg]&amp;imm };
+            zero = r[reg] == <span class="tok-number">0</span>;
+        } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> (code&amp;<span class="tok-number">0xff00</span>) == <span class="tok-number">0x0100</span> {
+            <span class="tok-keyword">let</span> dest = (d&amp;<span class="tok-number">15</span>)*<span class="tok-number">2</span>;
+            <span class="tok-keyword">let</span> source = (s&amp;<span class="tok-number">15</span>)*<span class="tok-number">2</span>;
+            r[dest] = r[source];
+            r[dest+<span class="tok-number">1</span>] = r[source+<span class="tok-number">1</span>];
+        } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> pair == <span class="tok-number">0x2c00</span> { r[d] = r[s]; }
+        <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> pair == <span class="tok-number">0x9c00</span> {
+            <span class="tok-keyword">let</span> product = r[d]*r[s];
+            r[<span class="tok-number">0</span>] = product&amp;<span class="tok-number">255</span>;
+            r[<span class="tok-number">1</span>] = product&gt;&gt;<span class="tok-number">8</span>;
+            zero = product == <span class="tok-number">0</span>;
+            carry = product &gt;= <span class="tok-number">32768</span>;
+        } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> pair == <span class="tok-number">0x0c00</span> || pair == <span class="tok-number">0x1c00</span> {
+            <span class="tok-keyword">let</span> total = r[d]+r[s]+(<span class="tok-keyword">if</span> pair == <span class="tok-number">0x1c00</span> &amp;&amp; carry { <span class="tok-number">1</span> } <span class="tok-keyword">else</span> { <span class="tok-number">0</span> });
+            carry = total &gt;= <span class="tok-number">256</span>;
+            r[d] = total&amp;<span class="tok-number">255</span>;
+            zero = r[d] == <span class="tok-number">0</span>;
+        } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> pair == <span class="tok-number">0x1800</span> || pair == <span class="tok-number">0x0800</span> || pair == <span class="tok-number">0x1400</span> || pair == <span class="tok-number">0x0400</span> {
+            <span class="tok-keyword">let</span> chained = pair == <span class="tok-number">0x0800</span> || pair == <span class="tok-number">0x0400</span>;
+            <span class="tok-keyword">let</span> sub = r[s]+(<span class="tok-keyword">if</span> chained &amp;&amp; carry { <span class="tok-number">1</span> } <span class="tok-keyword">else</span> { <span class="tok-number">0</span> });
+            <span class="tok-keyword">let</span> difference = (<span class="tok-number">256</span>+r[d]-sub)&amp;<span class="tok-number">255</span>;
+            carry = r[d] &lt; sub;
+            zero = difference == <span class="tok-number">0</span> &amp;&amp; (!chained || zero);
+            <span class="tok-keyword">if</span> pair == <span class="tok-number">0x1800</span> || pair == <span class="tok-number">0x0800</span> { r[d] = difference; }
+        } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> pair == <span class="tok-number">0x2000</span> || pair == <span class="tok-number">0x2400</span> || pair == <span class="tok-number">0x2800</span> {
+            r[d] = <span class="tok-keyword">if</span> pair == <span class="tok-number">0x2000</span> { r[d]&amp;r[s] } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> pair == <span class="tok-number">0x2400</span> { r[d]^r[s] } <span class="tok-keyword">else</span> { r[d]|r[s] };
+            zero = r[d] == <span class="tok-number">0</span>;
+        } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> single == <span class="tok-number">0x9400</span> {
+            <span class="tok-comment">// COM complements one register and sets carry.</span>
+            r[d] = <span class="tok-number">255</span>-r[d];
+            carry = <span class="tok-number">true</span>;
+            zero = r[d] == <span class="tok-number">0</span>;
+        } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> single == <span class="tok-number">0x9406</span> || single == <span class="tok-number">0x9407</span> {
+            <span class="tok-keyword">let</span> high = <span class="tok-keyword">if</span> single == <span class="tok-number">0x9407</span> &amp;&amp; carry { <span class="tok-number">128</span> } <span class="tok-keyword">else</span> { <span class="tok-number">0</span> };
+            carry = (r[d]&amp;<span class="tok-number">1</span>) != <span class="tok-number">0</span>;
+            r[d] = (r[d]&gt;&gt;<span class="tok-number">1</span>)+high;
+            zero = r[d] == <span class="tok-number">0</span>;
+        } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> single == <span class="tok-number">0x940a</span> {
+            r[d] = (r[d]+<span class="tok-number">255</span>)&amp;<span class="tok-number">255</span>;
+            zero = r[d] == <span class="tok-number">0</span>;
+        } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> code == <span class="tok-number">0x9700</span> {
+            zero = r[<span class="tok-number">24</span>] == <span class="tok-number">0</span> &amp;&amp; r[<span class="tok-number">25</span>] == <span class="tok-number">0</span>;
+            carry = <span class="tok-number">false</span>;
+        } <span class="tok-keyword">else</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-keyword">f</span><span class="tok-string">&quot;unexpected instruction </span><span class="tok-keyword">{</span>code<span class="tok-keyword">}</span><span class="tok-string">&quot;</span>); }
+    }
+    <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;AVR instruction limit&quot;</span>)
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">avr_board</span>(<span class="tok-type">int</span> n) -&gt; a.<span class="tok-type">Board</span> {
+    [a.<span class="tok-type">Board</span>::<span class="tok-type">Uno</span>,a.<span class="tok-type">Board</span>::<span class="tok-type">Nano</span>,a.<span class="tok-type">Board</span>::<span class="tok-type">Duemilanove168</span>,a.<span class="tok-type">Board</span>::<span class="tok-type">Mega2560</span>][<span class="tok-method">draw</span>(n,<span class="tok-number">8</span>)%<span class="tok-number">4</span>]
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">test_avr_math_results</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-method">trials</span>(|n| {
+        <span class="tok-keyword">let</span> x = <span class="tok-keyword">if</span> (n&amp;<span class="tok-number">1</span>) == <span class="tok-number">0</span> { n&amp;<span class="tok-number">65535</span> } <span class="tok-keyword">else</span> { <span class="tok-method">draw</span>(n,<span class="tok-number">0</span>)&amp;<span class="tok-number">65535</span> };
+        <span class="tok-keyword">let</span> values = [<span class="tok-number">0</span>,<span class="tok-number">1</span>,<span class="tok-number">2</span>,<span class="tok-number">7</span>,<span class="tok-number">15</span>,<span class="tok-number">16</span>,<span class="tok-number">17</span>,<span class="tok-number">255</span>,<span class="tok-number">256</span>,<span class="tok-number">32768</span>,<span class="tok-number">65535</span>,<span class="tok-method">draw</span>(n,<span class="tok-number">1</span>)&amp;<span class="tok-number">65535</span>];
+        <span class="tok-keyword">let</span> y = values[<span class="tok-method">draw</span>(n,<span class="tok-number">2</span>)%<a class="code-ref" href="../../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(values)];
+        <span class="tok-keyword">let</span> ops = [<span class="tok-string">&quot;checked_add&quot;</span>,<span class="tok-string">&quot;checked_sub&quot;</span>,<span class="tok-string">&quot;checked_mul&quot;</span>,<span class="tok-string">&quot;checked_div&quot;</span>,<span class="tok-string">&quot;checked_rem&quot;</span>,
+                   <span class="tok-string">&quot;checked_div_euclid&quot;</span>,<span class="tok-string">&quot;checked_rem_euclid&quot;</span>,<span class="tok-string">&quot;checked_shl&quot;</span>,<span class="tok-string">&quot;checked_shr&quot;</span>,
+                   <span class="tok-string">&quot;saturating_add&quot;</span>,<span class="tok-string">&quot;saturating_sub&quot;</span>,<span class="tok-string">&quot;saturating_mul&quot;</span>,
+                   <span class="tok-string">&quot;wrapping_add&quot;</span>,<span class="tok-string">&quot;wrapping_sub&quot;</span>,<span class="tok-string">&quot;wrapping_mul&quot;</span>];
+        <span class="tok-keyword">let</span> which = <span class="tok-method">draw</span>(n,<span class="tok-number">3</span>)%<a class="code-ref" href="../../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(ops);
+        <span class="tok-keyword">let</span> method = ops[which];
+        <span class="tok-keyword">let</span> checked = which &lt; <span class="tok-number">9</span>;
+        <span class="tok-keyword">let</span> shift = which == <span class="tok-number">7</span> || which == <span class="tok-number">8</span>;
+        <span class="tok-keyword">let</span> suffix = <span class="tok-keyword">if</span> shift { <span class="tok-string">&quot;&quot;</span> } <span class="tok-keyword">else</span> { <span class="tok-string">&quot;u16&quot;</span> };
+        <span class="tok-keyword">let</span> start = <span class="tok-string">&quot;use std math as m; fn setup() { let value = m.&quot;</span>;
+        <span class="tok-keyword">let</span> end = <span class="tok-string">&quot;; } fn cycle() {}&quot;</span>;
+        <span class="tok-keyword">let</span> code = start + <span class="tok-keyword">f</span><span class="tok-string">&quot;</span><span class="tok-keyword">{</span>method<span class="tok-keyword">}</span><span class="tok-string">(</span><span class="tok-keyword">{</span>x<span class="tok-keyword">}</span><span class="tok-string">u16,</span><span class="tok-keyword">{</span>y<span class="tok-keyword">}</span><span class="tok-string"></span><span class="tok-keyword">{</span>suffix<span class="tok-keyword">}</span><span class="tok-string">)&quot;</span> + end;
+        <span class="tok-keyword">let</span> board = <span class="tok-method">avr_board</span>(n);
+        <span class="tok-keyword">let</span> program = a.<a class="code-ref" href="../../../../module-arduino.html#arduino.compile" title="Compile one board source string into an arduino.Program with raw flash bytes and SRAM usage."><span class="tok-method">compile</span></a>(board,code)?;
+        <span class="tok-keyword">let</span> (value,flag) = <span class="tok-method">avr_result</span>(program,<span class="tok-type">AvrInputs</span>(<span class="tok-number">0</span>,<span class="tok-number">0</span>,<span class="tok-number">0</span>,<span class="tok-number">0</span>,<span class="tok-number">false</span>),<span class="tok-number">false</span>,checked)?;
+        <span class="tok-keyword">let</span> (raw,valid) = <span class="tok-keyword">match</span> which {
+            <span class="tok-number">0</span> | <span class="tok-number">9</span> | <span class="tok-number">12</span> { (x+y,x+y &lt;= <span class="tok-number">65535</span>) }
+            <span class="tok-number">1</span> | <span class="tok-number">10</span> | <span class="tok-number">13</span> { (<span class="tok-number">65536</span>+x-y,x &gt;= y) }
+            <span class="tok-number">2</span> | <span class="tok-number">11</span> | <span class="tok-number">14</span> { (x*y,x*y &lt;= <span class="tok-number">65535</span>) }
+            <span class="tok-number">3</span> | <span class="tok-number">5</span> { (<span class="tok-keyword">if</span> y == <span class="tok-number">0</span> { <span class="tok-number">0</span> } <span class="tok-keyword">else</span> { x/y },y != <span class="tok-number">0</span>) }
+            <span class="tok-number">4</span> | <span class="tok-number">6</span> { (<span class="tok-keyword">if</span> y == <span class="tok-number">0</span> { <span class="tok-number">0</span> } <span class="tok-keyword">else</span> { x%y },y != <span class="tok-number">0</span>) }
+            <span class="tok-number">7</span> { (<span class="tok-keyword">if</span> y &gt;= <span class="tok-number">16</span> { <span class="tok-number">0</span> } <span class="tok-keyword">else</span> { x&lt;&lt;y },y &lt; <span class="tok-number">16</span>) }
+            _ { (<span class="tok-keyword">if</span> y &gt;= <span class="tok-number">16</span> { <span class="tok-number">0</span> } <span class="tok-keyword">else</span> { x&gt;&gt;y },y &lt; <span class="tok-number">16</span>) }
+        };
+        <span class="tok-keyword">let</span> expected = <span class="tok-keyword">if</span> valid || which &gt;= <span class="tok-number">12</span> { raw&amp;<span class="tok-number">65535</span> }
+            <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> checked || which == <span class="tok-number">10</span> { <span class="tok-number">0</span> } <span class="tok-keyword">else</span> { <span class="tok-number">65535</span> };
+        <span class="tok-keyword">if</span> value != expected || flag != (<span class="tok-keyword">if</span> checked &amp;&amp; valid { <span class="tok-number">1</span> } <span class="tok-keyword">else</span> { <span class="tok-number">0</span> }) {
+            <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-keyword">f</span><span class="tok-string">&quot;</span><span class="tok-keyword">{</span>method<span class="tok-keyword">}</span><span class="tok-string">(</span><span class="tok-keyword">{</span>x<span class="tok-keyword">}</span><span class="tok-string">,</span><span class="tok-keyword">{</span>y<span class="tok-keyword">}</span><span class="tok-string">) computed </span><span class="tok-keyword">{</span>value<span class="tok-keyword">}</span><span class="tok-string">, flag </span><span class="tok-keyword">{</span>flag<span class="tok-keyword">}</span><span class="tok-string">&quot;</span>);
+        }
+        <span class="tok-keyword">let</span> bad = <span class="tok-keyword">if</span> shift { <span class="tok-keyword">f</span><span class="tok-string">&quot;</span><span class="tok-keyword">{</span>method<span class="tok-keyword">}</span><span class="tok-string">(</span><span class="tok-keyword">{</span>x<span class="tok-keyword">}</span><span class="tok-string">u16,</span><span class="tok-keyword">{</span>y<span class="tok-keyword">}</span><span class="tok-string">u16)&quot;</span> } <span class="tok-keyword">else</span> { <span class="tok-keyword">f</span><span class="tok-string">&quot;</span><span class="tok-keyword">{</span>method<span class="tok-keyword">}</span><span class="tok-string">(</span><span class="tok-keyword">{</span>x<span class="tok-keyword">}</span><span class="tok-string">u16,</span><span class="tok-keyword">{</span>y<span class="tok-keyword">}</span><span class="tok-string">)&quot;</span> };
+        test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition."><span class="tok-method">expect</span></a>(<a class="code-ref" href="../../../../module-core.html#is_err" title="Test whether a result contains an error."><span class="tok-method">is_err</span></a>(a.<a class="code-ref" href="../../../../module-arduino.html#arduino.compile" title="Compile one board source string into an arduino.Program with raw flash bytes and SRAM usage." tabindex="-1"><span class="tok-method">compile</span></a>(board,start+bad+end)),<span class="tok-string">&quot;incorrect operand type&quot;</span>);
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+    })
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">test_avr_clock_reads</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-method">trials</span>(|n| {
+        <span class="tok-keyword">let</span> board = <span class="tok-method">avr_board</span>(n);
+        <span class="tok-keyword">let</span> now = [<span class="tok-number">0</span>,<span class="tok-number">255</span>,<span class="tok-number">256</span>,<span class="tok-number">65535</span>,n&amp;<span class="tok-number">65535</span>][<span class="tok-method">draw</span>(n,<span class="tok-number">0</span>)%<span class="tok-number">5</span>];
+        <span class="tok-keyword">let</span> ticks = [<span class="tok-number">0</span>,<span class="tok-number">1</span>,<span class="tok-number">2</span>,<span class="tok-number">1998</span>,<span class="tok-number">1999</span>,<span class="tok-number">2000</span>,<span class="tok-number">65535</span>,<span class="tok-method">draw</span>(n,<span class="tok-number">2</span>)%<span class="tok-number">2000</span>][<span class="tok-method">draw</span>(n,<span class="tok-number">1</span>)%<span class="tok-number">8</span>];
+        <span class="tok-keyword">let</span> fine = (n&amp;<span class="tok-number">1</span>) == <span class="tok-number">0</span>;
+        <span class="tok-keyword">let</span> name = <span class="tok-keyword">if</span> fine { <span class="tok-string">&quot;micros&quot;</span> } <span class="tok-keyword">else</span> { <span class="tok-string">&quot;millis&quot;</span> };
+        <span class="tok-keyword">let</span> code = <span class="tok-keyword">f</span><span class="tok-string">&quot;host fn </span><span class="tok-keyword">{</span>name<span class="tok-keyword">}</span><span class="tok-string">() -&gt; u16; fn setup() &quot;</span> + <span class="tok-string">&quot;{ let value = &quot;</span> + name +
+            <span class="tok-string">&quot;(); } fn cycle() {}&quot;</span>;
+        <span class="tok-keyword">let</span> program = a.<a class="code-ref" href="../../../../module-arduino.html#arduino.compile" title="Compile one board source string into an arduino.Program with raw flash bytes and SRAM usage." tabindex="-1"><span class="tok-method">compile</span></a>(board,code)?;
+        <span class="tok-keyword">let</span> mega = board == a.<span class="tok-type">Board</span>::<span class="tok-type">Mega2560</span>;
+        <span class="tok-keyword">let</span> slots = <span class="tok-keyword">if</span> mega { <span class="tok-number">57</span> } <span class="tok-keyword">else</span> { <span class="tok-number">26</span> };
+        <span class="tok-keyword">let</span> compare = <span class="tok-keyword">if</span> mega { <span class="tok-number">17</span> } <span class="tok-keyword">else</span> { <span class="tok-number">11</span> };
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal."><span class="tok-method">equal</span></a>(program.stack,<span class="tok-keyword">if</span> mega { <span class="tok-number">9</span> } <span class="tok-keyword">else</span> { <span class="tok-number">7</span> });
+        test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(buf.<a class="code-ref" href="../../../../module-bytes.html#bytes.len" title="Return the number of octets in the buffer." tabindex="-1"><span class="tok-method">len</span></a>(program.flash) &gt; <span class="tok-number">4</span>*slots,<span class="tok-string">&quot;short interrupt table&quot;</span>);
+        <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">1</span>..slots {
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">avr_word</span>(program.flash,i*<span class="tok-number">2</span>),<span class="tok-number">0x940c</span>);
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">avr_word</span>(program.flash,i*<span class="tok-number">2</span>+<span class="tok-number">1</span>),<span class="tok-number">2</span>*(<span class="tok-keyword">if</span> i == compare { slots } <span class="tok-keyword">else</span> { i }));
+        }
+        <span class="tok-keyword">for</span> interrupt <span class="tok-keyword">in</span> [<span class="tok-number">false</span>,<span class="tok-number">true</span>] {
+            <span class="tok-keyword">let</span> input = <span class="tok-type">AvrInputs</span>(<span class="tok-number">0</span>,<span class="tok-number">0</span>,now,ticks,interrupt);
+            <span class="tok-keyword">let</span> stamp = now+(<span class="tok-keyword">if</span> interrupt { <span class="tok-number">1</span> } <span class="tok-keyword">else</span> { <span class="tok-number">0</span> });
+            <span class="tok-keyword">let</span> subtick = <span class="tok-keyword">if</span> ticks &gt; <span class="tok-number">1999</span> { <span class="tok-number">999</span> } <span class="tok-keyword">else</span> { ticks/<span class="tok-number">2</span> };
+            <span class="tok-keyword">let</span> expected = <span class="tok-keyword">if</span> fine { stamp*<span class="tok-number">1000</span>+subtick } <span class="tok-keyword">else</span> { stamp };
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">avr_result</span>(program,input,<span class="tok-number">true</span>,<span class="tok-number">false</span>)?,(expected&amp;<span class="tok-number">65535</span>,<span class="tok-number">0</span>));
+        }
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+    })
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">test_avr_poll_flags</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-method">trials</span>(|n| {
+        <span class="tok-keyword">let</span> source = <span class="tok-string">&quot;host fn serial_poll() -&gt; u16; fn setup() { let value = serial_poll(); } fn cycle() {}&quot;</span>;
+        <span class="tok-keyword">let</span> program = a.<a class="code-ref" href="../../../../module-arduino.html#arduino.compile" title="Compile one board source string into an arduino.Program with raw flash bytes and SRAM usage." tabindex="-1"><span class="tok-method">compile</span></a>(<span class="tok-method">avr_board</span>(n),source)?;
+        <span class="tok-keyword">let</span> octet = n&amp;<span class="tok-number">255</span>;
+        <span class="tok-keyword">let</span> status = <span class="tok-method">draw</span>(n,<span class="tok-number">1</span>)&amp;<span class="tok-number">127</span>;
+        <span class="tok-keyword">let</span> flags = (status&gt;&gt;<span class="tok-number">2</span>)&amp;<span class="tok-number">7</span>;
+        <span class="tok-keyword">for</span> ready <span class="tok-keyword">in</span> [<span class="tok-number">false</span>,<span class="tok-number">true</span>] {
+            <span class="tok-keyword">let</span> bits = <span class="tok-keyword">if</span> ready { <span class="tok-number">128</span>+status } <span class="tok-keyword">else</span> { status };
+            <span class="tok-keyword">let</span> expected = <span class="tok-keyword">if</span> ready { <span class="tok-number">256</span>*flags+octet } <span class="tok-keyword">else</span> { <span class="tok-number">65535</span> };
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">avr_result</span>(program,<span class="tok-type">AvrInputs</span>(bits,octet,<span class="tok-number">0</span>,<span class="tok-number">0</span>,<span class="tok-number">false</span>),<span class="tok-number">false</span>,<span class="tok-number">false</span>)?,(expected,<span class="tok-number">0</span>));
+        }
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+    })
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">test_avr_masks_and_logic</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-method">trials</span>(|n| {
+        <span class="tok-keyword">let</span> board = <span class="tok-method">avr_board</span>(n);
+        <span class="tok-keyword">let</span> x = n&amp;<span class="tok-number">65535</span>;
+        <span class="tok-keyword">let</span> y = <span class="tok-keyword">if</span> n%<span class="tok-number">7</span> == <span class="tok-number">0</span> { x } <span class="tok-keyword">else</span> { <span class="tok-method">draw</span>(n,<span class="tok-number">1</span>)&amp;<span class="tok-number">65535</span> };
+        <span class="tok-keyword">let</span> z = <span class="tok-method">draw</span>(n,<span class="tok-number">2</span>)&amp;<span class="tok-number">65535</span>;
+        <span class="tok-keyword">let</span> mask = <span class="tok-keyword">f</span><span class="tok-string">&quot;(</span><span class="tok-keyword">{</span>x<span class="tok-keyword">}</span><span class="tok-string">u16 &amp; </span><span class="tok-keyword">{</span>y<span class="tok-keyword">}</span><span class="tok-string">u16) | </span><span class="tok-keyword">{</span>z<span class="tok-keyword">}</span><span class="tok-string">u16&quot;</span>;
+        <span class="tok-keyword">let</span> logic = <span class="tok-keyword">f</span><span class="tok-string">&quot;</span><span class="tok-keyword">{</span>x<span class="tok-keyword">}</span><span class="tok-string">u16 == </span><span class="tok-keyword">{</span>y<span class="tok-keyword">}</span><span class="tok-string">u16 || </span><span class="tok-keyword">{</span>x<span class="tok-keyword">}</span><span class="tok-string">u16 &lt; </span><span class="tok-keyword">{</span>y<span class="tok-keyword">}</span><span class="tok-string">u16 &amp;&amp; </span><span class="tok-keyword">{</span>z<span class="tok-keyword">}</span><span class="tok-string">u16 != 0u16&quot;</span>;
+        <span class="tok-keyword">let</span> answer = <span class="tok-keyword">if</span> x == y || (x &lt; y &amp;&amp; z != <span class="tok-number">0</span>) { <span class="tok-number">1</span> } <span class="tok-keyword">else</span> { <span class="tok-number">0</span> };
+        <span class="tok-keyword">let</span> start = <span class="tok-string">&quot;fn setup() { let value = &quot;</span>;
+        <span class="tok-keyword">let</span> end = <span class="tok-string">&quot;; } fn cycle() {}&quot;</span>;
+        <span class="tok-keyword">let</span> inverse = <span class="tok-keyword">f</span><span class="tok-string">&quot;~(</span><span class="tok-keyword">{</span>x<span class="tok-keyword">}</span><span class="tok-string">u16 | </span><span class="tok-keyword">{</span>y<span class="tok-keyword">}</span><span class="tok-string">u16)&quot;</span>;
+        <span class="tok-keyword">for</span> (expression,expected) <span class="tok-keyword">in</span> [(mask,(x&amp;y)|z),(logic,answer),(inverse,<span class="tok-number">65535</span>-(x|y))] {
+            <span class="tok-keyword">let</span> program = a.<a class="code-ref" href="../../../../module-arduino.html#arduino.compile" title="Compile one board source string into an arduino.Program with raw flash bytes and SRAM usage." tabindex="-1"><span class="tok-method">compile</span></a>(board,start+expression+end)?;
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">avr_result</span>(program,<span class="tok-type">AvrInputs</span>(<span class="tok-number">0</span>,<span class="tok-number">0</span>,<span class="tok-number">0</span>,<span class="tok-number">0</span>,<span class="tok-number">false</span>),<span class="tok-number">false</span>,<span class="tok-number">false</span>)?,(expected,<span class="tok-number">0</span>));
+        }
+        <span class="tok-comment">// The right operand would halt on division by zero. Its code</span>
+        <span class="tok-comment">// must be skipped on both short-circuit paths.</span>
+        <span class="tok-keyword">let</span> zero = <span class="tok-string">&quot;1u16 / 0u16 == 1u16&quot;</span>;
+        <span class="tok-keyword">let</span> check = <span class="tok-keyword">if</span> x%<span class="tok-number">2</span> == <span class="tok-number">0</span> { <span class="tok-string">&quot;true || &quot;</span> } <span class="tok-keyword">else</span> { <span class="tok-string">&quot;false &amp;&amp; &quot;</span> };
+        <span class="tok-keyword">let</span> skipped = a.<a class="code-ref" href="../../../../module-arduino.html#arduino.compile" title="Compile one board source string into an arduino.Program with raw flash bytes and SRAM usage." tabindex="-1"><span class="tok-method">compile</span></a>(board,start+check+zero+end)?;
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">avr_result</span>(skipped,<span class="tok-type">AvrInputs</span>(<span class="tok-number">0</span>,<span class="tok-number">0</span>,<span class="tok-number">0</span>,<span class="tok-number">0</span>,<span class="tok-number">false</span>),<span class="tok-number">false</span>,<span class="tok-number">false</span>)?,
+                   (<span class="tok-keyword">if</span> x%<span class="tok-number">2</span> == <span class="tok-number">0</span> { <span class="tok-number">1</span> } <span class="tok-keyword">else</span> { <span class="tok-number">0</span> },<span class="tok-number">0</span>));
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+    })
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">test_avr_interrupt_writes</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> header = <span class="tok-string">&quot;host fn millis() -&gt; u16; host fn eeprom_update(int at,u16 value); &quot;</span> +
+        <span class="tok-string">&quot;host fn delay_ms(u16 n); host fn spi_begin(int hz,int mode); fn setup() { &quot;</span>;
+    <span class="tok-keyword">let</span> end = <span class="tok-string">&quot;} fn cycle() {}&quot;</span>;
+    <span class="tok-method">trials</span>(|n| {
+        <span class="tok-keyword">let</span> board = <span class="tok-method">avr_board</span>(n);
+        <span class="tok-keyword">let</span> at = <span class="tok-method">draw</span>(n,<span class="tok-number">1</span>)%a.<a class="code-ref" href="../../../../module-arduino.html#arduino.profile" title="Select a classic 16 MHz AVR model." tabindex="-1"><span class="tok-method">profile</span></a>(board).eeprom;
+        <span class="tok-keyword">let</span> task = <span class="tok-keyword">f</span><span class="tok-string">&quot;delay_ms(</span><span class="tok-keyword">{</span>n&amp;<span class="tok-number">65535</span><span class="tok-keyword">}</span><span class="tok-string">u16); eeprom_update(</span><span class="tok-keyword">{</span>at<span class="tok-keyword">}</span><span class="tok-string">,</span><span class="tok-keyword">{</span>n&amp;<span class="tok-number">255</span><span class="tok-keyword">}</span><span class="tok-string">u16);&quot;</span>;
+        <span class="tok-keyword">let</span> <span class="tok-type">image</span> = a.<a class="code-ref" href="../../../../module-arduino.html#arduino.compile" title="Compile one board source string into an arduino.Program with raw flash bytes and SRAM usage." tabindex="-1"><span class="tok-method">compile</span></a>(board,header+task+end)?;
+        <span class="tok-comment">// Save SREG, disable interrupts, set EEMPE and EEPE in the</span>
+        <span class="tok-comment">// protected interval, then restore the previous SREG value.</span>
+        test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(buf.<a class="code-ref" href="../../../../module-bytes.html#bytes.contains_window" title="Search for the exact needle in overlapping windows of the specified width."><span class="tok-method">contains_window</span></a>(<span class="tok-type">image</span>.flash,<span class="tok-number">10</span>,hex<span class="tok-string">&quot;0fb7f894fa9af99a0fbf&quot;</span>),<span class="tok-string">&quot;unprotected EEPROM write&quot;</span>);
+        test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(buf.<a class="code-ref" href="../../../../module-bytes.html#bytes.contains_window" title="Search for the exact needle in overlapping windows of the specified width." tabindex="-1"><span class="tok-method">contains_window</span></a>(<span class="tok-type">image</span>.flash,<span class="tok-number">4</span>,hex<span class="tok-string">&quot;3197f1f7&quot;</span>),<span class="tok-string">&quot;delay counter loop&quot;</span>);
+        <span class="tok-keyword">let</span> unsupported = (<span class="tok-number">125000</span>&lt;&lt;(n%<span class="tok-number">7</span>))+<span class="tok-number">1</span>;
+        <span class="tok-keyword">let</span> bad = header+<span class="tok-keyword">f</span><span class="tok-string">&quot;spi_begin(</span><span class="tok-keyword">{</span>unsupported<span class="tok-keyword">}</span><span class="tok-string">,0);&quot;</span>+end;
+        test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(<a class="code-ref" href="../../../../module-core.html#is_err" title="Test whether a result contains an error." tabindex="-1"><span class="tok-method">is_err</span></a>(a.<a class="code-ref" href="../../../../module-arduino.html#arduino.compile" title="Compile one board source string into an arduino.Program with raw flash bytes and SRAM usage." tabindex="-1"><span class="tok-method">compile</span></a>(board,bad)),<span class="tok-string">&quot;rounded unsupported SPI clock&quot;</span>);
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+    })
+}
+
+<span class="tok-comment">// Execute branch trees independently of the board compiler, including</span>
+<span class="tok-comment">// a guard which must restore a checked arithmetic result on failure.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">test_avr_pattern_values</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-method">trials</span>(|n| {
+        <span class="tok-keyword">let</span> board = <span class="tok-method">avr_board</span>(n);
+        <span class="tok-keyword">let</span> cut = <span class="tok-number">1</span> + <span class="tok-method">draw</span>(n,<span class="tok-number">0</span>)%<span class="tok-number">65534</span>;
+        <span class="tok-keyword">let</span> checks = [<span class="tok-number">0</span>,<span class="tok-number">1</span>,<span class="tok-number">255</span>,<span class="tok-number">256</span>,<span class="tok-number">65535</span>,cut-<span class="tok-number">1</span>,cut,cut+<span class="tok-number">1</span>,<span class="tok-method">draw</span>(n,<span class="tok-number">1</span>)&amp;<span class="tok-number">65535</span>];
+        <span class="tok-keyword">let</span> x = checks[<span class="tok-method">draw</span>(n,<span class="tok-number">2</span>)%<a class="code-ref" href="../../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(checks)];
+        <span class="tok-keyword">let</span> pass = <span class="tok-method">draw</span>(n,<span class="tok-number">3</span>)%<span class="tok-number">2</span> == <span class="tok-number">1</span>;
+        <span class="tok-keyword">let</span> prefix = <span class="tok-string">&quot;use std math as m; fn setup() { let value = &quot;</span>;
+        <span class="tok-keyword">let</span> suffix = <span class="tok-string">&quot;; } fn cycle() {}&quot;</span>;
+        <span class="tok-keyword">let</span> left = <span class="tok-keyword">f</span><span class="tok-string">&quot;0u16..</span><span class="tok-keyword">{</span>cut<span class="tok-keyword">}</span><span class="tok-string">u16&quot;</span>;
+        <span class="tok-keyword">let</span> right = <span class="tok-keyword">f</span><span class="tok-string">&quot;</span><span class="tok-keyword">{</span>cut<span class="tok-keyword">}</span><span class="tok-string">u16..=65535u16&quot;</span>;
+        <span class="tok-keyword">let</span> band = <span class="tok-keyword">f</span><span class="tok-string">&quot;match </span><span class="tok-keyword">{</span>x<span class="tok-keyword">}</span><span class="tok-string">u16 &quot;</span> + <span class="tok-string">&quot;{ 0u16 | 65535u16 if &quot;</span> + <span class="tok-keyword">f</span><span class="tok-string">&quot;</span><span class="tok-keyword">{</span>pass<span class="tok-keyword">}</span><span class="tok-string">&quot;</span> +
+            <span class="tok-string">&quot; { 19u16 } &quot;</span> + right + <span class="tok-string">&quot; { 23u16 } &quot;</span> + left + <span class="tok-string">&quot; { 29u16 } }&quot;</span>;
+        <span class="tok-keyword">let</span> which = <span class="tok-keyword">if</span> (x == <span class="tok-number">0</span> || x == <span class="tok-number">65535</span>) &amp;&amp; pass { <span class="tok-number">19</span> } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> x &gt;= cut { <span class="tok-number">23</span> } <span class="tok-keyword">else</span> { <span class="tok-number">29</span> };
+        <span class="tok-keyword">let</span> <span class="tok-type">option</span> = <span class="tok-keyword">f</span><span class="tok-string">&quot;m.checked_sub(</span><span class="tok-keyword">{</span>x<span class="tok-keyword">}</span><span class="tok-string">u16,</span><span class="tok-keyword">{</span>cut<span class="tok-keyword">}</span><span class="tok-string">u16)&quot;</span>;
+        <span class="tok-keyword">let</span> check = <span class="tok-string">&quot;match &quot;</span> + <span class="tok-type">option</span> + <span class="tok-string">&quot; { some(_) if &quot;</span> + <span class="tok-keyword">f</span><span class="tok-string">&quot;</span><span class="tok-keyword">{</span>x<span class="tok-keyword">}</span><span class="tok-string">u16 == </span><span class="tok-keyword">{</span>cut<span class="tok-keyword">}</span><span class="tok-string">u16&quot;</span> +
+            <span class="tok-string">&quot; { 31u16 } some(_) { 37u16 } none() { 41u16 } }&quot;</span>;
+        <span class="tok-keyword">let</span> flag = <span class="tok-keyword">if</span> x == cut { <span class="tok-number">31</span> } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> x &gt; cut { <span class="tok-number">37</span> } <span class="tok-keyword">else</span> { <span class="tok-number">41</span> };
+        <span class="tok-keyword">let</span> chain = <span class="tok-string">&quot;if let some(_) = &quot;</span> + <span class="tok-type">option</span> + <span class="tok-string">&quot; &amp;&amp; &quot;</span> + <span class="tok-keyword">f</span><span class="tok-string">&quot;</span><span class="tok-keyword">{</span>x<span class="tok-keyword">}</span><span class="tok-string">u16 &gt; </span><span class="tok-keyword">{</span>cut<span class="tok-keyword">}</span><span class="tok-string">u16&quot;</span> +
+            <span class="tok-string">&quot; { 43u16 } else if let none() = &quot;</span> + <span class="tok-type">option</span> + <span class="tok-string">&quot; { 47u16 } else { 53u16 }&quot;</span>;
+        <span class="tok-keyword">let</span> branch = <span class="tok-keyword">if</span> x &gt; cut { <span class="tok-number">43</span> } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> x &lt; cut { <span class="tok-number">47</span> } <span class="tok-keyword">else</span> { <span class="tok-number">53</span> };
+        <span class="tok-keyword">for</span> (code,expected) <span class="tok-keyword">in</span> [(band,which),(check,flag),(chain,branch)] {
+            <span class="tok-keyword">let</span> program = a.<a class="code-ref" href="../../../../module-arduino.html#arduino.compile" title="Compile one board source string into an arduino.Program with raw flash bytes and SRAM usage." tabindex="-1"><span class="tok-method">compile</span></a>(board,prefix+code+suffix)?;
+            <span class="tok-keyword">let</span> got = <span class="tok-method">avr_result</span>(program,<span class="tok-type">AvrInputs</span>(<span class="tok-number">0</span>,<span class="tok-number">0</span>,<span class="tok-number">0</span>,<span class="tok-number">0</span>,<span class="tok-number">false</span>),<span class="tok-number">false</span>,<span class="tok-number">false</span>)?;
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(got,(expected,<span class="tok-number">0</span>));
+        }
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+    })
+}
+
+<span class="tok-comment">// A failed let pattern must leave setup before the first SRAM store.</span>
+<span class="tok-comment">// A match must skip the early return and store the full 16-bit value.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">test_avr_let_else_paths</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> start = <span class="tok-string">&quot;use std math as m; fn setup() { &quot;</span>;
+    <span class="tok-keyword">let</span> end = <span class="tok-string">&quot; } fn cycle() {}&quot;</span>;
+    <span class="tok-keyword">let</span> exit = <span class="tok-string">&quot; else { return; }; &quot;</span>;
+    <span class="tok-keyword">let</span> inputs = <span class="tok-type">AvrInputs</span>(<span class="tok-number">0</span>,<span class="tok-number">0</span>,<span class="tok-number">0</span>,<span class="tok-number">0</span>,<span class="tok-number">false</span>);
+    <span class="tok-method">trials</span>(|n| {
+        <span class="tok-keyword">let</span> board = <span class="tok-method">avr_board</span>(n);
+        <span class="tok-keyword">let</span> limit = <span class="tok-number">1</span>+<span class="tok-method">draw</span>(n,<span class="tok-number">0</span>)%<span class="tok-number">65534</span>;
+        <span class="tok-keyword">let</span> x = [<span class="tok-number">0</span>,<span class="tok-number">1</span>,limit-<span class="tok-number">1</span>,limit,limit+<span class="tok-number">1</span>,<span class="tok-number">65535</span>,<span class="tok-method">draw</span>(n,<span class="tok-number">1</span>)&amp;<span class="tok-number">65535</span>][n%<span class="tok-number">7</span>];
+        <span class="tok-keyword">let</span> difference = <span class="tok-keyword">f</span><span class="tok-string">&quot;m.checked_sub(</span><span class="tok-keyword">{</span>x<span class="tok-keyword">}</span><span class="tok-string">u16,</span><span class="tok-keyword">{</span>limit<span class="tok-keyword">}</span><span class="tok-string">u16)&quot;</span>;
+        <span class="tok-keyword">let</span> value = <span class="tok-keyword">f</span><span class="tok-string">&quot;let result = </span><span class="tok-keyword">{</span>x<span class="tok-keyword">}</span><span class="tok-string">u16;&quot;</span>;
+        <span class="tok-keyword">let</span> bound = <span class="tok-string">&quot;let some(k) = &quot;</span>+difference;
+        <span class="tok-keyword">let</span> missing = <span class="tok-string">&quot;let none() = &quot;</span>+difference;
+        <span class="tok-keyword">let</span> range = <span class="tok-keyword">f</span><span class="tok-string">&quot;let 1u16..=</span><span class="tok-keyword">{</span>limit<span class="tok-keyword">}</span><span class="tok-string">u16 = </span><span class="tok-keyword">{</span>x<span class="tok-keyword">}</span><span class="tok-string">u16&quot;</span>;
+        <span class="tok-keyword">let</span> hit = x &gt;= limit;
+        <span class="tok-keyword">let</span> delta = <span class="tok-keyword">if</span> hit { x-limit } <span class="tok-keyword">else</span> { <span class="tok-number">0</span> };
+        <span class="tok-keyword">for</span> (body,skip,want) <span class="tok-keyword">in</span> [
+            (bound+exit,!hit,delta),
+            (missing+exit+value,hit,<span class="tok-keyword">if</span> hit { <span class="tok-number">0</span> } <span class="tok-keyword">else</span> { x }),
+            (range+exit+value,x == <span class="tok-number">0</span> || x &gt; limit,<span class="tok-keyword">if</span> x &lt;= limit { x } <span class="tok-keyword">else</span> { <span class="tok-number">0</span> })
+        ] {
+            <span class="tok-keyword">let</span> program = a.<a class="code-ref" href="../../../../module-arduino.html#arduino.compile" title="Compile one board source string into an arduino.Program with raw flash bytes and SRAM usage." tabindex="-1"><span class="tok-method">compile</span></a>(board,start+body+end)?;
+            <span class="tok-keyword">let</span> <span class="tok-type">result</span> = <span class="tok-method">avr_execution</span>(program,inputs,<span class="tok-number">false</span>,<span class="tok-number">false</span>,skip)?;
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-type">result</span>,(want,<span class="tok-number">0</span>));
+        }
+        <span class="tok-keyword">let</span> malformed = [<span class="tok-string">&quot;;&quot;</span>, <span class="tok-string">&quot; else {};&quot;</span>, <span class="tok-string">&quot; else { if true { return; } };&quot;</span>,
+                         <span class="tok-string">&quot; else { let v = k; return; };&quot;</span>, <span class="tok-string">&quot; else { break; };&quot;</span>,
+                         <span class="tok-string">&quot; else { continue; };&quot;</span>, <span class="tok-string">&quot; else { return; }&quot;</span>];
+        <span class="tok-keyword">let</span> bad = bound+malformed[n%<a class="code-ref" href="../../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(malformed)];
+        test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(<a class="code-ref" href="../../../../module-core.html#is_err" title="Test whether a result contains an error." tabindex="-1"><span class="tok-method">is_err</span></a>(a.<a class="code-ref" href="../../../../module-arduino.html#arduino.compile" title="Compile one board source string into an arduino.Program with raw flash bytes and SRAM usage." tabindex="-1"><span class="tok-method">compile</span></a>(board,start+bad+end)),<span class="tok-string">&quot;invalid let else control flow&quot;</span>);
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+    })
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">test_avr_pattern_errors</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> begin = <span class="tok-string">&quot;fn cycle() {} fn setup() { let a = array[7u16]; let p = array_get(a,0); &quot;</span>;
+    <span class="tok-keyword">for</span> body <span class="tok-keyword">in</span> [
+        <span class="tok-string">&quot;if let some(k) = p { k += 1u16; }&quot;</span>,
+        <span class="tok-string">&quot;if let some(k) = p {} else { let v = k; }&quot;</span>,
+        <span class="tok-string">&quot;if let some(k) = p &amp;&amp; let some(k) = p {}&quot;</span>,
+        <span class="tok-string">&quot;if let some(k) = p || true {}&quot;</span>,
+        <span class="tok-string">&quot;if let some(k) = p &amp;&amp; {}&quot;</span>,
+        <span class="tok-string">&quot;while let some(k) = p {} let v = k;&quot;</span>,
+        <span class="tok-string">&quot;let some(k) = p else { let v = k; return; };&quot;</span>,
+        <span class="tok-string">&quot;let some(k) = p else { if false { return; } };&quot;</span>,
+        <span class="tok-string">&quot;let 0u16..2u16 = 1u16 else { break; };&quot;</span>,
+        <span class="tok-string">&quot;let some(k) = p;&quot;</span>,
+        <span class="tok-string">&quot;let v = if true { 1u16 };&quot;</span>,
+        <span class="tok-string">&quot;let v = if true { true } else { 1u16 };&quot;</span>,
+        <span class="tok-string">&quot;let v = match p { some(k) { k } none() { false } };&quot;</span>,
+        <span class="tok-string">&quot;match p { some(k) if k == 0u16 {} none() {} }&quot;</span>,
+        <span class="tok-string">&quot;match p { some(a) {} none() {} }&quot;</span>,
+        <span class="tok-string">&quot;match p { none(k) {} _ {} }&quot;</span>,
+        <span class="tok-string">&quot;match p { some() {} _ {} }&quot;</span>,
+        <span class="tok-string">&quot;match p { true {} false {} }&quot;</span>,
+        <span class="tok-string">&quot;match true { true {} _ if false {} }&quot;</span>,
+        <span class="tok-string">&quot;match true { true {} true {} false {} }&quot;</span>,
+        <span class="tok-string">&quot;match true { _ {} false {} }&quot;</span>,
+        <span class="tok-string">&quot;match true { true if 1u16 {} _ {} }&quot;</span>,
+        <span class="tok-string">&quot;match 0u16 { 0 {} _ {} }&quot;</span>,
+        <span class="tok-string">&quot;match 0u16 { 5u16..2u16 {} _ {} }&quot;</span>,
+        <span class="tok-string">&quot;match 0u16 { 3u16..3u16 {} _ {} }&quot;</span>,
+        <span class="tok-string">&quot;match 0u16 { 0u16..255u16 {} 256u16..=65535u16 {} }&quot;</span>,
+        <span class="tok-string">&quot;match 0u16 { 0u16..5u16 {} 5u16..10u16 {} 1u16..8u16 {} _ {} }&quot;</span>,
+        <span class="tok-string">&quot;match 1u16 { 1u16 {} 0x1u16 {} _ {} }&quot;</span>,
+        <span class="tok-string">&quot;match 1u16 { 1u16 | {} _ {} }&quot;</span>,
+        <span class="tok-string">&quot;match 1u16 { _ | 1u16 {} _ {} }&quot;</span>,
+        <span class="tok-string">&quot;match 1 { 0..=65535 {} }&quot;</span>,
+        <span class="tok-string">&quot;match 1 { 65536 {} _ {} }&quot;</span>,
+        <span class="tok-string">&quot;match 1u16 {}&quot;</span>,
+        <span class="tok-string">&quot;match 1u16 { _ { continue; } }&quot;</span>,
+        <span class="tok-string">&quot;match 1u16 { _ { return; } } let v = 1u16;&quot;</span>
+    ] {
+        <span class="tok-keyword">if</span> <a class="code-ref" href="../../../../module-core.html#is_ok" title="Test whether a result succeeded."><span class="tok-method">is_ok</span></a>(a.<a class="code-ref" href="../../../../module-arduino.html#arduino.compile" title="Compile one board source string into an arduino.Program with raw flash bytes and SRAM usage." tabindex="-1"><span class="tok-method">compile</span></a>(a.<span class="tok-type">Board</span>::<span class="tok-type">Uno</span>,begin+body+<span class="tok-string">&quot; }&quot;</span>)) { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-keyword">f</span><span class="tok-string">&quot;accepted </span><span class="tok-keyword">{</span>body<span class="tok-keyword">}</span><span class="tok-string">&quot;</span>); }
+    }
+    <span class="tok-keyword">let</span> incomplete = <span class="tok-string">&quot;fn f(bool b) -&gt; u16 { if b { 1u16 } } fn setup() {} fn cycle() {}&quot;</span>;
+    test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(<a class="code-ref" href="../../../../module-core.html#is_err" title="Test whether a result contains an error." tabindex="-1"><span class="tok-method">is_err</span></a>(a.<a class="code-ref" href="../../../../module-arduino.html#arduino.compile" title="Compile one board source string into an arduino.Program with raw flash bytes and SRAM usage." tabindex="-1"><span class="tok-method">compile</span></a>(a.<span class="tok-type">Board</span>::<span class="tok-type">Uno</span>,incomplete)),<span class="tok-string">&quot;missing else on a return path&quot;</span>);
+    <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">test_avr_pattern_storage</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">for</span> board <span class="tok-keyword">in</span> [a.<span class="tok-type">Board</span>::<span class="tok-type">Uno</span>,a.<span class="tok-type">Board</span>::<span class="tok-type">Nano</span>,a.<span class="tok-type">Board</span>::<span class="tok-type">Duemilanove168</span>,a.<span class="tok-type">Board</span>::<span class="tok-type">Mega2560</span>] {
+        <span class="tok-keyword">let</span> ret = <span class="tok-keyword">if</span> board == a.<span class="tok-type">Board</span>::<span class="tok-type">Mega2560</span> { <span class="tok-number">3</span> } <span class="tok-keyword">else</span> { <span class="tok-number">2</span> };
+        <span class="tok-keyword">let</span> head = <span class="tok-string">&quot;use std math; fn cycle() {} fn setup() { &quot;</span>;
+        <span class="tok-keyword">let</span> cases = <span class="tok-string">&quot;match math.checked_add(0u16,2u16) { some(v) if v &gt; 0u16 {} _ {} } }&quot;</span>;
+        <span class="tok-keyword">let</span> program = a.<a class="code-ref" href="../../../../module-arduino.html#arduino.compile" title="Compile one board source string into an arduino.Program with raw flash bytes and SRAM usage." tabindex="-1"><span class="tok-method">compile</span></a>(board,head+cases)?;
+        <span class="tok-comment">// A bound payload occupies two bytes. The guard saves three</span>
+        <span class="tok-comment">// bytes before evaluating the two-byte left operand of &gt;.</span>
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(program.static_ram,<span class="tok-number">2</span>);
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(program.stack,ret+<span class="tok-number">5</span>);
+        <span class="tok-keyword">let</span> count = (a.<a class="code-ref" href="../../../../module-arduino.html#arduino.profile" title="Select a classic 16 MHz AVR model." tabindex="-1"><span class="tok-method">profile</span></a>(board).ram-program.stack-<span class="tok-number">2</span>)/<span class="tok-number">2</span>;
+        <span class="tok-keyword">let</span> fill = head + <span class="tok-string">&quot;let samples = array[false; &quot;</span>;
+        <span class="tok-keyword">let</span> end = <span class="tok-string">&quot;]; &quot;</span> + cases;
+        test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(<a class="code-ref" href="../../../../module-core.html#is_ok" title="Test whether a result succeeded." tabindex="-1"><span class="tok-method">is_ok</span></a>(a.<a class="code-ref" href="../../../../module-arduino.html#arduino.compile" title="Compile one board source string into an arduino.Program with raw flash bytes and SRAM usage." tabindex="-1"><span class="tok-method">compile</span></a>(board,fill+<a class="code-ref" href="../../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding."><span class="tok-method">int_text</span></a>(count)+end)),<span class="tok-string">&quot;exact guard budget&quot;</span>);
+        test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(<a class="code-ref" href="../../../../module-core.html#is_err" title="Test whether a result contains an error." tabindex="-1"><span class="tok-method">is_err</span></a>(a.<a class="code-ref" href="../../../../module-arduino.html#arduino.compile" title="Compile one board source string into an arduino.Program with raw flash bytes and SRAM usage." tabindex="-1"><span class="tok-method">compile</span></a>(board,fill+<a class="code-ref" href="../../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding." tabindex="-1"><span class="tok-method">int_text</span></a>(count+<span class="tok-number">1</span>)+end)),<span class="tok-string">&quot;guard exceeded SRAM&quot;</span>);
+    }
+    <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">avr_expected_words</span>(<span class="tok-keyword">mut</span> <span class="tok-type">list</span>&lt;(<span class="tok-type">int</span>,<span class="tok-type">int</span>)&gt; writes, <span class="tok-type">int</span> at, <span class="tok-type">list</span>&lt;<span class="tok-type">int</span>&gt; values) -&gt; <span class="tok-type">list</span>&lt;(<span class="tok-type">int</span>,<span class="tok-type">int</span>)&gt; {
+    <span class="tok-keyword">for</span> i, value <span class="tok-keyword">in</span> values {
+        <a class="code-ref" href="../../../../module-core.html#push" title="Add one element at the end of a mutable list."><span class="tok-method">push</span></a>(writes,(at+<span class="tok-number">2</span>*i,value&amp;<span class="tok-number">255</span>));
+        <a class="code-ref" href="../../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(writes,(at+<span class="tok-number">2</span>*i+<span class="tok-number">1</span>,value&gt;&gt;<span class="tok-number">8</span>));
+    }
+    writes
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">test_avr_record_copies</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-method">trials</span>(|n| {
+        <span class="tok-keyword">let</span> count = n%<span class="tok-number">8</span>;
+        <span class="tok-keyword">let</span> x = n&amp;<span class="tok-number">65535</span>;
+        <span class="tok-keyword">let</span> y = x ^ (<span class="tok-number">1</span> &lt;&lt; (<span class="tok-method">draw</span>(n,<span class="tok-number">0</span>)%<span class="tok-number">16</span>));
+        <span class="tok-keyword">let</span> fill = <span class="tok-method">draw</span>(n,<span class="tok-number">1</span>)&amp;<span class="tok-number">65535</span>;
+        <span class="tok-keyword">let</span> choose = <span class="tok-method">draw</span>(n,<span class="tok-number">2</span>)%<span class="tok-number">2</span>==<span class="tok-number">1</span>;
+        <span class="tok-keyword">let</span> head = <span class="tok-keyword">f</span><span class="tok-string">&quot;copy struct Frame(u16 a, u16 b, array&lt;u16,</span><span class="tok-keyword">{</span>count<span class="tok-keyword">}</span><span class="tok-string">&gt; data, array&lt;bool,0&gt; empty); &quot;</span>;
+        <span class="tok-keyword">let</span> body = <span class="tok-string">&quot;fn setup() { let empty: array&lt;bool,0&gt; = array&lt;bool,0&gt;[]; &quot;</span>+
+            <span class="tok-keyword">f</span><span class="tok-string">&quot;let mut f: Frame = Frame(</span><span class="tok-keyword">{</span>x<span class="tok-keyword">}</span><span class="tok-string">u16,</span><span class="tok-keyword">{</span>y<span class="tok-keyword">}</span><span class="tok-string">u16,array[</span><span class="tok-keyword">{</span>fill<span class="tok-keyword">}</span><span class="tok-string">u16;</span><span class="tok-keyword">{</span>count<span class="tok-keyword">}</span><span class="tok-string">],empty); &quot;</span>+
+            <span class="tok-string">&quot;let saved = f; f = Frame(f.b,f.a,f.data,f.empty); &quot;</span>+
+            <span class="tok-string">&quot;let mut value = 0u16; match &quot;</span>+<span class="tok-keyword">f</span><span class="tok-string">&quot;</span><span class="tok-keyword">{</span>choose<span class="tok-keyword">}</span><span class="tok-string">&quot;</span>+
+            <span class="tok-string">&quot; { true { value = f.a; } false { value = f.b; } } f = saved; f = f; } fn cycle() {}&quot;</span>;
+        <span class="tok-keyword">let</span> program = a.<a class="code-ref" href="../../../../module-arduino.html#arduino.compile" title="Compile one board source string into an arduino.Program with raw flash bytes and SRAM usage." tabindex="-1"><span class="tok-method">compile</span></a>(<span class="tok-method">avr_board</span>(n),head+body)?;
+        <span class="tok-keyword">let</span> width = <span class="tok-number">2</span>*(<span class="tok-number">2</span>+count);
+        <span class="tok-comment">// The old record must stay readable while its two scalar fields</span>
+        <span class="tok-comment">// swap places. Keep the independent copy and temporary distinct.</span>
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> original = [x,y];
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> swapped = [y,x];
+        <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..count {
+            <a class="code-ref" href="../../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(original,fill);
+            <a class="code-ref" href="../../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(swapped,fill);
+        }
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> stores = <span class="tok-method">avr_expected_words</span>([],<span class="tok-number">0</span>,original);
+        stores = <span class="tok-method">avr_expected_words</span>(stores,width,original);
+        stores = <span class="tok-method">avr_expected_words</span>(stores,<span class="tok-number">2</span>*width,swapped);
+        stores = <span class="tok-method">avr_expected_words</span>(stores,<span class="tok-number">0</span>,swapped);
+        stores = <span class="tok-method">avr_expected_words</span>(stores,<span class="tok-number">3</span>*width,[<span class="tok-number">0</span>]);
+        stores = <span class="tok-method">avr_expected_words</span>(stores,<span class="tok-number">3</span>*width,[<span class="tok-keyword">if</span> choose { y } <span class="tok-keyword">else</span> { x }]);
+        stores = <span class="tok-method">avr_expected_words</span>(stores,<span class="tok-number">0</span>,original);
+        <span class="tok-keyword">let</span> (first,_) = <span class="tok-method">avr_run</span>(program,<span class="tok-type">AvrInputs</span>(<span class="tok-number">0</span>,<span class="tok-number">0</span>,<span class="tok-number">0</span>,<span class="tok-number">0</span>,<span class="tok-number">false</span>),<span class="tok-number">false</span>,<span class="tok-number">false</span>,<span class="tok-number">3</span>*width+<span class="tok-number">2</span>,stores,<span class="tok-number">0</span>)?;
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(first,x);
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+    })
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">test_avr_assignment_errors</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-method">trials</span>(|n| {
+        <span class="tok-keyword">let</span> board = <span class="tok-method">avr_board</span>(n);
+        <span class="tok-keyword">let</span> header = <span class="tok-string">&quot;copy struct Pair(u16 a,u16 b); copy struct Other(bool on); fn setup() {\n&quot;</span>;
+        <span class="tok-keyword">let</span> word = <a class="code-ref" href="../../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding." tabindex="-1"><span class="tok-method">int_text</span></a>(n&amp;<span class="tok-number">65535</span>)+<span class="tok-string">&quot;u16&quot;</span>;
+        <span class="tok-keyword">let</span> pair = <span class="tok-string">&quot;Pair(&quot;</span>+word+<span class="tok-string">&quot;,0u16)&quot;</span>;
+        <span class="tok-keyword">let</span> prefix = <span class="tok-string">&quot;let mut p = &quot;</span>+pair+<span class="tok-string">&quot;; &quot;</span>;
+        <span class="tok-keyword">let</span> cases = [
+            (<span class="tok-string">&quot;&quot;</span>,<span class="tok-string">&quot;match &quot;</span>+word+<span class="tok-string">&quot;;&quot;</span>,<span class="tok-string">&quot;expected match arms&quot;</span>),
+            (<span class="tok-string">&quot;loop &quot;</span>,<span class="tok-string">&quot;extra {}&quot;</span>,<span class="tok-string">&quot;expected &#39;{&#39; after loop&quot;</span>),
+            (<span class="tok-string">&quot;&quot;</span>,<span class="tok-string">&quot;return &quot;</span>+word+<span class="tok-string">&quot;;&quot;</span>,<span class="tok-string">&quot;expected return type unit&quot;</span>),
+            (<span class="tok-string">&quot;let v = &quot;</span>+word+<span class="tok-string">&quot;; let &quot;</span>,<span class="tok-string">&quot;v = false;&quot;</span>,<span class="tok-string">&quot;duplicate binding v&quot;</span>),
+            (<span class="tok-string">&quot;let v: &quot;</span>,<span class="tok-string">&quot;Other = &quot;</span>+pair+<span class="tok-string">&quot;;&quot;</span>,<span class="tok-string">&quot;record type mismatch&quot;</span>),
+            (<span class="tok-string">&quot;let &quot;</span>,<span class="tok-string">&quot;xs: array&lt;bool,1&gt; = array[&quot;</span>+word+<span class="tok-string">&quot;];&quot;</span>,<span class="tok-string">&quot;array type or length mismatch&quot;</span>),
+            (<span class="tok-string">&quot;let v: &quot;</span>,<span class="tok-string">&quot;bool = &quot;</span>+word+<span class="tok-string">&quot;;&quot;</span>,<span class="tok-string">&quot;binding type mismatch&quot;</span>),
+            (<span class="tok-string">&quot;let &quot;</span>,<span class="tok-string">&quot;ix = &quot;</span>+<a class="code-ref" href="../../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding." tabindex="-1"><span class="tok-method">int_text</span></a>(n&amp;<span class="tok-number">65535</span>)+<span class="tok-string">&quot;;&quot;</span>,<span class="tok-string">&quot;declare a bounded board index with &#39;: int&#39; or use a u16 suffix&quot;</span>),
+            (<span class="tok-string">&quot;&quot;</span>,<span class="tok-string">&quot;missing = &quot;</span>+word+<span class="tok-string">&quot;;&quot;</span>,<span class="tok-string">&quot;unknown variable missing&quot;</span>),
+            (prefix,<span class="tok-string">&quot;p += &quot;</span>+pair+<span class="tok-string">&quot;;&quot;</span>,<span class="tok-string">&quot;expected a record assignment&quot;</span>),
+            (prefix+<span class="tok-string">&quot;p = &quot;</span>,<span class="tok-string">&quot;Other(true);&quot;</span>,<span class="tok-string">&quot;expected Pair&quot;</span>),
+            (<span class="tok-string">&quot;let xs = &quot;</span>,<span class="tok-string">&quot;array&lt;u16,1&gt;[];&quot;</span>,<span class="tok-string">&quot;expected an empty array&quot;</span>),
+            (<span class="tok-string">&quot;let xs = array[&quot;</span>+word+<span class="tok-string">&quot;,&quot;</span>,<span class="tok-string">&quot;false];&quot;</span>,<span class="tok-string">&quot;expected matching u16, int or bool array elements&quot;</span>),
+            (<span class="tok-string">&quot;let xs = array[&quot;</span>+word+<span class="tok-string">&quot;]; let v = &quot;</span>,<span class="tok-string">&quot;array[array_get(xs,0);1];&quot;</span>,<span class="tok-string">&quot;expected an array of u16, int or bool&quot;</span>),
+            (<span class="tok-string">&quot;let v = Pair(&quot;</span>,<span class="tok-string">&quot;false,&quot;</span>+word+<span class="tok-string">&quot;);&quot;</span>,<span class="tok-string">&quot;expected u16 for a&quot;</span>),
+            (<span class="tok-string">&quot;let p = &quot;</span>+pair+<span class="tok-string">&quot;; &quot;</span>,<span class="tok-string">&quot;p = &quot;</span>+pair+<span class="tok-string">&quot;;&quot;</span>,<span class="tok-string">&quot;p is immutable&quot;</span>),
+            (<span class="tok-string">&quot;let mut xs = array[&quot;</span>+word+<span class="tok-string">&quot;]; &quot;</span>,<span class="tok-string">&quot;xs = xs;&quot;</span>,<span class="tok-string">&quot;assign an array element by index&quot;</span>),
+            (<span class="tok-string">&quot;let v = array[&quot;</span>+word+<span class="tok-string">&quot;]; let x = &quot;</span>,<span class="tok-string">&quot;array[true] + v;&quot;</span>,<span class="tok-string">&quot;expected one array initializer&quot;</span>)
+        ];
+        <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">3</span> {
+            <span class="tok-keyword">let</span> (before,after,why) = cases[<span class="tok-number">6</span>*i+n%<span class="tok-number">6</span>];
+            <span class="tok-keyword">let</span> code = header+before+after+<span class="tok-string">&quot; } fn cycle() {}&quot;</span>;
+            <span class="tok-keyword">let</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(issue) = a.<a class="code-ref" href="../../../../module-arduino.html#arduino.compile" title="Compile one board source string into an arduino.Program with raw flash bytes and SRAM usage." tabindex="-1"><span class="tok-method">compile</span></a>(board,code) <span class="tok-keyword">else</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;accepted &quot;</span>+code); };
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(issue,<span class="tok-keyword">f</span><span class="tok-string">&quot;2:</span><span class="tok-keyword">{</span><span class="tok-number">1</span>+<span class="tok-type">text</span>.<a class="code-ref" href="../../../../module-text.html#text.byte_len" title="Return the size of the UTF-8 encoding in bytes."><span class="tok-method">byte_len</span></a>(before)<span class="tok-keyword">}</span><span class="tok-string">: </span><span class="tok-keyword">{</span>why<span class="tok-keyword">}</span><span class="tok-string">&quot;</span>);
+        }
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+    })
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">test_avr_snapshot_budget</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-method">trials</span>(|n| {
+        <span class="tok-keyword">let</span> board = <span class="tok-method">avr_board</span>(n);
+        <span class="tok-keyword">let</span> ram = a.<a class="code-ref" href="../../../../module-arduino.html#arduino.profile" title="Select a classic 16 MHz AVR model." tabindex="-1"><span class="tok-method">profile</span></a>(board).ram;
+        <span class="tok-keyword">let</span> ret = <span class="tok-keyword">if</span> board==a.<span class="tok-type">Board</span>::<span class="tok-type">Mega2560</span> { <span class="tok-number">3</span> } <span class="tok-keyword">else</span> { <span class="tok-number">2</span> };
+        <span class="tok-comment">// The record and its assignment snapshot each occupy two</span>
+        <span class="tok-comment">// bytes per cell. Keep the startup return address on the stack.</span>
+        <span class="tok-keyword">let</span> count = (ram-ret)/<span class="tok-number">4</span>-<span class="tok-number">1</span>;
+        <span class="tok-keyword">let</span> begin = <span class="tok-string">&quot;copy struct Frame(array&lt;u16,&quot;</span>;
+        <span class="tok-keyword">let</span> middle = <span class="tok-string">&quot;&gt; data,bool on); fn setup() { let mut f = Frame(array[&quot;</span>;
+        <span class="tok-keyword">let</span> tail = <span class="tok-string">&quot;],true); f = Frame(f.data,false); } fn cycle() {}&quot;</span>;
+        <span class="tok-keyword">for</span> size <span class="tok-keyword">in</span> [count,count+<span class="tok-number">1</span>,count+<span class="tok-number">2</span>] {
+            <span class="tok-keyword">let</span> dim = <a class="code-ref" href="../../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding." tabindex="-1"><span class="tok-method">int_text</span></a>(size);
+            <span class="tok-keyword">let</span> code = begin+dim+middle+<a class="code-ref" href="../../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding." tabindex="-1"><span class="tok-method">int_text</span></a>(n&amp;<span class="tok-number">65535</span>)+<span class="tok-string">&quot;u16;&quot;</span>+dim+tail;
+            <span class="tok-keyword">let</span> built = a.<a class="code-ref" href="../../../../module-arduino.html#arduino.compile" title="Compile one board source string into an arduino.Program with raw flash bytes and SRAM usage." tabindex="-1"><span class="tok-method">compile</span></a>(board,code);
+            <span class="tok-keyword">if</span> size==count {
+                <span class="tok-keyword">let</span> program = built?;
+                test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(program.static_ram,<span class="tok-number">4</span>*(count+<span class="tok-number">1</span>));
+                test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(program.stack,ret);
+            } <span class="tok-keyword">else</span> {
+                test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(<a class="code-ref" href="../../../../module-core.html#is_err" title="Test whether a result contains an error." tabindex="-1"><span class="tok-method">is_err</span></a>(built),<span class="tok-string">&quot;record snapshot exceeds RAM with stack&quot;</span>);
+            }
+        }
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+    })
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">test_avr_modbus_checksum</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-method">trials</span>(|n| {
+        <span class="tok-keyword">let</span> board = <span class="tok-method">avr_board</span>(n);
+        <span class="tok-keyword">let</span> state = <span class="tok-keyword">if</span> n%<span class="tok-number">2</span>==<span class="tok-number">0</span> { n&amp;<span class="tok-number">65535</span> } <span class="tok-keyword">else</span> { <span class="tok-method">draw</span>(n,<span class="tok-number">0</span>)&amp;<span class="tok-number">65535</span> };
+        <span class="tok-keyword">let</span> first = <span class="tok-method">draw</span>(n,<span class="tok-number">1</span>)&amp;<span class="tok-number">65535</span>;
+        <span class="tok-keyword">let</span> second = <span class="tok-method">draw</span>(n,<span class="tok-number">2</span>)&amp;<span class="tok-number">65535</span>;
+        <span class="tok-comment">// Feed bits from the low byte only, independently of the SDK and</span>
+        <span class="tok-comment">// the emitted loop. Nest two calls to exercise operand restoration.</span>
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> expected = state;
+        <span class="tok-keyword">for</span> word <span class="tok-keyword">in</span> [first,second] {
+            <span class="tok-keyword">for</span> bit <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">8</span> {
+                <span class="tok-keyword">let</span> mix = (expected%<span class="tok-number">2</span>) != ((word&gt;&gt;bit)%<span class="tok-number">2</span>);
+                expected /= <span class="tok-number">2</span>;
+                <span class="tok-keyword">if</span> mix { expected ^= <span class="tok-number">0xa001</span>; }
+            }
+        }
+        <span class="tok-keyword">let</span> name = [<span class="tok-string">&quot;bus&quot;</span>,<span class="tok-string">&quot;wire&quot;</span>,<span class="tok-string">&quot;mb&quot;</span>][<span class="tok-method">draw</span>(n,<span class="tok-number">3</span>)%<span class="tok-number">3</span>];
+        <span class="tok-keyword">let</span> head = <span class="tok-keyword">f</span><span class="tok-string">&quot;use std modbus as </span><span class="tok-keyword">{</span>name<span class="tok-keyword">}</span><span class="tok-string">; fn setup() &quot;</span> + <span class="tok-string">&quot;{ let value = &quot;</span>;
+        <span class="tok-keyword">let</span> end = <span class="tok-string">&quot;; } fn cycle() {}&quot;</span>;
+        <span class="tok-keyword">let</span> expr = <span class="tok-keyword">f</span><span class="tok-string">&quot;</span><span class="tok-keyword">{</span>name<span class="tok-keyword">}</span><span class="tok-string">.update_crc(</span><span class="tok-keyword">{</span>name<span class="tok-keyword">}</span><span class="tok-string">.update_crc(</span><span class="tok-keyword">{</span>state<span class="tok-keyword">}</span><span class="tok-string">u16,</span><span class="tok-keyword">{</span>first<span class="tok-keyword">}</span><span class="tok-string">u16),</span><span class="tok-keyword">{</span>second<span class="tok-keyword">}</span><span class="tok-string">u16)&quot;</span>;
+        <span class="tok-keyword">let</span> program = a.<a class="code-ref" href="../../../../module-arduino.html#arduino.compile" title="Compile one board source string into an arduino.Program with raw flash bytes and SRAM usage." tabindex="-1"><span class="tok-method">compile</span></a>(board,head+expr+end)?;
+        <span class="tok-keyword">let</span> input = <span class="tok-type">AvrInputs</span>(<span class="tok-number">0</span>,<span class="tok-number">0</span>,<span class="tok-number">0</span>,<span class="tok-number">0</span>,<span class="tok-number">false</span>);
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">avr_result</span>(program,input,<span class="tok-number">false</span>,<span class="tok-number">false</span>)?,(expected,<span class="tok-number">0</span>));
+
+        <span class="tok-keyword">let</span> bad = [<span class="tok-keyword">f</span><span class="tok-string">&quot;</span><span class="tok-keyword">{</span>state<span class="tok-keyword">}</span><span class="tok-string">u16&quot;</span>,<span class="tok-keyword">f</span><span class="tok-string">&quot;</span><span class="tok-keyword">{</span>state<span class="tok-keyword">}</span><span class="tok-string">u16,</span><span class="tok-keyword">{</span>first<span class="tok-keyword">}</span><span class="tok-string">u16,</span><span class="tok-keyword">{</span>second<span class="tok-keyword">}</span><span class="tok-string">u16&quot;</span>,
+                   <span class="tok-keyword">f</span><span class="tok-string">&quot;</span><span class="tok-keyword">{</span>state<span class="tok-keyword">}</span><span class="tok-string">,</span><span class="tok-keyword">{</span>first<span class="tok-keyword">}</span><span class="tok-string">u16&quot;</span>,<span class="tok-keyword">f</span><span class="tok-string">&quot;</span><span class="tok-keyword">{</span>state<span class="tok-keyword">}</span><span class="tok-string">u16,true&quot;</span>,<span class="tok-keyword">f</span><span class="tok-string">&quot;false,</span><span class="tok-keyword">{</span>second<span class="tok-keyword">}</span><span class="tok-string">u16&quot;</span>];
+        <span class="tok-keyword">let</span> args = bad[<span class="tok-method">draw</span>(n,<span class="tok-number">4</span>)%<a class="code-ref" href="../../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(bad)];
+        test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(<a class="code-ref" href="../../../../module-core.html#is_err" title="Test whether a result contains an error." tabindex="-1"><span class="tok-method">is_err</span></a>(a.<a class="code-ref" href="../../../../module-arduino.html#arduino.compile" title="Compile one board source string into an arduino.Program with raw flash bytes and SRAM usage." tabindex="-1"><span class="tok-method">compile</span></a>(board,head+<span class="tok-keyword">f</span><span class="tok-string">&quot;</span><span class="tok-keyword">{</span>name<span class="tok-keyword">}</span><span class="tok-string">.update_crc(</span><span class="tok-keyword">{</span>args<span class="tok-keyword">}</span><span class="tok-string">)&quot;</span>+end)),<span class="tok-string">&quot;invalid checksum call&quot;</span>);
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+    })
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">test_avr_uart_ready</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-method">trials</span>(|n| {
+        <span class="tok-keyword">let</span> board = <span class="tok-method">avr_board</span>(n);
+        <span class="tok-keyword">let</span> octet = n &amp; <span class="tok-number">255</span>;
+        <span class="tok-keyword">let</span> flags = <span class="tok-method">draw</span>(n, <span class="tok-number">1</span>) &amp; <span class="tok-number">127</span>;
+        <span class="tok-keyword">let</span> prefix = <span class="tok-string">&quot;host fn serial_ready() -&gt; bool; host fn serial_get() -&gt; u16; &quot;</span> +
+                     <span class="tok-string">&quot;host fn serial_writable() -&gt; bool; fn setup() { let value = &quot;</span>;
+        <span class="tok-keyword">let</span> end = <span class="tok-string">&quot;; } fn cycle() {}&quot;</span>;
+        <span class="tok-keyword">let</span> take = a.<a class="code-ref" href="../../../../module-arduino.html#arduino.compile" title="Compile one board source string into an arduino.Program with raw flash bytes and SRAM usage." tabindex="-1"><span class="tok-method">compile</span></a>(board, prefix + <span class="tok-string">&quot;serial_ready() &amp;&amp; serial_get() == &quot;</span> +
+                             <a class="code-ref" href="../../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding." tabindex="-1"><span class="tok-method">int_text</span></a>(octet) + <span class="tok-string">&quot;u16&quot;</span> + end)?;
+        <span class="tok-keyword">let</span> write = a.<a class="code-ref" href="../../../../module-arduino.html#arduino.compile" title="Compile one board source string into an arduino.Program with raw flash bytes and SRAM usage." tabindex="-1"><span class="tok-method">compile</span></a>(board, prefix + <span class="tok-string">&quot;serial_writable()&quot;</span> + end)?;
+        <span class="tok-comment">// A false readiness flag must skip the blocking read. With data,</span>
+        <span class="tok-comment">// consume exactly one byte, even when comparison returns false.</span>
+        <span class="tok-keyword">for</span> (status, data, expected) <span class="tok-keyword">in</span> [(flags, octet, <span class="tok-number">0</span>), (flags|<span class="tok-number">128</span>, octet, <span class="tok-number">1</span>),
+                                         (flags|<span class="tok-number">128</span>, octet^<span class="tok-number">1</span>, <span class="tok-number">0</span>)] {
+            <span class="tok-keyword">let</span> input = <span class="tok-type">AvrInputs</span>(status, data, <span class="tok-number">0</span>, <span class="tok-number">0</span>, <span class="tok-number">false</span>);
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">avr_result</span>(take, input, <span class="tok-number">false</span>, <span class="tok-number">false</span>)?, (expected, <span class="tok-number">0</span>));
+        }
+        <span class="tok-keyword">for</span> status <span class="tok-keyword">in</span> [flags, flags^<span class="tok-number">32</span>] {
+            <span class="tok-keyword">let</span> input = <span class="tok-type">AvrInputs</span>(status, octet, <span class="tok-number">0</span>, <span class="tok-number">0</span>, <span class="tok-number">false</span>);
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">avr_result</span>(write, input, <span class="tok-number">false</span>, <span class="tok-number">false</span>)?, ((status&gt;&gt;<span class="tok-number">5</span>)&amp;<span class="tok-number">1</span>, <span class="tok-number">0</span>));
+        }
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+    })
+}
+
+<span class="tok-comment">// Calling the same helper twice reuses its argument and result slots.</span>
+<span class="tok-comment">// Neither call can change the caller&#39;s existing record copies.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">test_avr_record_returns</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-method">trials</span>(|n| {
+        <span class="tok-keyword">let</span> x = n &amp; <span class="tok-number">65535</span>;
+        <span class="tok-keyword">let</span> y = x ^ (<span class="tok-number">1</span> &lt;&lt; (<span class="tok-method">draw</span>(n,<span class="tok-number">1</span>)%<span class="tok-number">16</span>));
+        <span class="tok-keyword">let</span> board = <span class="tok-method">avr_board</span>(n);
+        <span class="tok-keyword">let</span> source = <span class="tok-string">&quot;copy struct Pair(u16 x, u16 y); &quot;</span> +
+            <span class="tok-string">&quot;fn swap(Pair p) -&gt; Pair { Pair(p.y,p.x) } &quot;</span> +
+            <span class="tok-string">&quot;fn setup() { let original = Pair(&quot;</span> + <a class="code-ref" href="../../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding." tabindex="-1"><span class="tok-method">int_text</span></a>(x) + <span class="tok-string">&quot;u16,&quot;</span> + <a class="code-ref" href="../../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding." tabindex="-1"><span class="tok-method">int_text</span></a>(y) + <span class="tok-string">&quot;u16); &quot;</span> +
+            <span class="tok-string">&quot;let a = swap(original); let b = swap(a); let last = a.y; } fn cycle() {}&quot;</span>;
+        <span class="tok-keyword">let</span> program = a.<a class="code-ref" href="../../../../module-arduino.html#arduino.compile" title="Compile one board source string into an arduino.Program with raw flash bytes and SRAM usage." tabindex="-1"><span class="tok-method">compile</span></a>(board,source)?;
+        <span class="tok-keyword">let</span> ret = <span class="tok-keyword">if</span> board == a.<span class="tok-type">Board</span>::<span class="tok-type">Mega2560</span> { <span class="tok-number">3</span> } <span class="tok-keyword">else</span> { <span class="tok-number">2</span> };
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(program.stack,ret*<span class="tok-number">2</span>);
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> writes = <span class="tok-method">avr_expected_words</span>([],<span class="tok-number">8</span>,[x,y]);
+        writes = <span class="tok-method">avr_expected_words</span>(writes,<span class="tok-number">4</span>,[x,y]);
+        writes = <span class="tok-method">avr_expected_words</span>(writes,<span class="tok-number">0</span>,[y,x]);
+        writes = <span class="tok-method">avr_expected_words</span>(writes,<span class="tok-number">12</span>,[y,x]);
+        writes = <span class="tok-method">avr_expected_words</span>(writes,<span class="tok-number">4</span>,[y,x]);
+        writes = <span class="tok-method">avr_expected_words</span>(writes,<span class="tok-number">0</span>,[x,y]);
+        writes = <span class="tok-method">avr_expected_words</span>(writes,<span class="tok-number">16</span>,[x,y]);
+        writes = <span class="tok-method">avr_expected_words</span>(writes,<span class="tok-number">20</span>,[x]);
+        <span class="tok-keyword">let</span> input = <span class="tok-type">AvrInputs</span>(<span class="tok-number">0</span>,<span class="tok-number">0</span>,<span class="tok-number">0</span>,<span class="tok-number">0</span>,<span class="tok-number">false</span>);
+        <span class="tok-keyword">let</span> (first,_) = <span class="tok-method">avr_run</span>(program,input,<span class="tok-number">false</span>,<span class="tok-number">false</span>,<span class="tok-number">22</span>,writes,<span class="tok-number">2</span>)?;
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(first,x);
+        <span class="tok-keyword">if</span> n == <span class="tok-number">0</span> {
+            <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> short = program;
+            short.stack -= <span class="tok-number">1</span>;
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">avr_run</span>(short,input,<span class="tok-number">false</span>,<span class="tok-number">false</span>,<span class="tok-number">22</span>,writes,<span class="tok-number">2</span>),<a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;unexpected or out-of-budget AVR call&quot;</span>));
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">avr_run</span>(program,input,<span class="tok-number">false</span>,<span class="tok-number">false</span>,<span class="tok-number">22</span>,writes,<span class="tok-number">3</span>),<a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;missing helper call&quot;</span>));
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">avr_run</span>(program,input,<span class="tok-number">false</span>,<span class="tok-number">false</span>,<span class="tok-number">22</span>,writes,<span class="tok-number">1</span>),<a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;unexpected or out-of-budget AVR call&quot;</span>));
+        }
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+    })
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../../index.html">Contents</a>
+<a href="../../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

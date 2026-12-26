@@ -1,0 +1,271 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>core/audio/sound.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../site.css">
+<link rel="stylesheet" href="../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../index.html">Contents</a><a href="../../../reference.html">API</a>
+<a href="../../../../index.html#source/core/audio/sound.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../lantern-music.html#listen-on-desktop-and-the-web">← Music with Lantern</a></div><h1 class="read-file">core/audio/sound.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-comment">// Portable music synthesis for Lantern. An instrument renders into an</span>
+<span class="tok-comment">// interleaved pair of native f32 samples at 44100 Hz, one note at a time.</span>
+<span class="tok-keyword">use</span> native;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> math;
+
+<span class="tok-comment">// ASCII scientific pitch notation. Zero marks a malformed pitch.</span>
+export <span class="tok-keyword">fn</span> <span class="tok-method">pitch</span>(native.<span class="tok-type">View</span> note) -&gt; <span class="tok-type">f32</span> {
+    <span class="tok-keyword">let</span> n = native.<a class="code-ref" href="../../../module-native.html#native.length" title="Return the readable byte count of a view."><span class="tok-method">length</span></a>(note);
+    <span class="tok-keyword">if</span> n != <span class="tok-number">2</span> &amp;&amp; n != <span class="tok-number">3</span> { <span class="tok-keyword">return</span> <span class="tok-number">0.0</span>; }
+    <span class="tok-keyword">let</span> sign = <span class="tok-keyword">if</span> n == <span class="tok-number">3</span> { native.<a class="code-ref" href="../../../module-native.html#native.u8" title="Read a single unsigned byte as an int from 0 through 255."><span class="tok-method">u8</span></a>(note, <span class="tok-number">1</span>) } <span class="tok-keyword">else</span> { <span class="tok-number">256</span> };
+    <span class="tok-keyword">let</span> midi = <span class="tok-method">note_number</span>(native.<a class="code-ref" href="../../../module-native.html#native.u8" title="Read a single unsigned byte as an int from 0 through 255." tabindex="-1"><span class="tok-method">u8</span></a>(note, <span class="tok-number">0</span>), sign, native.<a class="code-ref" href="../../../module-native.html#native.u8" title="Read a single unsigned byte as an int from 0 through 255." tabindex="-1"><span class="tok-method">u8</span></a>(note, n - <span class="tok-number">1</span>));
+    <span class="tok-keyword">if</span> midi == <span class="tok-number">0</span> { <span class="tok-keyword">return</span> <span class="tok-number">0.0</span>; }
+    <span class="tok-method">note_frequency</span>(midi)
+}
+
+<span class="tok-comment">// Round the corners of a saw or pulse when a step crosses a sample.</span>
+<span class="tok-comment">// The small polynomial removes much of the buzz at high pitches.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">edge</span>(<span class="tok-type">f32</span> phase, <span class="tok-type">f32</span> step) -&gt; <span class="tok-type">f32</span> {
+    <span class="tok-keyword">if</span> phase &lt; step {
+        <span class="tok-keyword">let</span> x = phase / step;
+        <span class="tok-keyword">return</span> x + x - x * x - <span class="tok-number">1.0</span>;
+    }
+    <span class="tok-keyword">if</span> phase &gt; <span class="tok-number">1.0</span> - step {
+        <span class="tok-keyword">let</span> x = (phase - <span class="tok-number">1.0</span>) / step;
+        <span class="tok-keyword">return</span> x * x + x + x + <span class="tok-number">1.0</span>;
+    }
+    <span class="tok-keyword">return</span> <span class="tok-number">0.0</span>;
+}
+
+<span class="tok-comment">// Some native and WebAssembly math libraries round single-precision</span>
+<span class="tok-comment">// sine and exp differently at a PCM16 boundary. Evaluate them in f64</span>
+<span class="tok-comment">// and round back to the engine sample type before mixing harmonics.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">oscillator</span>(<span class="tok-type">f32</span> angle) -&gt; <span class="tok-type">f32</span> {
+    <span class="tok-keyword">return</span> math.<a class="code-ref" href="../../../module-math.html#math.narrow" title="Convert a double to single precision."><span class="tok-method">narrow</span></a>(math.<a class="code-ref" href="../../../module-math.html#math.sin64" title="Compute the sine of an angle in radians."><span class="tok-method">sin64</span></a>(math.<a class="code-ref" href="../../../module-math.html#math.widen" title="Convert an f32 to f64."><span class="tok-method">widen</span></a>(angle)));
+}
+
+<span class="tok-comment">// Evaluate one sample of the selected timbre at a fractional cycle and elapsed time.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">timbre</span>(<span class="tok-type">int</span> kind, <span class="tok-type">f32</span> turns, <span class="tok-type">f32</span> step, <span class="tok-type">f32</span> time) -&gt; <span class="tok-type">f32</span> {
+    <span class="tok-keyword">let</span> phase = turns - math.<a class="code-ref" href="../../../module-math.html#math.floor" title="Return the greatest integral f32 less than or equal to the input."><span class="tok-method">floor</span></a>(turns);
+    <span class="tok-keyword">let</span> angle = <span class="tok-number">2.0</span> * math.<a class="code-ref" href="../../../module-math.html#math.pi" title="Return the single-precision approximation of π."><span class="tok-method">pi</span></a>() * phase;
+    <span class="tok-keyword">match</span> kind {
+        <span class="tok-number">1</span> { <span class="tok-keyword">return</span> <span class="tok-method">oscillator</span>(angle); }
+        <span class="tok-number">2</span> { <span class="tok-keyword">return</span> <span class="tok-number">1.0</span> - <span class="tok-number">4.0</span> * math.<a class="code-ref" href="../../../module-math.html#math.abs" title="Return the magnitude of a single-precision number, clearing the sign bit."><span class="tok-method">abs</span></a>(phase - <span class="tok-number">0.5</span>); }
+        <span class="tok-number">3</span> {
+            <span class="tok-keyword">let</span> pulse = <span class="tok-keyword">if</span> phase &lt; <span class="tok-number">0.5</span> { <span class="tok-number">1.0</span> } <span class="tok-keyword">else</span> { -<span class="tok-number">1.0</span> };
+            <span class="tok-keyword">let</span> other = <span class="tok-keyword">if</span> phase &lt; <span class="tok-number">0.5</span> { phase + <span class="tok-number">0.5</span> } <span class="tok-keyword">else</span> { phase - <span class="tok-number">0.5</span> };
+            <span class="tok-keyword">return</span> <span class="tok-number">0.8</span> * (pulse + <span class="tok-method">edge</span>(phase, step) - <span class="tok-method">edge</span>(other, step));
+        }
+        <span class="tok-number">4</span> { <span class="tok-keyword">return</span> <span class="tok-number">2.0</span> * phase - <span class="tok-number">1.0</span> - <span class="tok-method">edge</span>(phase, step); }
+        <span class="tok-number">5</span> {
+            <span class="tok-keyword">let</span> decay = math.<a class="code-ref" href="../../../module-math.html#math.narrow" title="Convert a double to single precision." tabindex="-1"><span class="tok-method">narrow</span></a>(math.<a class="code-ref" href="../../../module-math.html#math.exp64" title="Raise e to the specified double-precision exponent."><span class="tok-method">exp64</span></a>(math.<a class="code-ref" href="../../../module-math.html#math.widen" title="Convert an f32 to f64." tabindex="-1"><span class="tok-method">widen</span></a>(-<span class="tok-number">3.2</span> * time)));
+            <span class="tok-keyword">let</span> ring = <span class="tok-number">2.0</span> * math.<a class="code-ref" href="../../../module-math.html#math.pi" title="Return the single-precision approximation of π." tabindex="-1"><span class="tok-method">pi</span></a>() * turns;
+            <span class="tok-keyword">return</span> decay * (<span class="tok-method">oscillator</span>(angle) * <span class="tok-number">0.68</span> +
+                decay * (<span class="tok-method">oscillator</span>(ring * <span class="tok-number">2.01</span>) * <span class="tok-number">0.22</span> + <span class="tok-method">oscillator</span>(ring * <span class="tok-number">3.94</span>) * <span class="tok-number">0.10</span>));
+        }
+        _ {
+            <span class="tok-keyword">let</span> decay = math.<a class="code-ref" href="../../../module-math.html#math.narrow" title="Convert a double to single precision." tabindex="-1"><span class="tok-method">narrow</span></a>(math.<a class="code-ref" href="../../../module-math.html#math.exp64" title="Raise e to the specified double-precision exponent." tabindex="-1"><span class="tok-method">exp64</span></a>(math.<a class="code-ref" href="../../../module-math.html#math.widen" title="Convert an f32 to f64." tabindex="-1"><span class="tok-method">widen</span></a>(-<span class="tok-number">5.0</span> * time)));
+            <span class="tok-keyword">return</span> decay * (<span class="tok-method">oscillator</span>(angle) * <span class="tok-number">0.62</span> + decay *
+                (<span class="tok-method">oscillator</span>(<span class="tok-number">2.0</span> * angle) * <span class="tok-number">0.25</span> + <span class="tok-method">oscillator</span>(<span class="tok-number">3.0</span> * angle) * <span class="tok-number">0.13</span>));
+        }
+    }
+}
+
+<span class="tok-comment">// Short ramps at both ends keep single pitches, chord changes and the</span>
+<span class="tok-comment">// transition across a loop seam free of discontinuities.</span>
+export <span class="tok-keyword">fn</span> <span class="tok-method">add_note</span>(native.<span class="tok-type">Buffer</span> dst, <span class="tok-type">int</span> kind, <span class="tok-type">f32</span> frequency, <span class="tok-type">f32</span> gain) -&gt; <span class="tok-type">bool</span> {
+    <span class="tok-keyword">if</span> kind &lt; <span class="tok-number">1</span> || kind &gt; <span class="tok-number">6</span> || !(frequency &gt; <span class="tok-number">0.0</span> &amp;&amp; frequency &lt; <span class="tok-number">9000.0</span>) ||
+       !(gain &gt;= <span class="tok-number">0.0</span> &amp;&amp; gain &lt;= <span class="tok-number">1.0</span>) || native.<a class="code-ref" href="../../../module-native.html#native.capacity" title="Return the writable byte count of a buffer."><span class="tok-method">capacity</span></a>(dst) % <span class="tok-number">8</span> != <span class="tok-number">0</span> { <span class="tok-keyword">return</span> <span class="tok-number">false</span>; }
+    <span class="tok-keyword">let</span> frames = native.<a class="code-ref" href="../../../module-native.html#native.capacity" title="Return the writable byte count of a buffer." tabindex="-1"><span class="tok-method">capacity</span></a>(dst) / <span class="tok-number">8</span>;
+    <span class="tok-keyword">if</span> frames == <span class="tok-number">0</span> || frames &gt; <span class="tok-number">1411200</span> { <span class="tok-keyword">return</span> <span class="tok-number">false</span>; }
+    <span class="tok-keyword">let</span> step = frequency / <span class="tok-number">44100.0</span>;
+    <span class="tok-keyword">let</span> attack = <span class="tok-keyword">if</span> kind == <span class="tok-number">5</span> || kind == <span class="tok-number">6</span> { <span class="tok-number">44.0</span> } <span class="tok-keyword">else</span> { <span class="tok-number">176.0</span> };
+    <span class="tok-keyword">let</span> duration = math.<a class="code-ref" href="../../../module-math.html#math.from_int" title="Convert an unsigned integer to f32."><span class="tok-method">from_int</span></a>(frames);
+    <span class="tok-keyword">let</span> release = math.<a class="code-ref" href="../../../module-math.html#math.min" title="Select the smaller of two f32 values."><span class="tok-method">min</span></a>(duration * <span class="tok-number">0.35</span>, <span class="tok-number">1764.0</span>);
+    <span class="tok-keyword">let</span> samples = native.<a class="code-ref" href="../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer."><span class="tok-method">view</span></a>(dst);
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..frames {
+        <span class="tok-keyword">let</span> x = math.<a class="code-ref" href="../../../module-math.html#math.from_int" title="Convert an unsigned integer to f32." tabindex="-1"><span class="tok-method">from_int</span></a>(i);
+        <span class="tok-keyword">let</span> y = math.<a class="code-ref" href="../../../module-math.html#math.from_int" title="Convert an unsigned integer to f32." tabindex="-1"><span class="tok-method">from_int</span></a>(frames - <span class="tok-number">1</span> - i);
+        <span class="tok-keyword">let</span> env = math.<a class="code-ref" href="../../../module-math.html#math.min" title="Select the smaller of two f32 values." tabindex="-1"><span class="tok-method">min</span></a>(<span class="tok-number">1.0</span>, math.<a class="code-ref" href="../../../module-math.html#math.min" title="Select the smaller of two f32 values." tabindex="-1"><span class="tok-method">min</span></a>(x / attack, y / release));
+        <span class="tok-keyword">let</span> wave = <span class="tok-method">timbre</span>(kind, x * step, step, x / <span class="tok-number">44100.0</span>);
+        <span class="tok-keyword">let</span> mixed = native.<a class="code-ref" href="../../../module-native.html#native.f32" title="Interpret four bytes as a single-precision floating-point value using host byte order."><span class="tok-type">f32</span></a>(samples, i * <span class="tok-number">8</span>) + wave * gain * env;
+        native.<a class="code-ref" href="../../../module-native.html#native.put_f32" title="Write one single-precision value into four host-order bytes."><span class="tok-method">put_f32</span></a>(dst, i * <span class="tok-number">8</span>, mixed);
+        native.<a class="code-ref" href="../../../module-native.html#native.put_f32" title="Write one single-precision value into four host-order bytes." tabindex="-1"><span class="tok-method">put_f32</span></a>(dst, i * <span class="tok-number">8</span> + <span class="tok-number">4</span>, mixed);
+    }
+    <span class="tok-keyword">return</span> <span class="tok-number">true</span>;
+}
+
+<span class="tok-comment">// The playground keeps the stereo master in WebAssembly memory. Match</span>
+<span class="tok-comment">// LanternEngine&#39;s peak, f64 energy accumulation and frame boundaries.</span>
+<span class="tok-keyword">copy</span> <span class="tok-keyword">struct</span> <span class="tok-type">Levels</span>(<span class="tok-type">f32</span> peak, <span class="tok-type">f32</span> rms);
+
+<span class="tok-comment">// Measure peak magnitude and root mean square level across both stereo channels.</span>
+export <span class="tok-keyword">fn</span> <span class="tok-method">clip_levels</span>(native.<span class="tok-type">View</span> stereo) -&gt; <span class="tok-type">Levels</span> {
+    <span class="tok-keyword">let</span> length = native.<a class="code-ref" href="../../../module-native.html#native.length" title="Return the readable byte count of a view." tabindex="-1"><span class="tok-method">length</span></a>(stereo);
+    <span class="tok-keyword">if</span> length == <span class="tok-number">0</span> || length % <span class="tok-number">8</span> != <span class="tok-number">0</span> { <span class="tok-keyword">return</span> <span class="tok-type">Levels</span>(<span class="tok-number">0.0</span>, <span class="tok-number">0.0</span>); }
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> peak = <span class="tok-number">0.0</span>;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> energy = <span class="tok-number">0.0f64</span>;
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..length / <span class="tok-number">4</span> {
+        <span class="tok-keyword">let</span> sample = native.<a class="code-ref" href="../../../module-native.html#native.f32" title="Interpret four bytes as a single-precision floating-point value using host byte order." tabindex="-1"><span class="tok-type">f32</span></a>(stereo, i * <span class="tok-number">4</span>);
+        peak = math.<a class="code-ref" href="../../../module-math.html#math.max" title="Select the larger of two f32 values."><span class="tok-method">max</span></a>(peak, math.<a class="code-ref" href="../../../module-math.html#math.abs" title="Return the magnitude of a single-precision number, clearing the sign bit." tabindex="-1"><span class="tok-method">abs</span></a>(sample));
+        <span class="tok-keyword">let</span> wide = math.<a class="code-ref" href="../../../module-math.html#math.widen" title="Convert an f32 to f64." tabindex="-1"><span class="tok-method">widen</span></a>(sample);
+        energy += wide * wide;
+    }
+    <span class="tok-keyword">return</span> <span class="tok-type">Levels</span>(peak, math.<a class="code-ref" href="../../../module-math.html#math.narrow" title="Convert a double to single precision." tabindex="-1"><span class="tok-method">narrow</span></a>(math.<a class="code-ref" href="../../../module-math.html#math.sqrt64" title="Compute the principal square root of an f64."><span class="tok-method">sqrt64</span></a>(energy / math.<a class="code-ref" href="../../../module-math.html#math.real" title="Convert an unsigned integer to f64."><span class="tok-method">real</span></a>(length / <span class="tok-number">4</span>))));
+}
+
+<span class="tok-comment">// Write one peak per waveform column from interleaved stereo frames after checking both spans.</span>
+export <span class="tok-keyword">fn</span> <span class="tok-method">clip_waveform</span>(native.<span class="tok-type">Buffer</span> peaks, native.<span class="tok-type">View</span> stereo) -&gt; <span class="tok-type">bool</span> {
+    <span class="tok-keyword">let</span> size = native.<a class="code-ref" href="../../../module-native.html#native.capacity" title="Return the writable byte count of a buffer." tabindex="-1"><span class="tok-method">capacity</span></a>(peaks);
+    <span class="tok-keyword">let</span> length = native.<a class="code-ref" href="../../../module-native.html#native.length" title="Return the readable byte count of a view." tabindex="-1"><span class="tok-method">length</span></a>(stereo);
+    <span class="tok-keyword">if</span> size == <span class="tok-number">0</span> || size % <span class="tok-number">4</span> != <span class="tok-number">0</span> || size &gt; <span class="tok-number">16384</span> || length == <span class="tok-number">0</span> ||
+       length % <span class="tok-number">8</span> != <span class="tok-number">0</span> || length / <span class="tok-number">8</span> &gt; <span class="tok-number">0xffffffff</span> { <span class="tok-keyword">return</span> <span class="tok-number">false</span>; }
+    <span class="tok-keyword">let</span> columns = size / <span class="tok-number">4</span>;
+    <span class="tok-keyword">let</span> frames = length / <span class="tok-number">8</span>;
+    <span class="tok-keyword">for</span> x <span class="tok-keyword">in</span> <span class="tok-number">0</span>..columns {
+        <span class="tok-keyword">let</span> first = x * frames / columns;
+        <span class="tok-keyword">let</span> last = (x + <span class="tok-number">1</span>) * frames / columns;
+        <span class="tok-keyword">let</span> end = <span class="tok-keyword">if</span> last &gt; first { last } <span class="tok-keyword">else</span> { first + <span class="tok-number">1</span> };
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> peak = <span class="tok-number">0.0</span>;
+        <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> first * <span class="tok-number">2</span>..end * <span class="tok-number">2</span> {
+            peak = math.<a class="code-ref" href="../../../module-math.html#math.max" title="Select the larger of two f32 values." tabindex="-1"><span class="tok-method">max</span></a>(peak, math.<a class="code-ref" href="../../../module-math.html#math.abs" title="Return the magnitude of a single-precision number, clearing the sign bit." tabindex="-1"><span class="tok-method">abs</span></a>(native.<a class="code-ref" href="../../../module-native.html#native.f32" title="Interpret four bytes as a single-precision floating-point value using host byte order." tabindex="-1"><span class="tok-type">f32</span></a>(stereo, i * <span class="tok-number">4</span>)));
+        }
+        native.<a class="code-ref" href="../../../module-native.html#native.put_f32" title="Write one single-precision value into four host-order bytes." tabindex="-1"><span class="tok-method">put_f32</span></a>(peaks, x * <span class="tok-number">4</span>, peak);
+    }
+    <span class="tok-keyword">return</span> <span class="tok-number">true</span>;
+}
+
+<span class="tok-comment">// Keep only the part that has yet to cross the worker boundary. The</span>
+<span class="tok-comment">// carry is in output frames, including on ticks without active clips.</span>
+<span class="tok-keyword">copy</span> <span class="tok-keyword">struct</span> <span class="tok-type">Window</span>(<span class="tok-type">int</span> kept, <span class="tok-type">int</span> <span class="tok-type">bytes</span>, <span class="tok-type">f64</span> carry);
+
+<span class="tok-comment">// Compact unsent stereo frames and compute the next 44.1 kHz window with fractional frame carry.</span>
+export <span class="tok-keyword">fn</span> <span class="tok-method">playback_window</span>(native.<span class="tok-type">Buffer</span> queue, <span class="tok-type">int</span> sent, <span class="tok-type">f32</span> seconds,
+    <span class="tok-type">f64</span> carry, <span class="tok-type">bool</span> active) -&gt; <span class="tok-type">Window</span> {
+    <span class="tok-keyword">let</span> length = native.<a class="code-ref" href="../../../module-native.html#native.capacity" title="Return the writable byte count of a buffer." tabindex="-1"><span class="tok-method">capacity</span></a>(queue);
+    <span class="tok-keyword">if</span> sent &gt; length || sent % <span class="tok-number">8</span> != <span class="tok-number">0</span> || length % <span class="tok-number">8</span> != <span class="tok-number">0</span> ||
+       !(seconds &gt;= <span class="tok-number">0.0</span> &amp;&amp; seconds &lt;= <span class="tok-number">0.25</span>) || !(carry &gt;= -<span class="tok-number">0.5f64</span> &amp;&amp; carry &lt;= <span class="tok-number">0.5f64</span>) {
+        <span class="tok-keyword">return</span> <span class="tok-type">Window</span>(<span class="tok-number">0</span>,<span class="tok-number">0</span>,<span class="tok-number">0f64</span>);
+    }
+    <span class="tok-keyword">let</span> kept = length - sent;
+    <span class="tok-keyword">if</span> sent &gt; <span class="tok-number">0</span> &amp;&amp; kept &gt; <span class="tok-number">0</span> {
+        native.<a class="code-ref" href="../../../module-native.html#native.copy" title="Move size bytes from source offset from to destination offset to, including overlapping ranges."><span class="tok-keyword">copy</span></a>(queue,<span class="tok-number">0</span>,native.<a class="code-ref" href="../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer." tabindex="-1"><span class="tok-method">view</span></a>(queue),sent,kept);
+    }
+    <span class="tok-keyword">let</span> elapsed = <span class="tok-number">44100f64</span> * math.<a class="code-ref" href="../../../module-math.html#math.widen" title="Convert an f32 to f64." tabindex="-1"><span class="tok-method">widen</span></a>(seconds) + carry;
+    <span class="tok-keyword">let</span> frames = <span class="tok-keyword">if</span> elapsed &lt; <span class="tok-number">0.5f64</span> || seconds == <span class="tok-number">0.0</span> { <span class="tok-number">0</span> } <span class="tok-keyword">else</span> {
+        math.<a class="code-ref" href="../../../module-math.html#math.saturating_int64" title="Convert an f64 directly to an unsigned int."><span class="tok-method">saturating_int64</span></a>(math.<a class="code-ref" href="../../../module-math.html#math.round64" title="Round an f64 to the nearest integer in double precision, taking halfway cases away from zero."><span class="tok-method">round64</span></a>(elapsed))
+    };
+    <span class="tok-keyword">let</span> <span class="tok-type">bytes</span> = <span class="tok-keyword">if</span> active || kept &gt; <span class="tok-number">0</span> { <span class="tok-number">8</span> * frames } <span class="tok-keyword">else</span> { <span class="tok-number">0</span> };
+    <span class="tok-type">Window</span>(kept,<span class="tok-type">bytes</span>,elapsed - math.<a class="code-ref" href="../../../module-math.html#math.real" title="Convert an unsigned integer to f64." tabindex="-1"><span class="tok-method">real</span></a>(frames))
+}
+
+<span class="tok-comment">// Later ticks may still add to a queued tail. Limit only the prefix</span>
+<span class="tok-comment">// about to leave the worker.</span>
+export <span class="tok-keyword">fn</span> <span class="tok-method">finish_window</span>(native.<span class="tok-type">Buffer</span> ready) {
+    <span class="tok-keyword">let</span> samples = native.<a class="code-ref" href="../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer." tabindex="-1"><span class="tok-method">view</span></a>(ready);
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..native.<span class="tok-method">capacity</span>(ready)/<span class="tok-number">4</span> {
+        <span class="tok-keyword">let</span> value = native.<a class="code-ref" href="../../../module-native.html#native.f32" title="Interpret four bytes as a single-precision floating-point value using host byte order." tabindex="-1"><span class="tok-type">f32</span></a>(samples,<span class="tok-number">4</span>*i);
+        native.<a class="code-ref" href="../../../module-native.html#native.put_f32" title="Write one single-precision value into four host-order bytes." tabindex="-1"><span class="tok-method">put_f32</span></a>(ready,<span class="tok-number">4</span>*i,<span class="tok-keyword">if</span> value != value { <span class="tok-number">0.0</span> } <span class="tok-keyword">else</span> { <a class="code-ref" href="../../../module-core.html#clamp" title="Restrict a single-precision number to the inclusive interval between lower and upper."><span class="tok-method">clamp</span></a>(value,-<span class="tok-number">1.0</span>,<span class="tok-number">1.0</span>) });
+    }
+}
+
+<span class="tok-keyword">copy</span> <span class="tok-keyword">struct</span> <span class="tok-type">Cursor</span>(<span class="tok-type">f64</span> frame, <span class="tok-type">f64</span> phase);
+
+<span class="tok-comment">// A one-shot caller can still work in fractional source frames.</span>
+export <span class="tok-keyword">fn</span> <span class="tok-method">mix_voice</span>(native.<span class="tok-type">Buffer</span> out, native.<span class="tok-type">View</span> samples, <span class="tok-type">int</span> rate, <span class="tok-type">f64</span> cursor,
+                    <span class="tok-type">f32</span> gain, <span class="tok-type">f32</span> pan, <span class="tok-type">f32</span> speed, <span class="tok-type">bool</span> looping) -&gt; <span class="tok-type">f64</span> {
+    <span class="tok-keyword">let</span> first = math.<a class="code-ref" href="../../../module-math.html#math.floor64" title="Round a finite value down to an integral f64."><span class="tok-method">floor64</span></a>(cursor);
+    <span class="tok-keyword">let</span> pos = <span class="tok-method">play_voice</span>(out,samples,rate,first,(cursor-first)*<span class="tok-number">44100f64</span>,gain,pan,speed,looping);
+    pos.frame + pos.phase/<span class="tok-number">44100f64</span>
+}
+
+<span class="tok-comment">// Keep the fractional part separate across worker replies. Dividing by</span>
+<span class="tok-comment">// the output rate only when interpolating avoids accumulating drift.</span>
+export <span class="tok-keyword">fn</span> <span class="tok-method">play_voice</span>(native.<span class="tok-type">Buffer</span> out, native.<span class="tok-type">View</span> samples, <span class="tok-type">int</span> rate,
+    <span class="tok-type">f64</span> cursor, <span class="tok-type">f64</span> phase, <span class="tok-type">f32</span> gain, <span class="tok-type">f32</span> pan, <span class="tok-type">f32</span> speed, <span class="tok-type">bool</span> looping) -&gt; <span class="tok-type">Cursor</span> {
+    <span class="tok-keyword">let</span> count = native.<a class="code-ref" href="../../../module-native.html#native.length" title="Return the readable byte count of a view." tabindex="-1"><span class="tok-method">length</span></a>(samples) / <span class="tok-number">8</span>;
+    <span class="tok-keyword">if</span> count == <span class="tok-number">0</span> || native.<a class="code-ref" href="../../../module-native.html#native.length" title="Return the readable byte count of a view." tabindex="-1"><span class="tok-method">length</span></a>(samples) % <span class="tok-number">8</span> != <span class="tok-number">0</span> || native.<a class="code-ref" href="../../../module-native.html#native.capacity" title="Return the writable byte count of a buffer." tabindex="-1"><span class="tok-method">capacity</span></a>(out) % <span class="tok-number">8</span> != <span class="tok-number">0</span> ||
+       !(phase &gt;= <span class="tok-number">0f64</span> &amp;&amp; phase &lt; <span class="tok-number">44100f64</span>) || cursor != math.<a class="code-ref" href="../../../module-math.html#math.floor64" title="Round a finite value down to an integral f64." tabindex="-1"><span class="tok-method">floor64</span></a>(cursor) ||
+       rate &lt; <span class="tok-number">8000</span> || rate &gt; <span class="tok-number">192000</span> || !(cursor &gt;= <span class="tok-number">0.0f64</span> &amp;&amp; cursor &lt; <span class="tok-number">4294967296.0f64</span>) ||
+       !(speed &gt;= <span class="tok-number">0.25</span> &amp;&amp; speed &lt;= <span class="tok-number">4.0</span> &amp;&amp; gain &gt;= <span class="tok-number">0.0</span> &amp;&amp; gain &lt;= <span class="tok-number">1.0</span> &amp;&amp; pan &gt;= -<span class="tok-number">1.0</span> &amp;&amp; pan &lt;= <span class="tok-number">1.0</span>) {
+        <span class="tok-keyword">return</span> <span class="tok-type">Cursor</span>(-<span class="tok-number">1f64</span>,<span class="tok-number">0f64</span>);
+    }
+    <span class="tok-keyword">let</span> stride = math.<a class="code-ref" href="../../../module-math.html#math.real" title="Convert an unsigned integer to f64." tabindex="-1"><span class="tok-method">real</span></a>(rate) * math.<a class="code-ref" href="../../../module-math.html#math.widen" title="Convert an f32 to f64." tabindex="-1"><span class="tok-method">widen</span></a>(speed);
+    <span class="tok-keyword">let</span> step = math.<a class="code-ref" href="../../../module-math.html#math.floor64" title="Round a finite value down to an integral f64." tabindex="-1"><span class="tok-method">floor64</span></a>(stride/<span class="tok-number">44100f64</span>);
+    <span class="tok-keyword">let</span> extra = stride - <span class="tok-number">44100f64</span>*step;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> part = phase;
+    <span class="tok-keyword">let</span> left = gain * (<span class="tok-number">1.0</span> - math.<a class="code-ref" href="../../../module-math.html#math.max" title="Select the larger of two f32 values." tabindex="-1"><span class="tok-method">max</span></a>(pan, <span class="tok-number">0.0</span>));
+    <span class="tok-keyword">let</span> right = gain * (<span class="tok-number">1.0</span> + math.<a class="code-ref" href="../../../module-math.html#math.min" title="Select the smaller of two f32 values." tabindex="-1"><span class="tok-method">min</span></a>(pan, <span class="tok-number">0.0</span>));
+    <span class="tok-keyword">let</span> previous = native.<a class="code-ref" href="../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer." tabindex="-1"><span class="tok-method">view</span></a>(out);
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> pos = cursor;
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..native.<span class="tok-method">capacity</span>(out) / <span class="tok-number">8</span> {
+        <span class="tok-keyword">if</span> pos &gt;= math.<a class="code-ref" href="../../../module-math.html#math.real" title="Convert an unsigned integer to f64." tabindex="-1"><span class="tok-method">real</span></a>(count) {
+            <span class="tok-keyword">if</span> !looping { <span class="tok-keyword">return</span> <span class="tok-type">Cursor</span>(-<span class="tok-number">1f64</span>,<span class="tok-number">0f64</span>); }
+            pos = pos % math.<a class="code-ref" href="../../../module-math.html#math.real" title="Convert an unsigned integer to f64." tabindex="-1"><span class="tok-method">real</span></a>(count);
+        }
+        <span class="tok-keyword">let</span> first = <a class="code-ref" href="../../../module-core.html#option_unwrap_or" title="Return the value inside a present option, falling back to the supplied default on absence."><span class="tok-method">option_unwrap_or</span></a>(math.<a class="code-ref" href="../../../module-math.html#math.floor_int" title="Round a finite, nonnegative f64 down to an unsigned integer."><span class="tok-method">floor_int</span></a>(pos), <span class="tok-number">0</span>);
+        <span class="tok-keyword">let</span> mix = math.<a class="code-ref" href="../../../module-math.html#math.narrow" title="Convert a double to single precision." tabindex="-1"><span class="tok-method">narrow</span></a>(part/<span class="tok-number">44100f64</span>);
+        <span class="tok-keyword">let</span> next = <span class="tok-keyword">if</span> first + <span class="tok-number">1</span> &lt; count { first + <span class="tok-number">1</span> } <span class="tok-keyword">else</span> { <span class="tok-keyword">if</span> looping { <span class="tok-number">0</span> } <span class="tok-keyword">else</span> { first } };
+        <span class="tok-keyword">let</span> x = native.<a class="code-ref" href="../../../module-native.html#native.f32" title="Interpret four bytes as a single-precision floating-point value using host byte order." tabindex="-1"><span class="tok-type">f32</span></a>(samples, first * <span class="tok-number">8</span>);
+        <span class="tok-keyword">let</span> y = native.<a class="code-ref" href="../../../module-native.html#native.f32" title="Interpret four bytes as a single-precision floating-point value using host byte order." tabindex="-1"><span class="tok-type">f32</span></a>(samples, first * <span class="tok-number">8</span> + <span class="tok-number">4</span>);
+        <span class="tok-keyword">let</span> l = x + (native.<a class="code-ref" href="../../../module-native.html#native.f32" title="Interpret four bytes as a single-precision floating-point value using host byte order." tabindex="-1"><span class="tok-type">f32</span></a>(samples, next * <span class="tok-number">8</span>) - x) * mix;
+        <span class="tok-keyword">let</span> r = y + (native.<a class="code-ref" href="../../../module-native.html#native.f32" title="Interpret four bytes as a single-precision floating-point value using host byte order." tabindex="-1"><span class="tok-type">f32</span></a>(samples, next * <span class="tok-number">8</span> + <span class="tok-number">4</span>) - y) * mix;
+        <span class="tok-keyword">let</span> at = i * <span class="tok-number">8</span>;
+        native.<a class="code-ref" href="../../../module-native.html#native.put_f32" title="Write one single-precision value into four host-order bytes." tabindex="-1"><span class="tok-method">put_f32</span></a>(out, at, native.<a class="code-ref" href="../../../module-native.html#native.f32" title="Interpret four bytes as a single-precision floating-point value using host byte order." tabindex="-1"><span class="tok-type">f32</span></a>(previous, at) + l * left);
+        native.<a class="code-ref" href="../../../module-native.html#native.put_f32" title="Write one single-precision value into four host-order bytes." tabindex="-1"><span class="tok-method">put_f32</span></a>(out, at + <span class="tok-number">4</span>, native.<a class="code-ref" href="../../../module-native.html#native.f32" title="Interpret four bytes as a single-precision floating-point value using host byte order." tabindex="-1"><span class="tok-type">f32</span></a>(previous, at + <span class="tok-number">4</span>) + r * right);
+        pos += step;
+        part += extra;
+        <span class="tok-keyword">if</span> part &gt;= <span class="tok-number">44100f64</span> { part -= <span class="tok-number">44100f64</span>; pos += <span class="tok-number">1f64</span>; }
+    }
+    <span class="tok-keyword">if</span> !looping &amp;&amp; pos &gt;= math.<a class="code-ref" href="../../../module-math.html#math.real" title="Convert an unsigned integer to f64." tabindex="-1"><span class="tok-method">real</span></a>(count) { <span class="tok-keyword">return</span> <span class="tok-type">Cursor</span>(-<span class="tok-number">1f64</span>,<span class="tok-number">0f64</span>); }
+    <span class="tok-type">Cursor</span>(pos,part)
+}
+
+<span class="tok-comment">// Add one LanternEngine tone or seeded noise burst at the start of this</span>
+<span class="tok-comment">// update. Overlapping bursts share the same frame zero. Clamp only after</span>
+<span class="tok-comment">// every burst and clip has contributed to the output.</span>
+export <span class="tok-keyword">fn</span> <span class="tok-method">mix_burst</span>(native.<span class="tok-type">Buffer</span> out, <span class="tok-type">bool</span> noise, <span class="tok-type">int</span> seed, <span class="tok-type">f32</span> frequency,
+                    <span class="tok-type">f32</span> gain, <span class="tok-type">f32</span> volume) -&gt; <span class="tok-type">bool</span> {
+    <span class="tok-keyword">let</span> frames = native.<a class="code-ref" href="../../../module-native.html#native.capacity" title="Return the writable byte count of a buffer." tabindex="-1"><span class="tok-method">capacity</span></a>(out) / <span class="tok-number">8</span>;
+    <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../module-native.html#native.capacity" title="Return the writable byte count of a buffer." tabindex="-1"><span class="tok-method">capacity</span></a>(out) % <span class="tok-number">8</span> != <span class="tok-number">0</span> || frames &gt; <span class="tok-number">88200</span> ||
+       !(gain &gt;= <span class="tok-number">0.0</span> &amp;&amp; gain &lt;= <span class="tok-number">1.0</span> &amp;&amp; volume &gt;= <span class="tok-number">0.0</span> &amp;&amp; volume &lt;= <span class="tok-number">1.0</span>) ||
+       (!noise &amp;&amp; !(frequency &gt;= <span class="tok-number">20.0</span> &amp;&amp; frequency &lt;= <span class="tok-number">20000.0</span>)) { <span class="tok-keyword">return</span> <span class="tok-number">false</span>; }
+    <span class="tok-keyword">let</span> previous = native.<a class="code-ref" href="../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer." tabindex="-1"><span class="tok-method">view</span></a>(out);
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> state = seed &amp; <span class="tok-number">0xffffffff</span>;
+    <span class="tok-keyword">let</span> tau = <span class="tok-number">2.0</span> * math.<a class="code-ref" href="../../../module-math.html#math.pi" title="Return the single-precision approximation of π." tabindex="-1"><span class="tok-method">pi</span></a>();
+    <span class="tok-keyword">let</span> count = math.<a class="code-ref" href="../../../module-math.html#math.from_int" title="Convert an unsigned integer to f32." tabindex="-1"><span class="tok-method">from_int</span></a>(frames);
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..frames {
+        <span class="tok-keyword">let</span> at = i * <span class="tok-number">8</span>;
+        <span class="tok-keyword">let</span> n = math.<a class="code-ref" href="../../../module-math.html#math.from_int" title="Convert an unsigned integer to f32." tabindex="-1"><span class="tok-method">from_int</span></a>(i);
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> value = <span class="tok-number">0.0</span>;
+        <span class="tok-keyword">if</span> noise {
+            state = (state ^ (state &lt;&lt; <span class="tok-number">13</span>)) &amp; <span class="tok-number">0xffffffff</span>;
+            state = state ^ (state &gt;&gt; <span class="tok-number">17</span>);
+            state = (state ^ (state &lt;&lt; <span class="tok-number">5</span>)) &amp; <span class="tok-number">0xffffffff</span>;
+            value = math.<a class="code-ref" href="../../../module-math.html#math.from_int" title="Convert an unsigned integer to f32." tabindex="-1"><span class="tok-method">from_int</span></a>(state &amp; <span class="tok-number">65535</span>) / <span class="tok-number">32768.0</span> - <span class="tok-number">1.0</span>;
+        } <span class="tok-keyword">else</span> {
+            value = math.<a class="code-ref" href="../../../module-math.html#math.sin" title="Return the sine of an angle in radians."><span class="tok-method">sin</span></a>((n / <span class="tok-number">44100.0</span>) * frequency * tau);
+        }
+        <span class="tok-keyword">let</span> sample = value * gain * (<span class="tok-number">1.0</span> - n / count) * volume;
+        native.<a class="code-ref" href="../../../module-native.html#native.put_f32" title="Write one single-precision value into four host-order bytes." tabindex="-1"><span class="tok-method">put_f32</span></a>(out, at, native.<a class="code-ref" href="../../../module-native.html#native.f32" title="Interpret four bytes as a single-precision floating-point value using host byte order." tabindex="-1"><span class="tok-type">f32</span></a>(previous, at) + sample);
+        native.<a class="code-ref" href="../../../module-native.html#native.put_f32" title="Write one single-precision value into four host-order bytes." tabindex="-1"><span class="tok-method">put_f32</span></a>(out, at + <span class="tok-number">4</span>, native.<a class="code-ref" href="../../../module-native.html#native.f32" title="Interpret four bytes as a single-precision floating-point value using host byte order." tabindex="-1"><span class="tok-type">f32</span></a>(previous, at + <span class="tok-number">4</span>) + sample);
+    }
+    <span class="tok-keyword">return</span> <span class="tok-number">true</span>;
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../index.html">Contents</a>
+<a href="../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

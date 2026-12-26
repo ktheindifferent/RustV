@@ -1,0 +1,28 @@
+use native;
+
+export fn load_icon(native.View file, native.Buffer rgba, native.Buffer scratch) -> bool {
+    let some(info) = native.png_layout(file) else { return false; };
+    if info.width > 512 || info.height > 512 || info.scratch > 4194304 { return false; }
+    let pixels = native.region(rgba, 0, info.pixels);
+    let work = native.region(scratch, 0, info.scratch);
+    native.png_decode(file, false, pixels, work)
+}
+
+// Accept a plain 32 by 32 RGBA8 sprite for a fixed tile slot.
+export fn tile_format(native.View file) -> bool {
+    let some(info) = native.png_layout(file) else { return false; };
+    let tile = native.Png(32,32,8,6,false,true,4096,info.scratch);
+    info == tile
+}
+
+export fn capture(native.View rgba, int width, int height,
+                  native.Buffer file, native.Buffer scratch) -> int {
+    let some(space) = native.png_space(width, height, 4) else { return 0; };
+    let available = native.PngSpace(native.capacity(file),native.capacity(scratch));
+    if available.output < space.output || available.scratch < space.scratch {
+        return 0;
+    }
+    let some(count) = native.png_encode(rgba, width, height, 4, file, scratch)
+        else { return 0; };
+    count
+}

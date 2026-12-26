@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>tests/compiler/build_reuse.py · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../site.css">
+<link rel="stylesheet" href="../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../index.html">Contents</a><a href="../../../reference.html">API</a>
+<a href="../../../../index.html#source/tests/compiler/build_reuse.py" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../toolchain.html#multi-file-applications-and-the-linux-sdk">← Native toolchain</a></div><h1 class="read-file">tests/compiler/build_reuse.py</h1><pre><code tabindex="0">&quot;&quot;&quot;Verify bundled Linux build reuse, invalidation and concurrent publication.&quot;&quot;&quot;
+from concurrent.futures import ThreadPoolExecutor
+import errno
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+sdk = Path(sys.argv[1]).resolve()
+with tempfile.TemporaryDirectory(prefix=&quot;rustv-reuse-&quot;) as temp:
+    work = Path(temp)
+    box = [&quot;bwrap&quot;, &quot;--die-with-parent&quot;, &quot;--unshare-all&quot;, &quot;--clearenv&quot;, &quot;--ro-bind&quot;, sdk, &quot;/sdk&quot;,
+           &quot;--bind&quot;, work, &quot;/work&quot;, &quot;--dev&quot;, &quot;/dev&quot;, &quot;--proc&quot;, &quot;/proc&quot;, &quot;--tmpfs&quot;, &quot;/tmp&quot;,
+           &quot;--setenv&quot;, &quot;PATH&quot;, &quot;&quot;, &quot;--setenv&quot;, &quot;HOME&quot;, &quot;/work&quot;, &quot;--chdir&quot;, &quot;/work&quot;]
+    driver = [&quot;/sdk/rustv1&quot;, &quot;build&quot;]
+    out = work / &quot;app&quot;
+    main = work / &quot;main.rv&quot;
+    helper = work / &quot;helper.rv&quot;
+    main.write_text(&#x27;fn main() { print(marker()); }\n&#x27;)
+    a = &#x27;fn marker() -&gt; text {return &quot;one&quot;;}\n&#x27;
+    b = a.replace(&quot;one&quot;, &quot;two&quot;)
+    helper.write_text(a)
+    sources = [&quot;main.rv&quot;, &quot;helper.rv&quot;]
+
+    def build(files=sources, switches=(), check=True, compiler=driver):
+        return subprocess.run([*box, *switches, *compiler, *files, &quot;-o&quot;, &quot;app&quot;],
+                              capture_output=True, check=check, timeout=60)
+
+    def marker():
+        return subprocess.check_output([*box, &quot;/work/app&quot;], text=True).strip()
+
+    def identity():
+        st = out.stat()
+        return st.st_ino, st.st_ctime_ns, st.st_mode
+
+    build()
+    assert marker() == &quot;one&quot;
+    original = out.read_bytes()
+    # Some filesystems cannot store user extended attributes. The ordinary
+    # compile path must still be usable on those installations.
+    try:
+        os.setxattr(helper, &quot;user.rustv.test&quot;, b&quot;x&quot;)
+    except OSError as err:
+        if err.errno not in (errno.ENOTSUP, errno.EPERM):
+            raise
+        helper.write_text(b)
+        build()
+        assert marker() == &quot;two&quot;
+        sys.exit(0)
+    assert len(os.getxattr(out, &quot;user.rustv.build.v1&quot;)) == 64
+    initial = identity()
+    build(reversed(sources))
+    assert identity() == initial, &quot;unchanged sources relinked&quot;
+
+    build(compiler=[*driver, &quot;-O&quot;])
+    optimized = identity()
+    assert optimized != initial and marker() == &quot;one&quot;
+    build(compiler=[*driver, &quot;--optimize&quot;])
+    assert identity() == optimized, &quot;equivalent optimization flags relinked&quot;
+    build()
+    initial = identity()
+    assert initial != optimized and out.read_bytes() == original
+
+    # Use an existing mount point to exercise two driver names in one SDK.
+    alias = [&quot;--ro-bind&quot;, sdk / &quot;rustv1&quot;, &quot;/sdk/VERSION&quot;]
+    build(switches=alias, compiler=[&quot;/sdk/VERSION&quot;, &quot;build&quot;])
+    alias_build = identity()
+    assert alias_build != initial and out.read_bytes() == original
+    build(switches=alias, compiler=[&quot;/sdk/VERSION&quot;, &quot;build&quot;])
+    assert identity() == alias_build
+
+    old = helper.stat()
+    helper.write_text(b)
+    os.utime(helper, ns=(old.st_atime_ns, old.st_mtime_ns))
+    build()
+    assert marker() == &quot;two&quot; and out.read_bytes() != original
+    second = out.read_bytes()
+    replacement = work / &quot;replacement&quot;
+    replacement.write_bytes(second + b&quot;changed executable&quot;)
+    replacement.chmod(out.stat().st_mode)
+    os.setxattr(replacement, &quot;user.rustv.build.v1&quot;, os.getxattr(out, &quot;user.rustv.build.v1&quot;))
+    os.replace(replacement, out)
+    build()
+    assert out.read_bytes() == second
+    out.chmod(0o600)
+    build()
+    assert marker() == &quot;two&quot; and out.stat().st_mode &amp; 0o111
+    current = identity()
+
+    # A replaced SDK linker must be invoked. Keep the previous executable when
+    # a recompile fails, including when the previous output carried a receipt.
+    partial = work / &quot;partial-linker&quot;
+    (work / &quot;partial.rv&quot;).write_text(&quot;&quot;&quot;
+use std fs;
+fn main() -&gt; int {
+    let a=args(); let mut i=0;
+    while i+1&lt;list_len(a) {
+        if fs.display(a[i])==&quot;-o&quot; {
+            write_bytes(fs.display(a[i+1]),b&quot;partial&quot;);
+            write_bytes(&quot;saw-partial&quot;,b&quot;yes&quot;); return 1;
+        }
+        i=i+1;
+    }
+    return 1;
+}
+&quot;&quot;&quot;)
+    subprocess.run([*box, *driver, &quot;partial.rv&quot;, &quot;-o&quot;, &quot;partial-linker&quot;], check=True)
+    result = build(switches=[&quot;--setenv&quot;, &quot;RUSTV_INCREMENTAL_DIR&quot;, &quot;/work/incremental&quot;,
+                             &quot;--ro-bind&quot;, partial, &quot;/sdk/backend/rustv-linker&quot;], check=False)
+    assert result.returncode and (work / &quot;saw-partial&quot;).read_bytes() == b&quot;yes&quot;
+    assert identity() == current and marker() == &quot;two&quot;, &quot;partial incremental output replaced the last successful build&quot;
+    broken = work / &quot;broken-linker&quot;
+    broken.write_bytes(b&quot;invalid linker&quot;)
+    broken.chmod(0o755)
+    result = build(switches=[&quot;--ro-bind&quot;, broken, &quot;/sdk/backend/rustv-linker&quot;], check=False)
+    assert result.returncode and identity() == current and marker() == &quot;two&quot;
+    helper.write_text(&quot;fn broken(\n&quot;)
+    assert build(check=False).returncode and identity() == current
+    helper.write_text(b)
+    build(switches=[&quot;--setenv&quot;, &quot;RUSTV_FORCE_REBUILD&quot;, &quot;1&quot;])
+    assert identity() != current and out.read_bytes() == second
+
+    # Linker instrumentation must run even if the program is unchanged.
+    archive = work / &quot;link.tar&quot;
+    instrumented = [&quot;--setenv&quot;, &quot;LLD_REPRODUCE&quot;, &quot;/work/link.tar&quot;]
+    for _ in range(2):
+        build(switches=instrumented)
+        assert archive.stat().st_size &gt; 0
+        archive.unlink()
+
+    alternate = work / &quot;alternate.rv&quot;
+    alternate.write_text(a)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        builds = [pool.submit(build, [&quot;main.rv&quot;, source]) for source in [&quot;helper.rv&quot;, &quot;alternate.rv&quot;]]
+        for job in builds:
+            job.result()
+    last = marker()
+    assert last in (&quot;one&quot;, &quot;two&quot;)
+    winner = [&quot;main.rv&quot;, &quot;alternate.rv&quot; if last == &quot;one&quot; else &quot;helper.rv&quot;]
+    current = identity()
+    build(winner)
+    assert identity() == current and marker() == last
+    assert not list(work.glob(&quot;.rustv-build-*&quot;))
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../index.html">Contents</a>
+<a href="../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

@@ -1,0 +1,1098 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>tests/compiler/compiler_fuzz.py · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../site.css">
+<link rel="stylesheet" href="../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../index.html">Contents</a><a href="../../../reference.html">API</a>
+<a href="../../../../index.html#source/tests/compiler/compiler_fuzz.py" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../contract-tests.html#read-the-evidence">← Run contract tests</a></div><h1 class="read-file">tests/compiler/compiler_fuzz.py</h1><pre><code tabindex="0"># SPDX-License-Identifier: GPL-3.0-only
+&quot;&quot;&quot;Replayable frontend differential tests on small generated RustV programs.&quot;&quot;&quot;
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+import json
+import os
+from pathlib import Path
+import random
+import subprocess
+from tempfile import TemporaryDirectory
+
+ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_DRIVERS = [ROOT / &quot;build&quot; / f&quot;rustv{i}&quot; for i in range(3)]
+SAMPLES = [
+    &#x27;let f = | x : int | | y | x + y ; let add = f ( 3 ) ; let y = add ( 2 ) ;&#x27;,
+    &#x27;let x = &quot;later&quot; ; defer print ( x ) ; defer { let y = 1 ; }&#x27;,
+    &quot;let mut x = 5 ; let y = 2 ; x += y * 3 ; print ( int_text ( x ) ) ;&quot;,
+    &#x27;let mut values = [ 1 , 2 , 3 ] ; values [ 1 ] &lt;&lt;= 2 ; let a = values [ 0 ] ;&#x27;,
+    &#x27;let m = map [ &quot;x&quot; =&gt; 2 ] ; let v = map_get ( m , &quot;x&quot; ) ;&#x27;,
+    &#x27;let f : fn ( int ) -&gt; int = | x | x + 1 ; let y = f ( 2 ) ;&#x27;,
+    &#x27;let x = some ( 3 ) ; let y = match x { some ( v ) { v } none ( ) { 0 } } ;&#x27;,
+    &#x27;let x : list &lt; list &lt; int &gt; &gt; = [ [ ] ] ; let a = x [ 0 ] ;&#x27;,
+    &#x27;let mut n = 0 ; for i in 0 .. 4 { n += i ; } print ( f&quot;🙂{n}&quot; ) ;&#x27;,
+    &#x27;let x = if true { &quot;雪&quot; } else { &quot;🍵&quot; } ; print ( x ) ;&#x27;,
+    &#x27;let a = try option { let x = some ( 3 ) ? ; x } ;&#x27;,
+    &#x27;let pair = ( 3 , &quot;a&quot; ) ; let ( n , name ) = pair ; print ( name ) ;&#x27;,
+    &#x27;let n = loop { if true { break 3 ; } } ;&#x27;,
+    &#x27;let x = id ( id ( some ( &quot;🫖&quot; ) ) ) ;&#x27;,
+]
+POOL = sorted(set(&quot; &quot;.join(SAMPLES).split()) | set(&quot;match return ? / , _ =&gt; &lt;= &gt; : - + = let ..= 0xff | ||&quot;.split()))
+
+
+DECLARATIONS = [
+    &quot;trait Read { type Item ; fn read ( self ) -&gt; Self :: Item ; } &quot;
+    &quot;fn read &lt; S : Read &gt; ( S x ) -&gt; S :: Item { x . read ( ) }&quot;,
+    &quot;trait Source { type A : eq ; } struct Row ( ) ; impl Source for Row { type A = int ; } &quot;
+    &quot;fn foo &lt; T : Source &lt; A = int &gt; &gt; ( T item ) { }&quot;,
+    &quot;trait To &lt; A , B &gt; { fn to ( self , A x ) -&gt; B ; } &quot;
+    &quot;struct Row ( ) ; impl To &lt; int , int &gt; for Row { fn to ( self , int x ) -&gt; int { x } }&quot;,
+    &quot;trait Measure &lt; T : integer &gt; { fn size ( self ) -&gt; T ; } &quot;
+    &quot;fn count &lt; R , U : integer &gt; ( R row ) -&gt; U where R : Measure &lt; U &gt; { row . size ( ) }&quot;,
+    &quot;struct Wrap &lt; T &gt; ( T value ) where T : eq ; &quot;
+    &quot;fn same &lt; T &gt; ( T a , T b ) -&gt; bool where T : eq { a == b }&quot;,
+    &quot;const N = 1 + 1 ; type Row &lt; T &gt; = array &lt; T , N &gt; ; &quot;
+    &quot;fn first &lt; T &gt; ( Row &lt; T &gt; a ) -&gt; T { a [ 0 ] }&quot;,
+    &quot;const N = 4 ; fn count ( ) -&gt; int { array_len :: &lt; _ , ( N &gt;&gt; 1 ) &gt; ( array [ 3 , 5 ] ) }&quot;,
+    &quot;fn repeat ( ) -&gt; array &lt; array &lt; u16 , 2 &gt; , 3 &gt; { array [ array [ 0u16 ; 2 ] ; 3 ] }&quot;,
+]
+HEADER_POOL = sorted(set(POOL) | set(&quot; &quot;.join(DECLARATIONS).split()))
+
+
+RECORD_IMPORTS = &quot;use std csv;\nuse std json;\n&quot;
+# Each replacement leaves the other fields well formed. Check that all
+# drivers reject this input for the intended reason, even if they agree.
+BAD_FIELDS = [
+    (&#x27;alias(&quot;label&quot;) int value&#x27;, &quot;duplicate input name&quot;),
+    (&#x27;alias(&quot;value&quot;) int value&#x27;, &quot;duplicate input name&quot;),
+    (&#x27;alias(&quot;雪&quot;) alias(&quot;雪&quot;) int value&#x27;, &quot;duplicate input name&quot;),
+    (&#x27;alias(&quot;&quot;) int value&#x27;, &quot;nonempty string literal&quot;),
+    (&quot;alias(true) int value&quot;, &quot;nonempty string literal&quot;),
+    (&quot;default() int value&quot;, &quot;needs a constant&quot;),
+    (&quot;default(3) default(4) int value&quot;, &quot;duplicate default&quot;),
+    (&quot;default(f()) int value&quot;, &quot;needs a constant default&quot;),
+    (&quot;default(3) bool value&quot;, &quot;expected `bool`&quot;),
+    (&quot;default(false) option&lt;text&gt; value&quot;, &quot;expected `text`&quot;),
+]
+
+
+def generate_record(seed):
+    rng = random.Random(seed)
+    kind = rng.choice([&quot;csv&quot;, &quot;json&quot;, &quot;json sparse&quot;])
+    strict = rng.choice([&quot;&quot;, &quot; strict&quot;])
+    generic, extra = rng.choice([(&quot;&quot;, []), (&quot;&lt;T&gt;&quot;, [&quot;T data&quot;]),
+                                 (&quot;&lt;T: json, U&gt;&quot;, [&quot;T data&quot;, &quot;U tag&quot;])])
+    names = rng.sample([&quot;raw&quot;, &quot;雪&quot;, &quot;π,old&quot;, &#x27;a\\&quot;b&#x27;, &quot;🫖&quot;, &quot;x&quot; * 128], rng.randrange(4))
+    aliases = &quot;&quot;.join(f&#x27;alias(&quot;{name}&quot;) &#x27; for name in names)
+    number = rng.choice([&quot;0&quot;, &quot;0xff&quot;, &quot;1 &lt;&lt; 3&quot;, &quot;1_024&quot;, &quot;18446744073709551615&quot;])
+    label = rng.choice([&#x27;&quot;&quot;&#x27;, &#x27;&quot;🌿&quot;&#x27;, r&#x27;&quot;A\nB&quot;&#x27;, r&#x27;&quot;a\&quot;b&quot;&#x27;])
+    flag = rng.choice([&quot;false&quot;, &quot;true&quot;, &quot;1 &lt; 2&quot;])
+    value = f&quot;{aliases}default({number}) int value&quot;
+    error = None
+    if seed % 11:
+        value, error = rng.choice(BAD_FIELDS)
+    fields = [value, f&quot;default({label}) option&lt;text&gt; label&quot;, f&quot;default({flag}) bool ready&quot;, *extra]
+    rng.shuffle(fields)
+    body = f&quot;{kind}{strict} struct Entry{generic}(\n    &quot; + &quot;,\n    &quot;.join(fields) + &quot;\n);\n&quot;
+    return f&quot;// 🫖 seed {seed}\n{RECORD_IMPORTS}{body}&quot;, error
+
+
+# The expected counts describe the public signatures independently of
+# the compiler&#x27;s generated signature table. Each type below is one slot,
+# including commas inside callbacks, arrays, tuples and nested applications.
+ARGUMENT_TYPES = [
+    &quot;int&quot;, &quot;text&quot;, &quot;list&lt;list&lt;bool&gt;&gt;&quot;, &quot;(text, int)&quot;, &quot;map&lt;int, list&lt;(int, text)&gt;&gt;&quot;,
+    &quot;fn(int, int) -&gt; bool&quot;, &quot;array&lt;u8, 4&gt;&quot;, &quot;option&lt;result&lt;int, text&gt;&gt;&quot;,
+]
+ARGUMENT_CALLS = [
+    (&quot;&quot;, &quot;some&quot;, 1), (&quot;&quot;, &quot;none&quot;, 1), (&quot;&quot;, &quot;ok&quot;, 1), (&quot;&quot;, &quot;err&quot;, 1),
+    (&quot;csv&quot;, &quot;encode&quot;, 1), (&quot;csv&quot;, &quot;decode_with&quot;, 1),
+    (&quot;json&quot;, &quot;decode&quot;, 1), (&quot;json&quot;, &quot;decode_at&quot;, 1), (&quot;json&quot;, &quot;decode_bytes&quot;, 1),
+    (&quot;json&quot;, &quot;decode_lines&quot;, 1), (&quot;json&quot;, &quot;from_value&quot;, 1), (&quot;json&quot;, &quot;next_record&quot;, 1),
+    (&quot;json&quot;, &quot;read_zstd&quot;, 1), (&quot;json&quot;, &quot;store_zstd&quot;, 1), (&quot;json&quot;, &quot;encode_record&quot;, 1),
+    (&quot;http&quot;, &quot;read_json&quot;, 1), (&quot;seq&quot;, &quot;map&quot;, 2), (&quot;seq&quot;, &quot;try_map&quot;, 3),
+]
+ARGUMENT_CONTROLS = [
+    (&quot;&quot;, &quot;some::&lt;list&lt;int&gt;&gt;([1, 2])&quot;), (&quot;&quot;, &quot;none::&lt;(text, int)&gt;()&quot;),
+    (&quot;&quot;, &quot;err::&lt;list&lt;int&gt;&gt;(\&quot;bad\&quot;)&quot;), (&quot;&quot;, &quot;ok::&lt;int, text&gt;(1)&quot;),
+    (&quot;json&quot;, &#x27;decode::&lt;list&lt;(text, int)&gt;&gt;(&quot;[]&quot;)&#x27;), (&quot;json&quot;, &quot;decode::&lt;map&lt;int, text&gt;&gt;&quot;),
+    (&quot;json&quot;, &#x27;decode_bytes::&lt;list&lt;list&lt;int&gt;&gt;&gt;(b&quot;[]&quot;)&#x27;),
+    (&quot;seq&quot;, &quot;map::&lt;int, int&gt;([1, 2], |x| x + 1)&quot;),
+]
+
+
+def typed_arguments(rng):
+    &quot;&quot;&quot;A well-typed constructor with nested commas and closing brackets.&quot;&quot;&quot;
+    # Direct fn parameters are borrowed callbacks. Contain a function
+    # value in a tuple so both parameters are ordinary storable values.
+    types = [f&quot;({kind}, bool)&quot; if kind.startswith(&quot;fn(&quot;) else kind for kind in ARGUMENT_TYPES]
+    first, second = rng.choices(types, k=2)
+    for _ in range(rng.randrange(3)):
+        first = rng.choice([f&quot;option&lt;{first}&gt;&quot;, f&quot;list&lt;{first}&gt;&quot;, f&quot;({first}, {second})&quot;,
+                            f&quot;array&lt;{first}, {rng.choice([1, 2, 4, 16])}&gt;&quot;])
+    constructor = rng.choice([&quot;some&quot;, &quot;none&quot;, &quot;ok&quot;, &quot;err&quot;])
+    if constructor in (&quot;some&quot;, &quot;none&quot;):
+        args = first
+        value = &quot;primary&quot; if constructor == &quot;some&quot; else &quot;&quot;
+        out = f&quot;option&lt;{first}&gt;&quot;
+    else:
+        args = f&quot;{first}, {second}&quot;
+        value = &quot;primary&quot; if constructor == &quot;ok&quot; else &quot;secondary&quot;
+        out = f&quot;result&lt;{args}&gt;&quot;
+    comma = rng.choice([&quot;&quot;, &quot;,&quot;])
+    params = f&quot;{first} primary, {second} secondary&quot;
+    return params, f&quot;let typed: {out} = {constructor}::&lt;{args}{comma}&gt;({value});&quot;
+
+
+def generate_arguments(seed):
+    rng = random.Random(seed)
+    error = None
+    if seed % 11 == 0:
+        module, expression = rng.choice(ARGUMENT_CONTROLS)
+    else:
+        module, name, count = rng.choice(ARGUMENT_CALLS)
+        result = name in {&quot;ok&quot;, &quot;err&quot;}
+        sizes = [0, 1, 2, 3, 4, 7, 8, 15, 16, 31, 32, 63, 64, 65, 128]
+        actual = rng.choice([n for n in sizes if n != count and not (result and n == 2)])
+        arguments = &quot;, &quot;.join(rng.choices(ARGUMENT_TYPES, k=actual))
+        if actual and rng.choice([True, False]):
+            arguments += &quot;,&quot;
+        expression = f&quot;{name}::&lt;{arguments}&gt;&quot;
+        if not module or rng.choice([True, False]):
+            expression += &quot;()&quot;
+        if not actual:
+            error = &quot;expected at least one type argument&quot;
+        elif result:
+            error = f&quot;{name} expects 1 or 2 type arguments, got {actual}&quot;
+        else:
+            if not module:
+                label = name
+            elif module == &quot;csv&quot;:
+                label = &quot;typed CSV&quot;
+            elif module == &quot;http&quot; or name in {&quot;decode&quot;, &quot;decode_at&quot;, &quot;decode_bytes&quot;,
+                                               &quot;decode_lines&quot;, &quot;from_value&quot;, &quot;next_record&quot;}:
+                label = &quot;JSON decoding&quot;
+            else:
+                label = f&quot;{module}.{name}&quot;
+            suffix = &quot;&quot; if count == 1 else &quot;s&quot;
+            error = f&quot;{label} expects {count} type argument{suffix}, got {actual}&quot;
+    header = &quot;&quot;
+    if module:
+        alias = rng.choice([module, &quot;api&quot;])
+        rename = &quot;&quot; if alias == module else &quot; as api&quot;
+        header = f&quot;use std {module}{rename};\n&quot;
+        expression = f&quot;{alias}.{expression}&quot;
+    # Preserve every original arity error and the valid control preceding
+    # the generated binding. Vary the argument shapes only on valid inputs.
+    if error is None:
+        params, binding = typed_arguments(rng)
+        return (f&#x27;// 🫖 seed {seed}\n{header}fn sample({params}) {{ let word = &quot;雪&quot;; &#x27;
+                f&#x27;let item = {expression}; {binding} }}\n&#x27;), error
+    return f&#x27;// 🫖 seed {seed}\n{header}fn sample() {{ let word = &quot;雪&quot;; let item = {expression}; }}\n&#x27;, error
+
+
+def generate_float(seed):
+    &quot;&quot;&quot;Keep a valid control every eleven seeds, including rounding ties.&quot;&quot;&quot;
+    rng = random.Random(seed)
+    wide = rng.choice([False, True])
+    kind = &quot;f64&quot; if wide else &quot;f32&quot;
+    suffix = kind if wide else rng.choice([&quot;&quot;, &quot;f32&quot;])
+    sign = rng.choice([&quot;&quot;, &quot;-&quot;])
+    edits = 0 if seed % 11 == 0 else rng.randrange(5)
+    samples = [&quot;0.0&quot;, &quot;0e-999&quot;, &quot;1e-4&quot;, &quot;1e-5&quot;, &quot;1e15&quot;, &quot;1e16&quot;, &quot;1_2.5_0E-1&quot;,
+               &quot;1.000000059604644775390625&quot;, &quot;1.000000059604644775390626&quot;]
+    if wide:
+        samples.extend([&quot;5e-324&quot;, &quot;2.4703282292062327e-324&quot;, &quot;1.7976931348623157e308&quot;,
+                        &quot;1.00000000000000011102230246251565404236316680908203125&quot;])
+    else:
+        samples.extend([&quot;1e-45&quot;, &quot;1.17549435e-38&quot;, &quot;3.4028234663852886e38&quot;])
+    if not edits and rng.choice([False, True]):
+        number = rng.choice(samples)
+    else:
+        # Fewer than ten integral digits and a bounded exponent guarantee
+        # a finite value before mutation. Keep long tails for sticky bits.
+        exponent = rng.randint(-330, 298) if wide else rng.randint(-50, 28)
+        places = rng.choice([1, 2, 4, 7, 9, 17, 25, 50, 100, 800])
+        fraction = &quot;&quot;.join(rng.choices(&quot;0123456789&quot;, k=places))
+        number = f&quot;{rng.randrange(1_000_000_000)}.{fraction}{rng.choice(&#x27;eE&#x27;)}{exponent:+d}&quot;
+    token = number + suffix
+    for _ in range(edits):
+        at = rng.randrange(len(token) + 1)
+        fragment = rng.choice([&quot;&quot;, &quot;_&quot;, &quot;__&quot;, &quot;.&quot;, &quot;e&quot;, &quot;E-&quot;, &quot;e+9999999&quot;, &quot;f64&quot;, &quot;f32&quot;,
+                               &quot;0&quot;, &quot;9&quot;, &quot;00&quot;, &quot;1&quot;, &quot;f&quot;, &quot;0x&quot;, &quot;0b&quot;, &quot;i64&quot;, &quot;π&quot;, &quot;９&quot;])
+        token = token[:at] + fragment + token[at + rng.randrange(3):]
+    return f&quot;// 🫖 seed {seed}\nfn sample() -&gt; {kind} {{ {sign}{token} }}\n&quot;, edits
+
+
+def generate(seed, declarations=False):
+    rng = random.Random(seed)
+    if declarations:
+        prefix = []
+        tokens = rng.choice(DECLARATIONS).split()
+        words = HEADER_POOL
+    else:
+        body = rng.choice(SAMPLES).split()
+        prefix = &quot;fn id &lt; T &gt; ( T x ) -&gt; T { x } fn main ( ) {&quot;.split()
+        tokens = [*prefix, *body, &quot;}&quot;]
+        words = POOL
+    edits = 0 if seed % 11 == 0 else rng.randint(1, 5)
+    for _ in range(edits):
+        i = rng.randrange(0 if seed % 3 == 0 else len(prefix), len(tokens))
+        j = min(len(tokens), i + rng.randrange(1, 4))
+        choice = rng.randrange(6)
+        if choice == 0:
+            del tokens[i:j]
+        elif choice == 1:
+            tokens[i:j] = tokens[i:j] * 2
+        elif choice == 2:
+            tokens[i:j] = reversed(tokens[i:j])
+        elif choice == 3:
+            tokens.insert(i, rng.choice(words))
+        elif choice == 4:
+            tokens[i] = rng.choice(words)
+        else:
+            tokens[i] += rng.choice([&quot;_&quot;, &quot;?&quot;, &quot;0&quot;, &quot;=&quot;, &#x27;&quot;&#x27;, &quot;&gt;&quot;])
+        if len(tokens) &lt;= len(prefix):
+            break
+    return &quot;// 🫖 seed &quot; + str(seed) + &quot;\n&quot; + &quot; &quot;.join(tokens) + &quot;\n&quot;, edits
+
+
+# Check ordinary client code alongside two source units of the same module.
+# Its constructor and method can use the field that is hidden from clients.
+def field_modules(root):
+    types = root / &quot;records.rv&quot;
+    methods = root / &quot;methods.rv&quot;
+    types.write_text(&quot;&quot;&quot;module market;
+pub struct Quote&lt;T&gt;(private T price, int units);
+pub struct Open&lt;T&gt;(T price, int units);
+pub fn quote&lt;T&gt;(T value, int units) -&gt; Quote&lt;T&gt; { Quote(value, units) }
+&quot;&quot;&quot;, encoding=&quot;utf-8&quot;)
+    methods.write_text(&quot;&quot;&quot;module market;
+impl&lt;T&gt; Quote&lt;T&gt; {
+    pub fn read(self) -&gt; T { self.price }
+    pub fn change(self, T p) -&gt; Quote&lt;T&gt; { Quote::{ price: p, ..self } }
+}
+&quot;&quot;&quot;, encoding=&quot;utf-8&quot;)
+    return (types, methods)
+
+
+def generate_constructors(seed):
+    rng = random.Random(seed)
+    ty, item = rng.choice([
+        (&quot;int&quot;, str(rng.getrandbits(64))), (&quot;bool&quot;, &quot;false&quot;), (&quot;text&quot;, &#x27;&quot;月 🐛&quot;&#x27;),
+        (&quot;list&lt;int&gt;&quot;, &quot;[1,2,3]&quot;), (&quot;option&lt;list&lt;int&gt;&gt;&quot;, &quot;some([1,2])&quot;),
+        (&quot;(text,int)&quot;, &#x27;(&quot;🌊&quot;,42)&#x27;),
+    ])
+    explicit = f&quot;::&lt;{ty}&gt;&quot; if rng.getrandbits(1) else &quot;&quot;
+    count = rng.choice([0, 1, 65536, 2**64 - 1])
+    head = (f&quot;// constructor seed {seed}\n&quot;
+            &quot;enum Entry&lt;T&gt; { One(T), Pair(T,T), Clear, Named { T value, int count }, &quot;
+            &quot;Names { int title, int table } }\n&quot;
+            f&quot;fn sample(Entry&lt;{ty}&gt; x) {{ let mark = \&quot;雪 🌱\&quot;; &quot;)
+    start = f&quot;let y: Entry&lt;{ty}&gt; = &quot;
+    ctor = f&quot;Entry{explicit}::&quot;
+    owner = f&quot;@Entry@{explicit}::&quot;
+    # The marker indicates the whole erroneous token, including the owner
+    # of a constructor that is missing its payload. Keep two similarly
+    # spelled fields to distinguish a tie from an already supplied name.
+    cases = [
+        (start + ctor + &quot;Clear;&quot;, &quot;&quot;, &quot;&quot;),
+        (start + ctor + f&quot;One({item});&quot;, &quot;&quot;, &quot;&quot;),
+        (start + ctor + f&quot;Pair({item},{item},);&quot;, &quot;&quot;, &quot;&quot;),
+        (start + ctor + f&quot;Named::{{count:{count},value:{item}}};&quot;, &quot;&quot;, &quot;&quot;),
+        (start + ctor + &quot;Names::{title:2,table:1};&quot;, &quot;&quot;, &quot;&quot;),
+        (&quot;if let Entry::Named::{value: v,..} = x {}&quot;, &quot;&quot;, &quot;&quot;),
+        (&quot;if let Entry::Names::{title, table} = x {}&quot;, &quot;&quot;, &quot;&quot;),
+        (&quot;if let Entry::Pair(_,_) = x {}&quot;, &quot;&quot;, &quot;&quot;),
+        (&quot;if let Entry::One(_) | Entry::Clear = x {}&quot;, &quot;&quot;, &quot;&quot;),
+        (start + ctor + &quot;@Clear@();&quot;, &quot;Entry::Clear has no payload&quot;, &quot;&quot;),
+        (start + owner + &quot;Clear::{};&quot;, &quot;Entry::Clear has no payload&quot;, &quot;&quot;),
+        (start + ctor + &quot;@One@();&quot;, &quot;Entry::One expects 1 argument, got 0&quot;, &quot;&quot;),
+        (start + ctor + f&quot;@One@({item},{item});&quot;, &quot;Entry::One expects 1 argument, got 2&quot;, &quot;&quot;),
+        (start + ctor + f&quot;@Pair@({item});&quot;, &quot;Entry::Pair expects 2 arguments, got 1&quot;, &quot;&quot;),
+        (start + owner + &quot;Pair;&quot;, &quot;Entry::Pair expects 2 arguments in parentheses&quot;, &quot;&quot;),
+        (start + ctor + &quot;@Named@(1,2);&quot;, &quot;Entry::Named expects named fields&quot;, &quot;&quot;),
+        (start + owner + &quot;Named::{};&quot;, &quot;missing field count in Entry::Named&quot;, &quot;&quot;),
+        (start + owner + f&quot;Named::{{count:{count}}};&quot;, &quot;missing field value in Entry::Named&quot;, &quot;&quot;),
+        (start + ctor + &quot;Named::{@zebra@:1,apple:2};&quot;, &quot;unknown field zebra in Entry::Named&quot;, &quot;&quot;),
+        (start + ctor + f&quot;Named::{{@vaule@:{item},count:{count}}};&quot;,
+         &quot;unknown field vaule in Entry::Named&quot;, &quot;value&quot;),
+        (start + ctor + &quot;Names::{@tible@:1};&quot;, &quot;unknown field tible in Entry::Names&quot;, &quot;&quot;),
+        (start + ctor + &quot;Names::{@tible@:1,title:3};&quot;, &quot;unknown field tible in Entry::Names&quot;, &quot;table&quot;),
+        (start + ctor + &quot;Names::{title:1,@title@:2};&quot;, &quot;duplicate field title&quot;, &quot;&quot;),
+        (&quot;if let @Entry@::Clear(_) = x {}&quot;, &quot;Entry::Clear has no payload&quot;, &quot;&quot;),
+        (&quot;if let @Entry@::One::{value} = x {}&quot;, &quot;Entry::One expects 1 argument in parentheses&quot;, &quot;&quot;),
+        (&quot;if let @Entry@::Pair(_,_,_) = x {}&quot;, &quot;Entry::Pair expects 2 arguments, got 3&quot;, &quot;&quot;),
+        (&quot;if let @Entry@::Named::{value} = x {}&quot;, &quot;missing field count in Entry::Named&quot;, &quot;&quot;),
+        (&quot;if let Entry::Named::{@coun@,..} = x {}&quot;, &quot;unknown field coun in Entry::Named&quot;, &quot;count&quot;),
+        (&quot;if let Entry::Names::{table,@tible@,..} = x {}&quot;, &quot;unknown field tible in Entry::Names&quot;, &quot;title&quot;),
+        (&quot;if let Entry::Names::{table,title,@tible@} = x {}&quot;, &quot;unknown field tible in Entry::Names&quot;, &quot;&quot;),
+    ]
+    # A guarded arm can fail, even if the guard happens to be literal true.
+    variants = [&quot;One(_)&quot;, &quot;Pair(_,_)&quot;, &quot;Clear&quot;, &quot;Named::{..}&quot;, &quot;Names::{..}&quot;]
+    rng.shuffle(variants)
+    name = variants[0].split(&quot;(&quot;)[0].split(&quot;:&quot;)[0]
+    arms = &quot; &quot;.join(f&quot;Entry::{v} {{}}&quot; for v in variants[1:])
+    guard = f&quot;Entry::{variants[0]} if true {{}}&quot;
+    message = f&quot;match needs an unconditional arm for Entry::{name} or a final _ arm&quot;
+    cases.extend([
+        (f&quot;match x {{ {arms} Entry::{variants[0]} {{}} }}&quot;, &quot;&quot;, &quot;&quot;),
+        (f&quot;match x {{ {arms} {guard} _ {{}} }}&quot;, &quot;&quot;, &quot;&quot;),
+        (f&quot;@match@ x {{ {arms} }}&quot;, message, &quot;&quot;),
+        (f&quot;@match@ x {{ {guard} {arms} }}&quot;, message, &quot;&quot;),
+    ])
+    source, message, hint = cases[seed % len(cases)]
+    return marked_case(head, source, message, hint)
+
+
+def marked_program(source, message=&quot;&quot;, help_lines=(), code=None):
+    if not message:
+        return source, None
+    prefix, token, suffix = source.split(&quot;@&quot;)
+    offset = len(prefix.encode())
+    expected = (code, message, list(help_lines), offset, offset + len(token.encode()))
+    return prefix + token + suffix, expected
+
+
+def marked_case(head, source, message=&quot;&quot;, hint=&quot;&quot;, code=None):
+    help_lines = [f&quot;did you mean `{hint}`?&quot;] if hint else []
+    return marked_program(head + source + &quot; }\n&quot;, message, help_lines, code)
+
+
+def pattern_partition(rng, family):
+    &quot;&quot;&quot;Give a complete, disjoint set of patterns and one distinguishable member.&quot;&quot;&quot;
+    bits = [&quot;false&quot;, &quot;true&quot;]
+    if family == &quot;list&lt;int&gt;&quot;:
+        size = rng.randrange(5)
+        rows = [&quot;[&quot; + &quot;, &quot;.join([&quot;_&quot;] * i) + &quot;]&quot; for i in range(size + 1)]
+        # Include the unbounded suffix, but leave an exact length as the candidate gap.
+        return rows + [&quot;[&quot; + &quot;, &quot;.join([&quot;_&quot;] * (size + 1) + [&quot;..&quot;]) + &quot;]&quot;], rows[-1]
+    if family in (&quot;int&quot;, &quot;i64&quot;, &quot;u8&quot;):
+        low, high, suffix = {&quot;int&quot;: (0, 2**64 - 1, &quot;&quot;), &quot;i64&quot;: (-2**63, 2**63 - 1, &quot;i64&quot;),
+                             &quot;u8&quot;: (0, 255, &quot;u8&quot;)}[family]
+        point = rng.choice([low, low + 1, 0, high - 1, high, rng.randint(low, high)])
+        value = f&quot;{point}{suffix}&quot;
+        rows = [value]
+        if point &gt; low:
+            rows.append(f&quot;{low}{suffix}..{value}&quot;)
+        if point &lt; high:
+            rows.append(f&quot;{point + 1}{suffix}..={high}{suffix}&quot;)
+        return rows, value
+    rows = {
+        &quot;bool&quot;: bits,
+        &quot;option&lt;bool&gt;&quot;: [&quot;none()&quot;, &quot;some(false)&quot;, &quot;some(true)&quot;],
+        &quot;result&lt;bool, bool&gt;&quot;: [f&quot;{tag}({b})&quot; for tag in [&quot;ok&quot;, &quot;err&quot;] for b in bits],
+        &quot;(bool, bool)&quot;: [f&quot;({x}, {y})&quot; for x in bits for y in bits],
+        &quot;Signal&quot;: [&quot;Signal::Off&quot;, &quot;Signal::Set(false)&quot;, &quot;Signal::Set(true)&quot;],
+        &quot;Flags&quot;: [f&quot;Flags::{{enabled: {x}, open: {y}}}&quot; for x in bits for y in bits],
+        &quot;option&lt;(bool, bool)&gt;&quot;: [&quot;none()&quot;] + [f&quot;some(({x}, {y}))&quot; for x in bits for y in bits],
+        &quot;result&lt;option&lt;bool&gt;, bool&gt;&quot;: [&quot;ok(none())&quot;, &quot;ok(some(false))&quot;, &quot;ok(some(true))&quot;,
+                                       &quot;err(false)&quot;, &quot;err(true)&quot;],
+    }[family]
+    return rows, rng.choice(rows)
+
+
+def generate_patterns(seed):
+    &quot;&quot;&quot;Tile a product, then remove, guard or restore exactly one cell.&quot;&quot;&quot;
+    # Four consecutive seeds compare the same partition before and after each edit.
+    rng = random.Random(seed // 4)
+    families = [&quot;bool&quot;, &quot;option&lt;bool&gt;&quot;, &quot;result&lt;bool, bool&gt;&quot;, &quot;(bool, bool)&quot;, &quot;Signal&quot;, &quot;Flags&quot;,
+                &quot;int&quot;, &quot;i64&quot;, &quot;u8&quot;, &quot;list&lt;int&gt;&quot;, &quot;option&lt;(bool, bool)&gt;&quot;, &quot;result&lt;option&lt;bool&gt;, bool&gt;&quot;]
+    kind = families[seed // 4 % len(families)]
+    declarations = {&quot;Signal&quot;: &quot;enum Signal { Off, Set(bool) }\n&quot;, &quot;Flags&quot;: &quot;struct Flags(bool open, bool enabled);\n&quot;}
+    domain, chosen = pattern_partition(rng, kind)
+    width = rng.choice([1, 2, 3])
+    slot = rng.randrange(width + 1)
+
+    def product(item, fields):
+        return &quot;(&quot; + &quot;, &quot;.join([*fields[:slot], item, *fields[slot:]]) + &quot;)&quot;
+
+    # Enumerate the other fields directly, independent of the compiler&#x27;s
+    # interval representation. Only whole, disjoint rows may use &#x27;_&#x27;.
+    vectors = [[&quot;true&quot; if mask &amp; (1 &lt;&lt; j) else &quot;false&quot; for j in range(width)]
+               for mask in range(1 &lt;&lt; width)]
+    omitted = rng.choice(vectors)
+    hole = product(chosen, omitted)
+    arms = []
+    for item in domain:
+        if item != chosen and rng.getrandbits(1):
+            arms.append(product(item, [&quot;_&quot;] * width))
+        else:
+            arms.extend(product(item, fields) for fields in vectors if item != chosen or fields != omitted)
+    rng.shuffle(arms)
+    mode = seed % 4
+    index = rng.randrange(len(arms) + 1)
+    if mode == 0:
+        arms.insert(index, hole)
+    if mode in (2, 3):
+        arms.insert(index, hole + &quot; if true&quot;)
+    if mode == 3:
+        arms.append(&quot;_&quot;)
+    head = (f&quot;// pattern seed {seed}\n&quot; + declarations.get(kind, &quot;&quot;) +
+            f&quot;fn sample({product(kind, [&#x27;bool&#x27;] * width)} value) -&gt; int {{ let marker = \&quot;雪 🌱\&quot;; &quot;)
+    message = (f&quot;error[E0004]: pattern `{hole}` not covered. Add an unconditional arm for this case or a final _ arm&quot;
+               if mode in (1, 2) else &quot;&quot;)
+    token = &quot;@match@&quot; if message else &quot;match&quot;
+    body = &quot; &quot;.join(f&quot;{arm} {{ {i} }}&quot; for i, arm in enumerate(arms))
+    return marked_case(head, f&quot;{token} value {{ {body} }}&quot;, message)
+
+
+def generate_collections(seed):
+    &quot;&quot;&quot;Build ordered literals, comprehensions and spreads with known types and byte spans.&quot;&quot;&quot;
+    rng = random.Random(seed)
+    n = rng.randrange(65536)
+    word = rng.choice([&#x27;&quot;雪&quot;&#x27;, &#x27;&quot;🫖&quot;&#x27;, &#x27;&quot;é&quot;&#x27;, &#x27;&quot;a&quot;&#x27;, &#x27;&quot;Ω&quot;&#x27;])
+    flag = rng.choice([&quot;true&quot;, &quot;false&quot;])
+    space = rng.choice([&quot; &quot;, &quot;\n    &quot;, &quot;\t&quot;, &quot;  &quot;])
+    head = f&quot;// seed {seed}\nfn sample() {{ let label = {word};{space}let x = &quot;
+    tail = &quot;; }\n&quot;
+    # Wrapping a floating point value in an ordered container cannot make
+    # it a valid key. The same type is valid on the value side of a map.
+    scalar = rng.choice([&quot;f32&quot;, &quot;f64&quot;])
+    bad = f&quot;{n}{scalar}&quot;
+    good = str(n)
+    bad_type, good_type = scalar, &quot;int&quot;
+    for _ in range(rng.randrange(4)):
+        value, ty = rng.choice([(&quot;some({})&quot;, &quot;option&lt;{}&gt;&quot;), (&quot;[{}]&quot;, &quot;list&lt;{}&gt;&quot;),
+                                (&quot;({}, true)&quot;, &quot;({}, bool)&quot;), (&quot;array[{};2]&quot;, &quot;array&lt;{}, 2&gt;&quot;)])
+        bad, good = value.format(bad), value.format(good)
+        bad_type, good_type = ty.format(bad_type), ty.format(good_type)
+    bound = f&quot;expected a totally ordered type, found `{scalar}`&quot;
+    conflict = &quot;expected `int`, found `bool`&quot;
+    forms = [
+        (f&quot;set[{good}, ..set[{good}], {good},]&quot;,),
+        (f&quot;map[{word} =&gt; {bad}, ..map[{word} =&gt; {bad}]]&quot;,),
+        (f&quot;map&lt;{good_type}, _&gt;[{good} =&gt; {bad}, {good} =&gt; {bad}]&quot;,),
+        (f&quot;set[for i in 0..{n % 16} if i &gt; 0 {{ ({good}, i) }}]&quot;,),
+        (f&quot;map[for i, k in [{good}, {good}] {{ (k, (i, {bad})) }}]&quot;,),
+        (f&quot;list&lt;{bad_type}&gt;[{bad}; {n % 32}]&quot;,),
+        (f&quot;[{good}, ..[{good}], {good}]&quot;,),
+        (f&quot;map&lt;{good_type}, {bad_type}&gt;()&quot;,),
+        (f&quot;@set@[{bad}]&quot;, bound, &quot;E0277&quot;),
+        (f&quot;@map@[{bad} =&gt; {flag}]&quot;, bound, &quot;E0277&quot;),
+        (f&quot;@map@&lt;_, int&gt;[{bad} =&gt; {n}]&quot;, bound, &quot;E0277&quot;),
+        (f&quot;@set@&lt;{bad_type}&gt;[]&quot;, bound, &quot;E0277&quot;),
+        (f&quot;@map@&lt;{bad_type}, text&gt;()&quot;, bound, &quot;E0277&quot;),
+        (f&quot;@set@[for k in [{bad}] {{ k }}]&quot;, bound, &quot;E0277&quot;),
+        (f&quot;@map@[for i in 0..{n} {{ ({bad}, i) }}]&quot;, bound, &quot;E0277&quot;),
+        (f&quot;set[{n},{space}@{flag}@]&quot;, conflict, &quot;E0308&quot;),
+        (f&quot;map[{n} =&gt; {word},{space}@{flag}@ =&gt; {word}]&quot;, conflict, &quot;E0308&quot;),
+        (f&quot;map[{word} =&gt; {n},{space}{word} =&gt; @{flag}@]&quot;, conflict, &quot;E0308&quot;),
+        (f&quot;list&lt;int&gt;[{n};{space}@{flag}@]&quot;, conflict, &quot;E0308&quot;),
+        (f&quot;map&lt;int,int&gt;[for i in 0..{n} {{ @(@i,{flag}) }}]&quot;, conflict, &quot;E0308&quot;),
+        (f&quot;set[{n}, ..@set@[{flag}]]&quot;, conflict, &quot;E0308&quot;),
+        (f&quot;map[{word} =&gt; {n}, ..@set@[{n}]]&quot;, &quot;expected `map&lt;text, int&gt;`, found `set&lt;int&gt;`&quot;, &quot;E0308&quot;),
+        (f&quot;[{n}, ..@set@[{n}]]&quot;, &quot;expected `list&lt;int&gt;`, found `set&lt;int&gt;`&quot;, &quot;E0308&quot;),
+        (f&quot;set[{n}, ..@[@{n}]]&quot;, &quot;expected `set&lt;int&gt;`, found `list&lt;int&gt;`&quot;, &quot;E0308&quot;),
+        (f&quot;map[for i in 0..{n} {{ @i@ }}]&quot;, &quot;a map comprehension needs a (key, value) pair, found `int`&quot;, &quot;E0308&quot;),
+        (f&quot;map[@{word}@,{space}{n}]&quot;, &quot;expected =&gt; between a map key and its value&quot;),
+        (f&quot;map[{word} =&gt;{space}@]@&quot;, &quot;expected an expression before ]&quot;),
+        (f&quot;map[{word} =&gt; {n}, @..@]&quot;, &quot;expected a map expression after ..&quot;),
+        (f&quot;set[{n}, @..@]&quot;, &quot;expected a set expression after ..&quot;),
+        (f&quot;[{n}, @..@]&quot;, &quot;expected a list expression after .. in a list literal&quot;),
+        (f&quot;set[for i in 0..{n} {{ i @}}@, {n}]&quot;, &quot;expected ] after a set comprehension&quot;),
+        (f&quot;map[for i in 0..{n} {{ (i, {n}) @}}@, {n} =&gt; {n}]&quot;, &quot;expected ] after a map comprehension&quot;),
+    ]
+    expression, *details = forms[seed % len(forms)]
+    message = details[0] if details else &quot;&quot;
+    return marked_program(head + expression + tail, message, code=details[1] if len(details) &gt; 1 else None)
+
+
+def generate_inference(seed):
+    &quot;&quot;&quot;Predict holes or type conflicts from the construction, before checking any stage.&quot;&quot;&quot;
+    rng = random.Random(seed)
+    head = (f&quot;// inference seed {seed}\n&quot;
+            &quot;fn keep&lt;T&gt;(T x) -&gt; T { x }\n&quot;
+            &quot;fn empty&lt;T&gt;() -&gt; list&lt;T&gt; { list&lt;T&gt;() }\n&quot;
+            &quot;fn size&lt;T, U&gt;() -&gt; int { 3 }\n&quot;
+            &#x27;fn sample() { let mark = &quot;雪🌱&quot;; &#x27;)
+    mode, slot = seed % 3, (seed // 3) % 8
+    name = rng.choice((&quot;item&quot;, &quot;bucket&quot;, &quot;entry&quot;, &quot;chosen&quot;))
+    kinds = [(&quot;int&quot;, str(rng.randrange(1000))), (&quot;bool&quot;, rng.choice((&quot;true&quot;, &quot;false&quot;))), (&quot;text&quot;, &#x27;&quot;é&quot;&#x27;)]
+    kind, value = rng.choice(kinds)
+
+    if mode == 2:
+        # An unrelated hole must not displace a concrete disagreement.
+        # The outer expression owns the span, the leaf types own the message.
+        actual, token = rng.choice(kinds[:2])
+        want = &quot;int&quot; if actual == &quot;bool&quot; else &quot;bool&quot;
+        found = f&quot;@{token}@&quot;
+        whole = want
+        for _ in range(rng.randrange(6)):
+            inner = found.replace(&quot;@&quot;, &quot;&quot;)
+            frame = rng.choice((&quot;keep&quot;, &quot;some&quot;, &quot;list&quot;))
+            if frame == &quot;list&quot;:
+                found, whole = f&quot;@[@{inner}]&quot;, f&quot;list&lt;{whole}&gt;&quot;
+            else:
+                found = f&quot;@{frame}@({inner})&quot;
+                if frame == &quot;some&quot;:
+                    whole = f&quot;option&lt;{whole}&gt;&quot;
+        if rng.randrange(2):
+            head += &quot;let loose = none(); &quot;
+        source = head + f&quot;let {name}: {whole} = {found}; }}\n&quot;
+        return marked_program(source, f&quot;expected `{want}`, found `{actual}`&quot;, code=&quot;E0308&quot;)
+
+    if mode == 1 and (seed // 3) % 32 == 31:
+        # Put a literal under an inferred call. Each needs one diagnostic,
+        # even though the same unresolved slot occurs in the call as well.
+        count = (63, 80, 64, 65)[(seed // 96) % 4]
+        expected = []
+        for index in range(count):
+            variable = f&quot;open_{index}&quot;
+            token, suffix, label = rng.choice(((&quot;none&quot;, &quot;()&quot;, &quot;option&lt;_&gt;&quot;), (&quot;[&quot;, &quot;]&quot;, &quot;list&lt;_&gt;&quot;)))
+            head += f&quot;let {variable} = keep(&quot;
+            start = len(head.encode())
+            head += token + suffix + &quot;);\n    &quot;
+            message = f&quot;cannot infer a complete type for `{label}`&quot;
+            hint = f&quot;give `{variable}` a concrete type or supply explicit type arguments&quot;
+            expected.append((&quot;E0282&quot;, message, [hint], start, start + len(token)))
+        return head + &quot;}\n&quot;, expected[:64]
+
+    concrete = rng.choice((&quot;int&quot;, &quot;bool&quot;, &quot;text&quot;))
+    give = f&quot;give `{name}` a concrete type&quot;
+    call_help = &quot;supply explicit type arguments with ::&lt;...&gt;&quot;
+    if slot == 6:
+        # A generic argument absent from the result cannot be solved
+        # with a local annotation. Only a type at the call can solve it.
+        index = rng.randrange(2)
+        args = [kind, concrete]
+        leaf = args[index] if not mode else &quot;_&quot;
+        args[index] = rng.choice((leaf, f&quot;list&lt;{leaf}&gt;&quot;, f&quot;option&lt;{leaf}&gt;&quot;))
+        source = f&quot;let {name} = size::&lt;{args[0]},{args[1]}@&gt;@();&quot;
+        message, hint = f&quot;cannot infer type argument {index + 1} at this call&quot;, call_help
+    elif slot == 5:
+        spelling = rng.choice((&quot;@keep@&quot;, &quot;@keep@::&lt;_&gt;&quot;))
+        source = f&quot;let {name} = {spelling}; let alias = {name};&quot;
+        if not mode:
+            source += f&quot; let typed: fn({kind}) -&gt; {kind} = alias;&quot;
+        message, hint = &quot;cannot infer type argument 1 for this function value&quot;, give
+    else:
+        # Build expressions with exactly one unsolved type variable. A
+        # later use through a chain of aliases either supplies it or is
+        # omitted. Nesting changes the final type but not the error site.
+        choices = [
+            (&quot;@none@()&quot;, f&quot;option&lt;{concrete}&gt;&quot;, &quot;option&lt;_&gt;&quot;),
+            (&quot;@[@]&quot;, f&quot;list&lt;{concrete}&gt;&quot;, &quot;list&lt;_&gt;&quot;),
+            (f&quot;@ok@({value})&quot;, f&quot;result&lt;{kind},{concrete}&gt;&quot;, f&quot;result&lt;{kind}, _&gt;&quot;),
+            (f&quot;@err@({value})&quot;, f&quot;result&lt;{concrete},{kind}&gt;&quot;,
+             &quot;result&lt;_&gt;&quot; if kind == &quot;text&quot; else f&quot;result&lt;_, {kind}&gt;&quot;),
+            (&quot;@empty@()&quot;, f&quot;list&lt;{concrete}&gt;&quot;, &quot;&quot;),
+        ]
+        expr, complete, hole = rng.choice(choices) if slot == 7 else choices[slot]
+        for _ in range(rng.randrange(5)):
+            wrapper = rng.choice((&quot;keep&quot;, &quot;some&quot;, &quot;list&quot;, &quot;tuple&quot;))
+            if wrapper == &quot;keep&quot;:
+                expr = f&quot;keep({expr})&quot;
+            elif wrapper == &quot;some&quot;:
+                expr, complete = f&quot;some({expr})&quot;, f&quot;option&lt;{complete}&gt;&quot;
+            elif wrapper == &quot;list&quot;:
+                expr, complete = f&quot;[{expr}]&quot;, f&quot;list&lt;{complete}&gt;&quot;
+            else:
+                expr, complete = f&quot;({expr},true)&quot;, f&quot;({complete},bool)&quot;
+        # list_len discards the element type, so annotating its result cannot help.
+        hidden = mode == 1 and slot == 7
+        if hidden:
+            expr = f&quot;list_len([{expr}])&quot;
+        source = f&quot;let {name} = {expr};&quot;
+        last = name
+        for index in range(rng.randrange(4)):
+            source += f&quot; let step_{index} = {last};&quot;
+            last = f&quot;step_{index}&quot;
+        if not mode:
+            source += f&quot; let typed: {complete} = {last};&quot;
+        if hole:
+            message = f&quot;cannot infer a complete type for `{hole}`&quot;
+            hint = (&quot;add a type annotation or explicit type arguments&quot; if hidden
+                    else give + &quot; or supply explicit type arguments&quot;)
+        else:
+            message = &quot;cannot infer type argument 1 at this call&quot;
+            hint = call_help if hidden else call_help + &quot; or &quot; + give
+    program = head + source + &quot; }\n&quot;
+    if not mode:
+        return program.replace(&quot;@&quot;, &quot;&quot;), None
+    return marked_program(program, message, [hint], &quot;E0282&quot;)
+
+
+def generate_calls(seed):
+    rng = random.Random(seed)
+    head = (f&quot;// call seed {seed}\n&quot;
+            &quot;struct Tag(int first, int second);\n&quot;
+            &quot;fn combine(int first, int second, int third = first, int fourth = second) -&gt; int {\n&quot;
+            &quot;    first ^ second ^ third ^ fourth\n&quot;
+            &quot;}\n&quot;
+            &#x27;fn sample() { let mark = &quot;雪 🐦&quot;; &#x27;)
+    names = [&quot;first&quot;, &quot;second&quot;, &quot;third&quot;, &quot;fourth&quot;]
+    values = [str(rng.getrandbits(64)) for _ in names]
+    labels = [f&quot;{k}: {v}&quot; for k, v in zip(names, values)]
+    # Required slots are present in the control call. Optional arguments
+    # can be omitted independently. Only shuffle the labeled suffix.
+    count = rng.randrange(3)
+    suffix = [labels[i] for i in range(count, 4) if i &lt; 2 or rng.getrandbits(1)]
+    rng.shuffle(suffix)
+    control = &quot;, &quot;.join(values[:count] + suffix)
+    i = rng.randrange(4)
+    name, value = names[i], values[i]
+    typo = [&quot;frist&quot;, &quot;secod&quot;, &quot;thrid&quot;, &quot;foruth&quot;][i]
+    duplicate = f&quot;argument {name} was supplied more than once&quot;
+    last = &quot;, &quot;.join(values[:i+1])
+    order = &quot;positional arguments must come before named arguments&quot;
+    target = &quot;named arguments need a function declared in RustV source or a standard module operation&quot;
+    missing = f&quot;expected a value for argument {name}&quot;
+    wrong, kind = rng.choice([(&quot;mark&quot;, &quot;text&quot;), (&#x27;&quot;☂&quot;&#x27;, &quot;text&quot;), (&quot;true&quot;, &quot;bool&quot;)])
+    typed = labels.copy()
+    typed[i] = f&quot;{name}: @{wrong}@&quot;
+    cases = [
+        (f&quot;combine({control},);&quot;,),
+        (f&quot;combine(second: {value}, first: combine({control}));&quot;,),
+        (f&quot;combine({&#x27;, &#x27;.join(reversed(labels))});&quot;,),
+        (f&quot;combine({labels[i]}, @{name}@: 0);&quot;, duplicate),
+        (f&quot;combine({last}, @{name}@: 1);&quot;, duplicate),
+        (f&quot;combine(@{typo}@: {value});&quot;, f&quot;unknown parameter {typo}&quot;, name),
+        (f&quot;combine({control}, @xylophone@: 2);&quot;, &quot;unknown parameter xylophone&quot;),
+        (f&quot;combine({labels[i]}, @{value}@);&quot;, order),
+        (f&quot;combine({labels[i]}, @combine@(1,2));&quot;, order),
+        (f&quot;combine({name}:@)@;&quot;, missing),
+        (f&quot;combine({name}: @,@ first: {value});&quot;, missing),
+        (f&quot;combine({labels[1]}, {labels[3]}@)@;&quot;, &quot;missing argument first&quot;),
+        (f&quot;combine({values[0]}, {labels[2]},@)@;&quot;, &quot;missing argument second&quot;),
+        (f&quot;combine({&#x27;, &#x27;.join(typed)});&quot;, f&quot;expected `int`, found `{kind}`&quot;, &quot;&quot;, &quot;E0308&quot;),
+        (f&quot;@combine@({&#x27;, &#x27;.join(values)}, 0);&quot;, &quot;combine expects 4 arguments, got 5&quot;),
+        (f&quot;Tag(@first@: {value}, second: 0);&quot;, &quot;use Record::{ field: value } for named record fields&quot;),
+        (&#x27;print(@message@: mark);&#x27;, target),
+        (f&quot;let f: fn(int)-&gt;int = |x| {{ x }}; f(@{name}@: {value});&quot;, target),
+        (f&quot;combine(1, 2, @雪@: {value});&quot;, &quot;unexpected character &#x27;雪&#x27;&quot;),
+    ]
+    return marked_case(head, *cases[seed % len(cases)])
+
+
+# Two files in one module share private declarations. A third file
+# imports it with its own alias and exports a function of the same name.
+def import_modules(root):
+    exports = root / &quot;pantry.rv&quot;
+    helpers = root / &quot;helpers.rv&quot;
+    client = root / &quot;stall.rv&quot;
+    exports.write_text(&quot;&quot;&quot;module pantry;
+pub const EXTRA: int = 4;
+pub struct Parcel&lt;T&gt;(T value);
+pub fn price(int value) -&gt; int { discount(value) }
+pub fn fetch&lt;T&gt;(Parcel&lt;T&gt; item) -&gt; T { item.value }
+fn reserve() -&gt; int { 2 }
+&quot;&quot;&quot;, encoding=&quot;utf-8&quot;)
+    helpers.write_text(&quot;&quot;&quot;module pantry;
+fn discount(int value) -&gt; int { value + EXTRA }
+&quot;&quot;&quot;, encoding=&quot;utf-8&quot;)
+    client.write_text(&quot;&quot;&quot;module stall;
+use local pantry as shelf;
+pub fn price(int value) -&gt; int { shelf.price(value) + 7 }
+&quot;&quot;&quot;, encoding=&quot;utf-8&quot;)
+    return exports, helpers, client
+
+
+def generate_imports(seed):
+    rng = random.Random(seed)
+    ns = rng.choice([&quot;p&quot;, &quot;shelf&quot;, &quot;stock&quot;, &quot;cart2&quot;, &quot;shop_&quot; + str(seed % 13)])
+    value = str(rng.getrandbits(64))
+    ty, literal = rng.choice([(&quot;int&quot;, value), (&quot;text&quot;, &#x27;&quot;雪&quot;&#x27;), (&quot;bool&quot;, &quot;false&quot;),
+                              (&quot;list&lt;int&gt;&quot;, f&quot;[0, {value}]&quot;)])
+    module = rng.choice([&quot;&quot;, &quot;module kitchen;\n&quot;])
+    use = f&quot;use local pantry as {ns};\n&quot;
+    # The column counts scalars. The half-open range counts bytes,
+    # including multibyte comments and strings before the marked token.
+    lead = f&quot;// imports 🌿 seed {seed}\n&quot;
+    text = &quot;雪&quot; + &quot;🙂&quot; * rng.randrange(4)
+    marker = f&quot;// {text}\n&quot;
+    main = module + use + &#x27;fn sample() -&gt; int { let mark = &quot;&#x27; + text + &#x27;&quot;; &#x27;
+    private = [&quot;add `pub` to its declaration to share it&quot;]
+    duplicate = f&quot;duplicate or reserved module alias {ns}&quot;
+    eof = rng.choice([&quot;&quot;, &quot;\n&quot;, &quot;  \n&quot;])
+    cases = [
+        (main + f&quot;{ns}.price(value: {value}) }}\n&quot;,),
+        (module + use + f&quot;fn sample() -&gt; {ty} {{ {ns}.fetch({ns}.Parcel({literal})) }}\n&quot;,),
+        (main + f&quot;{ns}.EXTRA }}\n&quot;,),
+        (module + use + &quot;use local stall as shop;\n&quot; +
+         f&quot;fn sample() -&gt; int {{ {ns}.price(shop.price({value})) }}\n&quot;,),
+        (&quot;module pantry;\n&quot; + f&quot;fn sample() -&gt; int {{ discount({value}) + reserve() }}\n&quot;,),
+        (module + use + f&quot;fn sample() -&gt; int {{ let {ns} = {value}; {ns} }}\n&quot;,),
+        (main + f&quot;{ns}.@reserve@() }}\n&quot;, &quot;pantry.reserve is private&quot;, private),
+        (main + f&quot;{ns}.@discount@({value}) }}\n&quot;, &quot;pantry.discount is private&quot;, private),
+        (main + f&quot;{ns}.@prcie@({value}) }}\n&quot;, &quot;unknown member of module pantry prcie&quot;,
+         [&quot;did you mean `price`?&quot;]),
+        # A near miss on a private function must not suggest that name.
+        (main + f&quot;{ns}.@reservx@() }}\n&quot;, &quot;unknown member of module pantry reservx&quot;),
+        (main + f&quot;{ns}.@price@() }}\n&quot;, &quot;pantry.price expects 1 argument, got 0&quot;),
+        (main + f&quot;{ns}.price(@true@) }}\n&quot;, &quot;expected `int`, found `bool`&quot;, [], &quot;E0308&quot;),
+        (main + f&quot;@pantry@.price({value}) }}\n&quot;, &quot;unknown value pantry&quot;),
+        (marker + f&quot;use local @pantrz@ as {ns};\n&quot;, &quot;unknown local module pantrz&quot;,
+         [&quot;did you mean `pantry`?&quot;]),
+        (use + marker + f&quot;use local stall as @{ns}@;\n&quot;, duplicate),
+        (use + marker + f&quot;use std text as @{ns}@;\n&quot;, duplicate),
+        (marker + &quot;use&quot; + eof + &quot;@@&quot;, &quot;unexpected end of file&quot;),
+        (marker + &quot;use local&quot; + eof + &quot;@@&quot;, &quot;expected a local module name&quot;),
+        (marker + &quot;use local pantry&quot; + eof + &quot;@@&quot;, &quot;expected ; after local import&quot;),
+        (marker + f&quot;use local pantry as {ns}&quot; + eof + &quot;@@&quot;, &quot;expected ; after local import&quot;),
+    ]
+    program, *issue = cases[seed % len(cases)]
+    return marked_program(lead + program, *issue)
+
+
+def generate_fields(seed):
+    rng = random.Random(seed)
+    ns = rng.choice([&quot;m&quot;, &quot;catalog&quot;, &quot;offers&quot;])
+    ty, value = rng.choice([
+        (&quot;int&quot;, str(rng.getrandbits(64))), (&quot;bool&quot;, rng.choice([&quot;true&quot;, &quot;false&quot;])),
+        (&quot;text&quot;, &#x27;&quot;月 🐛&quot;&#x27;), (&quot;list&lt;int&gt;&quot;, &quot;[0,1,2]&quot;), (&quot;option&lt;int&gt;&quot;, &quot;some(42)&quot;),
+        (&quot;(int,bool)&quot;, &quot;(0,false)&quot;),
+    ])
+    record = f&quot;{ns}.Quote&quot;
+    ctor = f&quot;{ns}.@Quote@&quot;
+    good = f&quot;{ns}.Open&quot;
+    explicit = f&quot;::&lt;{ty}&gt;&quot; if rng.choice([False, True]) else &quot;&quot;
+    units = rng.choice([0, 1, 255, 65536, 2**64-1])
+    # Each cycle exercises the same operations with different payloads.
+    # Mark the offending identifier before computing its UTF-8 offset.
+    cases = [
+        (&quot;E0451&quot;, f&quot;let bad = {ctor}::&lt;{ty}&gt;({value},0);&quot;),
+        (&quot;E0451&quot;, f&quot;let bad = {ctor}({value},0);&quot;),
+        (&quot;E0451&quot;, f&quot;let bad = {ctor}::{{units:0,price:{value}}};&quot;),
+        (&quot;E0451&quot;, f&quot;let bad = {ctor}::{{units:0,..q}};&quot;),
+        (&quot;E0451&quot;, f&quot;let bad = {ctor}::{{price:{value},..q}};&quot;),
+        (&quot;E0451&quot;, f&quot;let make: fn({ty},int) -&gt; Row&lt;{ty}&gt; = {ctor};&quot;),
+        (&quot;E0616&quot;, &quot;let v = q.@price@;&quot;),
+        (&quot;E0616&quot;, f&quot;q.@price@ = {value};&quot;),
+        (&quot;E0616&quot;, f&quot;let mut a = [q]; a[0].@price@ = {value};&quot;),
+        (&quot;E0616&quot;, f&quot;let x = {good}(q,0).price.@price@;&quot;),
+        (&quot;E0616&quot;, &quot;let v = [q][0].@price@;&quot;),
+        (&quot;E0616&quot;, f&quot;let v = {ns}.quote({value},0).@price@;&quot;),
+        (&quot;E0616&quot;, f&quot;let f: fn(Row&lt;{ty}&gt;) -&gt; {ty} = |x| x.@price@;&quot;),
+        (&quot;E0616&quot;, f&quot;let {record}::{{ @price@, .. }} = q;&quot;),
+        (&quot;E0616&quot;, f&quot;if let {record}::{{ @price@: p, .. }} = q {{ let x = p; }}&quot;),
+        (&quot;E0616&quot;, f&quot;for {record}::{{ @price@: p, .. }} in [q] {{ let x = p; }}&quot;),
+        (&quot;E0616&quot;, f&quot;let x = match q {{ {record}::{{ @price@: p, .. }} {{ p }} }};&quot;),
+        (&quot;E0609&quot;, &quot;let v = q.@missing@;&quot;),
+        (None, f&quot;let v: {ty} = q.read();&quot;),
+        (None, f&quot;let v = q.change({value}).read();&quot;),
+        (None, f&quot;let {record}::{{ units, .. }} = q;&quot;),
+        (None, f&quot;let mut a = [q]; a[0].units = {units};&quot;),
+        (None, f&quot;let v = {good}{explicit}({value},0); let x: {ty} = v.price;&quot;),
+        (None, f&quot;let mut v = {good}({value},0); v.price = {value};&quot;),
+        (None, f&quot;let v = {good}({value},0); let x = {good}::{{units:{units},..v}};&quot;),
+        (None, f&quot;let x = {good}(q,0).price.read();&quot;),
+        (None, f&quot;let x = match q {{ {record}::{{ units, .. }} {{ units }} }};&quot;),
+    ]
+    code, statement = cases[seed % len(cases)]
+    source = (f&quot;// 🫖 seed {seed}\nuse local market as {ns};\ntype Row&lt;T&gt; = {record}&lt;T&gt;;\n&quot;
+              f&quot;fn sample() -&gt; result&lt;unit&gt; {{\n&quot;
+              f&quot;    let mut q: Row&lt;{ty}&gt; = {ns}.quote{explicit}({value},{units});\n&quot;
+              f&#x27;    let label = &quot;値 📐&quot;; {statement}\n    ok(())\n}}\n&#x27;)
+    if code is None:
+        return source, None
+    before, token, after = source.split(&quot;@&quot;)
+    start = len(before.encode())
+    return before + token + after, (code, start, start + len(token.encode()))
+
+
+SHAPE_HEADER = &quot;&quot;&quot;use std json as api;
+use std graph as g;
+struct Pair&lt;A, B&gt;(A first, B second);
+struct Holder&lt;T&gt;(T value);
+struct Numeric&lt;X: integer, Y: integer&gt;(X x, Y y);
+type Wrap&lt;T&gt; = Holder&lt;T&gt;;
+type Digits&lt;A, B&gt; = Numeric&lt;A, B&gt;;
+&quot;&quot;&quot;
+INTEGERS = [&quot;int&quot;, &quot;i64&quot;, &quot;i8&quot;, &quot;u8&quot;, &quot;i16&quot;, &quot;u16&quot;, &quot;i32&quot;, &quot;u32&quot;]
+# Pair each source type with its diagnostic spelling, including resolved
+# module aliases. An invalid constrained argument must identify its own
+# first token, even if the other argument has the very same spelling.
+NONINTEGERS = [&quot;text&quot;, &quot;bytes&quot;, &quot;bool&quot;, &quot;f32&quot;, &quot;f64&quot;, &quot;array&lt;u8, 2&gt;&quot;, &quot;list&lt;int&gt;&quot;,
+               &quot;(text, int)&quot;, &quot;option&lt;text&gt;&quot;, &quot;fn(text, bool) -&gt; int&quot;, &quot;Pair&lt;int, text&gt;&quot;, &quot;api.Value&quot;]
+
+
+def shape_wrapper(rng, item):
+    for _ in range(rng.randrange(5)):
+        item = rng.choice([f&quot;option&lt;{item}&gt;&quot;, f&quot;({item}, text)&quot;, f&quot;Pair&lt;bool, {item}&gt;&quot;,
+                           f&quot;array&lt;{item}, {rng.choice([1, 2, 8])}&gt;&quot;, f&quot;list&lt;{item}&gt;&quot;, f&quot;Wrap&lt;{item}&gt;&quot;,
+                           f&quot;result&lt;{item}&gt;&quot;, f&quot;(fn(int, {item}) -&gt; text, u8)&quot;])
+    return item
+
+
+def generate_shapes(seed):
+    &quot;&quot;&quot;Declare a type, recording expected diagnostics before any driver runs.&quot;&quot;&quot;
+    rng = random.Random(seed)
+    errors = []
+
+    def marked(token, code, message):
+        errors.append((code, message))
+        return &quot;\0&quot; + token + &quot;\0&quot;
+
+    def argument(word, message):
+        first = &quot;(&quot; if word.startswith(&quot;(&quot;) else word.split(&quot;&lt;&quot;)[0].split(&quot;(&quot;)[0].split(&quot;.&quot;)[0]
+        return marked(first, &quot;E0277&quot;, message) + word[len(first):]
+
+    mode = seed % 12
+    if mode &lt; 4:
+        number = rng.choice(INTEGERS)
+        leaf = rng.choice(INTEGERS + NONINTEGERS)
+        item = [f&quot;Pair&lt;{leaf}, api.Value&gt;&quot;, f&quot;Digits&lt;{number}, {rng.choice(INTEGERS)}&gt;&quot;,
+                f&quot;g.Graph&lt;({number}, text)&gt;&quot;, f&quot;Holder&lt;({leaf}, {leaf})&gt;&quot;][mode]
+    elif mode &lt; 7:
+        if mode == 4:
+            name, expected, code = rng.choice([(&quot;Holder&quot;, 1, None), (&quot;Wrap&quot;, 1, None), (&quot;Pair&quot;, 2, None)])
+            prefix, label = &quot;&quot;, name
+        else:
+            prefix, name, label, expected = ((&quot;g.&quot;, &quot;Graph&quot;, &quot;graph.Graph&quot;, 1) if mode == 5 else
+                                             (&quot;api.&quot;, &quot;Value&quot;, &quot;json.Value&quot;, 0))
+            code = &quot;E0107&quot;
+        actual = rng.choice([i for i in [0, 1, 2, 3, 4, 8, 16] if i != expected])
+        args = [shape_wrapper(rng, rng.choice(NONINTEGERS)) for _ in range(actual)]
+        suffix = &quot;&quot; if expected == 1 else &quot;s&quot;
+        item = prefix + marked(name, code, f&quot;{label} expects {expected} type argument{suffix}, got {actual}&quot;)
+        if actual:
+            item += &quot;&lt;&quot; + &quot;, &quot;.join(args) + rng.choice([&quot;&gt;&quot;, &quot;,&gt;&quot;])
+    elif mode &lt; 10:
+        bad = rng.choice(NONINTEGERS)
+        pair = [bad, bad]
+        if mode != 9:
+            pair[mode - 7] = rng.choice(INTEGERS)
+        display = bad.replace(&quot;api.Value&quot;, &quot;json.Value&quot;)
+        issue = f&quot;the `integer` bound requires an integer type, found `{display}`&quot;
+        args = [argument(word, issue) if word == bad else word for word in pair]
+        item = rng.choice([&quot;Numeric&quot;, &quot;Digits&quot;]) + &quot;&lt;&quot; + &quot;, &quot;.join(args) + &quot;&gt;&quot;
+    elif mode == 10:
+        word, display = rng.choice([(&quot;f32&quot;, &quot;f32&quot;), (&quot;f64&quot;, &quot;f64&quot;), (&quot;api.Value&quot;, &quot;json.Value&quot;),
+                                    (&quot;(int, f64)&quot;, &quot;f64&quot;), (&quot;fn(int) -&gt; text&quot;, &quot;fn(int) -&gt; text&quot;)])
+        key = argument(word, f&quot;expected a totally ordered type, found `{display}`&quot;)
+        item = rng.choice([f&quot;set&lt;{key}&gt;&quot;, f&quot;map&lt;{key}, int&gt;&quot;, f&quot;g.Graph&lt;{key}&gt;&quot;])
+    else:
+        name = &quot;Absent&quot; + str(rng.randrange(10000))
+        item = &quot;api.&quot; + marked(name, &quot;E0412&quot;, f&quot;unknown type `json.{name}`&quot;)
+    item = shape_wrapper(rng, item)
+    output = &quot;{}&quot; if errors else f&quot;-&gt; {item} {{ value }}&quot;
+    source = f&quot;// 🌿 seed {seed}\n{SHAPE_HEADER}fn sample({item} value) {output}\n&quot;
+    pieces = source.split(&quot;\0&quot;)
+    text = pieces[0]
+    expected = []
+    for (code, message), token, tail in zip(errors, pieces[1::2], pieces[2::2], strict=True):
+        start = len(text.encode())
+        expected.append((code, message, start, start + len(token.encode())))
+        text += token + tail
+    return text, expected or None
+
+
+def exercise(root, drivers, seed, declarations=False, floats=False, records=False, arguments=False, modules=(),
+             shapes=False, constructors=False, calls=False, imports=False, inference=False, collections=False,
+             patterns=False):
+    expected = None
+    if patterns:
+        text, expected = generate_patterns(seed)
+        edits = expected is not None
+    elif collections or inference:
+        text, expected = generate_collections(seed) if collections else generate_inference(seed)
+        edits = expected is not None
+    elif imports:
+        text, expected = generate_imports(seed)
+        edits = expected is not None
+        if seed % 2:
+            modules = tuple(reversed(modules))
+    elif constructors or calls:
+        text, expected = generate_calls(seed) if calls else generate_constructors(seed)
+        edits = expected is not None
+    elif shapes:
+        text, expected = generate_shapes(seed)
+        edits = expected is not None
+    elif modules:
+        text, expected = generate_fields(seed)
+        edits = expected is not None
+    elif records or arguments:
+        text, expected = generate_record(seed) if records else generate_arguments(seed)
+        edits = expected is not None
+    else:
+        text, edits = generate_float(seed) if floats else generate(seed, declarations)
+    raw = text.encode()
+    path = root / f&quot;case-{seed}.rv&quot;
+    path.write_bytes(raw)
+    baseline = None
+    emitted = None
+    output = path.with_suffix(&quot;.rs&quot;)
+    try:
+        for driver in drivers:
+            proc = subprocess.run([driver, &quot;check&quot;, &quot;--fast&quot;, &quot;--lib&quot;, &quot;--json&quot;, path, *modules],
+                                  capture_output=True, timeout=10, env=dict(os.environ, PATH=&quot;&quot;))
+            assert proc.returncode in (0, 1) and not proc.stderr, (driver, proc)
+            response = json.loads(proc.stdout)
+            rows = response[&quot;diagnostics&quot;]
+            assert response[&quot;ok&quot;] == (not rows) == (proc.returncode == 0), response
+            assert len(rows) &lt;= 64 and (edits or not rows), rows
+            if (constructors or calls or imports or inference or collections or patterns) and expected:
+                wanted = expected if isinstance(expected, list) else [expected]
+                assert len(rows) == len(wanted), (driver, wanted, response)
+                for issue, target in zip(rows, wanted):
+                    at = issue[&quot;location&quot;]
+                    assert issue[&quot;severity&quot;] == &quot;error&quot; and Path(at[&quot;path&quot;]) == path, issue
+                    actual = (issue[&quot;code&quot;], issue[&quot;message&quot;], issue[&quot;help&quot;], at[&quot;start&quot;], at[&quot;end&quot;])
+                    assert actual == target, (driver, target, actual)
+            elif shapes and expected:
+                actual = [(row[&quot;code&quot;], row[&quot;message&quot;], row[&quot;location&quot;][&quot;start&quot;], row[&quot;location&quot;][&quot;end&quot;])
+                          for row in rows]
+                assert actual == expected, (driver, expected, response)
+            elif modules and expected:
+                assert len(rows) == 1, (driver, expected, response)
+                location = rows[0][&quot;location&quot;]
+                assert Path(location[&quot;path&quot;]) == path, (driver, path, response)
+                actual = (rows[0][&quot;code&quot;], location[&quot;start&quot;], location[&quot;end&quot;])
+                assert actual == expected, (driver, expected, response)
+            elif arguments and expected:
+                # Empty brackets fail at the opening &#x27;&lt;&#x27;. An arity mismatch
+                # is known only after the last complete argument was read.
+                pos = raw.index(b&quot;::&lt;&quot;) + 2 if b&quot;::&lt;&gt;&quot; in raw else raw.rindex(b&quot;&gt;&quot;)
+                assert len(rows) == 1 and rows[0][&quot;message&quot;] == expected, (driver, expected, response)
+                location = rows[0][&quot;location&quot;]
+                assert (location[&quot;start&quot;], location[&quot;end&quot;]) == (pos, pos + 1), (driver, pos, response)
+            elif expected:
+                assert any(expected in row[&quot;message&quot;] for row in rows), (driver, expected, response)
+            for row in rows:
+                at = row[&quot;location&quot;]
+                assert at and 0 &lt;= at[&quot;start&quot;] &lt;= at[&quot;end&quot;] &lt;= len(raw), row
+                prefix = raw[:at[&quot;start&quot;]].decode()
+                raw[at[&quot;start&quot;]:at[&quot;end&quot;]].decode()
+                assert at[&quot;line&quot;] == prefix.count(&quot;\n&quot;) + 1, row
+                assert at[&quot;column&quot;] == len(prefix.rsplit(&quot;\n&quot;, 1)[-1]) + 1, row
+            assert baseline is None or baseline == response, (driver, baseline, response)
+            baseline = response
+            if response[&quot;ok&quot;] and (floats or records or arguments or modules or shapes or constructors or calls
+                                   or inference or collections or patterns):
+                # Compare lowering in addition to the frontend diagnostics.
+                emit = [&quot;emit-sync&quot;, &quot;--inline&quot;] if floats else [&quot;emit-module&quot;]
+                subprocess.run([driver, *emit, path, *modules, &quot;-o&quot;, output],
+                               check=True, capture_output=True, timeout=10)
+                code = output.read_bytes()
+                output.unlink()
+                assert emitted is None or emitted == code, (driver, emitted[-160:], code[-160:])
+                emitted = code
+    except Exception as exc:
+        raise AssertionError(f&quot;{text}{exc}&quot;) from exc
+    finally:
+        path.unlink()
+        output.unlink(missing_ok=True)
+    return text if response[&quot;ok&quot;] else None
+
+
+def check_native(root, driver, seed, text, modules=()):
+    # Never execute a generated program. The native type checker is an
+    # independent check on programs accepted by every frontend stage.
+    path = root / f&quot;accepted-{seed}.rv&quot;
+    path.write_bytes(text.encode())
+    try:
+        result = subprocess.run([driver, &quot;check&quot;, &quot;--lib&quot;, path, *modules],
+                                encoding=&quot;utf-8&quot;, errors=&quot;replace&quot;, capture_output=True, timeout=60)
+        if result.returncode:
+            raise AssertionError(f&quot;{text}{driver} rejected an accepted case\n{result.stderr}&quot;)
+    finally:
+        path.unlink()
+
+
+def check_sample_groups(root, driver, programs, modules=()):
+    # Only identical imports can be shared. In particular, &quot;api&quot; can
+    # stand for different libraries in different generated programs.
+    groups = {}
+    for seed, source in programs:
+        comment, _, rest = source.partition(&quot;\n&quot;)
+        imports, marker, sample = rest.partition(&quot;fn sample(&quot;)
+        assert marker, source
+        groups.setdefault(imports, []).append((seed, comment, sample))
+    for imports, group in groups.items():
+        for index in range(0, len(group), 16):
+            batch = group[index:index + 16]
+            body = imports + &quot;&quot;.join(f&quot;{comment}\nfn sample_{i}({sample}&quot;
+                                     for i, (_, comment, sample) in enumerate(batch))
+            check_native(root, driver, batch[0][0], body, modules)
+
+
+def main():
+    cli = argparse.ArgumentParser(description=__doc__)
+    corpus = cli.add_mutually_exclusive_group()
+    corpus.add_argument(&quot;--declarations&quot;, action=&quot;store_true&quot;, help=&quot;mutate headers, constraints and array sizes&quot;)
+    corpus.add_argument(&quot;--floats&quot;, action=&quot;store_true&quot;, help=&quot;mutate numeric literals and compare emitted code&quot;)
+    corpus.add_argument(&quot;--records&quot;, action=&quot;store_true&quot;, help=&quot;check record attributes and emitted schemas&quot;)
+    corpus.add_argument(&quot;--arguments&quot;, action=&quot;store_true&quot;, help=&quot;check explicit type counts and aliases&quot;)
+    corpus.add_argument(&quot;--imports&quot;, action=&quot;store_true&quot;, help=&quot;check local imports, aliases and private names&quot;)
+    corpus.add_argument(&quot;--fields&quot;, action=&quot;store_true&quot;, help=&quot;check field privacy and diagnostic spans across modules&quot;)
+    corpus.add_argument(&quot;--shapes&quot;, action=&quot;store_true&quot;, help=&quot;check nested generic declarations and bound locations&quot;)
+    corpus.add_argument(&quot;--constructors&quot;, action=&quot;store_true&quot;, help=&quot;check variant payloads, field hints and matches&quot;)
+    corpus.add_argument(&quot;--calls&quot;, action=&quot;store_true&quot;, help=&quot;check labels, default arguments and call diagnostics&quot;)
+    corpus.add_argument(&quot;--patterns&quot;, action=&quot;store_true&quot;, help=&quot;check product matches and exact missing cases&quot;)
+    corpus.add_argument(&quot;--collections&quot;, action=&quot;store_true&quot;, help=&quot;check collection keys, spreads and comprehensions&quot;)
+    corpus.add_argument(&quot;--inference&quot;, action=&quot;store_true&quot;, help=&quot;check inferred types, holes and diagnostic limits&quot;)
+    cli.add_argument(&quot;--native&quot;, action=&quot;store_true&quot;,
+                     help=&quot;also type-check each distinct accepted case with the last native driver&quot;)
+    cli.add_argument(&quot;--seed&quot;, type=int, default=1000)
+    cli.add_argument(&quot;--cases&quot;, type=int, default=192)
+    cli.add_argument(&quot;--jobs&quot;, type=int, default=3)
+    cli.add_argument(&quot;drivers&quot;, type=Path, nargs=&quot;*&quot;, default=DEFAULT_DRIVERS)
+    args = cli.parse_args()
+    if min(args.cases, args.jobs) &lt; 1:
+        cli.error(&quot;cases and jobs must be positive&quot;)
+    with TemporaryDirectory(prefix=&quot;RustV compiler cases &quot;) as tmp, ThreadPoolExecutor(args.jobs) as pool:
+        seeds = range(args.seed, args.seed + args.cases)
+        root = Path(tmp)
+        modules = import_modules(root) if args.imports else field_modules(root) if args.fields else ()
+        results = pool.map(lambda seed: exercise(root, args.drivers, seed, args.declarations, args.floats,
+                                                 args.records, args.arguments, modules, args.shapes, args.constructors,
+                                                 args.calls, args.imports, args.inference, args.collections,
+                                                 args.patterns), seeds)
+        total = 0
+        distinct = {}
+        for seed, text in zip(seeds, results):
+            if text is None:
+                continue
+            total += 1
+            if args.native:
+                # The seed comment is the only difference between many
+                # pristine samples. Keep the first seed for reproduction.
+                distinct.setdefault(text.partition(&quot;\n&quot;)[2], (seed, text))
+        if (args.arguments or modules or args.shapes or args.constructors or args.calls or args.inference
+                or args.collections or args.patterns):
+            check_sample_groups(root, args.drivers[-1], distinct.values(), modules)
+        elif args.floats or args.records:
+            # Each case declares a single item. Use unique names within
+            # a batch and retain all seed comments for replay.
+            unique = list(distinct.values())
+            size = 16 if args.records else 64
+            for i in range(0, len(unique), size):
+                group = unique[i:i + size]
+                if args.records:
+                    body = RECORD_IMPORTS + &quot;&quot;.join(
+                        text.replace(RECORD_IMPORTS, &quot;&quot;, 1).replace(&quot;struct Entry&quot;, f&quot;struct Entry_{j}&quot;, 1)
+                        for j, (_, text) in enumerate(group))
+                else:
+                    body = &quot;&quot;.join(text.replace(&quot;fn sample(&quot;, f&quot;fn sample_{j}(&quot;, 1)
+                                   for j, (_, text) in enumerate(group))
+                check_native(root, args.drivers[-1], group[0][0], body)
+        else:
+            for seed, text in distinct.values():
+                check_native(root, args.drivers[-1], seed, text)
+    cases = &quot;case&quot; if args.cases == 1 else &quot;cases&quot;
+    stages = &quot;stage&quot; if len(args.drivers) == 1 else &quot;stages&quot;
+    print(f&quot;{args.cases} {cases} from seed {args.seed} across {len(args.drivers)} {stages}, &quot;
+          f&quot;{total} accepted and {args.cases - total} rejected&quot;)
+    if args.native:
+        print(f&quot;Native checks passed for {len(distinct)} distinct accepted inputs&quot;)
+
+
+if __name__ == &quot;__main__&quot;:
+    main()
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../index.html">Contents</a>
+<a href="../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

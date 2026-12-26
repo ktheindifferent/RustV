@@ -1,0 +1,17 @@
+use native;
+
+fn kernel(native.Buffer video, native.View boot, native.Buffer work, native.Tick tick) -> native.Alarm {
+    if tick.first { return native.wake_at(10000000); }
+    if tick.deadline != 10000000 || tick.now < tick.deadline { return native.timer_stop(1); }
+    native.timer_stop(0)
+}
+
+export fn check_timer(native.View table, native.Buffer state) -> bool {
+    if native.timer_open(state,table) == none() { return false; }
+    let empty = native.region(state,0,0);
+    let some(first) = native.timer_sample(state,0) else { return false; };
+    let alarm = kernel(empty,b"",empty,first);
+    let some(wait) = native.timer_control(state,first,alarm) else { return false; };
+    let some(next) = native.timer_sample(state,wait & 0xffffffff) else { return false; };
+    next.ready && native.timer_control(state,next,kernel(empty,b"",empty,next)) == some(0)
+}

@@ -1,0 +1,19 @@
+use std disk;
+
+fn main() -> result<unit> {
+    let id = "1324b1c8-aca1-445f-9039-d63a4c29c28a";
+    let part = "748217c2-37be-4ef9-a08b-caccdf4ada73";
+    let kind = disk.decode_guid(disk.encode_guid(disk.efi_type())?)?;
+    let entry = disk.Partition(3, kind, part, "Lab", 40, 16, 0);
+    let raw = disk.build(512, 128, id, [disk.Volume(entry, b"demo")])?;
+    let drive = disk.parse(raw, 512)?;
+    let h = disk.header(drive);
+    let volume = disk.partitions(drive)[0];
+    let legacy = disk.mbr(raw, 512)?;
+    let data = disk.content(drive, volume.slot)?;
+    if data != disk.sectors(raw, 512, volume.start, volume.sectors)? ||
+        data[..4] != b"demo" { return err("missing payload"); }
+    print(f"{h.sectors} sectors, MBR type {legacy[0].kind}");
+    print(f"slot {volume.slot} is {volume.name}");
+    ok(())
+}

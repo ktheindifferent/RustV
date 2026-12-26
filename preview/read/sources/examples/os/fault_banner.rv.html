@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>examples/os/fault_banner.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../site.css">
+<link rel="stylesheet" href="../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../index.html">Contents</a><a href="../../../reference.html">API</a>
+<a href="../../../../index.html#source/examples/os/fault_banner.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../kernels.html#stop-on-a-kernel-fault">← Boot a RustV kernel</a></div><h1 class="read-file">examples/os/fault_banner.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-comment">// Add this file and --fault-handler to a source kernel. This callback</span>
+<span class="tok-comment">// has a separate stack and can only borrow the four supplied windows.</span>
+<span class="tok-keyword">use</span> native;
+
+<span class="tok-keyword">fn</span> <span class="tok-method">fault</span>(native.<span class="tok-type">Buffer</span> video, native.<span class="tok-type">View</span> boot, native.<span class="tok-type">View</span> frame, native.<span class="tok-type">View</span> report) -&gt; <span class="tok-type">bool</span> {
+    <span class="tok-keyword">let</span> <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option."><span class="tok-method">some</span></a>(f) = native.<a class="code-ref" href="../../../module-native.html#native.x64_fault" title="Decode 24 little-endian words."><span class="tok-method">x64_fault</span></a>(frame) <span class="tok-keyword">else</span> { <span class="tok-keyword">return</span> <span class="tok-number">false</span>; };
+    <span class="tok-keyword">let</span> <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(s) = native.<a class="code-ref" href="../../../module-native.html#native.boot_surface" title="Read geometry and format from a checked boot record."><span class="tok-method">boot_surface</span></a>(boot) <span class="tok-keyword">else</span> { <span class="tok-keyword">return</span> <span class="tok-number">false</span>; };
+    <span class="tok-keyword">if</span> !native.<a class="code-ref" href="../../../module-native.html#native.x64_fault_screen" title="Draw up to 1,024 bytes of report text on the boot display."><span class="tok-method">x64_fault_screen</span></a>(video,boot,report) { <span class="tok-keyword">return</span> <span class="tok-number">false</span>; }
+    <span class="tok-keyword">if</span> s.width &lt; <span class="tok-number">800</span> || s.height &lt; <span class="tok-number">600</span> { <span class="tok-keyword">return</span> <span class="tok-number">true</span>; }
+    <span class="tok-keyword">let</span> hint = <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(p) = native.<a class="code-ref" href="../../../module-native.html#native.x64_page_fault" title="Decode a page fault from vector 14."><span class="tok-method">x64_page_fault</span></a>(f) {
+        <span class="tok-keyword">if</span> p.reserved { b<span class="tok-string">&quot;Check the reserved bits in the page tables.&quot;</span> }
+        <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> p.execute { b<span class="tok-string">&quot;Check the page execute permission.&quot;</span> }
+        <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> p.protection { b<span class="tok-string">&quot;Check the access flags on the faulting page.&quot;</span> }
+        <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(info) = native.<a class="code-ref" href="../../../module-native.html#native.boot_info" title="Validate a little-endian version 1 boot header, visible display extent, payload and map ranges, workspace and stack sizes."><span class="tok-method">boot_info</span></a>(boot) {
+            <span class="tok-keyword">let</span> guard = info.workspace+info.workspace_size;
+            <span class="tok-keyword">if</span> p.write &amp;&amp; p.address &gt;= guard &amp;&amp; p.address-guard &lt; <span class="tok-number">4096</span> {
+                b<span class="tok-string">&quot;Stack guard reached. Check recursion and local arrays.&quot;</span>
+            } <span class="tok-keyword">else</span> { b<span class="tok-string">&quot;Check the mapping at the address in CR2.&quot;</span> }
+        } <span class="tok-keyword">else</span> { b<span class="tok-string">&quot;Check the boot record.&quot;</span> }
+    } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> f.vector == <span class="tok-number">255</span> { b<span class="tok-string">&quot;RustV stopped the kernel. Check array bounds.&quot;</span> }
+    <span class="tok-keyword">else</span> { b<span class="tok-string">&quot;Use the image offset to locate the interrupted code.&quot;</span> };
+    <span class="tok-keyword">let</span> <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(area) = native.<a class="code-ref" href="../../../module-native.html#native.console" title="Create a console over a pixel rectangle at x and y with the given width, height and positive integer scale."><span class="tok-method">console</span></a>(s,<span class="tok-number">24</span>,s.height-<span class="tok-number">46</span>,s.width-<span class="tok-number">48</span>,<span class="tok-number">36</span>,<span class="tok-number">2</span>) <span class="tok-keyword">else</span> { <span class="tok-keyword">return</span> <span class="tok-number">true</span>; };
+    <span class="tok-keyword">let</span> colors = native.<a class="code-ref" href="../../../module-native.html#native.console_colors" title="Set the foreground and background for future drawing."><span class="tok-method">console_colors</span></a>(area,<span class="tok-number">0xffc585</span>,<span class="tok-number">0x101d31</span>);
+    native.<a class="code-ref" href="../../../module-native.html#native.console_flush" title="End a UTF-8 stream and replace a truncated final sequence with a single question mark."><span class="tok-method">console_flush</span></a>(video,native.<a class="code-ref" href="../../../module-native.html#native.console_write" title="Write UTF-8 from a separate byte view."><span class="tok-method">console_write</span></a>(video,colors,hint));
+    <span class="tok-keyword">return</span> <span class="tok-number">true</span>;
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../index.html">Contents</a>
+<a href="../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

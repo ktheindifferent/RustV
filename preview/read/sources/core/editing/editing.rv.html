@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>core/editing/editing.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../site.css">
+<link rel="stylesheet" href="../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../index.html">Contents</a><a href="../../../reference.html">API</a>
+<a href="../../../../index.html#source/core/editing/editing.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow">Source file</div><h1 class="read-file">core/editing/editing.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-comment">// The caret is the moving endpoint. Both indices count Unicode scalars,</span>
+<span class="tok-comment">// independent of the host&#39;s storage and the font used to draw a field.</span>
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> <span class="tok-type">text</span>;
+
+<span class="tok-keyword">struct</span> <span class="tok-type">Line</span>(<span class="tok-type">text</span> value, <span class="tok-type">int</span> anchor, <span class="tok-type">int</span> caret);
+<span class="tok-keyword">copy</span> <span class="tok-keyword">enum</span> <span class="tok-type">Motion</span> { <span class="tok-type">Start</span>, <span class="tok-type">End</span>, <span class="tok-type">Left</span>, <span class="tok-type">Right</span>, <span class="tok-type">WordLeft</span>, <span class="tok-type">WordRight</span> }
+
+<span class="tok-comment">// Create a line with two positions, clamping each to the length of the value.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">select</span>(<span class="tok-type">text</span> value, <span class="tok-type">int</span> anchor, <span class="tok-type">int</span> caret) -&gt; <span class="tok-type">Line</span> {
+    <span class="tok-keyword">let</span> count = <span class="tok-type">text</span>.<a class="code-ref" href="../../../module-text.html#text.char_count" title="Count Unicode scalar values."><span class="tok-method">char_count</span></a>(value);
+    <span class="tok-keyword">return</span> <span class="tok-type">Line</span>(value, <span class="tok-keyword">if</span> anchor &gt; count { count } <span class="tok-keyword">else</span> { anchor },
+                       <span class="tok-keyword">if</span> caret &gt; count { count } <span class="tok-keyword">else</span> { caret });
+}
+
+<span class="tok-comment">// Return a clamped line with its lower endpoint in `anchor` and upper endpoint in `caret`.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">ordered</span>(<span class="tok-type">Line</span> line) -&gt; <span class="tok-type">Line</span> {
+    <span class="tok-keyword">if</span> line.caret &lt; line.anchor { <span class="tok-keyword">return</span> <span class="tok-method">select</span>(line.value, line.caret, line.anchor); }
+    <span class="tok-keyword">return</span> <span class="tok-method">select</span>(line.value, line.anchor, line.caret);
+}
+
+<span class="tok-comment">// Read the selected text in document order. A collapsed selection returns an empty string.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">selected</span>(<span class="tok-type">Line</span> line) -&gt; <span class="tok-type">text</span> {
+    <span class="tok-keyword">let</span> range = <span class="tok-method">ordered</span>(line);
+    <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#option_unwrap_or" title="Return the value inside a present option, falling back to the supplied default on absence."><span class="tok-method">option_unwrap_or</span></a>(<span class="tok-type">text</span>.<a class="code-ref" href="../../../module-text.html#text.slice_chars" title="Copy the scalars from start up to but excluding end."><span class="tok-method">slice_chars</span></a>(line.value, range.anchor, range.caret), <span class="tok-string">&quot;&quot;</span>);
+}
+
+<span class="tok-comment">// Find the start of the previous or next run of non-whitespace scalars.</span>
+<span class="tok-comment">// Preserve punctuation within a word, including filenames and URLs.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">word_boundary</span>(<span class="tok-type">text</span> value, <span class="tok-type">int</span> caret, <span class="tok-type">bool</span> backwards) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> position = <span class="tok-number">0</span>;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> previous = <span class="tok-number">0</span>;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> was_space = <span class="tok-number">true</span>;
+    <span class="tok-keyword">for</span> point <span class="tok-keyword">in</span> <span class="tok-type">text</span>.<a class="code-ref" href="../../../module-text.html#text.codepoints" title="text.codepoints(&quot;a雪&quot;) returns [97, 38634]."><span class="tok-method">codepoints</span></a>(value) {
+        <span class="tok-keyword">if</span> backwards &amp;&amp; position &gt;= caret { <span class="tok-keyword">break</span>; }
+        <span class="tok-keyword">let</span> space = <span class="tok-type">text</span>.<a class="code-ref" href="../../../module-text.html#text.is_whitespace" title="Test a numeric code point for Unicode whitespace."><span class="tok-method">is_whitespace</span></a>(point);
+        <span class="tok-keyword">if</span> !space &amp;&amp; was_space {
+            <span class="tok-keyword">if</span> !backwards &amp;&amp; position &gt; caret { <span class="tok-keyword">return</span> position; }
+            previous = position;
+        }
+        was_space = space;
+        position += <span class="tok-number">1</span>;
+    }
+    <span class="tok-keyword">return</span> <span class="tok-keyword">if</span> backwards { previous } <span class="tok-keyword">else</span> { position };
+}
+
+<span class="tok-comment">// Move the caret by the requested motion, extending or collapsing the selection as directed.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">navigate</span>(<span class="tok-type">Line</span> input, <span class="tok-type">Motion</span> motion, <span class="tok-type">bool</span> extend) -&gt; <span class="tok-type">Line</span> {
+    <span class="tok-keyword">let</span> line = <span class="tok-method">select</span>(input.value, input.anchor, input.caret);
+    <span class="tok-keyword">let</span> count = <span class="tok-type">text</span>.<a class="code-ref" href="../../../module-text.html#text.char_count" title="Count Unicode scalar values." tabindex="-1"><span class="tok-method">char_count</span></a>(line.value);
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> caret = line.caret;
+    <span class="tok-keyword">if</span> !extend &amp;&amp; line.anchor != line.caret &amp;&amp; (motion == <span class="tok-type">Motion</span>::<span class="tok-type">Left</span> || motion == <span class="tok-type">Motion</span>::<span class="tok-type">Right</span>) {
+        <span class="tok-keyword">let</span> range = <span class="tok-method">ordered</span>(line);
+        caret = <span class="tok-keyword">if</span> motion == <span class="tok-type">Motion</span>::<span class="tok-type">Left</span> { range.anchor } <span class="tok-keyword">else</span> { range.caret };
+    } <span class="tok-keyword">else</span> {
+        caret = <span class="tok-keyword">match</span> motion {
+            <span class="tok-type">Motion</span>::<span class="tok-type">Start</span> { <span class="tok-number">0</span> }
+            <span class="tok-type">Motion</span>::<span class="tok-type">End</span> { count }
+            <span class="tok-type">Motion</span>::<span class="tok-type">Left</span> { <span class="tok-keyword">if</span> caret == <span class="tok-number">0</span> { <span class="tok-number">0</span> } <span class="tok-keyword">else</span> { caret - <span class="tok-number">1</span> } }
+            <span class="tok-type">Motion</span>::<span class="tok-type">Right</span> { <span class="tok-keyword">if</span> caret &gt;= count { count } <span class="tok-keyword">else</span> { caret + <span class="tok-number">1</span> } }
+            <span class="tok-type">Motion</span>::<span class="tok-type">WordLeft</span> { <span class="tok-method">word_boundary</span>(line.value, caret, <span class="tok-number">true</span>) }
+            <span class="tok-type">Motion</span>::<span class="tok-type">WordRight</span> { <span class="tok-method">word_boundary</span>(line.value, caret, <span class="tok-number">false</span>) }
+        };
+    }
+    <span class="tok-keyword">return</span> <span class="tok-type">Line</span>(line.value, <span class="tok-keyword">if</span> extend { line.anchor } <span class="tok-keyword">else</span> { caret }, caret);
+}
+
+<span class="tok-comment">// Remove a selection and leave the caret at its lower endpoint.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">erase</span>(<span class="tok-type">Line</span> input, <span class="tok-type">bool</span> backwards, <span class="tok-type">bool</span> word) -&gt; <span class="tok-type">Line</span> {
+    <span class="tok-keyword">let</span> line = <span class="tok-method">select</span>(input.value, input.anchor, input.caret);
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> range = <span class="tok-method">ordered</span>(line);
+    <span class="tok-keyword">if</span> range.anchor == range.caret {
+        <span class="tok-keyword">let</span> left = <span class="tok-keyword">if</span> word { <span class="tok-type">Motion</span>::<span class="tok-type">WordLeft</span> } <span class="tok-keyword">else</span> { <span class="tok-type">Motion</span>::<span class="tok-type">Left</span> };
+        <span class="tok-keyword">let</span> right = <span class="tok-keyword">if</span> word { <span class="tok-type">Motion</span>::<span class="tok-type">WordRight</span> } <span class="tok-keyword">else</span> { <span class="tok-type">Motion</span>::<span class="tok-type">Right</span> };
+        range = <span class="tok-method">ordered</span>(<span class="tok-method">navigate</span>(line, <span class="tok-keyword">if</span> backwards { left } <span class="tok-keyword">else</span> { right }, <span class="tok-number">true</span>));
+    }
+    <span class="tok-keyword">if</span> range.anchor == range.caret { <span class="tok-keyword">return</span> line; }
+    <span class="tok-keyword">let</span> next = <a class="code-ref" href="../../../module-core.html#option_unwrap_or" title="Return the value inside a present option, falling back to the supplied default on absence." tabindex="-1"><span class="tok-method">option_unwrap_or</span></a>(<span class="tok-type">text</span>.<a class="code-ref" href="../../../module-text.html#text.replace_chars" title="Replace the same half-open range and return the edited text in some."><span class="tok-method">replace_chars</span></a>(line.value, range.anchor, range.caret, <span class="tok-string">&quot;&quot;</span>), line.value);
+    <span class="tok-keyword">return</span> <span class="tok-type">Line</span>(next, range.anchor, range.anchor);
+}
+
+<span class="tok-comment">// Insert committed input at the caret or replace the selection.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">insert</span>(<span class="tok-type">Line</span> input, <span class="tok-type">text</span> committed, <span class="tok-type">int</span> limit) -&gt; <span class="tok-type">Line</span> {
+    <span class="tok-keyword">let</span> line = <span class="tok-method">select</span>(input.value, input.anchor, input.caret);
+    <span class="tok-keyword">let</span> range = <span class="tok-method">ordered</span>(line);
+    <span class="tok-keyword">let</span> kept = <span class="tok-type">text</span>.<a class="code-ref" href="../../../module-text.html#text.char_count" title="Count Unicode scalar values." tabindex="-1"><span class="tok-method">char_count</span></a>(line.value) - (range.caret - range.anchor);
+    <span class="tok-keyword">if</span> kept &gt;= limit { <span class="tok-keyword">return</span> line; }
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> added = <span class="tok-number">0</span>;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> clean = <span class="tok-string">&quot;&quot;</span>;
+    <span class="tok-keyword">for</span> code <span class="tok-keyword">in</span> <span class="tok-type">text</span>.<a class="code-ref" href="../../../module-text.html#text.codepoints" title="text.codepoints(&quot;a雪&quot;) returns [97, 38634]." tabindex="-1"><span class="tok-method">codepoints</span></a>(committed) {
+        <span class="tok-comment">// Skip controls and Unicode line and paragraph separators. In</span>
+        <span class="tok-comment">// particular, pasting a trailing newline never submits a form.</span>
+        <span class="tok-keyword">if</span> code &lt; <span class="tok-number">32</span> || (code &gt;= <span class="tok-number">127</span> &amp;&amp; code &lt;= <span class="tok-number">159</span>) || code == <span class="tok-number">0x2028</span> || code == <span class="tok-number">0x2029</span> { <span class="tok-keyword">continue</span>; }
+        <a class="code-ref" href="../../../module-core.html#text_push_codepoint" title="Append one Unicode scalar to a mutable text buffer."><span class="tok-method">text_push_codepoint</span></a>(clean, code);
+        added += <span class="tok-number">1</span>;
+        <span class="tok-keyword">if</span> added &gt;= limit - kept { <span class="tok-keyword">break</span>; }
+    }
+    <span class="tok-keyword">if</span> added == <span class="tok-number">0</span> { <span class="tok-keyword">return</span> line; }
+    <span class="tok-keyword">let</span> value = <a class="code-ref" href="../../../module-core.html#option_unwrap_or" title="Return the value inside a present option, falling back to the supplied default on absence." tabindex="-1"><span class="tok-method">option_unwrap_or</span></a>(<span class="tok-type">text</span>.<a class="code-ref" href="../../../module-text.html#text.replace_chars" title="Replace the same half-open range and return the edited text in some." tabindex="-1"><span class="tok-method">replace_chars</span></a>(line.value, range.anchor, range.caret, clean), line.value);
+    <span class="tok-keyword">let</span> caret = range.anchor + added;
+    <span class="tok-keyword">return</span> <span class="tok-type">Line</span>(value, caret, caret);
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../index.html">Contents</a>
+<a href="../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

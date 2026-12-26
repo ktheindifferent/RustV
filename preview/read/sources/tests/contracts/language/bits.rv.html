@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>tests/contracts/language/bits.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../../site.css">
+<link rel="stylesheet" href="../../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../../index.html">Contents</a><a href="../../../../reference.html">API</a>
+<a href="../../../../../index.html#source/tests/contracts/language/bits.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../../contract-tests.html#run-from-a-terminal">← Run contract tests</a></div><h1 class="read-file">tests/contracts/language/bits.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> math;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> test;
+
+<span class="tok-comment">// Compare signed and unsigned lanes by their bit patterns. Values</span>
+<span class="tok-comment">// above i64::MAX can only take the unsigned conversion path.</span>
+<span class="tok-keyword">fn</span> lane_bits&lt;<span class="tok-type">T</span>: integer&gt;(<span class="tok-type">T</span> x, <span class="tok-type">int</span> mask) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">int</span>&gt; {
+    <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option."><span class="tok-method">some</span></a>(v) = <a class="code-ref" href="../../../../module-core.html#to_int" title="Convert any integer to an unsigned int."><span class="tok-method">to_int</span></a>(x) { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>(v); }
+    <span class="tok-keyword">let</span> v = <a class="code-ref" href="../../../../module-core.html#option_ok_or" title="Turn a present option into a successful result, or use the given error for a missing value."><span class="tok-method">option_ok_or</span></a>(<a class="code-ref" href="../../../../module-core.html#to_i64" title="Convert any integer to i64."><span class="tok-method">to_i64</span></a>(x),<span class="tok-string">&quot;integer conversion&quot;</span>)?;
+    <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(math.<a class="code-ref" href="../../../../module-math.html#math.i64_bits" title="Reinterpret a signed integer’s two’s-complement bits as an unsigned int."><span class="tok-method">i64_bits</span></a>(v)&amp;mask)
+}
+
+<span class="tok-comment">// Drop the high bit before doubling. Division by two plus a copy of</span>
+<span class="tok-comment">// the sign bit models a signed right shift, including negative odds.</span>
+<span class="tok-keyword">fn</span> check_shifts&lt;<span class="tok-type">T</span>: integer&gt;(<span class="tok-type">T</span> value, <span class="tok-type">int</span> bits, <span class="tok-type">int</span> width, <span class="tok-type">int</span> mask, <span class="tok-type">bool</span> negative, <span class="tok-type">int</span> count) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> top = mask/<span class="tok-number">2</span>+<span class="tok-number">1</span>;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> left = bits;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> right = bits;
+    <span class="tok-keyword">for</span> step <span class="tok-keyword">in</span> <span class="tok-number">0</span>..count%width {
+        left = (left%top)*<span class="tok-number">2</span>;
+        right = right/<span class="tok-number">2</span>+(<span class="tok-keyword">if</span> negative { top } <span class="tok-keyword">else</span> { <span class="tok-number">0</span> });
+    }
+    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal."><span class="tok-method">equal</span></a>(<span class="tok-method">lane_bits</span>(value,mask)?,bits);
+    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">lane_bits</span>(~value,mask)?,mask-bits);
+    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">lane_bits</span>(value&lt;&lt;count,mask)?,left);
+    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">lane_bits</span>(value&gt;&gt;count,mask)?,right);
+
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> words = [value,value];
+    <span class="tok-keyword">let</span> before = words;
+    words[<span class="tok-number">0</span>] &lt;&lt;= count;
+    words[<span class="tok-number">1</span>] &gt;&gt;= count;
+    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">lane_bits</span>(words[<span class="tok-number">0</span>],mask)?,left);
+    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">lane_bits</span>(words[<span class="tok-number">1</span>],mask)?,right);
+    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">lane_bits</span>(before[<span class="tok-number">0</span>],mask)?,bits);
+    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">lane_bits</span>(before[<span class="tok-number">1</span>],mask)?,bits);
+    <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">signed_lane</span>(<span class="tok-type">int</span> bits, <span class="tok-type">int</span> half) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">i64</span>&gt; {
+    <span class="tok-keyword">let</span> x = <a class="code-ref" href="../../../../module-core.html#option_ok_or" title="Turn a present option into a successful result, or use the given error for a missing value." tabindex="-1"><span class="tok-method">option_ok_or</span></a>(<a class="code-ref" href="../../../../module-core.html#to_i64" title="Convert any integer to i64." tabindex="-1"><span class="tok-method">to_i64</span></a>(bits),<span class="tok-string">&quot;lane&quot;</span>)?;
+    <span class="tok-keyword">if</span> bits &lt; half { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(x); }
+    <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(x-<a class="code-ref" href="../../../../module-core.html#option_ok_or" title="Turn a present option into a successful result, or use the given error for a missing value." tabindex="-1"><span class="tok-method">option_ok_or</span></a>(<a class="code-ref" href="../../../../module-core.html#to_i64" title="Convert any integer to i64." tabindex="-1"><span class="tok-method">to_i64</span></a>(half*<span class="tok-number">2</span>),<span class="tok-string">&quot;lane range&quot;</span>)?)
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">test_language_shift_counts</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-method">trials</span>(|n| {
+        <span class="tok-keyword">let</span> a = n%<span class="tok-number">256</span>;
+        <span class="tok-keyword">let</span> b = n%<span class="tok-number">65536</span>;
+        <span class="tok-keyword">let</span> c = n%<span class="tok-number">4294967296</span>;
+        <span class="tok-keyword">let</span> x = <span class="tok-method">signed_lane</span>(a,<span class="tok-number">128</span>)?;
+        <span class="tok-keyword">let</span> y = <span class="tok-method">signed_lane</span>(b,<span class="tok-number">32768</span>)?;
+        <span class="tok-keyword">let</span> z = <span class="tok-method">signed_lane</span>(c,<span class="tok-number">2147483648</span>)?;
+        <span class="tok-keyword">let</span> w = math.<a class="code-ref" href="../../../../module-math.html#math.i64_from_bits" title="Reinterpret an unsigned integer as a signed i64."><span class="tok-method">i64_from_bits</span></a>(n);
+        <span class="tok-keyword">for</span> count <span class="tok-keyword">in</span> [n,<span class="tok-method">draw</span>(n,<span class="tok-number">1</span>),<span class="tok-number">0</span>,<span class="tok-number">1</span>,<span class="tok-number">7</span>,<span class="tok-number">8</span>,<span class="tok-number">15</span>,<span class="tok-number">16</span>,<span class="tok-number">31</span>,<span class="tok-number">32</span>,<span class="tok-number">63</span>,<span class="tok-number">64</span>,<span class="tok-type">MAX_INT</span>] {
+            <span class="tok-method">check_shifts</span>(<a class="code-ref" href="../../../../module-core.html#option_ok_or" title="Turn a present option into a successful result, or use the given error for a missing value." tabindex="-1"><span class="tok-method">option_ok_or</span></a>(<a class="code-ref" href="../../../../module-core.html#to_u8" title="Convert to u8 in the range 0 through 255."><span class="tok-method">to_u8</span></a>(a),<span class="tok-string">&quot;u8&quot;</span>)?,a,<span class="tok-number">8</span>,<span class="tok-number">255</span>,<span class="tok-number">false</span>,count)?;
+            <span class="tok-method">check_shifts</span>(<a class="code-ref" href="../../../../module-core.html#option_ok_or" title="Turn a present option into a successful result, or use the given error for a missing value." tabindex="-1"><span class="tok-method">option_ok_or</span></a>(<a class="code-ref" href="../../../../module-core.html#to_i8" title="Convert to i8 in the range −128 through 127."><span class="tok-method">to_i8</span></a>(x),<span class="tok-string">&quot;i8&quot;</span>)?,a,<span class="tok-number">8</span>,<span class="tok-number">255</span>,x &lt; <span class="tok-number">0i64</span>,count)?;
+            <span class="tok-method">check_shifts</span>(<a class="code-ref" href="../../../../module-core.html#option_ok_or" title="Turn a present option into a successful result, or use the given error for a missing value." tabindex="-1"><span class="tok-method">option_ok_or</span></a>(<a class="code-ref" href="../../../../module-core.html#to_u16" title="Convert to u16 in the range 0 through 65,535."><span class="tok-method">to_u16</span></a>(b),<span class="tok-string">&quot;u16&quot;</span>)?,b,<span class="tok-number">16</span>,<span class="tok-number">65535</span>,<span class="tok-number">false</span>,count)?;
+            <span class="tok-method">check_shifts</span>(<a class="code-ref" href="../../../../module-core.html#option_ok_or" title="Turn a present option into a successful result, or use the given error for a missing value." tabindex="-1"><span class="tok-method">option_ok_or</span></a>(<a class="code-ref" href="../../../../module-core.html#to_i16" title="Convert to i16 in the range −32,768 through 32,767."><span class="tok-method">to_i16</span></a>(y),<span class="tok-string">&quot;i16&quot;</span>)?,b,<span class="tok-number">16</span>,<span class="tok-number">65535</span>,y &lt; <span class="tok-number">0i64</span>,count)?;
+            <span class="tok-method">check_shifts</span>(<a class="code-ref" href="../../../../module-core.html#option_ok_or" title="Turn a present option into a successful result, or use the given error for a missing value." tabindex="-1"><span class="tok-method">option_ok_or</span></a>(<a class="code-ref" href="../../../../module-core.html#to_u32" title="Convert to u32 in the range 0 through 4,294,967,295."><span class="tok-method">to_u32</span></a>(c),<span class="tok-string">&quot;u32&quot;</span>)?,c,<span class="tok-number">32</span>,<span class="tok-number">0xffffffff</span>,<span class="tok-number">false</span>,count)?;
+            <span class="tok-method">check_shifts</span>(<a class="code-ref" href="../../../../module-core.html#option_ok_or" title="Turn a present option into a successful result, or use the given error for a missing value." tabindex="-1"><span class="tok-method">option_ok_or</span></a>(<a class="code-ref" href="../../../../module-core.html#to_i32" title="Convert to i32 in the range −2,147,483,648 through 2,147,483,647."><span class="tok-method">to_i32</span></a>(z),<span class="tok-string">&quot;i32&quot;</span>)?,c,<span class="tok-number">32</span>,<span class="tok-number">0xffffffff</span>,z &lt; <span class="tok-number">0i64</span>,count)?;
+            <span class="tok-method">check_shifts</span>(n,n,<span class="tok-number">64</span>,<span class="tok-type">MAX_INT</span>,<span class="tok-number">false</span>,count)?;
+            <span class="tok-method">check_shifts</span>(w,n,<span class="tok-number">64</span>,<span class="tok-type">MAX_INT</span>,w &lt; <span class="tok-number">0i64</span>,count)?;
+        }
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+    })
+}
+
+<span class="tok-comment">// Build the three expected masks one binary digit at a time. Include</span>
+<span class="tok-comment">// high bits without incrementing the place value after the last digit.</span>
+<span class="tok-keyword">fn</span> check_logic&lt;<span class="tok-type">T</span>: integer&gt;(<span class="tok-type">T</span> a, <span class="tok-type">T</span> b, <span class="tok-type">int</span> x, <span class="tok-type">int</span> y, <span class="tok-type">int</span> mask) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> both = <span class="tok-number">0</span>;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> either = <span class="tok-number">0</span>;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> changed = <span class="tok-number">0</span>;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> place = <span class="tok-number">1</span>;
+    <span class="tok-keyword">loop</span> {
+        <span class="tok-keyword">let</span> i = (x/place)%<span class="tok-number">2</span>;
+        <span class="tok-keyword">let</span> j = (y/place)%<span class="tok-number">2</span>;
+        <span class="tok-keyword">if</span> i+j == <span class="tok-number">2</span> { both += place; }
+        <span class="tok-keyword">if</span> i+j != <span class="tok-number">0</span> { either += place; }
+        <span class="tok-keyword">if</span> i+j == <span class="tok-number">1</span> { changed += place; }
+        <span class="tok-keyword">if</span> place &gt; mask/<span class="tok-number">2</span> { <span class="tok-keyword">break</span>; }
+        place *= <span class="tok-number">2</span>;
+    }
+    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">lane_bits</span>(a&amp;b,mask)?,both);
+    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">lane_bits</span>(a|b,mask)?,either);
+    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">lane_bits</span>(a^b,mask)?,changed);
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> <span class="tok-type">result</span> = array[a,a,a];
+    <span class="tok-type">result</span>[<span class="tok-number">0</span>] &amp;= b;
+    <span class="tok-type">result</span>[<span class="tok-number">1</span>] |= b;
+    <span class="tok-type">result</span>[<span class="tok-number">2</span>] ^= b;
+    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">lane_bits</span>(<span class="tok-type">result</span>[<span class="tok-number">0</span>],mask)?,both);
+    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">lane_bits</span>(<span class="tok-type">result</span>[<span class="tok-number">1</span>],mask)?,either);
+    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">lane_bits</span>(<span class="tok-type">result</span>[<span class="tok-number">2</span>],mask)?,changed);
+    <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">test_language_mask_updates</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-method">trials</span>(|n| {
+        <span class="tok-keyword">let</span> m = <span class="tok-method">draw</span>(n,<span class="tok-number">2</span>);
+        <span class="tok-keyword">let</span> a = n%<span class="tok-number">256</span>;
+        <span class="tok-keyword">let</span> b = m%<span class="tok-number">256</span>;
+        <span class="tok-method">check_logic</span>(<a class="code-ref" href="../../../../module-core.html#option_ok_or" title="Turn a present option into a successful result, or use the given error for a missing value." tabindex="-1"><span class="tok-method">option_ok_or</span></a>(<a class="code-ref" href="../../../../module-core.html#to_u8" title="Convert to u8 in the range 0 through 255." tabindex="-1"><span class="tok-method">to_u8</span></a>(a),<span class="tok-string">&quot;a8&quot;</span>)?,<a class="code-ref" href="../../../../module-core.html#option_ok_or" title="Turn a present option into a successful result, or use the given error for a missing value." tabindex="-1"><span class="tok-method">option_ok_or</span></a>(<a class="code-ref" href="../../../../module-core.html#to_u8" title="Convert to u8 in the range 0 through 255." tabindex="-1"><span class="tok-method">to_u8</span></a>(b),<span class="tok-string">&quot;b8&quot;</span>)?,a,b,<span class="tok-number">255</span>)?;
+        <span class="tok-method">check_logic</span>(<a class="code-ref" href="../../../../module-core.html#option_ok_or" title="Turn a present option into a successful result, or use the given error for a missing value." tabindex="-1"><span class="tok-method">option_ok_or</span></a>(<a class="code-ref" href="../../../../module-core.html#to_i8" title="Convert to i8 in the range −128 through 127." tabindex="-1"><span class="tok-method">to_i8</span></a>(<span class="tok-method">signed_lane</span>(a,<span class="tok-number">128</span>)?),<span class="tok-string">&quot;x8&quot;</span>)?,
+                    <a class="code-ref" href="../../../../module-core.html#option_ok_or" title="Turn a present option into a successful result, or use the given error for a missing value." tabindex="-1"><span class="tok-method">option_ok_or</span></a>(<a class="code-ref" href="../../../../module-core.html#to_i8" title="Convert to i8 in the range −128 through 127." tabindex="-1"><span class="tok-method">to_i8</span></a>(<span class="tok-method">signed_lane</span>(b,<span class="tok-number">128</span>)?),<span class="tok-string">&quot;y8&quot;</span>)?,a,b,<span class="tok-number">255</span>)?;
+        <span class="tok-keyword">let</span> c = n%<span class="tok-number">65536</span>;
+        <span class="tok-keyword">let</span> d = m%<span class="tok-number">65536</span>;
+        <span class="tok-method">check_logic</span>(<a class="code-ref" href="../../../../module-core.html#option_ok_or" title="Turn a present option into a successful result, or use the given error for a missing value." tabindex="-1"><span class="tok-method">option_ok_or</span></a>(<a class="code-ref" href="../../../../module-core.html#to_u16" title="Convert to u16 in the range 0 through 65,535." tabindex="-1"><span class="tok-method">to_u16</span></a>(c),<span class="tok-string">&quot;c16&quot;</span>)?,<a class="code-ref" href="../../../../module-core.html#option_ok_or" title="Turn a present option into a successful result, or use the given error for a missing value." tabindex="-1"><span class="tok-method">option_ok_or</span></a>(<a class="code-ref" href="../../../../module-core.html#to_u16" title="Convert to u16 in the range 0 through 65,535." tabindex="-1"><span class="tok-method">to_u16</span></a>(d),<span class="tok-string">&quot;d16&quot;</span>)?,c,d,<span class="tok-number">65535</span>)?;
+        <span class="tok-method">check_logic</span>(<a class="code-ref" href="../../../../module-core.html#option_ok_or" title="Turn a present option into a successful result, or use the given error for a missing value." tabindex="-1"><span class="tok-method">option_ok_or</span></a>(<a class="code-ref" href="../../../../module-core.html#to_i16" title="Convert to i16 in the range −32,768 through 32,767." tabindex="-1"><span class="tok-method">to_i16</span></a>(<span class="tok-method">signed_lane</span>(c,<span class="tok-number">32768</span>)?),<span class="tok-string">&quot;x16&quot;</span>)?,
+                    <a class="code-ref" href="../../../../module-core.html#option_ok_or" title="Turn a present option into a successful result, or use the given error for a missing value." tabindex="-1"><span class="tok-method">option_ok_or</span></a>(<a class="code-ref" href="../../../../module-core.html#to_i16" title="Convert to i16 in the range −32,768 through 32,767." tabindex="-1"><span class="tok-method">to_i16</span></a>(<span class="tok-method">signed_lane</span>(d,<span class="tok-number">32768</span>)?),<span class="tok-string">&quot;y16&quot;</span>)?,c,d,<span class="tok-number">65535</span>)?;
+        <span class="tok-keyword">let</span> e = n%<span class="tok-number">4294967296</span>;
+        <span class="tok-keyword">let</span> f = m%<span class="tok-number">4294967296</span>;
+        <span class="tok-method">check_logic</span>(<a class="code-ref" href="../../../../module-core.html#option_ok_or" title="Turn a present option into a successful result, or use the given error for a missing value." tabindex="-1"><span class="tok-method">option_ok_or</span></a>(<a class="code-ref" href="../../../../module-core.html#to_u32" title="Convert to u32 in the range 0 through 4,294,967,295." tabindex="-1"><span class="tok-method">to_u32</span></a>(e),<span class="tok-string">&quot;e32&quot;</span>)?,<a class="code-ref" href="../../../../module-core.html#option_ok_or" title="Turn a present option into a successful result, or use the given error for a missing value." tabindex="-1"><span class="tok-method">option_ok_or</span></a>(<a class="code-ref" href="../../../../module-core.html#to_u32" title="Convert to u32 in the range 0 through 4,294,967,295." tabindex="-1"><span class="tok-method">to_u32</span></a>(f),<span class="tok-string">&quot;f32&quot;</span>)?,e,f,<span class="tok-number">0xffffffff</span>)?;
+        <span class="tok-method">check_logic</span>(<a class="code-ref" href="../../../../module-core.html#option_ok_or" title="Turn a present option into a successful result, or use the given error for a missing value." tabindex="-1"><span class="tok-method">option_ok_or</span></a>(<a class="code-ref" href="../../../../module-core.html#to_i32" title="Convert to i32 in the range −2,147,483,648 through 2,147,483,647." tabindex="-1"><span class="tok-method">to_i32</span></a>(<span class="tok-method">signed_lane</span>(e,<span class="tok-number">2147483648</span>)?),<span class="tok-string">&quot;x32&quot;</span>)?,
+                    <a class="code-ref" href="../../../../module-core.html#option_ok_or" title="Turn a present option into a successful result, or use the given error for a missing value." tabindex="-1"><span class="tok-method">option_ok_or</span></a>(<a class="code-ref" href="../../../../module-core.html#to_i32" title="Convert to i32 in the range −2,147,483,648 through 2,147,483,647." tabindex="-1"><span class="tok-method">to_i32</span></a>(<span class="tok-method">signed_lane</span>(f,<span class="tok-number">2147483648</span>)?),<span class="tok-string">&quot;y32&quot;</span>)?,e,f,<span class="tok-number">0xffffffff</span>)?;
+        <span class="tok-method">check_logic</span>(n,m,n,m,<span class="tok-type">MAX_INT</span>)?;
+        <span class="tok-method">check_logic</span>(math.<a class="code-ref" href="../../../../module-math.html#math.i64_from_bits" title="Reinterpret an unsigned integer as a signed i64." tabindex="-1"><span class="tok-method">i64_from_bits</span></a>(n),math.<a class="code-ref" href="../../../../module-math.html#math.i64_from_bits" title="Reinterpret an unsigned integer as a signed i64." tabindex="-1"><span class="tok-method">i64_from_bits</span></a>(m),n,m,<span class="tok-type">MAX_INT</span>)?;
+        <span class="tok-comment">// An indexed byte yields an int, including when it is updated.</span>
+        <span class="tok-comment">// Force every shift count class, preserving the two neighbors.</span>
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> <span class="tok-type">bytes</span> = hex<span class="tok-string">&quot;3cffa5&quot;</span>;
+        <span class="tok-type">bytes</span>[<span class="tok-number">1</span>] = a;
+        <span class="tok-keyword">let</span> previous = <span class="tok-type">bytes</span>;
+        <span class="tok-type">bytes</span>[<span class="tok-number">1</span>] &gt;&gt;= m;
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> expected = a;
+        <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..m%<span class="tok-number">64</span> { expected /= <span class="tok-number">2</span>; }
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-type">bytes</span>[<span class="tok-number">1</span>],expected);
+        <span class="tok-type">bytes</span>[<span class="tok-number">1</span>] &lt;&lt;= m;
+        <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..m%<span class="tok-number">64</span> { expected *= <span class="tok-number">2</span>; }
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>((<span class="tok-type">bytes</span>[<span class="tok-number">0</span>],<span class="tok-type">bytes</span>[<span class="tok-number">1</span>],<span class="tok-type">bytes</span>[<span class="tok-number">2</span>]),(<span class="tok-number">60</span>,expected,<span class="tok-number">165</span>));
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(previous[<span class="tok-number">1</span>],a);
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+    })
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../../index.html">Contents</a>
+<a href="../../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

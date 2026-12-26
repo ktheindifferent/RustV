@@ -1,0 +1,25 @@
+use std arduino;
+use std bytes;
+use std firmware;
+
+fn main() -> result<unit> {
+    let code = "host fn pin_output(int pin);\n" +
+        "host fn digital_write(int pin, bool high);\n" +
+        "fn setup() { pin_output(13); }\n" +
+        "fn cycle() { digital_write(13, true); }";
+    let program = arduino.compile(arduino.Board::Uno, code)?;
+    let flash = program.flash;
+    let memory = firmware.image([firmware.Region(0,flash)], none())?;
+    let file = firmware.ihex(memory,16)?;
+    if firmware.read_ihex(file)? != memory { return err("HEX changed"); }
+    print(f"{bytes.len(flash)} bytes of flash");
+    print(f"{program.static_ram} static, {program.stack} stack");
+
+    let buffer = "fn peak(array<u16, 4> values) -> u16 { let mut high = 0u16; " +
+        "for value in values { if value > high { high = value; } } high } " +
+        "fn setup() { let samples = array[44u16, 62u16, 12u16, 17u16]; " +
+        "let result = peak(samples); } fn cycle() {}";
+    let batch = arduino.compile(arduino.Board::Uno, buffer)?;
+    print(f"{batch.static_ram} static, {batch.stack} stack");
+    ok(())
+}

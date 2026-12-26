@@ -1,0 +1,32 @@
+use std webapp as w;
+use std http;
+
+fn catalog() -> result<w.Service> {
+    let route = w.Route("item", "GET", "/items/:id");
+    let id = w.Param("id", w.Location::Path, w.Format::Unsigned, true, 1, 999);
+    w.service([w.Endpoint(route, [id], 0)])
+}
+
+fn detail(http.Request request) -> result<http.Reply> {
+    let api = catalog()?;
+    if request.method == "GET" && request.path == "/openapi.json" {
+        return http.service_description(api, "Items", "1");
+    }
+    let ok(route) = http.dispatch(request, w.routes(api)) else {
+        return http.plain(400, "Bad path");
+    };
+    if route.status != w.Status::Found { return http.route_reply(route); }
+    let ok(call) = http.bind_service(api, request) else {
+        return http.plain(400, "Bad parameters");
+    };
+    let id = option_ok_or(map_get(call.args.numbers, "id"), "missing id")?;
+    http.plain(200, f"Item {id}")
+}
+
+fn main() -> result<unit> {
+    let mut args = w.arguments();
+    put(args.numbers, "id", 42);
+    let call = http.service_call(catalog()?, "https://example.org", "item", args)?;
+    print("ready");
+    ok(())
+}

@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>System interfaces · RustV 0.1.0-dev</title>
+<link rel="icon" href="../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../site.css">
+<link rel="stylesheet" href="../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="index.html" class="brand" aria-label="RustV reading view home"><img src="../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="index.html">Contents</a><a href="reference.html">API</a>
+<a href="../index.html#guide/system" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow">Build / System interfaces</div><h1 id="system-utilities">System utilities</h1><details class="chapter-menu"><summary>On this page</summary><nav><a href="#interpret-a-space-report" class="depth-2">Interpret a space report</a></nav></details>
+<p>Build the independent disk-budget example with <code>make compiler</code> and
+<code>build/rustv1 build examples/space_budget.rv -o build/space_budget</code>. Run
+<code>build/space_budget . 1000</code> to compare a directory's available blocks
+with a threshold. The example reports path, status, available blocks and
+bytes per block as CSV. Its exit status distinguishes successful reporting,
+query errors and usage errors.</p>
+<ul>
+<li><code>result&lt;T&gt;</code> carries a value or a text error. Construct either arm with
+<a href="module-core.html#ok"><code>ok(value)</code></a> or <a href="module-core.html#err"><code>err(message)</code></a>. A statement such as
+<code>match query() { ok(v) { ... } err(e) { ... } }</code> handles both outcomes.
+Inside a result-returning function, postfix <code>?</code> propagates an error.</li>
+<li><a href="module-core.html#sorted_by"><code>sorted_by(rows, key_function)</code></a> returns a stable sorted list. The function
+is called once per element, in input order, and may suspend.</li>
+<li><a href="module-core.html#args"><code>args()</code></a> returns native paths, preserving non-Unicode OS arguments.
+<a href="module-core.html#path"><code>path(text)</code></a> converts text into a path. <a href="module-core.html#path_text"><code>path_text(path)</code></a> is fallible.
+<a href="module-core.html#parse_int"><code>parse_int</code></a>, <a href="module-core.html#text_split"><code>text_split</code></a>, <a href="module-core.html#text_join"><code>text_join</code></a>, <a href="module-core.html#csv_row"><code>csv_row</code></a>, <a href="module-core.html#json_string"><code>json_string</code></a>,
+<a href="module-core.html#stdout_terminal"><code>stdout_terminal</code></a> and <code>stderr</code> support command-line input and output.
+A unit main exits successfully. An integer main returns status 0–255,
+with an out-of-range value mapped to failure.</li>
+<li><a href="module-directory_reader.html">Directory batches</a> visit entries in filesystem
+order and read regular files up to a byte limit.</li>
+<li><a href="module-file_metadata.html">File metadata</a> reports the type, size, modification
+time and age of a supplied path without following a final symbolic link.</li>
+<li><a href="module-clock_metrics.html">Linux clock synchronization</a> reports the kernel
+state and flags without changing the system time.</li>
+<li><a href="module-volume_metrics.html">Local volumes</a> provides native roots for separate
+capacity probes on Linux, macOS and Windows. The result says whether it
+excluded any entries. A native path need not be representable as text.</li>
+<li><a href="module-pressure_metrics.html">Linux resource pressure</a> reads selected
+system stall counters and the calling process's group limits. Keep
+these sources separate when interpreting capacity.</li>
+<li><a href="module-windows_metrics.html">Windows performance counters</a> sample selected
+CPU, memory and disk readings in a single local query. Each reading
+can be absent.</li>
+<li>On Linux, <a href="module-core.html#mounts"><code>mounts()</code></a> returns <code>result&lt;list&lt;Mount&gt;&gt;</code> from the current mount
+namespace. Mount records contain id, parent, major, minor, root, target,
+source and filesystem kind.</li>
+<li>On Linux, macOS and Windows, <a href="module-core.html#space"><code>space(path)</code></a> queries the volume of an existing
+file or directory. Multiply <code>available</code> by <code>unit</code> for bytes the caller may
+use. <a href="module-core.html#space_with_timeout"><code>space_with_timeout(path, milliseconds)</code></a> bounds the caller's wait and
+allows up to eight outstanding probes. A timed-out OS query holds its slot
+until it returns.</li>
+<li>Linux and macOS use the native <code>statvfs</code> block and inode counters. <code>unit</code>
+is the fragment size. <code>free</code> and <code>available</code> distinguish volume-wide and
+caller-available blocks. The SDK includes the compiled C adapter.</li>
+<li>Windows uses the wide-character <code>GetDiskFreeSpaceExW</code> API with a one-byte
+unit. <code>blocks</code> is the caller's total quota, <code>free</code> is volume-wide free space
+and <code>available</code> accounts for the caller's quota. The three inode counters
+are zero on Windows. <a href="https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-getdiskfreespaceexw" rel="noreferrer">Microsoft file API</a></li>
+</ul>
+<h2 id="interpret-a-space-report">Interpret a space report</h2>
+<p>The <a href="sources/examples/space_budget.rv.html">disk-budget example</a> compares
+<code>info.available</code> with a threshold in <strong>blocks</strong>. The last CSV field gives
+the size of one block in bytes. With a size of 4,096, a threshold of 1,000
+asks whether the caller can allocate at least 4,096,000 bytes.</p>
+<p>The program reports <code>below minimum</code> as a successful measurement. A script
+can use the exit status to decide whether it obtained a measurement at all.</p>
+<div class="table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Exit status</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>0</code></td>
+<td>Read the CSV status field to see whether the directory has enough space.</td>
+</tr>
+<tr>
+<td><code>1</code></td>
+<td>Read the error on standard error. The number, path or filesystem query failed.</td>
+</tr>
+<tr>
+<td><code>2</code></td>
+<td>Supply both a directory and a minimum block count.</td>
+</tr>
+</tbody>
+</table></div>
+<p>For multiple directories, keep paths in their native form until you
+<a href="module-fs.html">format the output</a>. Use <a href="cli.html">typed command-line arguments</a>
+to validate the threshold once before starting any queries.</p>
+<nav class="pager" aria-label="Chapters"><a rel="prev" href="native.html">← C and C++ libraries</a><a rel="next" href="host-metrics.html">Memory and CPU counters →</a></nav></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="index.html">Contents</a>
+<a href="../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

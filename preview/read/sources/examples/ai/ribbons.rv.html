@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>examples/ai/ribbons.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../site.css">
+<link rel="stylesheet" href="../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../index.html">Contents</a><a href="../../../reference.html">API</a>
+<a href="../../../../index.html#source/examples/ai/ribbons.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../learning.html#train-the-gesture-reader">← Train an image classifier</a></div><h1 class="read-file">examples/ai/ribbons.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-comment">// Learn the direction of a single stroke. The same preprocessing and</span>
+<span class="tok-comment">// graph run during training, evaluation and live pointer input.</span>
+<span class="tok-keyword">module</span> ribbons;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> strokes <span class="tok-keyword">as</span> s;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> autodiff <span class="tok-keyword">as</span> ad;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> tensor <span class="tok-keyword">as</span> t;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> safetensors <span class="tok-keyword">as</span> st;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> math;
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">fn</span> <span class="tok-method">labels</span>() -&gt; <span class="tok-type">list</span>&lt;<span class="tok-type">text</span>&gt; {
+    [<span class="tok-string">&quot;Right&quot;</span>,<span class="tok-string">&quot;Down&quot;</span>,<span class="tok-string">&quot;Left&quot;</span>,<span class="tok-string">&quot;Up&quot;</span>,<span class="tok-string">&quot;Clockwise&quot;</span>,<span class="tok-string">&quot;Counterclockwise&quot;</span>,<span class="tok-string">&quot;Peak&quot;</span>,<span class="tok-string">&quot;Valley&quot;</span>]
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">fn</span> <span class="tok-method">network</span>() -&gt; <span class="tok-type">result</span>&lt;ad.<span class="tok-type">Graph</span>&gt; {
+    <span class="tok-keyword">let</span> graph = ad.<a class="code-ref" href="../../../module-autodiff.html#autodiff.graph" title="Start with at least one input."><span class="tok-method">graph</span></a>([<span class="tok-string">&quot;steps&quot;</span>,<span class="tok-string">&quot;length&quot;</span>,<span class="tok-string">&quot;hidden&quot;</span>,<span class="tok-string">&quot;wx&quot;</span>,<span class="tok-string">&quot;wh&quot;</span>,<span class="tok-string">&quot;bx&quot;</span>,<span class="tok-string">&quot;bh&quot;</span>,<span class="tok-string">&quot;head&quot;</span>,<span class="tok-string">&quot;offset&quot;</span>,<span class="tok-string">&quot;labels&quot;</span>])?;
+    <span class="tok-keyword">let</span> gates = ad.<a class="code-ref" href="../../../module-autodiff.html#autodiff.Gates" title="Name four graph inputs or earlier outputs."><span class="tok-type">Gates</span></a>(<span class="tok-string">&quot;wx&quot;</span>,<span class="tok-string">&quot;wh&quot;</span>,<span class="tok-string">&quot;bx&quot;</span>,<span class="tok-string">&quot;bh&quot;</span>);
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> plan = ad.<a class="code-ref" href="../../../module-autodiff.html#autodiff.gru" title="Add a gated recurrent unit."><span class="tok-method">gru</span></a>(graph,<span class="tok-string">&quot;read&quot;</span>,<span class="tok-string">&quot;steps&quot;</span>,<span class="tok-string">&quot;hidden&quot;</span>,gates,<a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option."><span class="tok-method">some</span></a>(<span class="tok-string">&quot;length&quot;</span>),<span class="tok-number">false</span>)?;
+    plan = ad.<a class="code-ref" href="../../../module-autodiff.html#autodiff.matmul" title="Multiply the final two axes as matrices and broadcast leading dimensions."><span class="tok-method">matmul</span></a>(plan,<span class="tok-string">&quot;linear&quot;</span>,<span class="tok-string">&quot;read.hidden&quot;</span>,<span class="tok-string">&quot;head&quot;</span>)?;
+    plan = ad.<a class="code-ref" href="../../../module-autodiff.html#autodiff.add" title="Add tensors with broadcasting."><span class="tok-method">add</span></a>(plan,<span class="tok-string">&quot;scores&quot;</span>,<span class="tok-string">&quot;linear&quot;</span>,<span class="tok-string">&quot;offset&quot;</span>)?;
+    plan = ad.<a class="code-ref" href="../../../module-autodiff.html#autodiff.softmax" title="Convert scores to probabilities on one axis."><span class="tok-method">softmax</span></a>(plan,<span class="tok-string">&quot;probability&quot;</span>,<span class="tok-string">&quot;scores&quot;</span>,<span class="tok-number">1</span>)?;
+    ad.<a class="code-ref" href="../../../module-autodiff.html#autodiff.sparse_cross_entropy" title="Add a scalar mean loss from raw class scores and a tensor of class indices."><span class="tok-method">sparse_cross_entropy</span></a>(plan,<span class="tok-string">&quot;loss&quot;</span>,<span class="tok-string">&quot;scores&quot;</span>,<span class="tok-string">&quot;labels&quot;</span>)
+}
+
+<span class="tok-comment">// Keep a variable number of steps per row, based on the number of</span>
+<span class="tok-comment">// measured points. The reader sees 2D position and motion direction.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">fn</span> <span class="tok-method">batch</span>(<span class="tok-keyword">mut</span> <span class="tok-type">map</span>&lt;<span class="tok-type">text</span>,t.<span class="tok-type">Tensor</span>&gt; weights, <span class="tok-type">list</span>&lt;s.<span class="tok-type">Stroke</span>&gt; lines) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">map</span>&lt;<span class="tok-type">text</span>,t.<span class="tok-type">Tensor</span>&gt;&gt; {
+    <span class="tok-keyword">let</span> size = <a class="code-ref" href="../../../module-core.html#list_len" title="Count the elements of a list in constant time."><span class="tok-method">list_len</span></a>(lines);
+    <span class="tok-keyword">if</span> size == <span class="tok-number">0</span> || size &gt; <span class="tok-number">1024</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type."><span class="tok-method">err</span></a>(<span class="tok-string">&quot;expected 1 to 1024 pen strokes&quot;</span>); }
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> data = <a class="code-ref" href="../../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()."><span class="tok-type">list</span></a>&lt;<span class="tok-type">f64</span>&gt;();
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> lengths = <a class="code-ref" href="../../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()." tabindex="-1"><span class="tok-type">list</span></a>&lt;<span class="tok-type">int</span>&gt;();
+    <span class="tok-keyword">for</span> line <span class="tok-keyword">in</span> lines {
+        <span class="tok-keyword">if</span> s.<a class="code-ref" href="../../../module-strokes.html#strokes.length" title="Return the distance traveled along the polyline in drawing units."><span class="tok-method">length</span></a>(line) == <span class="tok-number">0f64</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;the pen did not move&quot;</span>); }
+        <span class="tok-keyword">let</span> n = s.<a class="code-ref" href="../../../module-strokes.html#strokes.count" title="Return the number of recorded samples, including both endpoints."><span class="tok-method">count</span></a>(line);
+        <span class="tok-keyword">let</span> steps = <span class="tok-keyword">if</span> n &gt;= <span class="tok-number">50</span> { <span class="tok-number">24</span> } <span class="tok-keyword">else</span> { <span class="tok-number">12</span>+n/<span class="tok-number">4</span> };
+        <span class="tok-keyword">let</span> clean = <span class="tok-keyword">if</span> n &gt;= <span class="tok-number">10</span> { s.<a class="code-ref" href="../../../module-strokes.html#strokes.smooth" title="Apply zero to 32 passes."><span class="tok-method">smooth</span></a>(line,<span class="tok-number">1</span>)? } <span class="tok-keyword">else</span> { line };
+        <span class="tok-keyword">let</span> fit = s.<a class="code-ref" href="../../../module-strokes.html#strokes.fit" title="Scale uniformly to fit inside the given box and center the result."><span class="tok-method">fit</span></a>(clean,s.<a class="code-ref" href="../../../module-strokes.html#strokes.Bounds" title="Specify left, top, right and bottom in drawing units."><span class="tok-type">Bounds</span></a>(-<span class="tok-number">1f64</span>,-<span class="tok-number">1f64</span>,<span class="tok-number">1f64</span>,<span class="tok-number">1f64</span>))?;
+        <span class="tok-keyword">let</span> points = s.<a class="code-ref" href="../../../module-strokes.html#strokes.points" title="Get the current samples in drawing order."><span class="tok-method">points</span></a>(s.<a class="code-ref" href="../../../module-strokes.html#strokes.resample" title="Produce 2 to 65,536 samples at equal distances along the original stroke."><span class="tok-method">resample</span></a>(fit,steps+<span class="tok-number">1</span>)?);
+        <a class="code-ref" href="../../../module-core.html#push" title="Add one element at the end of a mutable list."><span class="tok-method">push</span></a>(lengths,steps);
+        <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..steps {
+            <span class="tok-keyword">let</span> a = points[i];
+            <span class="tok-keyword">let</span> b = points[i+<span class="tok-number">1</span>];
+            <span class="tok-keyword">let</span> dx = b.x-a.x;
+            <span class="tok-keyword">let</span> dy = b.y-a.y;
+            <span class="tok-keyword">let</span> d = math.<a class="code-ref" href="../../../module-math.html#math.max64" title="Return the larger double."><span class="tok-method">max64</span></a>(math.<a class="code-ref" href="../../../module-math.html#math.hypot64" title="Compute the length of a two-dimensional vector while avoiding needless overflow or underflow in the sum of squares."><span class="tok-method">hypot64</span></a>(dx,dy),<span class="tok-number">1e-9f64</span>);
+            <a class="code-ref" href="../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(data,b.x);
+            <a class="code-ref" href="../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(data,b.y);
+            <a class="code-ref" href="../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(data,dx/d);
+            <a class="code-ref" href="../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(data,dy/d);
+        }
+        <span class="tok-keyword">for</span> _ <span class="tok-keyword">in</span> <span class="tok-number">0</span>..(<span class="tok-number">24</span>-steps)*<span class="tok-number">4</span> { <a class="code-ref" href="../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(data,<span class="tok-number">0f64</span>); }
+    }
+    <a class="code-ref" href="../../../module-core.html#put" title="Insert a key and value or replace the value already stored there."><span class="tok-method">put</span></a>(weights,<span class="tok-string">&quot;steps&quot;</span>,t.<a class="code-ref" href="../../../module-tensor.html#tensor.create" title="Build from a shape and an exact number of flat values."><span class="tok-method">create</span></a>([size,<span class="tok-number">24</span>,<span class="tok-number">4</span>],data)?);
+    <a class="code-ref" href="../../../module-core.html#put" title="Insert a key and value or replace the value already stored there." tabindex="-1"><span class="tok-method">put</span></a>(weights,<span class="tok-string">&quot;length&quot;</span>,t.<a class="code-ref" href="../../../module-tensor.html#tensor.indices" title="Convert unsigned IDs to an ordinary tensor with the given shape."><span class="tok-method">indices</span></a>([size],lengths)?);
+    <a class="code-ref" href="../../../module-core.html#put" title="Insert a key and value or replace the value already stored there." tabindex="-1"><span class="tok-method">put</span></a>(weights,<span class="tok-string">&quot;hidden&quot;</span>,t.<a class="code-ref" href="../../../module-tensor.html#tensor.filled" title="Repeat one finite number throughout the requested shape."><span class="tok-method">filled</span></a>([size,<span class="tok-number">12</span>],<span class="tok-number">0f64</span>)?);
+    <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>(weights)
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">fn</span> <span class="tok-method">predict</span>(ad.<span class="tok-type">Graph</span> plan, <span class="tok-type">map</span>&lt;<span class="tok-type">text</span>,t.<span class="tok-type">Tensor</span>&gt; weights, <span class="tok-type">list</span>&lt;s.<span class="tok-type">Stroke</span>&gt; lines)
+    -&gt; <span class="tok-type">result</span>&lt;t.<span class="tok-type">Tensor</span>&gt; {
+    <span class="tok-keyword">let</span> inputs = <span class="tok-method">batch</span>(weights,lines)?;
+    <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(ad.<a class="code-ref" href="../../../module-autodiff.html#autodiff.output" title="Read the requested result from a trace."><span class="tok-method">output</span></a>(ad.<a class="code-ref" href="../../../module-autodiff.html#autodiff.run" title="Evaluate only the dependencies of the requested target."><span class="tok-method">run</span></a>(plan,inputs,<span class="tok-string">&quot;probability&quot;</span>)?))
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">fn</span> <span class="tok-method">load</span>(<span class="tok-type">bytes</span> data) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">map</span>&lt;<span class="tok-type">text</span>,t.<span class="tok-type">Tensor</span>&gt;&gt; {
+    <span class="tok-keyword">let</span> archive = st.<a class="code-ref" href="../../../module-safetensors.html#safetensors.parse" title="Check a complete file and return a directory over its bytes."><span class="tok-method">parse</span></a>(data)?;
+    <span class="tok-keyword">let</span> sizes = <span class="tok-type">map</span>[<span class="tok-string">&quot;wx&quot;</span>=&gt;[<span class="tok-number">36</span>,<span class="tok-number">4</span>],<span class="tok-string">&quot;wh&quot;</span>=&gt;[<span class="tok-number">36</span>,<span class="tok-number">12</span>],<span class="tok-string">&quot;bx&quot;</span>=&gt;[<span class="tok-number">36</span>],<span class="tok-string">&quot;bh&quot;</span>=&gt;[<span class="tok-number">36</span>],<span class="tok-string">&quot;head&quot;</span>=&gt;[<span class="tok-number">12</span>,<span class="tok-number">8</span>],<span class="tok-string">&quot;offset&quot;</span>=&gt;[<span class="tok-number">8</span>]];
+    <span class="tok-keyword">if</span> <a class="code-ref" href="../../../module-core.html#map_get" title="Return a copy of the value for an exact key as an option."><span class="tok-method">map_get</span></a>(st.<a class="code-ref" href="../../../module-safetensors.html#safetensors.metadata" title="Read the optional text dictionary."><span class="tok-method">metadata</span></a>(archive),<span class="tok-string">&quot;model&quot;</span>) != <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(<span class="tok-string">&quot;ribbons-gru-v1&quot;</span>) ||
+        <a class="code-ref" href="../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(st.<a class="code-ref" href="../../../module-safetensors.html#safetensors.entries" title="Return entries in payload order."><span class="tok-method">entries</span></a>(archive)) != <a class="code-ref" href="../../../module-core.html#map_len" title="Return the number of distinct keys in constant time."><span class="tok-method">map_len</span></a>(sizes) { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;expected ribbons-gru-v1&quot;</span>); }
+    <span class="tok-keyword">for</span> item <span class="tok-keyword">in</span> st.<a class="code-ref" href="../../../module-safetensors.html#safetensors.entries" title="Return entries in payload order." tabindex="-1"><span class="tok-method">entries</span></a>(archive) {
+        <span class="tok-keyword">if</span> <a class="code-ref" href="../../../module-core.html#map_get" title="Return a copy of the value for an exact key as an option." tabindex="-1"><span class="tok-method">map_get</span></a>(sizes,item.name) != <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(item.shape) || item.dtype != <span class="tok-string">&quot;F32&quot;</span> {
+            <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;unexpected stroke model parameter&quot;</span>);
+        }
+    }
+    st.<a class="code-ref" href="../../../module-safetensors.html#safetensors.tensors" title="Read every entry into one map."><span class="tok-method">tensors</span></a>(archive)
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../index.html">Contents</a>
+<a href="../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>tests/sdk/prebuilt_runtime.py · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../site.css">
+<link rel="stylesheet" href="../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../index.html">Contents</a><a href="../../../reference.html">API</a>
+<a href="../../../../index.html#source/tests/sdk/prebuilt_runtime.py" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../portable-sdk.html#prepare-native-linker-inputs-once">← Portable SDKs</a></div><h1 class="read-file">tests/sdk/prebuilt_runtime.py</h1><pre><code tabindex="0"># SPDX-License-Identifier: GPL-3.0-only
+&quot;&quot;&quot;Verify a portable SDK after moving it, with no external tools on PATH.&quot;&quot;&quot;
+
+import hashlib
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+from portable_sdk import ROOT, SUFFIX, check_profile, check_target
+
+
+def check_pack(pack):
+    lines = (pack / &quot;sdk.version&quot;).read_text(encoding=&quot;utf-8&quot;).splitlines()
+    assert &quot;prebuilt-runtime&quot; in lines
+    target = next(line.split()[1] for line in lines if line.startswith(&quot;target: &quot;))
+    host = next(line.split()[1] for line in lines if line.startswith(&quot;host: &quot;))
+    assert not (pack / (target + &quot;-cc&quot; + SUFFIX)).exists()
+    tracked = {}
+    for line in lines:
+        digest, _, path = line.partition(&quot;  &quot;)
+        if path.startswith(&quot;runtime/&quot;):
+            tracked[path] = digest
+    actual = {p.relative_to(pack).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+              for p in pack.glob(&quot;runtime/*&quot;)}
+    assert tracked == actual
+    if &quot;linux&quot; in target:
+        assert &quot;runtime/Scrt1.o&quot; in actual and &quot;runtime/libc.so&quot; in actual
+    if &quot;windows&quot; in target:
+        assert &quot;runtime/synchronization.lib&quot; in actual
+        assert &quot;runtime/crt2.obj&quot; in actual and &quot;runtime/windows-lld&quot; + SUFFIX in actual
+    return target, host
+
+
+def exercise(sdk, work):
+    if (sdk / &quot;targets&quot;).is_dir():
+        info = dict(check_pack(pack) for pack in (sdk / &quot;targets&quot;).iterdir())
+    else:
+        info = dict([check_pack(sdk)])
+    assert info and not (sdk / &quot;toolchain/zig&quot;).exists()
+    if any(not t.endswith(&quot;-apple-darwin&quot;) for t in info):
+        assert (sdk / &quot;runtime-notices/zig-version.txt&quot;).read_text(encoding=&quot;utf-8&quot;).strip()
+    env = dict(os.environ, PATH=&quot;&quot;, CARGO_HOME=str(work / &quot;no-cargo&quot;),
+               CARGO_NET_OFFLINE=&quot;true&quot;, ZIG=str(work / &quot;no-zig&quot;),
+               ZIG_GLOBAL_CACHE_DIR=str(work / &quot;zig-cache&quot;))
+    env.pop(&quot;RUSTV_TARGET_DIR&quot;, None)
+    env.pop(&quot;RUSTV_INCREMENTAL_DIR&quot;, None)
+    for target in info:
+        env.pop(&quot;CARGO_TARGET_&quot; + target.upper().replace(&quot;-&quot;, &quot;_&quot;) + &quot;_LINKER&quot;, None)
+    if any(target.endswith(&quot;-apple-darwin&quot;) for target in info) and not env.get(&quot;SDKROOT&quot;):
+        env[&quot;SDKROOT&quot;] = subprocess.check_output(
+            [&quot;xcrun&quot;, &quot;--sdk&quot;, &quot;macosx&quot;, &quot;--show-sdk-path&quot;], text=True).strip()
+    for stage in (&quot;rustv0&quot;, &quot;rustv1&quot;):
+        out = work / (stage + &quot; targets&quot;)
+        driver = sdk / (stage + SUFFIX)
+        if sys.platform == &quot;darwin&quot;:
+            shortcut = work / (stage + &quot; shortcut&quot;)
+            shortcut.symlink_to(driver)
+            driver = shortcut
+        has_host = any(target == host for target, host in info.items())
+        packs = [sdk / &quot;targets&quot; / target for target in info] if (sdk / &quot;targets&quot;).is_dir() else [sdk]
+        check_profile(driver, packs, work, env)
+        for flags in ([&quot;--quick&quot;], []):
+            check = subprocess.run([driver, &quot;doctor&quot;, *flags], cwd=work,
+                                   env=dict(env, RUSTV_TARGET_DIR=str(work / &quot;absent&quot;)),
+                                   text=True, capture_output=True, timeout=240)
+            assert check.returncode == 0, (check.stdout, check.stderr)
+            assert check.stdout.count(&quot;prebuilt runtime and LLD&quot;) == len(info)
+            assert (&quot;compile, link and run&quot; in check.stdout) == (has_host and not flags)
+            assert (&quot;no host target&quot; in check.stdout) == (not has_host and not flags)
+        for name in (&quot;byte_runs&quot;, &quot;regex_time&quot;):
+            subprocess.run([driver, &quot;build&quot;, &quot;--all-targets&quot;, &quot;--out-dir&quot;, out,
+                            ROOT / f&quot;tests/programs/text/{name}.rv&quot;, &quot;-o&quot;, name],
+                           cwd=work, env=env, check=True, timeout=240, stdout=subprocess.DEVNULL)
+            for target, host in info.items():
+                program = out / target / (name + (&quot;.exe&quot; if &quot;-windows-&quot; in target else &quot;&quot;))
+                check_target(program, target)
+                if host == target:
+                    subprocess.run([program], env=env, cwd=work, timeout=20, check=True)
+        print(f&quot;{stage} linked two fixtures for {len(info)} targets with PATH empty&quot;)
+    assert not (work / &quot;zig-cache&quot;).exists()
+    assert not (work / &quot;no-cargo&quot;).exists()
+
+
+if __name__ == &quot;__main__&quot;:
+    if len(sys.argv) != 2:
+        sys.exit(&quot;usage: python3 tests/sdk/prebuilt_runtime.py SDK&quot;)
+    with tempfile.TemporaryDirectory(prefix=&quot;prebuilt runtime &quot;) as path:
+        exercise(Path(sys.argv[1]).resolve(), Path(path))
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../index.html">Contents</a>
+<a href="../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

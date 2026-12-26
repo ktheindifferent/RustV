@@ -1,0 +1,23 @@
+use sdk directory_reader;
+use std fs;
+use std bytes;
+
+fn main() -> result<unit> {
+    let folder = option_unwrap_or(list_get(args(), 0), path("."));
+    let reader = await_rust(directory_reader.open(folder))?;
+    let mut seen = 0;
+    while seen < 3 {
+        let batch = await_rust(directory_reader.next(reader, 16))?;
+        if batch.skipped > 0 { stderr("Some entries could not be inspected"); }
+        for entry in batch.entries {
+            if entry.kind == "file" && entry.size <= 4096 {
+                let sample = await_rust(directory_reader.read_regular(entry.path, 4096))?;
+                print(fs.display(entry.path) + " " + int_text(bytes.len(sample.data)) + " bytes");
+                seen = seen + 1;
+                if seen == 3 { break; }
+            }
+        }
+        if batch.finished { break; }
+    }
+    return ok(());
+}

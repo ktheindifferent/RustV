@@ -1,0 +1,29 @@
+use std fs;
+use std http;
+use std http_stream as wire;
+use std io;
+use std net;
+use std task;
+
+fn main() -> result<unit> {
+    let tmp = fs.temporary()?;
+    let file = fs.join(tmp.path,"mix");
+    let output = io.stage(file)?;
+    io.write(output,b"beatwave")?;
+    io.commit(output)?;
+    let stamp = fs.file_stamp(file)?;
+    let info = wire.Resource("text/plain",stamp.size,"\"v3\"",none(),false);
+    let app = wire.Handler(|req| http.file_content(req,info,file,stamp));
+    let limits = wire.Limits(2,0,5000,5000,15000);
+    let stop = task.cancellation();
+    let listener = net.tcp_listen("127.0.0.1:0")?;
+    let jobs: task.Group<result<wire.Summary>> = task.group();
+    task.submit(jobs,listener,|room| http.serve_content(room,1,limits,stop,app));
+    let get = http.request("GET","http://"+listener.address+"/mix")?;
+    let tail = http.set_header(get,"Range","bytes=-4")?;
+    let response = http.send(http.client(1,10000)?,tail,64)?;
+    print(f"{response.status} {response.body}");
+    if let some(done) = task.next(jobs)? { let _ = done?; }
+    net.listener_close(listener);
+    ok(())
+}

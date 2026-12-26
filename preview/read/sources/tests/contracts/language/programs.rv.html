@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>tests/contracts/language/programs.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../../site.css">
+<link rel="stylesheet" href="../../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../../index.html">Contents</a><a href="../../../../reference.html">API</a>
+<a href="../../../../../index.html#source/tests/contracts/language/programs.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../../contract-tests.html#check-generated-arithmetic-programs">← Run contract tests</a></div><h1 class="read-file">tests/contracts/language/programs.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-comment">// Generate a closed set of arithmetic expressions. Only decimal integers</span>
+<span class="tok-comment">// and fixed operators enter the source. The child gets its data as argv.</span>
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> env;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> fs;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> process;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> test;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> <span class="tok-type">text</span>;
+
+<span class="tok-keyword">const</span> <span class="tok-type">EXPRESSION_COUNT</span> = <span class="tok-number">48</span>;
+
+<span class="tok-keyword">struct</span> <span class="tok-type">Formula</span>(<span class="tok-type">list</span>&lt;<span class="tok-type">int</span>&gt; operations, <span class="tok-type">list</span>&lt;<span class="tok-type">int</span>&gt; octets);
+
+<span class="tok-keyword">fn</span> <span class="tok-method">formula</span>(<span class="tok-type">int</span> id) -&gt; <span class="tok-type">Formula</span> {
+    <span class="tok-keyword">let</span> width = <span class="tok-number">3</span> + id % <span class="tok-number">6</span>;
+    <span class="tok-type">Formula</span>([<span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">1</span>..width { <span class="tok-method">draw</span>(id, i) % <span class="tok-number">9</span> }],
+            [<span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..width { <span class="tok-method">draw</span>(id, i + <span class="tok-number">8</span>) &amp; <span class="tok-number">255</span> }])
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">formula_source</span>(<span class="tok-type">Formula</span> pattern) -&gt; <span class="tok-type">text</span> {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> tokens = <a class="code-ref" href="../../../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()."><span class="tok-type">list</span></a>&lt;<span class="tok-type">text</span>&gt;();
+    <span class="tok-keyword">for</span> i, value <span class="tok-keyword">in</span> pattern.octets {
+        <span class="tok-keyword">if</span> i != <span class="tok-number">0</span> {
+            <span class="tok-keyword">let</span> symbol = [<span class="tok-string">&quot;|&quot;</span>, <span class="tok-string">&quot;^&quot;</span>, <span class="tok-string">&quot;&amp;&quot;</span>, <span class="tok-string">&quot;&lt;&lt;&quot;</span>, <span class="tok-string">&quot;&gt;&gt;&quot;</span>, <span class="tok-string">&quot;+&quot;</span>, <span class="tok-string">&quot;*&quot;</span>, <span class="tok-string">&quot;/&quot;</span>, <span class="tok-string">&quot;%&quot;</span>][pattern.operations[i-<span class="tok-number">1</span>]];
+            <a class="code-ref" href="../../../../module-core.html#push" title="Add one element at the end of a mutable list."><span class="tok-method">push</span></a>(tokens, symbol);
+        }
+        <span class="tok-keyword">if</span> i % <span class="tok-number">2</span> == <span class="tok-number">0</span> {
+            <span class="tok-comment">// The observable calls must occur once each in written order.</span>
+            <span class="tok-keyword">let</span> shift = i*<span class="tok-number">8</span>;
+            <a class="code-ref" href="../../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(tokens, <span class="tok-keyword">f</span><span class="tok-string">&quot;observe(</span><span class="tok-keyword">{</span>i<span class="tok-keyword">}</span><span class="tok-string">, ((n &gt;&gt; </span><span class="tok-keyword">{</span>shift<span class="tok-keyword">}</span><span class="tok-string">) &amp; 255) | 1)&quot;</span>);
+        } <span class="tok-keyword">else</span> {
+            <a class="code-ref" href="../../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(tokens, <a class="code-ref" href="../../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding."><span class="tok-method">int_text</span></a>(value | <span class="tok-number">1</span>));
+        }
+    }
+    <a class="code-ref" href="../../../../module-core.html#text_join" title="Combine text elements in order with the separator between adjacent values."><span class="tok-method">text_join</span></a>(tokens, <span class="tok-string">&quot; &quot;</span>)
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">program_source</span>() -&gt; <span class="tok-type">text</span> {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> source = <span class="tok-string">&quot;fn observe(int i, int v) -&gt; int { print(int_text(i)); v }\n&quot;</span> +
+                     <span class="tok-string">&quot;fn evaluate(int n) -&gt; int {\n    match n % &quot;</span> + <a class="code-ref" href="../../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding." tabindex="-1"><span class="tok-method">int_text</span></a>(<span class="tok-type">EXPRESSION_COUNT</span>) + <span class="tok-string">&quot; {\n&quot;</span>;
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-type">EXPRESSION_COUNT</span> {
+        source += <span class="tok-string">&quot;        &quot;</span> + <a class="code-ref" href="../../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding." tabindex="-1"><span class="tok-method">int_text</span></a>(i) + <span class="tok-string">&quot; { &quot;</span> + <span class="tok-method">formula_source</span>(<span class="tok-method">formula</span>(i)) + <span class="tok-string">&quot; }\n&quot;</span>;
+    }
+    source += <span class="tok-string">&quot;        _ { 0 }\n    }\n}\n&quot;</span> +
+              <span class="tok-string">&quot;fn main() -&gt; result&lt;unit&gt; {\n    for arg in args() {\n&quot;</span> +
+              <span class="tok-string">&quot;        let n = parse_int(path_text(arg)?)?;\n&quot;</span> +
+              <span class="tok-string">&quot;        print(\&quot;=\&quot; + int_text(evaluate(n)));\n    }\n    ok(())\n}\n&quot;</span>;
+    source
+}
+
+<span class="tok-comment">// Collapse each precedence class from left to right. At most eight</span>
+<span class="tok-comment">// positive bytes enter a product, so no addition or product can overflow.</span>
+<span class="tok-comment">// All divisors are nonzero leaves. Shifts bind more loosely than sums.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">expected_value</span>(<span class="tok-type">Formula</span> pattern, <span class="tok-type">int</span> n) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> values = pattern.octets;
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-method">list_len</span>(values) {
+        <span class="tok-keyword">if</span> i % <span class="tok-number">2</span> == <span class="tok-number">0</span> { values[i] = (n &gt;&gt; (i*<span class="tok-number">8</span>)) &amp; <span class="tok-number">255</span>; }
+        values[i] |= <span class="tok-number">1</span>;
+    }
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> ops = pattern.operations;
+    <span class="tok-keyword">let</span> levels = [<span class="tok-number">1</span>, <span class="tok-number">2</span>, <span class="tok-number">3</span>, <span class="tok-number">4</span>, <span class="tok-number">4</span>, <span class="tok-number">5</span>, <span class="tok-number">6</span>, <span class="tok-number">6</span>, <span class="tok-number">6</span>];
+    <span class="tok-keyword">for</span> k <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">6</span> {
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> out = <a class="code-ref" href="../../../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()." tabindex="-1"><span class="tok-type">list</span></a>&lt;<span class="tok-type">int</span>&gt;();
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> retained = <a class="code-ref" href="../../../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()." tabindex="-1"><span class="tok-type">list</span></a>&lt;<span class="tok-type">int</span>&gt;();
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> a = values[<span class="tok-number">0</span>];
+        <span class="tok-keyword">for</span> i, op <span class="tok-keyword">in</span> ops {
+            <span class="tok-keyword">let</span> b = values[i+<span class="tok-number">1</span>];
+            <span class="tok-keyword">if</span> levels[op] != <span class="tok-number">6</span>-k {
+                <a class="code-ref" href="../../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(out, a);
+                <a class="code-ref" href="../../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(retained, op);
+                a = b;
+                <span class="tok-keyword">continue</span>;
+            }
+            a = <span class="tok-keyword">match</span> op {
+                <span class="tok-number">0</span> { a | b }
+                <span class="tok-number">1</span> { a ^ b }
+                <span class="tok-number">2</span> { a &amp; b }
+                <span class="tok-number">3</span> { a &lt;&lt; (b % <span class="tok-number">64</span>) }
+                <span class="tok-number">4</span> { a &gt;&gt; (b % <span class="tok-number">64</span>) }
+                <span class="tok-number">5</span> { a + b }
+                <span class="tok-number">6</span> { a * b }
+                <span class="tok-number">7</span> { a / b }
+                _ { a % b }
+            };
+        }
+        <a class="code-ref" href="../../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(out, a);
+        values = out;
+        ops = retained;
+    }
+    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal."><span class="tok-method">equal</span></a>(<a class="code-ref" href="../../../../module-core.html#list_len" title="Count the elements of a list in constant time."><span class="tok-method">list_len</span></a>(values), <span class="tok-number">1</span>);
+    values[<span class="tok-number">0</span>]
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">test_language_generated_programs</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> driver = <a class="code-ref" href="../../../../module-core.html#option_ok_or" title="Turn a present option into a successful result, or use the given error for a missing value."><span class="tok-method">option_ok_or</span></a>(env.<a class="code-ref" href="../../../../module-env.html#env.get" title="Read the named environment variable as text."><span class="tok-method">get</span></a>(<span class="tok-string">&quot;RUSTV_CONTRACT_DRIVER&quot;</span>), <span class="tok-string">&quot;use tools/contracts.py language.programs&quot;</span>)?;
+    <span class="tok-keyword">let</span> dir = fs.<a class="code-ref" href="../../../../module-fs.html#fs.temporary" title="Create a uniquely named directory under the system temporary directory and return a shared handle."><span class="tok-method">temporary</span></a>()?;
+    <span class="tok-keyword">let</span> source = fs.<a class="code-ref" href="../../../../module-fs.html#fs.join" title="Append a text component using native path rules."><span class="tok-method">join</span></a>(dir.<span class="tok-type">path</span>, <span class="tok-string">&quot;expressions.rv&quot;</span>);
+    <span class="tok-keyword">let</span> binary = fs.<a class="code-ref" href="../../../../module-fs.html#fs.join" title="Append a text component using native path rules." tabindex="-1"><span class="tok-method">join</span></a>(dir.<span class="tok-type">path</span>, <span class="tok-string">&quot;expressions.exe&quot;</span>);
+    <span class="tok-keyword">let</span> code = <span class="tok-method">program_source</span>();
+    test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition."><span class="tok-method">expect</span></a>(<span class="tok-type">text</span>.<a class="code-ref" href="../../../../module-text.html#text.byte_len" title="Return the size of the UTF-8 encoding in bytes."><span class="tok-method">byte_len</span></a>(code) &lt; <span class="tok-number">16384</span>, <span class="tok-string">&quot;generated program size&quot;</span>);
+    fs.<a class="code-ref" href="../../../../module-fs.html#fs.replace_text" title="Publish a complete UTF-8 replacement with a default creation mode of 0o600."><span class="tok-method">replace_text</span></a>(source, code)?;
+    <span class="tok-keyword">let</span> build = process.<a class="code-ref" href="../../../../module-process.html#process.capture_command" title="Collect separate stdout and stderr strings plus a success flag."><span class="tok-method">capture_command</span></a>(<a class="code-ref" href="../../../../module-core.html#path" title="Convert text to a native path without accessing the filesystem."><span class="tok-type">path</span></a>(driver),
+        [<span class="tok-string">&quot;build&quot;</span>, <span class="tok-string">&quot;--sdk-only&quot;</span>, <a class="code-ref" href="../../../../module-core.html#path_text" title="Convert a native path to UTF-8 text."><span class="tok-method">path_text</span></a>(source)?, <span class="tok-string">&quot;-o&quot;</span>, <a class="code-ref" href="../../../../module-core.html#path_text" title="Convert a native path to UTF-8 text." tabindex="-1"><span class="tok-method">path_text</span></a>(binary)?])?;
+    <span class="tok-keyword">if</span> !build.success { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type."><span class="tok-method">err</span></a>(<span class="tok-string">&quot;compiling expressions: &quot;</span> + build.stderr); }
+    <span class="tok-keyword">let</span> inputs = <span class="tok-method">trial_inputs</span>()?;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> start = <span class="tok-number">0</span>;
+    <span class="tok-keyword">while</span> start &lt; <a class="code-ref" href="../../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(inputs) {
+        <span class="tok-comment">// Keep argv below the Windows command line limit even at 20 digits.</span>
+        <span class="tok-keyword">let</span> end = <span class="tok-keyword">if</span> <a class="code-ref" href="../../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(inputs) - start &gt; <span class="tok-number">512</span> { start + <span class="tok-number">512</span> } <span class="tok-keyword">else</span> { <a class="code-ref" href="../../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(inputs) };
+        <span class="tok-keyword">let</span> batch = inputs[start..end];
+        <span class="tok-keyword">let</span> run = process.<a class="code-ref" href="../../../../module-process.html#process.capture_command" title="Collect separate stdout and stderr strings plus a success flag." tabindex="-1"><span class="tok-method">capture_command</span></a>(binary, [<span class="tok-keyword">for</span> n <span class="tok-keyword">in</span> batch { <a class="code-ref" href="../../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding." tabindex="-1"><span class="tok-method">int_text</span></a>(n) }])?;
+        <span class="tok-keyword">let</span> lines = <span class="tok-type">text</span>.<a class="code-ref" href="../../../../module-text.html#text.lines" title="Collect lines into a list, stripping LF and CRLF terminators."><span class="tok-method">lines</span></a>(run.stdout);
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> pos = <span class="tok-number">0</span>;
+        <span class="tok-method">trial_group</span>(batch, |n| {
+            <span class="tok-keyword">let</span> pattern = <span class="tok-method">formula</span>(n % <span class="tok-type">EXPRESSION_COUNT</span>);
+            <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-method">list_len</span>(pattern.octets) {
+                <span class="tok-keyword">if</span> i % <span class="tok-number">2</span> == <span class="tok-number">0</span> {
+                    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<a class="code-ref" href="../../../../module-core.html#list_get" title="Read an element at a zero-based index."><span class="tok-method">list_get</span></a>(lines, pos), <a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option."><span class="tok-method">some</span></a>(<a class="code-ref" href="../../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding." tabindex="-1"><span class="tok-method">int_text</span></a>(i)));
+                    pos += <span class="tok-number">1</span>;
+                }
+            }
+            <span class="tok-keyword">let</span> want = <span class="tok-string">&quot;=&quot;</span> + <a class="code-ref" href="../../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding." tabindex="-1"><span class="tok-method">int_text</span></a>(<span class="tok-method">expected_value</span>(pattern, n));
+            <span class="tok-keyword">if</span> <a class="code-ref" href="../../../../module-core.html#list_get" title="Read an element at a zero-based index." tabindex="-1"><span class="tok-method">list_get</span></a>(lines, pos) != <a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(want) {
+                <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-method">formula_source</span>(pattern) + <span class="tok-string">&quot; expected &quot;</span> + want +
+                           <span class="tok-string">&quot; received &quot;</span> + <a class="code-ref" href="../../../../module-core.html#option_unwrap_or" title="Return the value inside a present option, falling back to the supplied default on absence."><span class="tok-method">option_unwrap_or</span></a>(<a class="code-ref" href="../../../../module-core.html#list_get" title="Read an element at a zero-based index." tabindex="-1"><span class="tok-method">list_get</span></a>(lines, pos), <span class="tok-string">&quot;no value&quot;</span>));
+            }
+            pos += <span class="tok-number">1</span>;
+            <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>(())
+        })?;
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(pos, <a class="code-ref" href="../../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(lines));
+        <span class="tok-keyword">if</span> !run.success { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;evaluating expressions: &quot;</span> + run.stderr); }
+        start = end;
+    }
+    <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../../index.html">Contents</a>
+<a href="../../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

@@ -1,0 +1,25 @@
+use std webapp as w;
+
+fn main() -> result<unit> {
+    let route = w.Route("reserve", "POST", "/rooms/:id");
+    let api = w.service([w.Endpoint(route, [
+        w.Param("id", w.Location::Path, w.Format::Unsigned, true, 1, 100),
+        w.Param("notify", w.Location::Query, w.Format::Boolean, false, 0, 1),
+        w.Param("name", w.Location::Form, w.Format::String, true, 1, 50)
+    ], 512)])?;
+    let args = w.Arguments(map["name" => "Lee + Kay"], map["id" => 7],
+        map["notify" => true]);
+    let sent = w.client(api, "reserve", args)?;
+    print(sent.path + "?" + sent.query);
+    print(sent.body);
+    let found = w.dispatch(w.routes(api), sent.method, sent.path)?;
+    let read = w.receive(api, sent)?;
+    if read != w.Call(found.name, args) { return err("round trip"); }
+    let bad = w.Request("POST", sent.path, "notify=true&notify=false", sent.media, sent.body);
+    if is_err(w.receive(api, bad)) && is_err(w.client(api, "reserve", w.arguments())) {
+        print("rejected");
+    }
+    let spec = w.openapi(api, "Rooms", "1")?;
+    if text_contains(spec, "/rooms/{id}") { print("documented"); }
+    ok(())
+}

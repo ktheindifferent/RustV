@@ -1,0 +1,552 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>tests/contracts/kernel/zstandard.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../../site.css">
+<link rel="stylesheet" href="../../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../../index.html">Contents</a><a href="../../../../reference.html">API</a>
+<a href="../../../../../index.html#source/tests/contracts/kernel/zstandard.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../../contract-tests.html#check-compression-kernels">← Run contract tests</a></div><h1 class="read-file">tests/contracts/kernel/zstandard.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-comment">// Use the streaming codec itself, with a fixed arena independent of</span>
+<span class="tok-comment">// frame declarations. Disjoint regions leave untouched gaps around</span>
+<span class="tok-comment">// the work space, decoded block, history and encoded frame.</span>
+<span class="tok-keyword">use</span> native;
+
+<span class="tok-keyword">fn</span> <span class="tok-method">_zs_guards</span>(native.<span class="tok-type">Buffer</span> arena) -&gt; <span class="tok-type">bool</span> {
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">16</span> {
+        <span class="tok-keyword">let</span> data = native.<a class="code-ref" href="../../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer."><span class="tok-method">view</span></a>(arena);
+        <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../../module-native.html#native.u8" title="Read a single unsigned byte as an int from 0 through 255."><span class="tok-method">u8</span></a>(data, <span class="tok-number">681984</span>+i) != <span class="tok-number">0xa5</span> || native.<a class="code-ref" href="../../../../module-native.html#native.u8" title="Read a single unsigned byte as an int from 0 through 255." tabindex="-1"><span class="tok-method">u8</span></a>(data, <span class="tok-number">749984</span>+i) != <span class="tok-number">0xa5</span> ||
+           native.<a class="code-ref" href="../../../../module-native.html#native.u8" title="Read a single unsigned byte as an int from 0 through 255." tabindex="-1"><span class="tok-method">u8</span></a>(data, <span class="tok-number">881072</span>+i) != <span class="tok-number">0xa5</span> || native.<a class="code-ref" href="../../../../module-native.html#native.u8" title="Read a single unsigned byte as an int from 0 through 255." tabindex="-1"><span class="tok-method">u8</span></a>(data, <span class="tok-number">899984</span>+i) != <span class="tok-number">0xa5</span> ||
+           native.<a class="code-ref" href="../../../../module-native.html#native.u8" title="Read a single unsigned byte as an int from 0 through 255." tabindex="-1"><span class="tok-method">u8</span></a>(data, <span class="tok-number">1031072</span>+i) != <span class="tok-number">0xa5</span> || native.<a class="code-ref" href="../../../../module-native.html#native.u8" title="Read a single unsigned byte as an int from 0 through 255." tabindex="-1"><span class="tok-method">u8</span></a>(data, <span class="tok-number">1039984</span>+i) != <span class="tok-number">0xa5</span> ||
+           native.<a class="code-ref" href="../../../../module-native.html#native.u8" title="Read a single unsigned byte as an int from 0 through 255." tabindex="-1"><span class="tok-method">u8</span></a>(data, <span class="tok-number">1171084</span>+i) != <span class="tok-number">0xa5</span> { <span class="tok-keyword">return</span> <span class="tok-number">false</span>; }
+    }
+    <span class="tok-number">true</span>
+}
+
+<span class="tok-comment">// Codes 1..8 come from the codec. 9 means truncated input. Larger</span>
+<span class="tok-comment">// values are test failures, even when a mutation happens to decode.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">_zs_decode</span>(native.<span class="tok-type">View</span> source, native.<span class="tok-type">Buffer</span> arena, native.<span class="tok-type">View</span> plain, <span class="tok-type">bool</span> compare) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">let</span> scratch = native.<a class="code-ref" href="../../../../module-native.html#native.region" title="Borrow a writable window inside a buffer."><span class="tok-method">region</span></a>(arena, <span class="tok-number">0</span>, <span class="tok-number">141312</span>);
+    <span class="tok-keyword">let</span> output = native.<a class="code-ref" href="../../../../module-native.html#native.region" title="Borrow a writable window inside a buffer." tabindex="-1"><span class="tok-method">region</span></a>(arena, <span class="tok-number">750000</span>, <span class="tok-number">131072</span>);
+    <span class="tok-keyword">let</span> history = native.<a class="code-ref" href="../../../../module-native.html#native.region" title="Borrow a writable window inside a buffer." tabindex="-1"><span class="tok-method">region</span></a>(arena, <span class="tok-number">900000</span>, <span class="tok-number">131072</span>);
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> step = <span class="tok-method">zstd_begin</span>(scratch);
+    <span class="tok-keyword">if</span> step.error != <span class="tok-number">0</span> || step.need != <span class="tok-number">4</span> || step.boundary { <span class="tok-keyword">return</span> <span class="tok-number">10</span>; }
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> used = <span class="tok-number">0</span>;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> produced = <span class="tok-number">0</span>;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> keep = <span class="tok-number">0</span>;
+    <span class="tok-keyword">let</span> len = native.<a class="code-ref" href="../../../../module-native.html#native.length" title="Return the readable byte count of a view."><span class="tok-method">length</span></a>(source);
+    <span class="tok-comment">// A zero-length block still consumes a three-byte header.</span>
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..(<span class="tok-number">2</span>*len+<span class="tok-number">4</span>) {
+        <span class="tok-keyword">if</span> step.error != <span class="tok-number">0</span> {
+            <span class="tok-keyword">if</span> step.error &gt; <span class="tok-number">8</span> || step.need != <span class="tok-number">0</span> || step.skip != <span class="tok-number">0</span> || step.history != <span class="tok-number">0</span> ||
+               step.written != <span class="tok-number">0</span> || step.boundary { <span class="tok-keyword">return</span> <span class="tok-number">11</span>; }
+            <span class="tok-keyword">return</span> step.error;
+        }
+        <span class="tok-keyword">if</span> step.need &gt; <span class="tok-number">131072</span> || step.history &gt; <span class="tok-number">131072</span> || step.written &gt; <span class="tok-number">131072</span> ||
+           (step.boundary &amp;&amp; step.need != <span class="tok-number">4</span>) || (step.skip &gt; <span class="tok-number">0</span> &amp;&amp; !step.boundary) { <span class="tok-keyword">return</span> <span class="tok-number">12</span>; }
+        <span class="tok-keyword">if</span> compare {
+            <span class="tok-keyword">if</span> step.written &gt; native.<a class="code-ref" href="../../../../module-native.html#native.length" title="Return the readable byte count of a view." tabindex="-1"><span class="tok-method">length</span></a>(plain)-produced ||
+               !native.<a class="code-ref" href="../../../../module-native.html#native.equal" title="Compare two views for the same length and identical byte contents."><span class="tok-method">equal</span></a>(native.<a class="code-ref" href="../../../../module-native.html#native.slice" title="Borrow a read-only window at a byte offset and size."><span class="tok-method">slice</span></a>(plain,produced,step.written),
+                             native.<a class="code-ref" href="../../../../module-native.html#native.slice" title="Borrow a read-only window at a byte offset and size." tabindex="-1"><span class="tok-method">slice</span></a>(native.<a class="code-ref" href="../../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer." tabindex="-1"><span class="tok-method">view</span></a>(output),<span class="tok-number">0</span>,step.written)) { <span class="tok-keyword">return</span> <span class="tok-number">13</span>; }
+            produced += step.written;
+        }
+        <span class="tok-keyword">if</span> step.skip &gt; len-used { <span class="tok-keyword">return</span> <span class="tok-number">9</span>; }
+        used += step.skip;
+        <span class="tok-keyword">if</span> step.boundary &amp;&amp; used == len {
+            <span class="tok-keyword">if</span> compare &amp;&amp; produced != native.<a class="code-ref" href="../../../../module-native.html#native.length" title="Return the readable byte count of a view." tabindex="-1"><span class="tok-method">length</span></a>(plain) { <span class="tok-keyword">return</span> <span class="tok-number">14</span>; }
+            <span class="tok-keyword">return</span> <span class="tok-number">0</span>;
+        }
+        <span class="tok-keyword">if</span> step.need &gt; len-used { <span class="tok-keyword">return</span> <span class="tok-number">9</span>; }
+        <span class="tok-keyword">let</span> part = native.<a class="code-ref" href="../../../../module-native.html#native.slice" title="Borrow a read-only window at a byte offset and size." tabindex="-1"><span class="tok-method">slice</span></a>(source,used,step.need);
+        used += step.need;
+        <span class="tok-comment">// Supply only the history requested so far, just like the driver.</span>
+        <span class="tok-keyword">if</span> step.history &gt; keep { keep = step.history; }
+        step = <span class="tok-method">zstd_next</span>(part,scratch,native.<a class="code-ref" href="../../../../module-native.html#native.region" title="Borrow a writable window inside a buffer." tabindex="-1"><span class="tok-method">region</span></a>(history,<span class="tok-number">0</span>,keep),output,<span class="tok-number">17</span>);
+    }
+    <span class="tok-number">15</span>
+}
+
+export <span class="tok-keyword">fn</span> <span class="tok-method">test_kernel_zstd_roundtrip</span>(<span class="tok-type">int</span> n, native.<span class="tok-type">View</span> data, native.<span class="tok-type">Buffer</span> arena,
+    native.<span class="tok-type">Buffer</span> work, native.<span class="tok-type">Buffer</span> report) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">if</span> <span class="tok-method">zstd_block_size</span>() != <span class="tok-number">131072</span> || <span class="tok-method">zstd_decode_space</span>() != <span class="tok-number">141312</span> || <span class="tok-method">zstd_encode_space</span>() != <span class="tok-number">681984</span> {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report,b<span class="tok-string">&quot;unexpected codec capacity&quot;</span>);
+    }
+    <span class="tok-keyword">let</span> scratch = native.<a class="code-ref" href="../../../../module-native.html#native.region" title="Borrow a writable window inside a buffer." tabindex="-1"><span class="tok-method">region</span></a>(arena,<span class="tok-number">0</span>,<span class="tok-number">681984</span>);
+    <span class="tok-keyword">let</span> packet = native.<a class="code-ref" href="../../../../module-native.html#native.region" title="Borrow a writable window inside a buffer." tabindex="-1"><span class="tok-method">region</span></a>(arena,<span class="tok-number">1040000</span>,<span class="tok-number">131084</span>);
+    <span class="tok-keyword">let</span> head = native.<a class="code-ref" href="../../../../module-native.html#native.region" title="Borrow a writable window inside a buffer." tabindex="-1"><span class="tok-method">region</span></a>(packet,<span class="tok-number">0</span>,<span class="tok-number">6</span>);
+    <span class="tok-keyword">if</span> <span class="tok-method">zstd_header</span>(head) != <span class="tok-number">6</span> || !native.<a class="code-ref" href="../../../../module-native.html#native.equal" title="Compare two views for the same length and identical byte contents." tabindex="-1"><span class="tok-method">equal</span></a>(native.<a class="code-ref" href="../../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer." tabindex="-1"><span class="tok-method">view</span></a>(head),hex<span class="tok-string">&quot;28b52ffd0038&quot;</span>) ||
+       !<span class="tok-method">zstd_encode_init</span>(scratch) { <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report,b<span class="tok-string">&quot;writer setup&quot;</span>); }
+    <span class="tok-keyword">let</span> size = native.<a class="code-ref" href="../../../../module-native.html#native.length" title="Return the readable byte count of a view." tabindex="-1"><span class="tok-method">length</span></a>(data);
+    <span class="tok-keyword">let</span> mode = n%<span class="tok-number">4</span>;
+    <span class="tok-keyword">let</span> count = <span class="tok-keyword">if</span> mode == <span class="tok-number">0</span> { size } <span class="tok-keyword">else</span> { <span class="tok-number">64</span> + size };
+    <span class="tok-keyword">if</span> mode == <span class="tok-number">0</span> { native.<a class="code-ref" href="../../../../module-native.html#native.copy" title="Move size bytes from source offset from to destination offset to, including overlapping ranges."><span class="tok-keyword">copy</span></a>(work,<span class="tok-number">0</span>,data,<span class="tok-number">0</span>,size); }
+    <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> mode == <span class="tok-number">1</span> { native.<a class="code-ref" href="../../../../module-native.html#native.fill_u8" title="Repeat the low byte of value for count bytes starting at offset."><span class="tok-method">fill_u8</span></a>(work,<span class="tok-number">0</span>,count,n&amp;<span class="tok-number">255</span>); }
+    <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> mode == <span class="tok-number">3</span> {
+        <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..count { native.<a class="code-ref" href="../../../../module-native.html#native.put_u8" title="Store the low eight bits of an unsigned integer in one byte."><span class="tok-method">put_u8</span></a>(work,i,(i/<span class="tok-number">13</span>)%<span class="tok-number">16</span>); }
+    }
+    <span class="tok-keyword">else</span> {
+        <span class="tok-keyword">let</span> period = <span class="tok-number">2</span> + <span class="tok-method">_draw</span>(n,<span class="tok-number">7</span>)%<span class="tok-number">11</span>;
+        <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..count { native.<a class="code-ref" href="../../../../module-native.html#native.put_u8" title="Store the low eight bits of an unsigned integer in one byte." tabindex="-1"><span class="tok-method">put_u8</span></a>(work,i,i%period); }
+    }
+    <span class="tok-keyword">let</span> plain = native.<a class="code-ref" href="../../../../module-native.html#native.slice" title="Borrow a read-only window at a byte offset and size." tabindex="-1"><span class="tok-method">slice</span></a>(native.<a class="code-ref" href="../../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer." tabindex="-1"><span class="tok-method">view</span></a>(work),<span class="tok-number">0</span>,count);
+    <span class="tok-keyword">let</span> body = native.<a class="code-ref" href="../../../../module-native.html#native.region" title="Borrow a writable window inside a buffer." tabindex="-1"><span class="tok-method">region</span></a>(packet,<span class="tok-number">6</span>,count+<span class="tok-number">6</span>);
+    <span class="tok-keyword">let</span> length = <span class="tok-method">zstd_encode_block</span>(plain,body,scratch,<span class="tok-keyword">if</span> n%<span class="tok-number">2</span> == <span class="tok-number">0</span> { <span class="tok-number">1</span> } <span class="tok-keyword">else</span> { <span class="tok-number">3</span> },<span class="tok-number">true</span>);
+    <span class="tok-keyword">if</span> length &lt; <span class="tok-number">3</span> || length &gt; count+<span class="tok-number">3</span> || !<span class="tok-method">guard</span>(native.<a class="code-ref" href="../../../../module-native.html#native.region" title="Borrow a writable window inside a buffer." tabindex="-1"><span class="tok-method">region</span></a>(packet,<span class="tok-number">6</span>+count+<span class="tok-number">6</span>,<span class="tok-number">16</span>),<span class="tok-number">0</span>) {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report,b<span class="tok-string">&quot;encoded size or output bounds&quot;</span>);
+    }
+    <span class="tok-keyword">let</span> tag = native.<a class="code-ref" href="../../../../module-native.html#native.u8" title="Read a single unsigned byte as an int from 0 through 255." tabindex="-1"><span class="tok-method">u8</span></a>(native.<a class="code-ref" href="../../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer." tabindex="-1"><span class="tok-method">view</span></a>(body),<span class="tok-number">0</span>);
+    <span class="tok-keyword">if</span> tag&amp;<span class="tok-number">1</span> == <span class="tok-number">0</span> || (mode == <span class="tok-number">1</span> &amp;&amp; (tag&amp;<span class="tok-number">6</span> != <span class="tok-number">2</span> || length != <span class="tok-number">4</span>)) ||
+       (mode == <span class="tok-number">2</span> &amp;&amp; tag&amp;<span class="tok-number">6</span> != <span class="tok-number">4</span>) {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report,b<span class="tok-string">&quot;last block or compression kind&quot;</span>);
+    }
+    <span class="tok-keyword">let</span> full = native.<a class="code-ref" href="../../../../module-native.html#native.slice" title="Borrow a read-only window at a byte offset and size." tabindex="-1"><span class="tok-method">slice</span></a>(native.<a class="code-ref" href="../../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer." tabindex="-1"><span class="tok-method">view</span></a>(packet),<span class="tok-number">0</span>,<span class="tok-number">6</span>+length);
+    <span class="tok-keyword">if</span> <span class="tok-method">_zs_decode</span>(full,arena,plain,<span class="tok-number">true</span>) != <span class="tok-number">0</span> || !<span class="tok-method">_zs_guards</span>(arena) {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report,b<span class="tok-string">&quot;frame round trip or guard&quot;</span>);
+    }
+    <span class="tok-keyword">if</span> <span class="tok-method">_zs_decode</span>(native.<a class="code-ref" href="../../../../module-native.html#native.slice" title="Borrow a read-only window at a byte offset and size." tabindex="-1"><span class="tok-method">slice</span></a>(full,<span class="tok-number">0</span>,<span class="tok-method">_draw</span>(n,<span class="tok-number">8</span>)%(<span class="tok-number">6</span>+length)),arena,plain,<span class="tok-number">true</span>) != <span class="tok-number">9</span> {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report,b<span class="tok-string">&quot;incomplete frame accepted&quot;</span>);
+    }
+    <span class="tok-number">0</span>
+}
+
+<span class="tok-comment">// The independent frame comes from zstd -3 --check --stream-size=400.</span>
+<span class="tok-comment">// Generate the expected bytes from the recurrence, without using either</span>
+<span class="tok-comment">// compression implementation. The frame has four Huffman streams.</span>
+export <span class="tok-keyword">fn</span> <span class="tok-method">test_kernel_zstd_reference</span>(<span class="tok-type">int</span> n, native.<span class="tok-type">View</span> data, native.<span class="tok-type">Buffer</span> arena,
+    native.<span class="tok-type">Buffer</span> work, native.<span class="tok-type">Buffer</span> report) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">let</span> packet = native.<a class="code-ref" href="../../../../module-native.html#native.region" title="Borrow a writable window inside a buffer." tabindex="-1"><span class="tok-method">region</span></a>(arena,<span class="tok-number">1040000</span>,<span class="tok-number">131084</span>);
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> state = <span class="tok-number">113</span>;
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">400</span> {
+        state = (state*<span class="tok-number">25173</span>+<span class="tok-number">13849</span>)%<span class="tok-number">65536</span>;
+        native.<a class="code-ref" href="../../../../module-native.html#native.put_u8" title="Store the low eight bits of an unsigned integer in one byte." tabindex="-1"><span class="tok-method">put_u8</span></a>(work,i,<span class="tok-number">192</span>+(state&gt;&gt;<span class="tok-number">8</span>)%<span class="tok-number">17</span>);
+    }
+    <span class="tok-keyword">let</span> plain = native.<a class="code-ref" href="../../../../module-native.html#native.slice" title="Borrow a read-only window at a byte offset and size." tabindex="-1"><span class="tok-method">slice</span></a>(native.<a class="code-ref" href="../../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer." tabindex="-1"><span class="tok-method">view</span></a>(work),<span class="tok-number">0</span>,<span class="tok-number">400</span>);
+    native.<a class="code-ref" href="../../../../module-native.html#native.copy" title="Move size bytes from source offset from to destination offset to, including overlapping ranges." tabindex="-1"><span class="tok-keyword">copy</span></a>(packet,<span class="tok-number">0</span>,hex<span class="tok-string">&quot;28b52ffd6490004507000619390ee039999999999929371b00005023330034003400ef12c2cb4d5f&quot;</span>,<span class="tok-number">0</span>,<span class="tok-number">40</span>);
+    native.<a class="code-ref" href="../../../../module-native.html#native.copy" title="Move size bytes from source offset from to destination offset to, including overlapping ranges." tabindex="-1"><span class="tok-keyword">copy</span></a>(packet,<span class="tok-number">40</span>,hex<span class="tok-string">&quot;e42ac87eca70a3275d7c798c5c53a584a389cbef856dd53ba7fc64cb66cfe44eea24fb73693369b0&quot;</span>,<span class="tok-number">0</span>,<span class="tok-number">40</span>);
+    native.<a class="code-ref" href="../../../../module-native.html#native.copy" title="Move size bytes from source offset from to destination offset to, including overlapping ranges." tabindex="-1"><span class="tok-keyword">copy</span></a>(packet,<span class="tok-number">80</span>,hex<span class="tok-string">&quot;2345a8e128b607b2d68f4a0d4ce4b6bdd74fc7e9a8e2e9f69b877ef0849d1810da3dec140010bc72&quot;</span>,<span class="tok-number">0</span>,<span class="tok-number">40</span>);
+    native.<a class="code-ref" href="../../../../module-native.html#native.copy" title="Move size bytes from source offset from to destination offset to, including overlapping ranges." tabindex="-1"><span class="tok-keyword">copy</span></a>(packet,<span class="tok-number">120</span>,hex<span class="tok-string">&quot;efd49c172910bbc1935ac065e9a6708d03f86f6bf79c13a8007a569c4a4c2f6a5409d8095a259a2f&quot;</span>,<span class="tok-number">0</span>,<span class="tok-number">40</span>);
+    native.<a class="code-ref" href="../../../../module-native.html#native.copy" title="Move size bytes from source offset from to destination offset to, including overlapping ranges." tabindex="-1"><span class="tok-keyword">copy</span></a>(packet,<span class="tok-number">160</span>,hex<span class="tok-string">&quot;826eef0b6e18835763c7ee2b88bdf2cb1ef07f1de198b8aa23d6a6b003e1fa0a80312ea65b4a89dc&quot;</span>,<span class="tok-number">0</span>,<span class="tok-number">40</span>);
+    native.<a class="code-ref" href="../../../../module-native.html#native.copy" title="Move size bytes from source offset from to destination offset to, including overlapping ranges." tabindex="-1"><span class="tok-keyword">copy</span></a>(packet,<span class="tok-number">200</span>,hex<span class="tok-string">&quot;bc722af70be0024d5efd3188079eac70b475c6c98a0eee1bee595661688991afa74a36d877879153&quot;</span>,<span class="tok-number">0</span>,<span class="tok-number">40</span>);
+    native.<a class="code-ref" href="../../../../module-native.html#native.copy" title="Move size bytes from source offset from to destination offset to, including overlapping ranges." tabindex="-1"><span class="tok-keyword">copy</span></a>(packet,<span class="tok-number">240</span>,hex<span class="tok-string">&quot;05000374226e&quot;</span>,<span class="tok-number">0</span>,<span class="tok-number">6</span>);
+    <span class="tok-keyword">let</span> frame = native.<a class="code-ref" href="../../../../module-native.html#native.slice" title="Borrow a read-only window at a byte offset and size." tabindex="-1"><span class="tok-method">slice</span></a>(native.<a class="code-ref" href="../../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer." tabindex="-1"><span class="tok-method">view</span></a>(packet),<span class="tok-number">0</span>,<span class="tok-number">246</span>);
+    <span class="tok-keyword">if</span> <span class="tok-method">_zs_decode</span>(frame,arena,plain,<span class="tok-number">true</span>) != <span class="tok-number">0</span> { <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report,b<span class="tok-string">&quot;reference data&quot;</span>); }
+    <span class="tok-keyword">let</span> bit = <span class="tok-number">1</span> &lt;&lt; (<span class="tok-method">_draw</span>(n,<span class="tok-number">0</span>)%<span class="tok-number">8</span>);
+    <span class="tok-keyword">let</span> index = <span class="tok-number">242</span> + n%<span class="tok-number">4</span>;
+    <span class="tok-keyword">let</span> byte = native.<a class="code-ref" href="../../../../module-native.html#native.u8" title="Read a single unsigned byte as an int from 0 through 255." tabindex="-1"><span class="tok-method">u8</span></a>(frame,index);
+    native.<a class="code-ref" href="../../../../module-native.html#native.put_u8" title="Store the low eight bits of an unsigned integer in one byte." tabindex="-1"><span class="tok-method">put_u8</span></a>(packet,index,byte^bit);
+    <span class="tok-keyword">if</span> <span class="tok-method">_zs_decode</span>(frame,arena,plain,<span class="tok-number">true</span>) != <span class="tok-number">7</span> { <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report,b<span class="tok-string">&quot;checksum mismatch&quot;</span>); }
+    native.<a class="code-ref" href="../../../../module-native.html#native.put_u8" title="Store the low eight bits of an unsigned integer in one byte." tabindex="-1"><span class="tok-method">put_u8</span></a>(packet,index,byte);
+
+    <span class="tok-comment">// Alter the compressed payload. An accepted stream still has the</span>
+    <span class="tok-comment">// original decoded size and checksum. Check its actual bytes too.</span>
+    <span class="tok-keyword">let</span> at = <span class="tok-number">10</span> + <span class="tok-method">_draw</span>(n,<span class="tok-number">1</span>)%<span class="tok-number">232</span>;
+    native.<a class="code-ref" href="../../../../module-native.html#native.put_u8" title="Store the low eight bits of an unsigned integer in one byte." tabindex="-1"><span class="tok-method">put_u8</span></a>(packet,at,native.<a class="code-ref" href="../../../../module-native.html#native.u8" title="Read a single unsigned byte as an int from 0 through 255." tabindex="-1"><span class="tok-method">u8</span></a>(frame,at)^bit);
+    <span class="tok-keyword">let</span> code = <span class="tok-method">_zs_decode</span>(frame,arena,plain,<span class="tok-number">false</span>);
+    <span class="tok-keyword">if</span> code &gt; <span class="tok-number">9</span> || (code == <span class="tok-number">0</span> &amp;&amp; <span class="tok-method">_zs_decode</span>(frame,arena,plain,<span class="tok-number">true</span>) != <span class="tok-number">0</span>) {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report,b<span class="tok-string">&quot;mutated payload or output bounds&quot;</span>);
+    }
+
+    <span class="tok-comment">// Split the same bytes across three uncompressed blocks, varying</span>
+    <span class="tok-comment">// alignment and the amount of checksum state carried between calls.</span>
+    native.<a class="code-ref" href="../../../../module-native.html#native.copy" title="Move size bytes from source offset from to destination offset to, including overlapping ranges." tabindex="-1"><span class="tok-keyword">copy</span></a>(packet,<span class="tok-number">0</span>,hex<span class="tok-string">&quot;28b52ffd0438&quot;</span>,<span class="tok-number">0</span>,<span class="tok-number">6</span>);
+    <span class="tok-keyword">let</span> first = n%<span class="tok-number">401</span>;
+    <span class="tok-keyword">let</span> second = <span class="tok-method">_draw</span>(n,<span class="tok-number">2</span>)%(<span class="tok-number">401</span>-first);
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> used = <span class="tok-number">0</span>;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> pos = <span class="tok-number">6</span>;
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">3</span> {
+        <span class="tok-keyword">let</span> count = <span class="tok-keyword">if</span> i == <span class="tok-number">0</span> { first } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> i == <span class="tok-number">1</span> { second } <span class="tok-keyword">else</span> { <span class="tok-number">400</span>-used };
+        <span class="tok-keyword">let</span> last = <span class="tok-keyword">if</span> i == <span class="tok-number">2</span> { <span class="tok-number">1</span> } <span class="tok-keyword">else</span> { <span class="tok-number">0</span> };
+        <span class="tok-method">fixture_put32</span>(packet,pos,(count&lt;&lt;<span class="tok-number">3</span>)|last);
+        native.<a class="code-ref" href="../../../../module-native.html#native.copy" title="Move size bytes from source offset from to destination offset to, including overlapping ranges." tabindex="-1"><span class="tok-keyword">copy</span></a>(packet,pos+<span class="tok-number">3</span>,plain,used,count);
+        used += count;
+        pos += <span class="tok-number">3</span>+count;
+    }
+    native.<a class="code-ref" href="../../../../module-native.html#native.copy" title="Move size bytes from source offset from to destination offset to, including overlapping ranges." tabindex="-1"><span class="tok-keyword">copy</span></a>(packet,pos,hex<span class="tok-string">&quot;0374226e&quot;</span>,<span class="tok-number">0</span>,<span class="tok-number">4</span>);
+    <span class="tok-keyword">if</span> <span class="tok-method">_zs_decode</span>(native.<a class="code-ref" href="../../../../module-native.html#native.slice" title="Borrow a read-only window at a byte offset and size." tabindex="-1"><span class="tok-method">slice</span></a>(native.<a class="code-ref" href="../../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer." tabindex="-1"><span class="tok-method">view</span></a>(packet),<span class="tok-number">0</span>,pos+<span class="tok-number">4</span>),arena,plain,<span class="tok-number">true</span>) != <span class="tok-number">0</span> ||
+       !<span class="tok-method">_zs_guards</span>(arena) { <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report,b<span class="tok-string">&quot;block split changed decoded bytes&quot;</span>); }
+    <span class="tok-number">0</span>
+}
+
+export <span class="tok-keyword">fn</span> <span class="tok-method">test_kernel_zstd_limits</span>(<span class="tok-type">int</span> n, native.<span class="tok-type">View</span> data, native.<span class="tok-type">Buffer</span> arena,
+    native.<span class="tok-type">Buffer</span> work, native.<span class="tok-type">Buffer</span> report) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">let</span> writer = native.<a class="code-ref" href="../../../../module-native.html#native.region" title="Borrow a writable window inside a buffer." tabindex="-1"><span class="tok-method">region</span></a>(arena,<span class="tok-number">0</span>,<span class="tok-number">681984</span>);
+    <span class="tok-keyword">let</span> reader = native.<a class="code-ref" href="../../../../module-native.html#native.region" title="Borrow a writable window inside a buffer." tabindex="-1"><span class="tok-method">region</span></a>(arena,<span class="tok-number">0</span>,<span class="tok-number">141312</span>);
+    <span class="tok-keyword">let</span> packet = native.<a class="code-ref" href="../../../../module-native.html#native.region" title="Borrow a writable window inside a buffer." tabindex="-1"><span class="tok-method">region</span></a>(arena,<span class="tok-number">1040000</span>,<span class="tok-number">131084</span>);
+    <span class="tok-keyword">let</span> output = native.<a class="code-ref" href="../../../../module-native.html#native.region" title="Borrow a writable window inside a buffer." tabindex="-1"><span class="tok-method">region</span></a>(arena,<span class="tok-number">750000</span>,<span class="tok-number">131072</span>);
+    <span class="tok-keyword">let</span> history = native.<a class="code-ref" href="../../../../module-native.html#native.region" title="Borrow a writable window inside a buffer." tabindex="-1"><span class="tok-method">region</span></a>(arena,<span class="tok-number">900000</span>,<span class="tok-number">131072</span>);
+    <span class="tok-keyword">let</span> small = native.<a class="code-ref" href="../../../../module-native.html#native.region" title="Borrow a writable window inside a buffer." tabindex="-1"><span class="tok-method">region</span></a>(writer,<span class="tok-number">0</span>,<span class="tok-number">681983</span> - n%<span class="tok-number">681984</span>);
+    <span class="tok-keyword">let</span> short = native.<a class="code-ref" href="../../../../module-native.html#native.region" title="Borrow a writable window inside a buffer." tabindex="-1"><span class="tok-method">region</span></a>(reader,<span class="tok-number">0</span>,<span class="tok-number">141311</span> - <span class="tok-method">_draw</span>(n,<span class="tok-number">1</span>)%<span class="tok-number">141312</span>);
+    <span class="tok-keyword">let</span> tiny = native.<a class="code-ref" href="../../../../module-native.html#native.region" title="Borrow a writable window inside a buffer." tabindex="-1"><span class="tok-method">region</span></a>(output,<span class="tok-number">0</span>,<span class="tok-number">131071</span> - <span class="tok-method">_draw</span>(n,<span class="tok-number">2</span>)%<span class="tok-number">131072</span>);
+    <span class="tok-keyword">let</span> count = native.<a class="code-ref" href="../../../../module-native.html#native.length" title="Return the readable byte count of a view." tabindex="-1"><span class="tok-method">length</span></a>(data);
+    <span class="tok-keyword">if</span> <span class="tok-method">zstd_header</span>(native.<a class="code-ref" href="../../../../module-native.html#native.region" title="Borrow a writable window inside a buffer." tabindex="-1"><span class="tok-method">region</span></a>(packet,<span class="tok-number">0</span>,n%<span class="tok-number">6</span>)) != <span class="tok-number">0</span> || <span class="tok-method">zstd_encode_init</span>(small) ||
+       <span class="tok-method">zstd_encode_block</span>(data,packet,small,<span class="tok-number">1</span>,<span class="tok-number">false</span>) != <span class="tok-number">0</span> ||
+       <span class="tok-method">zstd_encode_block</span>(data,native.<a class="code-ref" href="../../../../module-native.html#native.region" title="Borrow a writable window inside a buffer." tabindex="-1"><span class="tok-method">region</span></a>(packet,<span class="tok-number">0</span>,count+<span class="tok-number">5</span>),writer,<span class="tok-number">3</span>,<span class="tok-number">false</span>) != <span class="tok-number">0</span> ||
+       <span class="tok-method">zstd_encode_block</span>(native.<a class="code-ref" href="../../../../module-native.html#native.slice" title="Borrow a read-only window at a byte offset and size." tabindex="-1"><span class="tok-method">slice</span></a>(native.<a class="code-ref" href="../../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer." tabindex="-1"><span class="tok-method">view</span></a>(arena),<span class="tok-number">750000</span>,<span class="tok-number">131073</span>),packet,writer,<span class="tok-number">1</span>,<span class="tok-number">true</span>) != <span class="tok-number">0</span> ||
+       <span class="tok-method">zstd_begin</span>(short).error != <span class="tok-number">8</span> || !<span class="tok-method">guard</span>(native.<a class="code-ref" href="../../../../module-native.html#native.region" title="Borrow a writable window inside a buffer." tabindex="-1"><span class="tok-method">region</span></a>(packet,<span class="tok-number">0</span>,<span class="tok-number">16</span>),<span class="tok-number">0</span>) ||
+       !<span class="tok-method">guard</span>(native.<a class="code-ref" href="../../../../module-native.html#native.region" title="Borrow a writable window inside a buffer." tabindex="-1"><span class="tok-method">region</span></a>(reader,<span class="tok-number">0</span>,<span class="tok-number">64</span>),<span class="tok-number">0</span>) {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report,b<span class="tok-string">&quot;insufficient codec space or oversized input&quot;</span>);
+    }
+    <span class="tok-keyword">let</span> magic = hex<span class="tok-string">&quot;28b52ffd&quot;</span>;
+    <span class="tok-keyword">if</span> <span class="tok-method">zstd_begin</span>(reader).error != <span class="tok-number">0</span> || <span class="tok-method">zstd_next</span>(magic,short,history,output,<span class="tok-number">17</span>).error != <span class="tok-number">8</span> ||
+       <span class="tok-method">zstd_next</span>(magic,reader,history,tiny,<span class="tok-number">17</span>).error != <span class="tok-number">8</span> ||
+       <span class="tok-method">zstd_next</span>(magic,reader,history,output,<span class="tok-number">32</span>+n%<span class="tok-number">32</span>).error != <span class="tok-number">8</span> ||
+       <span class="tok-method">zstd_next</span>(b<span class="tok-string">&quot;abc&quot;</span>,reader,history,output,<span class="tok-number">17</span>).error != <span class="tok-number">8</span> ||
+       <span class="tok-method">zstd_next</span>(b<span class="tok-string">&quot;abcde&quot;</span>,reader,history,output,<span class="tok-number">17</span>).error != <span class="tok-number">8</span> ||
+       <span class="tok-method">zstd_next</span>(magic,reader,history,output,<span class="tok-number">17</span>).need != <span class="tok-number">1</span> {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report,b<span class="tok-string">&quot;block, input or window bounds&quot;</span>);
+    }
+    <span class="tok-comment">// Rejected headers cover magic, reserved flag, dictionary, window,</span>
+    <span class="tok-comment">// reserved block kind, declared size and checksum, respectively.</span>
+    <span class="tok-keyword">if</span> <span class="tok-method">_zs_decode</span>(b<span class="tok-string">&quot;XXXX&quot;</span>,arena,b<span class="tok-string">&quot;&quot;</span>,<span class="tok-number">true</span>) != <span class="tok-number">1</span> ||
+       <span class="tok-method">_zs_decode</span>(hex<span class="tok-string">&quot;28b52ffd08&quot;</span>,arena,b<span class="tok-string">&quot;&quot;</span>,<span class="tok-number">true</span>) != <span class="tok-number">2</span> ||
+       <span class="tok-method">_zs_decode</span>(hex<span class="tok-string">&quot;28b52ffd210100&quot;</span>,arena,b<span class="tok-string">&quot;&quot;</span>,<span class="tok-number">true</span>) != <span class="tok-number">3</span> ||
+       <span class="tok-method">_zs_decode</span>(hex<span class="tok-string">&quot;28b52ffde0ffffffffffffffff&quot;</span>,arena,b<span class="tok-string">&quot;&quot;</span>,<span class="tok-number">true</span>) != <span class="tok-number">4</span> ||
+       <span class="tok-method">_zs_decode</span>(hex<span class="tok-string">&quot;28b52ffd0040&quot;</span>,arena,b<span class="tok-string">&quot;&quot;</span>,<span class="tok-number">true</span>) != <span class="tok-number">4</span> ||
+       <span class="tok-method">_zs_decode</span>(hex<span class="tok-string">&quot;28b52ffd2001070000&quot;</span>,arena,b<span class="tok-string">&quot;&quot;</span>,<span class="tok-number">true</span>) != <span class="tok-number">5</span> ||
+       <span class="tok-method">_zs_decode</span>(hex<span class="tok-string">&quot;28b52ffd2001010000&quot;</span>,arena,b<span class="tok-string">&quot;&quot;</span>,<span class="tok-number">true</span>) != <span class="tok-number">6</span> ||
+       <span class="tok-method">_zs_decode</span>(hex<span class="tok-string">&quot;28b52ffd240001000000000000&quot;</span>,arena,b<span class="tok-string">&quot;&quot;</span>,<span class="tok-number">true</span>) != <span class="tok-number">7</span> ||
+       <span class="tok-method">_zs_decode</span>(hex<span class="tok-string">&quot;28b52ffd240001000099e9d851&quot;</span>,arena,b<span class="tok-string">&quot;&quot;</span>,<span class="tok-number">true</span>) != <span class="tok-number">0</span> {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report,b<span class="tok-string">&quot;invalid frame classification&quot;</span>);
+    }
+    <span class="tok-comment">// Never allocate in proportion to a four-byte skip request.</span>
+    <span class="tok-method">fixture_put32</span>(packet,<span class="tok-number">0</span>,<span class="tok-number">0x184d2a50</span>+(n&amp;<span class="tok-number">15</span>));
+    <span class="tok-method">fixture_put32</span>(packet,<span class="tok-number">4</span>,count);
+    native.<a class="code-ref" href="../../../../module-native.html#native.copy" title="Move size bytes from source offset from to destination offset to, including overlapping ranges." tabindex="-1"><span class="tok-keyword">copy</span></a>(packet,<span class="tok-number">8</span>,data,<span class="tok-number">0</span>,count);
+    <span class="tok-keyword">let</span> full = native.<a class="code-ref" href="../../../../module-native.html#native.slice" title="Borrow a read-only window at a byte offset and size." tabindex="-1"><span class="tok-method">slice</span></a>(native.<a class="code-ref" href="../../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer." tabindex="-1"><span class="tok-method">view</span></a>(packet),<span class="tok-number">0</span>,<span class="tok-number">8</span>+count);
+    <span class="tok-keyword">if</span> <span class="tok-method">_zs_decode</span>(full,arena,b<span class="tok-string">&quot;&quot;</span>,<span class="tok-number">true</span>) != <span class="tok-number">0</span> { <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report,b<span class="tok-string">&quot;skip extent&quot;</span>); }
+    <span class="tok-method">fixture_put32</span>(packet,<span class="tok-number">4</span>,<span class="tok-keyword">if</span> n&amp;<span class="tok-number">1</span> == <span class="tok-number">0</span> { count+<span class="tok-number">1</span> } <span class="tok-keyword">else</span> { <span class="tok-number">0xffffffff</span> });
+    <span class="tok-keyword">if</span> <span class="tok-method">_zs_decode</span>(full,arena,b<span class="tok-string">&quot;&quot;</span>,<span class="tok-number">true</span>) != <span class="tok-number">9</span> || !<span class="tok-method">_zs_guards</span>(arena) {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report,b<span class="tok-string">&quot;truncated skip&quot;</span>);
+    }
+    <span class="tok-number">0</span>
+}
+
+<span class="tok-comment">// Exercise exact single-block capacities and a sequence of checks on</span>
+<span class="tok-comment">// the same workspace. A final block does not need a history buffer.</span>
+export <span class="tok-keyword">fn</span> <span class="tok-method">test_kernel_zstd_block_edges</span>(<span class="tok-type">int</span> n, native.<span class="tok-type">View</span> data, native.<span class="tok-type">Buffer</span> arena,
+    native.<span class="tok-type">Buffer</span> work, native.<span class="tok-type">Buffer</span> report) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">let</span> size = <span class="tok-keyword">match</span> n%<span class="tok-number">8</span> {
+        <span class="tok-number">0</span> { <span class="tok-number">131072</span> }
+        <span class="tok-number">1</span> { <span class="tok-number">131071</span> }
+        <span class="tok-number">2</span> { <span class="tok-number">4096</span> }
+        <span class="tok-number">3</span> { <span class="tok-number">4095</span> }
+        <span class="tok-number">4</span> { <span class="tok-number">32</span> }
+        <span class="tok-number">5</span> { <span class="tok-number">31</span> }
+        <span class="tok-number">6</span> { <span class="tok-number">12</span> }
+        _ { <span class="tok-method">_draw</span>(n,<span class="tok-number">13</span>)%<span class="tok-number">131073</span> }
+    };
+    <span class="tok-keyword">let</span> writer = native.<a class="code-ref" href="../../../../module-native.html#native.region" title="Borrow a writable window inside a buffer." tabindex="-1"><span class="tok-method">region</span></a>(arena,<span class="tok-number">0</span>,<span class="tok-number">681984</span>);
+    <span class="tok-keyword">let</span> source = native.<a class="code-ref" href="../../../../module-native.html#native.region" title="Borrow a writable window inside a buffer." tabindex="-1"><span class="tok-method">region</span></a>(arena,<span class="tok-number">900000</span>,size);
+    <span class="tok-keyword">let</span> packet = native.<a class="code-ref" href="../../../../module-native.html#native.region" title="Borrow a writable window inside a buffer." tabindex="-1"><span class="tok-method">region</span></a>(arena,<span class="tok-number">1040000</span>,<span class="tok-number">131084</span>);
+    <span class="tok-keyword">let</span> body = native.<a class="code-ref" href="../../../../module-native.html#native.region" title="Borrow a writable window inside a buffer." tabindex="-1"><span class="tok-method">region</span></a>(packet,<span class="tok-number">6</span>,size+<span class="tok-number">6</span>);
+    <span class="tok-keyword">let</span> pattern = <span class="tok-number">4</span> + <span class="tok-method">_draw</span>(n,<span class="tok-number">10</span>)%<span class="tok-number">32</span>;
+    <span class="tok-comment">// Interleaving random input and repeats gives distinct sequence</span>
+    <span class="tok-comment">// lengths and changes the number of bits used by the offset table.</span>
+    <span class="tok-keyword">let</span> random = native.<a class="code-ref" href="../../../../module-native.html#native.length" title="Return the readable byte count of a view." tabindex="-1"><span class="tok-method">length</span></a>(data);
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> pos = <span class="tok-number">0</span>;
+    <span class="tok-keyword">while</span> pos &lt; size {
+        <span class="tok-keyword">let</span> remain = size-pos;
+        <span class="tok-keyword">let</span> take = <span class="tok-keyword">if</span> remain &lt; pattern { remain } <span class="tok-keyword">else</span> { pattern };
+        <span class="tok-keyword">if</span> random &gt;= take &amp;&amp; (pos/pattern)%<span class="tok-number">3</span> == <span class="tok-number">0</span> {
+            native.<a class="code-ref" href="../../../../module-native.html#native.copy" title="Move size bytes from source offset from to destination offset to, including overlapping ranges." tabindex="-1"><span class="tok-keyword">copy</span></a>(source,pos,data,(pos/<span class="tok-number">3</span>)%(random-take+<span class="tok-number">1</span>),take);
+        } <span class="tok-keyword">else</span> { native.<a class="code-ref" href="../../../../module-native.html#native.fill_u8" title="Repeat the low byte of value for count bytes starting at offset." tabindex="-1"><span class="tok-method">fill_u8</span></a>(source,pos,take,(pos/pattern)&amp;<span class="tok-number">255</span>); }
+        pos += take;
+    }
+    <span class="tok-keyword">if</span> !<span class="tok-method">zstd_encode_init</span>(writer) || <span class="tok-method">zstd_header</span>(packet) != <span class="tok-number">6</span> {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report,b<span class="tok-string">&quot;block setup&quot;</span>);
+    }
+    <span class="tok-keyword">let</span> plain = native.<a class="code-ref" href="../../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer." tabindex="-1"><span class="tok-method">view</span></a>(source);
+    <span class="tok-keyword">let</span> count = <span class="tok-method">zstd_encode_block</span>(plain,body,writer,<span class="tok-number">1</span>+<span class="tok-number">2</span>*(n&amp;<span class="tok-number">1</span>),<span class="tok-number">true</span>);
+    <span class="tok-keyword">if</span> count &lt; <span class="tok-number">3</span> || count &gt; size+<span class="tok-number">3</span> || !<span class="tok-method">guard</span>(native.<a class="code-ref" href="../../../../module-native.html#native.region" title="Borrow a writable window inside a buffer." tabindex="-1"><span class="tok-method">region</span></a>(arena,<span class="tok-number">1040012</span>+size,<span class="tok-number">16</span>),<span class="tok-number">0</span>) ||
+       <span class="tok-method">_zs_decode</span>(native.<a class="code-ref" href="../../../../module-native.html#native.slice" title="Borrow a read-only window at a byte offset and size." tabindex="-1"><span class="tok-method">slice</span></a>(native.<a class="code-ref" href="../../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer." tabindex="-1"><span class="tok-method">view</span></a>(packet),<span class="tok-number">0</span>,count+<span class="tok-number">6</span>),arena,plain,<span class="tok-number">true</span>) != <span class="tok-number">0</span> ||
+       !<span class="tok-method">_zs_guards</span>(arena) {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report,b<span class="tok-string">&quot;single-block extent or reconstructed bytes&quot;</span>);
+    }
+    <span class="tok-number">0</span>
+}
+
+<span class="tok-comment">// A Parquet page stores its size. The destination belongs to the</span>
+<span class="tok-comment">// caller and the decoder uses a separate fixed-size block for staging.</span>
+export <span class="tok-keyword">fn</span> <span class="tok-method">test_kernel_zstd_pages</span>(<span class="tok-type">int</span> n, native.<span class="tok-type">View</span> data, native.<span class="tok-type">Buffer</span> arena,
+    native.<span class="tok-type">Buffer</span> work, native.<span class="tok-type">Buffer</span> report) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">let</span> size = <span class="tok-keyword">match</span> n%<span class="tok-number">12</span> {
+        <span class="tok-number">0</span> { <span class="tok-number">0</span> } <span class="tok-number">1</span> { <span class="tok-number">1</span> } <span class="tok-number">2</span> { <span class="tok-number">255</span> } <span class="tok-number">3</span> { <span class="tok-number">256</span> } <span class="tok-number">4</span> { <span class="tok-number">257</span> }
+        <span class="tok-number">5</span> { <span class="tok-number">65791</span> } <span class="tok-number">6</span> { <span class="tok-number">65792</span> } <span class="tok-number">7</span> { <span class="tok-number">65793</span> }
+        <span class="tok-number">8</span> { <span class="tok-number">131071</span> } <span class="tok-number">9</span> { <span class="tok-number">131072</span> } <span class="tok-number">10</span> { <span class="tok-number">131073</span> } _ { <span class="tok-method">_draw</span>(n,<span class="tok-number">12</span>)%<span class="tok-number">131074</span> }
+    };
+    <span class="tok-keyword">let</span> bound = <span class="tok-method">zstd_page_bound</span>(size);
+    <span class="tok-keyword">if</span> bound != size + (<span class="tok-keyword">if</span> size &gt; <span class="tok-number">131072</span> { <span class="tok-number">19</span> } <span class="tok-keyword">else</span> { <span class="tok-number">16</span> }) {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report,b<span class="tok-string">&quot;block capacity calculation&quot;</span>);
+    }
+    <span class="tok-keyword">let</span> writer = native.<a class="code-ref" href="../../../../module-native.html#native.region" title="Borrow a writable window inside a buffer." tabindex="-1"><span class="tok-method">region</span></a>(arena,<span class="tok-number">0</span>,<span class="tok-number">681984</span>);
+    <span class="tok-keyword">let</span> source = native.<a class="code-ref" href="../../../../module-native.html#native.region" title="Borrow a writable window inside a buffer." tabindex="-1"><span class="tok-method">region</span></a>(arena,<span class="tok-number">900000</span>,size);
+    <span class="tok-keyword">let</span> packet = native.<a class="code-ref" href="../../../../module-native.html#native.region" title="Borrow a writable window inside a buffer." tabindex="-1"><span class="tok-method">region</span></a>(arena,<span class="tok-number">1040000</span>,bound);
+    <span class="tok-keyword">let</span> varied = native.<a class="code-ref" href="../../../../module-native.html#native.length" title="Return the readable byte count of a view." tabindex="-1"><span class="tok-method">length</span></a>(data);
+    <span class="tok-keyword">let</span> take = <span class="tok-keyword">if</span> varied &lt; size { varied } <span class="tok-keyword">else</span> { size };
+    native.<a class="code-ref" href="../../../../module-native.html#native.copy" title="Move size bytes from source offset from to destination offset to, including overlapping ranges." tabindex="-1"><span class="tok-keyword">copy</span></a>(source,<span class="tok-number">0</span>,data,<span class="tok-number">0</span>,take);
+    native.<a class="code-ref" href="../../../../module-native.html#native.fill_u8" title="Repeat the low byte of value for count bytes starting at offset." tabindex="-1"><span class="tok-method">fill_u8</span></a>(source,take,size-take,n&amp;<span class="tok-number">255</span>);
+    <span class="tok-keyword">let</span> <span class="tok-type">bytes</span> = native.<a class="code-ref" href="../../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer." tabindex="-1"><span class="tok-method">view</span></a>(source);
+    <span class="tok-keyword">if</span> !<span class="tok-method">zstd_encode_init</span>(writer) ||
+       <span class="tok-method">zstd_pack_page</span>(<span class="tok-type">bytes</span>,native.<a class="code-ref" href="../../../../module-native.html#native.region" title="Borrow a writable window inside a buffer." tabindex="-1"><span class="tok-method">region</span></a>(packet,<span class="tok-number">0</span>,bound-<span class="tok-number">1</span>),writer,<span class="tok-number">1</span>) != <span class="tok-number">0</span> ||
+       !<span class="tok-method">guard</span>(native.<a class="code-ref" href="../../../../module-native.html#native.region" title="Borrow a writable window inside a buffer." tabindex="-1"><span class="tok-method">region</span></a>(packet,<span class="tok-number">0</span>,<span class="tok-number">16</span>),<span class="tok-number">0</span>) {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report,b<span class="tok-string">&quot;short page output&quot;</span>);
+    }
+    <span class="tok-keyword">let</span> count = <span class="tok-method">zstd_pack_page</span>(<span class="tok-type">bytes</span>,packet,writer,<span class="tok-number">1</span>+<span class="tok-number">2</span>*(n&amp;<span class="tok-number">1</span>));
+    <span class="tok-keyword">if</span> count == <span class="tok-number">0</span> || count &gt; bound || !<span class="tok-method">guard</span>(native.<a class="code-ref" href="../../../../module-native.html#native.region" title="Borrow a writable window inside a buffer." tabindex="-1"><span class="tok-method">region</span></a>(arena,<span class="tok-number">1040000</span>+bound,<span class="tok-number">16</span>),<span class="tok-number">0</span>) {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report,b<span class="tok-string">&quot;encoded page length&quot;</span>);
+    }
+    <span class="tok-keyword">let</span> compressed = native.<a class="code-ref" href="../../../../module-native.html#native.slice" title="Borrow a read-only window at a byte offset and size." tabindex="-1"><span class="tok-method">slice</span></a>(native.<a class="code-ref" href="../../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer." tabindex="-1"><span class="tok-method">view</span></a>(packet),<span class="tok-number">0</span>,count);
+    <span class="tok-keyword">let</span> meta = <span class="tok-method">zstd_content_size</span>(compressed);
+    <span class="tok-keyword">if</span> !meta.valid || !meta.known || meta.size != size {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report,b<span class="tok-string">&quot;declared page length&quot;</span>);
+    }
+    <span class="tok-keyword">let</span> reader = native.<a class="code-ref" href="../../../../module-native.html#native.region" title="Borrow a writable window inside a buffer." tabindex="-1"><span class="tok-method">region</span></a>(arena,<span class="tok-number">0</span>,<span class="tok-number">141312</span>);
+    <span class="tok-keyword">let</span> page = native.<a class="code-ref" href="../../../../module-native.html#native.region" title="Borrow a writable window inside a buffer." tabindex="-1"><span class="tok-method">region</span></a>(arena,<span class="tok-number">160000</span>,size);
+    <span class="tok-keyword">let</span> block = native.<a class="code-ref" href="../../../../module-native.html#native.region" title="Borrow a writable window inside a buffer." tabindex="-1"><span class="tok-method">region</span></a>(arena,<span class="tok-number">750000</span>,<span class="tok-number">131072</span>);
+    native.<a class="code-ref" href="../../../../module-native.html#native.fill_u8" title="Repeat the low byte of value for count bytes starting at offset." tabindex="-1"><span class="tok-method">fill_u8</span></a>(arena,<span class="tok-number">160000</span>+size,<span class="tok-number">16</span>,<span class="tok-number">0xa5</span>);
+    <span class="tok-keyword">if</span> <span class="tok-method">zstd_unpack_page</span>(native.<a class="code-ref" href="../../../../module-native.html#native.slice" title="Borrow a read-only window at a byte offset and size." tabindex="-1"><span class="tok-method">slice</span></a>(compressed,<span class="tok-number">0</span>,count-<span class="tok-number">1</span>),page,reader,block) != <span class="tok-number">0</span> ||
+       <span class="tok-method">zstd_unpack_page</span>(compressed,page,native.<a class="code-ref" href="../../../../module-native.html#native.region" title="Borrow a writable window inside a buffer." tabindex="-1"><span class="tok-method">region</span></a>(reader,<span class="tok-number">0</span>,<span class="tok-number">141311</span>),block) != <span class="tok-number">0</span> ||
+       <span class="tok-method">zstd_unpack_page</span>(compressed,page,reader,native.<a class="code-ref" href="../../../../module-native.html#native.region" title="Borrow a writable window inside a buffer." tabindex="-1"><span class="tok-method">region</span></a>(block,<span class="tok-number">0</span>,<span class="tok-number">131071</span>)) != <span class="tok-number">0</span> ||
+       (size &gt; <span class="tok-number">0</span> &amp;&amp; <span class="tok-method">zstd_unpack_page</span>(compressed,native.<a class="code-ref" href="../../../../module-native.html#native.region" title="Borrow a writable window inside a buffer." tabindex="-1"><span class="tok-method">region</span></a>(page,<span class="tok-number">0</span>,size-<span class="tok-number">1</span>),reader,block) != <span class="tok-number">0</span>) {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report,b<span class="tok-string">&quot;page input, workspace or output limit&quot;</span>);
+    }
+    <span class="tok-keyword">if</span> <span class="tok-method">zstd_unpack_page</span>(compressed,page,reader,block) != size+<span class="tok-number">1</span> ||
+       !native.<a class="code-ref" href="../../../../module-native.html#native.equal" title="Compare two views for the same length and identical byte contents." tabindex="-1"><span class="tok-method">equal</span></a>(native.<a class="code-ref" href="../../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer." tabindex="-1"><span class="tok-method">view</span></a>(page),<span class="tok-type">bytes</span>) || !<span class="tok-method">guard</span>(native.<a class="code-ref" href="../../../../module-native.html#native.region" title="Borrow a writable window inside a buffer." tabindex="-1"><span class="tok-method">region</span></a>(arena,<span class="tok-number">160000</span>+size,<span class="tok-number">16</span>),<span class="tok-number">0</span>) {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report,b<span class="tok-string">&quot;decoded page extent or content&quot;</span>);
+    }
+    <span class="tok-number">0</span>
+}
+
+export <span class="tok-keyword">fn</span> <span class="tok-method">test_kernel_zstd_page_sizes</span>(<span class="tok-type">int</span> n, native.<span class="tok-type">View</span> data, native.<span class="tok-type">Buffer</span> arena,
+    native.<span class="tok-type">Buffer</span> work, native.<span class="tok-type">Buffer</span> report) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">let</span> limit = <span class="tok-number">0x7fffffff</span>;
+    <span class="tok-keyword">if</span> <span class="tok-method">zstd_page_bound</span>(limit) != limit+<span class="tok-number">3</span>*<span class="tok-number">16384</span>+<span class="tok-number">13</span> || <span class="tok-method">zstd_page_bound</span>(limit+<span class="tok-number">1</span>) != <span class="tok-number">0</span> ||
+       (n &gt; limit &amp;&amp; <span class="tok-method">zstd_page_bound</span>(n) != <span class="tok-number">0</span>) {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report,b<span class="tok-string">&quot;page signed size limit&quot;</span>);
+    }
+    <span class="tok-keyword">let</span> tag = ((n%<span class="tok-number">4</span>)&lt;&lt;<span class="tok-number">6</span>) | (<span class="tok-keyword">if</span> n&amp;<span class="tok-number">4</span> == <span class="tok-number">0</span> { <span class="tok-number">0</span> } <span class="tok-keyword">else</span> { <span class="tok-number">32</span> }) | ((n&gt;&gt;<span class="tok-number">3</span>)&amp;<span class="tok-number">3</span>);
+    <span class="tok-keyword">let</span> dict = <span class="tok-keyword">if</span> (tag&amp;<span class="tok-number">3</span>) == <span class="tok-number">3</span> { <span class="tok-number">4</span> } <span class="tok-keyword">else</span> { tag&amp;<span class="tok-number">3</span> };
+    <span class="tok-keyword">let</span> start = (<span class="tok-keyword">if</span> tag&amp;<span class="tok-number">32</span> == <span class="tok-number">0</span> { <span class="tok-number">6</span> } <span class="tok-keyword">else</span> { <span class="tok-number">5</span> }) + dict;
+    <span class="tok-keyword">let</span> width = <span class="tok-keyword">if</span> tag&gt;&gt;<span class="tok-number">6</span> != <span class="tok-number">0</span> { <span class="tok-number">1</span> &lt;&lt; (tag&gt;&gt;<span class="tok-number">6</span>) } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> tag&amp;<span class="tok-number">32</span> == <span class="tok-number">0</span> { <span class="tok-number">0</span> } <span class="tok-keyword">else</span> { <span class="tok-number">1</span> };
+    <span class="tok-method">fixture_put32</span>(work,<span class="tok-number">0</span>,<span class="tok-number">0xfd2fb528</span>);
+    native.<a class="code-ref" href="../../../../module-native.html#native.put_u8" title="Store the low eight bits of an unsigned integer in one byte." tabindex="-1"><span class="tok-method">put_u8</span></a>(work,<span class="tok-number">4</span>,tag);
+    <span class="tok-method">fixture_put64</span>(work,start,n);
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> expected = <span class="tok-number">0</span>;
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..width { expected = expected | ((n&gt;&gt;(<span class="tok-number">8</span>*i))&amp;<span class="tok-number">255</span>)&lt;&lt;(<span class="tok-number">8</span>*i); }
+    <span class="tok-keyword">if</span> width == <span class="tok-number">2</span> { expected += <span class="tok-number">256</span>; }
+    <span class="tok-keyword">let</span> end = start+width;
+    <span class="tok-keyword">let</span> header = native.<a class="code-ref" href="../../../../module-native.html#native.slice" title="Borrow a read-only window at a byte offset and size." tabindex="-1"><span class="tok-method">slice</span></a>(native.<a class="code-ref" href="../../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer." tabindex="-1"><span class="tok-method">view</span></a>(work),<span class="tok-number">0</span>,end);
+    <span class="tok-keyword">let</span> info = <span class="tok-method">zstd_content_size</span>(header);
+    <span class="tok-keyword">if</span> !info.valid || info.known != (width &gt; <span class="tok-number">0</span>) || info.size != expected ||
+       <span class="tok-method">zstd_content_size</span>(native.<a class="code-ref" href="../../../../module-native.html#native.slice" title="Borrow a read-only window at a byte offset and size." tabindex="-1"><span class="tok-method">slice</span></a>(header,<span class="tok-number">0</span>,end-<span class="tok-number">1</span>)).valid {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report,b<span class="tok-string">&quot;frame size, dictionary or header width&quot;</span>);
+    }
+    native.<a class="code-ref" href="../../../../module-native.html#native.put_u8" title="Store the low eight bits of an unsigned integer in one byte." tabindex="-1"><span class="tok-method">put_u8</span></a>(work,<span class="tok-number">4</span>,tag|<span class="tok-number">8</span>);
+    <span class="tok-keyword">if</span> <span class="tok-method">zstd_content_size</span>(header).valid || <span class="tok-method">zstd_content_size</span>(b<span class="tok-string">&quot;wrong&quot;</span>).valid ||
+       <span class="tok-method">zstd_content_size</span>(hex<span class="tok-string">&quot;502a4d18000000&quot;</span>).valid ||
+       !<span class="tok-method">zstd_content_size</span>(hex<span class="tok-string">&quot;502a4d1800000000&quot;</span>).valid {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report,b<span class="tok-string">&quot;reserved bit, magic or skip header&quot;</span>);
+    }
+    <span class="tok-keyword">let</span> reader = native.<a class="code-ref" href="../../../../module-native.html#native.region" title="Borrow a writable window inside a buffer." tabindex="-1"><span class="tok-method">region</span></a>(arena,<span class="tok-number">0</span>,<span class="tok-number">141312</span>);
+    <span class="tok-keyword">let</span> block = native.<a class="code-ref" href="../../../../module-native.html#native.region" title="Borrow a writable window inside a buffer." tabindex="-1"><span class="tok-method">region</span></a>(arena,<span class="tok-number">750000</span>,<span class="tok-number">131072</span>);
+    <span class="tok-keyword">let</span> page = native.<a class="code-ref" href="../../../../module-native.html#native.region" title="Borrow a writable window inside a buffer." tabindex="-1"><span class="tok-method">region</span></a>(arena,<span class="tok-number">160000</span>,<span class="tok-number">6</span>);
+    <span class="tok-keyword">let</span> frames = hex<span class="tok-string">&quot;28b52ffd2003190000616263502a4d18010000002128b52ffd20031b00007a&quot;</span>;
+    <span class="tok-keyword">if</span> <span class="tok-method">zstd_unpack_page</span>(frames,page,reader,block) != <span class="tok-number">7</span> ||
+       !native.<a class="code-ref" href="../../../../module-native.html#native.equal" title="Compare two views for the same length and identical byte contents." tabindex="-1"><span class="tok-method">equal</span></a>(native.<a class="code-ref" href="../../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer." tabindex="-1"><span class="tok-method">view</span></a>(page),b<span class="tok-string">&quot;abczzz&quot;</span>) || !<span class="tok-method">_zs_guards</span>(arena) {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report,b<span class="tok-string">&quot;page concatenation or skip&quot;</span>);
+    }
+    <span class="tok-number">0</span>
+}
+
+<span class="tok-comment">// Construct a two-symbol FSE distribution without using the codec&#39;s</span>
+<span class="tok-comment">// table generator. Log 5 gives 32 states. Skip the first &#39;base&#39; symbols,</span>
+<span class="tok-comment">// then give the two adjacent symbols 16 slots each. The last code uses</span>
+<span class="tok-comment">// the upper half of the short-code range.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">_zs_pair</span>(native.<span class="tok-type">Buffer</span> packet, <span class="tok-type">int</span> at, <span class="tok-type">int</span> base) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> bits = <span class="tok-number">0</span>;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> pos = <span class="tok-number">4</span>;
+    <span class="tok-keyword">if</span> base &gt; <span class="tok-number">0</span> {
+        bits = <span class="tok-number">1</span> &lt;&lt; pos;
+        pos += <span class="tok-number">5</span>;
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> skip = base - <span class="tok-number">1</span>;
+        <span class="tok-keyword">while</span> skip &gt;= <span class="tok-number">3</span> {
+            bits |= <span class="tok-number">3</span> &lt;&lt; pos;
+            pos += <span class="tok-number">2</span>;
+            skip -= <span class="tok-number">3</span>;
+        }
+        bits |= skip &lt;&lt; pos;
+        pos += <span class="tok-number">2</span>;
+    }
+    bits |= (<span class="tok-number">17</span> | (<span class="tok-number">31</span> &lt;&lt; <span class="tok-number">5</span>)) &lt;&lt; pos;
+    <span class="tok-keyword">let</span> length = (pos + <span class="tok-number">10</span> + <span class="tok-number">7</span>) / <span class="tok-number">8</span>;
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..length { native.<a class="code-ref" href="../../../../module-native.html#native.put_u8" title="Store the low eight bits of an unsigned integer in one byte." tabindex="-1"><span class="tok-method">put_u8</span></a>(packet, at+i, bits &gt;&gt; (<span class="tok-number">8</span>*i)); }
+    at + length
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">_zs_sequence_header</span>(native.<span class="tok-type">Buffer</span> packet, <span class="tok-type">int</span> at, <span class="tok-type">int</span> end, <span class="tok-type">bool</span> last) {
+    <span class="tok-keyword">let</span> word = ((end-at-<span class="tok-number">3</span>) &lt;&lt; <span class="tok-number">3</span>) | (<span class="tok-keyword">if</span> last { <span class="tok-number">5</span> } <span class="tok-keyword">else</span> { <span class="tok-number">4</span> });
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">3</span> { native.<a class="code-ref" href="../../../../module-native.html#native.put_u8" title="Store the low eight bits of an unsigned integer in one byte." tabindex="-1"><span class="tok-method">put_u8</span></a>(packet, at+i, word &gt;&gt; (<span class="tok-number">8</span>*i)); }
+}
+
+<span class="tok-comment">// Kinds 0, 1 and 2 send a distribution for literal length, offset or</span>
+<span class="tok-comment">// match length respectively. The other codes are run-length encoded.</span>
+<span class="tok-comment">// Kind 3 uses three run-length codes. A second block repeats all three</span>
+<span class="tok-comment">// tables with different literals. State 0 selects the first symbol,</span>
+<span class="tok-comment">// state 16 the second (the 17th position in the spread).</span>
+export <span class="tok-keyword">fn</span> <span class="tok-method">test_kernel_zstd_sequence_tables</span>(<span class="tok-type">int</span> n, native.<span class="tok-type">View</span> data, native.<span class="tok-type">Buffer</span> arena,
+    native.<span class="tok-type">Buffer</span> work, native.<span class="tok-type">Buffer</span> report) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">let</span> packet = native.<a class="code-ref" href="../../../../module-native.html#native.region" title="Borrow a writable window inside a buffer." tabindex="-1"><span class="tok-method">region</span></a>(arena,<span class="tok-number">1040000</span>,<span class="tok-number">131084</span>);
+    <span class="tok-keyword">let</span> kind = n % <span class="tok-number">4</span>;
+    <span class="tok-keyword">let</span> high = <span class="tok-keyword">if</span> kind == <span class="tok-number">3</span> { <span class="tok-number">0</span> } <span class="tok-keyword">else</span> { (n/<span class="tok-number">4</span>) &amp; <span class="tok-number">1</span> };
+    <span class="tok-keyword">let</span> min_size = <span class="tok-keyword">if</span> kind == <span class="tok-number">1</span> { <span class="tok-number">8</span> } <span class="tok-keyword">else</span> { <span class="tok-number">1</span> + high };
+    <span class="tok-keyword">let</span> size = min_size + <span class="tok-method">_draw</span>(n,<span class="tok-number">0</span>) % (<span class="tok-number">16</span>-min_size);
+    <span class="tok-keyword">let</span> match_min = <span class="tok-keyword">if</span> kind == <span class="tok-number">2</span> { high } <span class="tok-keyword">else</span> { <span class="tok-number">0</span> };
+    <span class="tok-keyword">let</span> code = match_min + <span class="tok-method">_draw</span>(n,<span class="tok-number">1</span>) % (<span class="tok-number">32</span>-match_min);
+    <span class="tok-keyword">let</span> offset = <span class="tok-keyword">if</span> kind == <span class="tok-number">1</span> { high } <span class="tok-keyword">else</span> { <span class="tok-number">0</span> };
+    <span class="tok-keyword">let</span> extra = (n/<span class="tok-number">8</span>) &amp; <span class="tok-number">1</span>;
+    <span class="tok-keyword">let</span> distance = <span class="tok-keyword">if</span> offset == <span class="tok-number">0</span> { <span class="tok-number">1</span> } <span class="tok-keyword">else</span> { <span class="tok-number">4</span> &lt;&lt; extra };
+    <span class="tok-keyword">let</span> span = size + code + <span class="tok-number">3</span>;
+    native.<a class="code-ref" href="../../../../module-native.html#native.copy" title="Move size bytes from source offset from to destination offset to, including overlapping ranges." tabindex="-1"><span class="tok-keyword">copy</span></a>(packet,<span class="tok-number">0</span>,hex<span class="tok-string">&quot;28b52ffd0038&quot;</span>,<span class="tok-number">0</span>,<span class="tok-number">6</span>);
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> pos = <span class="tok-number">6</span>;
+    <span class="tok-keyword">for</span> block <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">2</span> {
+        <span class="tok-keyword">let</span> header = pos;
+        native.<a class="code-ref" href="../../../../module-native.html#native.put_u8" title="Store the low eight bits of an unsigned integer in one byte." tabindex="-1"><span class="tok-method">put_u8</span></a>(packet,pos+<span class="tok-number">3</span>,size &lt;&lt; <span class="tok-number">3</span>);
+        pos += <span class="tok-number">4</span>;
+        <span class="tok-keyword">let</span> first = <span class="tok-method">_draw</span>(n,<span class="tok-number">2</span>+block) &amp; <span class="tok-number">255</span>;
+        <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..size {
+            <span class="tok-keyword">let</span> value = (first + i) &amp; <span class="tok-number">255</span>;
+            native.<a class="code-ref" href="../../../../module-native.html#native.put_u8" title="Store the low eight bits of an unsigned integer in one byte." tabindex="-1"><span class="tok-method">put_u8</span></a>(packet,pos+i,value);
+            native.<a class="code-ref" href="../../../../module-native.html#native.put_u8" title="Store the low eight bits of an unsigned integer in one byte." tabindex="-1"><span class="tok-method">put_u8</span></a>(work,block*span+i,value);
+        }
+        <span class="tok-comment">// Calculate expected bytes directly from the final distance</span>
+        <span class="tok-comment">// bytes of this block, even for an overlapping copy.</span>
+        <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..(code+<span class="tok-number">3</span>) {
+            <span class="tok-keyword">let</span> src = block*span + size - distance + i % distance;
+            native.<a class="code-ref" href="../../../../module-native.html#native.put_u8" title="Store the low eight bits of an unsigned integer in one byte." tabindex="-1"><span class="tok-method">put_u8</span></a>(work,block*span+size+i,native.<a class="code-ref" href="../../../../module-native.html#native.u8" title="Read a single unsigned byte as an int from 0 through 255." tabindex="-1"><span class="tok-method">u8</span></a>(native.<a class="code-ref" href="../../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer." tabindex="-1"><span class="tok-method">view</span></a>(work),src));
+        }
+        pos += size;
+        native.<a class="code-ref" href="../../../../module-native.html#native.put_u8" title="Store the low eight bits of an unsigned integer in one byte." tabindex="-1"><span class="tok-method">put_u8</span></a>(packet,pos,<span class="tok-number">1</span>);
+        pos += <span class="tok-number">1</span>;
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> marker = <span class="tok-keyword">if</span> kind == <span class="tok-number">3</span> { <span class="tok-number">1</span> } <span class="tok-keyword">else</span> { <span class="tok-number">32</span> + <span class="tok-number">16</span>*high };
+        <span class="tok-keyword">if</span> block == <span class="tok-number">0</span> {
+            <span class="tok-keyword">let</span> mode = <span class="tok-keyword">if</span> kind == <span class="tok-number">3</span> { <span class="tok-number">0x54</span> } <span class="tok-keyword">else</span> { <span class="tok-number">0x54</span> + (<span class="tok-number">1</span> &lt;&lt; (<span class="tok-number">6</span>-<span class="tok-number">2</span>*kind)) };
+            native.<a class="code-ref" href="../../../../module-native.html#native.put_u8" title="Store the low eight bits of an unsigned integer in one byte." tabindex="-1"><span class="tok-method">put_u8</span></a>(packet,pos,mode);
+            pos += <span class="tok-number">1</span>;
+            <span class="tok-keyword">for</span> table <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">3</span> {
+                <span class="tok-keyword">let</span> symbol = <span class="tok-keyword">if</span> table == <span class="tok-number">0</span> { size } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> table == <span class="tok-number">1</span> { offset } <span class="tok-keyword">else</span> { code };
+                <span class="tok-keyword">if</span> table == kind { pos = <span class="tok-method">_zs_pair</span>(packet,pos,symbol-high); }
+                <span class="tok-keyword">else</span> {
+                    native.<a class="code-ref" href="../../../../module-native.html#native.put_u8" title="Store the low eight bits of an unsigned integer in one byte." tabindex="-1"><span class="tok-method">put_u8</span></a>(packet,pos,symbol);
+                    pos += <span class="tok-number">1</span>;
+                }
+            }
+            <span class="tok-keyword">if</span> offset == <span class="tok-number">1</span> { marker = <span class="tok-number">2</span>*marker + extra; }
+        } <span class="tok-keyword">else</span> {
+            native.<a class="code-ref" href="../../../../module-native.html#native.put_u8" title="Store the low eight bits of an unsigned integer in one byte." tabindex="-1"><span class="tok-method">put_u8</span></a>(packet,pos,<span class="tok-number">0xfc</span>);
+            pos += <span class="tok-number">1</span>;
+            <span class="tok-comment">// Offset code zero reuses the previous distance.</span>
+            <span class="tok-keyword">if</span> kind == <span class="tok-number">1</span> { marker = <span class="tok-number">32</span>; }
+        }
+        native.<a class="code-ref" href="../../../../module-native.html#native.put_u8" title="Store the low eight bits of an unsigned integer in one byte." tabindex="-1"><span class="tok-method">put_u8</span></a>(packet,pos,marker);
+        pos += <span class="tok-number">1</span>;
+        <span class="tok-method">_zs_sequence_header</span>(packet,header,pos,block == <span class="tok-number">1</span>);
+    }
+    <span class="tok-keyword">let</span> frame = native.<a class="code-ref" href="../../../../module-native.html#native.slice" title="Borrow a read-only window at a byte offset and size." tabindex="-1"><span class="tok-method">slice</span></a>(native.<a class="code-ref" href="../../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer." tabindex="-1"><span class="tok-method">view</span></a>(packet),<span class="tok-number">0</span>,pos);
+    <span class="tok-keyword">let</span> plain = native.<a class="code-ref" href="../../../../module-native.html#native.slice" title="Borrow a read-only window at a byte offset and size." tabindex="-1"><span class="tok-method">slice</span></a>(native.<a class="code-ref" href="../../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer." tabindex="-1"><span class="tok-method">view</span></a>(work),<span class="tok-number">0</span>,<span class="tok-number">2</span>*span);
+    <span class="tok-keyword">if</span> <span class="tok-method">_zs_decode</span>(frame,arena,plain,<span class="tok-number">true</span>) != <span class="tok-number">0</span> || !<span class="tok-method">_zs_guards</span>(arena) {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report,b<span class="tok-string">&quot;sequence table or repeat changed bytes&quot;</span>);
+    }
+    native.<a class="code-ref" href="../../../../module-native.html#native.put_u8" title="Store the low eight bits of an unsigned integer in one byte." tabindex="-1"><span class="tok-method">put_u8</span></a>(packet,pos-<span class="tok-number">1</span>,<span class="tok-number">0</span>);
+    <span class="tok-keyword">if</span> <span class="tok-method">_zs_decode</span>(frame,arena,plain,<span class="tok-number">true</span>) != <span class="tok-number">5</span> || !<span class="tok-method">_zs_guards</span>(arena) {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report,b<span class="tok-string">&quot;accepted missing sequence end marker&quot;</span>);
+    }
+    <span class="tok-number">0</span>
+}
+
+<span class="tok-comment">// One literal and one sequence. Keep the block size exact so that</span>
+<span class="tok-comment">// malformed table descriptions reach the entropy reader.</span>
+export <span class="tok-keyword">fn</span> <span class="tok-method">test_kernel_zstd_invalid_tables</span>(<span class="tok-type">int</span> n, native.<span class="tok-type">View</span> data, native.<span class="tok-type">Buffer</span> arena,
+    native.<span class="tok-type">Buffer</span> work, native.<span class="tok-type">Buffer</span> report) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">let</span> packet = native.<a class="code-ref" href="../../../../module-native.html#native.region" title="Borrow a writable window inside a buffer." tabindex="-1"><span class="tok-method">region</span></a>(arena,<span class="tok-number">1040000</span>,<span class="tok-number">131084</span>);
+    native.<a class="code-ref" href="../../../../module-native.html#native.copy" title="Move size bytes from source offset from to destination offset to, including overlapping ranges." tabindex="-1"><span class="tok-keyword">copy</span></a>(packet,<span class="tok-number">0</span>,hex<span class="tok-string">&quot;28b52ffd0038000000086101&quot;</span>,<span class="tok-number">0</span>,<span class="tok-number">12</span>);
+    <span class="tok-keyword">let</span> kind = n % <span class="tok-number">3</span>;
+    <span class="tok-keyword">let</span> slot = <span class="tok-number">13</span> + kind;
+    <span class="tok-keyword">let</span> limit = <span class="tok-keyword">if</span> kind == <span class="tok-number">0</span> { <span class="tok-number">36</span> } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> kind == <span class="tok-number">1</span> { <span class="tok-number">32</span> } <span class="tok-keyword">else</span> { <span class="tok-number">53</span> };
+    <span class="tok-keyword">for</span> attempt <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">10</span> {
+        native.<a class="code-ref" href="../../../../module-native.html#native.copy" title="Move size bytes from source offset from to destination offset to, including overlapping ranges." tabindex="-1"><span class="tok-keyword">copy</span></a>(packet,<span class="tok-number">12</span>,hex<span class="tok-string">&quot;5401000001&quot;</span>,<span class="tok-number">0</span>,<span class="tok-number">5</span>);
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> end = <span class="tok-number">17</span>;
+        <span class="tok-keyword">if</span> attempt == <span class="tok-number">0</span> {
+            <span class="tok-comment">// No table exists at the start of a frame.</span>
+            native.<a class="code-ref" href="../../../../module-native.html#native.put_u8" title="Store the low eight bits of an unsigned integer in one byte." tabindex="-1"><span class="tok-method">put_u8</span></a>(packet,<span class="tok-number">12</span>,<span class="tok-number">0xfc</span>);
+            end = <span class="tok-number">14</span>;
+        } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> attempt == <span class="tok-number">1</span> {
+            end = slot;
+        } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> attempt == <span class="tok-number">2</span> {
+            <span class="tok-keyword">let</span> invalid = <span class="tok-keyword">if</span> n &lt; <span class="tok-number">3</span> { limit } <span class="tok-keyword">else</span> { limit + <span class="tok-method">_draw</span>(n,<span class="tok-number">4</span>)%(<span class="tok-number">256</span>-limit) };
+            native.<a class="code-ref" href="../../../../module-native.html#native.put_u8" title="Store the low eight bits of an unsigned integer in one byte." tabindex="-1"><span class="tok-method">put_u8</span></a>(packet,slot,invalid);
+        } <span class="tok-keyword">else</span> {
+            native.<a class="code-ref" href="../../../../module-native.html#native.put_u8" title="Store the low eight bits of an unsigned integer in one byte." tabindex="-1"><span class="tok-method">put_u8</span></a>(packet,<span class="tok-number">12</span>,<span class="tok-number">0x54</span> + (<span class="tok-number">1</span> &lt;&lt; (<span class="tok-number">6</span>-<span class="tok-number">2</span>*kind)));
+            <span class="tok-keyword">if</span> attempt == <span class="tok-number">3</span> { end = slot; }
+            <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> attempt == <span class="tok-number">4</span> {
+                <span class="tok-comment">// A probability cut short inside its first code.</span>
+                native.<a class="code-ref" href="../../../../module-native.html#native.put_u8" title="Store the low eight bits of an unsigned integer in one byte." tabindex="-1"><span class="tok-method">put_u8</span></a>(packet,slot,<span class="tok-number">0x10</span>);
+                end = slot + <span class="tok-number">1</span>;
+            } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> attempt == <span class="tok-number">5</span> {
+                <span class="tok-comment">// A zero run cut short before its final pair of bits.</span>
+                native.<a class="code-ref" href="../../../../module-native.html#native.copy" title="Move size bytes from source offset from to destination offset to, including overlapping ranges." tabindex="-1"><span class="tok-keyword">copy</span></a>(packet,slot,hex<span class="tok-string">&quot;10fe&quot;</span>,<span class="tok-number">0</span>,<span class="tok-number">2</span>);
+                end = slot + <span class="tok-number">2</span>;
+            } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> attempt == <span class="tok-number">6</span> {
+                <span class="tok-comment">// Skip more symbols than any of the alphabets contain.</span>
+                <span class="tok-comment">// The first probability ends on bit 0 of the second</span>
+                <span class="tok-comment">// byte. Only the remaining bits encode skips.</span>
+                native.<a class="code-ref" href="../../../../module-native.html#native.copy" title="Move size bytes from source offset from to destination offset to, including overlapping ranges." tabindex="-1"><span class="tok-keyword">copy</span></a>(packet,slot,hex<span class="tok-string">&quot;10fe&quot;</span>,<span class="tok-number">0</span>,<span class="tok-number">2</span>);
+                native.<a class="code-ref" href="../../../../module-native.html#native.fill_u8" title="Repeat the low byte of value for count bytes starting at offset." tabindex="-1"><span class="tok-method">fill_u8</span></a>(packet,slot+<span class="tok-number">2</span>,<span class="tok-number">5</span>,<span class="tok-number">255</span>);
+                end = slot + <span class="tok-number">7</span>;
+            } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> attempt == <span class="tok-number">7</span> {
+                <span class="tok-comment">// All 32 states assigned to just one symbol.</span>
+                native.<a class="code-ref" href="../../../../module-native.html#native.copy" title="Move size bytes from source offset from to destination offset to, including overlapping ranges." tabindex="-1"><span class="tok-keyword">copy</span></a>(packet,slot,hex<span class="tok-string">&quot;f003&quot;</span>,<span class="tok-number">0</span>,<span class="tok-number">2</span>);
+                end = slot + <span class="tok-number">2</span>;
+            } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> attempt == <span class="tok-number">8</span> {
+                <span class="tok-comment">// Exactly 35, 31 or 52 skips. The last symbol is zero,</span>
+                <span class="tok-comment">// so no symbol remains for the outstanding 32 states.</span>
+                <span class="tok-keyword">if</span> kind == <span class="tok-number">0</span> {
+                    native.<a class="code-ref" href="../../../../module-native.html#native.copy" title="Move size bytes from source offset from to destination offset to, including overlapping ranges." tabindex="-1"><span class="tok-keyword">copy</span></a>(packet,slot,hex<span class="tok-string">&quot;10feff7f01&quot;</span>,<span class="tok-number">0</span>,<span class="tok-number">5</span>);
+                    end = slot + <span class="tok-number">5</span>;
+                } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> kind == <span class="tok-number">1</span> {
+                    native.<a class="code-ref" href="../../../../module-native.html#native.copy" title="Move size bytes from source offset from to destination offset to, including overlapping ranges." tabindex="-1"><span class="tok-keyword">copy</span></a>(packet,slot,hex<span class="tok-string">&quot;10feff3f&quot;</span>,<span class="tok-number">0</span>,<span class="tok-number">4</span>);
+                    end = slot + <span class="tok-number">4</span>;
+                } <span class="tok-keyword">else</span> {
+                    native.<a class="code-ref" href="../../../../module-native.html#native.copy" title="Move size bytes from source offset from to destination offset to, including overlapping ranges." tabindex="-1"><span class="tok-keyword">copy</span></a>(packet,slot,hex<span class="tok-string">&quot;10feffffff0f&quot;</span>,<span class="tok-number">0</span>,<span class="tok-number">6</span>);
+                    end = slot + <span class="tok-number">6</span>;
+                }
+            } <span class="tok-keyword">else</span> {
+                <span class="tok-comment">// Accuracy log one above the permitted maximum.</span>
+                native.<a class="code-ref" href="../../../../module-native.html#native.put_u8" title="Store the low eight bits of an unsigned integer in one byte." tabindex="-1"><span class="tok-method">put_u8</span></a>(packet,slot,<span class="tok-keyword">if</span> kind == <span class="tok-number">1</span> { <span class="tok-number">4</span> } <span class="tok-keyword">else</span> { <span class="tok-number">5</span> });
+            }
+        }
+        <span class="tok-method">_zs_sequence_header</span>(packet,<span class="tok-number">6</span>,end,<span class="tok-number">true</span>);
+        <span class="tok-keyword">let</span> frame = native.<a class="code-ref" href="../../../../module-native.html#native.slice" title="Borrow a read-only window at a byte offset and size." tabindex="-1"><span class="tok-method">slice</span></a>(native.<a class="code-ref" href="../../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer." tabindex="-1"><span class="tok-method">view</span></a>(packet),<span class="tok-number">0</span>,end);
+        <span class="tok-keyword">if</span> <span class="tok-method">_zs_decode</span>(frame,arena,data,<span class="tok-number">false</span>) != <span class="tok-number">5</span> || !<span class="tok-method">_zs_guards</span>(arena) {
+            <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report,b<span class="tok-string">&quot;invalid sequence table or guard bytes&quot;</span>);
+        }
+    }
+    <span class="tok-number">0</span>
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../../index.html">Contents</a>
+<a href="../../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

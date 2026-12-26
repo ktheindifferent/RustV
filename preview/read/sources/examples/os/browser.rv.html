@@ -1,0 +1,368 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>examples/os/browser.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../site.css">
+<link rel="stylesheet" href="../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../index.html">Contents</a><a href="../../../reference.html">API</a>
+<a href="../../../../index.html#source/examples/os/browser.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../kernels.html#browse-a-disk-over-serial">← Boot a RustV kernel</a></div><h1 class="read-file">examples/os/browser.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-comment">// Build with browser.rvp, --serial and --ata. Both device callbacks</span>
+<span class="tok-comment">// share a packed state record, a line editor and a filesystem reader.</span>
+<span class="tok-keyword">use</span> native;
+
+<span class="tok-keyword">const</span> <span class="tok-type">MAP</span> = <span class="tok-number">1</span>;
+<span class="tok-keyword">const</span> <span class="tok-type">SELECT</span> = <span class="tok-number">2</span>;
+<span class="tok-keyword">const</span> <span class="tok-type">SHOW</span> = <span class="tok-number">3</span>;
+<span class="tok-keyword">const</span> <span class="tok-type">CHECK</span> = <span class="tok-number">4</span>;
+<span class="tok-keyword">const</span> <span class="tok-type">STAT</span> = <span class="tok-number">5</span>;
+<span class="tok-keyword">const</span> <span class="tok-type">LIST</span> = <span class="tok-number">6</span>;
+<span class="tok-keyword">const</span> <span class="tok-type">PRIMARY</span> = <span class="tok-number">7</span>;
+<span class="tok-keyword">const</span> <span class="tok-type">STORE</span> = <span class="tok-number">1280</span>;
+
+<span class="tok-keyword">fn</span> <span class="tok-method">stop</span>(native.<span class="tok-type">Writer</span> w, <span class="tok-type">int</span> code) -&gt; native.<span class="tok-type">IoReply</span> {
+    native.<a class="code-ref" href="../../../module-native.html#native.io_serial" title="Use a native.SerialReply to transmit a message and wait for a byte, request another callback for more output or stop."><span class="tok-method">io_serial</span></a>(native.<a class="code-ref" href="../../../module-native.html#native.serial_exit" title="Send the final prefix, drain transmission and stop with a status between 0 and 127."><span class="tok-method">serial_exit</span></a>(w,code))
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">prompt</span>(native.<span class="tok-type">Buffer</span> work, <span class="tok-keyword">mut</span> <span class="tok-type">Browser</span> state, native.<span class="tok-type">Buffer</span> out,
+    <span class="tok-keyword">mut</span> native.<span class="tok-type">Writer</span> w, native.<span class="tok-type">View</span> message) -&gt; native.<span class="tok-type">IoReply</span> {
+    state.job = <span class="tok-number">0</span>;
+    <span class="tok-keyword">if</span> !<span class="tok-method">write_Browser</span>(work,<span class="tok-number">0</span>,state) { <span class="tok-keyword">return</span> <span class="tok-method">stop</span>(w,<span class="tok-number">11</span>); }
+    w = native.<a class="code-ref" href="../../../module-native.html#native.write_bytes" title="Append a complete view."><span class="tok-method">write_bytes</span></a>(out,w,message);
+    native.<a class="code-ref" href="../../../module-native.html#native.io_serial" title="Use a native.SerialReply to transmit a message and wait for a byte, request another callback for more output or stop." tabindex="-1"><span class="tok-method">io_serial</span></a>(native.<a class="code-ref" href="../../../module-native.html#native.serial_wait" title="Send the written prefix and wait for input."><span class="tok-method">serial_wait</span></a>(native.<a class="code-ref" href="../../../module-native.html#native.write_bytes" title="Append a complete view." tabindex="-1"><span class="tok-method">write_bytes</span></a>(out,w,b<span class="tok-string">&quot;\r\ndisk&gt; &quot;</span>)))
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">fault</span>(native.<span class="tok-type">Buffer</span> work, <span class="tok-type">Browser</span> state, native.<span class="tok-type">Buffer</span> out, native.<span class="tok-type">Writer</span> w,
+    native.<span class="tok-type">View</span> kind, <span class="tok-type">int</span> code) -&gt; native.<span class="tok-type">IoReply</span> {
+    <span class="tok-keyword">let</span> label = native.<a class="code-ref" href="../../../module-native.html#native.write_bytes" title="Append a complete view." tabindex="-1"><span class="tok-method">write_bytes</span></a>(out,w,kind);
+    <span class="tok-method">prompt</span>(work,state,out,native.<a class="code-ref" href="../../../module-native.html#native.write_number" title="Write an unsigned integer in base 2 through 36 with lowercase digits."><span class="tok-method">write_number</span></a>(out,label,code,<span class="tok-number">10</span>,<span class="tok-number">1</span>),b<span class="tok-string">&quot;&quot;</span>)
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">request</span>(native.<span class="tok-type">Buffer</span> work, <span class="tok-type">Browser</span> state, native.<span class="tok-type">Writer</span> w, <span class="tok-type">int</span> lba) -&gt; native.<span class="tok-type">IoReply</span> {
+    <span class="tok-keyword">if</span> !<span class="tok-method">write_Browser</span>(work,<span class="tok-number">0</span>,state) { <span class="tok-keyword">return</span> <span class="tok-method">stop</span>(w,<span class="tok-number">12</span>); }
+    native.<a class="code-ref" href="../../../module-native.html#native.io_read" title="Transmit the writer&#39;s bytes, then request one absolute LBA."><span class="tok-method">io_read</span></a>(w,lba)
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">storage</span>(native.<span class="tok-type">Buffer</span> work) -&gt; native.<span class="tok-type">Buffer</span> {
+    native.<a class="code-ref" href="../../../module-native.html#native.region" title="Borrow a writable window inside a buffer."><span class="tok-method">region</span></a>(work,<span class="tok-type">STORE</span>,native.<a class="code-ref" href="../../../module-native.html#native.capacity" title="Return the writable byte count of a buffer."><span class="tok-method">capacity</span></a>(work)-<span class="tok-type">STORE</span>)
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">describe</span>(native.<span class="tok-type">Buffer</span> work, <span class="tok-type">Browser</span> state, native.<span class="tok-type">Buffer</span> out,
+    <span class="tok-keyword">mut</span> native.<span class="tok-type">Writer</span> w) -&gt; native.<span class="tok-type">IoReply</span> {
+    <span class="tok-keyword">if</span> state.blocks == <span class="tok-number">0</span> { <span class="tok-keyword">return</span> <span class="tok-method">prompt</span>(work,state,out,w,b<span class="tok-string">&quot;No readable disk&quot;</span>); }
+    <span class="tok-keyword">if</span> state.slot == <span class="tok-number">0</span> { w = native.<a class="code-ref" href="../../../module-native.html#native.write_bytes" title="Append a complete view." tabindex="-1"><span class="tok-method">write_bytes</span></a>(out,w,b<span class="tok-string">&quot;Raw volume&quot;</span>); }
+    <span class="tok-keyword">else</span> {
+        <span class="tok-keyword">if</span> state.legacy == <span class="tok-number">1</span> { w = native.<a class="code-ref" href="../../../module-native.html#native.write_bytes" title="Append a complete view." tabindex="-1"><span class="tok-method">write_bytes</span></a>(out,w,b<span class="tok-string">&quot;MBR slot &quot;</span>); }
+        <span class="tok-keyword">else</span> { w = native.<a class="code-ref" href="../../../module-native.html#native.write_bytes" title="Append a complete view." tabindex="-1"><span class="tok-method">write_bytes</span></a>(out,w,b<span class="tok-string">&quot;GPT slot &quot;</span>); }
+        w = native.<a class="code-ref" href="../../../module-native.html#native.write_number" title="Write an unsigned integer in base 2 through 36 with lowercase digits." tabindex="-1"><span class="tok-method">write_number</span></a>(out,w,state.slot,<span class="tok-number">10</span>,<span class="tok-number">1</span>);
+    }
+    w = native.<a class="code-ref" href="../../../module-native.html#native.write_bytes" title="Append a complete view." tabindex="-1"><span class="tok-method">write_bytes</span></a>(out,w,b<span class="tok-string">&quot;   LBA &quot;</span>);
+    w = native.<a class="code-ref" href="../../../module-native.html#native.write_number" title="Write an unsigned integer in base 2 through 36 with lowercase digits." tabindex="-1"><span class="tok-method">write_number</span></a>(out,w,state.first,<span class="tok-number">10</span>,<span class="tok-number">1</span>);
+    w = native.<a class="code-ref" href="../../../module-native.html#native.write_bytes" title="Append a complete view." tabindex="-1"><span class="tok-method">write_bytes</span></a>(out,w,b<span class="tok-string">&quot;   sectors &quot;</span>);
+    w = native.<a class="code-ref" href="../../../module-native.html#native.write_number" title="Write an unsigned integer in base 2 through 36 with lowercase digits." tabindex="-1"><span class="tok-method">write_number</span></a>(out,w,state.blocks,<span class="tok-number">10</span>,<span class="tok-number">1</span>);
+    w = native.<a class="code-ref" href="../../../module-native.html#native.write_bytes" title="Append a complete view." tabindex="-1"><span class="tok-method">write_bytes</span></a>(out,w,b<span class="tok-string">&quot;   reads &quot;</span>);
+    w = native.<a class="code-ref" href="../../../module-native.html#native.write_number" title="Write an unsigned integer in base 2 through 36 with lowercase digits." tabindex="-1"><span class="tok-method">write_number</span></a>(out,w,state.reads,<span class="tok-number">10</span>,<span class="tok-number">1</span>);
+    <span class="tok-method">prompt</span>(work,state,out,w,b<span class="tok-string">&quot;&quot;</span>)
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">pad</span>(native.<span class="tok-type">Buffer</span> out, <span class="tok-keyword">mut</span> native.<span class="tok-type">Writer</span> w, <span class="tok-type">int</span> column) -&gt; native.<span class="tok-type">Writer</span> {
+    <span class="tok-keyword">while</span> !w.failed &amp;&amp; w.size &lt; column { w = native.<a class="code-ref" href="../../../module-native.html#native.write_byte" title="Append one value from 0 through 255."><span class="tok-method">write_byte</span></a>(out,w,<span class="tok-number">32</span>); }
+    w
+}
+
+<span class="tok-comment">// Read all four primary slots from LBA zero. A bad or missing slot</span>
+<span class="tok-comment">// leaves the current volume selected. Containers are never FAT volumes.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">primary</span>(native.<span class="tok-type">Buffer</span> work, <span class="tok-keyword">mut</span> <span class="tok-type">Browser</span> state, native.<span class="tok-type">Buffer</span> out, <span class="tok-keyword">mut</span> native.<span class="tok-type">Writer</span> w,
+    native.<span class="tok-type">AtaEvent</span> disk, native.<span class="tok-type">View</span> sector) -&gt; native.<span class="tok-type">IoReply</span> {
+    <span class="tok-keyword">let</span> <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option."><span class="tok-method">some</span></a>(drive) = disk.drive <span class="tok-keyword">else</span> { <span class="tok-keyword">return</span> <span class="tok-method">stop</span>(w,<span class="tok-number">17</span>); };
+    <span class="tok-keyword">let</span> <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(table) = native.<a class="code-ref" href="../../../module-native.html#native.mbr_table" title="Check the signature and all four primary slots."><span class="tok-method">mbr_table</span></a>(sector,drive.sectors)
+        <span class="tok-keyword">else</span> { <span class="tok-keyword">return</span> <span class="tok-method">prompt</span>(work,state,out,w,b<span class="tok-string">&quot;Invalid MBR&quot;</span>); };
+    <span class="tok-keyword">if</span> table.protective {
+        <span class="tok-keyword">return</span> <span class="tok-method">prompt</span>(work,state,out,w,b<span class="tok-string">&quot;Protective MBR   use map for GPT partitions&quot;</span>);
+    }
+    <span class="tok-keyword">if</span> state.target != <span class="tok-number">0</span> {
+        <span class="tok-keyword">let</span> <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(entry) = native.<a class="code-ref" href="../../../module-native.html#native.mbr_entry" title="Return an occupied slot after checking the full sector."><span class="tok-method">mbr_entry</span></a>(sector,drive.sectors,state.target)
+            <span class="tok-keyword">else</span> { <span class="tok-keyword">return</span> <span class="tok-method">prompt</span>(work,state,out,w,b<span class="tok-string">&quot;No such MBR slot&quot;</span>); };
+        <span class="tok-keyword">if</span> entry.kind == <span class="tok-number">0xee</span> { <span class="tok-keyword">return</span> <span class="tok-method">prompt</span>(work,state,out,w,b<span class="tok-string">&quot;Protective entry&quot;</span>); }
+        <span class="tok-keyword">if</span> entry.kind == <span class="tok-number">5</span> || entry.kind == <span class="tok-number">0x0f</span> || entry.kind == <span class="tok-number">0x85</span> {
+            <span class="tok-keyword">return</span> <span class="tok-method">prompt</span>(work,state,out,w,b<span class="tok-string">&quot;Extended partition&quot;</span>);
+        }
+        state.legacy = <span class="tok-number">1</span>;
+        state.slot = entry.slot;
+        state.first = entry.start;
+        state.blocks = entry.sectors;
+        <span class="tok-keyword">return</span> <span class="tok-method">describe</span>(work,state,out,w);
+    }
+    w = native.<a class="code-ref" href="../../../module-native.html#native.write_bytes" title="Append a complete view." tabindex="-1"><span class="tok-method">write_bytes</span></a>(out,w,b<span class="tok-string">&quot;Slot   First LBA         Sectors           Type\r\n&quot;</span>);
+    <span class="tok-keyword">for</span> slot <span class="tok-keyword">in</span> <span class="tok-number">1</span>..<span class="tok-number">5</span> {
+        <span class="tok-keyword">let</span> <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(entry) = native.<a class="code-ref" href="../../../module-native.html#native.mbr_entry" title="Return an occupied slot after checking the full sector." tabindex="-1"><span class="tok-method">mbr_entry</span></a>(sector,drive.sectors,slot) <span class="tok-keyword">else</span> { <span class="tok-keyword">continue</span>; };
+        <span class="tok-keyword">let</span> begin = w.size;
+        w = native.<a class="code-ref" href="../../../module-native.html#native.write_number" title="Write an unsigned integer in base 2 through 36 with lowercase digits." tabindex="-1"><span class="tok-method">write_number</span></a>(out,w,slot,<span class="tok-number">10</span>,<span class="tok-number">1</span>);
+        w = native.<a class="code-ref" href="../../../module-native.html#native.write_number" title="Write an unsigned integer in base 2 through 36 with lowercase digits." tabindex="-1"><span class="tok-method">write_number</span></a>(out,<span class="tok-method">pad</span>(out,w,begin+<span class="tok-number">7</span>),entry.start,<span class="tok-number">10</span>,<span class="tok-number">1</span>);
+        w = native.<a class="code-ref" href="../../../module-native.html#native.write_number" title="Write an unsigned integer in base 2 through 36 with lowercase digits." tabindex="-1"><span class="tok-method">write_number</span></a>(out,<span class="tok-method">pad</span>(out,w,begin+<span class="tok-number">25</span>),entry.sectors,<span class="tok-number">10</span>,<span class="tok-number">1</span>);
+        w = native.<a class="code-ref" href="../../../module-native.html#native.write_number" title="Write an unsigned integer in base 2 through 36 with lowercase digits." tabindex="-1"><span class="tok-method">write_number</span></a>(out,<span class="tok-method">pad</span>(out,w,begin+<span class="tok-number">43</span>),entry.kind,<span class="tok-number">16</span>,<span class="tok-number">2</span>);
+        <span class="tok-keyword">if</span> entry.active { w = native.<a class="code-ref" href="../../../module-native.html#native.write_bytes" title="Append a complete view." tabindex="-1"><span class="tok-method">write_bytes</span></a>(out,w,b<span class="tok-string">&quot;   active&quot;</span>); }
+        w = native.<a class="code-ref" href="../../../module-native.html#native.write_bytes" title="Append a complete view." tabindex="-1"><span class="tok-method">write_bytes</span></a>(out,w,b<span class="tok-string">&quot;\r\n&quot;</span>);
+    }
+    <span class="tok-method">prompt</span>(work,state,out,w,b<span class="tok-string">&quot;End of MBR&quot;</span>)
+}
+
+<span class="tok-comment">// Keep the old selection until both GPT copies have been checked and</span>
+<span class="tok-comment">// the requested slot is known to exist. A listing can span many packets.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">partitions</span>(native.<span class="tok-type">Buffer</span> work, <span class="tok-keyword">mut</span> <span class="tok-type">Browser</span> state, native.<span class="tok-type">Buffer</span> out,
+    <span class="tok-keyword">mut</span> native.<span class="tok-type">Writer</span> w) -&gt; native.<span class="tok-type">IoReply</span> {
+    <span class="tok-keyword">let</span> reader = native.<a class="code-ref" href="../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer."><span class="tok-method">view</span></a>(<span class="tok-method">storage</span>(work));
+    <span class="tok-keyword">let</span> <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(table) = native.<a class="code-ref" href="../../../module-native.html#native.gpt_disk" title="Return the geometry and copy status from a completed reader."><span class="tok-method">gpt_disk</span></a>(reader) <span class="tok-keyword">else</span> { <span class="tok-keyword">return</span> <span class="tok-method">stop</span>(w,<span class="tok-number">13</span>); };
+    <span class="tok-keyword">if</span> state.job == <span class="tok-type">SELECT</span> {
+        <span class="tok-keyword">let</span> <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(entry) = native.<a class="code-ref" href="../../../module-native.html#native.gpt_entry" title="Look up a slot from 1 through disk.slots."><span class="tok-method">gpt_entry</span></a>(reader,table,state.target)
+            <span class="tok-keyword">else</span> { <span class="tok-keyword">return</span> <span class="tok-method">prompt</span>(work,state,out,w,b<span class="tok-string">&quot;No such GPT slot&quot;</span>); };
+        state.legacy = <span class="tok-number">0</span>;
+        state.slot = entry.slot;
+        state.first = entry.start;
+        state.blocks = entry.sectors;
+        <span class="tok-keyword">return</span> <span class="tok-method">describe</span>(work,state,out,w);
+    }
+    <span class="tok-keyword">if</span> state.row == <span class="tok-number">0</span> {
+        <span class="tok-keyword">if</span> !table.primary { w = native.<a class="code-ref" href="../../../module-native.html#native.write_bytes" title="Append a complete view." tabindex="-1"><span class="tok-method">write_bytes</span></a>(out,w,b<span class="tok-string">&quot;Using backup table\r\n&quot;</span>); }
+        <span class="tok-keyword">if</span> !table.backup { w = native.<a class="code-ref" href="../../../module-native.html#native.write_bytes" title="Append a complete view." tabindex="-1"><span class="tok-method">write_bytes</span></a>(out,w,b<span class="tok-string">&quot;Damaged backup table\r\n&quot;</span>); }
+        w = native.<a class="code-ref" href="../../../module-native.html#native.write_bytes" title="Append a complete view." tabindex="-1"><span class="tok-method">write_bytes</span></a>(out,w,b<span class="tok-string">&quot;Slot   First LBA         Sectors           Name\r\n&quot;</span>);
+    }
+    <span class="tok-keyword">let</span> scratch = native.<a class="code-ref" href="../../../module-native.html#native.region" title="Borrow a writable window inside a buffer." tabindex="-1"><span class="tok-method">region</span></a>(work,<span class="tok-method">size_Browser</span>(),<span class="tok-number">108</span>);
+    <span class="tok-keyword">while</span> state.row &lt; table.slots {
+        state.row += <span class="tok-number">1</span>;
+        <span class="tok-keyword">let</span> <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(e) = native.<a class="code-ref" href="../../../module-native.html#native.gpt_entry" title="Look up a slot from 1 through disk.slots." tabindex="-1"><span class="tok-method">gpt_entry</span></a>(reader,table,state.row) <span class="tok-keyword">else</span> { <span class="tok-keyword">continue</span>; };
+        <span class="tok-keyword">let</span> <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(n) = native.<a class="code-ref" href="../../../module-native.html#native.gpt_name" title="Write the UTF-8 name into a separate buffer and return its byte length, without a terminator."><span class="tok-method">gpt_name</span></a>(reader,e,scratch) <span class="tok-keyword">else</span> { <span class="tok-keyword">return</span> <span class="tok-method">stop</span>(w,<span class="tok-number">14</span>); };
+        <span class="tok-keyword">let</span> begin = w.size;
+        w = native.<a class="code-ref" href="../../../module-native.html#native.write_number" title="Write an unsigned integer in base 2 through 36 with lowercase digits." tabindex="-1"><span class="tok-method">write_number</span></a>(out,w,e.slot,<span class="tok-number">10</span>,<span class="tok-number">1</span>);
+        w = native.<a class="code-ref" href="../../../module-native.html#native.write_number" title="Write an unsigned integer in base 2 through 36 with lowercase digits." tabindex="-1"><span class="tok-method">write_number</span></a>(out,<span class="tok-method">pad</span>(out,w,begin+<span class="tok-number">7</span>),e.start,<span class="tok-number">10</span>,<span class="tok-number">1</span>);
+        w = native.<a class="code-ref" href="../../../module-native.html#native.write_number" title="Write an unsigned integer in base 2 through 36 with lowercase digits." tabindex="-1"><span class="tok-method">write_number</span></a>(out,<span class="tok-method">pad</span>(out,w,begin+<span class="tok-number">25</span>),e.sectors,<span class="tok-number">10</span>,<span class="tok-number">1</span>);
+        w = <span class="tok-method">pad</span>(out,w,begin+<span class="tok-number">43</span>);
+        w = native.<a class="code-ref" href="../../../module-native.html#native.write_escaped" title="Append printable ASCII unchanged."><span class="tok-method">write_escaped</span></a>(out,w,native.<a class="code-ref" href="../../../module-native.html#native.slice" title="Borrow a read-only window at a byte offset and size."><span class="tok-method">slice</span></a>(native.<a class="code-ref" href="../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer." tabindex="-1"><span class="tok-method">view</span></a>(scratch),<span class="tok-number">0</span>,n),<span class="tok-number">false</span>);
+        w = native.<a class="code-ref" href="../../../module-native.html#native.write_bytes" title="Append a complete view." tabindex="-1"><span class="tok-method">write_bytes</span></a>(out,w,b<span class="tok-string">&quot;\r\n&quot;</span>);
+        <span class="tok-keyword">if</span> w.size &gt;= <span class="tok-number">3400</span> &amp;&amp; state.row &lt; table.slots {
+            <span class="tok-keyword">if</span> !<span class="tok-method">write_Browser</span>(work,<span class="tok-number">0</span>,state) { <span class="tok-keyword">return</span> <span class="tok-method">stop</span>(w,<span class="tok-number">15</span>); }
+            <span class="tok-keyword">return</span> native.<a class="code-ref" href="../../../module-native.html#native.io_serial" title="Use a native.SerialReply to transmit a message and wait for a byte, request another callback for more output or stop." tabindex="-1"><span class="tok-method">io_serial</span></a>(native.<a class="code-ref" href="../../../module-native.html#native.serial_more" title="Send a nonempty prefix, then call back with more set."><span class="tok-method">serial_more</span></a>(w));
+        }
+    }
+    <span class="tok-method">prompt</span>(work,state,out,w,b<span class="tok-string">&quot;End of map&quot;</span>)
+}
+
+<span class="tok-comment">// Each visible name may need up to four bytes per input byte on a</span>
+<span class="tok-comment">// terminal. Leave room for the alias, line ending and final prompt.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">entries</span>(native.<span class="tok-type">Buffer</span> work, <span class="tok-type">Browser</span> state, native.<span class="tok-type">Buffer</span> out,
+    <span class="tok-keyword">mut</span> native.<span class="tok-type">Writer</span> w, <span class="tok-keyword">mut</span> native.<span class="tok-type">FatStep</span> step) -&gt; native.<span class="tok-type">IoReply</span> {
+    <span class="tok-keyword">let</span> reader = native.<a class="code-ref" href="../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer." tabindex="-1"><span class="tok-method">view</span></a>(<span class="tok-method">storage</span>(work));
+    <span class="tok-keyword">while</span> step.entry {
+        <span class="tok-keyword">let</span> <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(item) = native.<a class="code-ref" href="../../../module-native.html#native.fat_list_item" title="Read the pending entry when entry is true."><span class="tok-method">fat_list_item</span></a>(reader) <span class="tok-keyword">else</span> { <span class="tok-keyword">return</span> <span class="tok-method">stop</span>(w,<span class="tok-number">27</span>); };
+        <span class="tok-keyword">if</span> w.size+<span class="tok-number">64</span>+<span class="tok-number">4</span>*(item.name_size+item.alias_size) &gt; native.<a class="code-ref" href="../../../module-native.html#native.capacity" title="Return the writable byte count of a buffer." tabindex="-1"><span class="tok-method">capacity</span></a>(out) {
+            <span class="tok-keyword">if</span> w.size == <span class="tok-number">0</span> || !<span class="tok-method">write_Browser</span>(work,<span class="tok-number">0</span>,state) { <span class="tok-keyword">return</span> <span class="tok-method">stop</span>(w,<span class="tok-number">28</span>); }
+            <span class="tok-keyword">return</span> native.<a class="code-ref" href="../../../module-native.html#native.io_serial" title="Use a native.SerialReply to transmit a message and wait for a byte, request another callback for more output or stop." tabindex="-1"><span class="tok-method">io_serial</span></a>(native.<a class="code-ref" href="../../../module-native.html#native.serial_more" title="Send a nonempty prefix, then call back with more set." tabindex="-1"><span class="tok-method">serial_more</span></a>(w));
+        }
+        <span class="tok-keyword">let</span> begin = w.size;
+        <span class="tok-keyword">if</span> item.directory { w = native.<a class="code-ref" href="../../../module-native.html#native.write_bytes" title="Append a complete view." tabindex="-1"><span class="tok-method">write_bytes</span></a>(out,w,b<span class="tok-string">&quot;&lt;DIR&gt;&quot;</span>); }
+        <span class="tok-keyword">else</span> { w = native.<a class="code-ref" href="../../../module-native.html#native.write_number" title="Write an unsigned integer in base 2 through 36 with lowercase digits." tabindex="-1"><span class="tok-method">write_number</span></a>(out,w,item.size,<span class="tok-number">10</span>,<span class="tok-number">1</span>); }
+        <span class="tok-keyword">let</span> name = native.<a class="code-ref" href="../../../module-native.html#native.fat_list_name" title="Borrow the displayed UTF-8 name from the workspace until the next advance."><span class="tok-method">fat_list_name</span></a>(reader);
+        <span class="tok-keyword">let</span> alias = native.<a class="code-ref" href="../../../module-native.html#native.fat_list_alias" title="Borrow the short alias decoded from CP437 as UTF-8."><span class="tok-method">fat_list_alias</span></a>(reader);
+        w = native.<a class="code-ref" href="../../../module-native.html#native.write_escaped" title="Append printable ASCII unchanged." tabindex="-1"><span class="tok-method">write_escaped</span></a>(out,<span class="tok-method">pad</span>(out,w,begin+<span class="tok-number">13</span>),name,<span class="tok-number">false</span>);
+        <span class="tok-keyword">if</span> item.long_name &amp;&amp; !native.<a class="code-ref" href="../../../module-native.html#native.equal_ascii_case" title="Compare two equally long byte sequences, ignoring case for ASCII letters A through Z."><span class="tok-method">equal_ascii_case</span></a>(name,alias) {
+            w = native.<a class="code-ref" href="../../../module-native.html#native.write_escaped" title="Append printable ASCII unchanged." tabindex="-1"><span class="tok-method">write_escaped</span></a>(out,native.<a class="code-ref" href="../../../module-native.html#native.write_bytes" title="Append a complete view." tabindex="-1"><span class="tok-method">write_bytes</span></a>(out,w,b<span class="tok-string">&quot;   [&quot;</span>),alias,<span class="tok-number">false</span>);
+            w = native.<a class="code-ref" href="../../../module-native.html#native.write_byte" title="Append one value from 0 through 255." tabindex="-1"><span class="tok-method">write_byte</span></a>(out,w,<span class="tok-number">93</span>);
+        }
+        w = native.<a class="code-ref" href="../../../module-native.html#native.write_bytes" title="Append a complete view." tabindex="-1"><span class="tok-method">write_bytes</span></a>(out,w,b<span class="tok-string">&quot;\r\n&quot;</span>);
+        step = native.<a class="code-ref" href="../../../module-native.html#native.fat_list_advance" title="Consume one entry."><span class="tok-method">fat_list_advance</span></a>(<span class="tok-method">storage</span>(work));
+    }
+    <span class="tok-keyword">if</span> step.fault != <span class="tok-number">0</span> { <span class="tok-keyword">return</span> <span class="tok-method">fault</span>(work,state,out,w,b<span class="tok-string">&quot;FAT error &quot;</span>,step.fault); }
+    <span class="tok-keyword">if</span> step.done { <span class="tok-keyword">return</span> <span class="tok-method">prompt</span>(work,state,out,w,b<span class="tok-string">&quot;End of directory&quot;</span>); }
+    <span class="tok-method">request</span>(work,state,w,step.lba)
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">transfer</span>(native.<span class="tok-type">Buffer</span> work, <span class="tok-keyword">mut</span> <span class="tok-type">Browser</span> state, native.<span class="tok-type">Buffer</span> out, <span class="tok-keyword">mut</span> native.<span class="tok-type">Writer</span> w,
+    native.<span class="tok-type">AtaEvent</span> disk, native.<span class="tok-type">View</span> sector) -&gt; native.<span class="tok-type">IoReply</span> {
+    state.reads += <span class="tok-number">1</span>;
+    <span class="tok-keyword">if</span> disk.fault != <span class="tok-number">0</span> { <span class="tok-keyword">return</span> <span class="tok-method">fault</span>(work,state,out,w,b<span class="tok-string">&quot;Device error &quot;</span>,disk.fault); }
+    <span class="tok-keyword">if</span> state.job == <span class="tok-type">PRIMARY</span> { <span class="tok-keyword">return</span> <span class="tok-method">primary</span>(work,state,out,w,disk,sector); }
+    <span class="tok-keyword">if</span> state.job == <span class="tok-type">MAP</span> || state.job == <span class="tok-type">SELECT</span> {
+        <span class="tok-keyword">let</span> step = native.<a class="code-ref" href="../../../module-native.html#native.gpt_feed" title="Accept the requested sector and advance the state."><span class="tok-method">gpt_feed</span></a>(<span class="tok-method">storage</span>(work),disk.lba,sector);
+        <span class="tok-keyword">if</span> step.fault != <span class="tok-number">0</span> { <span class="tok-keyword">return</span> <span class="tok-method">fault</span>(work,state,out,w,b<span class="tok-string">&quot;GPT error &quot;</span>,step.fault); }
+        <span class="tok-keyword">if</span> step.done { <span class="tok-keyword">return</span> <span class="tok-method">partitions</span>(work,state,out,w); }
+        <span class="tok-keyword">return</span> <span class="tok-method">request</span>(work,state,w,step.lba);
+    }
+    <span class="tok-keyword">if</span> state.job &lt; <span class="tok-type">SHOW</span> || state.job &gt; <span class="tok-type">LIST</span> { <span class="tok-keyword">return</span> <span class="tok-method">stop</span>(w,<span class="tok-number">16</span>); }
+    <span class="tok-keyword">let</span> step = native.<a class="code-ref" href="../../../module-native.html#native.fat_stream_feed" title="Supply exactly the requested LBA and one whole logical sector."><span class="tok-method">fat_stream_feed</span></a>(<span class="tok-method">storage</span>(work),disk.lba,sector);
+    <span class="tok-keyword">if</span> state.job == <span class="tok-type">LIST</span> { <span class="tok-keyword">return</span> <span class="tok-method">entries</span>(work,state,out,w,step); }
+    <span class="tok-keyword">if</span> step.fault != <span class="tok-number">0</span> { <span class="tok-keyword">return</span> <span class="tok-method">fault</span>(work,state,out,w,b<span class="tok-string">&quot;FAT error &quot;</span>,step.fault); }
+    <span class="tok-keyword">if</span> step.length != <span class="tok-number">0</span> {
+        <span class="tok-keyword">if</span> step.output != state.received { <span class="tok-keyword">return</span> <span class="tok-method">stop</span>(w,<span class="tok-number">17</span>); }
+        <span class="tok-keyword">let</span> data = native.<a class="code-ref" href="../../../module-native.html#native.fat_stream_chunk" title="When a successful feed reports a nonzero length, borrow the indicated bytes from that same input sector."><span class="tok-method">fat_stream_chunk</span></a>(sector,step);
+        <span class="tok-keyword">if</span> state.job == <span class="tok-type">SHOW</span> { w = native.<a class="code-ref" href="../../../module-native.html#native.write_escaped" title="Append printable ASCII unchanged." tabindex="-1"><span class="tok-method">write_escaped</span></a>(out,w,data,<span class="tok-number">true</span>); }
+        <span class="tok-keyword">if</span> state.job == <span class="tok-type">CHECK</span> { state.crc = native.<a class="code-ref" href="../../../module-native.html#native.crc32_append" title="Continue from the low 32 bits of the previous CRC."><span class="tok-method">crc32_append</span></a>(state.crc,data); }
+        state.received += step.length;
+    }
+    <span class="tok-keyword">if</span> !step.done { <span class="tok-keyword">return</span> <span class="tok-method">request</span>(work,state,w,step.lba); }
+    <span class="tok-keyword">let</span> <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(file) = native.<a class="code-ref" href="../../../module-native.html#native.fat_stream_file" title="Return file metadata and the selected byte range once the entire read succeeds."><span class="tok-method">fat_stream_file</span></a>(native.<a class="code-ref" href="../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer." tabindex="-1"><span class="tok-method">view</span></a>(<span class="tok-method">storage</span>(work))) <span class="tok-keyword">else</span> { <span class="tok-keyword">return</span> <span class="tok-method">stop</span>(w,<span class="tok-number">18</span>); };
+    <span class="tok-keyword">if</span> file.length != state.received { <span class="tok-keyword">return</span> <span class="tok-method">stop</span>(w,<span class="tok-number">19</span>); }
+    <span class="tok-keyword">if</span> state.job == <span class="tok-type">CHECK</span> {
+        w = native.<a class="code-ref" href="../../../module-native.html#native.write_bytes" title="Append a complete view." tabindex="-1"><span class="tok-method">write_bytes</span></a>(out,w,b<span class="tok-string">&quot;CRC-32 &quot;</span>);
+        w = native.<a class="code-ref" href="../../../module-native.html#native.write_number" title="Write an unsigned integer in base 2 through 36 with lowercase digits." tabindex="-1"><span class="tok-method">write_number</span></a>(out,w,state.crc,<span class="tok-number">16</span>,<span class="tok-number">8</span>);
+    }
+    <span class="tok-keyword">if</span> state.job == <span class="tok-type">STAT</span> {
+        w = native.<a class="code-ref" href="../../../module-native.html#native.write_bytes" title="Append a complete view." tabindex="-1"><span class="tok-method">write_bytes</span></a>(out,w,b<span class="tok-string">&quot;FAT&quot;</span>);
+        w = native.<a class="code-ref" href="../../../module-native.html#native.write_number" title="Write an unsigned integer in base 2 through 36 with lowercase digits." tabindex="-1"><span class="tok-method">write_number</span></a>(out,w,file.bits,<span class="tok-number">10</span>,<span class="tok-number">1</span>);
+        w = native.<a class="code-ref" href="../../../module-native.html#native.write_bytes" title="Append a complete view." tabindex="-1"><span class="tok-method">write_bytes</span></a>(out,w,b<span class="tok-string">&quot;   bytes &quot;</span>);
+        w = native.<a class="code-ref" href="../../../module-native.html#native.write_number" title="Write an unsigned integer in base 2 through 36 with lowercase digits." tabindex="-1"><span class="tok-method">write_number</span></a>(out,w,file.size,<span class="tok-number">10</span>,<span class="tok-number">1</span>);
+        w = native.<a class="code-ref" href="../../../module-native.html#native.write_bytes" title="Append a complete view." tabindex="-1"><span class="tok-method">write_bytes</span></a>(out,w,b<span class="tok-string">&quot;   cluster &quot;</span>);
+        w = native.<a class="code-ref" href="../../../module-native.html#native.write_number" title="Write an unsigned integer in base 2 through 36 with lowercase digits." tabindex="-1"><span class="tok-method">write_number</span></a>(out,w,file.cluster,<span class="tok-number">10</span>,<span class="tok-number">1</span>);
+        w = native.<a class="code-ref" href="../../../module-native.html#native.write_bytes" title="Append a complete view." tabindex="-1"><span class="tok-method">write_bytes</span></a>(out,w,b<span class="tok-string">&quot;   attributes 0x&quot;</span>);
+        w = native.<a class="code-ref" href="../../../module-native.html#native.write_number" title="Write an unsigned integer in base 2 through 36 with lowercase digits." tabindex="-1"><span class="tok-method">write_number</span></a>(out,w,file.attributes,<span class="tok-number">16</span>,<span class="tok-number">2</span>);
+    }
+    <span class="tok-method">prompt</span>(work,state,out,w,b<span class="tok-string">&quot;&quot;</span>)
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">open_file</span>(native.<span class="tok-type">Buffer</span> work, <span class="tok-keyword">mut</span> <span class="tok-type">Browser</span> state, native.<span class="tok-type">Buffer</span> out, native.<span class="tok-type">Writer</span> w,
+    native.<span class="tok-type">View</span> verb, native.<span class="tok-type">View</span> args) -&gt; native.<span class="tok-type">IoReply</span> {
+    state.received = <span class="tok-number">0</span>;
+    state.crc = <span class="tok-number">0</span>;
+    state.job = <span class="tok-type">SHOW</span>;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> <span class="tok-type">path</span> = args;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> offset = <span class="tok-number">0</span>;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> count = ~<span class="tok-number">0</span>;
+    <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../module-native.html#native.equal" title="Compare two views for the same length and identical byte contents."><span class="tok-method">equal</span></a>(verb,b<span class="tok-string">&quot;read&quot;</span>) {
+        <span class="tok-keyword">let</span> rest = native.<a class="code-ref" href="../../../module-native.html#native.command_args" title="Skip the first word and any following spaces and tabs."><span class="tok-method">command_args</span></a>(args);
+        <span class="tok-keyword">let</span> <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(start) = native.<a class="code-ref" href="../../../module-native.html#native.parse_number" title="Read one or more ASCII digits in a base from 2 to 36."><span class="tok-method">parse_number</span></a>(native.<a class="code-ref" href="../../../module-native.html#native.command_word" title="Borrow the first word after any leading spaces or tabs."><span class="tok-method">command_word</span></a>(args),<span class="tok-number">10</span>)
+            <span class="tok-keyword">else</span> { <span class="tok-keyword">return</span> <span class="tok-method">prompt</span>(work,state,out,w,b<span class="tok-string">&quot;Expected byte offset&quot;</span>); };
+        <span class="tok-keyword">let</span> <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(length) = native.<a class="code-ref" href="../../../module-native.html#native.parse_number" title="Read one or more ASCII digits in a base from 2 to 36." tabindex="-1"><span class="tok-method">parse_number</span></a>(native.<a class="code-ref" href="../../../module-native.html#native.command_word" title="Borrow the first word after any leading spaces or tabs." tabindex="-1"><span class="tok-method">command_word</span></a>(rest),<span class="tok-number">10</span>)
+            <span class="tok-keyword">else</span> { <span class="tok-keyword">return</span> <span class="tok-method">prompt</span>(work,state,out,w,b<span class="tok-string">&quot;Expected byte count&quot;</span>); };
+        <span class="tok-keyword">if</span> start &gt; <span class="tok-number">0xffffffff</span> || length &gt; <span class="tok-number">0xffffffff</span> {
+            <span class="tok-keyword">return</span> <span class="tok-method">prompt</span>(work,state,out,w,b<span class="tok-string">&quot;Range exceeds FAT limits&quot;</span>);
+        }
+        offset = start;
+        count = length;
+        <span class="tok-type">path</span> = native.<a class="code-ref" href="../../../module-native.html#native.command_args" title="Skip the first word and any following spaces and tabs." tabindex="-1"><span class="tok-method">command_args</span></a>(rest);
+    } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../module-native.html#native.equal" title="Compare two views for the same length and identical byte contents." tabindex="-1"><span class="tok-method">equal</span></a>(verb,b<span class="tok-string">&quot;crc&quot;</span>) {
+        state.job = <span class="tok-type">CHECK</span>;
+    } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../module-native.html#native.equal" title="Compare two views for the same length and identical byte contents." tabindex="-1"><span class="tok-method">equal</span></a>(verb,b<span class="tok-string">&quot;stat&quot;</span>) {
+        state.job = <span class="tok-type">STAT</span>;
+        count = <span class="tok-number">0</span>;
+    } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> !native.<a class="code-ref" href="../../../module-native.html#native.equal" title="Compare two views for the same length and identical byte contents." tabindex="-1"><span class="tok-method">equal</span></a>(verb,b<span class="tok-string">&quot;cat&quot;</span>) { <span class="tok-keyword">return</span> <span class="tok-method">prompt</span>(work,state,out,w,b<span class="tok-string">&quot;Try help&quot;</span>); }
+    <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../module-native.html#native.length" title="Return the readable byte count of a view."><span class="tok-method">length</span></a>(<span class="tok-type">path</span>) == <span class="tok-number">0</span> { <span class="tok-keyword">return</span> <span class="tok-method">prompt</span>(work,state,out,w,b<span class="tok-string">&quot;Expected file path&quot;</span>); }
+    <span class="tok-keyword">let</span> step = native.<a class="code-ref" href="../../../module-native.html#native.fat_stream_begin" title="Start a read with caller storage, first LBA, sector count, sector size, path, byte offset and byte count."><span class="tok-method">fat_stream_begin</span></a>(<span class="tok-method">storage</span>(work),state.first,state.blocks,<span class="tok-number">512</span>,<span class="tok-type">path</span>,offset,count);
+    <span class="tok-keyword">if</span> step.fault != <span class="tok-number">0</span> { <span class="tok-keyword">return</span> <span class="tok-method">fault</span>(work,state,out,w,b<span class="tok-string">&quot;FAT error &quot;</span>,step.fault); }
+    <span class="tok-method">request</span>(work,state,w,step.lba)
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">execute</span>(native.<span class="tok-type">Buffer</span> work, <span class="tok-keyword">mut</span> <span class="tok-type">Browser</span> state, native.<span class="tok-type">Buffer</span> out, <span class="tok-keyword">mut</span> native.<span class="tok-type">Writer</span> w,
+    native.<span class="tok-type">View</span> line, native.<span class="tok-type">IoEvent</span> event) -&gt; native.<span class="tok-type">IoReply</span> {
+    <span class="tok-keyword">let</span> verb = native.<a class="code-ref" href="../../../module-native.html#native.command_word" title="Borrow the first word after any leading spaces or tabs." tabindex="-1"><span class="tok-method">command_word</span></a>(line);
+    <span class="tok-keyword">let</span> arg = native.<a class="code-ref" href="../../../module-native.html#native.command_args" title="Skip the first word and any following spaces and tabs." tabindex="-1"><span class="tok-method">command_args</span></a>(line);
+    <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../module-native.html#native.length" title="Return the readable byte count of a view." tabindex="-1"><span class="tok-method">length</span></a>(verb) == <span class="tok-number">0</span> { <span class="tok-keyword">return</span> <span class="tok-method">prompt</span>(work,state,out,w,b<span class="tok-string">&quot;&quot;</span>); }
+    <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../module-native.html#native.length" title="Return the readable byte count of a view." tabindex="-1"><span class="tok-method">length</span></a>(arg) != <span class="tok-number">0</span> &amp;&amp; (native.<a class="code-ref" href="../../../module-native.html#native.equal" title="Compare two views for the same length and identical byte contents." tabindex="-1"><span class="tok-method">equal</span></a>(verb,b<span class="tok-string">&quot;quit&quot;</span>) || native.<a class="code-ref" href="../../../module-native.html#native.equal" title="Compare two views for the same length and identical byte contents." tabindex="-1"><span class="tok-method">equal</span></a>(verb,b<span class="tok-string">&quot;help&quot;</span>) ||
+        native.<a class="code-ref" href="../../../module-native.html#native.equal" title="Compare two views for the same length and identical byte contents." tabindex="-1"><span class="tok-method">equal</span></a>(verb,b<span class="tok-string">&quot;info&quot;</span>) || native.<a class="code-ref" href="../../../module-native.html#native.equal" title="Compare two views for the same length and identical byte contents." tabindex="-1"><span class="tok-method">equal</span></a>(verb,b<span class="tok-string">&quot;map&quot;</span>) || native.<a class="code-ref" href="../../../module-native.html#native.equal" title="Compare two views for the same length and identical byte contents." tabindex="-1"><span class="tok-method">equal</span></a>(verb,b<span class="tok-string">&quot;mbr&quot;</span>)) {
+        <span class="tok-keyword">return</span> <span class="tok-method">prompt</span>(work,state,out,w,b<span class="tok-string">&quot;Unexpected argument&quot;</span>);
+    }
+    <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../module-native.html#native.equal" title="Compare two views for the same length and identical byte contents." tabindex="-1"><span class="tok-method">equal</span></a>(verb,b<span class="tok-string">&quot;help&quot;</span>) {
+        w = native.<a class="code-ref" href="../../../module-native.html#native.write_bytes" title="Append a complete view." tabindex="-1"><span class="tok-method">write_bytes</span></a>(out,w,b<span class="tok-string">&quot;info   map   use SLOT (0 for raw)   mbr   use mbr SLOT   quit\r\n&quot;</span>);
+        <span class="tok-keyword">return</span> <span class="tok-method">prompt</span>(work,state,out,w,b<span class="tok-string">&quot;ls [DIR]   stat FILE   cat FILE   crc FILE   read OFFSET COUNT FILE&quot;</span>);
+    }
+    <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../module-native.html#native.equal" title="Compare two views for the same length and identical byte contents." tabindex="-1"><span class="tok-method">equal</span></a>(verb,b<span class="tok-string">&quot;quit&quot;</span>) { <span class="tok-keyword">return</span> <span class="tok-method">stop</span>(native.<a class="code-ref" href="../../../module-native.html#native.write_bytes" title="Append a complete view." tabindex="-1"><span class="tok-method">write_bytes</span></a>(out,w,b<span class="tok-string">&quot;Stopped\r\n&quot;</span>),<span class="tok-number">0</span>); }
+    <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../module-native.html#native.equal" title="Compare two views for the same length and identical byte contents." tabindex="-1"><span class="tok-method">equal</span></a>(verb,b<span class="tok-string">&quot;info&quot;</span>) { <span class="tok-keyword">return</span> <span class="tok-method">describe</span>(work,state,out,w); }
+    <span class="tok-keyword">let</span> <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(drive) = event.drive <span class="tok-keyword">else</span> { <span class="tok-keyword">return</span> <span class="tok-method">prompt</span>(work,state,out,w,b<span class="tok-string">&quot;No readable disk&quot;</span>); };
+    <span class="tok-keyword">if</span> state.blocks == <span class="tok-number">0</span> || drive.logical != <span class="tok-number">512</span> { <span class="tok-keyword">return</span> <span class="tok-method">prompt</span>(work,state,out,w,b<span class="tok-string">&quot;No readable disk&quot;</span>); }
+    <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../module-native.html#native.equal" title="Compare two views for the same length and identical byte contents." tabindex="-1"><span class="tok-method">equal</span></a>(verb,b<span class="tok-string">&quot;mbr&quot;</span>) || (native.<a class="code-ref" href="../../../module-native.html#native.equal" title="Compare two views for the same length and identical byte contents." tabindex="-1"><span class="tok-method">equal</span></a>(verb,b<span class="tok-string">&quot;use&quot;</span>) &amp;&amp; native.<a class="code-ref" href="../../../module-native.html#native.equal" title="Compare two views for the same length and identical byte contents." tabindex="-1"><span class="tok-method">equal</span></a>(native.<a class="code-ref" href="../../../module-native.html#native.command_word" title="Borrow the first word after any leading spaces or tabs." tabindex="-1"><span class="tok-method">command_word</span></a>(arg),b<span class="tok-string">&quot;mbr&quot;</span>)) {
+        state.job = <span class="tok-type">PRIMARY</span>;
+        state.target = <span class="tok-number">0</span>;
+        <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../module-native.html#native.equal" title="Compare two views for the same length and identical byte contents." tabindex="-1"><span class="tok-method">equal</span></a>(verb,b<span class="tok-string">&quot;use&quot;</span>) {
+            <span class="tok-keyword">let</span> <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(slot) = native.<a class="code-ref" href="../../../module-native.html#native.parse_number" title="Read one or more ASCII digits in a base from 2 to 36." tabindex="-1"><span class="tok-method">parse_number</span></a>(native.<a class="code-ref" href="../../../module-native.html#native.command_args" title="Skip the first word and any following spaces and tabs." tabindex="-1"><span class="tok-method">command_args</span></a>(arg),<span class="tok-number">10</span>)
+                <span class="tok-keyword">else</span> { <span class="tok-keyword">return</span> <span class="tok-method">prompt</span>(work,state,out,w,b<span class="tok-string">&quot;Expected a decimal MBR slot&quot;</span>); };
+            <span class="tok-keyword">if</span> slot == <span class="tok-number">0</span> || slot &gt; <span class="tok-number">4</span> { <span class="tok-keyword">return</span> <span class="tok-method">prompt</span>(work,state,out,w,b<span class="tok-string">&quot;MBR slot out of range&quot;</span>); }
+            state.target = slot;
+        }
+        <span class="tok-keyword">return</span> <span class="tok-method">request</span>(work,state,w,<span class="tok-number">0</span>);
+    }
+    <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../module-native.html#native.equal" title="Compare two views for the same length and identical byte contents." tabindex="-1"><span class="tok-method">equal</span></a>(verb,b<span class="tok-string">&quot;map&quot;</span>) || native.<a class="code-ref" href="../../../module-native.html#native.equal" title="Compare two views for the same length and identical byte contents." tabindex="-1"><span class="tok-method">equal</span></a>(verb,b<span class="tok-string">&quot;use&quot;</span>) {
+        state.job = <span class="tok-type">MAP</span>;
+        state.row = <span class="tok-number">0</span>;
+        <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../module-native.html#native.equal" title="Compare two views for the same length and identical byte contents." tabindex="-1"><span class="tok-method">equal</span></a>(verb,b<span class="tok-string">&quot;use&quot;</span>) {
+            <span class="tok-keyword">let</span> <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(slot) = native.<a class="code-ref" href="../../../module-native.html#native.parse_number" title="Read one or more ASCII digits in a base from 2 to 36." tabindex="-1"><span class="tok-method">parse_number</span></a>(arg,<span class="tok-number">10</span>)
+                <span class="tok-keyword">else</span> { <span class="tok-keyword">return</span> <span class="tok-method">prompt</span>(work,state,out,w,b<span class="tok-string">&quot;Expected a decimal GPT slot&quot;</span>); };
+            <span class="tok-keyword">if</span> slot == <span class="tok-number">0</span> {
+                state.first = <span class="tok-number">0</span>;
+                state.slot = <span class="tok-number">0</span>;
+                state.legacy = <span class="tok-number">0</span>;
+                state.blocks = drive.sectors;
+                <span class="tok-keyword">return</span> <span class="tok-method">describe</span>(work,state,out,w);
+            }
+            <span class="tok-keyword">if</span> slot &gt; <span class="tok-number">4096</span> { <span class="tok-keyword">return</span> <span class="tok-method">prompt</span>(work,state,out,w,b<span class="tok-string">&quot;Slot out of range&quot;</span>); }
+            state.target = slot;
+            state.job = <span class="tok-type">SELECT</span>;
+        }
+        <span class="tok-keyword">let</span> step = native.<a class="code-ref" href="../../../module-native.html#native.gpt_begin" title="Start with the sector size and total sector count."><span class="tok-method">gpt_begin</span></a>(<span class="tok-method">storage</span>(work),<span class="tok-number">512</span>,drive.sectors);
+        <span class="tok-keyword">if</span> step.fault != <span class="tok-number">0</span> { <span class="tok-keyword">return</span> <span class="tok-method">fault</span>(work,state,out,w,b<span class="tok-string">&quot;GPT error &quot;</span>,step.fault); }
+        <span class="tok-keyword">return</span> <span class="tok-method">request</span>(work,state,w,step.lba);
+    }
+    <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../module-native.html#native.equal" title="Compare two views for the same length and identical byte contents." tabindex="-1"><span class="tok-method">equal</span></a>(verb,b<span class="tok-string">&quot;ls&quot;</span>) {
+        state.job = <span class="tok-type">LIST</span>;
+        <span class="tok-keyword">let</span> step = native.<a class="code-ref" href="../../../module-native.html#native.fat_list_begin" title="Begin a listing in the given storage, supplying the first LBA, sector count, logical sector size and path."><span class="tok-method">fat_list_begin</span></a>(<span class="tok-method">storage</span>(work),state.first,state.blocks,<span class="tok-number">512</span>,arg);
+        <span class="tok-keyword">return</span> <span class="tok-method">entries</span>(work,state,out,w,step);
+    }
+    <span class="tok-method">open_file</span>(work,state,out,w,verb,arg)
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">kernel</span>(native.<span class="tok-type">Buffer</span> video, native.<span class="tok-type">View</span> boot, native.<span class="tok-type">Buffer</span> work, native.<span class="tok-type">IoEvent</span> event,
+    native.<span class="tok-type">View</span> sector, native.<span class="tok-type">Buffer</span> out) -&gt; native.<span class="tok-type">IoReply</span> {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> w = native.<a class="code-ref" href="../../../module-native.html#native.writer" title="Create a cursor at offset zero."><span class="tok-method">writer</span></a>();
+    <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../module-native.html#native.capacity" title="Return the writable byte count of a buffer." tabindex="-1"><span class="tok-method">capacity</span></a>(work) &lt; <span class="tok-type">STORE</span>+<span class="tok-number">4096</span> || <span class="tok-method">size_Browser</span>()+<span class="tok-number">108</span> &gt; <span class="tok-number">160</span> { <span class="tok-keyword">return</span> <span class="tok-method">stop</span>(w,<span class="tok-number">20</span>); }
+    <span class="tok-keyword">let</span> editor = native.<a class="code-ref" href="../../../module-native.html#native.region" title="Borrow a writable window inside a buffer." tabindex="-1"><span class="tok-method">region</span></a>(work,<span class="tok-number">160</span>,<span class="tok-number">1048</span>);
+    <span class="tok-keyword">let</span> <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(state) = <span class="tok-method">read_Browser</span>(native.<a class="code-ref" href="../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer." tabindex="-1"><span class="tok-method">view</span></a>(work),<span class="tok-number">0</span>) <span class="tok-keyword">else</span> { <span class="tok-keyword">return</span> <span class="tok-method">stop</span>(w,<span class="tok-number">21</span>); };
+    <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(disk) = event.disk {
+        <span class="tok-keyword">if</span> disk.opened {
+            <span class="tok-keyword">if</span> !native.<a class="code-ref" href="../../../module-native.html#native.line_init" title="Initialize a 25 to 4,120 byte buffer."><span class="tok-method">line_init</span></a>(editor) { <span class="tok-keyword">return</span> <span class="tok-method">stop</span>(w,<span class="tok-number">22</span>); }
+            w = native.<a class="code-ref" href="../../../module-native.html#native.write_bytes" title="Append a complete view." tabindex="-1"><span class="tok-method">write_bytes</span></a>(out,w,b<span class="tok-string">&quot;\r\nRustV disk browser   /   read only\r\n&quot;</span>);
+            <span class="tok-keyword">if</span> disk.fault != <span class="tok-number">0</span> { <span class="tok-keyword">return</span> <span class="tok-method">fault</span>(work,state,out,w,b<span class="tok-string">&quot;Device error &quot;</span>,disk.fault); }
+            <span class="tok-keyword">let</span> <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(drive) = disk.drive <span class="tok-keyword">else</span> { <span class="tok-keyword">return</span> <span class="tok-method">stop</span>(w,<span class="tok-number">23</span>); };
+            <span class="tok-keyword">let</span> raw = <span class="tok-type">Browser</span>(<span class="tok-number">0</span>,drive.sectors,<span class="tok-number">0</span>,<span class="tok-number">0</span>,<span class="tok-number">0</span>,<span class="tok-number">0</span>,<span class="tok-number">0</span>,<span class="tok-number">0</span>,<span class="tok-number">0</span>,<span class="tok-number">0</span>);
+            <span class="tok-keyword">return</span> <span class="tok-method">prompt</span>(work,raw,out,w,b<span class="tok-string">&quot;Type help for commands&quot;</span>);
+        }
+        <span class="tok-keyword">return</span> <span class="tok-method">transfer</span>(work,state,out,w,disk,sector);
+    }
+    <span class="tok-keyword">let</span> <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(input) = event.serial <span class="tok-keyword">else</span> { <span class="tok-keyword">return</span> <span class="tok-method">stop</span>(w,<span class="tok-number">24</span>); };
+    <span class="tok-keyword">if</span> input.more {
+        <span class="tok-keyword">if</span> state.job == <span class="tok-type">MAP</span> { <span class="tok-keyword">return</span> <span class="tok-method">partitions</span>(work,state,out,w); }
+        <span class="tok-keyword">if</span> state.job == <span class="tok-type">LIST</span> {
+            <span class="tok-keyword">return</span> <span class="tok-method">entries</span>(work,state,out,w,native.<a class="code-ref" href="../../../module-native.html#native.fat_stream_next" title="Read the outstanding sector request, pending directory entry, terminal fault or completion from an unchanged buffer."><span class="tok-method">fat_stream_next</span></a>(native.<a class="code-ref" href="../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer." tabindex="-1"><span class="tok-method">view</span></a>(<span class="tok-method">storage</span>(work))));
+        }
+        <span class="tok-keyword">return</span> <span class="tok-method">stop</span>(w,<span class="tok-number">25</span>);
+    }
+    <span class="tok-keyword">if</span> input.errors != <span class="tok-number">0</span> {
+        <span class="tok-keyword">let</span> _ = native.<a class="code-ref" href="../../../module-native.html#native.line_step" title="Feed one byte from 0 through 255."><span class="tok-method">line_step</span></a>(editor,<span class="tok-number">0</span>);
+        <span class="tok-keyword">if</span> input.data == <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(<span class="tok-number">13</span>) || input.data == <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(<span class="tok-number">10</span>) { native.<a class="code-ref" href="../../../module-native.html#native.line_init" title="Initialize a 25 to 4,120 byte buffer." tabindex="-1"><span class="tok-method">line_init</span></a>(editor); }
+        <span class="tok-keyword">return</span> <span class="tok-method">prompt</span>(work,state,out,w,b<span class="tok-string">&quot;Serial input error&quot;</span>);
+    }
+    <span class="tok-keyword">let</span> <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(c) = input.data <span class="tok-keyword">else</span> { <span class="tok-keyword">return</span> native.<a class="code-ref" href="../../../module-native.html#native.io_serial" title="Use a native.SerialReply to transmit a message and wait for a byte, request another callback for more output or stop." tabindex="-1"><span class="tok-method">io_serial</span></a>(native.<a class="code-ref" href="../../../module-native.html#native.serial_wait" title="Send the written prefix and wait for input." tabindex="-1"><span class="tok-method">serial_wait</span></a>(w)); };
+    <span class="tok-keyword">let</span> <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(line) = native.<a class="code-ref" href="../../../module-native.html#native.line_step" title="Feed one byte from 0 through 255." tabindex="-1"><span class="tok-method">line_step</span></a>(editor,c) <span class="tok-keyword">else</span> { <span class="tok-keyword">return</span> <span class="tok-method">stop</span>(w,<span class="tok-number">26</span>); };
+    <span class="tok-keyword">if</span> line.complete {
+        w = native.<a class="code-ref" href="../../../module-native.html#native.write_bytes" title="Append a complete view." tabindex="-1"><span class="tok-method">write_bytes</span></a>(out,w,b<span class="tok-string">&quot;\r\n&quot;</span>);
+        <span class="tok-keyword">if</span> line.cancelled { <span class="tok-keyword">return</span> <span class="tok-method">prompt</span>(work,state,out,w,b<span class="tok-string">&quot;Cancelled&quot;</span>); }
+        <span class="tok-keyword">if</span> line.rejected { <span class="tok-keyword">return</span> <span class="tok-method">prompt</span>(work,state,out,w,b<span class="tok-string">&quot;Invalid or oversized line&quot;</span>); }
+        <span class="tok-keyword">return</span> <span class="tok-method">execute</span>(work,state,out,w,native.<a class="code-ref" href="../../../module-native.html#native.line_text" title="Borrow the current UTF-8 bytes up to the committed size."><span class="tok-method">line_text</span></a>(native.<a class="code-ref" href="../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer." tabindex="-1"><span class="tok-method">view</span></a>(editor)),event);
+    }
+    <span class="tok-keyword">if</span> !line.rejected &amp;&amp; c != <span class="tok-number">10</span> { w = native.<a class="code-ref" href="../../../module-native.html#native.line_redraw" title="Append the ANSI clear-line sequence, a trusted prompt and the full editor text."><span class="tok-method">line_redraw</span></a>(out,w,b<span class="tok-string">&quot;disk&gt; &quot;</span>,native.<a class="code-ref" href="../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer." tabindex="-1"><span class="tok-method">view</span></a>(editor)); }
+    native.<a class="code-ref" href="../../../module-native.html#native.io_serial" title="Use a native.SerialReply to transmit a message and wait for a byte, request another callback for more output or stop." tabindex="-1"><span class="tok-method">io_serial</span></a>(native.<a class="code-ref" href="../../../module-native.html#native.serial_wait" title="Send the written prefix and wait for input." tabindex="-1"><span class="tok-method">serial_wait</span></a>(w))
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../index.html">Contents</a>
+<a href="../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

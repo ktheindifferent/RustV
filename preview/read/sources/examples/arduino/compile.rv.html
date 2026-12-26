@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>examples/arduino/compile.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../site.css">
+<link rel="stylesheet" href="../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../index.html">Contents</a><a href="../../../reference.html">API</a>
+<a href="../../../../index.html#source/examples/arduino/compile.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../boards.html#build-and-check-a-board-file">← Arduino and firmware</a></div><h1 class="read-file">examples/arduino/compile.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-comment">// SDK command-line wrapper around the RustV AVR backend. This only</span>
+<span class="tok-comment">// publishes files. The program never opens a board or a serial port.</span>
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> arduino;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> firmware;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> <span class="tok-type">bytes</span> <span class="tok-keyword">as</span> buf;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> encoding;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> fs;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> io;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> <span class="tok-type">text</span>;
+
+<span class="tok-keyword">fn</span> <span class="tok-method">target</span>(<span class="tok-type">text</span> board) -&gt; <span class="tok-type">result</span>&lt;arduino.<span class="tok-type">Board</span>&gt; {
+    <span class="tok-keyword">match</span> board {
+        <span class="tok-string">&quot;uno&quot;</span> { <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>(arduino.<span class="tok-type">Board</span>::<span class="tok-type">Uno</span>) }
+        <span class="tok-string">&quot;nano&quot;</span> { <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(arduino.<span class="tok-type">Board</span>::<span class="tok-type">Nano</span>) }
+        <span class="tok-string">&quot;duemilanove168&quot;</span> { <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(arduino.<span class="tok-type">Board</span>::<span class="tok-type">Duemilanove168</span>) }
+        <span class="tok-string">&quot;mega2560&quot;</span> { <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(arduino.<span class="tok-type">Board</span>::<span class="tok-type">Mega2560</span>) }
+        _ { <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type."><span class="tok-method">err</span></a>(<span class="tok-string">&quot;expected uno, nano, duemilanove168 or mega2560&quot;</span>) }
+    }
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">main</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> files = <a class="code-ref" href="../../../module-core.html#args" title="Collect the program arguments after the executable name as a list of native paths."><span class="tok-method">args</span></a>();
+    <span class="tok-keyword">let</span> count = <a class="code-ref" href="../../../module-core.html#list_len" title="Count the elements of a list in constant time."><span class="tok-method">list_len</span></a>(files);
+    <span class="tok-keyword">let</span> usage = <span class="tok-string">&quot;usage: rustv-arduino BOARD [--settings] [--lib FILE.rv ...] PROGRAM.rv OUTPUT.hex|OUTPUT.bin&quot;</span>;
+    <span class="tok-keyword">if</span> count &lt; <span class="tok-number">3</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(usage); }
+    <span class="tok-keyword">let</span> board = <span class="tok-method">target</span>(<a class="code-ref" href="../../../module-core.html#path_text" title="Convert a native path to UTF-8 text."><span class="tok-method">path_text</span></a>(files[<span class="tok-number">0</span>])?)?;
+    <span class="tok-keyword">let</span> output = files[count-<span class="tok-number">1</span>];
+    <span class="tok-keyword">let</span> ext = <a class="code-ref" href="../../../module-core.html#option_ok_or" title="Turn a present option into a successful result, or use the given error for a missing value."><span class="tok-method">option_ok_or</span></a>(fs.<a class="code-ref" href="../../../module-fs.html#fs.extension" title="Return the part after the file name’s last extension separator, excluding the dot."><span class="tok-method">extension</span></a>(output), <span class="tok-string">&quot;use .hex or .bin&quot;</span>)?;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> sources = <a class="code-ref" href="../../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()."><span class="tok-type">list</span></a>&lt;<span class="tok-type">text</span>&gt;();
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> left = <span class="tok-number">131072</span>;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> settings = <span class="tok-number">false</span>;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> i = <span class="tok-number">1</span>;
+    <span class="tok-keyword">while</span> i &lt; count-<span class="tok-number">1</span> {
+        <span class="tok-keyword">if</span> <a class="code-ref" href="../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(sources) &gt;= <span class="tok-number">32</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;expected at most 32 board sources&quot;</span>); }
+        <span class="tok-keyword">let</span> code = <span class="tok-keyword">if</span> i &lt; count-<span class="tok-number">2</span> &amp;&amp; files[i] == <a class="code-ref" href="../../../module-core.html#path" title="Convert text to a native path without accessing the filesystem."><span class="tok-type">path</span></a>(<span class="tok-string">&quot;--settings&quot;</span>) {
+            <span class="tok-keyword">if</span> settings { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;duplicate --settings&quot;</span>); }
+            settings = <span class="tok-number">true</span>;
+            arduino.<a class="code-ref" href="../../../module-arduino.html#arduino.settings_source" title="Return RustV source for an EEPROM ring."><span class="tok-method">settings_source</span></a>()
+        } <span class="tok-keyword">else</span> {
+            <span class="tok-keyword">if</span> i &lt; count-<span class="tok-number">2</span> {
+                <span class="tok-keyword">if</span> files[i] != <a class="code-ref" href="../../../module-core.html#path" title="Convert text to a native path without accessing the filesystem." tabindex="-1"><span class="tok-type">path</span></a>(<span class="tok-string">&quot;--lib&quot;</span>) || i+<span class="tok-number">1</span> &gt;= count-<span class="tok-number">2</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(usage); }
+                i += <span class="tok-number">1</span>;
+            }
+            <span class="tok-keyword">if</span> fs.<a class="code-ref" href="../../../module-fs.html#fs.extension" title="Return the part after the file name’s last extension separator, excluding the dot." tabindex="-1"><span class="tok-method">extension</span></a>(files[i]) != <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option."><span class="tok-method">some</span></a>(<a class="code-ref" href="../../../module-core.html#path" title="Convert text to a native path without accessing the filesystem." tabindex="-1"><span class="tok-type">path</span></a>(<span class="tok-string">&quot;rv&quot;</span>)) { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;expected a .rv source file&quot;</span>); }
+            fs.<a class="code-ref" href="../../../module-fs.html#fs.read_text_bounded" title="Read a regular file up to maximum bytes and decode UTF-8."><span class="tok-method">read_text_bounded</span></a>(files[i], left)?
+        };
+        <span class="tok-keyword">let</span> size = <span class="tok-type">text</span>.<a class="code-ref" href="../../../module-text.html#text.byte_len" title="Return the size of the UTF-8 encoding in bytes."><span class="tok-method">byte_len</span></a>(code);
+        <span class="tok-keyword">if</span> size &gt; left { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;board source exceeds 128 KiB&quot;</span>); }
+        left -= size;
+        <a class="code-ref" href="../../../module-core.html#push" title="Add one element at the end of a mutable list."><span class="tok-method">push</span></a>(sources,code);
+        i += <span class="tok-number">1</span>;
+    }
+    <span class="tok-keyword">let</span> program = arduino.<a class="code-ref" href="../../../module-arduino.html#arduino.compile_sources" title="Pass the board and one to 32 source strings in declaration order."><span class="tok-method">compile_sources</span></a>(board, sources)?;
+    <span class="tok-keyword">let</span> data = <span class="tok-keyword">if</span> ext == <a class="code-ref" href="../../../module-core.html#path" title="Convert text to a native path without accessing the filesystem." tabindex="-1"><span class="tok-type">path</span></a>(<span class="tok-string">&quot;hex&quot;</span>) {
+        <span class="tok-keyword">let</span> <span class="tok-type">image</span> = firmware.<a class="code-ref" href="../../../module-firmware.html#firmware.image" title="Sort the regions, join adjacent ones and check that they do not overlap."><span class="tok-type">image</span></a>([firmware.<a class="code-ref" href="../../../module-firmware.html#firmware.Region" title="Combine a starting byte address and a nonempty payload."><span class="tok-type">Region</span></a>(<span class="tok-number">0</span>, program.flash)], <a class="code-ref" href="../../../module-core.html#none" title="Construct an empty option."><span class="tok-method">none</span></a>())?;
+        encoding.<a class="code-ref" href="../../../module-encoding.html#encoding.bytes" title="Encode a text value as a UTF-8 byte buffer."><span class="tok-type">bytes</span></a>(firmware.<a class="code-ref" href="../../../module-firmware.html#firmware.ihex" title="Choose from 1 to 255 payload bytes per record."><span class="tok-method">ihex</span></a>(<span class="tok-type">image</span>, <span class="tok-number">16</span>)?)
+    } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> ext == <a class="code-ref" href="../../../module-core.html#path" title="Convert text to a native path without accessing the filesystem." tabindex="-1"><span class="tok-type">path</span></a>(<span class="tok-string">&quot;bin&quot;</span>) {
+        program.flash
+    } <span class="tok-keyword">else</span> {
+        <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;expected .hex or .bin output&quot;</span>);
+    };
+    <span class="tok-keyword">let</span> file = io.<a class="code-ref" href="../../../module-io.html#io.stage" title="Create a temporary output file in the destination’s existing parent directory."><span class="tok-method">stage</span></a>(output)?;
+    io.<a class="code-ref" href="../../../module-io.html#io.write" title="Write the complete buffer to a writer."><span class="tok-method">write</span></a>(file, data)?;
+    io.<a class="code-ref" href="../../../module-io.html#io.commit" title="Flush and sync a staged file, replace its destination and close every copy of the writer."><span class="tok-method">commit</span></a>(file)?;
+    <span class="tok-keyword">let</span> part = arduino.<a class="code-ref" href="../../../module-arduino.html#arduino.profile" title="Select a classic 16 MHz AVR model."><span class="tok-method">profile</span></a>(board);
+    <a class="code-ref" href="../../../module-core.html#print" title="Write a line of text to standard output, adding a newline."><span class="tok-method">print</span></a>(<span class="tok-keyword">f</span><span class="tok-string">&quot;</span><span class="tok-keyword">{</span>part.chip<span class="tok-keyword">}</span><span class="tok-string">   flash </span><span class="tok-keyword">{</span>buf.<a class="code-ref" href="../../../module-bytes.html#bytes.len" title="Return the number of octets in the buffer."><span class="tok-method">len</span></a>(program.flash)<span class="tok-keyword">}</span><span class="tok-string">/</span><span class="tok-keyword">{</span>part.flash<span class="tok-keyword">}</span><span class="tok-string"> bytes&quot;</span>);
+    <a class="code-ref" href="../../../module-core.html#print" title="Write a line of text to standard output, adding a newline." tabindex="-1"><span class="tok-method">print</span></a>(<span class="tok-keyword">f</span><span class="tok-string">&quot;SRAM </span><span class="tok-keyword">{</span>program.static_ram<span class="tok-keyword">}</span><span class="tok-string"> static + </span><span class="tok-keyword">{</span>program.stack<span class="tok-keyword">}</span><span class="tok-string"> stack / </span><span class="tok-keyword">{</span>part.ram<span class="tok-keyword">}</span><span class="tok-string"> bytes&quot;</span>);
+    <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../index.html">Contents</a>
+<a href="../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

@@ -1,0 +1,1316 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>native/lantern.rs · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../site.css">
+<link rel="stylesheet" href="../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../index.html">Contents</a><a href="../../reference.html">API</a>
+<a href="../../../index.html#source/native/lantern.rs" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../lantern.html#open-a-window">← LanternEngine</a></div><h1 class="read-file">native/lantern.rs</h1><pre role="group" aria-label="Rust"><code tabindex="0" class="language-rust"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-comment">//! RustV SDK binding to LanternEngine. Portable Lantern records</span>
+<span class="tok-comment">//! and asset functions keep the same types in both SDK configurations.</span>
+#![<span class="tok-method">forbid</span>(unsafe_code)]
+#![<span class="tok-method">allow</span>(non_camel_case_types, clippy::too_many_arguments)]
+
+<span class="tok-keyword">use</span> lantern_engine::{<span class="tok-type">text</span>, <span class="tok-type">Audio</span>, <span class="tok-type">Color</span>, <span class="tok-type">Frame</span>, <span class="tok-type">FrameBlend</span>, <span class="tok-type">FrameCapture</span>, <span class="tok-type">Key</span>};
+#[<span class="tok-method">cfg</span>(<span class="tok-method">not</span>(target_arch = <span class="tok-string">&quot;wasm32&quot;</span>))]
+<span class="tok-keyword">use</span> lantern_engine::{<span class="tok-type">Engine</span>, <span class="tok-type">EngineConfig</span>, <span class="tok-type">EngineControl</span>, <span class="tok-type">Game</span>, <span class="tok-type">GraphicsBackendKind</span>, <span class="tok-type">Input</span>, <span class="tok-type">MouseButton</span>};
+#[<span class="tok-method">cfg</span>(<span class="tok-method">not</span>(target_arch = <span class="tok-string">&quot;wasm32&quot;</span>))]
+<span class="tok-keyword">pub</span> <span class="tok-keyword">use</span> rustv_lantern::*;
+#[<span class="tok-method">cfg</span>(target_arch = <span class="tok-string">&quot;wasm32&quot;</span>)]
+<span class="tok-keyword">pub</span> <span class="tok-keyword">use</span> crate::portable::*;
+<span class="tok-keyword">use</span> rustv_std::{<span class="tok-type">Image</span>, <span class="tok-type">RvList</span>};
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span>::{
+    future::<span class="tok-type">Future</span>,
+    sync::{<span class="tok-type">Arc</span>, <span class="tok-type">Mutex</span>, <span class="tok-type">MutexGuard</span>},
+};
+
+mod clips;
+mod effects;
+mod gamepad;
+mod light_pass;
+mod lighting;
+mod polygons;
+mod replay;
+mod replay_format;
+mod sprites;
+mod typeface;
+mod widgets;
+#[<span class="tok-method">cfg</span>(target_arch = <span class="tok-string">&quot;wasm32&quot;</span>)]
+#[<span class="tok-type">path</span> = <span class="tok-string">&quot;../web/game.rs&quot;</span>]
+<span class="tok-keyword">pub</span> mod web;
+#[<span class="tok-method">cfg</span>(target_arch = <span class="tok-string">&quot;wasm32&quot;</span>)]
+<span class="tok-keyword">pub</span> <span class="tok-keyword">use</span> web::rv_run;
+<span class="tok-keyword">pub</span> <span class="tok-keyword">use</span> effects::*;
+<span class="tok-keyword">pub</span> <span class="tok-keyword">use</span> gamepad::*;
+<span class="tok-keyword">pub</span> <span class="tok-keyword">use</span> lighting::*;
+<span class="tok-keyword">pub</span> <span class="tok-keyword">use</span> sprites::*;
+<span class="tok-keyword">pub</span> <span class="tok-keyword">use</span> typeface::*;
+<span class="tok-keyword">pub</span> <span class="tok-keyword">use</span> widgets::*;
+
+<span class="tok-comment">// The same first-party RustV modules are loaded by the browser interpreter.</span>
+<span class="tok-comment">// Their imports resolve to the engine and to this SDK&#39;s matched standard API.</span>
+#[<span class="tok-method">allow</span>(non_snake_case, unused_parens, unused_braces, unused_imports)]
+mod helpers {
+    <span class="tok-keyword">use</span> super <span class="tok-keyword">as</span> lantern;
+    <span class="tok-keyword">use</span> rustv_std::prelude::*;
+    #[<span class="tok-method">cfg</span>(target_arch = <span class="tok-string">&quot;wasm32&quot;</span>)]
+    <span class="tok-keyword">use</span> crate <span class="tok-keyword">as</span> rustv_modules;
+    include!(<span class="tok-string">&quot;../build/lantern_api.rs&quot;</span>);
+}
+<span class="tok-keyword">pub</span> <span class="tok-keyword">use</span> helpers::*;
+
+<span class="tok-keyword">const</span> <span class="tok-type">EDGE</span>: u64 = <span class="tok-number">8192</span>;
+<span class="tok-keyword">const</span> <span class="tok-type">PIXELS</span>: u64 = <span class="tok-number">16</span> * <span class="tok-number">1024</span> * <span class="tok-number">1024</span>;
+
+<span class="tok-keyword">fn</span> <span class="tok-method">dimensions</span>(width: u64, height: u64) -&gt; <span class="tok-type">Result</span>&lt;(usize, usize), <span class="tok-type">String</span>&gt; {
+    <span class="tok-keyword">if</span> !(<span class="tok-number">1</span>..=<span class="tok-type">EDGE</span>).<span class="tok-method">contains</span>(&amp;width) || !(<span class="tok-number">1</span>..=<span class="tok-type">EDGE</span>).<span class="tok-method">contains</span>(&amp;height) || width * height &gt; <span class="tok-type">PIXELS</span> {
+        <span class="tok-keyword">return</span> <span class="tok-type">Err</span>(format!(
+            <span class="tok-string">&quot;Lantern requires sides of 1..={EDGE} and at most {PIXELS} pixels&quot;</span>
+        ));
+    }
+    <span class="tok-type">Ok</span>((width <span class="tok-keyword">as</span> usize, height <span class="tok-keyword">as</span> usize))
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">coordinate</span>(value: <span class="tok-type">f32</span>) -&gt; <span class="tok-type">Result</span>&lt;i32, <span class="tok-type">String</span>&gt; {
+    <span class="tok-keyword">if</span> !(-<span class="tok-number">16384.0</span>..=<span class="tok-number">16384.0</span>).<span class="tok-method">contains</span>(&amp;value) {
+        <span class="tok-keyword">return</span> <span class="tok-type">Err</span>(<span class="tok-string">&quot;Lantern coordinates must be finite and within ±16384 pixels&quot;</span>.<span class="tok-method">into</span>());
+    }
+    <span class="tok-type">Ok</span>(value.<span class="tok-method">round</span>() <span class="tok-keyword">as</span> i32)
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">color</span>(rgb: u64) -&gt; <span class="tok-type">Color</span> {
+    <span class="tok-type">Color</span>::<span class="tok-method">rgb</span>((rgb &gt;&gt; <span class="tok-number">16</span>) <span class="tok-keyword">as</span> u8, (rgb &gt;&gt; <span class="tok-number">8</span>) <span class="tok-keyword">as</span> u8, rgb <span class="tok-keyword">as</span> u8)
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_rgb</span>(red: u64, green: u64, blue: u64) -&gt; u64 {
+    (red.<span class="tok-method">min</span>(<span class="tok-number">255</span>) &lt;&lt; <span class="tok-number">16</span>) | (green.<span class="tok-method">min</span>(<span class="tok-number">255</span>) &lt;&lt; <span class="tok-number">8</span>) | blue.<span class="tok-method">min</span>(<span class="tok-number">255</span>)
+}
+
+#[<span class="tok-method">derive</span>(<span class="tok-type">Clone</span>)]
+<span class="tok-keyword">pub</span> <span class="tok-keyword">struct</span> <span class="tok-method">rv_Frame</span>(<span class="tok-type">Arc</span>&lt;<span class="tok-type">Mutex</span>&lt;<span class="tok-type">Frame</span>&gt;&gt;);
+
+<span class="tok-keyword">impl</span> rv_Frame {
+    <span class="tok-comment">// Only a successful drawing operation changes the selected canvas.</span>
+    <span class="tok-comment">// Remember the first empty frame as a fallback for a blank picture.</span>
+    <span class="tok-keyword">fn</span> <span class="tok-method">select</span>(&amp;<span class="tok-keyword">self</span>, drawn: <span class="tok-type">bool</span>) {
+        #[<span class="tok-method">cfg</span>(<span class="tok-method">not</span>(target_arch = <span class="tok-string">&quot;wasm32&quot;</span>))]
+        still::<span class="tok-method">remember</span>(<span class="tok-keyword">self</span>, drawn);
+        #[<span class="tok-method">cfg</span>(target_arch = <span class="tok-string">&quot;wasm32&quot;</span>)]
+        web::<span class="tok-method">remember</span>(<span class="tok-keyword">self</span>, drawn);
+    }
+
+    <span class="tok-keyword">fn</span> <span class="tok-method">lock</span>(&amp;<span class="tok-keyword">self</span>) -&gt; <span class="tok-type">MutexGuard</span>&lt;&#39;_, <span class="tok-type">Frame</span>&gt; {
+        <span class="tok-keyword">self</span>.<span class="tok-number">0</span>.<span class="tok-method">lock</span>().<span class="tok-method">unwrap_or_else</span>(|err| err.<span class="tok-method">into_inner</span>())
+    }
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_frame</span>(width: u64, height: u64) -&gt; <span class="tok-type">Result</span>&lt;rv_Frame, <span class="tok-type">String</span>&gt; {
+    <span class="tok-keyword">let</span> (w, h) = <span class="tok-method">dimensions</span>(width, height)?;
+    <span class="tok-keyword">let</span> frame = <span class="tok-method">rv_Frame</span>(<span class="tok-type">Arc</span>::<span class="tok-method">new</span>(<span class="tok-type">Mutex</span>::<span class="tok-method">new</span>(<span class="tok-type">Frame</span>::<span class="tok-method">new</span>(w, h))));
+    frame.<span class="tok-method">select</span>(<span class="tok-number">false</span>);
+    <span class="tok-type">Ok</span>(frame)
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_width</span>(frame: rv_Frame) -&gt; u64 {
+    frame.<span class="tok-method">lock</span>().<span class="tok-method">logical_extent</span>().<span class="tok-number">0</span> <span class="tok-keyword">as</span> u64
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_height</span>(frame: rv_Frame) -&gt; u64 {
+    frame.<span class="tok-method">lock</span>().<span class="tok-method">logical_extent</span>().<span class="tok-number">1</span> <span class="tok-keyword">as</span> u64
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_clear</span>(frame: rv_Frame, rgb: u64) {
+    frame.<span class="tok-method">lock</span>().<span class="tok-method">clear</span>(<span class="tok-method">color</span>(rgb));
+    frame.<span class="tok-method">select</span>(<span class="tok-number">true</span>);
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_fade</span>(frame: rv_Frame, rgb: u64, amount: <span class="tok-type">f32</span>) -&gt; <span class="tok-type">Result</span>&lt;(), <span class="tok-type">String</span>&gt; {
+    <span class="tok-keyword">if</span> !(<span class="tok-number">0.0</span>..=<span class="tok-number">1.0</span>).<span class="tok-method">contains</span>(&amp;amount) {
+        <span class="tok-keyword">return</span> <span class="tok-type">Err</span>(<span class="tok-string">&quot;Lantern fade amount must be within 0..=1&quot;</span>.<span class="tok-method">into</span>());
+    }
+    frame.<span class="tok-method">lock</span>().<span class="tok-method">fade</span>(<span class="tok-method">color</span>(rgb), amount);
+    frame.<span class="tok-method">select</span>(<span class="tok-number">true</span>);
+    <span class="tok-type">Ok</span>(())
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_transparent</span>(frame: rv_Frame) {
+    frame.<span class="tok-method">lock</span>().<span class="tok-method">clear_transparent</span>();
+    frame.<span class="tok-method">select</span>(<span class="tok-number">true</span>);
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_pixel</span>(frame: rv_Frame, x: u64, y: u64) -&gt; <span class="tok-type">Option</span>&lt;u64&gt; {
+    <span class="tok-keyword">let</span> frame = frame.<span class="tok-method">lock</span>();
+    <span class="tok-keyword">let</span> (width, height) = frame.<span class="tok-method">logical_extent</span>();
+    <span class="tok-keyword">if</span> x &gt;= width <span class="tok-keyword">as</span> u64 || y &gt;= height <span class="tok-keyword">as</span> u64 {
+        <span class="tok-keyword">return</span> <span class="tok-type">None</span>;
+    }
+    <span class="tok-keyword">let</span> (x, y) = frame.<span class="tok-method">logical_to_physical</span>(x <span class="tok-keyword">as</span> i32, y <span class="tok-keyword">as</span> i32);
+    <span class="tok-keyword">let</span> argb = frame.<span class="tok-method">pixels</span>()[y <span class="tok-keyword">as</span> usize * frame.<span class="tok-method">width</span>() + x <span class="tok-keyword">as</span> usize];
+    <span class="tok-type">Some</span>(u64::<span class="tok-method">from</span>(argb.<span class="tok-method">rotate_left</span>(<span class="tok-number">8</span>)))
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_set</span>(frame: rv_Frame, x: <span class="tok-type">f32</span>, y: <span class="tok-type">f32</span>, rgb: u64) -&gt; <span class="tok-type">Result</span>&lt;(), <span class="tok-type">String</span>&gt; {
+    frame.<span class="tok-method">lock</span>().<span class="tok-type">set</span>(<span class="tok-method">coordinate</span>(x)?, <span class="tok-method">coordinate</span>(y)?, <span class="tok-method">color</span>(rgb));
+    frame.<span class="tok-method">select</span>(<span class="tok-number">true</span>);
+    <span class="tok-type">Ok</span>(())
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_rect</span>(
+    frame: rv_Frame,
+    x: <span class="tok-type">f32</span>,
+    y: <span class="tok-type">f32</span>,
+    width: u64,
+    height: u64,
+    rgb: u64,
+) -&gt; <span class="tok-type">Result</span>&lt;(), <span class="tok-type">String</span>&gt; {
+    <span class="tok-keyword">let</span> (w, h) = <span class="tok-method">dimensions</span>(width, height)?;
+    frame.<span class="tok-method">lock</span>().<span class="tok-method">rect</span>(
+        <span class="tok-method">coordinate</span>(x)?,
+        <span class="tok-method">coordinate</span>(y)?,
+        w <span class="tok-keyword">as</span> i32,
+        h <span class="tok-keyword">as</span> i32,
+        <span class="tok-method">color</span>(rgb),
+    );
+    frame.<span class="tok-method">select</span>(<span class="tok-number">true</span>);
+    <span class="tok-type">Ok</span>(())
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_outline</span>(
+    frame: rv_Frame,
+    x: <span class="tok-type">f32</span>,
+    y: <span class="tok-type">f32</span>,
+    width: u64,
+    height: u64,
+    rgb: u64,
+) -&gt; <span class="tok-type">Result</span>&lt;(), <span class="tok-type">String</span>&gt; {
+    <span class="tok-keyword">let</span> (w, h) = <span class="tok-method">dimensions</span>(width, height)?;
+    frame.<span class="tok-method">lock</span>().<span class="tok-method">rect_outline</span>(
+        <span class="tok-method">coordinate</span>(x)?,
+        <span class="tok-method">coordinate</span>(y)?,
+        w <span class="tok-keyword">as</span> i32,
+        h <span class="tok-keyword">as</span> i32,
+        <span class="tok-method">color</span>(rgb),
+    );
+    frame.<span class="tok-method">select</span>(<span class="tok-number">true</span>);
+    <span class="tok-type">Ok</span>(())
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_blend_rect</span>(
+    frame: rv_Frame,
+    x: <span class="tok-type">f32</span>,
+    y: <span class="tok-type">f32</span>,
+    width: u64,
+    height: u64,
+    rgb: u64,
+    alpha: u64,
+) -&gt; <span class="tok-type">Result</span>&lt;(), <span class="tok-type">String</span>&gt; {
+    <span class="tok-keyword">let</span> (w, h) = <span class="tok-method">dimensions</span>(width, height)?;
+    <span class="tok-keyword">let</span> alpha = u8::<span class="tok-method">try_from</span>(alpha).<span class="tok-method">map_err</span>(|_| <span class="tok-string">&quot;Lantern alpha exceeds 255&quot;</span>)?;
+    frame.<span class="tok-method">lock</span>().<span class="tok-method">blend_rect</span>(
+        <span class="tok-method">coordinate</span>(x)?,
+        <span class="tok-method">coordinate</span>(y)?,
+        w <span class="tok-keyword">as</span> i32,
+        h <span class="tok-keyword">as</span> i32,
+        <span class="tok-type">FrameBlend</span>::<span class="tok-method">new</span>(<span class="tok-method">color</span>(rgb), alpha),
+    );
+    frame.<span class="tok-method">select</span>(<span class="tok-number">true</span>);
+    <span class="tok-type">Ok</span>(())
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_rounded_rect</span>(
+    frame: rv_Frame,
+    x: <span class="tok-type">f32</span>,
+    y: <span class="tok-type">f32</span>,
+    width: u64,
+    height: u64,
+    radius: u64,
+    rgb: u64,
+) -&gt; <span class="tok-type">Result</span>&lt;(), <span class="tok-type">String</span>&gt; {
+    <span class="tok-keyword">let</span> (w, h) = <span class="tok-method">dimensions</span>(width, height)?;
+    <span class="tok-keyword">let</span> radius = radius.<span class="tok-method">min</span>(width.<span class="tok-method">min</span>(height) / <span class="tok-number">2</span>) <span class="tok-keyword">as</span> i32;
+    frame.<span class="tok-method">lock</span>().<span class="tok-method">rounded_rect</span>(
+        <span class="tok-method">coordinate</span>(x)?,
+        <span class="tok-method">coordinate</span>(y)?,
+        w <span class="tok-keyword">as</span> i32,
+        h <span class="tok-keyword">as</span> i32,
+        radius,
+        <span class="tok-method">color</span>(rgb),
+    );
+    frame.<span class="tok-method">select</span>(<span class="tok-number">true</span>);
+    <span class="tok-type">Ok</span>(())
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_gradient</span>(
+    frame: rv_Frame,
+    x: <span class="tok-type">f32</span>,
+    y: <span class="tok-type">f32</span>,
+    width: u64,
+    height: u64,
+    top: u64,
+    bottom: u64,
+) -&gt; <span class="tok-type">Result</span>&lt;(), <span class="tok-type">String</span>&gt; {
+    <span class="tok-keyword">let</span> (w, h) = <span class="tok-method">dimensions</span>(width, height)?;
+    frame.<span class="tok-method">lock</span>().<span class="tok-method">vertical_gradient_rect</span>(
+        <span class="tok-method">coordinate</span>(x)?,
+        <span class="tok-method">coordinate</span>(y)?,
+        w <span class="tok-keyword">as</span> i32,
+        h <span class="tok-keyword">as</span> i32,
+        <span class="tok-method">color</span>(top),
+        <span class="tok-method">color</span>(bottom),
+    );
+    frame.<span class="tok-method">select</span>(<span class="tok-number">true</span>);
+    <span class="tok-type">Ok</span>(())
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_line</span>(
+    frame: rv_Frame,
+    x0: <span class="tok-type">f32</span>,
+    y0: <span class="tok-type">f32</span>,
+    x1: <span class="tok-type">f32</span>,
+    y1: <span class="tok-type">f32</span>,
+    rgb: u64,
+) -&gt; <span class="tok-type">Result</span>&lt;(), <span class="tok-type">String</span>&gt; {
+    frame.<span class="tok-method">lock</span>().<span class="tok-method">line</span>(
+        <span class="tok-method">coordinate</span>(x0)?,
+        <span class="tok-method">coordinate</span>(y0)?,
+        <span class="tok-method">coordinate</span>(x1)?,
+        <span class="tok-method">coordinate</span>(y1)?,
+        <span class="tok-method">color</span>(rgb),
+    );
+    frame.<span class="tok-method">select</span>(<span class="tok-number">true</span>);
+    <span class="tok-type">Ok</span>(())
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_line_thick</span>(
+    frame: rv_Frame,
+    x0: <span class="tok-type">f32</span>,
+    y0: <span class="tok-type">f32</span>,
+    x1: <span class="tok-type">f32</span>,
+    y1: <span class="tok-type">f32</span>,
+    thickness: <span class="tok-type">f32</span>,
+    rgb: u64,
+) -&gt; <span class="tok-type">Result</span>&lt;(), <span class="tok-type">String</span>&gt; {
+    <span class="tok-keyword">if</span> !(<span class="tok-number">0.0</span>..=<span class="tok-number">4096.0</span>).<span class="tok-method">contains</span>(&amp;thickness) {
+        <span class="tok-keyword">return</span> <span class="tok-type">Err</span>(<span class="tok-string">&quot;Lantern line thickness must be within 0..=4096 pixels&quot;</span>.<span class="tok-method">into</span>());
+    }
+    <span class="tok-keyword">let</span> start = (<span class="tok-method">coordinate</span>(x0)?, <span class="tok-method">coordinate</span>(y0)?);
+    <span class="tok-keyword">let</span> end = (<span class="tok-method">coordinate</span>(x1)?, <span class="tok-method">coordinate</span>(y1)?);
+    frame.<span class="tok-method">lock</span>().<span class="tok-method">line_thick</span>(start.<span class="tok-number">0</span>, start.<span class="tok-number">1</span>, end.<span class="tok-number">0</span>, end.<span class="tok-number">1</span>, thickness, <span class="tok-method">color</span>(rgb));
+    frame.<span class="tok-method">select</span>(<span class="tok-number">true</span>);
+    <span class="tok-type">Ok</span>(())
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_circle</span>(
+    frame: rv_Frame,
+    x: <span class="tok-type">f32</span>,
+    y: <span class="tok-type">f32</span>,
+    radius: <span class="tok-type">f32</span>,
+    rgb: u64,
+) -&gt; <span class="tok-type">Result</span>&lt;(), <span class="tok-type">String</span>&gt; {
+    <span class="tok-keyword">if</span> !(<span class="tok-number">0.0</span>..=<span class="tok-number">4096.0</span>).<span class="tok-method">contains</span>(&amp;radius) {
+        <span class="tok-keyword">return</span> <span class="tok-type">Err</span>(<span class="tok-string">&quot;Lantern circle radius must be within 0..=4096 pixels&quot;</span>.<span class="tok-method">into</span>());
+    }
+    frame
+        .<span class="tok-method">lock</span>()
+        .<span class="tok-method">filled_circle</span>(<span class="tok-method">coordinate</span>(x)?, <span class="tok-method">coordinate</span>(y)?, radius, <span class="tok-method">color</span>(rgb));
+    frame.<span class="tok-method">select</span>(<span class="tok-number">true</span>);
+    <span class="tok-type">Ok</span>(())
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_triangle</span>(
+    frame: rv_Frame,
+    a: rv_Vec2,
+    b: rv_Vec2,
+    c: rv_Vec2,
+    rgb: u64,
+) -&gt; <span class="tok-type">Result</span>&lt;(), <span class="tok-type">String</span>&gt; {
+    <span class="tok-keyword">let</span> positions = [a, b, c].<span class="tok-type">map</span>(|p| <span class="tok-type">Ok</span>::&lt;_, <span class="tok-type">String</span>&gt;((<span class="tok-method">coordinate</span>(p.p_x)?, <span class="tok-method">coordinate</span>(p.p_y)?)));
+    <span class="tok-keyword">let</span> [a, b, c] = positions;
+    <span class="tok-keyword">let</span> (a, b, c) = (a?, b?, c?);
+    <span class="tok-keyword">let</span> area = (a.<span class="tok-number">0</span>.<span class="tok-method">max</span>(b.<span class="tok-number">0</span>).<span class="tok-method">max</span>(c.<span class="tok-number">0</span>) - a.<span class="tok-number">0</span>.<span class="tok-method">min</span>(b.<span class="tok-number">0</span>).<span class="tok-method">min</span>(c.<span class="tok-number">0</span>)) <span class="tok-keyword">as</span> u64
+        * (a.<span class="tok-number">1</span>.<span class="tok-method">max</span>(b.<span class="tok-number">1</span>).<span class="tok-method">max</span>(c.<span class="tok-number">1</span>) - a.<span class="tok-number">1</span>.<span class="tok-method">min</span>(b.<span class="tok-number">1</span>).<span class="tok-method">min</span>(c.<span class="tok-number">1</span>)) <span class="tok-keyword">as</span> u64;
+    <span class="tok-keyword">if</span> area &gt; <span class="tok-type">PIXELS</span> {
+        <span class="tok-keyword">return</span> <span class="tok-type">Err</span>(<span class="tok-string">&quot;Lantern triangle bounds exceed 16 megapixels&quot;</span>.<span class="tok-method">into</span>());
+    }
+    frame.<span class="tok-method">lock</span>().<span class="tok-method">filled_triangle</span>(a, b, c, <span class="tok-method">color</span>(rgb));
+    frame.<span class="tok-method">select</span>(<span class="tok-number">true</span>);
+    <span class="tok-type">Ok</span>(())
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">fill_shape</span>(frame: rv_Frame, vertices: &amp;[polygons::<span class="tok-type">Point</span>], rgb: u64) -&gt; <span class="tok-type">Result</span>&lt;(), <span class="tok-type">String</span>&gt; {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> surface = frame.<span class="tok-method">lock</span>();
+    <span class="tok-keyword">let</span> ink = <span class="tok-method">color</span>(rgb);
+    polygons::<span class="tok-method">fill</span>(
+        vertices,
+        surface.<span class="tok-method">width</span>() <span class="tok-keyword">as</span> i32,
+        surface.<span class="tok-method">height</span>() <span class="tok-keyword">as</span> i32,
+        |x, y, width| surface.<span class="tok-method">rect</span>(x, y, width, <span class="tok-number">1</span>, ink),
+    )?;
+    frame.<span class="tok-method">select</span>(<span class="tok-number">true</span>);
+    <span class="tok-type">Ok</span>(())
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_fill_polygon</span>(
+    frame: rv_Frame,
+    points: <span class="tok-type">RvList</span>&lt;rv_Vec2&gt;,
+    rgb: u64,
+) -&gt; <span class="tok-type">Result</span>&lt;(), <span class="tok-type">String</span>&gt; {
+    <span class="tok-keyword">if</span> points.<span class="tok-method">len</span>() &gt; <span class="tok-number">128</span> {
+        <span class="tok-keyword">return</span> <span class="tok-type">Err</span>(<span class="tok-string">&quot;a filled outline needs 3 to 128 vertices&quot;</span>.<span class="tok-method">into</span>());
+    }
+    <span class="tok-keyword">let</span> points: <span class="tok-type">Vec</span>&lt;_&gt; = points.<span class="tok-method">elements</span>().<span class="tok-type">map</span>(|p| [p.p_x, p.p_y]).<span class="tok-method">collect</span>();
+    <span class="tok-method">fill_shape</span>(frame, &amp;points, rgb)
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_polygon</span>(
+    frame: rv_Frame,
+    center: rv_Vec2,
+    sides: u64,
+    radius: <span class="tok-type">f32</span>,
+    angle: <span class="tok-type">f32</span>,
+    rgb: u64,
+) -&gt; <span class="tok-type">Result</span>&lt;(), <span class="tok-type">String</span>&gt; {
+    <span class="tok-keyword">let</span> shape = polygons::<span class="tok-method">radial</span>([center.p_x, center.p_y], sides, radius, angle, <span class="tok-number">false</span>)?;
+    <span class="tok-method">fill_shape</span>(frame, &amp;shape, rgb)
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_star</span>(
+    frame: rv_Frame,
+    center: rv_Vec2,
+    tips: u64,
+    radius: <span class="tok-type">f32</span>,
+    angle: <span class="tok-type">f32</span>,
+    rgb: u64,
+) -&gt; <span class="tok-type">Result</span>&lt;(), <span class="tok-type">String</span>&gt; {
+    <span class="tok-keyword">let</span> shape = polygons::<span class="tok-method">radial</span>([center.p_x, center.p_y], tips, radius, angle, <span class="tok-number">true</span>)?;
+    <span class="tok-method">fill_shape</span>(frame, &amp;shape, rgb)
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">label</span>(value: &amp;str, scale: u64) -&gt; <span class="tok-type">Result</span>&lt;i32, <span class="tok-type">String</span>&gt; {
+    <span class="tok-keyword">if</span> !(<span class="tok-number">1</span>..=<span class="tok-number">32</span>).<span class="tok-method">contains</span>(&amp;scale) || value.<span class="tok-method">len</span>() &gt; <span class="tok-number">65536</span> {
+        <span class="tok-keyword">return</span> <span class="tok-type">Err</span>(<span class="tok-string">&quot;Lantern text requires scale 1..=32 and at most 65536 bytes&quot;</span>.<span class="tok-method">into</span>());
+    }
+    <span class="tok-type">Ok</span>(scale <span class="tok-keyword">as</span> i32)
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_text</span>(
+    frame: rv_Frame,
+    x: <span class="tok-type">f32</span>,
+    y: <span class="tok-type">f32</span>,
+    scale: u64,
+    value: <span class="tok-type">String</span>,
+    rgb: u64,
+) -&gt; <span class="tok-type">Result</span>&lt;(), <span class="tok-type">String</span>&gt; {
+    <span class="tok-keyword">let</span> scale = <span class="tok-method">label</span>(&amp;value, scale)?;
+    <span class="tok-type">text</span>::<span class="tok-method">draw_text_scaled</span>(
+        &amp;<span class="tok-keyword">mut</span> frame.<span class="tok-method">lock</span>(),
+        <span class="tok-method">coordinate</span>(x)?,
+        <span class="tok-method">coordinate</span>(y)?,
+        scale,
+        &amp;value,
+        <span class="tok-method">color</span>(rgb),
+    );
+    frame.<span class="tok-method">select</span>(<span class="tok-number">true</span>);
+    <span class="tok-type">Ok</span>(())
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_measure</span>(value: <span class="tok-type">String</span>, scale: u64) -&gt; <span class="tok-type">Result</span>&lt;rv_Vec2, <span class="tok-type">String</span>&gt; {
+    <span class="tok-keyword">let</span> (width, height) = <span class="tok-type">text</span>::<span class="tok-method">measure_text</span>(&amp;value, <span class="tok-method">label</span>(&amp;value, scale)?);
+    <span class="tok-type">Ok</span>(rv_Vec2 {
+        p_x: width <span class="tok-keyword">as</span> <span class="tok-type">f32</span>,
+        p_y: height <span class="tok-keyword">as</span> <span class="tok-type">f32</span>,
+    })
+}
+
+#[<span class="tok-method">derive</span>(<span class="tok-type">Clone</span>)]
+<span class="tok-keyword">pub</span> <span class="tok-keyword">struct</span> rv_TextStyle {
+    <span class="tok-keyword">pub</span> p_font: <span class="tok-type">String</span>,
+    <span class="tok-keyword">pub</span> p_scale: u64,
+    <span class="tok-keyword">pub</span> p_letter_spacing: u64,
+    <span class="tok-keyword">pub</span> p_line_spacing: u64,
+    <span class="tok-keyword">pub</span> p_align: <span class="tok-type">String</span>,
+    <span class="tok-keyword">pub</span> p_shadow: <span class="tok-type">Option</span>&lt;u64&gt;,
+    <span class="tok-keyword">pub</span> p_width: u64,
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_typeface</span>(font: <span class="tok-type">String</span>, scale: u64) -&gt; rv_TextStyle {
+    rv_TextStyle {
+        p_letter_spacing: u64::<span class="tok-method">from</span>(font == <span class="tok-string">&quot;pixel&quot;</span>),
+        p_font: font,
+        p_scale: scale,
+        p_line_spacing: <span class="tok-number">1</span>,
+        p_align: <span class="tok-string">&quot;left&quot;</span>.<span class="tok-method">into</span>(),
+        p_shadow: <span class="tok-type">None</span>,
+        p_width: <span class="tok-number">0</span>,
+    }
+}
+
+<span class="tok-keyword">impl</span> rv_TextStyle {
+    <span class="tok-keyword">fn</span> <span class="tok-method">settings</span>(&amp;<span class="tok-keyword">self</span>, value: &amp;str) -&gt; <span class="tok-type">Result</span>&lt;<span class="tok-type">text</span>::<span class="tok-type">TextStyle</span>, <span class="tok-type">String</span>&gt; {
+        <span class="tok-keyword">let</span> scale = <span class="tok-method">label</span>(value, <span class="tok-keyword">self</span>.p_scale)?;
+        <span class="tok-keyword">if</span> <span class="tok-keyword">self</span>.p_width &gt; <span class="tok-type">EDGE</span> || <span class="tok-keyword">self</span>.p_letter_spacing &gt; <span class="tok-number">64</span> || <span class="tok-keyword">self</span>.p_line_spacing &gt; <span class="tok-number">64</span> {
+            <span class="tok-keyword">return</span> <span class="tok-type">Err</span>(
+                <span class="tok-string">&quot;Lantern text requires a width of at most 8192 and spacing of at most 64&quot;</span>.<span class="tok-method">into</span>(),
+            );
+        }
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> style = <span class="tok-keyword">match</span> <span class="tok-keyword">self</span>.p_font.<span class="tok-method">as_str</span>() {
+            <span class="tok-string">&quot;pixel&quot;</span> =&gt; <span class="tok-type">text</span>::<span class="tok-type">TextStyle</span>::<span class="tok-method">with_scale</span>(scale),
+            <span class="tok-string">&quot;ui&quot;</span> =&gt; <span class="tok-type">text</span>::<span class="tok-type">TextStyle</span>::<span class="tok-method">ui</span>(scale),
+            <span class="tok-string">&quot;readable&quot;</span> =&gt; <span class="tok-type">text</span>::<span class="tok-type">TextStyle</span>::<span class="tok-method">ui_readable</span>(scale),
+            <span class="tok-string">&quot;comfortable&quot;</span> =&gt; <span class="tok-type">text</span>::<span class="tok-type">TextStyle</span>::<span class="tok-method">ui_comfortable</span>(scale),
+            name =&gt; <span class="tok-keyword">return</span> <span class="tok-type">Err</span>(format!(<span class="tok-string">&quot;unknown Lantern font &#39;{name}&#39;&quot;</span>)),
+        };
+        style.align = <span class="tok-keyword">match</span> <span class="tok-keyword">self</span>.p_align.<span class="tok-method">as_str</span>() {
+            <span class="tok-string">&quot;left&quot;</span> =&gt; <span class="tok-type">text</span>::<span class="tok-type">TextAlign</span>::<span class="tok-type">Left</span>,
+            <span class="tok-string">&quot;center&quot;</span> =&gt; <span class="tok-type">text</span>::<span class="tok-type">TextAlign</span>::<span class="tok-type">Center</span>,
+            <span class="tok-string">&quot;right&quot;</span> =&gt; <span class="tok-type">text</span>::<span class="tok-type">TextAlign</span>::<span class="tok-type">Right</span>,
+            name =&gt; <span class="tok-keyword">return</span> <span class="tok-type">Err</span>(format!(<span class="tok-string">&quot;unknown Lantern text alignment &#39;{name}&#39;&quot;</span>)),
+        };
+        style.shadow = <span class="tok-keyword">self</span>.p_shadow.<span class="tok-type">map</span>(color);
+        style.char_spacing = <span class="tok-keyword">self</span>.p_letter_spacing <span class="tok-keyword">as</span> i32;
+        style.line_spacing = <span class="tok-keyword">self</span>.p_line_spacing <span class="tok-keyword">as</span> i32;
+        <span class="tok-type">Ok</span>(style)
+    }
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_measure_label</span>(value: <span class="tok-type">String</span>, style: rv_TextStyle) -&gt; <span class="tok-type">Result</span>&lt;rv_Vec2, <span class="tok-type">String</span>&gt; {
+    <span class="tok-keyword">let</span> metrics = <span class="tok-type">text</span>::<span class="tok-method">measure_text_wrapped</span>(&amp;value, style.p_width <span class="tok-keyword">as</span> i32, style.<span class="tok-method">settings</span>(&amp;value)?);
+    <span class="tok-type">Ok</span>(rv_Vec2 {
+        p_x: metrics.width <span class="tok-keyword">as</span> <span class="tok-type">f32</span>,
+        p_y: metrics.height <span class="tok-keyword">as</span> <span class="tok-type">f32</span>,
+    })
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_label</span>(
+    frame: rv_Frame,
+    x: <span class="tok-type">f32</span>,
+    y: <span class="tok-type">f32</span>,
+    value: <span class="tok-type">String</span>,
+    rgb: u64,
+    style: rv_TextStyle,
+) -&gt; <span class="tok-type">Result</span>&lt;(), <span class="tok-type">String</span>&gt; {
+    <span class="tok-keyword">let</span> settings = style.<span class="tok-method">settings</span>(&amp;value)?;
+    <span class="tok-type">text</span>::<span class="tok-method">draw_text_wrapped</span>(
+        &amp;<span class="tok-keyword">mut</span> frame.<span class="tok-method">lock</span>(),
+        <span class="tok-method">coordinate</span>(x)?,
+        <span class="tok-method">coordinate</span>(y)?,
+        &amp;value,
+        style.p_width <span class="tok-keyword">as</span> i32,
+        <span class="tok-method">color</span>(rgb),
+        settings,
+    );
+    frame.<span class="tok-method">select</span>(<span class="tok-number">true</span>);
+    <span class="tok-type">Ok</span>(())
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_snapshot</span>(frame: rv_Frame) -&gt; <span class="tok-type">Result</span>&lt;<span class="tok-type">Image</span>, <span class="tok-type">String</span>&gt; {
+    rustv_std::<span class="tok-method">worker</span>(move || {
+        <span class="tok-keyword">let</span> capture = <span class="tok-type">FrameCapture</span>::<span class="tok-method">from_frame</span>(&amp;frame.<span class="tok-method">lock</span>());
+        <span class="tok-type">Image</span>::<span class="tok-method">from_rgba</span>(
+            capture.<span class="tok-method">width</span>() <span class="tok-keyword">as</span> u64,
+            capture.<span class="tok-method">height</span>() <span class="tok-keyword">as</span> u64,
+            capture.<span class="tok-method">rgba</span>(),
+        )
+    })
+    .<span class="tok-keyword">await</span>
+}
+
+#[<span class="tok-method">derive</span>(<span class="tok-type">Clone</span>)]
+<span class="tok-keyword">pub</span> <span class="tok-keyword">struct</span> <span class="tok-method">rv_Sprite</span>(usize, usize, <span class="tok-type">Arc</span>&lt;[u32]&gt;);
+
+<span class="tok-comment">// Inherent methods take precedence on newer engines. Earlier versions</span>
+<span class="tok-comment">// provide the same blending primitives at the individual pixel level.</span>
+#[<span class="tok-method">allow</span>(dead_code)]
+<span class="tok-keyword">trait</span> <span class="tok-type">FrameCompatibility</span> {
+    <span class="tok-keyword">fn</span> <span class="tok-method">blend_rect</span>(&amp;<span class="tok-keyword">mut</span> <span class="tok-keyword">self</span>, x: i32, y: i32, w: i32, h: i32, blend: <span class="tok-type">FrameBlend</span>);
+    <span class="tok-keyword">fn</span> <span class="tok-method">blit_argb_alpha_scaled</span>(
+        &amp;<span class="tok-keyword">mut</span> <span class="tok-keyword">self</span>,
+        x: i32,
+        y: i32,
+        target: (usize, usize),
+        source: (usize, usize),
+        pixels: &amp;[u32],
+    );
+}
+
+<span class="tok-keyword">impl</span> <span class="tok-type">FrameCompatibility</span> <span class="tok-keyword">for</span> <span class="tok-type">Frame</span> {
+    <span class="tok-keyword">fn</span> <span class="tok-method">blend_rect</span>(&amp;<span class="tok-keyword">mut</span> <span class="tok-keyword">self</span>, x: i32, y: i32, w: i32, h: i32, blend: <span class="tok-type">FrameBlend</span>) {
+        <span class="tok-keyword">self</span>.<span class="tok-method">blend_rounded_rect</span>(x, y, w, h, <span class="tok-number">0</span>, blend);
+    }
+
+    <span class="tok-keyword">fn</span> <span class="tok-method">blit_argb_alpha_scaled</span>(
+        &amp;<span class="tok-keyword">mut</span> <span class="tok-keyword">self</span>,
+        x: i32,
+        y: i32,
+        (w, h): (usize, usize),
+        (sw, sh): (usize, usize),
+        pixels: &amp;[u32],
+    ) {
+        <span class="tok-keyword">if</span> sw == <span class="tok-number">0</span> || sh == <span class="tok-number">0</span> || sw.<span class="tok-method">saturating_mul</span>(sh) &gt; pixels.<span class="tok-method">len</span>() {
+            <span class="tok-keyword">return</span>;
+        }
+        <span class="tok-comment">// RustV surfaces always use their native logical extent. Keep</span>
+        <span class="tok-comment">// the source origin fixed when clipping a negative destination.</span>
+        <span class="tok-keyword">let</span> right = <span class="tok-keyword">self</span>.<span class="tok-method">width</span>() <span class="tok-keyword">as</span> i32;
+        <span class="tok-keyword">let</span> bottom = <span class="tok-keyword">self</span>.<span class="tok-method">height</span>() <span class="tok-keyword">as</span> i32;
+        <span class="tok-keyword">for</span> dy <span class="tok-keyword">in</span> y.<span class="tok-method">max</span>(<span class="tok-number">0</span>)..(y + h <span class="tok-keyword">as</span> i32).<span class="tok-method">min</span>(bottom) {
+            <span class="tok-keyword">let</span> row = (dy - y) <span class="tok-keyword">as</span> usize * sh / h * sw;
+            <span class="tok-keyword">for</span> dx <span class="tok-keyword">in</span> x.<span class="tok-method">max</span>(<span class="tok-number">0</span>)..(x + w <span class="tok-keyword">as</span> i32).<span class="tok-method">min</span>(right) {
+                <span class="tok-keyword">let</span> argb = pixels[row + (dx - x) <span class="tok-keyword">as</span> usize * sw / w];
+                <span class="tok-keyword">self</span>.<span class="tok-method">blend_pixel</span>(dx, dy, <span class="tok-method">color</span>(u64::<span class="tok-method">from</span>(argb)), (argb &gt;&gt; <span class="tok-number">24</span>) <span class="tok-keyword">as</span> u8);
+            }
+        }
+    }
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_sprite</span>(<span class="tok-type">image</span>: <span class="tok-type">Image</span>) -&gt; rv_Sprite {
+    rustv_std::<span class="tok-method">worker</span>(move || {
+        <span class="tok-keyword">let</span> (w, h, pixels) = <span class="tok-type">image</span>.<span class="tok-method">argb_pixels</span>();
+        <span class="tok-method">rv_Sprite</span>(w, h, pixels.<span class="tok-method">into</span>())
+    })
+    .<span class="tok-keyword">await</span>
+}
+
+<span class="tok-comment">/// Frames and sprites both store ARGB pixels. Copy once while the source</span>
+<span class="tok-comment">/// is locked, without converting to an RGBA image and back.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_freeze</span>(page: rv_Frame) -&gt; <span class="tok-type">Result</span>&lt;rv_Sprite, <span class="tok-type">String</span>&gt; {
+    rustv_std::<span class="tok-method">worker</span>(move || {
+        <span class="tok-keyword">let</span> frame = page.<span class="tok-method">lock</span>();
+        <span class="tok-type">Ok</span>(<span class="tok-method">rv_Sprite</span>(frame.<span class="tok-method">width</span>(), frame.<span class="tok-method">height</span>(), frame.<span class="tok-method">pixels</span>().<span class="tok-method">into</span>()))
+    })
+    .<span class="tok-keyword">await</span>
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_blit</span>(
+    frame: rv_Frame,
+    sprite: rv_Sprite,
+    x: <span class="tok-type">f32</span>,
+    y: <span class="tok-type">f32</span>,
+    width: u64,
+    height: u64,
+) -&gt; <span class="tok-type">Result</span>&lt;(), <span class="tok-type">String</span>&gt; {
+    <span class="tok-keyword">let</span> target = <span class="tok-method">dimensions</span>(width, height)?;
+    frame.<span class="tok-method">lock</span>().<span class="tok-method">blit_argb_alpha_scaled</span>(
+        <span class="tok-method">coordinate</span>(x)?,
+        <span class="tok-method">coordinate</span>(y)?,
+        target,
+        (sprite.<span class="tok-number">0</span>, sprite.<span class="tok-number">1</span>),
+        &amp;sprite.<span class="tok-number">2</span>,
+    );
+    frame.<span class="tok-method">select</span>(<span class="tok-number">true</span>);
+    <span class="tok-type">Ok</span>(())
+}
+
+#[<span class="tok-method">derive</span>(<span class="tok-type">Clone</span>)]
+<span class="tok-keyword">pub</span> <span class="tok-keyword">struct</span> rv_Window {
+    <span class="tok-keyword">pub</span> p_title: <span class="tok-type">String</span>,
+    <span class="tok-keyword">pub</span> p_width: u64,
+    <span class="tok-keyword">pub</span> p_height: u64,
+    <span class="tok-keyword">pub</span> p_scale: u64,
+    <span class="tok-keyword">pub</span> p_fps: u64,
+    <span class="tok-keyword">pub</span> p_fullscreen: <span class="tok-type">bool</span>,
+    <span class="tok-keyword">pub</span> p_text_input: <span class="tok-type">bool</span>,
+    <span class="tok-keyword">pub</span> p_capture_mouse: <span class="tok-type">bool</span>,
+    <span class="tok-keyword">pub</span> p_audio: <span class="tok-type">bool</span>,
+    <span class="tok-keyword">pub</span> p_volume: <span class="tok-type">f32</span>,
+    <span class="tok-keyword">pub</span> p_adaptive: <span class="tok-type">bool</span>,
+    <span class="tok-keyword">pub</span> p_borderless: <span class="tok-type">bool</span>,
+    <span class="tok-keyword">pub</span> p_min_width: u64,
+    <span class="tok-keyword">pub</span> p_min_height: u64,
+    <span class="tok-keyword">pub</span> p_drag_width: u64,
+    <span class="tok-keyword">pub</span> p_drag_height: u64,
+    <span class="tok-keyword">pub</span> p_resize_border: u64,
+    icon: <span class="tok-type">Option</span>&lt;(u32, u32, <span class="tok-type">Arc</span>&lt;[u8]&gt;)&gt;,
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_window</span>(title: <span class="tok-type">String</span>, width: u64, height: u64) -&gt; rv_Window {
+    rv_Window {
+        p_title: title,
+        p_width: width,
+        p_height: height,
+        p_scale: <span class="tok-number">1</span>,
+        p_fps: <span class="tok-number">60</span>,
+        p_fullscreen: <span class="tok-number">false</span>,
+        p_text_input: <span class="tok-number">false</span>,
+        p_capture_mouse: <span class="tok-number">false</span>,
+        p_audio: <span class="tok-number">false</span>,
+        p_volume: <span class="tok-number">0.7</span>,
+        p_adaptive: <span class="tok-number">false</span>,
+        p_borderless: <span class="tok-number">false</span>,
+        p_min_width: <span class="tok-number">0</span>,
+        p_min_height: <span class="tok-number">0</span>,
+        p_drag_width: <span class="tok-number">0</span>,
+        p_drag_height: <span class="tok-number">0</span>,
+        p_resize_border: <span class="tok-number">0</span>,
+        icon: <span class="tok-type">None</span>,
+    }
+}
+
+#[<span class="tok-method">derive</span>(<span class="tok-type">Clone</span>)]
+<span class="tok-keyword">pub</span> <span class="tok-keyword">struct</span> rv_Input {
+    <span class="tok-keyword">pub</span> p_frame: u64,
+    <span class="tok-keyword">pub</span> p_dt: <span class="tok-type">f32</span>,
+    <span class="tok-keyword">pub</span> p_elapsed: <span class="tok-type">f32</span>,
+    <span class="tok-keyword">pub</span> p_mouse_x: <span class="tok-type">f32</span>,
+    <span class="tok-keyword">pub</span> p_mouse_y: <span class="tok-type">f32</span>,
+    <span class="tok-keyword">pub</span> p_mouse_dx: <span class="tok-type">f32</span>,
+    <span class="tok-keyword">pub</span> p_mouse_dy: <span class="tok-type">f32</span>,
+    <span class="tok-keyword">pub</span> p_wheel: <span class="tok-type">f32</span>,
+    <span class="tok-keyword">pub</span> p_left: <span class="tok-type">bool</span>,
+    <span class="tok-keyword">pub</span> p_right: <span class="tok-type">bool</span>,
+    <span class="tok-keyword">pub</span> p_clicked: <span class="tok-type">bool</span>,
+    <span class="tok-keyword">pub</span> p_click_x: <span class="tok-type">f32</span>,
+    <span class="tok-keyword">pub</span> p_click_y: <span class="tok-type">f32</span>,
+    <span class="tok-keyword">pub</span> p_left_pressed: <span class="tok-type">bool</span>,
+    <span class="tok-keyword">pub</span> p_left_released: <span class="tok-type">bool</span>,
+    <span class="tok-keyword">pub</span> p_right_pressed: <span class="tok-type">bool</span>,
+    <span class="tok-keyword">pub</span> p_right_released: <span class="tok-type">bool</span>,
+    <span class="tok-keyword">pub</span> p_gamepad: <span class="tok-type">bool</span>,
+    <span class="tok-keyword">pub</span> p_focused: <span class="tok-type">bool</span>,
+    <span class="tok-keyword">pub</span> p_focus_lost: <span class="tok-type">bool</span>,
+    <span class="tok-keyword">pub</span> p_focus_gained: <span class="tok-type">bool</span>,
+    <span class="tok-keyword">pub</span> p_audio: <span class="tok-type">bool</span>,
+    <span class="tok-keyword">pub</span> p_fullscreen: <span class="tok-type">bool</span>,
+    <span class="tok-keyword">pub</span> p_captured: <span class="tok-type">bool</span>,
+    <span class="tok-keyword">pub</span> p_maximized: <span class="tok-type">bool</span>,
+    <span class="tok-keyword">pub</span> p_minimized: <span class="tok-type">bool</span>,
+    <span class="tok-keyword">pub</span> p_resized: <span class="tok-type">bool</span>,
+    <span class="tok-keyword">pub</span> p_text: <span class="tok-type">String</span>,
+    down: u128,
+    pressed: u128,
+    repeated: u128,
+    released: u128,
+    contacts: <span class="tok-type">Arc</span>&lt;[replay_format::<span class="tok-type">Contact</span>]&gt;,
+    pad: gamepad::<span class="tok-type">Gamepad</span>,
+    commands: effects::<span class="tok-type">Commands</span>,
+}
+
+#[<span class="tok-method">derive</span>(<span class="tok-type">Clone</span>, <span class="tok-type">Debug</span>, <span class="tok-type">PartialEq</span>)]
+<span class="tok-keyword">pub</span> <span class="tok-keyword">struct</span> rv_Contact {
+    <span class="tok-keyword">pub</span> p_id: u64,
+    <span class="tok-keyword">pub</span> p_kind: <span class="tok-type">String</span>,
+    <span class="tok-keyword">pub</span> p_x: <span class="tok-type">f32</span>,
+    <span class="tok-keyword">pub</span> p_y: <span class="tok-type">f32</span>,
+    <span class="tok-keyword">pub</span> p_dx: <span class="tok-type">f32</span>,
+    <span class="tok-keyword">pub</span> p_dy: <span class="tok-type">f32</span>,
+    <span class="tok-keyword">pub</span> p_pressure: <span class="tok-type">f32</span>,
+    <span class="tok-keyword">pub</span> p_tilt_x: <span class="tok-type">f32</span>,
+    <span class="tok-keyword">pub</span> p_tilt_y: <span class="tok-type">f32</span>,
+    <span class="tok-keyword">pub</span> p_eraser: <span class="tok-type">bool</span>,
+    <span class="tok-keyword">pub</span> p_barrel: <span class="tok-type">bool</span>,
+    <span class="tok-keyword">pub</span> p_down: <span class="tok-type">bool</span>,
+    <span class="tok-keyword">pub</span> p_pressed: <span class="tok-type">bool</span>,
+    <span class="tok-keyword">pub</span> p_released: <span class="tok-type">bool</span>,
+    <span class="tok-keyword">pub</span> p_canceled: <span class="tok-type">bool</span>,
+}
+
+#[<span class="tok-method">cfg</span>(<span class="tok-method">not</span>(target_arch = <span class="tok-string">&quot;wasm32&quot;</span>))]
+<span class="tok-keyword">fn</span> <span class="tok-method">contact_snapshot</span>(input: &amp;<span class="tok-type">Input</span>) -&gt; <span class="tok-type">Arc</span>&lt;[replay_format::<span class="tok-type">Contact</span>]&gt; {
+    <span class="tok-keyword">use</span> replay_format::{<span class="tok-type">Contact</span>, <span class="tok-type">Source</span>};
+    #[<span class="tok-method">cfg</span>(lantern_native_contacts)]
+    <span class="tok-keyword">let</span> samples = input.<span class="tok-method">contacts</span>();
+    #[<span class="tok-method">cfg</span>(<span class="tok-method">not</span>(lantern_native_contacts))]
+    <span class="tok-keyword">let</span> samples = {
+        <span class="tok-keyword">let</span> _ = input;
+        lantern_engine::rustv_contacts::<span class="tok-method">read</span>().<span class="tok-method">into_iter</span>()
+    };
+    <span class="tok-keyword">if</span> samples.<span class="tok-method">len</span>() == <span class="tok-number">0</span> {
+        <span class="tok-keyword">return</span> <span class="tok-type">Arc</span>::<span class="tok-method">default</span>();
+    }
+    samples
+        .<span class="tok-type">map</span>(|s| <span class="tok-type">Contact</span> {
+            id: s.id,
+            kind: <span class="tok-keyword">if</span> s.pen { <span class="tok-type">Source</span>::<span class="tok-type">Pen</span> } <span class="tok-keyword">else</span> { <span class="tok-type">Source</span>::<span class="tok-type">Touch</span> },
+            x: s.x,
+            y: s.y,
+            dx: s.dx,
+            dy: s.dy,
+            pressure: s.pressure,
+            tilt_x: s.tilt_x,
+            tilt_y: s.tilt_y,
+            eraser: s.eraser,
+            barrel: s.barrel,
+            pressed: s.pressed,
+            released: s.released,
+            canceled: s.canceled,
+        })
+        .<span class="tok-method">collect</span>()
+}
+
+<span class="tok-comment">/// Use the primary button as a single contact only in the absence of real</span>
+<span class="tok-comment">/// contacts. SDL&#39;s synthetic click stream must never double a stroke.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_contacts</span>(input: rv_Input) -&gt; <span class="tok-type">RvList</span>&lt;rv_Contact&gt; {
+    <span class="tok-keyword">if</span> input.contacts.<span class="tok-method">is_empty</span>() &amp;&amp; (input.p_left || input.p_left_pressed || input.p_left_released)
+    {
+        <span class="tok-keyword">return</span> <span class="tok-type">RvList</span>::<span class="tok-method">from_vec</span>(vec![rv_Contact {
+            p_id: <span class="tok-number">0</span>,
+            p_kind: <span class="tok-string">&quot;mouse&quot;</span>.<span class="tok-method">into</span>(),
+            p_x: input.p_mouse_x,
+            p_y: input.p_mouse_y,
+            p_dx: input.p_mouse_dx,
+            p_dy: input.p_mouse_dy,
+            p_pressure: <span class="tok-keyword">if</span> input.p_left { <span class="tok-number">0.5</span> } <span class="tok-keyword">else</span> { <span class="tok-number">0.0</span> },
+            p_tilt_x: <span class="tok-number">0.0</span>,
+            p_tilt_y: <span class="tok-number">0.0</span>,
+            p_eraser: <span class="tok-number">false</span>,
+            p_barrel: <span class="tok-number">false</span>,
+            p_down: input.p_left,
+            p_pressed: input.p_left_pressed,
+            p_released: input.p_left_released,
+            p_canceled: <span class="tok-number">false</span>,
+        }]);
+    }
+    <span class="tok-type">RvList</span>::<span class="tok-method">from_vec</span>(
+        input
+            .contacts
+            .<span class="tok-method">iter</span>()
+            .<span class="tok-type">map</span>(|s| rv_Contact {
+                p_id: s.id.<span class="tok-method">into</span>(),
+                p_kind: <span class="tok-keyword">match</span> s.kind {
+                    replay_format::<span class="tok-type">Source</span>::<span class="tok-type">Touch</span> =&gt; <span class="tok-string">&quot;touch&quot;</span>,
+                    replay_format::<span class="tok-type">Source</span>::<span class="tok-type">Pen</span> =&gt; <span class="tok-string">&quot;pen&quot;</span>,
+                }
+                .<span class="tok-method">into</span>(),
+                p_x: s.x,
+                p_y: s.y,
+                p_dx: s.dx,
+                p_dy: s.dy,
+                p_pressure: s.pressure,
+                p_tilt_x: s.tilt_x,
+                p_tilt_y: s.tilt_y,
+                p_eraser: s.eraser,
+                p_barrel: s.barrel,
+                p_down: !s.released,
+                p_pressed: s.pressed,
+                p_released: s.released,
+                p_canceled: s.canceled,
+            })
+            .<span class="tok-method">collect</span>(),
+    )
+}
+
+<span class="tok-comment">// Keep only the keys the async callback can observe. A borrowed input</span>
+<span class="tok-comment">// cannot outlive this tick and earlier engines do not clone input devices.</span>
+macro_rules! keyboard {
+    ($($key:ident),+) =&gt; {
+        <span class="tok-keyword">const</span> <span class="tok-type">KEYS</span>: &amp;[(&amp;str, <span class="tok-type">Key</span>)] = &amp;[
+            $((stringify!($key), <span class="tok-type">Key</span>::$key),)+
+            #[<span class="tok-method">cfg</span>(lantern_key_f6)]
+            (<span class="tok-string">&quot;F6&quot;</span>, <span class="tok-type">Key</span>::<span class="tok-type">F6</span>),
+        ];
+    };
+}
+
+keyboard!(
+    <span class="tok-type">A</span>,
+    <span class="tok-type">B</span>,
+    <span class="tok-type">C</span>,
+    <span class="tok-type">D</span>,
+    <span class="tok-type">E</span>,
+    <span class="tok-type">F</span>,
+    <span class="tok-type">G</span>,
+    <span class="tok-type">H</span>,
+    <span class="tok-type">I</span>,
+    <span class="tok-type">J</span>,
+    <span class="tok-type">K</span>,
+    <span class="tok-type">L</span>,
+    <span class="tok-type">M</span>,
+    <span class="tok-type">N</span>,
+    <span class="tok-type">O</span>,
+    <span class="tok-type">P</span>,
+    <span class="tok-type">Q</span>,
+    <span class="tok-type">R</span>,
+    <span class="tok-type">S</span>,
+    <span class="tok-type">T</span>,
+    <span class="tok-type">U</span>,
+    <span class="tok-type">V</span>,
+    <span class="tok-type">W</span>,
+    <span class="tok-type">X</span>,
+    <span class="tok-type">Y</span>,
+    <span class="tok-type">Z</span>,
+    <span class="tok-type">Left</span>,
+    <span class="tok-type">Right</span>,
+    <span class="tok-type">Up</span>,
+    <span class="tok-type">Down</span>,
+    <span class="tok-type">Escape</span>,
+    <span class="tok-type">Space</span>,
+    <span class="tok-type">Return</span>,
+    <span class="tok-type">Backspace</span>,
+    <span class="tok-type">Tab</span>,
+    <span class="tok-type">LeftCtrl</span>,
+    <span class="tok-type">LeftShift</span>,
+    <span class="tok-type">LeftAlt</span>,
+    <span class="tok-type">LeftGui</span>,
+    <span class="tok-type">RightCtrl</span>,
+    <span class="tok-type">RightShift</span>,
+    <span class="tok-type">RightAlt</span>,
+    <span class="tok-type">RightGui</span>,
+    <span class="tok-type">Delete</span>,
+    <span class="tok-type">Home</span>,
+    <span class="tok-type">End</span>,
+    <span class="tok-type">PageUp</span>,
+    <span class="tok-type">PageDown</span>,
+    <span class="tok-type">Minus</span>,
+    <span class="tok-type">Equals</span>,
+    <span class="tok-type">Period</span>,
+    <span class="tok-type">Slash</span>,
+    <span class="tok-type">LeftBracket</span>,
+    <span class="tok-type">RightBracket</span>,
+    <span class="tok-type">Backslash</span>,
+    <span class="tok-type">Semicolon</span>,
+    <span class="tok-type">Apostrophe</span>,
+    <span class="tok-type">Comma</span>,
+    <span class="tok-type">F11</span>,
+    <span class="tok-type">Num0</span>,
+    <span class="tok-type">Num1</span>,
+    <span class="tok-type">Num2</span>,
+    <span class="tok-type">Num3</span>,
+    <span class="tok-type">Num4</span>,
+    <span class="tok-type">Num5</span>,
+    <span class="tok-type">Num6</span>,
+    <span class="tok-type">Num7</span>,
+    <span class="tok-type">Num8</span>,
+    <span class="tok-type">Num9</span>
+);
+<span class="tok-keyword">const</span> _: () = assert!(<span class="tok-type">KEYS</span>.<span class="tok-method">len</span>() &lt;= u128::<span class="tok-type">BITS</span> <span class="tok-keyword">as</span> usize);
+
+#[<span class="tok-method">cfg</span>(<span class="tok-method">not</span>(target_arch = <span class="tok-string">&quot;wasm32&quot;</span>))]
+<span class="tok-keyword">fn</span> <span class="tok-method">keyboard_state</span>(input: &amp;<span class="tok-type">Input</span>) -&gt; (u128, u128, u128) {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> down = <span class="tok-number">0</span>;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> pressed = <span class="tok-number">0</span>;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> repeated = <span class="tok-number">0</span>;
+    <span class="tok-keyword">for</span> (bit, &amp;(_, key)) <span class="tok-keyword">in</span> <span class="tok-type">KEYS</span>.<span class="tok-method">iter</span>().<span class="tok-method">enumerate</span>() {
+        down |= u128::<span class="tok-method">from</span>(input.<span class="tok-method">down</span>(key)) &lt;&lt; bit;
+        pressed |= u128::<span class="tok-method">from</span>(input.<span class="tok-method">pressed</span>(key)) &lt;&lt; bit;
+        repeated |= u128::<span class="tok-method">from</span>(input.<span class="tok-method">repeated</span>(key)) &lt;&lt; bit;
+    }
+    (down, pressed, repeated)
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">key_is_set</span>(bits: u128, name: &amp;str) -&gt; <span class="tok-type">bool</span> {
+    <span class="tok-type">KEYS</span>.<span class="tok-method">iter</span>()
+        .<span class="tok-method">position</span>(|&amp;(key, _)| key == name)
+        .<span class="tok-method">is_some_and</span>(|bit| bits &amp; (<span class="tok-number">1</span> &lt;&lt; bit) != <span class="tok-number">0</span>)
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_down</span>(input: rv_Input, name: <span class="tok-type">String</span>) -&gt; <span class="tok-type">bool</span> {
+    <span class="tok-method">key_is_set</span>(input.down, &amp;name)
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_pressed</span>(input: rv_Input, name: <span class="tok-type">String</span>) -&gt; <span class="tok-type">bool</span> {
+    <span class="tok-method">key_is_set</span>(input.pressed, &amp;name)
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_repeated</span>(input: rv_Input, name: <span class="tok-type">String</span>) -&gt; <span class="tok-type">bool</span> {
+    <span class="tok-method">key_is_set</span>(input.repeated, &amp;name)
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_released</span>(input: rv_Input, name: <span class="tok-type">String</span>) -&gt; <span class="tok-type">bool</span> {
+    <span class="tok-method">key_is_set</span>(input.released, &amp;name)
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_control_kind</span>(name: <span class="tok-type">String</span>) -&gt; <span class="tok-type">Result</span>&lt;<span class="tok-type">String</span>, <span class="tok-type">String</span>&gt; {
+    <span class="tok-keyword">if</span> replay_format::<span class="tok-type">KEY_NAMES</span>.<span class="tok-method">contains</span>(&amp;name.<span class="tok-method">as_str</span>()) {
+        <span class="tok-type">Ok</span>(<span class="tok-string">&quot;key&quot;</span>.<span class="tok-method">into</span>())
+    } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> replay_format::<span class="tok-type">BUTTONS</span>.<span class="tok-method">contains</span>(&amp;name.<span class="tok-method">as_str</span>()) {
+        <span class="tok-type">Ok</span>(<span class="tok-string">&quot;pad&quot;</span>.<span class="tok-method">into</span>())
+    } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> matches!(name.<span class="tok-method">as_str</span>(), <span class="tok-string">&quot;Tap&quot;</span> | <span class="tok-string">&quot;MouseRight&quot;</span>) {
+        <span class="tok-type">Ok</span>(<span class="tok-string">&quot;pointer&quot;</span>.<span class="tok-method">into</span>())
+    } <span class="tok-keyword">else</span> {
+        <span class="tok-type">Err</span>(format!(<span class="tok-string">&quot;unknown Lantern control &#39;{name}&#39;&quot;</span>))
+    }
+}
+
+<span class="tok-comment">/// In a rebind screen use a stable order if several devices trigger together.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_first_pressed</span>(input: rv_Input) -&gt; <span class="tok-type">Option</span>&lt;<span class="tok-type">String</span>&gt; {
+    <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <span class="tok-type">Some</span>(&amp;key) = replay_format::<span class="tok-type">KEY_NAMES</span>.<span class="tok-method">get</span>(input.pressed.<span class="tok-method">trailing_zeros</span>() <span class="tok-keyword">as</span> usize) {
+        <span class="tok-keyword">return</span> <span class="tok-type">Some</span>(key.<span class="tok-method">into</span>());
+    }
+    <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <span class="tok-type">Some</span>(&amp;button) = replay_format::<span class="tok-type">BUTTONS</span>.<span class="tok-method">get</span>(input.pad.pressed.<span class="tok-method">trailing_zeros</span>() <span class="tok-keyword">as</span> usize) {
+        <span class="tok-keyword">return</span> <span class="tok-type">Some</span>(button.<span class="tok-method">into</span>());
+    }
+    <span class="tok-keyword">if</span> input.p_left_pressed {
+        <span class="tok-type">Some</span>(<span class="tok-string">&quot;Tap&quot;</span>.<span class="tok-method">into</span>())
+    } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> input.p_right_pressed {
+        <span class="tok-type">Some</span>(<span class="tok-string">&quot;MouseRight&quot;</span>.<span class="tok-method">into</span>())
+    } <span class="tok-keyword">else</span> {
+        <span class="tok-type">None</span>
+    }
+}
+
+#[<span class="tok-method">cfg</span>(<span class="tok-method">not</span>(target_arch = <span class="tok-string">&quot;wasm32&quot;</span>))]
+<span class="tok-keyword">struct</span> <span class="tok-type">App</span>&lt;<span class="tok-type">S</span>, <span class="tok-type">F</span>&gt; {
+    state: <span class="tok-type">Option</span>&lt;<span class="tok-type">S</span>&gt;,
+    callback: <span class="tok-type">F</span>,
+    frame: rv_Frame,
+    number: u64,
+    elapsed: <span class="tok-type">f64</span>,
+    text_input: <span class="tok-type">bool</span>,
+    audio: <span class="tok-type">bool</span>,
+    adaptive: <span class="tok-type">bool</span>,
+    keys: u128,
+    buttons: u32,
+    input: replay::<span class="tok-type">Stream</span>,
+    voices: <span class="tok-type">Vec</span>&lt;effects::<span class="tok-type">Playback</span>&gt;,
+    failure: <span class="tok-type">Option</span>&lt;<span class="tok-type">String</span>&gt;,
+}
+
+#[<span class="tok-method">cfg</span>(<span class="tok-method">not</span>(target_arch = <span class="tok-string">&quot;wasm32&quot;</span>))]
+<span class="tok-keyword">impl</span>&lt;<span class="tok-type">S</span>, <span class="tok-type">F</span>&gt; <span class="tok-type">Game</span> <span class="tok-keyword">for</span> <span class="tok-type">App</span>&lt;<span class="tok-type">S</span>, <span class="tok-type">F</span>&gt;
+where
+    <span class="tok-type">F</span>: <span class="tok-type">AsyncFnMut</span>(rv_Frame, rv_Input, <span class="tok-type">S</span>) -&gt; <span class="tok-type">Result</span>&lt;<span class="tok-type">Option</span>&lt;<span class="tok-type">S</span>&gt;, <span class="tok-type">String</span>&gt;,
+{
+    <span class="tok-keyword">fn</span> <span class="tok-method">update</span>(&amp;<span class="tok-keyword">mut</span> <span class="tok-keyword">self</span>, input: &amp;<span class="tok-type">Input</span>, audio: &amp;<span class="tok-keyword">mut</span> <span class="tok-type">Audio</span>, control: &amp;<span class="tok-keyword">mut</span> <span class="tok-type">EngineControl</span>, dt: <span class="tok-type">f32</span>) {
+        <span class="tok-keyword">let</span> <span class="tok-type">Some</span>(state) = <span class="tok-keyword">self</span>.state.<span class="tok-method">take</span>() <span class="tok-keyword">else</span> {
+            control.<span class="tok-method">quit</span>();
+            <span class="tok-keyword">return</span>;
+        };
+        <span class="tok-keyword">if</span> <span class="tok-keyword">self</span>.number == <span class="tok-number">0</span> &amp;&amp; <span class="tok-keyword">self</span>.text_input {
+            control.<span class="tok-method">set_text_input</span>(<span class="tok-number">true</span>);
+        }
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> resized = <span class="tok-keyword">self</span>.number == <span class="tok-number">0</span>;
+        <span class="tok-keyword">if</span> <span class="tok-keyword">self</span>.adaptive {
+            <span class="tok-keyword">let</span> logical = control.<span class="tok-method">window_extent</span>();
+            <span class="tok-keyword">let</span> pixels = control.<span class="tok-method">diagnostics</span>().drawable_extent;
+            <span class="tok-keyword">match</span> widgets::<span class="tok-method">resize</span>(&amp;<span class="tok-keyword">self</span>.frame, (logical.width, logical.height), (pixels.width, pixels.height)) {
+                <span class="tok-type">Ok</span>(changed) =&gt; resized |= changed,
+                <span class="tok-type">Err</span>(error) =&gt; {
+                    <span class="tok-keyword">self</span>.failure = <span class="tok-type">Some</span>(error);
+                    control.<span class="tok-method">quit</span>();
+                    <span class="tok-keyword">return</span>;
+                }
+            }
+        }
+        <span class="tok-keyword">let</span> (down, pressed, repeated) = <span class="tok-method">keyboard_state</span>(input);
+        <span class="tok-comment">// Other motion events can follow the release before the next update.</span>
+        <span class="tok-keyword">let</span> (click_x, click_y) = input
+            .<span class="tok-method">mouse_click_position</span>(<span class="tok-type">MouseButton</span>::<span class="tok-type">Left</span>)
+            .<span class="tok-method">unwrap_or</span>((input.mouse_x, input.mouse_y));
+        #[<span class="tok-method">cfg</span>(lantern_native_contacts)]
+        <span class="tok-keyword">let</span> (focused, lost, gained) = (input.<span class="tok-method">window_focused</span>(), input.<span class="tok-method">focus_lost</span>(), input.<span class="tok-method">focus_gained</span>());
+        #[<span class="tok-method">cfg</span>(<span class="tok-method">not</span>(lantern_native_contacts))]
+        <span class="tok-keyword">let</span> (focused, lost, gained) = lantern_engine::rustv_contacts::<span class="tok-method">read_focus</span>();
+        <span class="tok-keyword">let</span> pad = gamepad::<span class="tok-type">Gamepad</span>::<span class="tok-method">snapshot</span>(input, <span class="tok-keyword">self</span>.buttons);
+        <span class="tok-keyword">let</span> commands = effects::<span class="tok-type">Commands</span>::<span class="tok-method">new</span>(<span class="tok-keyword">self</span>.audio, &amp;<span class="tok-keyword">self</span>.voices);
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> event = rv_Input {
+            p_frame: <span class="tok-keyword">self</span>.number,
+            p_dt: dt,
+            p_elapsed: <span class="tok-keyword">self</span>.elapsed <span class="tok-keyword">as</span> <span class="tok-type">f32</span>,
+            p_mouse_x: input.mouse_x <span class="tok-keyword">as</span> <span class="tok-type">f32</span>,
+            p_mouse_y: input.mouse_y <span class="tok-keyword">as</span> <span class="tok-type">f32</span>,
+            p_mouse_dx: input.mouse_dx,
+            p_mouse_dy: input.mouse_dy,
+            p_wheel: input.mouse_wheel_precise_y,
+            p_left: input.<span class="tok-method">mouse_down</span>(<span class="tok-type">MouseButton</span>::<span class="tok-type">Left</span>),
+            p_right: input.<span class="tok-method">mouse_down</span>(<span class="tok-type">MouseButton</span>::<span class="tok-type">Right</span>),
+            p_clicked: input.<span class="tok-method">mouse_clicked</span>(<span class="tok-type">MouseButton</span>::<span class="tok-type">Left</span>),
+            p_click_x: click_x <span class="tok-keyword">as</span> <span class="tok-type">f32</span>,
+            p_click_y: click_y <span class="tok-keyword">as</span> <span class="tok-type">f32</span>,
+            p_left_pressed: input.<span class="tok-method">mouse_pressed</span>(<span class="tok-type">MouseButton</span>::<span class="tok-type">Left</span>),
+            p_left_released: input.<span class="tok-method">mouse_released</span>(<span class="tok-type">MouseButton</span>::<span class="tok-type">Left</span>),
+            p_right_pressed: input.<span class="tok-method">mouse_pressed</span>(<span class="tok-type">MouseButton</span>::<span class="tok-type">Right</span>),
+            p_right_released: input.<span class="tok-method">mouse_released</span>(<span class="tok-type">MouseButton</span>::<span class="tok-type">Right</span>),
+            p_gamepad: input.<span class="tok-method">gamepad_connected</span>(),
+            p_focused: focused,
+            <span class="tok-comment">// SDL can cycle focus while configuring the window, before any</span>
+            <span class="tok-comment">// game state is visible. Compare the initial state to focused.</span>
+            p_focus_lost: <span class="tok-keyword">if</span> <span class="tok-keyword">self</span>.number == <span class="tok-number">0</span> { !focused } <span class="tok-keyword">else</span> { lost },
+            p_focus_gained: <span class="tok-keyword">self</span>.number != <span class="tok-number">0</span> &amp;&amp; gained,
+            p_fullscreen: control.<span class="tok-method">fullscreen</span>(),
+            p_captured: control.<span class="tok-method">mouse_captured</span>(),
+            p_maximized: control.<span class="tok-method">window_state</span>().maximized,
+            p_minimized: control.<span class="tok-method">window_state</span>().minimized,
+            p_resized: resized,
+            p_audio: <span class="tok-keyword">self</span>.audio,
+            p_text: input.<span class="tok-method">text_input</span>().<span class="tok-method">to_owned</span>(),
+            down,
+            pressed,
+            repeated,
+            released: (<span class="tok-keyword">self</span>.keys | pressed) &amp; !down,
+            contacts: <span class="tok-method">contact_snapshot</span>(input),
+            pad,
+            commands: commands.<span class="tok-method">clone</span>(),
+        };
+        <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <span class="tok-type">Err</span>(error) = <span class="tok-keyword">self</span>.input.<span class="tok-method">tick</span>(&amp;<span class="tok-keyword">mut</span> event, <span class="tok-keyword">self</span>.keys, <span class="tok-keyword">self</span>.buttons) {
+            <span class="tok-keyword">self</span>.failure = <span class="tok-type">Some</span>(error);
+            control.<span class="tok-method">quit</span>();
+            <span class="tok-keyword">return</span>;
+        }
+        <span class="tok-keyword">self</span>.keys = event.down;
+        <span class="tok-keyword">self</span>.buttons = event.pad.down;
+        <span class="tok-keyword">let</span> dt = event.p_dt;
+        <span class="tok-comment">// Accumulate the final interval after playback has supplied its dt.</span>
+        <span class="tok-keyword">self</span>.elapsed += <span class="tok-type">f64</span>::<span class="tok-method">from</span>(dt);
+        <span class="tok-keyword">self</span>.number = <span class="tok-keyword">self</span>.number.<span class="tok-method">saturating_add</span>(<span class="tok-number">1</span>);
+        <span class="tok-keyword">let</span> <span class="tok-type">result</span> = rustv_std::<span class="tok-method">block_on</span>((<span class="tok-keyword">self</span>.callback)(<span class="tok-keyword">self</span>.frame.<span class="tok-method">clone</span>(), event, state));
+        commands.<span class="tok-method">finish</span>(<span class="tok-type">result</span>.<span class="tok-method">is_ok</span>(), audio, control, &amp;<span class="tok-keyword">mut</span> <span class="tok-keyword">self</span>.voices, dt);
+        <span class="tok-keyword">match</span> <span class="tok-type">result</span> {
+            <span class="tok-type">Ok</span>(next) =&gt; <span class="tok-keyword">self</span>.state = next,
+            <span class="tok-type">Err</span>(error) =&gt; <span class="tok-keyword">self</span>.failure = <span class="tok-type">Some</span>(error),
+        }
+        <span class="tok-keyword">if</span> <span class="tok-keyword">self</span>.state.<span class="tok-method">is_none</span>() || <span class="tok-keyword">self</span>.input.<span class="tok-method">length</span>() == <span class="tok-type">Some</span>(<span class="tok-keyword">self</span>.number) {
+            control.<span class="tok-method">quit</span>();
+        }
+    }
+
+    <span class="tok-keyword">fn</span> <span class="tok-method">render</span>(&amp;<span class="tok-keyword">mut</span> <span class="tok-keyword">self</span>, target: &amp;<span class="tok-keyword">mut</span> <span class="tok-type">Frame</span>) {
+        <span class="tok-keyword">if</span> !target.<span class="tok-method">copy_pixels_from</span>(&amp;<span class="tok-keyword">self</span>.frame.<span class="tok-method">lock</span>()) {
+            <span class="tok-keyword">self</span>.failure = <span class="tok-type">Some</span>(<span class="tok-string">&quot;Lantern render target changed dimensions&quot;</span>.<span class="tok-method">into</span>());
+            <span class="tok-keyword">self</span>.state = <span class="tok-type">None</span>;
+        }
+    }
+}
+
+<span class="tok-comment">// The entry future stays on the caller&#39;s thread. A worker making a</span>
+<span class="tok-comment">// temporary texture must not replace the drawing selected by main.</span>
+#[<span class="tok-method">cfg</span>(<span class="tok-method">not</span>(target_arch = <span class="tok-string">&quot;wasm32&quot;</span>))]
+mod still {
+    <span class="tok-keyword">use</span> super::*;
+    <span class="tok-keyword">use</span> <span class="tok-keyword">std</span>::{cell::<span class="tok-type">RefCell</span>, process::<span class="tok-type">ExitCode</span>};
+
+    <span class="tok-keyword">enum</span> <span class="tok-type">Capture</span> {
+        <span class="tok-type">Off</span>,
+        <span class="tok-type">Waiting</span>,
+        <span class="tok-type">Drawn</span>(rv_Frame),
+    }
+
+    thread_local! {
+        static <span class="tok-type">CAPTURE</span>: <span class="tok-type">RefCell</span>&lt;<span class="tok-type">Capture</span>&gt; = <span class="tok-keyword">const</span> { <span class="tok-type">RefCell</span>::<span class="tok-method">new</span>(<span class="tok-type">Capture</span>::<span class="tok-type">Off</span>) };
+    }
+
+    <span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">remember</span>(frame: &amp;rv_Frame, drawn: <span class="tok-type">bool</span>) {
+        <span class="tok-type">CAPTURE</span>.<span class="tok-method">with_borrow_mut</span>(|slot| {
+            <span class="tok-keyword">match</span> slot {
+                <span class="tok-type">Capture</span>::<span class="tok-type">Off</span> =&gt; <span class="tok-keyword">return</span>,
+                <span class="tok-type">Capture</span>::<span class="tok-type">Drawn</span>(old) <span class="tok-keyword">if</span> !drawn || <span class="tok-type">Arc</span>::<span class="tok-method">ptr_eq</span>(&amp;old.<span class="tok-number">0</span>, &amp;frame.<span class="tok-number">0</span>) =&gt; <span class="tok-keyword">return</span>,
+                _ =&gt; *slot = <span class="tok-type">Capture</span>::<span class="tok-type">Drawn</span>(frame.<span class="tok-method">clone</span>()),
+            }
+        });
+    }
+
+    <span class="tok-comment">// A real game owns preview selection once its event loop starts.</span>
+    <span class="tok-comment">// This also releases any canvas used while preparing game assets.</span>
+    <span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">game_started</span>() {
+        <span class="tok-type">CAPTURE</span>.<span class="tok-type">set</span>(<span class="tok-type">Capture</span>::<span class="tok-type">Off</span>);
+    }
+
+    #[<span class="tok-method">doc</span>(hidden)]
+    <span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> run_lantern_main&lt;<span class="tok-type">T</span>: rustv_std::<span class="tok-type">RvExitStatus</span>&gt;(main: <span class="tok-keyword">impl</span> <span class="tok-type">Future</span>&lt;<span class="tok-type">Output</span> = <span class="tok-type">T</span>&gt;) -&gt; <span class="tok-type">ExitCode</span> {
+        <span class="tok-keyword">use</span> rustv_std::<span class="tok-type">RvExitStatus</span>;
+        <span class="tok-keyword">let</span> <span class="tok-type">Some</span>(<span class="tok-type">path</span>) = <span class="tok-keyword">std</span>::env::<span class="tok-method">var_os</span>(<span class="tok-string">&quot;RUSTV_LANTERN_PREVIEW_FILE&quot;</span>) <span class="tok-keyword">else</span> {
+            <span class="tok-keyword">return</span> main.<span class="tok-keyword">await</span>.<span class="tok-method">exit_status</span>();
+        };
+        <span class="tok-type">CAPTURE</span>.<span class="tok-type">set</span>(<span class="tok-type">Capture</span>::<span class="tok-type">Waiting</span>);
+        <span class="tok-keyword">let</span> status = main.<span class="tok-keyword">await</span>.<span class="tok-method">exit_status</span>();
+        <span class="tok-keyword">let</span> capture = <span class="tok-type">CAPTURE</span>.<span class="tok-method">replace</span>(<span class="tok-type">Capture</span>::<span class="tok-type">Off</span>);
+        <span class="tok-keyword">if</span> status != <span class="tok-type">ExitCode</span>::<span class="tok-type">SUCCESS</span> || matches!(capture, <span class="tok-type">Capture</span>::<span class="tok-type">Off</span>) {
+            <span class="tok-keyword">return</span> status;
+        }
+        <span class="tok-keyword">let</span> <span class="tok-type">result</span> = <span class="tok-keyword">match</span> capture {
+            <span class="tok-type">Capture</span>::<span class="tok-type">Drawn</span>(_) <span class="tok-keyword">if</span> <span class="tok-keyword">std</span>::env::<span class="tok-method">var_os</span>(<span class="tok-string">&quot;RUSTV_LANTERN_REPLAY&quot;</span>).<span class="tok-method">is_some</span>() =&gt; {
+                <span class="tok-type">Err</span>(<span class="tok-string">&quot;a still drawing has no input to replay&quot;</span>.<span class="tok-method">into</span>())
+            }
+            <span class="tok-type">Capture</span>::<span class="tok-type">Drawn</span>(frame) =&gt; <span class="tok-keyword">match</span> <span class="tok-method">preview_index</span>(<span class="tok-number">0</span>) {
+                <span class="tok-type">Ok</span>(<span class="tok-number">0</span>) =&gt; <span class="tok-method">save_preview</span>(frame, <span class="tok-type">path</span>).<span class="tok-keyword">await</span>,
+                <span class="tok-type">Ok</span>(n) =&gt; <span class="tok-type">Err</span>(format!(<span class="tok-string">&quot;a still drawing has only frame 0, requested frame {n}&quot;</span>)),
+                <span class="tok-type">Err</span>(error) =&gt; <span class="tok-type">Err</span>(error),
+            },
+            _ =&gt; <span class="tok-type">Err</span>(<span class="tok-string">&quot;no frame was drawn. Create a canvas with lantern.frame or start a game&quot;</span>.<span class="tok-method">into</span>()),
+        };
+        <span class="tok-type">result</span>.<span class="tok-method">exit_status</span>()
+    }
+}
+
+#[<span class="tok-method">cfg</span>(<span class="tok-method">not</span>(target_arch = <span class="tok-string">&quot;wasm32&quot;</span>))]
+<span class="tok-keyword">pub</span> <span class="tok-keyword">use</span> still::run_lantern_main;
+
+#[<span class="tok-method">cfg</span>(<span class="tok-method">not</span>(target_arch = <span class="tok-string">&quot;wasm32&quot;</span>))]
+<span class="tok-keyword">fn</span> <span class="tok-method">preview_index</span>(default: u64) -&gt; <span class="tok-type">Result</span>&lt;u64, <span class="tok-type">String</span>&gt; {
+    <span class="tok-keyword">match</span> <span class="tok-keyword">std</span>::env::<span class="tok-method">var</span>(<span class="tok-string">&quot;RUSTV_LANTERN_PREVIEW_FRAME&quot;</span>) {
+        <span class="tok-type">Ok</span>(value) =&gt; value.<span class="tok-method">parse</span>().<span class="tok-method">map_err</span>(|_| <span class="tok-string">&quot;preview needs a non-negative frame number&quot;</span>.<span class="tok-method">into</span>()),
+        <span class="tok-type">Err</span>(_) =&gt; <span class="tok-type">Ok</span>(default),
+    }
+}
+
+#[<span class="tok-method">cfg</span>(<span class="tok-method">not</span>(target_arch = <span class="tok-string">&quot;wasm32&quot;</span>))]
+<span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">save_preview</span>(frame: rv_Frame, <span class="tok-type">path</span>: <span class="tok-keyword">std</span>::ffi::<span class="tok-type">OsString</span>) -&gt; <span class="tok-type">Result</span>&lt;(), <span class="tok-type">String</span>&gt; {
+    <span class="tok-keyword">use</span> <span class="tok-keyword">std</span>::io::<span class="tok-type">Write</span>;
+    <span class="tok-keyword">let</span> <span class="tok-type">image</span> = <span class="tok-method">rv_snapshot</span>(frame).<span class="tok-keyword">await</span>?;
+    <span class="tok-keyword">let</span> png = <span class="tok-method">rv_texture_encode_png</span>(<span class="tok-type">image</span>).<span class="tok-keyword">await</span>;
+    <span class="tok-keyword">std</span>::fs::<span class="tok-type">OpenOptions</span>::<span class="tok-method">new</span>()
+        .<span class="tok-method">write</span>(<span class="tok-number">true</span>)
+        .<span class="tok-method">create_new</span>(<span class="tok-number">true</span>)
+        .<span class="tok-method">open</span>(<span class="tok-type">path</span>)
+        .<span class="tok-method">and_then</span>(|<span class="tok-keyword">mut</span> file| file.<span class="tok-method">write_all</span>(&amp;png))
+        .<span class="tok-method">map_err</span>(|e| format!(<span class="tok-string">&quot;cannot save Lantern preview: {e}&quot;</span>))
+}
+
+<span class="tok-comment">// Render the same callback without opening a window or an audio device.</span>
+<span class="tok-comment">// A fixed interval makes it possible to compare frames across compiler builds.</span>
+#[<span class="tok-method">cfg</span>(<span class="tok-method">not</span>(target_arch = <span class="tok-string">&quot;wasm32&quot;</span>))]
+<span class="tok-keyword">fn</span> preview&lt;<span class="tok-type">S</span>, <span class="tok-type">F</span>&gt;(
+    <span class="tok-keyword">mut</span> app: <span class="tok-type">App</span>&lt;<span class="tok-type">S</span>, <span class="tok-type">F</span>&gt;,
+    config: <span class="tok-type">EngineConfig</span>,
+    <span class="tok-type">path</span>: <span class="tok-keyword">std</span>::ffi::<span class="tok-type">OsString</span>,
+) -&gt; <span class="tok-type">Result</span>&lt;(), <span class="tok-type">String</span>&gt;
+where
+    <span class="tok-type">App</span>&lt;<span class="tok-type">S</span>, <span class="tok-type">F</span>&gt;: <span class="tok-type">Game</span>,
+{
+    <span class="tok-keyword">let</span> length = app.input.<span class="tok-method">length</span>();
+    <span class="tok-keyword">let</span> frame = <span class="tok-method">preview_index</span>(length.<span class="tok-method">unwrap_or</span>(<span class="tok-number">1</span>) - <span class="tok-number">1</span>)?;
+    <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <span class="tok-type">Some</span>(n) = length {
+        <span class="tok-keyword">if</span> frame &gt;= n {
+            <span class="tok-keyword">return</span> <span class="tok-type">Err</span>(format!(
+                <span class="tok-string">&quot;replay ends at frame {}, requested frame {frame}&quot;</span>,
+                n - <span class="tok-number">1</span>
+            ));
+        }
+    }
+    <span class="tok-keyword">let</span> dt = <span class="tok-number">1.0</span> / config.target_fps.<span class="tok-method">unwrap_or</span>(<span class="tok-number">60</span>) <span class="tok-keyword">as</span> <span class="tok-type">f32</span>;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> control = <span class="tok-type">EngineControl</span>::<span class="tok-method">default</span>();
+    control.<span class="tok-method">set_fullscreen</span>(config.fullscreen);
+    control.<span class="tok-method">set_mouse_capture</span>(config.capture_mouse);
+    <span class="tok-keyword">let</span> input = <span class="tok-type">Input</span>::<span class="tok-method">default</span>();
+    <span class="tok-keyword">for</span> index <span class="tok-keyword">in</span> <span class="tok-number">0</span>..=frame {
+        <span class="tok-comment">// The engine normally drains the audio queue after each presentation.</span>
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> audio = <span class="tok-type">Audio</span>::<span class="tok-method">new</span>(<span class="tok-number">44100</span>, config.audio_volume);
+        app.<span class="tok-method">update</span>(&amp;input, &amp;<span class="tok-keyword">mut</span> audio, &amp;<span class="tok-keyword">mut</span> control, dt);
+        <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <span class="tok-type">Some</span>(error) = app.failure.<span class="tok-method">take</span>() {
+            <span class="tok-keyword">return</span> <span class="tok-type">Err</span>(error);
+        }
+        <span class="tok-keyword">if</span> app.state.<span class="tok-method">is_none</span>() &amp;&amp; index != frame {
+            <span class="tok-keyword">return</span> <span class="tok-type">Err</span>(format!(
+                <span class="tok-string">&quot;Lantern stopped at frame {index} before frame {frame}&quot;</span>
+            ));
+        }
+    }
+    rustv_std::<span class="tok-method">block_on</span>(<span class="tok-method">save_preview</span>(app.frame, <span class="tok-type">path</span>))
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">check_window</span>(window: &amp;rv_Window) -&gt; <span class="tok-type">Result</span>&lt;(usize, usize), <span class="tok-type">String</span>&gt; {
+    <span class="tok-keyword">let</span> (w, h) = <span class="tok-method">dimensions</span>(window.p_width, window.p_height)?;
+    <span class="tok-keyword">if</span> !(<span class="tok-number">1</span>..=<span class="tok-number">16</span>).<span class="tok-method">contains</span>(&amp;window.p_scale)
+        || window.p_scale * window.p_width.<span class="tok-method">max</span>(window.p_height) &gt; <span class="tok-number">16384</span>
+        || !(<span class="tok-number">1</span>..=<span class="tok-number">1000</span>).<span class="tok-method">contains</span>(&amp;window.p_fps)
+    {
+        <span class="tok-keyword">return</span> <span class="tok-type">Err</span>(
+            <span class="tok-string">&quot;Lantern requires scale 1..=16, scaled sides up to 16384 and fps 1..=1000&quot;</span>.<span class="tok-method">into</span>(),
+        );
+    }
+    <span class="tok-keyword">if</span> window.p_title.<span class="tok-method">contains</span>(&#39;\<span class="tok-number">0</span>&#39;) {
+        <span class="tok-keyword">return</span> <span class="tok-type">Err</span>(<span class="tok-string">&quot;Lantern window title contains a NUL&quot;</span>.<span class="tok-method">into</span>());
+    }
+    <span class="tok-keyword">if</span> !(<span class="tok-number">0.0</span>..=<span class="tok-number">1.0</span>).<span class="tok-method">contains</span>(&amp;window.p_volume) {
+        <span class="tok-keyword">return</span> <span class="tok-type">Err</span>(<span class="tok-string">&quot;Lantern volume must be between 0 and 1&quot;</span>.<span class="tok-method">into</span>());
+    }
+    widgets::<span class="tok-method">check</span>(window)?;
+    <span class="tok-type">Ok</span>((w, h))
+}
+
+<span class="tok-comment">/// Run a drawing callback through the game loop. A sketch can keep its</span>
+<span class="tok-comment">/// state in captured locals as well as leave pixels on the frame.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_sketch</span>(
+    title: <span class="tok-type">String</span>,
+    width: u64,
+    height: u64,
+    draw: <span class="tok-keyword">impl</span> <span class="tok-type">AsyncFnMut</span>(rv_Frame, rv_Input) -&gt; <span class="tok-type">Result</span>&lt;(), <span class="tok-type">String</span>&gt;,
+) -&gt; <span class="tok-type">Result</span>&lt;(), <span class="tok-type">String</span>&gt; {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> window = <span class="tok-method">rv_window</span>(title, width, height).<span class="tok-keyword">await</span>;
+    window.p_scale = (<span class="tok-number">960</span> / width.<span class="tok-method">max</span>(<span class="tok-number">1</span>)).<span class="tok-method">min</span>(<span class="tok-number">540</span> / height.<span class="tok-method">max</span>(<span class="tok-number">1</span>)).<span class="tok-method">clamp</span>(<span class="tok-number">1</span>, <span class="tok-number">8</span>);
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> draw = draw;
+    <span class="tok-method">rv_run</span>(window, (), <span class="tok-keyword">async</span> move |page, event: rv_Input, ()| {
+        <span class="tok-keyword">if</span> <span class="tok-method">key_is_set</span>(event.pressed, <span class="tok-string">&quot;Escape&quot;</span>) {
+            <span class="tok-keyword">return</span> <span class="tok-type">Ok</span>(<span class="tok-type">None</span>);
+        }
+        <span class="tok-method">draw</span>(page, event).<span class="tok-keyword">await</span>?;
+        <span class="tok-type">Ok</span>(<span class="tok-type">Some</span>(()))
+    })
+    .<span class="tok-keyword">await</span>
+}
+
+<span class="tok-comment">/// Keep SDL on the program&#39;s main thread. Yield the executor context to the</span>
+<span class="tok-comment">/// engine for the duration of the loop so callbacks can await RustV futures.</span>
+#[<span class="tok-method">cfg</span>(<span class="tok-method">not</span>(target_arch = <span class="tok-string">&quot;wasm32&quot;</span>))]
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> rv_run&lt;<span class="tok-type">S</span>, <span class="tok-type">F</span>&gt;(window: rv_Window, state: <span class="tok-type">S</span>, callback: <span class="tok-type">F</span>) -&gt; <span class="tok-type">Result</span>&lt;(), <span class="tok-type">String</span>&gt;
+where
+    <span class="tok-type">F</span>: <span class="tok-type">AsyncFnMut</span>(rv_Frame, rv_Input, <span class="tok-type">S</span>) -&gt; <span class="tok-type">Result</span>&lt;<span class="tok-type">Option</span>&lt;<span class="tok-type">S</span>&gt;, <span class="tok-type">String</span>&gt;,
+{
+    thread_local! {
+        static <span class="tok-type">RUNNING</span>: <span class="tok-keyword">std</span>::cell::<span class="tok-type">Cell</span>&lt;<span class="tok-type">bool</span>&gt; = <span class="tok-keyword">const</span> { <span class="tok-keyword">std</span>::cell::<span class="tok-type">Cell</span>::<span class="tok-method">new</span>(<span class="tok-number">false</span>) };
+    }
+    <span class="tok-keyword">let</span> (w, h) = <span class="tok-method">check_window</span>(&amp;window)?;
+    <span class="tok-keyword">if</span> <span class="tok-keyword">std</span>::thread::<span class="tok-method">current</span>().<span class="tok-method">name</span>() != <span class="tok-type">Some</span>(<span class="tok-string">&quot;main&quot;</span>) || <span class="tok-type">RUNNING</span>.<span class="tok-method">get</span>() {
+        <span class="tok-keyword">return</span> <span class="tok-type">Err</span>(<span class="tok-string">&quot;call lantern.run once at a time from the main thread&quot;</span>.<span class="tok-method">into</span>());
+    }
+    <span class="tok-keyword">let</span> input = replay::<span class="tok-type">Stream</span>::<span class="tok-method">open</span>(&amp;window)?;
+    still::<span class="tok-method">game_started</span>();
+    <span class="tok-keyword">let</span> live = matches!(input, replay::<span class="tok-type">Stream</span>::<span class="tok-type">Live</span>);
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> config = <span class="tok-type">EngineConfig</span>::<span class="tok-method">new</span>(window.p_title.<span class="tok-method">clone</span>(), w, h);
+    config.graphics_backend = <span class="tok-type">GraphicsBackendKind</span>::<span class="tok-type">Software</span>;
+    config.scale = window.p_scale <span class="tok-keyword">as</span> i32;
+    config.fullscreen = window.p_fullscreen;
+    config.target_fps = <span class="tok-type">Some</span>(window.p_fps <span class="tok-keyword">as</span> u32);
+    config.capture_mouse = window.p_capture_mouse;
+    config.audio_enabled = window.p_audio;
+    config.audio_volume = window.p_volume;
+    <span class="tok-comment">// Version-one recordings describe a fixed logical canvas. Keep it fixed</span>
+    <span class="tok-comment">// during capture and replay, including when a desktop window is resized.</span>
+    config.window_decorations = !(window.p_borderless &amp;&amp; live);
+    <span class="tok-keyword">if</span> window.p_adaptive &amp;&amp; live {
+        config.software_presentation = lantern_engine::<span class="tok-type">SoftwarePresentation</span>::<span class="tok-type">MatchDrawable</span>;
+        config.high_pixel_density = <span class="tok-number">true</span>;
+    }
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> app = <span class="tok-type">App</span> {
+        state: <span class="tok-type">Some</span>(state),
+        callback,
+        frame: <span class="tok-method">rv_frame</span>(window.p_width, window.p_height).<span class="tok-keyword">await</span>?,
+        number: <span class="tok-number">0</span>,
+        elapsed: <span class="tok-number">0.0</span>,
+        text_input: window.p_text_input,
+        audio: window.p_audio,
+        adaptive: window.p_adaptive &amp;&amp; live,
+        keys: <span class="tok-number">0</span>,
+        buttons: <span class="tok-number">0</span>,
+        input,
+        voices: <span class="tok-type">Vec</span>::<span class="tok-method">new</span>(),
+        failure: <span class="tok-type">None</span>,
+    };
+    <span class="tok-type">RUNNING</span>.<span class="tok-type">set</span>(<span class="tok-number">true</span>);
+    #[<span class="tok-method">cfg</span>(<span class="tok-method">not</span>(lantern_native_contacts))]
+    lantern_engine::rustv_contacts::<span class="tok-method">reset</span>();
+    <span class="tok-keyword">let</span> <span class="tok-type">result</span> = tokio::task::<span class="tok-method">block_in_place</span>(move || {
+        <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <span class="tok-type">Some</span>(<span class="tok-type">path</span>) = <span class="tok-keyword">std</span>::env::<span class="tok-method">var_os</span>(<span class="tok-string">&quot;RUSTV_LANTERN_PREVIEW_FILE&quot;</span>) {
+            <span class="tok-keyword">return</span> <span class="tok-method">preview</span>(app, config, <span class="tok-type">path</span>);
+        }
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> engine = <span class="tok-type">Engine</span>::<span class="tok-method">from_config</span>(config)?;
+        <span class="tok-keyword">if</span> live {
+            widgets::<span class="tok-method">configure</span>(&amp;<span class="tok-keyword">mut</span> engine, &amp;window)?;
+        }
+        engine.<span class="tok-method">run</span>(&amp;<span class="tok-keyword">mut</span> app)?;
+        <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <span class="tok-type">Some</span>(error) = app.failure {
+            <span class="tok-keyword">return</span> <span class="tok-type">Err</span>(error);
+        }
+        app.input.<span class="tok-method">finish</span>()
+    });
+    <span class="tok-type">RUNNING</span>.<span class="tok-type">set</span>(<span class="tok-number">false</span>);
+    <span class="tok-type">result</span>
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../index.html">Contents</a>
+<a href="../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>tests/contracts/compiler/statements.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../../site.css">
+<link rel="stylesheet" href="../../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../../index.html">Contents</a><a href="../../../../reference.html">API</a>
+<a href="../../../../../index.html#source/tests/contracts/compiler/statements.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../../contract-tests.html#check-statement-and-expression-parsing">← Run contract tests</a></div><h1 class="read-file">tests/contracts/compiler/statements.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-comment">// Keep the absolute cursor in each comparison. Some statements hand</span>
+<span class="tok-comment">// control back to the driver without consuming the first token.</span>
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> test;
+
+<span class="tok-keyword">fn</span> <span class="tok-method">statement_kind</span>(<span class="tok-type">list</span>&lt;<span class="tok-type">text</span>&gt; stream, <span class="tok-type">int</span> pos, <span class="tok-type">bool</span> inside) -&gt; (<span class="tok-type">text</span>,<span class="tok-type">int</span>) {
+    <span class="tok-keyword">let</span> parsed = <span class="tok-method">parse_statement</span>(stream,pos,inside);
+    <span class="tok-keyword">let</span> code = <span class="tok-keyword">match</span> parsed.form {
+        <span class="tok-type">Statement</span>::<span class="tok-type">For</span> { <span class="tok-string">&quot;for&quot;</span> }
+        <span class="tok-type">Statement</span>::<span class="tok-type">Return</span>(value) { <span class="tok-keyword">if</span> value { <span class="tok-string">&quot;return value&quot;</span> } <span class="tok-keyword">else</span> { <span class="tok-string">&quot;return&quot;</span> } }
+        <span class="tok-type">Statement</span>::<span class="tok-type">Defer</span> { <span class="tok-string">&quot;defer&quot;</span> }
+        <span class="tok-type">Statement</span>::<span class="tok-type">While</span> { <span class="tok-string">&quot;while&quot;</span> }
+        <span class="tok-type">Statement</span>::<span class="tok-type">Loop</span> { <span class="tok-string">&quot;loop&quot;</span> }
+        <span class="tok-type">Statement</span>::<span class="tok-type">BreakValue</span> { <span class="tok-string">&quot;break value&quot;</span> }
+        <span class="tok-type">Statement</span>::<span class="tok-type">Exit</span>(word) { word }
+        <span class="tok-type">Statement</span>::<span class="tok-type">Bind</span>::{..} { <span class="tok-string">&quot;let&quot;</span> }
+        <span class="tok-type">Statement</span>::<span class="tok-type">Assignment</span> { <span class="tok-string">&quot;assign&quot;</span> }
+        <span class="tok-type">Statement</span>::<span class="tok-type">Spawn</span> { <span class="tok-string">&quot;spawn&quot;</span> }
+        <span class="tok-type">Statement</span>::<span class="tok-type">Branch</span>(conditional) { <span class="tok-keyword">if</span> conditional { <span class="tok-string">&quot;if&quot;</span> } <span class="tok-keyword">else</span> { <span class="tok-string">&quot;match&quot;</span> } }
+        <span class="tok-type">Statement</span>::<span class="tok-type">Evaluate</span> { <span class="tok-string">&quot;evaluate&quot;</span> }
+        <span class="tok-type">Statement</span>::<span class="tok-type">Failure</span>(message) { <span class="tok-string">&quot;error &quot;</span>+message }
+    };
+    (code,parsed.next)
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">test_compiler_control_positions</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-method">trials</span>(|n| {
+        <span class="tok-keyword">let</span> pad = [<span class="tok-string">&quot;;&quot;</span>;n%<span class="tok-number">12</span>];
+        <span class="tok-keyword">let</span> first = <a class="code-ref" href="../../../../module-core.html#list_len" title="Count the elements of a list in constant time."><span class="tok-method">list_len</span></a>(pad);
+        <span class="tok-keyword">let</span> name = <span class="tok-string">&quot;local&quot;</span>+<a class="code-ref" href="../../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding."><span class="tok-method">int_text</span></a>(n);
+        <span class="tok-keyword">let</span> numeric = <a class="code-ref" href="../../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding." tabindex="-1"><span class="tok-method">int_text</span></a>(n);
+        <span class="tok-keyword">for</span> inside <span class="tok-keyword">in</span> [<span class="tok-number">true</span>,<span class="tok-number">false</span>] {
+            <span class="tok-keyword">for</span> word <span class="tok-keyword">in</span> [<span class="tok-string">&quot;if&quot;</span>,<span class="tok-string">&quot;match&quot;</span>,<span class="tok-string">&quot;defer&quot;</span>,<span class="tok-string">&quot;while&quot;</span>] {
+                test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal."><span class="tok-method">equal</span></a>(<span class="tok-method">statement_kind</span>([..pad,word,name],first,inside),(word,first+<span class="tok-number">1</span>));
+            }
+            <span class="tok-keyword">for</span> word <span class="tok-keyword">in</span> [<span class="tok-string">&quot;for&quot;</span>,<span class="tok-string">&quot;spawn&quot;</span>] {
+                test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">statement_kind</span>([..pad,word,name],first,inside),(word,first));
+            }
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">statement_kind</span>([..pad,name,<span class="tok-string">&quot;(&quot;</span>],first,inside),(<span class="tok-string">&quot;evaluate&quot;</span>,first));
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">statement_kind</span>([..pad,<span class="tok-string">&quot;loop&quot;</span>,<span class="tok-string">&quot;{&quot;</span>],first,inside),(<span class="tok-string">&quot;loop&quot;</span>,first+<span class="tok-number">1</span>));
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">statement_kind</span>([..pad,<span class="tok-string">&quot;loop&quot;</span>,<span class="tok-string">&quot;(&quot;</span>],first,inside),(<span class="tok-string">&quot;evaluate&quot;</span>,first));
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">statement_kind</span>([..pad,<span class="tok-string">&quot;return&quot;</span>,numeric],first,inside),(<span class="tok-string">&quot;return value&quot;</span>,first+<span class="tok-number">1</span>));
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">statement_kind</span>([..pad,<span class="tok-string">&quot;return&quot;</span>,<span class="tok-string">&quot;;&quot;</span>],first,inside),(<span class="tok-string">&quot;return&quot;</span>,first+<span class="tok-number">2</span>));
+        }
+        <span class="tok-keyword">for</span> word <span class="tok-keyword">in</span> [<span class="tok-string">&quot;break&quot;</span>,<span class="tok-string">&quot;continue&quot;</span>] {
+            <span class="tok-keyword">let</span> start = [..pad,word];
+            <span class="tok-keyword">for</span> tail <span class="tok-keyword">in</span> [[<span class="tok-string">&quot;;&quot;</span>],[name],[numeric],[<span class="tok-string">&quot;}&quot;</span>],[<span class="tok-string">&quot;@}&quot;</span>],[]] {
+                test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">statement_kind</span>([..start,..tail],first,<span class="tok-number">false</span>),(<span class="tok-string">&quot;error &quot;</span>+word+<span class="tok-string">&quot; outside a loop&quot;</span>,first+<span class="tok-number">1</span>));
+            }
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">statement_kind</span>(start,first,<span class="tok-number">true</span>),(<span class="tok-string">&quot;error unexpected end of file&quot;</span>,first+<span class="tok-number">1</span>));
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">statement_kind</span>([..start,<span class="tok-string">&quot;;&quot;</span>],first,<span class="tok-number">true</span>),(word,first+<span class="tok-number">2</span>));
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">statement_kind</span>([..start,<span class="tok-string">&quot;}&quot;</span>],first,<span class="tok-number">true</span>),(<span class="tok-string">&quot;error expected ;, got }&quot;</span>,first+<span class="tok-number">2</span>));
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">statement_kind</span>([..start,<span class="tok-string">&quot;@}&quot;</span>],first,<span class="tok-number">true</span>),
+                       (<span class="tok-string">&quot;error expected ; before the end of the interpolation field&quot;</span>,first+<span class="tok-number">2</span>));
+        }
+        <span class="tok-keyword">for</span> value <span class="tok-keyword">in</span> [name,numeric,<span class="tok-string">&quot;(&quot;</span>] {
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">statement_kind</span>([..pad,<span class="tok-string">&quot;break&quot;</span>,value],first,<span class="tok-number">true</span>),(<span class="tok-string">&quot;break value&quot;</span>,first+<span class="tok-number">1</span>));
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">statement_kind</span>([..pad,<span class="tok-string">&quot;continue&quot;</span>,value],first,<span class="tok-number">true</span>),(<span class="tok-string">&quot;error expected ;, got &quot;</span>+value,first+<span class="tok-number">2</span>));
+        }
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">statement_kind</span>(pad,<span class="tok-type">MAX_INT</span>,<span class="tok-number">false</span>),(<span class="tok-string">&quot;evaluate&quot;</span>,<span class="tok-type">MAX_INT</span>));
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>(())
+    })
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">test_compiler_binding_forms</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-method">trials</span>(|n| {
+        <span class="tok-keyword">let</span> prefix = [<span class="tok-string">&quot;;&quot;</span>;n%<span class="tok-number">7</span>];
+        <span class="tok-keyword">let</span> pos = <a class="code-ref" href="../../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(prefix);
+        <span class="tok-keyword">let</span> name = <span class="tok-string">&quot;item&quot;</span>+<a class="code-ref" href="../../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding." tabindex="-1"><span class="tok-method">int_text</span></a>(n);
+        <span class="tok-keyword">let</span> type_id = <span class="tok-string">&quot;Type&quot;</span>+<a class="code-ref" href="../../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding." tabindex="-1"><span class="tok-method">int_text</span></a>(<span class="tok-method">draw</span>(n,<span class="tok-number">0</span>));
+        <span class="tok-keyword">for</span> changeable <span class="tok-keyword">in</span> [<span class="tok-number">false</span>,<span class="tok-number">true</span>] {
+            <span class="tok-keyword">let</span> head = <span class="tok-keyword">if</span> changeable { [..prefix,<span class="tok-string">&quot;let&quot;</span>,<span class="tok-string">&quot;mut&quot;</span>] } <span class="tok-keyword">else</span> { [..prefix,<span class="tok-string">&quot;let&quot;</span>] };
+            <span class="tok-keyword">let</span> after = <a class="code-ref" href="../../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(head)+<span class="tok-number">1</span>;
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">statement_kind</span>(head,pos,<span class="tok-number">false</span>),(<span class="tok-string">&quot;error unexpected end of file&quot;</span>,after-<span class="tok-number">1</span>));
+            <span class="tok-keyword">for</span> bad <span class="tok-keyword">in</span> [<span class="tok-string">&quot;@&quot;</span>,<span class="tok-string">&quot;:&quot;</span>,<span class="tok-string">&quot;&amp;&quot;</span>,<span class="tok-string">&quot;)&quot;</span>] {
+                test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">statement_kind</span>([..head,bad],pos,<span class="tok-number">false</span>),(<span class="tok-string">&quot;error expected identifier, got &quot;</span>+bad,after));
+            }
+            <span class="tok-keyword">for</span> words <span class="tok-keyword">in</span> [[name,<span class="tok-string">&quot;=&quot;</span>],[name,<span class="tok-string">&quot;:&quot;</span>,type_id],[<span class="tok-string">&quot;_&quot;</span>,<span class="tok-string">&quot;=&quot;</span>],[<span class="tok-string">&quot;_&quot;</span>,<span class="tok-string">&quot;as&quot;</span>,name],
+                          [type_id,<span class="tok-string">&quot;:&quot;</span>,<span class="tok-string">&quot;:&quot;</span>,name],[name,<span class="tok-string">&quot;(&quot;</span>],[<span class="tok-string">&quot;(&quot;</span>],[<span class="tok-string">&quot;[&quot;</span>],[<span class="tok-string">&quot;true&quot;</span>],[<span class="tok-string">&quot;false&quot;</span>],
+                          [<span class="tok-string">&quot;-&quot;</span>,<a class="code-ref" href="../../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding." tabindex="-1"><span class="tok-method">int_text</span></a>(n)],[<a class="code-ref" href="../../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding." tabindex="-1"><span class="tok-method">int_text</span></a>(n)],[<span class="tok-string">&quot;\&quot;&quot;</span>+name+<span class="tok-string">&quot;\&quot;&quot;</span>]] {
+                <span class="tok-keyword">let</span> parsed = <span class="tok-method">parse_statement</span>([..head,..words],pos,<span class="tok-number">false</span>);
+                <span class="tok-keyword">let</span> <span class="tok-type">Statement</span>::<span class="tok-type">Bind</span>::{name: found, mutable, pattern} = parsed.form
+                    <span class="tok-keyword">else</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type."><span class="tok-method">err</span></a>(<span class="tok-string">&quot;expected a binding&quot;</span>); };
+                <span class="tok-keyword">let</span> identifier = words == [name,<span class="tok-string">&quot;=&quot;</span>] || words == [name,<span class="tok-string">&quot;:&quot;</span>,type_id];
+                test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>((found,mutable,pattern,parsed.next),(words[<span class="tok-number">0</span>],changeable,!identifier,after));
+            }
+        }
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+    })
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">test_compiler_nested_assignments</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-method">trials</span>(|n| {
+        <span class="tok-keyword">let</span> prefix = [<span class="tok-string">&quot;;&quot;</span>;n%<span class="tok-number">7</span>];
+        <span class="tok-keyword">let</span> pos = <a class="code-ref" href="../../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(prefix);
+        <span class="tok-keyword">let</span> name = <span class="tok-string">&quot;item&quot;</span>+<a class="code-ref" href="../../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding." tabindex="-1"><span class="tok-method">int_text</span></a>(n);
+        <span class="tok-keyword">let</span> key = <span class="tok-string">&quot;key&quot;</span>+<a class="code-ref" href="../../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding." tabindex="-1"><span class="tok-method">int_text</span></a>(<span class="tok-method">draw</span>(n,<span class="tok-number">0</span>));
+        <span class="tok-keyword">let</span> depth = <span class="tok-number">1</span>+n%<span class="tok-number">16</span>;
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> index = [<a class="code-ref" href="../../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding." tabindex="-1"><span class="tok-method">int_text</span></a>(n)];
+        <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..depth { index = [key+<a class="code-ref" href="../../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding." tabindex="-1"><span class="tok-method">int_text</span></a>(i),<span class="tok-string">&quot;[&quot;</span>,..index,<span class="tok-string">&quot;]&quot;</span>]; }
+        <span class="tok-keyword">let</span> place = [..prefix,name,<span class="tok-string">&quot;.&quot;</span>,key,<span class="tok-string">&quot;[&quot;</span>,..index,<span class="tok-string">&quot;]&quot;</span>,<span class="tok-string">&quot;.&quot;</span>,name];
+        <span class="tok-keyword">for</span> update <span class="tok-keyword">in</span> [[<span class="tok-string">&quot;=&quot;</span>],[<span class="tok-string">&quot;+=&quot;</span>],[<span class="tok-string">&quot;-=&quot;</span>],[<span class="tok-string">&quot;*=&quot;</span>],[<span class="tok-string">&quot;/=&quot;</span>],[<span class="tok-string">&quot;%=&quot;</span>],[<span class="tok-string">&quot;&amp;&quot;</span>,<span class="tok-string">&quot;=&quot;</span>],[<span class="tok-string">&quot;|&quot;</span>,<span class="tok-string">&quot;=&quot;</span>],[<span class="tok-string">&quot;^&quot;</span>,<span class="tok-string">&quot;=&quot;</span>],
+                       [<span class="tok-string">&quot;&lt;&quot;</span>,<span class="tok-string">&quot;&lt;=&quot;</span>],[<span class="tok-string">&quot;&lt;&quot;</span>,<span class="tok-string">&quot;&lt;&quot;</span>,<span class="tok-string">&quot;=&quot;</span>],[<span class="tok-string">&quot;&gt;&quot;</span>,<span class="tok-string">&quot;&gt;&quot;</span>,<span class="tok-string">&quot;=&quot;</span>]] {
+            <span class="tok-keyword">let</span> words = [..place,..update,key,<span class="tok-string">&quot;;&quot;</span>];
+            test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition."><span class="tok-method">expect</span></a>(<span class="tok-method">assignment_at</span>(words,pos),<span class="tok-string">&quot;update after a nested subscript&quot;</span>);
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">statement_kind</span>(words,pos,<span class="tok-number">false</span>),(<span class="tok-string">&quot;assign&quot;</span>,pos));
+            <span class="tok-keyword">let</span> incomplete = words[..<span class="tok-method">list_len</span>(words)-<span class="tok-number">3</span>];
+            test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(!<span class="tok-method">assignment_at</span>(incomplete,pos),<span class="tok-string">&quot;truncated operator&quot;</span>);
+            <span class="tok-keyword">let</span> open = [..prefix,name,<span class="tok-string">&quot;[&quot;</span>,..index,..update,key,<span class="tok-string">&quot;;&quot;</span>];
+            test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(!<span class="tok-method">assignment_at</span>(open,pos),<span class="tok-string">&quot;unclosed outer index&quot;</span>);
+        }
+        <span class="tok-keyword">for</span> op <span class="tok-keyword">in</span> [[<span class="tok-string">&quot;==&quot;</span>],[<span class="tok-string">&quot;!=&quot;</span>],[<span class="tok-string">&quot;&lt;&quot;</span>,<span class="tok-string">&quot;&lt;&quot;</span>],[<span class="tok-string">&quot;&gt;&quot;</span>,<span class="tok-string">&quot;&gt;&quot;</span>],[<span class="tok-string">&quot;&amp;&quot;</span>],[<span class="tok-string">&quot;|&quot;</span>],[<span class="tok-string">&quot;^&quot;</span>],[<span class="tok-string">&quot;&lt;&quot;</span>,<span class="tok-string">&quot;=&quot;</span>]] {
+            <span class="tok-keyword">let</span> expr = [..place,..op,key,<span class="tok-string">&quot;;&quot;</span>];
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">statement_kind</span>(expr,pos,<span class="tok-number">false</span>),(<span class="tok-string">&quot;evaluate&quot;</span>,pos));
+        }
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+    })
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../../index.html">Contents</a>
+<a href="../../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

@@ -1,0 +1,23 @@
+use native;
+
+export fn named_files(native.View image, native.Buffer work) -> int {
+    let some(size) = native.fat_list_bytes(512,0) else { return ~0; };
+    if native.capacity(work) < size || native.length(image)%512 != 0 { return ~0; }
+    let state = native.view(work);
+    let mut step = native.fat_list_begin(work,0,native.length(image)/512,512,b"/");
+    let mut count = 0;
+    while step.fault == 0 && !step.done {
+        if step.entry {
+            let some(item) = native.fat_list_item(state) else { return ~0; };
+            let name = native.fat_list_name(state);
+            let alias = native.fat_list_alias(state);
+            if !item.directory && !native.equal(name,alias) { count += 1; }
+            step = native.fat_list_advance(work);
+        } else {
+            let sector = native.slice(image,step.lba*512,512);
+            step = native.fat_stream_feed(work,step.lba,sector);
+        }
+    }
+    if step.fault != 0 { return ~0; }
+    count
+}

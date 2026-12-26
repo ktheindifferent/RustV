@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>examples/os/scope_data.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../site.css">
+<link rel="stylesheet" href="../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../index.html">Contents</a><a href="../../../reference.html">API</a>
+<a href="../../../../index.html#source/examples/os/scope_data.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../kernels.html#share-a-binary-record">← Boot a RustV kernel</a></div><h1 class="read-file">examples/os/scope_data.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-comment">// Pair with the hosted helpers emitted from samples.rvp. The optional</span>
+<span class="tok-comment">// CSV input uses the same label,value header as the climate logger.</span>
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> buffer;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> <span class="tok-type">bytes</span> <span class="tok-keyword">as</span> buf;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> csv;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> fs;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> io;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> math;
+
+csv <span class="tok-keyword">struct</span> <span class="tok-type">Observation</span>(<span class="tok-type">text</span> label, <span class="tok-type">f64</span> value);
+
+<span class="tok-keyword">fn</span> <span class="tok-method">demo</span>() -&gt; <span class="tok-type">list</span>&lt;<span class="tok-type">Observation</span>&gt; {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> rows = <a class="code-ref" href="../../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()."><span class="tok-type">list</span></a>&lt;<span class="tok-type">Observation</span>&gt;();
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">144</span> {
+        <span class="tok-keyword">let</span> time = math.<a class="code-ref" href="../../../module-math.html#math.real" title="Convert an unsigned integer to f64."><span class="tok-method">real</span></a>(i);
+        <span class="tok-keyword">let</span> phase = time * math.<a class="code-ref" href="../../../module-math.html#math.pi64" title="Return the closest f64 to π."><span class="tok-method">pi64</span></a>() / <span class="tok-number">72.0f64</span>;
+        <span class="tok-keyword">let</span> temperature = <span class="tok-number">11.0f64</span> - <span class="tok-number">15.0f64</span> * math.<a class="code-ref" href="../../../module-math.html#math.cos64" title="Compute the cosine of an angle in radians."><span class="tok-method">cos64</span></a>(phase - <span class="tok-number">0.8f64</span>) +
+            <span class="tok-number">2.3f64</span> * math.<a class="code-ref" href="../../../module-math.html#math.sin64" title="Compute the sine of an angle in radians."><span class="tok-method">sin64</span></a>(phase * <span class="tok-number">4.0f64</span>) + <span class="tok-number">0.85f64</span> * math.<a class="code-ref" href="../../../module-math.html#math.sin64" title="Compute the sine of an angle in radians." tabindex="-1"><span class="tok-method">sin64</span></a>(time * <span class="tok-number">0.7f64</span>);
+        <a class="code-ref" href="../../../module-core.html#push" title="Add one element at the end of a mutable list."><span class="tok-method">push</span></a>(rows, <span class="tok-type">Observation</span>(<span class="tok-keyword">f</span><span class="tok-string">&quot;Reading </span><span class="tok-keyword">{</span>i + <span class="tok-number">1</span><span class="tok-keyword">}</span><span class="tok-string">&quot;</span>, temperature));
+    }
+    rows
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">capture</span>(<span class="tok-type">list</span>&lt;<span class="tok-type">Observation</span>&gt; series) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">bytes</span>&gt; {
+    <span class="tok-keyword">let</span> count = <a class="code-ref" href="../../../module-core.html#list_len" title="Count the elements of a list in constant time."><span class="tok-method">list_len</span></a>(series);
+    <span class="tok-keyword">if</span> count &lt; <span class="tok-number">2</span> || count &gt; <span class="tok-number">256</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type."><span class="tok-method">err</span></a>(<span class="tok-string">&quot;expected 2 to 256 temperature readings&quot;</span>); }
+    <span class="tok-keyword">let</span> empty = buffer.<a class="code-ref" href="../../../module-buffer.html#buffer.fill" title="Repeat a single value from 0 through 255 to make a buffer of at most 128 MiB."><span class="tok-method">fill</span></a>(<span class="tok-method">size_Samples</span>(), <span class="tok-number">0</span>)?;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> frames = <a class="code-ref" href="../../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()." tabindex="-1"><span class="tok-type">list</span></a>&lt;<span class="tok-type">bytes</span>&gt;();
+    <span class="tok-keyword">for</span> sequence <span class="tok-keyword">in</span> <span class="tok-number">0</span>..(count + <span class="tok-number">7</span>) / <span class="tok-number">8</span> {
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> group = <span class="tok-type">Samples</span>(<span class="tok-number">0x5256</span>, sequence, <span class="tok-number">1</span>, <span class="tok-number">0</span>, <span class="tok-number">0x89e0bb</span>, array[<span class="tok-number">0i64</span>; <span class="tok-number">8</span>]);
+        <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">8</span> {
+            <span class="tok-keyword">let</span> index = sequence * <span class="tok-number">8</span> + i;
+            <span class="tok-keyword">if</span> index == count { <span class="tok-keyword">break</span>; }
+            <span class="tok-keyword">let</span> degrees = series[index].value;
+            <span class="tok-keyword">if</span> !math.<a class="code-ref" href="../../../module-math.html#math.finite64" title="Test whether a double-precision number is finite."><span class="tok-method">finite64</span></a>(degrees) || degrees &lt; -<span class="tok-number">100.0f64</span> || degrees &gt; <span class="tok-number">150.0f64</span> {
+                <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-keyword">f</span><span class="tok-string">&quot;reading </span><span class="tok-keyword">{</span>index + <span class="tok-number">1</span><span class="tok-keyword">}</span><span class="tok-string"> outside -100 to 150 degrees Celsius&quot;</span>);
+            }
+            group.readings[i] = math.<a class="code-ref" href="../../../module-math.html#math.trunc_i64" title="Drop the fractional part toward zero and return a signed integer."><span class="tok-method">trunc_i64</span></a>(math.<a class="code-ref" href="../../../module-math.html#math.round64" title="Round an f64 to the nearest integer in double precision, taking halfway cases away from zero."><span class="tok-method">round64</span></a>(degrees * <span class="tok-number">1000.0f64</span>));
+            group.count += <span class="tok-number">1</span>;
+        }
+        <span class="tok-keyword">let</span> <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option."><span class="tok-method">some</span></a>(frame) = <span class="tok-method">write_Samples</span>(empty, <span class="tok-number">0</span>, group) <span class="tok-keyword">else</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;could not encode frame&quot;</span>); };
+        <span class="tok-keyword">if</span> <span class="tok-method">read_Samples</span>(frame, <span class="tok-number">0</span>) != <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(group) { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;frame did not round trip&quot;</span>); }
+        <a class="code-ref" href="../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(frames, frame);
+    }
+    <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>(buf.<a class="code-ref" href="../../../module-bytes.html#bytes.join" title="Concatenate a list of buffers with the given separator between adjacent parts."><span class="tok-method">join</span></a>(frames, b<span class="tok-string">&quot;&quot;</span>))
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">main</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> options = <a class="code-ref" href="../../../module-core.html#args" title="Collect the program arguments after the executable name as a list of native paths."><span class="tok-method">args</span></a>();
+    <span class="tok-keyword">if</span> <a class="code-ref" href="../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(options) != <span class="tok-number">1</span> &amp;&amp; <a class="code-ref" href="../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(options) != <span class="tok-number">2</span> {
+        <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;scope_data OUTPUT [TEMPERATURE.csv]&quot;</span>);
+    }
+    <span class="tok-keyword">let</span> series = <span class="tok-keyword">if</span> <a class="code-ref" href="../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(options) == <span class="tok-number">1</span> { <span class="tok-method">demo</span>() } <span class="tok-keyword">else</span> {
+        <span class="tok-keyword">if</span> fs.<a class="code-ref" href="../../../module-fs.html#fs.exists" title="Test whether the path resolves to an existing target."><span class="tok-method">exists</span></a>(options[<span class="tok-number">0</span>])? &amp;&amp; fs.<a class="code-ref" href="../../../module-fs.html#fs.os_equal" title="Compare the underlying native strings exactly."><span class="tok-method">os_equal</span></a>(fs.<a class="code-ref" href="../../../module-fs.html#fs.canonical" title="Resolve an existing path to an absolute path, following symbolic links."><span class="tok-method">canonical</span></a>(options[<span class="tok-number">0</span>])?, fs.<a class="code-ref" href="../../../module-fs.html#fs.canonical" title="Resolve an existing path to an absolute path, following symbolic links." tabindex="-1"><span class="tok-method">canonical</span></a>(options[<span class="tok-number">1</span>])?) {
+            <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;choose an output separate from the CSV&quot;</span>);
+        }
+        csv.<a class="code-ref" href="../../../module-csv.html#csv.decode" title="Decode UTF-8 text into a list.">decode</a>::&lt;<span class="tok-type">Observation</span>&gt;(fs.<a class="code-ref" href="../../../module-fs.html#fs.read_text_bounded" title="Read a regular file up to maximum bytes and decode UTF-8."><span class="tok-method">read_text_bounded</span></a>(options[<span class="tok-number">1</span>], <span class="tok-number">65536</span>)?)?
+    };
+    <span class="tok-keyword">let</span> data = <span class="tok-method">capture</span>(series)?;
+    <span class="tok-keyword">let</span> output = io.<a class="code-ref" href="../../../module-io.html#io.stage" title="Create a temporary output file in the destination’s existing parent directory."><span class="tok-method">stage</span></a>(options[<span class="tok-number">0</span>])?;
+    io.<a class="code-ref" href="../../../module-io.html#io.write" title="Write the complete buffer to a writer."><span class="tok-method">write</span></a>(output, data)?;
+    io.<a class="code-ref" href="../../../module-io.html#io.commit" title="Flush and sync a staged file, replace its destination and close every copy of the writer."><span class="tok-method">commit</span></a>(output)?;
+    <a class="code-ref" href="../../../module-core.html#print" title="Write a line of text to standard output, adding a newline."><span class="tok-method">print</span></a>(<span class="tok-keyword">f</span><span class="tok-string">&quot;</span><span class="tok-keyword">{</span><a class="code-ref" href="../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(series)<span class="tok-keyword">}</span><span class="tok-string"> readings in </span><span class="tok-keyword">{</span>buf.<a class="code-ref" href="../../../module-bytes.html#bytes.len" title="Return the number of octets in the buffer."><span class="tok-method">len</span></a>(data)<span class="tok-keyword">}</span><span class="tok-string"> bytes&quot;</span>);
+    <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../index.html">Contents</a>
+<a href="../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>core/csv/csv.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../site.css">
+<link rel="stylesheet" href="../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../index.html">Contents</a><a href="../../../reference.html">API</a>
+<a href="../../../../index.html#source/core/csv/csv.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../standard.html#first-party-standard-api">← Standard SDK</a></div><h1 class="read-file">core/csv/csv.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> <span class="tok-type">bytes</span> <span class="tok-keyword">as</span> buf;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> <span class="tok-type">text</span> <span class="tok-keyword">as</span> utf8;
+
+<span class="tok-comment">// RFC 4180 quoting for one record. Newline policy belongs to the writer.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">row</span>(<span class="tok-type">list</span>&lt;<span class="tok-type">text</span>&gt; cells) -&gt; <span class="tok-type">text</span> {
+    <span class="tok-keyword">if</span> <a class="code-ref" href="../../../module-core.html#list_len" title="Count the elements of a list in constant time."><span class="tok-method">list_len</span></a>(cells) == <span class="tok-number">1</span> &amp;&amp; cells[<span class="tok-number">0</span>] == <span class="tok-string">&quot;&quot;</span> { <span class="tok-keyword">return</span> <span class="tok-string">&quot;\&quot;\&quot;&quot;</span>; }
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> encoded = <a class="code-ref" href="../../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()."><span class="tok-type">list</span></a>&lt;<span class="tok-type">text</span>&gt;();
+    <span class="tok-keyword">for</span> i, cell <span class="tok-keyword">in</span> cells {
+        <span class="tok-comment">// At the start of a stream an unquoted U+FEFF is a file signature.</span>
+        <span class="tok-keyword">if</span> (i == <span class="tok-number">0</span> &amp;&amp; utf8.<a class="code-ref" href="../../../module-text.html#text.starts_with" title="Test for an exact, case-sensitive prefix."><span class="tok-method">starts_with</span></a>(cell, <span class="tok-string">&quot;\u{feff}&quot;</span>)) ||
+           <a class="code-ref" href="../../../module-core.html#text_contains" title="Test for an exact, case-sensitive substring."><span class="tok-method">text_contains</span></a>(cell, <span class="tok-string">&quot;,&quot;</span>) || <a class="code-ref" href="../../../module-core.html#text_contains" title="Test for an exact, case-sensitive substring." tabindex="-1"><span class="tok-method">text_contains</span></a>(cell, <span class="tok-string">&quot;\&quot;&quot;</span>) ||
+           <a class="code-ref" href="../../../module-core.html#text_contains" title="Test for an exact, case-sensitive substring." tabindex="-1"><span class="tok-method">text_contains</span></a>(cell, <span class="tok-string">&quot;\r&quot;</span>) || <a class="code-ref" href="../../../module-core.html#text_contains" title="Test for an exact, case-sensitive substring." tabindex="-1"><span class="tok-method">text_contains</span></a>(cell, <span class="tok-string">&quot;\n&quot;</span>) {
+            <a class="code-ref" href="../../../module-core.html#push" title="Add one element at the end of a mutable list."><span class="tok-method">push</span></a>(encoded, <a class="code-ref" href="../../../module-core.html#text_join" title="Combine text elements in order with the separator between adjacent values."><span class="tok-method">text_join</span></a>([<span class="tok-string">&quot;\&quot;&quot;</span>, <a class="code-ref" href="../../../module-core.html#text_replace" title="Replace all non-overlapping literal matches with the supplied text."><span class="tok-method">text_replace</span></a>(cell, <span class="tok-string">&quot;\&quot;&quot;</span>, <span class="tok-string">&quot;\&quot;\&quot;&quot;</span>), <span class="tok-string">&quot;\&quot;&quot;</span>], <span class="tok-string">&quot;&quot;</span>));
+        } <span class="tok-keyword">else</span> {
+            <a class="code-ref" href="../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(encoded, cell);
+        }
+    }
+    <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#text_join" title="Combine text elements in order with the separator between adjacent values." tabindex="-1"><span class="tok-method">text_join</span></a>(encoded, <span class="tok-string">&quot;,&quot;</span>);
+}
+<span class="tok-comment">// Scalar display width uses the same Unicode tables as the text library.</span>
+<span class="tok-comment">// Allocate the final buffer once and leave spaces between copied cells.</span>
+host <span class="tok-keyword">fn</span> <span class="tok-method">cell_width</span>(<span class="tok-type">bytes</span> data, <span class="tok-type">int</span> start, <span class="tok-type">int</span> end) -&gt; <span class="tok-type">int</span>;
+<span class="tok-comment">// Allocate the requested number of ASCII spaces for alignment.</span>
+host <span class="tok-keyword">fn</span> <span class="tok-method">spaces</span>(<span class="tok-type">int</span> count) -&gt; <span class="tok-type">bytes</span>;
+
+<span class="tok-keyword">copy</span> <span class="tok-keyword">struct</span> <span class="tok-method">_Column</span>(<span class="tok-type">int</span> width, <span class="tok-type">int</span> rows);
+
+<span class="tok-comment">// Expand tabs into spaces for display.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">align_tabs</span>(<span class="tok-type">bytes</span> data, <span class="tok-type">int</span> width, <span class="tok-type">int</span> padding) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">bytes</span>&gt; {
+    <span class="tok-method">_align_tabs</span>(data, width, padding, <span class="tok-number">64</span> * <span class="tok-number">1024</span> * <span class="tok-number">1024</span>, <span class="tok-string">&quot;aligned output exceeds 64 MiB&quot;</span>)
+}
+
+<span class="tok-comment">// Align tab-separated fields within the requested width and padding limits.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">_align_tabs</span>(<span class="tok-type">bytes</span> data, <span class="tok-type">int</span> width, <span class="tok-type">int</span> padding, <span class="tok-type">int</span> limit, <span class="tok-type">text</span> overflow) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">bytes</span>&gt; {
+    <span class="tok-keyword">if</span> width &gt; <span class="tok-number">65536</span> || padding &gt; <span class="tok-number">65536</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type."><span class="tok-method">err</span></a>(<span class="tok-string">&quot;column width or padding exceeds 65536&quot;</span>); }
+    <span class="tok-keyword">let</span> size = buf.<a class="code-ref" href="../../../module-bytes.html#bytes.len" title="Return the number of octets in the buffer."><span class="tok-method">len</span></a>(data);
+    <span class="tok-comment">// A final tab terminates the last field. It has no following cell</span>
+    <span class="tok-comment">// unless there is another byte, even a newline, after it.</span>
+    <span class="tok-keyword">let</span> end = <span class="tok-keyword">if</span> size &gt; <span class="tok-number">0</span> &amp;&amp; <a class="code-ref" href="../../../module-core.html#byte_at" title="Read one octet at a zero-based index."><span class="tok-method">byte_at</span></a>(data, size - <span class="tok-number">1</span>) == <span class="tok-number">9</span> { size - <span class="tok-number">1</span> } <span class="tok-keyword">else</span> { size };
+
+    <span class="tok-comment">// Adjacent rows share a tab stop until one row omits that column.</span>
+    <span class="tok-comment">// A wider cell also increases the padding for all previous rows in</span>
+    <span class="tok-comment">// that run. Check the expanded size before allocating the output.</span>
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> columns = <a class="code-ref" href="../../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()." tabindex="-1"><span class="tok-type">list</span></a>&lt;_Column&gt;();
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> active = <a class="code-ref" href="../../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()." tabindex="-1"><span class="tok-type">list</span></a>&lt;<span class="tok-type">int</span>&gt;();
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> column = <span class="tok-number">0</span>;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> start = <span class="tok-number">0</span>;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> total = <span class="tok-number">0</span>;
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..end {
+        <span class="tok-keyword">let</span> c = <a class="code-ref" href="../../../module-core.html#byte_at" title="Read one octet at a zero-based index." tabindex="-1"><span class="tok-method">byte_at</span></a>(data, i);
+        <span class="tok-keyword">if</span> c == <span class="tok-number">9</span> {
+            <span class="tok-keyword">if</span> column == <a class="code-ref" href="../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(active) {
+                <a class="code-ref" href="../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(active, <a class="code-ref" href="../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(columns));
+                <a class="code-ref" href="../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(columns, <span class="tok-method">_Column</span>(width, <span class="tok-number">0</span>));
+            }
+            <span class="tok-keyword">let</span> id = active[column];
+            <span class="tok-keyword">let</span> prev = columns[id];
+            <span class="tok-keyword">let</span> used = <span class="tok-method">cell_width</span>(data, start, i);
+            <span class="tok-keyword">let</span> next = <span class="tok-keyword">if</span> used &gt; prev.width { used } <span class="tok-keyword">else</span> { prev.width };
+            total += next - used + padding + (next - prev.width) * prev.rows;
+            columns[id] = <span class="tok-method">_Column</span>(next, prev.rows + <span class="tok-number">1</span>);
+            column += <span class="tok-number">1</span>;
+            start = i + <span class="tok-number">1</span>;
+        } <span class="tok-keyword">else</span> {
+            total += <span class="tok-number">1</span>;
+            <span class="tok-keyword">if</span> c == <span class="tok-number">10</span> {
+                <a class="code-ref" href="../../../module-core.html#list_truncate" title="Shorten a mutable list to at most the requested length."><span class="tok-method">list_truncate</span></a>(active, column);
+                start = i + <span class="tok-number">1</span>;
+                column = <span class="tok-number">0</span>;
+            }
+        }
+        <span class="tok-keyword">if</span> total &gt; limit { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(overflow); }
+    }
+    <span class="tok-keyword">if</span> <a class="code-ref" href="../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(columns) == <span class="tok-number">0</span> {
+        <span class="tok-keyword">if</span> end == size { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>(data); }
+        <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(data[<span class="tok-number">0</span>..end]);
+    }
+
+    <span class="tok-comment">// Replay the same runs in creation order. Keep one index per active</span>
+    <span class="tok-comment">// column so tall tables do not need a list of every individual cell.</span>
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> out = <span class="tok-method">spaces</span>(total);
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> next = <span class="tok-number">0</span>;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> pos = <span class="tok-number">0</span>;
+    <a class="code-ref" href="../../../module-core.html#list_truncate" title="Shorten a mutable list to at most the requested length." tabindex="-1"><span class="tok-method">list_truncate</span></a>(active, <span class="tok-number">0</span>);
+    start = <span class="tok-number">0</span>;
+    column = <span class="tok-number">0</span>;
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..end {
+        <span class="tok-keyword">let</span> c = <a class="code-ref" href="../../../module-core.html#byte_at" title="Read one octet at a zero-based index." tabindex="-1"><span class="tok-method">byte_at</span></a>(data, i);
+        <span class="tok-keyword">if</span> c == <span class="tok-number">9</span> {
+            <span class="tok-keyword">if</span> column == <a class="code-ref" href="../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(active) {
+                <a class="code-ref" href="../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(active, next);
+                next += <span class="tok-number">1</span>;
+            }
+            pos += columns[active[column]].width - <span class="tok-method">cell_width</span>(data, start, i) + padding;
+            column += <span class="tok-number">1</span>;
+            start = i + <span class="tok-number">1</span>;
+        } <span class="tok-keyword">else</span> {
+            out[pos] = c;
+            pos += <span class="tok-number">1</span>;
+            <span class="tok-keyword">if</span> c == <span class="tok-number">10</span> {
+                <a class="code-ref" href="../../../module-core.html#list_truncate" title="Shorten a mutable list to at most the requested length." tabindex="-1"><span class="tok-method">list_truncate</span></a>(active, column);
+                start = i + <span class="tok-number">1</span>;
+                column = <span class="tok-number">0</span>;
+            }
+        }
+    }
+    <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(out)
+}
+
+<span class="tok-keyword">struct</span> <span class="tok-type">Dialect</span>(<span class="tok-type">int</span> delimiter, <span class="tok-type">bool</span> headers, <span class="tok-type">bool</span> flexible, <span class="tok-type">int</span> quote, <span class="tok-type">bool</span> quoting,
+               <span class="tok-type">bool</span> double_quote, <span class="tok-type">option</span>&lt;<span class="tok-type">int</span>&gt; escape, <span class="tok-type">text</span> quote_style, <span class="tok-type">option</span>&lt;<span class="tok-type">int</span>&gt; record_end, <span class="tok-type">bool</span> crlf);
+
+<span class="tok-comment">// Return a default CSV configuration with comma delimiters, double quotes, a header on input,</span>
+<span class="tok-comment">// fixed record width and LF output.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">dialect</span>() -&gt; <span class="tok-type">Dialect</span> {
+    <span class="tok-type">Dialect</span>(<span class="tok-number">44</span>, <span class="tok-number">true</span>, <span class="tok-number">false</span>, <span class="tok-number">34</span>, <span class="tok-number">true</span>, <span class="tok-number">true</span>, <a class="code-ref" href="../../../module-core.html#none" title="Construct an empty option."><span class="tok-method">none</span></a>(), <span class="tok-string">&quot;necessary&quot;</span>, <a class="code-ref" href="../../../module-core.html#none" title="Construct an empty option." tabindex="-1"><span class="tok-method">none</span></a>(), <span class="tok-number">false</span>)
+}
+
+<span class="tok-comment">// Encode the supplied byte rows, including any header you provide.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">encode_rows</span>(<span class="tok-type">list</span>&lt;<span class="tok-type">list</span>&lt;<span class="tok-type">bytes</span>&gt;&gt; rows, <span class="tok-type">Dialect</span> dialect) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">bytes</span>&gt; {
+    <span class="tok-keyword">let</span> format = <span class="tok-method">_output</span>(dialect)?;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> width: <span class="tok-type">option</span>&lt;<span class="tok-type">int</span>&gt; = <a class="code-ref" href="../../../module-core.html#none" title="Construct an empty option." tabindex="-1"><span class="tok-method">none</span></a>();
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> lines = <span class="tok-method">_lines</span>();
+    <span class="tok-keyword">let</span> count = <a class="code-ref" href="../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(rows);
+    <span class="tok-keyword">for</span> i, row <span class="tok-keyword">in</span> rows {
+        width = <span class="tok-method">_width</span>(width, <a class="code-ref" href="../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(row), dialect.flexible, <span class="tok-string">&quot;&quot;</span>)?;
+        <span class="tok-keyword">let</span> more = i + <span class="tok-number">1</span> &lt; count;
+        lines = <span class="tok-method">_put_line</span>(lines, row, format, more);
+    }
+    <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(<span class="tok-method">_finish_lines</span>(lines))
+}
+
+<span class="tok-comment">// Convert a CSV text input to its UTF-8 byte representation.</span>
+host <span class="tok-keyword">fn</span> <span class="tok-method">text_data</span>(<span class="tok-type">text</span> input) -&gt; <span class="tok-type">bytes</span>;
+
+<span class="tok-comment">// Parse CSV text into a list of text rows, retaining the first record as data.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">parse</span>(<span class="tok-type">text</span> input) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">list</span>&lt;<span class="tok-type">list</span>&lt;<span class="tok-type">text</span>&gt;&gt;&gt; {
+    <span class="tok-method">_parse</span>(input, ~<span class="tok-number">0</span>)
+}
+
+<span class="tok-comment">// Parse all records as byte fields and skip the first row when `headers` is true.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">decode_rows</span>(<span class="tok-type">bytes</span> data, <span class="tok-type">Dialect</span> dialect) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">list</span>&lt;<span class="tok-type">list</span>&lt;<span class="tok-type">bytes</span>&gt;&gt;&gt; {
+    <span class="tok-method">_decode_rows</span>(data, dialect, ~<span class="tok-number">0</span>)
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../index.html">Contents</a>
+<a href="../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

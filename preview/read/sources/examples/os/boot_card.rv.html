@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>examples/os/boot_card.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../site.css">
+<link rel="stylesheet" href="../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../index.html">Contents</a><a href="../../../reference.html">API</a>
+<a href="../../../../index.html#source/examples/os/boot_card.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../kernels.html#boot-a-rustv-kernel">← Boot a RustV kernel</a></div><h1 class="read-file">examples/os/boot_card.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-comment">// A freestanding x64 boot report. No heap, files, OS calls or font assets.</span>
+<span class="tok-keyword">use</span> native;
+
+<span class="tok-keyword">copy</span> <span class="tok-keyword">struct</span> <span class="tok-type">Screen</span>(native.<span class="tok-type">Surface</span> pixels, <span class="tok-type">int</span> unit_px, <span class="tok-type">int</span> x, <span class="tok-type">int</span> y);
+
+<span class="tok-keyword">fn</span> <span class="tok-method">rectangle</span>(native.<span class="tok-type">Buffer</span> video, <span class="tok-type">Screen</span> s, <span class="tok-type">int</span> x, <span class="tok-type">int</span> y, <span class="tok-type">int</span> w, <span class="tok-type">int</span> h, <span class="tok-type">int</span> rgb) {
+    native.<a class="code-ref" href="../../../module-native.html#native.surface_fill" title="Fill a visible rectangle."><span class="tok-method">surface_fill</span></a>(video, s.pixels, s.x + x * s.unit_px, s.y + y * s.unit_px,
+        w * s.unit_px, h * s.unit_px, rgb);
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">letter</span>(native.<span class="tok-type">Buffer</span> video, <span class="tok-type">Screen</span> s, <span class="tok-type">int</span> x, <span class="tok-type">int</span> y, <span class="tok-type">int</span> scale, <span class="tok-type">int</span> color, <span class="tok-type">int</span> ch) {
+    <span class="tok-keyword">let</span> bits = native.<a class="code-ref" href="../../../module-native.html#native.glyph5x7" title="Get the bitmap for one Unicode scalar."><span class="tok-method">glyph5x7</span></a>(ch);
+    <span class="tok-keyword">for</span> row <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">7</span> {
+        <span class="tok-keyword">let</span> line = bits &gt;&gt; ((<span class="tok-number">6</span> - row) * <span class="tok-number">8</span>);
+        <span class="tok-keyword">for</span> col <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">5</span> {
+            <span class="tok-keyword">if</span> line &amp; (<span class="tok-number">16</span> &gt;&gt; col) != <span class="tok-number">0</span> {
+                <span class="tok-method">rectangle</span>(video, s, x + col * scale, y + row * scale, scale, scale, color);
+            }
+        }
+    }
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">label</span>(native.<span class="tok-type">Buffer</span> video, <span class="tok-type">Screen</span> s, <span class="tok-type">int</span> x, <span class="tok-type">int</span> y, <span class="tok-type">int</span> scale, <span class="tok-type">int</span> color, native.<span class="tok-type">View</span> word) {
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..native.<span class="tok-method">length</span>(word) {
+        <span class="tok-method">letter</span>(video, s, x + i * <span class="tok-number">6</span> * scale, y, scale, color, native.<a class="code-ref" href="../../../module-native.html#native.u8" title="Read a single unsigned byte as an int from 0 through 255."><span class="tok-method">u8</span></a>(word, i));
+    }
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">number</span>(native.<span class="tok-type">Buffer</span> video, <span class="tok-type">Screen</span> s, <span class="tok-type">int</span> x, <span class="tok-type">int</span> y, <span class="tok-type">int</span> scale, <span class="tok-type">int</span> color, <span class="tok-type">int</span> value) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> divisor = <span class="tok-number">1</span>;
+    <span class="tok-keyword">while</span> divisor &lt;= value / <span class="tok-number">10</span> { divisor *= <span class="tok-number">10</span>; }
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> at = x;
+    <span class="tok-keyword">while</span> divisor &gt; <span class="tok-number">0</span> {
+        <span class="tok-method">letter</span>(video, s, at, y, scale, color, <span class="tok-number">48</span> + value / divisor % <span class="tok-number">10</span>);
+        divisor = divisor / <span class="tok-number">10</span>;
+        at += <span class="tok-number">6</span> * scale;
+    }
+    <span class="tok-keyword">return</span> at;
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">tint</span>(<span class="tok-type">int</span> kind) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">if</span> kind == <span class="tok-number">7</span> { <span class="tok-keyword">return</span> <span class="tok-number">0x60e2b6</span>; }
+    <span class="tok-keyword">if</span> kind == <span class="tok-number">1</span> || kind == <span class="tok-number">2</span> { <span class="tok-keyword">return</span> <span class="tok-number">0xffbd73</span>; }
+    <span class="tok-keyword">if</span> kind == <span class="tok-number">3</span> || kind == <span class="tok-number">4</span> { <span class="tok-keyword">return</span> <span class="tok-number">0x8286ef</span>; }
+    <span class="tok-keyword">return</span> <span class="tok-number">0x485569</span>;
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">key</span>(native.<span class="tok-type">Buffer</span> video, <span class="tok-type">Screen</span> s, <span class="tok-type">int</span> x, <span class="tok-type">int</span> kind, native.<span class="tok-type">View</span> name) {
+    <span class="tok-method">rectangle</span>(video, s, x, <span class="tok-number">192</span>, <span class="tok-number">5</span>, <span class="tok-number">5</span>, <span class="tok-method">tint</span>(kind));
+    <span class="tok-method">label</span>(video, s, x + <span class="tok-number">9</span>, <span class="tok-number">191</span>, <span class="tok-number">1</span>, <span class="tok-number">0xc2cad9</span>, name);
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">report</span>(native.<span class="tok-type">Buffer</span> video, <span class="tok-type">Screen</span> s, native.<span class="tok-type">View</span> boot, <span class="tok-type">int</span> count, <span class="tok-type">int</span> mib, <span class="tok-type">int</span> workspace) {
+    native.<a class="code-ref" href="../../../module-native.html#native.surface_fill" title="Fill a visible rectangle." tabindex="-1"><span class="tok-method">surface_fill</span></a>(video, s.pixels, <span class="tok-number">0</span>, <span class="tok-number">0</span>, s.pixels.width, s.pixels.height, <span class="tok-number">0x0f1521</span>);
+    <span class="tok-comment">// Logo and target</span>
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">14</span> {
+        <span class="tok-method">rectangle</span>(video, s, i / <span class="tok-number">2</span>, i, <span class="tok-number">5</span>, <span class="tok-number">1</span>, <span class="tok-number">0x60e2b6</span>);
+        <span class="tok-method">rectangle</span>(video, s, <span class="tok-number">14</span> - i / <span class="tok-number">2</span>, i, <span class="tok-number">5</span>, <span class="tok-number">1</span>, <span class="tok-number">0x60e2b6</span>);
+    }
+    <span class="tok-method">label</span>(video, s, <span class="tok-number">27</span>, <span class="tok-number">0</span>, <span class="tok-number">2</span>, <span class="tok-number">0xf3f7fa</span>, b<span class="tok-string">&quot;RustV&quot;</span>);
+    <span class="tok-method">label</span>(video, s, <span class="tok-number">98</span>, <span class="tok-number">4</span>, <span class="tok-number">1</span>, <span class="tok-number">0x8f9cb4</span>, b<span class="tok-string">&quot;/  SYSTEMS LAB&quot;</span>);
+    <span class="tok-method">rectangle</span>(video, s, <span class="tok-number">287</span>, <span class="tok-number">4</span>, <span class="tok-number">6</span>, <span class="tok-number">6</span>, <span class="tok-number">0x60e2b6</span>);
+    <span class="tok-method">label</span>(video, s, <span class="tok-number">301</span>, <span class="tok-number">4</span>, <span class="tok-number">1</span>, <span class="tok-number">0x60e2b6</span>, b<span class="tok-string">&quot;UEFI / X64&quot;</span>);
+    <span class="tok-method">rectangle</span>(video, s, <span class="tok-number">0</span>, <span class="tok-number">25</span>, <span class="tok-number">360</span>, <span class="tok-number">1</span>, <span class="tok-number">0x2d394c</span>);
+    <span class="tok-method">label</span>(video, s, <span class="tok-number">0</span>, <span class="tok-number">39</span>, <span class="tok-number">3</span>, <span class="tok-number">0xf3f7fa</span>, b<span class="tok-string">&quot;HELLO, KERNEL&quot;</span>);
+    <span class="tok-method">rectangle</span>(video, s, <span class="tok-number">235</span>, <span class="tok-number">56</span>, <span class="tok-number">11</span>, <span class="tok-number">4</span>, <span class="tok-number">0x60e2b6</span>);
+    <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option."><span class="tok-method">some</span></a>(devices) = native.<a class="code-ref" href="../../../module-native.html#native.pci_inventory" title="Validate the boot record and every captured PCI function, including unique segment, bus, device and function coordinates."><span class="tok-method">pci_inventory</span></a>(boot) {
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> storage = <span class="tok-number">0</span>;
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> tables = <span class="tok-number">0</span>;
+        <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..devices.count {
+            <span class="tok-keyword">let</span> config = native.<a class="code-ref" href="../../../module-native.html#native.pci_config" title="Borrow the 256 conventional configuration bytes at an inventory index."><span class="tok-method">pci_config</span></a>(boot,i);
+            <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(device) = native.<a class="code-ref" href="../../../module-native.html#native.pci_header" title="Decode an endpoint, PCI bridge or CardBus header from at least 64 bytes on a little-endian host."><span class="tok-method">pci_header</span></a>(config) {
+                <span class="tok-keyword">if</span> device.class_code == <span class="tok-number">1</span> { storage += <span class="tok-number">1</span>; }
+            }
+            <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../module-native.html#native.pci_msix" title="Read the first MSI-X capability."><span class="tok-method">pci_msix</span></a>(config) != <a class="code-ref" href="../../../module-core.html#none" title="Construct an empty option."><span class="tok-method">none</span></a>() { tables += <span class="tok-number">1</span>; }
+        }
+        <span class="tok-method">label</span>(video, s, <span class="tok-number">0</span>, <span class="tok-number">69</span>, <span class="tok-number">1</span>, <span class="tok-number">0x8f9cb4</span>, b<span class="tok-string">&quot;PCI FUNCTIONS&quot;</span>);
+        <span class="tok-method">number</span>(video, s, <span class="tok-number">84</span>, <span class="tok-number">69</span>, <span class="tok-number">1</span>, <span class="tok-number">0x60e2b6</span>, devices.count);
+        <span class="tok-method">label</span>(video, s, <span class="tok-number">121</span>, <span class="tok-number">69</span>, <span class="tok-number">1</span>, <span class="tok-number">0x8f9cb4</span>, b<span class="tok-string">&quot;STORAGE&quot;</span>);
+        <span class="tok-method">number</span>(video, s, <span class="tok-number">169</span>, <span class="tok-number">69</span>, <span class="tok-number">1</span>, <span class="tok-number">0x60e2b6</span>, storage);
+        <span class="tok-method">label</span>(video, s, <span class="tok-number">211</span>, <span class="tok-number">69</span>, <span class="tok-number">1</span>, <span class="tok-number">0x8f9cb4</span>, b<span class="tok-string">&quot;MSI-X&quot;</span>);
+        <span class="tok-method">number</span>(video, s, <span class="tok-number">247</span>, <span class="tok-number">69</span>, <span class="tok-number">1</span>, <span class="tok-number">0x60e2b6</span>, tables);
+        <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(cpus) = native.<a class="code-ref" href="../../../module-native.html#native.apic_info" title="Read the local APIC address, legacy PIC flag and record counts."><span class="tok-method">apic_info</span></a>(native.<a class="code-ref" href="../../../module-native.html#native.boot_table" title="Find the zero-based occurrence of an exact byte signature."><span class="tok-method">boot_table</span></a>(boot, b<span class="tok-string">&quot;APIC&quot;</span>, <span class="tok-number">0</span>)) {
+            <span class="tok-method">label</span>(video, s, <span class="tok-number">290</span>, <span class="tok-number">69</span>, <span class="tok-number">1</span>, <span class="tok-number">0x8f9cb4</span>, b<span class="tok-string">&quot;CPUS&quot;</span>);
+            <span class="tok-method">number</span>(video, s, <span class="tok-number">320</span>, <span class="tok-number">69</span>, <span class="tok-number">1</span>, <span class="tok-number">0x60e2b6</span>, cpus.enabled);
+        }
+    } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(info) = native.<a class="code-ref" href="../../../module-native.html#native.apic_info" title="Read the local APIC address, legacy PIC flag and record counts." tabindex="-1"><span class="tok-method">apic_info</span></a>(native.<a class="code-ref" href="../../../module-native.html#native.boot_table" title="Find the zero-based occurrence of an exact byte signature." tabindex="-1"><span class="tok-method">boot_table</span></a>(boot, b<span class="tok-string">&quot;APIC&quot;</span>, <span class="tok-number">0</span>)) {
+        <span class="tok-method">label</span>(video, s, <span class="tok-number">0</span>, <span class="tok-number">69</span>, <span class="tok-number">1</span>, <span class="tok-number">0x8f9cb4</span>, b<span class="tok-string">&quot;ENABLED CPUS&quot;</span>);
+        <span class="tok-method">number</span>(video, s, <span class="tok-number">78</span>, <span class="tok-number">69</span>, <span class="tok-number">1</span>, <span class="tok-number">0x60e2b6</span>, info.enabled);
+        <span class="tok-method">label</span>(video, s, <span class="tok-number">120</span>, <span class="tok-number">69</span>, <span class="tok-number">1</span>, <span class="tok-number">0x8f9cb4</span>, b<span class="tok-string">&quot;IO APICS&quot;</span>);
+        <span class="tok-method">number</span>(video, s, <span class="tok-number">174</span>, <span class="tok-number">69</span>, <span class="tok-number">1</span>, <span class="tok-number">0x60e2b6</span>, info.controllers);
+        <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(areas) = native.<a class="code-ref" href="../../../module-native.html#native.mcfg_count" title="Check the header and 1 to 256 complete allocation records."><span class="tok-method">mcfg_count</span></a>(native.<a class="code-ref" href="../../../module-native.html#native.boot_table" title="Find the zero-based occurrence of an exact byte signature." tabindex="-1"><span class="tok-method">boot_table</span></a>(boot, b<span class="tok-string">&quot;MCFG&quot;</span>, <span class="tok-number">0</span>)) {
+            <span class="tok-method">label</span>(video, s, <span class="tok-number">222</span>, <span class="tok-number">69</span>, <span class="tok-number">1</span>, <span class="tok-number">0x8f9cb4</span>, b<span class="tok-string">&quot;PCIE WINDOWS&quot;</span>);
+            <span class="tok-method">number</span>(video, s, <span class="tok-number">300</span>, <span class="tok-number">69</span>, <span class="tok-number">1</span>, <span class="tok-number">0x60e2b6</span>, areas);
+        }
+    } <span class="tok-keyword">else</span> {
+        <span class="tok-method">label</span>(video, s, <span class="tok-number">0</span>, <span class="tok-number">69</span>, <span class="tok-number">1</span>, <span class="tok-number">0x8f9cb4</span>, b<span class="tok-string">&quot;BOOT SERVICES EXITED / RUNNING ON A PRIVATE STACK&quot;</span>);
+    }
+    <span class="tok-comment">// Three cards, calculated from this particular boot</span>
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">3</span> { <span class="tok-method">rectangle</span>(video, s, i * <span class="tok-number">122</span>, <span class="tok-number">89</span>, <span class="tok-number">116</span>, <span class="tok-number">43</span>, <span class="tok-number">0x1d2839</span>); }
+    <span class="tok-method">label</span>(video, s, <span class="tok-number">9</span>, <span class="tok-number">97</span>, <span class="tok-number">1</span>, <span class="tok-number">0x8f9cb4</span>, b<span class="tok-string">&quot;FREE MEMORY&quot;</span>);
+    <span class="tok-method">label</span>(video, s, <span class="tok-number">131</span>, <span class="tok-number">97</span>, <span class="tok-number">1</span>, <span class="tok-number">0x8f9cb4</span>, b<span class="tok-string">&quot;WORKSPACE&quot;</span>);
+    <span class="tok-method">label</span>(video, s, <span class="tok-number">253</span>, <span class="tok-number">97</span>, <span class="tok-number">1</span>, <span class="tok-number">0x8f9cb4</span>, b<span class="tok-string">&quot;FRAMEBUFFER&quot;</span>);
+    <span class="tok-keyword">let</span> <span class="tok-type">unit</span> = <span class="tok-method">number</span>(video, s, <span class="tok-number">9</span>, <span class="tok-number">111</span>, <span class="tok-number">2</span>, <span class="tok-number">0x60e2b6</span>, mib);
+    <span class="tok-method">label</span>(video, s, <span class="tok-type">unit</span> + <span class="tok-number">2</span>, <span class="tok-number">118</span>, <span class="tok-number">1</span>, <span class="tok-number">0x60e2b6</span>, b<span class="tok-string">&quot;MIB&quot;</span>);
+    <span class="tok-keyword">let</span> mem = <span class="tok-method">number</span>(video, s, <span class="tok-number">131</span>, <span class="tok-number">111</span>, <span class="tok-number">2</span>, <span class="tok-number">0xf3f7fa</span>, workspace / <span class="tok-number">1024</span>);
+    <span class="tok-method">label</span>(video, s, mem + <span class="tok-number">2</span>, <span class="tok-number">118</span>, <span class="tok-number">1</span>, <span class="tok-number">0xf3f7fa</span>, b<span class="tok-string">&quot;KIB&quot;</span>);
+    <span class="tok-keyword">let</span> height = <span class="tok-method">number</span>(video, s, <span class="tok-number">253</span>, <span class="tok-number">114</span>, <span class="tok-number">1</span>, <span class="tok-number">0xf3f7fa</span>, s.pixels.width);
+    <span class="tok-method">label</span>(video, s, height, <span class="tok-number">114</span>, <span class="tok-number">1</span>, <span class="tok-number">0x8f9cb4</span>, b<span class="tok-string">&quot; X &quot;</span>);
+    <span class="tok-method">number</span>(video, s, height + <span class="tok-number">18</span>, <span class="tok-number">114</span>, <span class="tok-number">1</span>, <span class="tok-number">0xf3f7fa</span>, s.pixels.height);
+    <span class="tok-method">label</span>(video, s, <span class="tok-number">0</span>, <span class="tok-number">146</span>, <span class="tok-number">1</span>, <span class="tok-number">0xf3f7fa</span>, b<span class="tok-string">&quot;MEMORY MAP&quot;</span>);
+    <span class="tok-keyword">let</span> end = <span class="tok-method">number</span>(video, s, <span class="tok-number">249</span>, <span class="tok-number">146</span>, <span class="tok-number">1</span>, <span class="tok-number">0x8f9cb4</span>, count);
+    <span class="tok-method">label</span>(video, s, end, <span class="tok-number">146</span>, <span class="tok-number">1</span>, <span class="tok-number">0x8f9cb4</span>, b<span class="tok-string">&quot; DESCRIPTORS&quot;</span>);
+    <span class="tok-comment">// Adjacent cells follow the firmware order. Downsample long maps.</span>
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">180</span> {
+        <span class="tok-keyword">let</span> <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(region) = native.<a class="code-ref" href="../../../module-native.html#native.boot_region" title="Decode the descriptor at a zero-based index using the firmware&#39;s actual stride."><span class="tok-method">boot_region</span></a>(boot, i * count / <span class="tok-number">180</span>) <span class="tok-keyword">else</span> { <span class="tok-keyword">return</span>; };
+        <span class="tok-keyword">let</span> color = <span class="tok-method">tint</span>(region.kind);
+        <span class="tok-method">rectangle</span>(video, s, (i % <span class="tok-number">60</span>) * <span class="tok-number">6</span>, <span class="tok-number">161</span> + (i / <span class="tok-number">60</span>) * <span class="tok-number">7</span>, <span class="tok-number">5</span>, <span class="tok-number">5</span>, color);
+    }
+    <span class="tok-method">key</span>(video, s, <span class="tok-number">0</span>, <span class="tok-number">7</span>, b<span class="tok-string">&quot;FREE&quot;</span>);
+    <span class="tok-method">key</span>(video, s, <span class="tok-number">77</span>, <span class="tok-number">1</span>, b<span class="tok-string">&quot;LOADER&quot;</span>);
+    <span class="tok-method">key</span>(video, s, <span class="tok-number">165</span>, <span class="tok-number">3</span>, b<span class="tok-string">&quot;BOOT SERVICES&quot;</span>);
+    <span class="tok-method">key</span>(video, s, <span class="tok-number">292</span>, <span class="tok-number">0</span>, b<span class="tok-string">&quot;OTHER&quot;</span>);
+    <span class="tok-method">rectangle</span>(video, s, <span class="tok-number">0</span>, <span class="tok-number">211</span>, <span class="tok-number">360</span>, <span class="tok-number">1</span>, <span class="tok-number">0x2d394c</span>);
+    <span class="tok-method">label</span>(video, s, <span class="tok-number">0</span>, <span class="tok-number">221</span>, <span class="tok-number">1</span>, <span class="tok-number">0x60e2b6</span>, b<span class="tok-string">&quot;READY /&quot;</span>);
+    <span class="tok-keyword">let</span> resource = native.<a class="code-ref" href="../../../module-native.html#native.boot_resource" title="Borrow just the embedded resource."><span class="tok-method">boot_resource</span></a>(boot);
+    <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../module-native.html#native.length" title="Return the readable byte count of a view."><span class="tok-method">length</span></a>(resource) &gt; <span class="tok-number">0</span> &amp;&amp; native.<a class="code-ref" href="../../../module-native.html#native.length" title="Return the readable byte count of a view." tabindex="-1"><span class="tok-method">length</span></a>(resource) &lt;= <span class="tok-number">49</span> {
+        <span class="tok-method">label</span>(video, s, <span class="tok-number">54</span>, <span class="tok-number">221</span>, <span class="tok-number">1</span>, <span class="tok-number">0xc2cad9</span>, resource);
+        <span class="tok-keyword">return</span>;
+    }
+    <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(item) = native.<a class="code-ref" href="../../../module-native.html#native.initrd_find" title="Validate the whole archive, then return a matching entry."><span class="tok-method">initrd_find</span></a>(resource, b<span class="tok-string">&quot;boot/message.txt&quot;</span>) {
+        <span class="tok-keyword">if</span> !item.directory &amp;&amp; item.size &gt; <span class="tok-number">0</span> &amp;&amp; item.size &lt;= <span class="tok-number">49</span> {
+            <span class="tok-method">label</span>(video, s, <span class="tok-number">54</span>, <span class="tok-number">221</span>, <span class="tok-number">1</span>, <span class="tok-number">0xc2cad9</span>, native.<a class="code-ref" href="../../../module-native.html#native.initrd_data" title="Borrow the payload of a regular file."><span class="tok-method">initrd_data</span></a>(resource, item));
+            <span class="tok-keyword">return</span>;
+        }
+    }
+    <span class="tok-method">label</span>(video, s, <span class="tok-number">54</span>, <span class="tok-number">221</span>, <span class="tok-number">1</span>, <span class="tok-number">0xc2cad9</span>, b<span class="tok-string">&quot;RUSTV FREESTANDING DEMO&quot;</span>);
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">kernel</span>(native.<span class="tok-type">Buffer</span> video, native.<span class="tok-type">View</span> boot, native.<span class="tok-type">Buffer</span> work) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">let</span> <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(info) = native.<a class="code-ref" href="../../../module-native.html#native.boot_info" title="Validate a little-endian version 1 boot header, visible display extent, payload and map ranges, workspace and stack sizes."><span class="tok-method">boot_info</span></a>(boot) <span class="tok-keyword">else</span> { <span class="tok-keyword">return</span> <span class="tok-number">1</span>; };
+    <span class="tok-keyword">let</span> <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(pages) = native.<a class="code-ref" href="../../../module-native.html#native.boot_free_pages" title="Validate the extents and add up conventional 4 KiB pages, excluding runtime and special-purpose ranges."><span class="tok-method">boot_free_pages</span></a>(boot) <span class="tok-keyword">else</span> { <span class="tok-keyword">return</span> <span class="tok-number">2</span>; };
+    <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../module-native.html#native.capacity" title="Return the writable byte count of a buffer."><span class="tok-method">capacity</span></a>(work) != info.workspace_size { <span class="tok-keyword">return</span> <span class="tok-number">3</span>; }
+    <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../module-native.html#native.capacity" title="Return the writable byte count of a buffer." tabindex="-1"><span class="tok-method">capacity</span></a>(video) != info.framebuffer_size { <span class="tok-keyword">return</span> <span class="tok-number">4</span>; }
+    <span class="tok-keyword">let</span> <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(pixels) = native.<a class="code-ref" href="../../../module-native.html#native.boot_surface" title="Read geometry and format from a checked boot record."><span class="tok-method">boot_surface</span></a>(boot) <span class="tok-keyword">else</span> { <span class="tok-keyword">return</span> <span class="tok-number">24</span>; };
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> scale = pixels.width / <span class="tok-number">392</span>;
+    <span class="tok-keyword">if</span> pixels.height / <span class="tok-number">260</span> &lt; scale { scale = pixels.height / <span class="tok-number">260</span>; }
+    <span class="tok-keyword">if</span> scale == <span class="tok-number">0</span> { <span class="tok-keyword">return</span> <span class="tok-number">5</span>; }
+    <span class="tok-keyword">let</span> s = <span class="tok-type">Screen</span>(pixels, scale, (pixels.width - scale * <span class="tok-number">360</span>) / <span class="tok-number">2</span>, (pixels.height - scale * <span class="tok-number">228</span>) / <span class="tok-number">2</span>);
+    <span class="tok-method">report</span>(video, s, boot, info.region_count, pages / <span class="tok-number">256</span>, info.workspace_size);
+    <span class="tok-keyword">return</span> <span class="tok-number">23</span>;
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../index.html">Contents</a>
+<a href="../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

@@ -1,0 +1,275 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>tests/contracts/compiler/catalog_ranges.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../../site.css">
+<link rel="stylesheet" href="../../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../../index.html">Contents</a><a href="../../../../reference.html">API</a>
+<a href="../../../../../index.html#source/tests/contracts/compiler/catalog_ranges.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../../contract-tests.html#check-sdk-catalog-ranges">← Run contract tests</a></div><h1 class="read-file">tests/contracts/compiler/catalog_ranges.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> test;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> <span class="tok-type">bytes</span> <span class="tok-keyword">as</span> buf;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> <span class="tok-type">text</span> <span class="tok-keyword">as</span> utf8;
+
+<span class="tok-comment">// The seed reader splits declarations into fields before separating</span>
+<span class="tok-comment">// their names, bounds and default. Compare it with byte-range callbacks,</span>
+<span class="tok-comment">// including empty fields and additional delimiters inside a default.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">catalog_row_check</span>(<span class="tok-type">text</span> data) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> size = utf8.<a class="code-ref" href="../../../../module-text.html#text.byte_len" title="Return the size of the UTF-8 encoding in bytes."><span class="tok-method">byte_len</span></a>(data);
+    <span class="tok-keyword">let</span> fields = <span class="tok-keyword">if</span> data == <span class="tok-string">&quot;&quot;</span> || data == <span class="tok-string">&quot;-&quot;</span> { <a class="code-ref" href="../../../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()."><span class="tok-type">list</span></a>&lt;<span class="tok-type">text</span>&gt;() } <span class="tok-keyword">else</span> { <a class="code-ref" href="../../../../module-core.html#text_split" title="Split on every non-overlapping occurrence of the exact separator and collect all fields."><span class="tok-method">text_split</span></a>(data,<span class="tok-string">&quot;,&quot;</span>) };
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> expected = <a class="code-ref" href="../../../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()." tabindex="-1"><span class="tok-type">list</span></a>&lt;(<span class="tok-type">CatalogPart</span>,<span class="tok-type">int</span>,<span class="tok-type">int</span>,<span class="tok-type">int</span>,<span class="tok-type">text</span>)&gt;();
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> start = <span class="tok-number">0</span>;
+    <span class="tok-keyword">for</span> slot, field <span class="tok-keyword">in</span> fields {
+        <span class="tok-keyword">let</span> end = start+utf8.<a class="code-ref" href="../../../../module-text.html#text.byte_len" title="Return the size of the UTF-8 encoding in bytes." tabindex="-1"><span class="tok-method">byte_len</span></a>(field);
+        <span class="tok-keyword">let</span> value = utf8.<a class="code-ref" href="../../../../module-text.html#text.split_once" title="Split on the first exact separator and return a two-element list."><span class="tok-method">split_once</span></a>(field,<span class="tok-string">&quot;=&quot;</span>);
+        <span class="tok-keyword">let</span> head = <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>(pair) = value { pair[<span class="tok-number">0</span>] } <span class="tok-keyword">else</span> { field };
+        <span class="tok-keyword">let</span> words = utf8.<a class="code-ref" href="../../../../module-text.html#text.split_once" title="Split on the first exact separator and return a two-element list." tabindex="-1"><span class="tok-method">split_once</span></a>(head,<span class="tok-string">&quot;:&quot;</span>);
+        <span class="tok-keyword">let</span> name = <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(pair) = words { pair[<span class="tok-number">0</span>] } <span class="tok-keyword">else</span> { head };
+        <span class="tok-keyword">let</span> stop = start+utf8.<a class="code-ref" href="../../../../module-text.html#text.byte_len" title="Return the size of the UTF-8 encoding in bytes." tabindex="-1"><span class="tok-method">byte_len</span></a>(name);
+        <a class="code-ref" href="../../../../module-core.html#push" title="Add one element at the end of a mutable list."><span class="tok-method">push</span></a>(expected,(<span class="tok-type">CatalogPart</span>::<span class="tok-type">Name</span>,slot,start,stop,name));
+        <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(parts) = words {
+            <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> at = stop+<span class="tok-number">1</span>;
+            <span class="tok-keyword">for</span> bound <span class="tok-keyword">in</span> <a class="code-ref" href="../../../../module-core.html#text_split" title="Split on every non-overlapping occurrence of the exact separator and collect all fields." tabindex="-1"><span class="tok-method">text_split</span></a>(parts[<span class="tok-number">1</span>],<span class="tok-string">&quot;+&quot;</span>) {
+                <span class="tok-keyword">let</span> limit = at+utf8.<a class="code-ref" href="../../../../module-text.html#text.byte_len" title="Return the size of the UTF-8 encoding in bytes." tabindex="-1"><span class="tok-method">byte_len</span></a>(bound);
+                <a class="code-ref" href="../../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(expected,(<span class="tok-type">CatalogPart</span>::<span class="tok-type">Bound</span>,slot,at,limit,bound));
+                at = limit+<span class="tok-number">1</span>;
+            }
+        }
+        <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(pair) = value {
+            <a class="code-ref" href="../../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(expected,(<span class="tok-type">CatalogPart</span>::<span class="tok-type">Default</span>,slot,end-utf8.<a class="code-ref" href="../../../../module-text.html#text.byte_len" title="Return the size of the UTF-8 encoding in bytes." tabindex="-1"><span class="tok-method">byte_len</span></a>(pair[<span class="tok-number">1</span>]),end,pair[<span class="tok-number">1</span>]));
+        }
+        start = end+<span class="tok-number">1</span>;
+    }
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> actual = <a class="code-ref" href="../../../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()." tabindex="-1"><span class="tok-type">list</span></a>&lt;(<span class="tok-type">CatalogPart</span>,<span class="tok-type">int</span>,<span class="tok-type">int</span>,<span class="tok-type">int</span>,<span class="tok-type">text</span>)&gt;();
+    <span class="tok-keyword">let</span> count = <span class="tok-method">catalog_slots</span>(size,|i| {
+        test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition."><span class="tok-method">expect</span></a>(i&lt;size,<span class="tok-string">&quot;read past declaration&quot;</span>);
+        <a class="code-ref" href="../../../../module-core.html#text_byte_at" title="Read one byte from the UTF-8 representation of text."><span class="tok-method">text_byte_at</span></a>(data,i)
+    },|kind,slot,a,b| {
+        test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(a &lt;= b &amp;&amp; b &lt;= size &amp;&amp; slot &lt; <a class="code-ref" href="../../../../module-core.html#list_len" title="Count the elements of a list in constant time."><span class="tok-method">list_len</span></a>(fields),<span class="tok-string">&quot;invalid declaration bounds&quot;</span>);
+        <a class="code-ref" href="../../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(actual,(kind,slot,a,b,data[a..b]));
+    });
+    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal."><span class="tok-method">equal</span></a>(count,<a class="code-ref" href="../../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(fields));
+    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(actual,expected);
+    <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">test_catalog_generated_ranges</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-method">trials</span>(|n| {
+        <span class="tok-keyword">let</span> parts = [<span class="tok-string">&quot;Key&quot;</span>,<span class="tok-string">&quot;雪&quot;</span>,<span class="tok-string">&quot;Δ&quot;</span>,<span class="tok-string">&quot;T&quot;</span>,<span class="tok-string">&quot;:&quot;</span>,<span class="tok-string">&quot;=&quot;</span>,<span class="tok-string">&quot;+&quot;</span>,<span class="tok-string">&quot;,&quot;</span>,<span class="tok-string">&quot;eq&quot;</span>,<span class="tok-string">&quot;ord&quot;</span>,<span class="tok-string">&quot;hash&quot;</span>,<span class="tok-string">&quot;send&quot;</span>,<span class="tok-string">&quot;\0&quot;</span>,<span class="tok-string">&quot;-&quot;</span>,<span class="tok-string">&quot;🌐&quot;</span>];
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> line = <span class="tok-string">&quot;&quot;</span>;
+        <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..n%<span class="tok-number">53</span> {
+            <a class="code-ref" href="../../../../module-core.html#text_append" title="Append a suffix to a mutable text binding or field."><span class="tok-method">text_append</span></a>(line,parts[<span class="tok-method">draw</span>(n,i)%<a class="code-ref" href="../../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(parts)]);
+        }
+        <span class="tok-method">catalog_row_check</span>(line)?;
+        <span class="tok-keyword">let</span> cases = [<span class="tok-string">&quot;&quot;</span>,<span class="tok-string">&quot;-&quot;</span>,<span class="tok-string">&quot;,&quot;</span>,<span class="tok-string">&quot;:&quot;</span>,<span class="tok-string">&quot;::&quot;</span>,<span class="tok-string">&quot;A:=,B:+,&quot;</span>,<span class="tok-string">&quot;T:ord++hash=V:X+Y=Q&quot;</span>,<span class="tok-string">&quot;,=é,🌐:X&quot;</span>, <span class="tok-string">&quot;T=int,U=text&quot;</span>];
+        <span class="tok-method">catalog_row_check</span>(cases[n%<a class="code-ref" href="../../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(cases)])?;
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+    })
+}
+
+<span class="tok-comment">// Walk whole ASCII words. Only a single uppercase letter stands for</span>
+<span class="tok-comment">// an implicit parameter. Its first occurrence fixes its byte offset.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">catalog_word_char</span>(<span class="tok-type">int</span> ch) -&gt; <span class="tok-type">bool</span> {
+    <span class="tok-keyword">let</span> table = b<span class="tok-string">&quot;abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_&quot;</span>;
+    <span class="tok-keyword">for</span> byte <span class="tok-keyword">in</span> table { <span class="tok-keyword">if</span> ch == byte { <span class="tok-keyword">return</span> <span class="tok-number">true</span>; } }
+    <span class="tok-number">false</span>
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">signature_offsets</span>(<span class="tok-type">bytes</span> data) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> size = buf.<a class="code-ref" href="../../../../module-bytes.html#bytes.len" title="Return the number of octets in the buffer."><span class="tok-method">len</span></a>(data);
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> expected = <a class="code-ref" href="../../../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()." tabindex="-1"><span class="tok-type">list</span></a>&lt;<span class="tok-type">int</span>&gt;();
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> keys = <a class="code-ref" href="../../../../module-core.html#set" title="Construct an empty ordered set with set&lt;T&gt;()."><span class="tok-type">set</span></a>&lt;<span class="tok-type">int</span>&gt;();
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> pos = <span class="tok-number">0</span>;
+    <span class="tok-keyword">while</span> pos &lt; size {
+        <span class="tok-keyword">if</span> !<span class="tok-method">catalog_word_char</span>(data[pos]) { pos += <span class="tok-number">1</span>; <span class="tok-keyword">continue</span>; }
+        <span class="tok-keyword">let</span> start = pos;
+        <span class="tok-keyword">while</span> pos &lt; size &amp;&amp; <span class="tok-method">catalog_word_char</span>(data[pos]) { pos += <span class="tok-number">1</span>; }
+        <span class="tok-keyword">let</span> first = data[start];
+        <span class="tok-keyword">if</span> pos-start == <span class="tok-number">1</span> &amp;&amp; first &gt;= <span class="tok-number">65</span> &amp;&amp; first &lt;= <span class="tok-number">90</span> &amp;&amp; <a class="code-ref" href="../../../../module-core.html#set_insert" title="Insert an element into a mutable set."><span class="tok-method">set_insert</span></a>(keys,first) {
+            <a class="code-ref" href="../../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(expected,start);
+        }
+    }
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> actual = <a class="code-ref" href="../../../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()." tabindex="-1"><span class="tok-type">list</span></a>&lt;<span class="tok-type">int</span>&gt;();
+    <span class="tok-method">catalog_signature</span>(size,|i| {
+        test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(i&lt;size,<span class="tok-string">&quot;catalog signature lookahead&quot;</span>);
+        data[i]
+    },|i| {
+        test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(i&lt;size,<span class="tok-string">&quot;catalog implicit parameter points outside signature&quot;</span>);
+        <a class="code-ref" href="../../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(actual,i);
+    });
+    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(actual,expected);
+    <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">test_catalog_signature_offsets</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-method">trials</span>(|n| {
+        <span class="tok-keyword">let</span> all = b<span class="tok-string">&quot;Z,Y,X,W,V,U,T,S,R,Q,P,O,N,M,L,K,J,I,H,G,F,E,D,C,B,A&quot;</span>;
+        <span class="tok-keyword">let</span> noisy = <span class="tok-method">sample_bytes</span>(n,n%<span class="tok-number">81</span>);
+        <span class="tok-keyword">let</span> head = [b<span class="tok-string">&quot;_T\tT2\t&quot;</span>,b<span class="tok-string">&quot;YZZ_ X:&quot;</span>,b<span class="tok-string">&quot;\0Z&quot;</span>,b<span class="tok-string">&quot;A&quot;</span>,b<span class="tok-string">&quot;&quot;</span>][n%<span class="tok-number">5</span>];
+        <span class="tok-keyword">let</span> tail = [b<span class="tok-string">&quot;\tA&quot;</span>,b<span class="tok-string">&quot;AZ&quot;</span>,b<span class="tok-string">&quot;X_&quot;</span>,b<span class="tok-string">&quot;&quot;</span>][n%<span class="tok-number">4</span>];
+        <span class="tok-keyword">let</span> line = buf.<a class="code-ref" href="../../../../module-bytes.html#bytes.join" title="Concatenate a list of buffers with the given separator between adjacent parts."><span class="tok-method">join</span></a>([head,noisy,b<span class="tok-string">&quot; &quot;</span>,all,b<span class="tok-string">&quot;\0&quot;</span>,noisy,tail],b<span class="tok-string">&quot;&quot;</span>);
+        <span class="tok-method">signature_offsets</span>(noisy)?;
+        <span class="tok-method">signature_offsets</span>(line)?;
+        <span class="tok-method">signature_offsets</span>(line[..<span class="tok-method">draw</span>(n,<span class="tok-number">2</span>)%(buf.<a class="code-ref" href="../../../../module-bytes.html#bytes.len" title="Return the number of octets in the buffer." tabindex="-1"><span class="tok-method">len</span></a>(line)+<span class="tok-number">1</span>)])?;
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+    })
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">test_catalog_arity_limits</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-method">trials</span>(|n| {
+        <span class="tok-comment">// A default belongs to a declared slot. Never add to an</span>
+        <span class="tok-comment">// already maximal slot count when checking the upper boundary.</span>
+        <span class="tok-keyword">for</span> slots <span class="tok-keyword">in</span> [n,<span class="tok-method">draw</span>(n,<span class="tok-number">0</span>)%<span class="tok-number">9</span>] {
+            <span class="tok-keyword">let</span> defaults = <span class="tok-keyword">if</span> slots == <span class="tok-number">0</span> { <span class="tok-number">0</span> } <span class="tok-keyword">else</span> { n%<span class="tok-number">2</span> };
+            <span class="tok-keyword">let</span> min = slots-defaults;
+            <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> counts = [<span class="tok-number">0</span>,min,slots,<span class="tok-type">MAX_INT</span>,<span class="tok-method">draw</span>(n,<span class="tok-number">1</span>)];
+            <span class="tok-keyword">if</span> min &gt; <span class="tok-number">0</span> { <a class="code-ref" href="../../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(counts,min-<span class="tok-number">1</span>); }
+            <span class="tok-keyword">if</span> slots &lt; <span class="tok-type">MAX_INT</span> { <a class="code-ref" href="../../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(counts,slots+<span class="tok-number">1</span>); }
+            <span class="tok-keyword">let</span> name = <span class="tok-string">&quot;p&quot;</span>+<a class="code-ref" href="../../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding."><span class="tok-method">int_text</span></a>(n)+<span class="tok-string">&quot;.Cell&quot;</span>;
+            <span class="tok-keyword">let</span> width = <span class="tok-keyword">if</span> defaults == <span class="tok-number">0</span> { <a class="code-ref" href="../../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding." tabindex="-1"><span class="tok-method">int_text</span></a>(slots) } <span class="tok-keyword">else</span> { <span class="tok-keyword">f</span><span class="tok-string">&quot;</span><span class="tok-keyword">{</span>min<span class="tok-keyword">}</span><span class="tok-string"> or </span><span class="tok-keyword">{</span>slots<span class="tok-keyword">}</span><span class="tok-string">&quot;</span> };
+            <span class="tok-keyword">let</span> suffix = <span class="tok-keyword">if</span> slots == <span class="tok-number">1</span> { <span class="tok-string">&quot;&quot;</span> } <span class="tok-keyword">else</span> { <span class="tok-string">&quot;s&quot;</span> };
+            <span class="tok-keyword">for</span> count <span class="tok-keyword">in</span> counts {
+                <span class="tok-keyword">if</span> count &gt;= min &amp;&amp; count &lt;= slots {
+                    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">catalog_arity</span>(slots,defaults,count,|| {
+                        test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(<span class="tok-number">false</span>,<span class="tok-string">&quot;valid generic arguments formatted a diagnostic&quot;</span>);
+                        <span class="tok-string">&quot;&quot;</span>
+                    }),<span class="tok-string">&quot;&quot;</span>);
+                } <span class="tok-keyword">else</span> {
+                    <span class="tok-keyword">let</span> message = <span class="tok-keyword">f</span><span class="tok-string">&quot;</span><span class="tok-keyword">{</span>name<span class="tok-keyword">}</span><span class="tok-string"> expects </span><span class="tok-keyword">{</span>width<span class="tok-keyword">}</span><span class="tok-string"> type argument</span><span class="tok-keyword">{</span>suffix<span class="tok-keyword">}</span><span class="tok-string">, got </span><span class="tok-keyword">{</span>count<span class="tok-keyword">}</span><span class="tok-string">&quot;</span>;
+                    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">catalog_arity</span>(slots,defaults,count,|| name),message);
+                }
+            }
+        }
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+    })
+}
+
+<span class="tok-comment">// Include every catalog prefix accepted by the driver. The callback</span>
+<span class="tok-comment">// must respect the advertised byte count even inside a UTF-8 name.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">catalog_target_check</span>(<span class="tok-type">text</span> name, <span class="tok-type">int</span> size, <span class="tok-type">bool</span> strict, <span class="tok-type">option</span>&lt;(<span class="tok-type">int</span>,<span class="tok-type">int</span>,<span class="tok-type">int</span>)&gt; want) {
+    <span class="tok-keyword">let</span> got = <span class="tok-method">catalog_target</span>(size,strict,|i| {
+        test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(i &lt; size,<span class="tok-string">&quot;target outside declared prefix&quot;</span>);
+        <a class="code-ref" href="../../../../module-core.html#text_byte_at" title="Read one byte from the UTF-8 representation of text." tabindex="-1"><span class="tok-method">text_byte_at</span></a>(name,i)
+    });
+    <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option."><span class="tok-method">some</span></a>((first,end,item)) = got {
+        test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(first &lt;= end &amp;&amp; end &lt;= item &amp;&amp; item &lt;= size,<span class="tok-string">&quot;target offsets&quot;</span>);
+    }
+    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(got,want);
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">test_catalog_target_prefixes</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-method">trials</span>(|n| {
+        <span class="tok-keyword">let</span> item = <span class="tok-string">&quot;雪_&quot;</span>+<a class="code-ref" href="../../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding." tabindex="-1"><span class="tok-method">int_text</span></a>(n)+<span class="tok-string">&quot;::rv_tail&quot;</span>;
+        <span class="tok-keyword">let</span> direct = <span class="tok-string">&quot;rv_&quot;</span>+item;
+        <span class="tok-method">catalog_target_check</span>(direct,utf8.<a class="code-ref" href="../../../../module-text.html#text.byte_len" title="Return the size of the UTF-8 encoding in bytes." tabindex="-1"><span class="tok-method">byte_len</span></a>(direct),<span class="tok-number">false</span>,<a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>((<span class="tok-number">0</span>,<span class="tok-number">0</span>,<span class="tok-number">3</span>)));
+        <span class="tok-keyword">for</span> cut <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">3</span> { <span class="tok-method">catalog_target_check</span>(direct,cut,<span class="tok-number">false</span>,<a class="code-ref" href="../../../../module-core.html#none" title="Construct an empty option."><span class="tok-method">none</span></a>()); }
+        <span class="tok-keyword">for</span> prefix <span class="tok-keyword">in</span> [<span class="tok-string">&quot;lantern&quot;</span>,<span class="tok-string">&quot;rustv_audio&quot;</span>,<span class="tok-string">&quot;rustv_parquet&quot;</span>,<span class="tok-string">&quot;rustv_modules::δ&quot;</span>+<a class="code-ref" href="../../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding." tabindex="-1"><span class="tok-method">int_text</span></a>(n)] {
+            <span class="tok-keyword">let</span> end = utf8.<a class="code-ref" href="../../../../module-text.html#text.byte_len" title="Return the size of the UTF-8 encoding in bytes." tabindex="-1"><span class="tok-method">byte_len</span></a>(prefix);
+            <span class="tok-keyword">let</span> start = <span class="tok-keyword">if</span> end == <span class="tok-number">7</span> { <span class="tok-number">0</span> } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> end &gt;= <span class="tok-number">15</span> { <span class="tok-number">15</span> } <span class="tok-keyword">else</span> { <span class="tok-number">6</span> };
+            <span class="tok-keyword">let</span> name = prefix+<span class="tok-string">&quot;::rv_&quot;</span>+item;
+            <span class="tok-keyword">let</span> size = utf8.<a class="code-ref" href="../../../../module-text.html#text.byte_len" title="Return the size of the UTF-8 encoding in bytes." tabindex="-1"><span class="tok-method">byte_len</span></a>(name);
+            <span class="tok-keyword">let</span> wanted = <a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>((start,end,end+<span class="tok-number">5</span>));
+            <span class="tok-method">catalog_target_check</span>(name,size,<span class="tok-number">false</span>,wanted);
+            <span class="tok-method">catalog_target_check</span>(name,size,<span class="tok-number">true</span>,<span class="tok-keyword">if</span> start == <span class="tok-number">15</span> { wanted } <span class="tok-keyword">else</span> { <a class="code-ref" href="../../../../module-core.html#none" title="Construct an empty option." tabindex="-1"><span class="tok-method">none</span></a>() });
+            <span class="tok-keyword">for</span> cut <span class="tok-keyword">in</span> <span class="tok-number">0</span>..end+<span class="tok-number">6</span> {
+                <span class="tok-method">catalog_target_check</span>(name,cut,<span class="tok-number">false</span>,<span class="tok-keyword">if</span> cut &lt; end+<span class="tok-number">5</span> { <a class="code-ref" href="../../../../module-core.html#none" title="Construct an empty option." tabindex="-1"><span class="tok-method">none</span></a>() } <span class="tok-keyword">else</span> { wanted });
+            }
+            <span class="tok-comment">// Keep the width and item marker intact while replacing</span>
+            <span class="tok-comment">// one byte of the namespace. Do not split the module name.</span>
+            <span class="tok-keyword">let</span> at = n%(<span class="tok-keyword">if</span> start == <span class="tok-number">15</span> { <span class="tok-number">15</span> } <span class="tok-keyword">else</span> { end });
+            <span class="tok-keyword">let</span> bad = name[..at]+<span class="tok-string">&quot;!&quot;</span>+name[at+<span class="tok-number">1</span>..];
+            <span class="tok-method">catalog_target_check</span>(bad,size,<span class="tok-number">false</span>,<a class="code-ref" href="../../../../module-core.html#none" title="Construct an empty option." tabindex="-1"><span class="tok-method">none</span></a>());
+        }
+        <span class="tok-keyword">let</span> unknown = utf8.<a class="code-ref" href="../../../../module-text.html#text.repeat" title="Concatenate count copies of the entire string."><span class="tok-method">repeat</span></a>(<span class="tok-string">&quot;x&quot;</span>,<span class="tok-number">8</span>+n%<span class="tok-number">3</span>)+<span class="tok-string">&quot;::rv_&quot;</span>+item;
+        <span class="tok-method">catalog_target_check</span>(unknown,utf8.<a class="code-ref" href="../../../../module-text.html#text.byte_len" title="Return the size of the UTF-8 encoding in bytes." tabindex="-1"><span class="tok-method">byte_len</span></a>(unknown),<span class="tok-number">false</span>,<a class="code-ref" href="../../../../module-core.html#none" title="Construct an empty option." tabindex="-1"><span class="tok-method">none</span></a>());
+        <span class="tok-keyword">let</span> owner = <span class="tok-string">&quot;rustv_modules::rv_&quot;</span>+<a class="code-ref" href="../../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding." tabindex="-1"><span class="tok-method">int_text</span></a>(n);
+        <span class="tok-keyword">let</span> end = utf8.<a class="code-ref" href="../../../../module-text.html#text.byte_len" title="Return the size of the UTF-8 encoding in bytes." tabindex="-1"><span class="tok-method">byte_len</span></a>(owner);
+        <span class="tok-keyword">let</span> <span class="tok-type">path</span> = owner+<span class="tok-string">&quot;::rv_&quot;</span>+item;
+        <span class="tok-method">catalog_target_check</span>(<span class="tok-type">path</span>,utf8.<a class="code-ref" href="../../../../module-text.html#text.byte_len" title="Return the size of the UTF-8 encoding in bytes." tabindex="-1"><span class="tok-method">byte_len</span></a>(<span class="tok-type">path</span>),<span class="tok-number">true</span>,<a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>((<span class="tok-number">15</span>,end,end+<span class="tok-number">5</span>)));
+        <span class="tok-method">catalog_target_check</span>(<span class="tok-type">path</span>,utf8.<a class="code-ref" href="../../../../module-text.html#text.byte_len" title="Return the size of the UTF-8 encoding in bytes." tabindex="-1"><span class="tok-method">byte_len</span></a>(<span class="tok-type">path</span>),<span class="tok-number">false</span>,<a class="code-ref" href="../../../../module-core.html#none" title="Construct an empty option." tabindex="-1"><span class="tok-method">none</span></a>());
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+    })
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">test_catalog_column_cuts</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-method">trials</span>(|n| {
+        <span class="tok-keyword">let</span> left = utf8.<a class="code-ref" href="../../../../module-text.html#text.repeat" title="Concatenate count copies of the entire string." tabindex="-1"><span class="tok-method">repeat</span></a>(<span class="tok-string">&quot;δ&quot;</span>,n%<span class="tok-number">7</span>);
+        <span class="tok-keyword">let</span> right = utf8.<a class="code-ref" href="../../../../module-text.html#text.repeat" title="Concatenate count copies of the entire string." tabindex="-1"><span class="tok-method">repeat</span></a>(<span class="tok-string">&quot;雪&quot;</span>,<span class="tok-method">draw</span>(n,<span class="tok-number">0</span>)%<span class="tok-number">9</span>);
+        <span class="tok-keyword">let</span> line = left+<span class="tok-string">&quot;\t&quot;</span>+right+<span class="tok-string">&quot;\t&quot;</span>+<a class="code-ref" href="../../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding." tabindex="-1"><span class="tok-method">int_text</span></a>(n)+<span class="tok-string">&quot;\t&quot;</span>;
+        <span class="tok-keyword">let</span> first = utf8.<a class="code-ref" href="../../../../module-text.html#text.byte_len" title="Return the size of the UTF-8 encoding in bytes." tabindex="-1"><span class="tok-method">byte_len</span></a>(left);
+        <span class="tok-keyword">let</span> second = first+<span class="tok-number">1</span>+utf8.<a class="code-ref" href="../../../../module-text.html#text.byte_len" title="Return the size of the UTF-8 encoding in bytes." tabindex="-1"><span class="tok-method">byte_len</span></a>(right);
+        <span class="tok-keyword">for</span> cut <span class="tok-keyword">in</span> <span class="tok-number">0</span>..utf8.<span class="tok-method">byte_len</span>(line)+<span class="tok-number">1</span> {
+            <span class="tok-keyword">let</span> bounds = <span class="tok-method">catalog_columns</span>(cut,|i| {
+                test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(i &lt; cut,<span class="tok-string">&quot;read beyond catalog row&quot;</span>);
+                <a class="code-ref" href="../../../../module-core.html#text_byte_at" title="Read one byte from the UTF-8 representation of text." tabindex="-1"><span class="tok-method">text_byte_at</span></a>(line,i)
+            });
+            <span class="tok-keyword">if</span> cut &lt;= first { test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(bounds,<a class="code-ref" href="../../../../module-core.html#none" title="Construct an empty option." tabindex="-1"><span class="tok-method">none</span></a>()); }
+            <span class="tok-keyword">else</span> { test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(bounds,<a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>((first,<span class="tok-keyword">if</span> cut &lt; second { cut } <span class="tok-keyword">else</span> { second }))); }
+        }
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+    })
+}
+
+<span class="tok-comment">// Enumerate the actual left and right subtrees. The original rows, in</span>
+<span class="tok-comment">// construction order, give a reference independent of the pivot policy.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">test_catalog_pivot_partition</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-method">trials</span>(|n| {
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> source = <span class="tok-string">&quot;&quot;</span>;
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> expected = <a class="code-ref" href="../../../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()." tabindex="-1"><span class="tok-type">list</span></a>&lt;(<span class="tok-type">int</span>,<span class="tok-type">int</span>,<span class="tok-type">int</span>)&gt;();
+        <span class="tok-keyword">let</span> count = n%<span class="tok-number">25</span>;
+        <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..count {
+            <span class="tok-keyword">let</span> kind = <span class="tok-method">draw</span>(n,i)%<span class="tok-number">6</span>;
+            <span class="tok-keyword">let</span> row = <span class="tok-keyword">match</span> kind {
+                <span class="tok-number">0</span> { <span class="tok-string">&quot;&quot;</span> }
+                <span class="tok-number">1</span> { <span class="tok-string">&quot;# ignored &quot;</span>+<a class="code-ref" href="../../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding." tabindex="-1"><span class="tok-method">int_text</span></a>(i) }
+                <span class="tok-number">2</span> { <span class="tok-string">&quot;module\t🌐&quot;</span>+<a class="code-ref" href="../../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding." tabindex="-1"><span class="tok-method">int_text</span></a>(i) }
+                <span class="tok-number">3</span> { <span class="tok-string">&quot;雪\t\t&quot;</span>+<a class="code-ref" href="../../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding." tabindex="-1"><span class="tok-method">int_text</span></a>(i) }
+                <span class="tok-number">4</span> { <span class="tok-string">&quot; leading\t#value&quot;</span> }
+                _ { <span class="tok-string">&quot;\t&quot;</span> }
+            };
+            <span class="tok-keyword">let</span> start = utf8.<a class="code-ref" href="../../../../module-text.html#text.byte_len" title="Return the size of the UTF-8 encoding in bytes." tabindex="-1"><span class="tok-method">byte_len</span></a>(source);
+            <a class="code-ref" href="../../../../module-core.html#text_append" title="Append a suffix to a mutable text binding or field." tabindex="-1"><span class="tok-method">text_append</span></a>(source,row);
+            <span class="tok-keyword">let</span> end = utf8.<a class="code-ref" href="../../../../module-text.html#text.byte_len" title="Return the size of the UTF-8 encoding in bytes." tabindex="-1"><span class="tok-method">byte_len</span></a>(source);
+            <span class="tok-keyword">if</span> <span class="tok-method">draw</span>(n,i+<span class="tok-number">32</span>)%<span class="tok-number">2</span> == <span class="tok-number">0</span> { <a class="code-ref" href="../../../../module-core.html#text_append" title="Append a suffix to a mutable text binding or field." tabindex="-1"><span class="tok-method">text_append</span></a>(source,<span class="tok-string">&quot;\r&quot;</span>); }
+            <span class="tok-keyword">if</span> i+<span class="tok-number">1</span> &lt; count || n%<span class="tok-number">2</span> == <span class="tok-number">0</span> { <a class="code-ref" href="../../../../module-core.html#text_append" title="Append a suffix to a mutable text binding or field." tabindex="-1"><span class="tok-method">text_append</span></a>(source,<span class="tok-string">&quot;\n&quot;</span>); }
+            <span class="tok-keyword">if</span> kind &gt;= <span class="tok-number">2</span> { <a class="code-ref" href="../../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(expected,(start,end,utf8.<a class="code-ref" href="../../../../module-text.html#text.byte_len" title="Return the size of the UTF-8 encoding in bytes." tabindex="-1"><span class="tok-method">byte_len</span></a>(source))); }
+        }
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> pending = [(<span class="tok-number">0</span>,utf8.<a class="code-ref" href="../../../../module-text.html#text.byte_len" title="Return the size of the UTF-8 encoding in bytes." tabindex="-1"><span class="tok-method">byte_len</span></a>(source))];
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> observed = <a class="code-ref" href="../../../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()." tabindex="-1"><span class="tok-type">list</span></a>&lt;(<span class="tok-type">int</span>,<span class="tok-type">int</span>,<span class="tok-type">int</span>)&gt;();
+        <span class="tok-keyword">while</span> <span class="tok-keyword">let</span> <a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>((base,stop)) = <a class="code-ref" href="../../../../module-core.html#list_pop" title="Remove and return the last element."><span class="tok-method">list_pop</span></a>(pending) {
+            <span class="tok-keyword">let</span> found = <span class="tok-method">catalog_pivot</span>(stop-base,|i| {
+                test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(i &lt; stop-base,<span class="tok-string">&quot;read beyond catalog subtree&quot;</span>);
+                <a class="code-ref" href="../../../../module-core.html#text_byte_at" title="Read one byte from the UTF-8 representation of text." tabindex="-1"><span class="tok-method">text_byte_at</span></a>(source,base+i)
+            });
+            <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(row) = found {
+                test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(row.before &lt;= row.start &amp;&amp; row.start &lt; row.end &amp;&amp; row.end &lt;= row.after &amp;&amp;
+                            row.after &lt;= row.limit &amp;&amp; row.limit &lt;= stop-base,<span class="tok-string">&quot;nonshrinking catalog partition&quot;</span>);
+                <a class="code-ref" href="../../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(observed,(base+row.start,base+row.end,base+row.after));
+                test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(<a class="code-ref" href="../../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(observed) &lt;= <a class="code-ref" href="../../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(expected),<span class="tok-string">&quot;extra catalog entry&quot;</span>);
+                <a class="code-ref" href="../../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(pending,(base,base+row.before));
+                <a class="code-ref" href="../../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(pending,(base+row.after,base+row.limit));
+            }
+        }
+        <a class="code-ref" href="../../../../module-core.html#list_sort" title="Stably sort a mutable list in ascending order."><span class="tok-method">list_sort</span></a>(observed);
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(observed,expected);
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+    })
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../../index.html">Contents</a>
+<a href="../../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

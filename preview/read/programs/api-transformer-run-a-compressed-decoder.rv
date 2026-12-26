@@ -1,0 +1,17 @@
+use std transformer as tf;
+use std safetensors as st;
+
+fn main() -> result<unit> {
+    let config = tf.Config(3, 2, 2, 1, 1, 2, 0f64);
+    let small = tf.quantize(tf.create(config, 12)?, 4, 8)?;
+    let bytes_out = tf.encode_quantized(small)?;
+    let (_, bits, group) = tf.inspect_quantized(st.parse(bytes_out)?)?;
+    let loaded = tf.decode_quantized(bytes_out)?;
+    let cache = tf.quantized_cache(loaded, [2, 1])?;
+    let reference = tf.cache(tf.dequantize(loaded)?, [2, 1])?;
+    let weights = tf.quantized_weights(loaded);
+    print(f"{bits} bits per weight in groups of {group}");
+    print(f"{map_len(weights)} matrices for {tf.quantized_config(loaded).layers} layer");
+    print(f"matching logits {tf.logits(cache) == tf.logits(reference)}");
+    ok(())
+}

@@ -1,0 +1,14 @@
+use sdk sqlite_store;
+use std json;
+
+fn main() -> result<unit> {
+    let file = option_ok_or(list_first(args()), "expected a new SQLite file name")?;
+    let schema = ["CREATE TABLE counts(label TEXT PRIMARY KEY, n INTEGER NOT NULL)"];
+    let params = [json.value("visits")?];
+    let seed = sqlite_store.change("INSERT INTO counts VALUES(?1, 0)", params, 1);
+    await_rust(sqlite_store.create(file, 42, 1, schema, [seed]))?;
+    let next = sqlite_store.change("UPDATE counts SET n=n+1 WHERE label=?1", params, 1);
+    let receipt = await_rust(sqlite_store.apply(file, 42, 1, [next]))?;
+    print(int_text(receipt.total_changes));
+    return ok(());
+}

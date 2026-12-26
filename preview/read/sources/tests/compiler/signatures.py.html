@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>tests/compiler/signatures.py · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../site.css">
+<link rel="stylesheet" href="../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../index.html">Contents</a><a href="../../../reference.html">API</a>
+<a href="../../../../index.html#source/tests/compiler/signatures.py" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../toolchain.html#bootstrap">← Native toolchain</a></div><h1 class="read-file">tests/compiler/signatures.py</h1><pre><code tabindex="0">&quot;&quot;&quot;Compare function headers, multi-file calls and error cursors across bootstrap stages.&quot;&quot;&quot;
+from pathlib import Path
+import subprocess
+import tempfile
+
+BUILD = Path(__file__).resolve().parents[2] / &quot;build&quot;
+CALLER, HELPERS = (Path(__file__).resolve().parents[1] / &quot;programs/language/signature_calls.rv&quot;).read_text().split(
+    &quot;// Helpers in a second source file during bootstrap testing.&quot;
+)
+EXPECTED = b&quot;14\n6\n8\n16\n18\n42\n3\n42\n7\n&quot;
+# The marker is the error column. Keep an earlier error even when the rest
+# of the same header is malformed.
+ERRORS = [
+    (&quot;fn first(int value) { }\nfn main(int value@) { }&quot;, &quot;expected fn main()&quot;),
+    (&quot;fn a&lt;T&gt;(T x, fn(T) -&gt; T f) -&gt; T { f(x) }\n&quot;
+     &quot;fn b&lt;T&gt;(T x, fn(T) -&gt; T f) -&gt; T { f(@) }&quot;, &quot;callback f expects 1 argument, got 0&quot;),
+    (&quot;fn a&lt;T&gt;(T x) -&gt; T { x } fn b&lt;T&gt;(T x) -&gt; T@)&quot;, &quot;expected {, got )&quot;),
+    (&quot;fn a(int n) { } fn b(int n) - @bool { }&quot;, &quot;expected &gt;, got bool&quot;),
+    (&#x27;fn a(text x = if true { &quot;a&quot; } else { &quot;b&quot; } @; }&#x27;, &quot;expected ), got ;&quot;),
+    (&quot;fn a@{&quot;, &quot;expected (, got {&quot;),
+    (&quot;fn a(@&quot;, &quot;unexpected end of file&quot;),
+    (&quot;fn a(mut int @) {}&quot;, &quot;expected identifier, got )&quot;),
+    (&quot;fn a(int n, mut int @n, map&lt;&gt;) {}&quot;, &quot;duplicate parameter n&quot;),
+    (&quot;fn a(int n @bool b) {}&quot;, &quot;expected ), got bool&quot;),
+    (&quot;fn a(int n, @, ) {}&quot;, &quot;expected identifier, got ,&quot;),
+    (&quot;fn a(fn @int q) {}&quot;, &quot;expected (, got int&quot;),
+    (&quot;fn a(mut fn @int q) {}&quot;, &quot;expected (, got int&quot;),
+    (&quot;fn a(mut fn() -&gt; int q) { q(3@); }&quot;, &quot;callback q expects 0 arguments, got 1&quot;),
+    (&quot;fn a() { b(@zero); } fn b(mut fn(int) -&gt; int x) {} fn zero() -&gt; int { return 0; }&quot;,
+     &quot;callback zero must take 1 argument, got 0&quot;),
+    (&quot;fn a(fn(int @int) -&gt; bool f) {}&quot;, &quot;expected ), got int&quot;),
+    (&quot;fn a(fn(map&lt;int, @&gt;)) {}&quot;, &quot;expected identifier, got &gt;&quot;),
+    (&quot;fn a(fn(int) @int f) {}&quot;, &quot;expected -, got int&quot;),
+    (&quot;fn a(fn(int) - @int f) {}&quot;, &quot;expected &gt;, got int&quot;),
+    (&quot;fn a(fn() -&gt; int @) {}&quot;, &quot;expected identifier, got )&quot;),
+    (&quot;fn a() - @int {}&quot;, &quot;expected &gt;, got int&quot;),
+    (&quot;fn a() -&gt; result&lt;int,@&gt;&quot;, &quot;expected identifier, got &gt;&quot;),
+    (&quot;// Ω\nfn a(\n    mut list&lt;int&gt; x,\n    fn() -&gt; int @x) {}&quot;, &quot;duplicate parameter x&quot;),
+    (&quot;fn a(fn(int) -&gt; int f) { f(@); }&quot;, &quot;callback f expects 1 argument, got 0&quot;),
+    (&quot;fn a(fn() -&gt; int f) { b(@f); } fn b(fn(int) -&gt; int x) {}&quot;, &quot;callback f expects 0 arguments&quot;),
+    (&quot;fn a() { b(@zero); } fn b(fn(int) -&gt; int x) {} fn zero() -&gt; int { return 0; }&quot;,
+     &quot;callback zero must take 1 argument, got 0&quot;),
+]
+NATIVE = &quot;&quot;&quot;fn scale(mut int x, fn(int) -&gt; int f) -&gt; int { x += f(x); return x; }
+fn plus_two(int n) -&gt; int { return n + 2; }
+export fn grow(mut int n,) -&gt; int { n = scale(n, plus_two); return n; }
+&quot;&quot;&quot;
+
+with tempfile.TemporaryDirectory() as tmp:
+    folder = Path(tmp)
+    early, late, bad = (folder / name for name in (&quot;a.rv&quot;, &quot;z.rv&quot;, &quot;bad.rv&quot;))
+    early.write_text(CALLER)
+    late.write_text(HELPERS)
+    native = folder / &quot;native.rv&quot;
+    native.write_text(NATIVE)
+    host = folder / &quot;host.rs&quot;
+    compiled = folder / &quot;app&quot;
+    module = folder / &quot;generated.rs&quot;
+    identical = {}
+
+    for stage in range(3):
+        compiler = BUILD / f&quot;rustv{stage}&quot;
+
+        def generate(mode, files):
+            subprocess.run([compiler, *mode.split(), *files, &quot;-o&quot;, module], check=True, timeout=40)
+            body = module.read_bytes()
+            assert identical.setdefault(mode, body) == body, (stage, mode)
+            return body
+
+        for order in ([early, late], [late, early]):
+            assert b&quot;impl std::ops::AsyncFn(&quot; in generate(&quot;emit-module&quot;, order)
+            assert b&quot;impl Fn(&quot; in generate(&quot;emit-sync&quot;, order)
+        host.write_text(&#x27;include!(&quot;generated.rs&quot;);\nfn main() { rustv::rv_main(); }\n&#x27;)
+        subprocess.run([&quot;rustc&quot;, &quot;--edition=2024&quot;, host, &quot;-o&quot;, compiled], check=True)
+        assert subprocess.check_output([compiled], timeout=10) == EXPECTED
+        subprocess.run([compiler, &quot;build&quot;, late, early, &quot;-o&quot;, compiled], check=True)
+        assert subprocess.check_output([compiled], timeout=10) == EXPECTED
+
+        header = generate(&quot;emit-header&quot;, [native])
+        assert b&quot;uint64_t rv_grow(uint64_t p_n);&quot; in header and b&quot;rv_scale&quot; not in header
+        generate(&quot;emit-sync --slices&quot;, [native])
+        host.write_text(&#x27;include!(&quot;generated.rs&quot;);\nfn main() { assert_eq!(rustv::rv_grow(20), 42); }\n&#x27;)
+        subprocess.run([&quot;rustc&quot;, &quot;--edition=2024&quot;, host, &quot;-o&quot;, compiled], check=True)
+        subprocess.run([compiled], check=True, timeout=10)
+
+        for mode in (&quot;emit-module&quot;, &quot;emit-sync&quot;, &quot;emit-header&quot;):
+            cases = ERRORS if mode != &quot;emit-header&quot; else [
+                (&quot;export fn a(@fn(int) -&gt; int f) {}&quot;, &quot;exported native functions cannot take callback parameters&quot;),
+                (&quot;export fn a(mut @fn(int) -&gt; int f) {}&quot;, &quot;exported native functions cannot take callback parameters&quot;)
+            ]
+            for marked, message in cases:
+                prefix, suffix = marked.split(&quot;@&quot;)
+                bad.write_text(prefix + suffix)
+                line = prefix.count(&quot;\n&quot;) + 1
+                column = len(prefix.rsplit(&quot;\n&quot;, 1)[-1]) + 1
+                run = subprocess.run([compiler, mode, bad, &quot;-o&quot;, module], text=True, capture_output=True, timeout=15)
+                want = f&quot;{bad}:{line}:{column}: {message}&quot;
+                assert run.returncode and want in run.stderr, (stage, mode, want, run.stderr)
+print(&quot;Three stages matched on signatures, nested callback slots, mutable copies and source positions&quot;)
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../index.html">Contents</a>
+<a href="../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

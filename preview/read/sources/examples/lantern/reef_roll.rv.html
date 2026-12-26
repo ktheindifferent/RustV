@@ -1,0 +1,405 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>examples/lantern/reef_roll.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../site.css">
+<link rel="stylesheet" href="../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../index.html">Contents</a><a href="../../../reference.html">API</a>
+<a href="../../../../index.html#source/examples/lantern/reef_roll.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../lantern.html#play-reef-roll">← LanternEngine</a></div><h1 class="read-file">examples/lantern/reef_roll.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-comment">// Reef Roll. Match the creature in the yellow card before the air runs out.</span>
+<span class="tok-comment">// Replace reef_roll.rvat with a Cutline export to play with your own art.</span>
+<span class="tok-keyword">use</span> lantern <span class="tok-keyword">as</span> sea;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> atlas <span class="tok-keyword">as</span> a;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> math;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> random;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> sdl;
+
+<span class="tok-keyword">const</span> <span class="tok-type">INK</span> = <span class="tok-number">0x092738</span>;
+<span class="tok-keyword">const</span> <span class="tok-type">DEEP</span> = <span class="tok-number">0x0b3545</span>;
+<span class="tok-keyword">const</span> <span class="tok-type">PAPER</span> = <span class="tok-number">0xfff5d7</span>;
+<span class="tok-keyword">const</span> <span class="tok-type">MINT</span> = <span class="tok-number">0x79f2c6</span>;
+<span class="tok-keyword">const</span> <span class="tok-type">SUN</span> = <span class="tok-number">0xffd768</span>;
+<span class="tok-keyword">const</span> <span class="tok-type">ROSE</span> = <span class="tok-number">0xff8b82</span>;
+<span class="tok-keyword">const</span> <span class="tok-type">FIND</span> = <span class="tok-number">18</span>;
+<span class="tok-keyword">const</span> <span class="tok-type">AIR</span> = <span class="tok-number">45.0</span>;
+
+<span class="tok-keyword">struct</span> <span class="tok-type">School</span>(a.<span class="tok-type">Sheet</span> page, <span class="tok-type">list</span>&lt;a.<span class="tok-type">Frame</span>&gt; fish);
+<span class="tok-keyword">copy</span> <span class="tok-keyword">struct</span> <span class="tok-type">Box</span>(<span class="tok-type">int</span> x, <span class="tok-type">int</span> y, <span class="tok-type">int</span> width, <span class="tok-type">int</span> height);
+<span class="tok-keyword">struct</span> <span class="tok-type">Dive</span>(<span class="tok-type">int</span> seed, <span class="tok-type">list</span>&lt;<span class="tok-type">int</span>&gt; spots, <span class="tok-type">list</span>&lt;<span class="tok-type">int</span>&gt; targets, <span class="tok-type">int</span> found, <span class="tok-type">int</span> errors,
+    <span class="tok-type">int</span> focus, <span class="tok-type">bool</span> keyboard, <span class="tok-type">bool</span> paused, <span class="tok-type">bool</span> started, <span class="tok-type">f32</span> clock, <span class="tok-type">f32</span> air,
+    <span class="tok-type">f32</span> flare, <span class="tok-type">int</span> last, <span class="tok-type">bool</span> correct);
+
+<span class="tok-keyword">fn</span> <span class="tok-method">round_for</span>(<span class="tok-type">int</span> found) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">if</span> found &lt; <span class="tok-number">4</span> { <span class="tok-number">1</span> } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> found &lt; <span class="tok-number">10</span> { <span class="tok-number">2</span> } <span class="tok-keyword">else</span> { <span class="tok-number">3</span> }
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">setup</span>(a.<span class="tok-type">Sheet</span> page) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">School</span>&gt; {
+    <span class="tok-keyword">let</span> entries = a.<a class="code-ref" href="../../../module-atlas.html#atlas.frames" title="List frame metadata in the original input order, regardless of placement."><span class="tok-method">frames</span></a>(page);
+    <span class="tok-keyword">if</span> <a class="code-ref" href="../../../module-core.html#list_len" title="Count the elements of a list in constant time."><span class="tok-method">list_len</span></a>(entries) &lt; <span class="tok-number">8</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type."><span class="tok-method">err</span></a>(<span class="tok-string">&quot;Pack at least eight sprites.&quot;</span>); }
+    <span class="tok-keyword">for</span> frame <span class="tok-keyword">in</span> entries[<span class="tok-number">0</span>..<span class="tok-number">8</span>] {
+        <span class="tok-keyword">let</span> b = <span class="tok-method">in_box</span>(frame,<span class="tok-number">48</span>,<span class="tok-number">48</span>,<span class="tok-number">66</span>);
+        <span class="tok-keyword">if</span> <a class="code-ref" href="../../../module-core.html#is_none" title="Test whether an option has no value."><span class="tok-method">is_none</span></a>(<span class="tok-method">target_point</span>(page,frame,b)?) {
+            <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;Each of the first eight frames needs a visible pixel at game scale.&quot;</span>);
+        }
+    }
+    <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>(<span class="tok-type">School</span>(page,entries[<span class="tok-number">0</span>..<span class="tok-number">8</span>]))
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">target_point</span>(a.<span class="tok-type">Sheet</span> page, a.<span class="tok-type">Frame</span> f, <span class="tok-type">Box</span> b) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">option</span>&lt;(<span class="tok-type">int</span>,<span class="tok-type">int</span>)&gt;&gt; {
+    <span class="tok-comment">// Start at the center. Thin sprites can disappear when scaled down.</span>
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..b.height {
+        <span class="tok-keyword">let</span> y = (i+b.height/<span class="tok-number">2</span>)%b.height;
+        <span class="tok-keyword">for</span> j <span class="tok-keyword">in</span> <span class="tok-number">0</span>..b.width {
+            <span class="tok-keyword">let</span> x = (j+b.width/<span class="tok-number">2</span>)%b.width;
+            <span class="tok-keyword">if</span> a.<a class="code-ref" href="../../../module-atlas.html#atlas.pick" title="Pass the sheet, name, display width, display height, local pointer x and y, and alpha threshold."><span class="tok-method">pick</span></a>(page,f.name,b.width,b.height,x,y,<span class="tok-number">1</span>)? { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(<a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option."><span class="tok-method">some</span></a>((x+b.x,y+b.y))); }
+        }
+    }
+    <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(<a class="code-ref" href="../../../module-core.html#none" title="Construct an empty option."><span class="tok-method">none</span></a>())
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">start</span>(<span class="tok-type">int</span> seed) -&gt; <span class="tok-type">Dive</span> {
+    <span class="tok-keyword">let</span> all = [<span class="tok-number">0</span>,<span class="tok-number">1</span>,<span class="tok-number">2</span>,<span class="tok-number">3</span>,<span class="tok-number">4</span>,<span class="tok-number">5</span>,<span class="tok-number">6</span>,<span class="tok-number">7</span>];
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> route = <a class="code-ref" href="../../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()."><span class="tok-type">list</span></a>&lt;<span class="tok-type">int</span>&gt;();
+    <span class="tok-keyword">for</span> level <span class="tok-keyword">in</span> <span class="tok-number">1</span>..<span class="tok-number">4</span> {
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> group = random.<a class="code-ref" href="../../../module-random.html#random.shuffled" title="Return a Fisher–Yates permutation of the input."><span class="tok-method">shuffled</span></a>(all,seed+level);
+        <span class="tok-keyword">if</span> <a class="code-ref" href="../../../module-core.html#list_last" title="Return the final element as an option without removing it."><span class="tok-method">list_last</span></a>(route) == <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(group[<span class="tok-number">0</span>]) { <a class="code-ref" href="../../../module-core.html#list_swap" title="Exchange two elements of a mutable list."><span class="tok-method">list_swap</span></a>(group,<span class="tok-number">0</span>,<span class="tok-number">1</span>); }
+        <span class="tok-keyword">for</span> j <span class="tok-keyword">in</span> <span class="tok-number">0</span>..(<span class="tok-number">2</span>+level*<span class="tok-number">2</span>) { <a class="code-ref" href="../../../module-core.html#push" title="Add one element at the end of a mutable list."><span class="tok-method">push</span></a>(route,group[j]); }
+    }
+    <span class="tok-type">Dive</span>(seed,random.<a class="code-ref" href="../../../module-random.html#random.shuffled" title="Return a Fisher–Yates permutation of the input." tabindex="-1"><span class="tok-method">shuffled</span></a>(all,seed),route,<span class="tok-number">0</span>,<span class="tok-number">0</span>,<span class="tok-number">0</span>,<span class="tok-number">false</span>,<span class="tok-number">false</span>,<span class="tok-number">false</span>,<span class="tok-number">0.0</span>,<span class="tok-type">AIR</span>,<span class="tok-number">0.0</span>,<span class="tok-number">0</span>,<span class="tok-number">true</span>)
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">finished</span>(<span class="tok-type">Dive</span> d) -&gt; <span class="tok-type">bool</span> { d.found == <span class="tok-type">FIND</span> || d.air &lt;= <span class="tok-number">0.0</span> }
+
+<span class="tok-keyword">fn</span> <span class="tok-method">choose</span>(<span class="tok-keyword">mut</span> <span class="tok-type">Dive</span> d, <span class="tok-type">int</span> spot) -&gt; <span class="tok-type">Dive</span> {
+    <span class="tok-keyword">if</span> spot &gt;= <span class="tok-number">8</span> || d.paused || <span class="tok-method">finished</span>(d) { <span class="tok-keyword">return</span> d; }
+    d.started = <span class="tok-number">true</span>;
+    d.focus = spot;
+    d.last = spot;
+    d.correct = d.spots[spot] == d.targets[d.found];
+    d.flare = <span class="tok-number">0.39</span>;
+    <span class="tok-keyword">if</span> !d.correct {
+        d.errors += <span class="tok-number">1</span>;
+        d.air = math.<a class="code-ref" href="../../../module-math.html#math.max" title="Select the larger of two f32 values."><span class="tok-method">max</span></a>(<span class="tok-number">0.0</span>,d.air-<span class="tok-number">3.0</span>);
+        <span class="tok-keyword">return</span> d;
+    }
+    d.found += <span class="tok-number">1</span>;
+    <span class="tok-keyword">if</span> d.found == <span class="tok-number">4</span> || d.found == <span class="tok-number">10</span> {
+        d.spots = random.<a class="code-ref" href="../../../module-random.html#random.shuffled" title="Return a Fisher–Yates permutation of the input." tabindex="-1"><span class="tok-method">shuffled</span></a>(d.spots,d.seed+<span class="tok-number">9</span>+d.found);
+        d.flare = <span class="tok-number">0.0</span>;
+    }
+    d
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">drift</span>(<span class="tok-keyword">mut</span> <span class="tok-type">Dive</span> d, <span class="tok-type">f32</span> dt) -&gt; <span class="tok-type">Dive</span> {
+    <span class="tok-keyword">if</span> d.paused || <span class="tok-method">finished</span>(d) { <span class="tok-keyword">return</span> d; }
+    d.clock += dt;
+    d.flare = math.<a class="code-ref" href="../../../module-math.html#math.max" title="Select the larger of two f32 values." tabindex="-1"><span class="tok-method">max</span></a>(<span class="tok-number">0.0</span>,d.flare-dt);
+    <span class="tok-keyword">if</span> d.started { d.air = math.<a class="code-ref" href="../../../module-math.html#math.max" title="Select the larger of two f32 values." tabindex="-1"><span class="tok-method">max</span></a>(<span class="tok-number">0.0</span>,d.air-dt); }
+    d
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">in_box</span>(a.<span class="tok-type">Frame</span> f, <span class="tok-type">int</span> cx, <span class="tok-type">int</span> cy, <span class="tok-type">int</span> size) -&gt; <span class="tok-type">Box</span> {
+    <span class="tok-keyword">let</span> longest = <span class="tok-keyword">if</span> f.width &gt; f.height { f.width } <span class="tok-keyword">else</span> { f.height };
+    <span class="tok-keyword">let</span> w = (f.width*size+longest/<span class="tok-number">2</span>)/longest;
+    <span class="tok-keyword">let</span> h = (f.height*size+longest/<span class="tok-number">2</span>)/longest;
+    <span class="tok-type">Box</span>(cx-w/<span class="tok-number">2</span>,cy-h/<span class="tok-number">2</span>,w,h)
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">place</span>(<span class="tok-type">School</span> s, <span class="tok-type">Dive</span> d, <span class="tok-type">int</span> i) -&gt; <span class="tok-type">Box</span> {
+    <span class="tok-keyword">let</span> id = d.spots[i];
+    <span class="tok-keyword">let</span> t = d.clock*(<span class="tok-number">0.55</span>+math.<a class="code-ref" href="../../../module-math.html#math.from_int" title="Convert an unsigned integer to f32."><span class="tok-method">from_int</span></a>(<span class="tok-method">round_for</span>(d.found))*<span class="tok-number">0.24</span>);
+    <span class="tok-keyword">let</span> phase = math.<a class="code-ref" href="../../../module-math.html#math.from_int" title="Convert an unsigned integer to f32." tabindex="-1"><span class="tok-method">from_int</span></a>(<span class="tok-number">2</span>*id)+t;
+    <span class="tok-keyword">let</span> dx = math.<a class="code-ref" href="../../../module-math.html#math.saturating_int" title="Convert f32 to unsigned int by truncating toward zero and clamping to the range."><span class="tok-method">saturating_int</span></a>(<span class="tok-number">16.0</span>+<span class="tok-number">16.0</span>*math.<a class="code-ref" href="../../../module-math.html#math.sin" title="Return the sine of an angle in radians."><span class="tok-method">sin</span></a>(phase));
+    <span class="tok-keyword">let</span> dy = math.<a class="code-ref" href="../../../module-math.html#math.saturating_int" title="Convert f32 to unsigned int by truncating toward zero and clamping to the range." tabindex="-1"><span class="tok-method">saturating_int</span></a>(<span class="tok-number">10.0</span>+<span class="tok-number">10.0</span>*math.<a class="code-ref" href="../../../module-math.html#math.cos" title="Return the cosine of an angle in radians."><span class="tok-method">cos</span></a>(phase*<span class="tok-number">1.6</span>));
+    <span class="tok-method">in_box</span>(s.fish[id],<span class="tok-number">48</span>+i%<span class="tok-number">4</span>*<span class="tok-number">128</span>+dx,<span class="tok-number">112</span>+i/<span class="tok-number">4</span>*<span class="tok-number">98</span>+dy,<span class="tok-number">66</span>)
+}
+
+<span class="tok-comment">// Pick from the same positions as the drawn frame. Transparent pixels</span>
+<span class="tok-comment">// between a creature&#39;s limbs and in the trimmed margin should miss.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">under</span>(<span class="tok-type">School</span> s, <span class="tok-type">Dive</span> d, <span class="tok-type">f32</span> x, <span class="tok-type">f32</span> y) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">option</span>&lt;<span class="tok-type">int</span>&gt;&gt; {
+    <span class="tok-keyword">if</span> x &lt; <span class="tok-number">0.0</span> || y &lt; <span class="tok-number">0.0</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(<a class="code-ref" href="../../../module-core.html#none" title="Construct an empty option." tabindex="-1"><span class="tok-method">none</span></a>()); }
+    <span class="tok-keyword">let</span> col = math.<a class="code-ref" href="../../../module-math.html#math.saturating_int" title="Convert f32 to unsigned int by truncating toward zero and clamping to the range." tabindex="-1"><span class="tok-method">saturating_int</span></a>(x);
+    <span class="tok-keyword">let</span> row = math.<a class="code-ref" href="../../../module-math.html#math.saturating_int" title="Convert f32 to unsigned int by truncating toward zero and clamping to the range." tabindex="-1"><span class="tok-method">saturating_int</span></a>(y);
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">8</span> {
+        <span class="tok-keyword">let</span> b = <span class="tok-method">place</span>(s,d,i);
+        <span class="tok-keyword">if</span> col &lt; b.x || row &lt; b.y || col &gt;= b.x+b.width || row &gt;= b.y+b.height { <span class="tok-keyword">continue</span>; }
+        <span class="tok-keyword">if</span> a.<a class="code-ref" href="../../../module-atlas.html#atlas.pick" title="Pass the sheet, name, display width, display height, local pointer x and y, and alpha threshold." tabindex="-1"><span class="tok-method">pick</span></a>(s.page,s.fish[d.spots[i]].name,b.width,b.height,col-b.x,row-b.y,<span class="tok-number">1</span>)? {
+            <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(<a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(i));
+        }
+    }
+    <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(<a class="code-ref" href="../../../module-core.html#none" title="Construct an empty option." tabindex="-1"><span class="tok-method">none</span></a>())
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">update</span>(<span class="tok-type">School</span> s, <span class="tok-keyword">mut</span> <span class="tok-type">Dive</span> d, sea.<span class="tok-type">Input</span> e) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">Dive</span>&gt; {
+    <span class="tok-keyword">let</span> select = sea.<a class="code-ref" href="../../../module-lantern.html#lantern.pressed" title="Detect a key press on the current update."><span class="tok-method">pressed</span></a>(e,<span class="tok-string">&quot;Space&quot;</span>) || sea.<a class="code-ref" href="../../../module-lantern.html#lantern.pressed" title="Detect a key press on the current update." tabindex="-1"><span class="tok-method">pressed</span></a>(e,<span class="tok-string">&quot;Return&quot;</span>);
+    <span class="tok-keyword">if</span> sea.<a class="code-ref" href="../../../module-lantern.html#lantern.pressed" title="Detect a key press on the current update." tabindex="-1"><span class="tok-method">pressed</span></a>(e,<span class="tok-string">&quot;R&quot;</span>) || <span class="tok-method">finished</span>(d) &amp;&amp; (e.clicked || select) {
+        <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(<span class="tok-method">start</span>((d.seed+<span class="tok-number">1</span>)%<span class="tok-number">1000000</span>));
+    }
+    <span class="tok-keyword">if</span> <span class="tok-method">finished</span>(d) { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(d); }
+    <span class="tok-keyword">if</span> sea.<a class="code-ref" href="../../../module-lantern.html#lantern.pressed" title="Detect a key press on the current update." tabindex="-1"><span class="tok-method">pressed</span></a>(e,<span class="tok-string">&quot;P&quot;</span>) || d.paused &amp;&amp; (select || e.clicked) {
+        d.paused = !d.paused;
+        <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(d);
+    }
+    <span class="tok-keyword">if</span> d.paused { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(d); }
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> step = <span class="tok-number">0</span>;
+    <span class="tok-keyword">if</span> sea.<a class="code-ref" href="../../../module-lantern.html#lantern.pressed" title="Detect a key press on the current update." tabindex="-1"><span class="tok-method">pressed</span></a>(e,<span class="tok-string">&quot;Left&quot;</span>) { step = <span class="tok-number">7</span>; }
+    <span class="tok-keyword">if</span> sea.<a class="code-ref" href="../../../module-lantern.html#lantern.pressed" title="Detect a key press on the current update." tabindex="-1"><span class="tok-method">pressed</span></a>(e,<span class="tok-string">&quot;Right&quot;</span>) { step = <span class="tok-number">1</span>; }
+    <span class="tok-keyword">if</span> sea.<a class="code-ref" href="../../../module-lantern.html#lantern.pressed" title="Detect a key press on the current update." tabindex="-1"><span class="tok-method">pressed</span></a>(e,<span class="tok-string">&quot;Down&quot;</span>) || sea.<a class="code-ref" href="../../../module-lantern.html#lantern.pressed" title="Detect a key press on the current update." tabindex="-1"><span class="tok-method">pressed</span></a>(e,<span class="tok-string">&quot;Up&quot;</span>) { step = <span class="tok-number">4</span>; }
+    <span class="tok-keyword">if</span> step != <span class="tok-number">0</span> { d.focus = (d.focus+step)%<span class="tok-number">8</span>; d.keyboard = <span class="tok-number">true</span>; }
+    <span class="tok-keyword">if</span> e.clicked {
+        d.keyboard = <span class="tok-number">false</span>;
+        <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(hit) = <span class="tok-method">under</span>(s,d,e.click_x,e.click_y)? { d = <span class="tok-method">choose</span>(d,hit); }
+    } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> select {
+        d.keyboard = <span class="tok-number">true</span>;
+        d = <span class="tok-method">choose</span>(d,d.focus);
+    } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> e.mouse_dx != <span class="tok-number">0.0</span> || e.mouse_dy != <span class="tok-number">0.0</span> { d.keyboard = <span class="tok-number">false</span>; }
+    <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(<span class="tok-method">drift</span>(d,math.<a class="code-ref" href="../../../module-math.html#math.min" title="Select the smaller of two f32 values."><span class="tok-method">min</span></a>(e.dt,<span class="tok-number">0.1</span>)))
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">tag</span>(sea.<span class="tok-type">Frame</span> p, <span class="tok-type">int</span> x, <span class="tok-type">int</span> y, <span class="tok-type">text</span> title, <span class="tok-type">int</span> n, <span class="tok-type">int</span> rgb) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    sea.<a class="code-ref" href="../../../module-lantern.html#lantern.label" title="Paint a string with the specified style, position and RGB color."><span class="tok-method">label</span></a>(p,math.<a class="code-ref" href="../../../module-math.html#math.from_int" title="Convert an unsigned integer to f32." tabindex="-1"><span class="tok-method">from_int</span></a>(x),math.<a class="code-ref" href="../../../module-math.html#math.from_int" title="Convert an unsigned integer to f32." tabindex="-1"><span class="tok-method">from_int</span></a>(y),title,rgb,sea.<a class="code-ref" href="../../../module-lantern.html#lantern.typeface" title="Create editable text settings for pixel, ui, readable or comfortable."><span class="tok-method">typeface</span></a>(<span class="tok-string">&quot;comfortable&quot;</span>,n))
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">coral</span>(sea.<span class="tok-type">Frame</span> p, <span class="tok-type">f32</span> x, <span class="tok-type">f32</span> y, <span class="tok-type">f32</span> size, <span class="tok-type">int</span> rgb) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">for</span> k <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">5</span> {
+        <span class="tok-keyword">let</span> i = math.<a class="code-ref" href="../../../module-math.html#math.from_int" title="Convert an unsigned integer to f32." tabindex="-1"><span class="tok-method">from_int</span></a>(k)-<span class="tok-number">2.0</span>;
+        <span class="tok-keyword">let</span> u = x+i*size*<span class="tok-number">0.33</span>;
+        <span class="tok-keyword">let</span> v = y-size*(<span class="tok-number">1.0</span>-i*i*<span class="tok-number">0.082</span>);
+        sea.<a class="code-ref" href="../../../module-lantern.html#lantern.line_thick" title="Draw an antialiased stroke with round caps."><span class="tok-method">line_thick</span></a>(p,x,y,u,v+size*<span class="tok-number">0.26</span>,<span class="tok-number">5.0</span>,rgb)?;
+        sea.<a class="code-ref" href="../../../module-lantern.html#lantern.line_thick" title="Draw an antialiased stroke with round caps." tabindex="-1"><span class="tok-method">line_thick</span></a>(p,u,v+size*<span class="tok-number">0.26</span>,u,v,<span class="tok-number">5.0</span>,rgb)?;
+        sea.<a class="code-ref" href="../../../module-lantern.html#lantern.circle" title="Draw a filled circle around a floating-point center."><span class="tok-method">circle</span></a>(p,u,v,<span class="tok-number">2.5</span>,rgb)?;
+    }
+    <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">reef</span>() -&gt; <span class="tok-type">result</span>&lt;sea.<span class="tok-type">Sprite</span>&gt; {
+    <span class="tok-keyword">let</span> p = sea.<a class="code-ref" href="../../../module-lantern.html#lantern.frame" title="Allocate an offscreen drawing surface."><span class="tok-method">frame</span></a>(<span class="tok-number">512</span>,<span class="tok-number">320</span>)?;
+    sea.<a class="code-ref" href="../../../module-lantern.html#lantern.gradient" title="Fill a rectangle with vertically interpolated RGB colors from top to bottom."><span class="tok-method">gradient</span></a>(p,<span class="tok-number">0.0</span>,<span class="tok-number">0.0</span>,<span class="tok-number">512</span>,<span class="tok-number">320</span>,<span class="tok-number">0x1aabae</span>,<span class="tok-number">0x113d60</span>)?;
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">7</span> {
+        <span class="tok-keyword">let</span> x = math.<a class="code-ref" href="../../../module-math.html#math.from_int" title="Convert an unsigned integer to f32." tabindex="-1"><span class="tok-method">from_int</span></a>(i*<span class="tok-number">83</span>);
+        <span class="tok-keyword">let</span> edge = x-<span class="tok-number">47.0</span>;
+        sea.<a class="code-ref" href="../../../module-lantern.html#lantern.triangle" title="Fill the area between three lantern.Vec2 vertices."><span class="tok-method">triangle</span></a>(p,sea.<a class="code-ref" href="../../../module-lantern.html#lantern.Vec2" title="Construct a two-component vector or point from f32 coordinates."><span class="tok-type">Vec2</span></a>(x,<span class="tok-number">0.0</span>),sea.<a class="code-ref" href="../../../module-lantern.html#lantern.Vec2" title="Construct a two-component vector or point from f32 coordinates." tabindex="-1"><span class="tok-type">Vec2</span></a>(x+<span class="tok-number">48.0</span>,<span class="tok-number">0.0</span>),sea.<a class="code-ref" href="../../../module-lantern.html#lantern.Vec2" title="Construct a two-component vector or point from f32 coordinates." tabindex="-1"><span class="tok-type">Vec2</span></a>(edge,<span class="tok-number">201.0</span>),<span class="tok-number">0x21939f</span>)?;
+        sea.<a class="code-ref" href="../../../module-lantern.html#lantern.triangle" title="Fill the area between three lantern.Vec2 vertices." tabindex="-1"><span class="tok-method">triangle</span></a>(p,sea.<a class="code-ref" href="../../../module-lantern.html#lantern.Vec2" title="Construct a two-component vector or point from f32 coordinates." tabindex="-1"><span class="tok-type">Vec2</span></a>(x+<span class="tok-number">53.0</span>,<span class="tok-number">0.0</span>),sea.<a class="code-ref" href="../../../module-lantern.html#lantern.Vec2" title="Construct a two-component vector or point from f32 coordinates." tabindex="-1"><span class="tok-type">Vec2</span></a>(x+<span class="tok-number">65.0</span>,<span class="tok-number">0.0</span>),sea.<a class="code-ref" href="../../../module-lantern.html#lantern.Vec2" title="Construct a two-component vector or point from f32 coordinates." tabindex="-1"><span class="tok-type">Vec2</span></a>(edge+<span class="tok-number">36.0</span>,<span class="tok-number">161.0</span>),<span class="tok-number">0x239aa4</span>)?;
+    }
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">83</span> {
+        <span class="tok-keyword">let</span> x = math.<a class="code-ref" href="../../../module-math.html#math.from_int" title="Convert an unsigned integer to f32." tabindex="-1"><span class="tok-method">from_int</span></a>((i*<span class="tok-number">137</span>)%<span class="tok-number">512</span>);
+        <span class="tok-keyword">let</span> y = math.<a class="code-ref" href="../../../module-math.html#math.from_int" title="Convert an unsigned integer to f32." tabindex="-1"><span class="tok-method">from_int</span></a>(<span class="tok-number">64</span>+i*<span class="tok-number">49</span>%<span class="tok-number">219</span>);
+        sea.<a class="code-ref" href="../../../module-lantern.html#lantern.circle" title="Draw a filled circle around a floating-point center." tabindex="-1"><span class="tok-method">circle</span></a>(p,x,y,<span class="tok-number">1.0</span>,<span class="tok-keyword">if</span> i%<span class="tok-number">5</span> == <span class="tok-number">1</span> { <span class="tok-number">0x84cfbe</span> } <span class="tok-keyword">else</span> { <span class="tok-number">0x4695a4</span> })?;
+    }
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">56</span> {
+        <span class="tok-keyword">let</span> x = math.<a class="code-ref" href="../../../module-math.html#math.from_int" title="Convert an unsigned integer to f32." tabindex="-1"><span class="tok-method">from_int</span></a>((i*<span class="tok-number">151</span>)%<span class="tok-number">512</span>);
+        <span class="tok-keyword">let</span> y = math.<a class="code-ref" href="../../../module-math.html#math.from_int" title="Convert an unsigned integer to f32." tabindex="-1"><span class="tok-method">from_int</span></a>(<span class="tok-number">63</span>+i*<span class="tok-number">47</span>%<span class="tok-number">13</span>);
+        sea.<a class="code-ref" href="../../../module-lantern.html#lantern.rect" title="Fill an axis-aligned rectangle from its upper-left corner."><span class="tok-method">rect</span></a>(p,x,y,<span class="tok-number">4</span>+i*<span class="tok-number">13</span>%<span class="tok-number">24</span>,<span class="tok-number">1</span>,<span class="tok-number">0x49bbb6</span>)?;
+    }
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">10</span> {
+        <span class="tok-keyword">let</span> x = math.<a class="code-ref" href="../../../module-math.html#math.from_int" title="Convert an unsigned integer to f32." tabindex="-1"><span class="tok-method">from_int</span></a>(i*<span class="tok-number">56</span>);
+        <span class="tok-keyword">let</span> r = math.<a class="code-ref" href="../../../module-math.html#math.from_int" title="Convert an unsigned integer to f32." tabindex="-1"><span class="tok-method">from_int</span></a>(<span class="tok-number">32</span>+(i*<span class="tok-number">37</span>)%<span class="tok-number">45</span>);
+        sea.<a class="code-ref" href="../../../module-lantern.html#lantern.circle" title="Draw a filled circle around a floating-point center." tabindex="-1"><span class="tok-method">circle</span></a>(p,x,<span class="tok-number">312.0</span>,r,<span class="tok-number">0x125772</span>)?;
+        sea.<a class="code-ref" href="../../../module-lantern.html#lantern.circle" title="Draw a filled circle around a floating-point center." tabindex="-1"><span class="tok-method">circle</span></a>(p,x+<span class="tok-number">21.0</span>,<span class="tok-number">313.0</span>,r-<span class="tok-number">6.0</span>,<span class="tok-number">0x10445c</span>)?;
+    }
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">13</span> {
+        <span class="tok-keyword">let</span> x = math.<a class="code-ref" href="../../../module-math.html#math.from_int" title="Convert an unsigned integer to f32." tabindex="-1"><span class="tok-method">from_int</span></a>(i*<span class="tok-number">43</span>);
+        <span class="tok-keyword">let</span> scale = math.<a class="code-ref" href="../../../module-math.html#math.from_int" title="Convert an unsigned integer to f32." tabindex="-1"><span class="tok-method">from_int</span></a>(<span class="tok-number">17</span>+(i*<span class="tok-number">37</span>)%<span class="tok-number">31</span>);
+        <span class="tok-method">coral</span>(p,x,<span class="tok-number">289.0</span>,scale,<span class="tok-number">0x146477</span>)?;
+    }
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">5</span> {
+        <span class="tok-keyword">let</span> x = math.<a class="code-ref" href="../../../module-math.html#math.from_int" title="Convert an unsigned integer to f32." tabindex="-1"><span class="tok-method">from_int</span></a>(i*<span class="tok-number">128</span>);
+        <span class="tok-keyword">let</span> color = <span class="tok-keyword">if</span> i%<span class="tok-number">2</span> == <span class="tok-number">0</span> { <span class="tok-number">0xed8569</span> } <span class="tok-keyword">else</span> { <span class="tok-number">0x38be98</span> };
+        <span class="tok-method">coral</span>(p,x,<span class="tok-number">288.0</span>,<span class="tok-number">37.0</span>,color)?;
+        <span class="tok-method">coral</span>(p,x+<span class="tok-number">21.0</span>,<span class="tok-number">289.0</span>,<span class="tok-number">21.0</span>,<span class="tok-number">0x197b79</span>)?;
+        <span class="tok-method">coral</span>(p,x-<span class="tok-number">18.0</span>,<span class="tok-number">289.0</span>,<span class="tok-number">16.0</span>,<span class="tok-number">0x87d8a6</span>)?;
+    }
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">31</span> {
+        <span class="tok-keyword">let</span> x = math.<a class="code-ref" href="../../../module-math.html#math.from_int" title="Convert an unsigned integer to f32." tabindex="-1"><span class="tok-method">from_int</span></a>(i*<span class="tok-number">18</span>);
+        sea.<a class="code-ref" href="../../../module-lantern.html#lantern.circle" title="Draw a filled circle around a floating-point center." tabindex="-1"><span class="tok-method">circle</span></a>(p,x,<span class="tok-number">291.0</span>,math.<a class="code-ref" href="../../../module-math.html#math.from_int" title="Convert an unsigned integer to f32." tabindex="-1"><span class="tok-method">from_int</span></a>(<span class="tok-number">12</span>+i%<span class="tok-number">6</span>),<span class="tok-number">0x0f3851</span>)?;
+    }
+    sea.<a class="code-ref" href="../../../module-lantern.html#lantern.freeze" title="Copy the pixels of a frame into a reusable sprite."><span class="tok-method">freeze</span></a>(p)
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">bubbles</span>(sea.<span class="tok-type">Frame</span> p, <span class="tok-type">f32</span> t) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">26</span> {
+        <span class="tok-keyword">let</span> rate = math.<a class="code-ref" href="../../../module-math.html#math.from_int" title="Convert an unsigned integer to f32." tabindex="-1"><span class="tok-method">from_int</span></a>(<span class="tok-number">10</span>+<span class="tok-number">7</span>*i%<span class="tok-number">23</span>);
+        <span class="tok-keyword">let</span> y = <span class="tok-number">271.0</span>-math.<a class="code-ref" href="../../../module-math.html#math.rem_euclid" title="Compute a nonnegative floating-point remainder for finite inputs and a nonzero divisor."><span class="tok-method">rem_euclid</span></a>(t*rate+math.<a class="code-ref" href="../../../module-math.html#math.from_int" title="Convert an unsigned integer to f32." tabindex="-1"><span class="tok-method">from_int</span></a>(i*<span class="tok-number">71</span>),<span class="tok-number">193.0</span>);
+        <span class="tok-keyword">let</span> x = math.<a class="code-ref" href="../../../module-math.html#math.from_int" title="Convert an unsigned integer to f32." tabindex="-1"><span class="tok-method">from_int</span></a>(i*<span class="tok-number">91</span>%<span class="tok-number">512</span>)+math.<a class="code-ref" href="../../../module-math.html#math.sin" title="Return the sine of an angle in radians." tabindex="-1"><span class="tok-method">sin</span></a>(t+math.<a class="code-ref" href="../../../module-math.html#math.from_int" title="Convert an unsigned integer to f32." tabindex="-1"><span class="tok-method">from_int</span></a>(i))*<span class="tok-number">4.0</span>;
+        <span class="tok-keyword">if</span> i%<span class="tok-number">3</span> == <span class="tok-number">0</span> {
+            sea.<a class="code-ref" href="../../../module-lantern.html#lantern.circle" title="Draw a filled circle around a floating-point center." tabindex="-1"><span class="tok-method">circle</span></a>(p,x,y,<span class="tok-number">3.5</span>,<span class="tok-number">0x5fc6c1</span>)?;
+            sea.<a class="code-ref" href="../../../module-lantern.html#lantern.circle" title="Draw a filled circle around a floating-point center." tabindex="-1"><span class="tok-method">circle</span></a>(p,x,y,<span class="tok-number">2.5</span>,<span class="tok-number">0x1c8095</span>)?;
+            sea.<a class="code-ref" href="../../../module-lantern.html#lantern.circle" title="Draw a filled circle around a floating-point center." tabindex="-1"><span class="tok-method">circle</span></a>(p,x-<span class="tok-number">1.0</span>,y-<span class="tok-number">1.0</span>,<span class="tok-number">1.0</span>,<span class="tok-type">PAPER</span>)?;
+        } <span class="tok-keyword">else</span> { sea.<a class="code-ref" href="../../../module-lantern.html#lantern.circle" title="Draw a filled circle around a floating-point center." tabindex="-1"><span class="tok-method">circle</span></a>(p,x,y,<span class="tok-number">1.2</span>,<span class="tok-number">0x63c2c0</span>)?; }
+    }
+    <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">stamp</span>(sea.<span class="tok-type">Frame</span> p, <span class="tok-type">School</span> s, sea.<span class="tok-type">Sprite</span> texture, <span class="tok-type">int</span> id, <span class="tok-type">Box</span> b, <span class="tok-type">int</span> tint) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> f = s.fish[id];
+    <span class="tok-keyword">let</span> <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(d) = a.<a class="code-ref" href="../../../module-atlas.html#atlas.destination" title="Pass a frame and the intended display size of the original sprite."><span class="tok-method">destination</span></a>(f,b.width,b.height)? <span class="tok-keyword">else</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(()); };
+    <span class="tok-keyword">let</span> r = f.region;
+    <span class="tok-keyword">let</span> src = sdl.<a class="code-ref" href="../../../module-sdl.html#sdl.rect" title="Build a box from a position and the number of pixels across and down."><span class="tok-method">rect</span></a>(math.<a class="code-ref" href="../../../module-math.html#math.from_int" title="Convert an unsigned integer to f32." tabindex="-1"><span class="tok-method">from_int</span></a>(r.x),math.<a class="code-ref" href="../../../module-math.html#math.from_int" title="Convert an unsigned integer to f32." tabindex="-1"><span class="tok-method">from_int</span></a>(r.y),r.width,r.height);
+    <span class="tok-keyword">let</span> dst = sdl.<a class="code-ref" href="../../../module-sdl.html#sdl.rect" title="Build a box from a position and the number of pixels across and down." tabindex="-1"><span class="tok-method">rect</span></a>(math.<a class="code-ref" href="../../../module-math.html#math.from_int" title="Convert an unsigned integer to f32." tabindex="-1"><span class="tok-method">from_int</span></a>(b.x+d.x),math.<a class="code-ref" href="../../../module-math.html#math.from_int" title="Convert an unsigned integer to f32." tabindex="-1"><span class="tok-method">from_int</span></a>(b.y+d.y),d.width,d.height);
+    sea.<a class="code-ref" href="../../../module-lantern.html#lantern.draw_region" title="Draw any crop that fits the sprite."><span class="tok-method">draw_region</span></a>(p,texture,src,dst,tint,<span class="tok-string">&quot;blend&quot;</span>)
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">shoal</span>(sea.<span class="tok-type">Frame</span> p, <span class="tok-type">School</span> s, sea.<span class="tok-type">Sprite</span> texture, <span class="tok-type">Dive</span> d, <span class="tok-type">option</span>&lt;<span class="tok-type">int</span>&gt; over) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">8</span> {
+        <span class="tok-keyword">let</span> b = <span class="tok-method">place</span>(s,d,i);
+        <span class="tok-keyword">let</span> cx = b.x+b.width/<span class="tok-number">2</span>;
+        <span class="tok-keyword">let</span> cy = b.y+b.height/<span class="tok-number">2</span>;
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> tint = <span class="tok-number">0xffffffff</span>;
+        <span class="tok-keyword">if</span> d.flare &gt; <span class="tok-number">0.0</span> &amp;&amp; i == d.last {
+            <span class="tok-keyword">let</span> color = <span class="tok-keyword">if</span> d.correct { <span class="tok-type">MINT</span> } <span class="tok-keyword">else</span> { <span class="tok-type">ROSE</span> };
+            sea.<a class="code-ref" href="../../../module-lantern.html#lantern.rounded_outline" title="Trace the edge of a rounded rectangle in one logical pixel."><span class="tok-method">rounded_outline</span></a>(p,math.<a class="code-ref" href="../../../module-math.html#math.from_int" title="Convert an unsigned integer to f32." tabindex="-1"><span class="tok-method">from_int</span></a>(cx)-<span class="tok-number">39.0</span>,math.<a class="code-ref" href="../../../module-math.html#math.from_int" title="Convert an unsigned integer to f32." tabindex="-1"><span class="tok-method">from_int</span></a>(cy)-<span class="tok-number">38.0</span>,<span class="tok-number">78</span>,<span class="tok-number">76</span>,<span class="tok-number">24</span>,color)?;
+            <span class="tok-keyword">if</span> !d.correct { tint = <span class="tok-number">0xff9d9dff</span>; }
+        }
+        <span class="tok-keyword">if</span> over == <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(i) {
+            sea.<a class="code-ref" href="../../../module-lantern.html#lantern.rounded_outline" title="Trace the edge of a rounded rectangle in one logical pixel." tabindex="-1"><span class="tok-method">rounded_outline</span></a>(p,math.<a class="code-ref" href="../../../module-math.html#math.from_int" title="Convert an unsigned integer to f32." tabindex="-1"><span class="tok-method">from_int</span></a>(cx)-<span class="tok-number">37.0</span>,math.<a class="code-ref" href="../../../module-math.html#math.from_int" title="Convert an unsigned integer to f32." tabindex="-1"><span class="tok-method">from_int</span></a>(cy)-<span class="tok-number">36.0</span>,<span class="tok-number">74</span>,<span class="tok-number">72</span>,<span class="tok-number">22</span>,<span class="tok-type">SUN</span>)?;
+        }
+        <span class="tok-method">stamp</span>(p,s,texture,d.spots[i],<span class="tok-type">Box</span>(b.x,b.y+<span class="tok-number">4</span>,b.width,b.height),<span class="tok-number">0x123b585f</span>)?;
+        <span class="tok-method">stamp</span>(p,s,texture,d.spots[i],b,tint)?;
+    }
+    <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">score</span>(sea.<span class="tok-type">Frame</span> p, <span class="tok-type">School</span> s, sea.<span class="tok-type">Sprite</span> texture, <span class="tok-type">Dive</span> d) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    sea.<a class="code-ref" href="../../../module-lantern.html#lantern.rect" title="Fill an axis-aligned rectangle from its upper-left corner." tabindex="-1"><span class="tok-method">rect</span></a>(p,<span class="tok-number">0.0</span>,<span class="tok-number">0.0</span>,<span class="tok-number">512</span>,<span class="tok-number">63</span>,<span class="tok-type">INK</span>)?;
+    sea.<a class="code-ref" href="../../../module-lantern.html#lantern.rect" title="Fill an axis-aligned rectangle from its upper-left corner." tabindex="-1"><span class="tok-method">rect</span></a>(p,<span class="tok-number">0.0</span>,<span class="tok-number">61.0</span>,<span class="tok-number">512</span>,<span class="tok-number">2</span>,<span class="tok-number">0x228180</span>)?;
+    <span class="tok-method">tag</span>(p,<span class="tok-number">14</span>,<span class="tok-number">10</span>,<span class="tok-string">&quot;REEF ROLL&quot;</span>,<span class="tok-number">2</span>,<span class="tok-type">PAPER</span>)?;
+    <span class="tok-keyword">let</span> level = <span class="tok-method">round_for</span>(d.found);
+    <span class="tok-method">tag</span>(p,<span class="tok-number">15</span>,<span class="tok-number">39</span>,<span class="tok-keyword">f</span><span class="tok-string">&quot;DIVE  </span><span class="tok-keyword">{</span>level<span class="tok-keyword">}</span><span class="tok-string"> / 3&quot;</span>,<span class="tok-number">1</span>,<span class="tok-type">MINT</span>)?;
+    <span class="tok-keyword">if</span> d.found &lt; <span class="tok-type">FIND</span> {
+        sea.<a class="code-ref" href="../../../module-lantern.html#lantern.rounded_rect" title="Fill a rectangle with rounded corners."><span class="tok-method">rounded_rect</span></a>(p,<span class="tok-number">163.0</span>,<span class="tok-number">6.0</span>,<span class="tok-number">105</span>,<span class="tok-number">48</span>,<span class="tok-number">10</span>,<span class="tok-type">SUN</span>)?;
+        <span class="tok-method">tag</span>(p,<span class="tok-number">174</span>,<span class="tok-number">24</span>,<span class="tok-string">&quot;FIND&quot;</span>,<span class="tok-number">1</span>,<span class="tok-type">INK</span>)?;
+        <span class="tok-keyword">let</span> id = d.targets[d.found];
+        <span class="tok-method">stamp</span>(p,s,texture,id,<span class="tok-method">in_box</span>(s.fish[id],<span class="tok-number">240</span>,<span class="tok-number">30</span>,<span class="tok-number">38</span>),<span class="tok-number">0xffffffff</span>)?;
+        <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">2</span> {
+            <span class="tok-keyword">let</span> x = <span class="tok-number">293</span>+i*<span class="tok-number">40</span>;
+            sea.<a class="code-ref" href="../../../module-lantern.html#lantern.rounded_rect" title="Fill a rectangle with rounded corners." tabindex="-1"><span class="tok-method">rounded_rect</span></a>(p,math.<a class="code-ref" href="../../../module-math.html#math.from_int" title="Convert an unsigned integer to f32." tabindex="-1"><span class="tok-method">from_int</span></a>(x-<span class="tok-number">17</span>),<span class="tok-number">13.0</span>,<span class="tok-number">34</span>,<span class="tok-number">34</span>,<span class="tok-number">7</span>,<span class="tok-number">0x184858</span>)?;
+            <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(next) = <a class="code-ref" href="../../../module-core.html#list_get" title="Read an element at a zero-based index."><span class="tok-method">list_get</span></a>(d.targets,d.found+i+<span class="tok-number">1</span>) {
+                <span class="tok-method">stamp</span>(p,s,texture,next,<span class="tok-method">in_box</span>(s.fish[next],x,<span class="tok-number">30</span>,<span class="tok-number">27</span>),<span class="tok-number">0xfffee0e0</span>)?;
+            }
+        }
+    } <span class="tok-keyword">else</span> { <span class="tok-method">tag</span>(p,<span class="tok-number">174</span>,<span class="tok-number">21</span>,<span class="tok-string">&quot;ALL FOUND&quot;</span>,<span class="tok-number">2</span>,<span class="tok-type">SUN</span>)?; }
+    <span class="tok-keyword">let</span> percent = math.<a class="code-ref" href="../../../module-math.html#math.saturating_int" title="Convert f32 to unsigned int by truncating toward zero and clamping to the range." tabindex="-1"><span class="tok-method">saturating_int</span></a>(<span class="tok-number">124.0</span>*d.air/<span class="tok-type">AIR</span>);
+    <span class="tok-keyword">let</span> color = <span class="tok-keyword">if</span> d.air &lt; <span class="tok-number">10.0</span> { <span class="tok-type">ROSE</span> } <span class="tok-keyword">else</span> { <span class="tok-type">MINT</span> };
+    <span class="tok-keyword">let</span> secs = math.<a class="code-ref" href="../../../module-math.html#math.saturating_int" title="Convert f32 to unsigned int by truncating toward zero and clamping to the range." tabindex="-1"><span class="tok-method">saturating_int</span></a>(math.<a class="code-ref" href="../../../module-math.html#math.ceil" title="Return the least integral f32 greater than or equal to the input."><span class="tok-method">ceil</span></a>(d.air));
+    <span class="tok-method">tag</span>(p,<span class="tok-number">372</span>,<span class="tok-number">13</span>,<span class="tok-string">&quot;AIR&quot;</span>,<span class="tok-number">1</span>,<span class="tok-type">PAPER</span>)?;
+    <span class="tok-method">tag</span>(p,<span class="tok-number">458</span>,<span class="tok-number">13</span>,<span class="tok-keyword">f</span><span class="tok-string">&quot;</span><span class="tok-keyword">{</span>secs<span class="tok-keyword">}</span><span class="tok-string">s&quot;</span>,<span class="tok-number">1</span>,color)?;
+    sea.<a class="code-ref" href="../../../module-lantern.html#lantern.rounded_rect" title="Fill a rectangle with rounded corners." tabindex="-1"><span class="tok-method">rounded_rect</span></a>(p,<span class="tok-number">372.0</span>,<span class="tok-number">32.0</span>,<span class="tok-number">124</span>,<span class="tok-number">11</span>,<span class="tok-number">5</span>,<span class="tok-number">0x184858</span>)?;
+    <span class="tok-keyword">if</span> percent &gt; <span class="tok-number">1</span> {
+        sea.<a class="code-ref" href="../../../module-lantern.html#lantern.rounded_rect" title="Fill a rectangle with rounded corners." tabindex="-1"><span class="tok-method">rounded_rect</span></a>(p,<span class="tok-number">372.0</span>,<span class="tok-number">32.0</span>,percent,<span class="tok-number">11</span>,<span class="tok-keyword">if</span> percent &lt; <span class="tok-number">10</span> { percent/<span class="tok-number">2</span> } <span class="tok-keyword">else</span> { <span class="tok-number">5</span> },color)?;
+    }
+    sea.<a class="code-ref" href="../../../module-lantern.html#lantern.rect" title="Fill an axis-aligned rectangle from its upper-left corner." tabindex="-1"><span class="tok-method">rect</span></a>(p,<span class="tok-number">0.0</span>,<span class="tok-number">282.0</span>,<span class="tok-number">512</span>,<span class="tok-number">38</span>,<span class="tok-type">INK</span>)?;
+    <span class="tok-keyword">let</span> found = d.found;
+    <span class="tok-keyword">let</span> missed = d.errors;
+    <span class="tok-method">tag</span>(p,<span class="tok-number">15</span>,<span class="tok-number">295</span>,<span class="tok-keyword">f</span><span class="tok-string">&quot;</span><span class="tok-keyword">{</span>found<span class="tok-keyword">}</span><span class="tok-string"> / </span><span class="tok-keyword">{</span><span class="tok-type">FIND</span><span class="tok-keyword">}</span><span class="tok-string"> FOUND&quot;</span>,<span class="tok-number">1</span>,<span class="tok-type">SUN</span>)?;
+    <span class="tok-keyword">if</span> !d.started { <span class="tok-method">tag</span>(p,<span class="tok-number">150</span>,<span class="tok-number">295</span>,<span class="tok-string">&quot;CLICK OR ARROWS + SPACE&quot;</span>,<span class="tok-number">1</span>,<span class="tok-type">PAPER</span>)?; }
+    <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> !d.correct &amp;&amp; d.flare &gt; <span class="tok-number">0.0</span> { <span class="tok-method">tag</span>(p,<span class="tok-number">166</span>,<span class="tok-number">295</span>,<span class="tok-string">&quot;MISSED    -3 SEC&quot;</span>,<span class="tok-number">1</span>,<span class="tok-type">ROSE</span>)?; }
+    <span class="tok-keyword">else</span> { <span class="tok-method">tag</span>(p,<span class="tok-number">177</span>,<span class="tok-number">295</span>,<span class="tok-keyword">f</span><span class="tok-string">&quot;</span><span class="tok-keyword">{</span>missed<span class="tok-keyword">}</span><span class="tok-string"> MISSED&quot;</span>,<span class="tok-number">1</span>,<span class="tok-type">PAPER</span>)?; }
+    <span class="tok-method">tag</span>(p,<span class="tok-number">371</span>,<span class="tok-number">295</span>,<span class="tok-string">&quot;P PAUSE   R RESET&quot;</span>,<span class="tok-number">1</span>,<span class="tok-type">MINT</span>)?;
+    <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">card</span>(sea.<span class="tok-type">Frame</span> p, <span class="tok-type">Dive</span> d) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    sea.<a class="code-ref" href="../../../module-lantern.html#lantern.blend_rect" title="Composite an RGB rectangle over the frame with an alpha byte."><span class="tok-method">blend_rect</span></a>(p,<span class="tok-number">0.0</span>,<span class="tok-number">63.0</span>,<span class="tok-number">512</span>,<span class="tok-number">219</span>,<span class="tok-type">INK</span>,<span class="tok-number">124</span>)?;
+    sea.<a class="code-ref" href="../../../module-lantern.html#lantern.rounded_rect" title="Fill a rectangle with rounded corners." tabindex="-1"><span class="tok-method">rounded_rect</span></a>(p,<span class="tok-number">88.0</span>,<span class="tok-number">105.0</span>,<span class="tok-number">336</span>,<span class="tok-number">138</span>,<span class="tok-number">19</span>,<span class="tok-type">INK</span>)?;
+    sea.<a class="code-ref" href="../../../module-lantern.html#lantern.rounded_outline" title="Trace the edge of a rounded rectangle in one logical pixel." tabindex="-1"><span class="tok-method">rounded_outline</span></a>(p,<span class="tok-number">93.0</span>,<span class="tok-number">110.0</span>,<span class="tok-number">326</span>,<span class="tok-number">128</span>,<span class="tok-number">15</span>,<span class="tok-number">0x397271</span>)?;
+    <span class="tok-keyword">if</span> d.paused {
+        <span class="tok-method">tag</span>(p,<span class="tok-number">162</span>,<span class="tok-number">134</span>,<span class="tok-string">&quot;DIVE PAUSED&quot;</span>,<span class="tok-number">2</span>,<span class="tok-type">SUN</span>)?;
+        <span class="tok-method">tag</span>(p,<span class="tok-number">150</span>,<span class="tok-number">181</span>,<span class="tok-string">&quot;P OR CLICK TO CONTINUE&quot;</span>,<span class="tok-number">1</span>,<span class="tok-type">PAPER</span>)?;
+        <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(());
+    }
+    <span class="tok-keyword">let</span> errors = d.errors;
+    <span class="tok-keyword">if</span> d.found == <span class="tok-type">FIND</span> {
+        <span class="tok-method">tag</span>(p,<span class="tok-number">135</span>,<span class="tok-number">124</span>,<span class="tok-string">&quot;REEF COMPLETE&quot;</span>,<span class="tok-number">2</span>,<span class="tok-type">SUN</span>)?;
+        <span class="tok-method">tag</span>(p,<span class="tok-number">150</span>,<span class="tok-number">163</span>,<span class="tok-keyword">f</span><span class="tok-string">&quot;18 FOUND    </span><span class="tok-keyword">{</span>errors<span class="tok-keyword">}</span><span class="tok-string"> MISSED&quot;</span>,<span class="tok-number">1</span>,<span class="tok-type">MINT</span>)?;
+    } <span class="tok-keyword">else</span> {
+        <span class="tok-method">tag</span>(p,<span class="tok-number">164</span>,<span class="tok-number">124</span>,<span class="tok-string">&quot;OUT OF AIR&quot;</span>,<span class="tok-number">2</span>,<span class="tok-type">ROSE</span>)?;
+        <span class="tok-keyword">let</span> n = d.found;
+        <span class="tok-method">tag</span>(p,<span class="tok-number">151</span>,<span class="tok-number">163</span>,<span class="tok-keyword">f</span><span class="tok-string">&quot;</span><span class="tok-keyword">{</span>n<span class="tok-keyword">}</span><span class="tok-string"> FOUND    </span><span class="tok-keyword">{</span>errors<span class="tok-keyword">}</span><span class="tok-string"> MISSED&quot;</span>,<span class="tok-number">1</span>,<span class="tok-type">PAPER</span>)?;
+    }
+    <span class="tok-method">tag</span>(p,<span class="tok-number">143</span>,<span class="tok-number">203</span>,<span class="tok-string">&quot;CLICK OR SPACE TO REPLAY&quot;</span>,<span class="tok-number">1</span>,<span class="tok-type">PAPER</span>)
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">draw</span>(sea.<span class="tok-type">Frame</span> p, <span class="tok-type">School</span> s, sea.<span class="tok-type">Sprite</span> texture, sea.<span class="tok-type">Sprite</span> water, <span class="tok-type">Dive</span> d, <span class="tok-type">f32</span> x, <span class="tok-type">f32</span> y) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    sea.<a class="code-ref" href="../../../module-lantern.html#lantern.stamp" title="Draw a sprite from the upper left at integer zoom."><span class="tok-method">stamp</span></a>(p,water,<span class="tok-number">0.0</span>,<span class="tok-number">0.0</span>,<span class="tok-number">1</span>)?;
+    <span class="tok-method">bubbles</span>(p,d.clock)?;
+    <span class="tok-keyword">let</span> over = <span class="tok-keyword">if</span> d.keyboard { <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(d.focus) } <span class="tok-keyword">else</span> { <span class="tok-method">under</span>(s,d,x,y)? };
+    <span class="tok-method">shoal</span>(p,s,texture,d,over)?;
+    <span class="tok-method">score</span>(p,s,texture,d)?;
+    <span class="tok-keyword">if</span> d.paused || <span class="tok-method">finished</span>(d) { <span class="tok-method">card</span>(p,d)?; }
+    <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">main</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> s = <span class="tok-method">setup</span>(a.<a class="code-ref" href="../../../module-atlas.html#atlas.decode" title="Read a self-contained file and validate its directory and pixels."><span class="tok-method">decode</span></a>(<a class="code-ref" href="../../../module-core.html#embed_bytes" title="Include a file as immutable bytes."><span class="tok-method">embed_bytes</span></a>(<span class="tok-string">&quot;reef_roll.rvat&quot;</span>))?)?;
+    <span class="tok-keyword">let</span> (width,height) = a.<a class="code-ref" href="../../../module-atlas.html#atlas.size" title="Read the actual width and height of the sheet in pixels."><span class="tok-method">size</span></a>(s.page);
+    <span class="tok-keyword">let</span> texture = sea.<a class="code-ref" href="../../../module-lantern.html#lantern.rgba_sprite" title="Create a sprite from raw RGBA rows without keeping an image handle."><span class="tok-method">rgba_sprite</span></a>(width,height,a.<a class="code-ref" href="../../../module-atlas.html#atlas.pixels" title="Read the sheet&#39;s tightly packed RGBA bytes."><span class="tok-method">pixels</span></a>(s.page))?;
+    <span class="tok-keyword">let</span> water = <span class="tok-method">reef</span>()?;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> window = sea.<a class="code-ref" href="../../../module-lantern.html#lantern.window" title="Construct settings for a window with a logical width and height."><span class="tok-method">window</span></a>(<span class="tok-string">&quot;Reef Roll&quot;</span>,<span class="tok-number">512</span>,<span class="tok-number">320</span>);
+    window.scale = <span class="tok-number">2</span>;
+    window.fps = <span class="tok-number">60</span>;
+    window.audio = <span class="tok-number">false</span>;
+    sea.<a class="code-ref" href="../../../module-lantern.html#lantern.run" title="Start one main-thread window loop with an initial state and a named function or inline callback."><span class="tok-method">run</span></a>(window,<span class="tok-method">start</span>(<span class="tok-number">42</span>),|p,e,d| {
+        <span class="tok-keyword">if</span> sea.<a class="code-ref" href="../../../module-lantern.html#lantern.pressed" title="Detect a key press on the current update." tabindex="-1"><span class="tok-method">pressed</span></a>(e,<span class="tok-string">&quot;Escape&quot;</span>) { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(<a class="code-ref" href="../../../module-core.html#none" title="Construct an empty option." tabindex="-1"><span class="tok-method">none</span></a>()); }
+        <span class="tok-keyword">let</span> next = <span class="tok-method">update</span>(s,d,e)?;
+        <span class="tok-method">draw</span>(p,s,texture,water,next,e.mouse_x,e.mouse_y)?;
+        <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(<a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(next))
+    })
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">test_roll_course</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> s = <span class="tok-method">setup</span>(a.<a class="code-ref" href="../../../module-atlas.html#atlas.decode" title="Read a self-contained file and validate its directory and pixels." tabindex="-1"><span class="tok-method">decode</span></a>(<a class="code-ref" href="../../../module-core.html#embed_bytes" title="Include a file as immutable bytes." tabindex="-1"><span class="tok-method">embed_bytes</span></a>(<span class="tok-string">&quot;reef_roll.rvat&quot;</span>))?)?;
+    <span class="tok-keyword">for</span> seed <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">6</span> {
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> d = <span class="tok-method">start</span>(seed);
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> last = <span class="tok-number">8</span>;
+        <span class="tok-keyword">for</span> step <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-type">FIND</span> {
+            <span class="tok-keyword">let</span> id = d.targets[step];
+            <span class="tok-keyword">if</span> last == id { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;adjacent targets repeated&quot;</span>); }
+            last = id;
+            <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> spot = <span class="tok-number">8</span>;
+            <span class="tok-keyword">for</span> i, n <span class="tok-keyword">in</span> d.spots { <span class="tok-keyword">if</span> n == id { spot = i; } }
+            <span class="tok-keyword">if</span> spot == <span class="tok-number">8</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;missing creature&quot;</span>); }
+            <span class="tok-keyword">let</span> b = <span class="tok-method">place</span>(s,d,spot);
+            <span class="tok-keyword">let</span> <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>((x,y)) = <span class="tok-method">target_point</span>(s.page,s.fish[id],b)? <span class="tok-keyword">else</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;unreachable&quot;</span>); };
+            <span class="tok-keyword">let</span> actual = <span class="tok-method">under</span>(s,d,math.<a class="code-ref" href="../../../module-math.html#math.from_int" title="Convert an unsigned integer to f32." tabindex="-1"><span class="tok-method">from_int</span></a>(x),math.<a class="code-ref" href="../../../module-math.html#math.from_int" title="Convert an unsigned integer to f32." tabindex="-1"><span class="tok-method">from_int</span></a>(y))?;
+            <span class="tok-keyword">if</span> actual != <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(spot) || <a class="code-ref" href="../../../module-core.html#is_some" title="Test whether an option contains a value."><span class="tok-method">is_some</span></a>(<span class="tok-method">under</span>(s,d,<span class="tok-number">15.0</span>,<span class="tok-number">0.0</span>)?) { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;pick&quot;</span>); }
+            d = <span class="tok-method">drift</span>(<span class="tok-method">choose</span>(d,spot),<span class="tok-number">0.5</span>);
+        }
+        <span class="tok-keyword">if</span> d.found != <span class="tok-type">FIND</span> || !<span class="tok-method">finished</span>(d) || d.errors != <span class="tok-number">0</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;another dive&quot;</span>); }
+    }
+    <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">test_roll_clock</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> d = <span class="tok-method">drift</span>(<span class="tok-method">start</span>(<span class="tok-number">42</span>),<span class="tok-number">5.0</span>);
+    <span class="tok-keyword">if</span> d.air != <span class="tok-type">AIR</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;expired before first pick&quot;</span>); }
+    <span class="tok-keyword">let</span> wrong = <span class="tok-keyword">if</span> d.targets[<span class="tok-number">0</span>] == d.spots[<span class="tok-number">0</span>] { <span class="tok-number">1</span> } <span class="tok-keyword">else</span> { <span class="tok-number">0</span> };
+    d = <span class="tok-method">choose</span>(d,wrong);
+    <span class="tok-keyword">if</span> d.errors != <span class="tok-number">1</span> || d.found != <span class="tok-number">0</span> || d.air != <span class="tok-type">AIR</span>-<span class="tok-number">3.0</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;miss&quot;</span>); }
+    d.paused = <span class="tok-number">true</span>;
+    <span class="tok-keyword">let</span> now = d.clock;
+    d = <span class="tok-method">drift</span>(<span class="tok-method">choose</span>(d,wrong),<span class="tok-number">30.0</span>);
+    <span class="tok-keyword">if</span> d.clock != now || d.errors != <span class="tok-number">1</span> || d.air != <span class="tok-type">AIR</span>-<span class="tok-number">3.0</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;pause&quot;</span>); }
+    d.paused = <span class="tok-number">false</span>;
+    d = <span class="tok-method">drift</span>(d,<span class="tok-number">92.0</span>);
+    <span class="tok-keyword">if</span> d.air != <span class="tok-number">0.0</span> || !<span class="tok-method">finished</span>(d) || <span class="tok-method">choose</span>(d,wrong).errors != <span class="tok-number">1</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;timeout&quot;</span>); }
+    <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../index.html">Contents</a>
+<a href="../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

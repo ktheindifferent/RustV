@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>Build text models · RustV 0.1.0-dev</title>
+<link rel="icon" href="../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../site.css">
+<link rel="stylesheet" href="../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="index.html" class="brand" aria-label="RustV reading view home"><img src="../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="index.html">Contents</a><a href="reference.html">API</a>
+<a href="../index.html#guide/text-models" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow">Build / Build text models</div><h1 id="build-text-models">Build text models</h1><details class="chapter-menu"><summary>On this page</summary><nav><a href="#convert-a-file-to-token-ids" class="depth-2">Convert a file to token IDs</a><a href="#prepare-a-batch" class="depth-2">Prepare a batch</a><a href="#predict-a-class" class="depth-2">Predict a class</a><a href="#try-a-trained-model" class="depth-2">Try a trained model</a><a href="#train-and-check-flagwatch" class="depth-2">Train and check Flagwatch</a><a href="#compare-weight-formats" class="depth-2">Compare weight formats</a></nav></details>
+<p>Text prediction starts with a mapping from bytes to numbers. A <a href="module-tokenizer.html">byte pair tokenizer</a> learns common pieces from representative samples. A model uses the resulting IDs to look up rows in a trainable matrix. Keep your training vocabulary with your weights. Rebuilding the vocabulary on the text you want to predict can change what a row means.</p>
+<h2 id="convert-a-file-to-token-ids">Convert a file to token IDs</h2>
+<p>The <a href="sources/examples/ai/tokens.rv.html">tokens program</a> writes one unsigned little-endian 16-bit ID per token. The data file has no header. Keep the vocabulary beside it. This representation makes it easy to read a batch of IDs by index. It can be larger than the input.</p>
+<pre><code tabindex="0" class="language-sh">make compiler
+build/rustv1 build examples/ai/tokens.rv -o build/tokens
+build/tokens train 320 examples/ai/tokens.rv build/vocab.rvbpe
+build/tokens encode build/vocab.rvbpe examples/ai/tokens.rv build/input.ids
+build/tokens decode build/vocab.rvbpe build/input.ids build/copy.rv
+cmp examples/ai/tokens.rv build/copy.rv
+</code></pre>
+<p>The trainer treats the file as one sample and requires two occurrences of a pair. Encoding and training read regular files up to 1 MiB. Decoding accepts up to 2 MiB of IDs. The program checks the complete result before replacing the output file.</p>
+<h2 id="prepare-a-batch">Prepare a batch</h2>
+<p>Split training and evaluation data before learning any merges. For a next-token task, move every label one position to the right in the original sequence. Two examples of three IDs give a <code>[2,3]</code> input tensor and a <code>[2,3]</code> label tensor. Keep document boundaries separate. Padding will count toward the loss unless you explicitly select which positions to score.</p>
+<pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-keyword">use</span> <span class="tok-keyword">std</span> tokenizer <span class="tok-keyword">as</span> tok;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> tensor <span class="tok-keyword">as</span> t;
+
+<span class="tok-keyword">fn</span> <span class="tok-method">main</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> v = tok.<a class="code-ref" href="module-tokenizer.html#tokenizer.train" title="Pass byte samples, the maximum vocabulary size including byte IDs (256 through 65,536) and a positive minimum pair count."><span class="tok-method">train</span></a>([b<span class="tok-string">&quot;abab&quot;</span>,b<span class="tok-string">&quot;abcd&quot;</span>],<span class="tok-number">257</span>,<span class="tok-number">2</span>)?;
+    <span class="tok-keyword">let</span> first = tok.<a class="code-ref" href="module-tokenizer.html#tokenizer.encode" title="Return IDs for at most 1 MiB of input bytes."><span class="tok-method">encode</span></a>(v,b<span class="tok-string">&quot;abcde&quot;</span>)?;
+    <span class="tok-keyword">let</span> second = tok.<a class="code-ref" href="module-tokenizer.html#tokenizer.encode" title="Return IDs for at most 1 MiB of input bytes." tabindex="-1"><span class="tok-method">encode</span></a>(v,b<span class="tok-string">&quot;abced&quot;</span>)?;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> inputs = first[..<span class="tok-number">3</span>];
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> targets = first[<span class="tok-number">1</span>..];
+    <a class="code-ref" href="module-core.html#list_extend" title="Append every item of a second list in order."><span class="tok-method">list_extend</span></a>(inputs,second[..<span class="tok-number">3</span>]);
+    <a class="code-ref" href="module-core.html#list_extend" title="Append every item of a second list in order." tabindex="-1"><span class="tok-method">list_extend</span></a>(targets,second[<span class="tok-number">1</span>..]);
+    <span class="tok-keyword">let</span> x = t.<a class="code-ref" href="module-tensor.html#tensor.indices" title="Convert unsigned IDs to an ordinary tensor with the given shape."><span class="tok-method">indices</span></a>([<span class="tok-number">2</span>,<span class="tok-number">3</span>],inputs)?;
+    <span class="tok-keyword">let</span> y = t.<a class="code-ref" href="module-tensor.html#tensor.indices" title="Convert unsigned IDs to an ordinary tensor with the given shape." tabindex="-1"><span class="tok-method">indices</span></a>([<span class="tok-number">2</span>,<span class="tok-number">3</span>],targets)?;
+    <span class="tok-keyword">let</span> table = t.<a class="code-ref" href="module-tensor.html#tensor.filled" title="Repeat one finite number throughout the requested shape."><span class="tok-method">filled</span></a>([tok.<a class="code-ref" href="module-tokenizer.html#tokenizer.size" title="Return one past the last valid ID."><span class="tok-method">size</span></a>(v),<span class="tok-number">4</span>],<span class="tok-number">0f64</span>)?;
+    <span class="tok-keyword">let</span> features = t.<a class="code-ref" href="module-tensor.html#tensor.embedding" title="Look up rows in a [vocabulary, width] table."><span class="tok-method">embedding</span></a>(table,x)?;
+    <a class="code-ref" href="module-core.html#print" title="Write a line of text to standard output, adding a newline."><span class="tok-method">print</span></a>(<span class="tok-keyword">f</span><span class="tok-string">&quot;</span><span class="tok-keyword">{</span>t.<a class="code-ref" href="module-tensor.html#tensor.size" title="Return the number of stored elements."><span class="tok-method">size</span></a>(features)<span class="tok-keyword">}</span><span class="tok-string"> features for </span><span class="tok-keyword">{</span>t.<a class="code-ref" href="module-tensor.html#tensor.size" title="Return the number of stored elements." tabindex="-1"><span class="tok-method">size</span></a>(y)<span class="tok-keyword">}</span><span class="tok-string"> predictions&quot;</span>);
+    <a class="code-ref" href="module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>(())
+}
+</code></pre>
+<p class="read-run"><a href="programs/guide-token-batch.rv" download="main.rv">Download source (.rv)</a><span><a href="../index.html#play/guide-token-batch">Try in the playground ↗</a> (requires JavaScript)</span></p><figure class="api-output"><figcaption>Playground output</figcaption><samp>24 features for 6 predictions
+</samp></figure><p>The first token covers the bytes <code>ab</code>. The other three tokens of each sample are single bytes. The zero-filled table illustrates the shape, with four features for each of the six input positions. Start with varied rows when training a model.</p>
+<h2 id="predict-a-class">Predict a class</h2>
+<p>Give <a href="module-autodiff.html#topic-train-on-token-ids"><code>autodiff.embedding</code></a> a learned table and the ID input. With raw scores shaped <code>[batch, steps, vocabulary]</code>, use <a href="module-autodiff.html#autodiff.sparse_cross_entropy"><code>autodiff.sparse_cross_entropy</code></a> and the shifted labels. This avoids a separate array of class probabilities per target. Run the graph to record the loss, call <a href="module-autodiff.html#autodiff.gradients"><code>autodiff.gradients</code></a> and pass the derivatives to <a href="module-autodiff.html#topic-fit-one-weight-and-resume">Adam</a>.</p>
+<p>For prediction, stop at the scores. <a href="module-tensor.html#topic-rank-and-sample-classes"><code>tensor.top_k</code></a> lists alternatives in order. Feed <a href="module-tensor.html#topic-rank-and-sample-classes">sampled IDs</a> to a <a href="module-tokenizer.html#topic-decode-one-token-at-a-time">streaming decoder</a>. A partial UTF-8 character is normal between steps. An impossible prefix or an unfinished final character is an error. Use byte decoding when arbitrary binary output is allowed.</p>
+<h2 id="try-a-trained-model">Try a trained model</h2>
+<p><a href="sources/examples/ai/flag_lab.rv.html">Flagwatch</a> asks a small <a href="module-transformer.html">transformer</a> to remember two station flags. Run this from the checkout after <code>make compiler</code>. The SDK also ships the example sources and weights.</p>
+<pre><code tabindex="0" class="language-sh">build/rustv1 run examples/ai/flags.rv examples/ai/ask_flags.rv -- pine red reed blue '?' pine
+build/rustv1 run examples/ai/flags.rv examples/ai/ask_flags.rv -- pine red reed blue '?' reed
+</code></pre>
+<p>The first question asks about pine, the second about reed. The same weights give red about 99.37% of the probability in the first case and blue about 99.45% in the second. The four printed probabilities need not add up to 100%. The model can also assign probability to a station or to the question mark.</p>
+<p>With the <a href="lantern.html#build-the-development-sdk">Lantern SDK</a>, change the assignments by clicking the stations and flags. Click a question or press Space to switch stations. Press M twice to try both mistakes in the held-out set. R resets the display.</p>
+<pre><code tabindex="0" class="language-sh">build/lantern-local/rustv1 run examples/ai/flags.rv examples/ai/flag_lab.rv
+build/lantern-local/rustv1 web --replay examples/ai/flag_lab.json examples/ai/flags.rv examples/ai/flag_lab.rv -o build/flagwatch.html
+</code></pre>
+<p><img src="../assets/flag-lab.png" alt="Two signal houses and the model’s probabilities for four possible flags" /></p>
+<p>The <a href="sources/examples/ai/flags.rv.html">dictionary</a> learns one token per word including its leading space. Each of those eleven pieces gets a dense ID. The graphical controls produce these IDs directly. Both interfaces send the six IDs to the same cached decoder and score the next word over all eleven possibilities. Flagwatch <a href="module-transformer.html#topic-save-and-load-weights">checks the model directory</a> before it starts. It reads three matrices per frame and then processes one token per frame. Edits reuse the longest unchanged prefix. Switching the question alone reuses the first five tokens.</p>
+<h2 id="train-and-check-flagwatch">Train and check Flagwatch</h2>
+<p>The <a href="sources/examples/ai/flag_samples.rv.html">sample generator</a> assigns different flags to two distinct stations. There are 15 station pairs and 12 possible assignments per pair. Keep both orders and both questions for each assignment together when splitting the data. That gives 432 training questions, 144 validation questions and 144 held-out questions.</p>
+<pre><code tabindex="0" class="language-sh">build/rustv1 build -O examples/ai/flags.rv examples/ai/flag_samples.rv examples/ai/learn_flags.rv -o build/learn_flags
+build/learn_flags build/flags.safetensors
+build/rustv1 test examples/ai/flags.rv examples/ai/flag_samples.rv examples/ai/flags_test.rv
+</code></pre>
+<p>The <a href="sources/examples/ai/learn_flags.rv.html">trainer</a> starts from a fixed seed. It uses three blocks, two heads per block, a width of 16 and a feed-forward width of 32. It scores the sixth position and compares that prediction to the correct flag. It takes 300 Adam steps with 32 examples each, saves the optimizer at step 150 in memory and restores it before continuing. An optional output path writes the final model in F32. The sample applications embed the copy in <code>examples/ai</code> at build time.</p>
+<p>The included model answers 142 of 144 held-out questions correctly after reloading. Try <code>ash jade dune gold ? dune</code>. The correct answer is gold, but the model assigns over 98% to jade. Replace jade with blue and it gives blue over 97%. These are results on a fixed, tiny task. A high score can accompany a wrong answer even with a vocabulary of eleven words.</p>
+<h2 id="compare-weight-formats">Compare weight formats</h2>
+<p><a href="sources/examples/ai/compact_flags.rv.html">Compact Flags</a> packs a trained model, saves it in memory, checks the reloaded weights and scores every held-out question. Run it without arguments to compare four and eight bits with 16 weights per scale.</p>
+<pre><code tabindex="0" class="language-sh">build/rustv1 run examples/ai/flags.rv examples/ai/flag_samples.rv examples/ai/compact_flags.rv
+</code></pre>
+<p>To keep a checkpoint, give the bit width, the maximum group size and a destination. Use <code>--packed</code> with the <a href="sources/examples/ai/ask_flags.rv.html">question tool</a> to run from that file.</p>
+<pre><code tabindex="0" class="language-sh">build/rustv1 run examples/ai/flags.rv examples/ai/flag_samples.rv examples/ai/compact_flags.rv -- 4 8 build/flags-q4.safetensors
+build/rustv1 run examples/ai/flags.rv examples/ai/ask_flags.rv -- --packed build/flags-q4.safetensors pine red reed blue '?' reed
+</code></pre>
+<p>These measurements use the supplied 6,608-parameter model and all 144 held-out questions. File sizes include the SafeTensors directory, metadata and scales. Agreement counts identical top choices, even when both models are wrong.</p>
+<div class="table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Format</th>
+<th style="text-align:right">Group width</th>
+<th style="text-align:right">File bytes</th>
+<th style="text-align:right">Correct</th>
+<th style="text-align:right">Agreement with F32</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>F32</td>
+<td style="text-align:right">—</td>
+<td style="text-align:right">28,120</td>
+<td style="text-align:right">142</td>
+<td style="text-align:right">144</td>
+</tr>
+<tr>
+<td>8 bits</td>
+<td style="text-align:right">4</td>
+<td style="text-align:right">16,656</td>
+<td style="text-align:right">142</td>
+<td style="text-align:right">144</td>
+</tr>
+<tr>
+<td>8 bits</td>
+<td style="text-align:right">8</td>
+<td style="text-align:right">13,328</td>
+<td style="text-align:right">142</td>
+<td style="text-align:right">144</td>
+</tr>
+<tr>
+<td>8 bits</td>
+<td style="text-align:right">16</td>
+<td style="text-align:right">11,668</td>
+<td style="text-align:right">142</td>
+<td style="text-align:right">144</td>
+</tr>
+<tr>
+<td>8 bits</td>
+<td style="text-align:right">32</td>
+<td style="text-align:right">11,468</td>
+<td style="text-align:right">142</td>
+<td style="text-align:right">144</td>
+</tr>
+<tr>
+<td>4 bits</td>
+<td style="text-align:right">4</td>
+<td style="text-align:right">13,312</td>
+<td style="text-align:right">142</td>
+<td style="text-align:right">144</td>
+</tr>
+<tr>
+<td>4 bits</td>
+<td style="text-align:right">8</td>
+<td style="text-align:right">10,008</td>
+<td style="text-align:right">142</td>
+<td style="text-align:right">144</td>
+</tr>
+<tr>
+<td>4 bits</td>
+<td style="text-align:right">16</td>
+<td style="text-align:right">8,340</td>
+<td style="text-align:right">141</td>
+<td style="text-align:right">142</td>
+</tr>
+<tr>
+<td>4 bits</td>
+<td style="text-align:right">32</td>
+<td style="text-align:right">8,148</td>
+<td style="text-align:right">142</td>
+<td style="text-align:right">143</td>
+</tr>
+</tbody>
+</table></div>
+<p>A match on the top choice can hide a change in confidence. For example, at four bits and group width eight, all top choices match but the largest absolute logit difference is about 1.64. The eight-bit version at group width 16 brings that difference below 0.068. Choose settings using a separate validation set for your own model. These numbers measure storage and prediction changes on one fixture. They do not predict latency or peak memory.</p>
+<p>The <a href="module-transformer.html#topic-run-a-compressed-decoder">compressed decoder</a> uses ordinary floating-point attention and cache operations. Keep the dense weights and training state if you plan to resume learning.</p>
+<nav class="pager" aria-label="Chapters"><a rel="prev" href="learning.html">← Train an image classifier</a><a rel="next" href="databases.html">Connect to databases →</a></nav></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="index.html">Contents</a>
+<a href="../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

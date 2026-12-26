@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>tests/contracts/kernel_host.rs · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../site.css">
+<link rel="stylesheet" href="../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../index.html">Contents</a><a href="../../../reference.html">API</a>
+<a href="../../../../index.html#source/tests/contracts/kernel_host.rs" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../contract-tests.html#check-sdl-inputs-and-wave-streams">← Run contract tests</a></div><h1 class="read-file">tests/contracts/kernel_host.rs</h1><pre role="group" aria-label="Rust"><code tabindex="0" class="language-rust"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-comment">//! Slice ABI adapter. The properties, checks and pseudo-random draws live in RustV.</span>
+#![<span class="tok-method">forbid</span>(unsafe_code)]
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span>::{env, panic, process};
+
+<span class="tok-comment">// The slice adapter has no SDK. Satisfy the generated coverage hook</span>
+<span class="tok-comment">// locally. Kernels only run between the trial start and end markers.</span>
+extern crate <span class="tok-keyword">self</span> <span class="tok-keyword">as</span> rustv_std;
+<span class="tok-keyword">pub</span> mod prelude {
+    <span class="tok-keyword">pub</span> mod contract_probes {
+        <span class="tok-keyword">use</span> <span class="tok-keyword">std</span>::sync::atomic::{<span class="tok-type">AtomicU8</span>, <span class="tok-type">Ordering</span>::<span class="tok-type">Relaxed</span>};
+
+        <span class="tok-keyword">fn</span> <span class="tok-method">first_hit</span>(seen: &amp;<span class="tok-type">AtomicU8</span>) -&gt; <span class="tok-type">bool</span> {
+            seen.<span class="tok-method">load</span>(<span class="tok-type">Relaxed</span>) != <span class="tok-number">2</span> &amp;&amp; seen.<span class="tok-method">swap</span>(<span class="tok-number">2</span>, <span class="tok-type">Relaxed</span>) != <span class="tok-number">2</span>
+        }
+
+        <span class="tok-keyword">pub</span> <span class="tok-keyword">fn</span> <span class="tok-method">site</span>(seen: &amp;<span class="tok-type">AtomicU8</span>, label: &amp;str) {
+            <span class="tok-keyword">if</span> <span class="tok-method">first_hit</span>(seen) {
+                eprintln!(<span class="tok-string">&quot;RustV SDK site 2 {label}&quot;</span>);
+            }
+        }
+
+        <span class="tok-keyword">pub</span> <span class="tok-keyword">fn</span> <span class="tok-method">body</span>(seen: &amp;<span class="tok-type">AtomicU8</span>, label: &amp;str) {
+            <span class="tok-keyword">if</span> <span class="tok-method">first_hit</span>(seen) {
+                eprintln!(<span class="tok-string">&quot;{label}&quot;</span>);
+            }
+        }
+    }
+}
+
+include!(<span class="tok-string">&quot;kernel.rs&quot;</span>);
+#[<span class="tok-method">derive</span>(<span class="tok-type">Clone</span>, <span class="tok-type">Copy</span>)]
+<span class="tok-keyword">enum</span> <span class="tok-type">Case</span> {
+    <span class="tok-type">Bytes</span>(<span class="tok-keyword">fn</span>(u64, &amp;[u8], &amp;<span class="tok-keyword">mut</span> [u8], &amp;<span class="tok-keyword">mut</span> [u8], &amp;<span class="tok-keyword">mut</span> [u8]) -&gt; u64),
+    <span class="tok-type">Arrays</span>(<span class="tok-keyword">fn</span>(u64, &amp;<span class="tok-keyword">mut</span> [u32], &amp;<span class="tok-keyword">mut</span> [<span class="tok-type">f32</span>], &amp;<span class="tok-keyword">mut</span> [<span class="tok-type">f64</span>], &amp;<span class="tok-keyword">mut</span> [u8], &amp;<span class="tok-keyword">mut</span> [u8]) -&gt; u64),
+}
+include!(<span class="tok-string">&quot;cases.rs&quot;</span>);
+
+<span class="tok-keyword">fn</span> <span class="tok-method">trial</span>(case: <span class="tok-type">Case</span>, input: u64, capacity: usize) -&gt; <span class="tok-type">Result</span>&lt;(), <span class="tok-type">String</span>&gt; {
+    <span class="tok-keyword">const</span> <span class="tok-type">GUARD</span>: usize = <span class="tok-number">16</span>;
+    <span class="tok-keyword">const</span> <span class="tok-type">LENGTH</span>: usize = <span class="tok-number">4096</span>;
+    <span class="tok-keyword">let</span> size = (input % <span class="tok-number">513</span>) <span class="tok-keyword">as</span> usize;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> data = [0u8; <span class="tok-number">512</span>];
+    <span class="tok-keyword">for</span> (i, chunk) <span class="tok-keyword">in</span> data[..size].<span class="tok-method">chunks_mut</span>(<span class="tok-number">8</span>).<span class="tok-method">enumerate</span>() {
+        <span class="tok-keyword">let</span> word = rustv::<span class="tok-method">rv_contract_draw</span>(input, i <span class="tok-keyword">as</span> u64).<span class="tok-method">to_le_bytes</span>();
+        chunk.<span class="tok-method">copy_from_slice</span>(&amp;word[..chunk.<span class="tok-method">len</span>()]);
+    }
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> report = [0u8; <span class="tok-number">256</span>];
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> output = vec![<span class="tok-number">0xa5</span>; <span class="tok-type">GUARD</span> + capacity + <span class="tok-type">GUARD</span>];
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> work = [<span class="tok-number">0xa5</span>; <span class="tok-type">GUARD</span> + <span class="tok-type">LENGTH</span> + <span class="tok-type">GUARD</span>];
+    <span class="tok-keyword">let</span> scratch = &amp;<span class="tok-keyword">mut</span> work[<span class="tok-type">GUARD</span>..<span class="tok-type">GUARD</span> + <span class="tok-type">LENGTH</span>];
+    <span class="tok-keyword">let</span> length = <span class="tok-keyword">match</span> case {
+        <span class="tok-type">Case</span>::<span class="tok-type">Bytes</span>(run) =&gt; <span class="tok-method">run</span>(
+            input,
+            &amp;data[..size],
+            &amp;<span class="tok-keyword">mut</span> output[<span class="tok-type">GUARD</span>..<span class="tok-type">GUARD</span> + capacity],
+            scratch,
+            &amp;<span class="tok-keyword">mut</span> report,
+        ),
+        <span class="tok-type">Case</span>::<span class="tok-type">Arrays</span>(run) =&gt; {
+            <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> words = [<span class="tok-number">0xa5a5a5a5</span>; <span class="tok-number">256</span>];
+            <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> singles = [<span class="tok-number">0.0</span>; <span class="tok-number">256</span>];
+            <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> doubles = [<span class="tok-number">0.0</span>; <span class="tok-number">256</span>];
+            <span class="tok-method">run</span>(
+                input,
+                &amp;<span class="tok-keyword">mut</span> words,
+                &amp;<span class="tok-keyword">mut</span> singles,
+                &amp;<span class="tok-keyword">mut</span> doubles,
+                scratch,
+                &amp;<span class="tok-keyword">mut</span> report,
+            )
+        }
+    };
+    <span class="tok-keyword">for</span> storage <span class="tok-keyword">in</span> [&amp;output[..], &amp;work[..]] {
+        <span class="tok-keyword">if</span> storage[..<span class="tok-type">GUARD</span>] != [<span class="tok-number">0xa5</span>; <span class="tok-type">GUARD</span>] || storage[storage.<span class="tok-method">len</span>() - <span class="tok-type">GUARD</span>..] != [<span class="tok-number">0xa5</span>; <span class="tok-type">GUARD</span>] {
+            <span class="tok-keyword">return</span> <span class="tok-type">Err</span>(<span class="tok-string">&quot;kernel modified guard bytes&quot;</span>.<span class="tok-method">into</span>());
+        }
+    }
+    <span class="tok-keyword">if</span> length &gt; report.<span class="tok-method">len</span>() <span class="tok-keyword">as</span> u64 {
+        <span class="tok-keyword">return</span> <span class="tok-type">Err</span>(<span class="tok-string">&quot;invalid failure message length&quot;</span>.<span class="tok-method">into</span>());
+    }
+    <span class="tok-keyword">if</span> length &gt; <span class="tok-number">0</span> {
+        <span class="tok-keyword">return</span> <span class="tok-type">Err</span>(<span class="tok-type">String</span>::<span class="tok-method">from_utf8_lossy</span>(&amp;report[..length <span class="tok-keyword">as</span> usize]).<span class="tok-method">into_owned</span>());
+    }
+    <span class="tok-type">Ok</span>(())
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">main</span>() {
+    <span class="tok-keyword">let</span> name = env::<span class="tok-method">args</span>().<span class="tok-method">nth</span>(<span class="tok-number">1</span>).<span class="tok-method">expect</span>(<span class="tok-string">&quot;missing test name&quot;</span>);
+    <span class="tok-keyword">let</span> (_, case) = <span class="tok-type">CASES</span>
+        .<span class="tok-method">iter</span>()
+        .<span class="tok-method">find</span>(|(n, _)| *n == name)
+        .<span class="tok-method">expect</span>(<span class="tok-string">&quot;unknown kernel test&quot;</span>);
+    <span class="tok-keyword">let</span> seed: u64 = env::<span class="tok-method">var</span>(<span class="tok-string">&quot;RUSTV_SEED&quot;</span>).<span class="tok-method">unwrap</span>().<span class="tok-method">parse</span>().<span class="tok-method">unwrap</span>();
+    <span class="tok-keyword">let</span> count: u64 = env::<span class="tok-method">var</span>(<span class="tok-string">&quot;RUSTV_CASES&quot;</span>).<span class="tok-method">unwrap</span>().<span class="tok-method">parse</span>().<span class="tok-method">unwrap</span>();
+    <span class="tok-comment">// Fixed workspace limits. Only two edge cases need large literals.</span>
+    <span class="tok-keyword">let</span> capacity = <span class="tok-keyword">match</span> name.<span class="tok-method">as_str</span>() {
+        <span class="tok-string">&quot;test_kernel_editor_capacity&quot;</span> =&gt; <span class="tok-number">4120</span> + <span class="tok-number">16</span>, <span class="tok-comment">// largest editor and untouched tail</span>
+        <span class="tok-string">&quot;test_kernel_delivery_capacity&quot;</span> =&gt; <span class="tok-number">40</span> + <span class="tok-number">80</span> * <span class="tok-number">64</span> + <span class="tok-number">16</span>, <span class="tok-comment">// full work queue and untouched tail</span>
+        case <span class="tok-keyword">if</span> case.<span class="tok-method">starts_with</span>(<span class="tok-string">&quot;test_kernel_virtio_&quot;</span>) =&gt; <span class="tok-number">36864</span> + <span class="tok-number">256</span>, <span class="tok-comment">// two ring spans and eight sectors</span>
+        case <span class="tok-keyword">if</span> case.<span class="tok-method">starts_with</span>(<span class="tok-string">&quot;test_kernel_photo_&quot;</span>) =&gt; <span class="tok-number">32768</span>, <span class="tok-comment">// prefix groups and JPEG planes</span>
+        case <span class="tok-keyword">if</span> case.<span class="tok-method">starts_with</span>(<span class="tok-string">&quot;test_kernel_png_&quot;</span>) =&gt; <span class="tok-number">8192</span>, <span class="tok-comment">// inflate tables, filtered rows and guards</span>
+        case <span class="tok-keyword">if</span> case.<span class="tok-method">starts_with</span>(<span class="tok-string">&quot;test_kernel_pages_&quot;</span>) =&gt; <span class="tok-number">1</span> &lt;&lt; <span class="tok-number">20</span>, <span class="tok-comment">// private EFI tables</span>
+        case <span class="tok-keyword">if</span> case.<span class="tok-method">starts_with</span>(<span class="tok-string">&quot;test_kernel_zstd_&quot;</span>) =&gt; <span class="tok-number">9</span> * <span class="tok-number">131072</span>, <span class="tok-comment">// codec buffers with gaps</span>
+        <span class="tok-string">&quot;test_kernel_snappy_long_literals&quot;</span> =&gt; <span class="tok-number">3</span> * (<span class="tok-number">65538</span> + <span class="tok-number">32</span>),
+        case <span class="tok-keyword">if</span> case.<span class="tok-method">starts_with</span>(<span class="tok-string">&quot;test_kernel_snappy_&quot;</span>) =&gt; <span class="tok-number">131072</span>, <span class="tok-comment">// table, output and input</span>
+        _ =&gt; <span class="tok-number">4096</span>,
+    };
+    <span class="tok-keyword">let</span> run = |n| {
+        eprintln!(<span class="tok-string">&quot;RustV trial {n}&quot;</span>);
+        <span class="tok-keyword">let</span> capacity = <span class="tok-keyword">if</span> name == <span class="tok-string">&quot;test_kernel_snappy_long_literals&quot;</span> &amp;&amp; n &lt; <span class="tok-number">2</span> {
+            <span class="tok-number">3</span> * (<span class="tok-number">16777217</span> + <span class="tok-number">32</span>)
+        } <span class="tok-keyword">else</span> {
+            capacity
+        };
+        <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <span class="tok-type">Err</span>(error) = <span class="tok-method">trial</span>(*case, n, capacity) {
+            panic!(<span class="tok-string">&quot;{error}&quot;</span>);
+        }
+    };
+    <span class="tok-keyword">let</span> status = panic::<span class="tok-method">catch_unwind</span>(|| {
+        <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <span class="tok-type">Ok</span>(input) = env::<span class="tok-method">var</span>(<span class="tok-string">&quot;RUSTV_REPLAY&quot;</span>) {
+            <span class="tok-method">run</span>(input.<span class="tok-method">parse</span>().<span class="tok-method">unwrap</span>());
+        } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <span class="tok-type">Ok</span>(start) = env::<span class="tok-method">var</span>(<span class="tok-string">&quot;RUSTV_FROM_INPUT&quot;</span>) {
+            <span class="tok-keyword">let</span> first = start.parse::&lt;u64&gt;().<span class="tok-method">unwrap</span>();
+            assert!((<span class="tok-number">1</span>..=<span class="tok-number">100000</span>).<span class="tok-method">contains</span>(&amp;count) &amp;&amp; count - <span class="tok-number">1</span> &lt;= u64::<span class="tok-type">MAX</span> - first);
+            <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..count {
+                <span class="tok-method">run</span>(first + i);
+            }
+        } <span class="tok-keyword">else</span> {
+            <span class="tok-keyword">let</span> first = <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <span class="tok-type">Ok</span>(start) = env::<span class="tok-method">var</span>(<span class="tok-string">&quot;RUSTV_FROM_DRAW&quot;</span>) {
+                start.parse::&lt;u64&gt;().<span class="tok-method">unwrap</span>()
+            } <span class="tok-keyword">else</span> {
+                <span class="tok-keyword">for</span> &amp;n <span class="tok-keyword">in</span> <span class="tok-type">EDGES</span> {
+                    <span class="tok-method">run</span>(n);
+                }
+                <span class="tok-number">0</span>
+            };
+            assert!((<span class="tok-number">1</span>..=<span class="tok-number">100000</span>).<span class="tok-method">contains</span>(&amp;count) &amp;&amp; count - <span class="tok-number">1</span> &lt;= u64::<span class="tok-type">MAX</span> - first);
+            <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..count {
+                <span class="tok-method">run</span>(rustv::<span class="tok-method">rv_contract_draw</span>(seed, first + i));
+            }
+        }
+    });
+    <span class="tok-keyword">if</span> status.<span class="tok-method">is_err</span>() {
+        eprintln!(<span class="tok-string">&quot;FAILED  {name}&quot;</span>);
+        process::<span class="tok-method">exit</span>(<span class="tok-number">1</span>);
+    }
+    eprintln!(<span class="tok-string">&quot;RustV trials done&quot;</span>);
+    eprintln!(<span class="tok-string">&quot;ok  {name}&quot;</span>);
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../index.html">Contents</a>
+<a href="../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

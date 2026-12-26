@@ -1,0 +1,23 @@
+use std binary as b;
+
+struct Reading(u16 sensor, i32 value);
+
+fn packet() -> result<Reading, b.Error> {
+    let fields = b.pair_layout(b.u16_layout(false), b.i32_layout(true))?;
+    let convert = b.Mapping(|p: (u16, i32)| Reading(p.0, p.1), |r: Reading| (r.sensor, r.value));
+    let row = b.map_layout(fields, convert);
+    let batch = b.list_layout(row, 2)?;
+    let prefix = b.bytes_layout(2);
+    let header = b.Layout(prefix.width, prefix.load, prefix.store);
+    let message = b.pair_layout(header, batch)?;
+    let data = b.write_layout(message, (b"RV", [Reading(258u16, -2i32), Reading(3u16, 4i32)]))?;
+    let part = b.read_layout(b.reader(data), message)?;
+    b.finish(part.rest)?;
+    ok(part.value.1[0])
+}
+
+fn main() -> result<unit> {
+    let ok(item) = packet() else { return err("packet"); };
+    print(f"{item.sensor} {item.value}");
+    ok(())
+}

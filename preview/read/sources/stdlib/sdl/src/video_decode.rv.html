@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>stdlib/sdl/src/video_decode.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../../site.css">
+<link rel="stylesheet" href="../../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../../index.html">Contents</a><a href="../../../../reference.html">API</a>
+<a href="../../../../../index.html#source/stdlib/sdl/src/video_decode.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../../sdl.html#follow-a-pointer-through-the-renderer">← RustV-SDL</a></div><h1 class="read-file">stdlib/sdl/src/video_decode.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// RustV adaptation of the yuv2rgb scalar and vector sample transforms.</span>
+<span class="tok-comment">// Copyright (c) 2016, Adrien Descamps. All rights reserved.</span>
+<span class="tok-comment">// SPDX-License-Identifier: BSD-3-Clause</span>
+<span class="tok-comment">// See ../LICENSE.yuv2rgb.txt.</span>
+
+<span class="tok-keyword">use</span> native;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> math;
+
+<span class="tok-keyword">copy</span> <span class="tok-keyword">struct</span> <span class="tok-type">VideoInverse</span>(<span class="tok-type">i64</span> black, <span class="tok-type">i64</span> y, <span class="tok-type">i64</span> vr, <span class="tok-type">i64</span> ug, <span class="tok-type">i64</span> vg, <span class="tok-type">i64</span> ub);
+
+<span class="tok-comment">// Six fractional bits. Keep the original precision of each coefficient</span>
+<span class="tok-comment">// and saturate only after adding luma to the chroma contribution.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">video_inverse</span>(<span class="tok-type">int</span> encoding, <span class="tok-type">bool</span> deep) -&gt; <span class="tok-type">VideoInverse</span> {
+    <span class="tok-keyword">let</span> low = <span class="tok-keyword">if</span> deep { <span class="tok-number">64i64</span> } <span class="tok-keyword">else</span> { <span class="tok-number">16i64</span> };
+    <span class="tok-keyword">return</span> <span class="tok-keyword">match</span> encoding {
+        <span class="tok-number">1</span> { <span class="tok-type">VideoInverse</span>(<span class="tok-number">0i64</span>, <span class="tok-number">64i64</span>, <span class="tok-number">90i64</span>, <span class="tok-number">22i64</span>, <span class="tok-number">46i64</span>, <span class="tok-number">113i64</span>) }
+        <span class="tok-number">2</span> { <span class="tok-type">VideoInverse</span>(low, <span class="tok-number">75i64</span>, <span class="tok-number">102i64</span>, <span class="tok-number">25i64</span>, <span class="tok-number">52i64</span>, <span class="tok-number">129i64</span>) }
+        <span class="tok-number">3</span> { <span class="tok-type">VideoInverse</span>(<span class="tok-number">0i64</span>, <span class="tok-number">64i64</span>, <span class="tok-number">101i64</span>, <span class="tok-number">12i64</span>, <span class="tok-number">30i64</span>, <span class="tok-number">119i64</span>) }
+        <span class="tok-number">4</span> { <span class="tok-type">VideoInverse</span>(low, <span class="tok-number">75i64</span>, <span class="tok-number">115i64</span>, <span class="tok-number">14i64</span>, <span class="tok-number">34i64</span>, <span class="tok-number">135i64</span>) }
+        _ { <span class="tok-type">VideoInverse</span>(<span class="tok-number">0i64</span>, <span class="tok-number">64i64</span>, <span class="tok-number">94i64</span>, <span class="tok-number">11i64</span>, <span class="tok-number">37i64</span>, <span class="tok-number">121i64</span>) }
+    };
+}
+
+<span class="tok-comment">// Clamp a converted video sample to its allowed range.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">video_clamp</span>(<span class="tok-type">i64</span> n, <span class="tok-type">i64</span> peak) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">return</span> math.<a class="code-ref" href="../../../../module-math.html#math.i64_bits" title="Reinterpret a signed integer’s two’s-complement bits as an unsigned int."><span class="tok-method">i64_bits</span></a>(<span class="tok-method">limit_sample</span>(n / <span class="tok-number">64i64</span>, <span class="tok-number">0i64</span>, peak));
+}
+
+<span class="tok-comment">// Pack a converted RGB pixel in the selected byte layout.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">video_pixel</span>(native.<span class="tok-type">Buffer</span> dst, <span class="tok-type">int</span> at, <span class="tok-type">int</span> rgb, <span class="tok-type">int</span> r, <span class="tok-type">int</span> g, <span class="tok-type">int</span> b) {
+    <span class="tok-keyword">match</span> rgb {
+        <span class="tok-number">0x15151002</span> {
+            native.<a class="code-ref" href="../../../../module-native.html#native.put_u16" title="Store the low 16 bits of an integer in two bytes in host order."><span class="tok-method">put_u16</span></a>(dst, at, ((r &amp; <span class="tok-number">248</span>) &lt;&lt; <span class="tok-number">8</span>) | ((g &amp; <span class="tok-number">252</span>) &lt;&lt; <span class="tok-number">3</span>) | (b &gt;&gt; <span class="tok-number">3</span>));
+        }
+        <span class="tok-number">0x17101803</span> {
+            native.<a class="code-ref" href="../../../../module-native.html#native.put_u8" title="Store the low eight bits of an unsigned integer in one byte."><span class="tok-method">put_u8</span></a>(dst, at, r);
+            native.<a class="code-ref" href="../../../../module-native.html#native.put_u8" title="Store the low eight bits of an unsigned integer in one byte." tabindex="-1"><span class="tok-method">put_u8</span></a>(dst, at + <span class="tok-number">1</span>, g);
+            native.<a class="code-ref" href="../../../../module-native.html#native.put_u8" title="Store the low eight bits of an unsigned integer in one byte." tabindex="-1"><span class="tok-method">put_u8</span></a>(dst, at + <span class="tok-number">2</span>, b);
+        }
+        <span class="tok-number">0x16572004</span> { native.<a class="code-ref" href="../../../../module-native.html#native.put_u32" title="Store the low 32 bits in four bytes using host order."><span class="tok-method">put_u32</span></a>(dst, at, <span class="tok-number">0xc0000000</span> | (b &lt;&lt; <span class="tok-number">20</span>) | (g &lt;&lt; <span class="tok-number">10</span>) | r); }
+        <span class="tok-number">0x16261804</span> | <span class="tok-number">0x16462004</span> { native.<a class="code-ref" href="../../../../module-native.html#native.put_u32" title="Store the low 32 bits in four bytes using host order." tabindex="-1"><span class="tok-method">put_u32</span></a>(dst, at, (r &lt;&lt; <span class="tok-number">24</span>) | (g &lt;&lt; <span class="tok-number">16</span>) | (b &lt;&lt; <span class="tok-number">8</span>) | <span class="tok-number">255</span>); }
+        <span class="tok-number">0x16661804</span> | <span class="tok-number">0x16862004</span> { native.<a class="code-ref" href="../../../../module-native.html#native.put_u32" title="Store the low 32 bits in four bytes using host order." tabindex="-1"><span class="tok-method">put_u32</span></a>(dst, at, (b &lt;&lt; <span class="tok-number">24</span>) | (g &lt;&lt; <span class="tok-number">16</span>) | (r &lt;&lt; <span class="tok-number">8</span>) | <span class="tok-number">255</span>); }
+        <span class="tok-number">0x16561804</span> | <span class="tok-number">0x16762004</span> { native.<a class="code-ref" href="../../../../module-native.html#native.put_u32" title="Store the low 32 bits in four bytes using host order." tabindex="-1"><span class="tok-method">put_u32</span></a>(dst, at, <span class="tok-number">0xff000000</span> | (b &lt;&lt; <span class="tok-number">16</span>) | (g &lt;&lt; <span class="tok-number">8</span>) | r); }
+        _ { native.<a class="code-ref" href="../../../../module-native.html#native.put_u32" title="Store the low 32 bits in four bytes using host order." tabindex="-1"><span class="tok-method">put_u32</span></a>(dst, at, <span class="tok-number">0xff000000</span> | (r &lt;&lt; <span class="tok-number">16</span>) | (g &lt;&lt; <span class="tok-number">8</span>) | b); }
+    }
+}
+
+<span class="tok-comment">// Read a video sample at the selected component depth.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">video_value</span>(native.<span class="tok-type">View</span> src, <span class="tok-type">int</span> at, <span class="tok-type">bool</span> deep) -&gt; <span class="tok-type">i64</span> {
+    <span class="tok-keyword">return</span> math.<a class="code-ref" href="../../../../module-math.html#math.i64_from_bits" title="Reinterpret an unsigned integer as a signed i64."><span class="tok-method">i64_from_bits</span></a>(<span class="tok-keyword">if</span> deep { native.<a class="code-ref" href="../../../../module-native.html#native.u16" title="Read an unsigned 16-bit value in host order and widen it to int."><span class="tok-method">u16</span></a>(src, at) &gt;&gt; <span class="tok-number">6</span> } <span class="tok-keyword">else</span> { native.<a class="code-ref" href="../../../../module-native.html#native.u8" title="Read a single unsigned byte as an int from 0 through 255."><span class="tok-method">u8</span></a>(src, at) });
+}
+
+<span class="tok-comment">// Check frame heights before decoding YUV to RGB.</span>
+export <span class="tok-keyword">fn</span> <span class="tok-method">sdl_video_decode</span>(<span class="tok-type">int</span> format, <span class="tok-type">int</span> space, native.<span class="tok-type">View</span> src, <span class="tok-type">SdlPlane</span> from,
+                           <span class="tok-type">int</span> rgb, native.<span class="tok-type">Buffer</span> dst, <span class="tok-type">SdlPlane</span> to) -&gt; <span class="tok-type">bool</span> {
+    <span class="tok-keyword">if</span> from.height != to.height { <span class="tok-keyword">return</span> <span class="tok-number">false</span>; }
+    <span class="tok-keyword">return</span> <span class="tok-method">video_decode_rows</span>(format, space, src, from, rgb, dst, to, <span class="tok-number">0</span>);
+}
+
+<span class="tok-comment">// Decode video rows using the source layout and conversion coefficients.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">video_decode_rows</span>(<span class="tok-type">int</span> format, <span class="tok-type">int</span> space, native.<span class="tok-type">View</span> src, <span class="tok-type">SdlPlane</span> from,
+                     <span class="tok-type">int</span> rgb, native.<span class="tok-type">Buffer</span> dst, <span class="tok-type">SdlPlane</span> to, <span class="tok-type">int</span> first_row) -&gt; <span class="tok-type">bool</span> {
+    <span class="tok-keyword">let</span> s = <span class="tok-method">sdl_video_layout</span>(format, from);
+    <span class="tok-keyword">let</span> deep = s.kind == <span class="tok-number">4</span>;
+    <span class="tok-keyword">let</span> encoding = <span class="tok-method">video_encoding</span>(space, deep);
+    <span class="tok-keyword">let</span> <span class="tok-type">bytes</span> = rgb &amp; <span class="tok-number">255</span>;
+    <span class="tok-keyword">if</span> s.kind == <span class="tok-number">0</span> || encoding == <span class="tok-number">0</span> || <span class="tok-method">sdl_video_rgb</span>(format, space, rgb, <span class="tok-number">false</span>) != rgb ||
+       native.<a class="code-ref" href="../../../../module-native.html#native.length" title="Return the readable byte count of a view."><span class="tok-method">length</span></a>(src) &lt; s.length || !<span class="tok-method">video_rgb_valid</span>(to, from, <span class="tok-type">bytes</span>, native.<a class="code-ref" href="../../../../module-native.html#native.capacity" title="Return the writable byte count of a buffer."><span class="tok-method">capacity</span></a>(dst), first_row) {
+        <span class="tok-keyword">return</span> <span class="tok-number">false</span>;
+    }
+    <span class="tok-keyword">let</span> matrix = <span class="tok-method">video_inverse</span>(encoding, deep);
+    <span class="tok-keyword">let</span> step = <span class="tok-keyword">if</span> s.kind &gt;= <span class="tok-number">3</span> { <span class="tok-number">2</span> } <span class="tok-keyword">else</span> { <span class="tok-number">1</span> };
+    <span class="tok-keyword">let</span> chroma = <span class="tok-method">video_step</span>(s.kind);
+    <span class="tok-keyword">let</span> bias = <span class="tok-keyword">if</span> deep { <span class="tok-number">512i64</span> } <span class="tok-keyword">else</span> { <span class="tok-number">128i64</span> };
+    <span class="tok-keyword">let</span> peak = <span class="tok-keyword">if</span> deep { <span class="tok-number">1023i64</span> } <span class="tok-keyword">else</span> { <span class="tok-number">255i64</span> };
+    <span class="tok-keyword">let</span> pairs = (from.width + <span class="tok-number">1</span>) / <span class="tok-number">2</span>;
+    <span class="tok-keyword">for</span> y <span class="tok-keyword">in</span> <span class="tok-number">0</span>..to.height {
+        <span class="tok-keyword">let</span> line = first_row + y;
+        <span class="tok-keyword">let</span> row = line * s.pitch + s.y;
+        <span class="tok-keyword">let</span> uv = (<span class="tok-keyword">if</span> s.kind == <span class="tok-number">3</span> { line } <span class="tok-keyword">else</span> { line / <span class="tok-number">2</span> }) * s.chroma;
+        <span class="tok-keyword">for</span> pair <span class="tok-keyword">in</span> <span class="tok-number">0</span>..pairs {
+            <span class="tok-keyword">let</span> a = uv + pair * chroma;
+            <span class="tok-keyword">let</span> u = <span class="tok-method">video_value</span>(src, a + s.u, deep) - bias;
+            <span class="tok-keyword">let</span> v = <span class="tok-method">video_value</span>(src, a + s.v, deep) - bias;
+            <span class="tok-keyword">let</span> r = v * matrix.vr;
+            <span class="tok-keyword">let</span> g = u * matrix.ug + v * matrix.vg;
+            <span class="tok-keyword">let</span> b = u * matrix.ub;
+            <span class="tok-keyword">let</span> x = pair * <span class="tok-number">2</span>;
+            <span class="tok-keyword">let</span> at = y * to.pitch + x * <span class="tok-type">bytes</span>;
+            <span class="tok-keyword">let</span> p = row + x * step;
+            <span class="tok-keyword">let</span> first = (<span class="tok-method">video_value</span>(src, p, deep) - matrix.black) * matrix.y;
+            <span class="tok-method">video_pixel</span>(dst, at, rgb, <span class="tok-method">video_clamp</span>(first + r, peak),
+                        <span class="tok-method">video_clamp</span>(first - g, peak), <span class="tok-method">video_clamp</span>(first + b, peak));
+            <span class="tok-keyword">if</span> x + <span class="tok-number">1</span> &lt; from.width {
+                <span class="tok-keyword">let</span> second = (<span class="tok-method">video_value</span>(src, p + step, deep) - matrix.black) * matrix.y;
+                <span class="tok-method">video_pixel</span>(dst, at + <span class="tok-type">bytes</span>, rgb, <span class="tok-method">video_clamp</span>(second + r, peak),
+                            <span class="tok-method">video_clamp</span>(second - g, peak), <span class="tok-method">video_clamp</span>(second + b, peak));
+            }
+        }
+    }
+    <span class="tok-keyword">return</span> <span class="tok-number">true</span>;
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../../index.html">Contents</a>
+<a href="../../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

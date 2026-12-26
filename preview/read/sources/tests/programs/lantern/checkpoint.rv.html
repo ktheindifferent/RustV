@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>tests/programs/lantern/checkpoint.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../../site.css">
+<link rel="stylesheet" href="../../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../../index.html">Contents</a><a href="../../../../reference.html">API</a>
+<a href="../../../../../index.html#source/tests/programs/lantern/checkpoint.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../../lantern.html#resume-a-game-from-a-private-file">← LanternEngine</a></div><h1 class="read-file">tests/programs/lantern/checkpoint.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-keyword">use</span> rust native;
+<span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-comment">//! Resume a local game from a versioned JSON file in an application directory.</span>
+<span class="tok-keyword">use</span> lantern_engine::{<span class="tok-type">FileStorage</span>, json};
+
+<span class="tok-keyword">const</span> <span class="tok-type">SLOT</span>: &amp;str = <span class="tok-string">&quot;saves/夜/slot-1.json&quot;</span>;
+<span class="tok-keyword">const</span> <span class="tok-type">FORMAT</span>: u8 = <span class="tok-number">1</span>;
+<span class="tok-keyword">type</span> <span class="tok-type">Checkpoint</span> = (u8, <span class="tok-type">int</span>, <span class="tok-type">int</span>);
+
+<span class="tok-comment">/// Start a slot only when the file is absent. Leave invalid and future saves intact.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">resume</span>(&amp;<span class="tok-type">FileStorage</span> storage) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">Checkpoint</span>, <span class="tok-type">text</span>&gt; {
+    <span class="tok-keyword">let</span> <a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option."><span class="tok-method">some</span></a>(<span class="tok-type">bytes</span>) = storage.<span class="tok-method">read_private</span>(<span class="tok-type">SLOT</span>, <span class="tok-number">256</span>)? <span class="tok-keyword">else</span> {
+        <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>((<span class="tok-type">FORMAT</span>, <span class="tok-number">9007199254740993</span>, <span class="tok-number">0</span>));
+    };
+    <span class="tok-keyword">let</span> data = json::from_slice::&lt;<span class="tok-type">Checkpoint</span>&gt;(&amp;<span class="tok-type">bytes</span>).<span class="tok-method">map_err</span>(|e| e.<span class="tok-method">to_string</span>())?;
+    <span class="tok-keyword">if</span> data.<span class="tok-number">0</span> != <span class="tok-type">FORMAT</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type."><span class="tok-method">err</span></a>(<span class="tok-string">&quot;unsupported checkpoint version&quot;</span>.<span class="tok-method">into</span>()); }
+    <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(data)
+}
+
+<span class="tok-comment">/// Increment the visit counter and replace the old checkpoint after encoding succeeds.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">visit</span>(&amp;<span class="tok-type">FileStorage</span> storage) -&gt; <span class="tok-type">result</span>&lt;(<span class="tok-type">int</span>, <span class="tok-type">int</span>), <span class="tok-type">text</span>&gt; {
+    <span class="tok-keyword">let</span> (version, player, visits) = <span class="tok-method">resume</span>(storage)?;
+    <span class="tok-keyword">let</span> next = visits.<span class="tok-method">checked_add</span>(<span class="tok-number">1</span>).<span class="tok-method">ok_or</span>(<span class="tok-string">&quot;visit counter exhausted&quot;</span>)?;
+    <span class="tok-keyword">let</span> data = json::<span class="tok-method">to_vec</span>(&amp;(version, player, next)).<span class="tok-method">map_err</span>(|e| e.<span class="tok-method">to_string</span>())?;
+    storage.<span class="tok-method">write_private</span>(<span class="tok-type">SLOT</span>, &amp;data)?;
+    <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>((player, next))
+}
+
+<span class="tok-comment">/// The caller chooses a trusted directory for this application.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">main</span>() -&gt; <span class="tok-type">result</span>&lt;(), <span class="tok-type">text</span>&gt; {
+    <span class="tok-keyword">let</span> root = <span class="tok-keyword">std</span>::env::<span class="tok-method">args_os</span>().<span class="tok-method">nth</span>(<span class="tok-number">1</span>).<span class="tok-method">ok_or</span>(<span class="tok-string">&quot;supply a game data directory&quot;</span>)?;
+    <span class="tok-keyword">let</span> (player, next) = <span class="tok-method">visit</span>(&amp;<span class="tok-type">FileStorage</span>::<span class="tok-method">new</span>(root))?;
+    println!(<span class="tok-string">&quot;Player {player}, visit {next}&quot;</span>);
+    <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+}
+
+<span class="tok-comment">/// Check a reopened slot, the exact integer on disk and rejection before replacement.</span>
+#[test]
+<span class="tok-keyword">fn</span> <span class="tok-method">preserve_unreadable_checkpoints</span>() {
+    <span class="tok-keyword">let</span> root = <span class="tok-keyword">std</span>::env::<span class="tok-method">current_exe</span>().<span class="tok-method">unwrap</span>()
+        .<span class="tok-method">with_file_name</span>(format!(<span class="tok-string">&quot;slot check {}&quot;</span>, <span class="tok-keyword">std</span>::process::<span class="tok-method">id</span>()));
+    <span class="tok-keyword">std</span>::fs::<span class="tok-method">create_dir</span>(&amp;root).<span class="tok-method">unwrap</span>();
+    assert_eq!(<span class="tok-method">visit</span>(&amp;<span class="tok-type">FileStorage</span>::<span class="tok-method">new</span>(&amp;root)).<span class="tok-method">unwrap</span>(), (<span class="tok-number">9007199254740993</span>, <span class="tok-number">1</span>));
+    <span class="tok-keyword">let</span> store = <span class="tok-type">FileStorage</span>::<span class="tok-method">new</span>(&amp;root);
+    assert_eq!(<span class="tok-method">visit</span>(&amp;store).<span class="tok-method">unwrap</span>(), (<span class="tok-number">9007199254740993</span>, <span class="tok-number">2</span>));
+    <span class="tok-keyword">let</span> <span class="tok-type">path</span> = root.<span class="tok-method">join</span>(<span class="tok-type">SLOT</span>);
+    assert_eq!(<span class="tok-keyword">std</span>::fs::<span class="tok-method">read</span>(&amp;<span class="tok-type">path</span>).<span class="tok-method">unwrap</span>(), b<span class="tok-string">&quot;[1,9007199254740993,2]&quot;</span>);
+    <span class="tok-keyword">for</span> bad <span class="tok-keyword">in</span> [<span class="tok-string">&quot;[2,1,0]&quot;</span>, <span class="tok-string">&quot;[0]&quot;</span>, r#<span class="tok-string">&quot;[&quot;</span>x<span class="tok-string">&quot;,0,0]&quot;</span>#, <span class="tok-string">&quot;[1,12,18446744073709551615]&quot;</span>, &amp;<span class="tok-string">&quot; &quot;</span>.<span class="tok-method">repeat</span>(<span class="tok-number">257</span>)] {
+        store.<span class="tok-method">write_private</span>(<span class="tok-type">SLOT</span>, bad.<span class="tok-method">as_bytes</span>()).<span class="tok-method">unwrap</span>();
+        assert!(<span class="tok-method">visit</span>(&amp;store).<span class="tok-method">is_err</span>());
+        assert_eq!(<span class="tok-keyword">std</span>::fs::<span class="tok-method">read</span>(&amp;<span class="tok-type">path</span>).<span class="tok-method">unwrap</span>(), bad.<span class="tok-method">as_bytes</span>());
+    }
+    <span class="tok-keyword">std</span>::fs::<span class="tok-method">remove_dir_all</span>(root).<span class="tok-method">unwrap</span>();
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../../index.html">Contents</a>
+<a href="../../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

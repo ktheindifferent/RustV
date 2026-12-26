@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>examples/ai/flags.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../site.css">
+<link rel="stylesheet" href="../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../index.html">Contents</a><a href="../../../reference.html">API</a>
+<a href="../../../../index.html#source/examples/ai/flags.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../text-models.html#try-a-trained-model">← Build text models</a></div><h1 class="read-file">examples/ai/flags.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-comment">// Six fictional stations each fly one of four flags. Read two assignments,</span>
+<span class="tok-comment">// then predict the flag at the station named after the question mark.</span>
+<span class="tok-keyword">module</span> flags;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> tokenizer <span class="tok-keyword">as</span> tok;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> transformer <span class="tok-keyword">as</span> tf;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> tensor <span class="tok-keyword">as</span> t;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> <span class="tok-type">text</span>;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> encoding;
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">struct</span> <span class="tok-type">Dictionary</span>(private tok.<span class="tok-type">Vocabulary</span> vocab, private <span class="tok-type">map</span>&lt;<span class="tok-type">int</span>,<span class="tok-type">int</span>&gt; compact);
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">fn</span> <span class="tok-method">config</span>() -&gt; tf.<span class="tok-type">Config</span> { tf.<a class="code-ref" href="../../../module-transformer.html#transformer.Config" title="Specify vocabulary size (2 to 65,536), maximum context (1 to 4,096), width (2 to 4,096), number of heads, number of blocks (1 to 64), hidden width (1 to 16,384) and dropout probability in [0, 1)."><span class="tok-type">Config</span></a>(<span class="tok-number">11</span>,<span class="tok-number">7</span>,<span class="tok-number">16</span>,<span class="tok-number">2</span>,<span class="tok-number">3</span>,<span class="tok-number">32</span>,<span class="tok-number">0f64</span>) }
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">fn</span> <span class="tok-method">words</span>() -&gt; <span class="tok-type">list</span>&lt;<span class="tok-type">text</span>&gt; {
+    [<span class="tok-string">&quot;pine&quot;</span>,<span class="tok-string">&quot;reed&quot;</span>,<span class="tok-string">&quot;oak&quot;</span>,<span class="tok-string">&quot;ash&quot;</span>,<span class="tok-string">&quot;lake&quot;</span>,<span class="tok-string">&quot;dune&quot;</span>,<span class="tok-string">&quot;red&quot;</span>,<span class="tok-string">&quot;gold&quot;</span>,<span class="tok-string">&quot;jade&quot;</span>,<span class="tok-string">&quot;blue&quot;</span>,<span class="tok-string">&quot;?&quot;</span>]
+}
+
+<span class="tok-comment">// Only eleven pieces occur in this task. Keep a dense index for them</span>
+<span class="tok-comment">// instead of learning projections for the complete byte vocabulary.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">fn</span> <span class="tok-method">dictionary</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">Dictionary</span>&gt; {
+    <span class="tok-keyword">let</span> samples = [<span class="tok-keyword">for</span> word <span class="tok-keyword">in</span> <span class="tok-method">words</span>() { encoding.<a class="code-ref" href="../../../module-encoding.html#encoding.bytes" title="Encode a text value as a UTF-8 byte buffer."><span class="tok-type">bytes</span></a>(<span class="tok-string">&quot; &quot;</span>+word) }];
+    <span class="tok-keyword">let</span> v = tok.<a class="code-ref" href="../../../module-tokenizer.html#tokenizer.train" title="Pass byte samples, the maximum vocabulary size including byte IDs (256 through 65,536) and a positive minimum pair count."><span class="tok-method">train</span></a>(samples,<span class="tok-number">512</span>,<span class="tok-number">1</span>)?;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> compact = <a class="code-ref" href="../../../module-core.html#map" title="Create an empty ordered map with map&lt;K,V&gt;()."><span class="tok-type">map</span></a>&lt;<span class="tok-type">int</span>,<span class="tok-type">int</span>&gt;();
+    <span class="tok-keyword">for</span> i, word <span class="tok-keyword">in</span> samples {
+        <span class="tok-keyword">let</span> ids = tok.<a class="code-ref" href="../../../module-tokenizer.html#tokenizer.encode" title="Return IDs for at most 1 MiB of input bytes."><span class="tok-method">encode</span></a>(v,word)?;
+        <span class="tok-keyword">if</span> <a class="code-ref" href="../../../module-core.html#list_len" title="Count the elements of a list in constant time."><span class="tok-method">list_len</span></a>(ids) != <span class="tok-number">1</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type."><span class="tok-method">err</span></a>(<span class="tok-string">&quot;expected one token per word&quot;</span>); }
+        <a class="code-ref" href="../../../module-core.html#put" title="Insert a key and value or replace the value already stored there."><span class="tok-method">put</span></a>(compact,ids[<span class="tok-number">0</span>],i);
+    }
+    <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>(<span class="tok-type">Dictionary</span>(v,compact))
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">fn</span> <span class="tok-method">parse</span>(<span class="tok-type">Dictionary</span> dict, <span class="tok-type">text</span> prompt) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">list</span>&lt;<span class="tok-type">int</span>&gt;&gt; {
+    <span class="tok-keyword">let</span> raw = <span class="tok-string">&quot; &quot;</span> + <span class="tok-type">text</span>.<a class="code-ref" href="../../../module-text.html#text.lower" title="Apply Unicode 18.0 default lowercase mappings to the whole string."><span class="tok-method">lower</span></a>(<span class="tok-type">text</span>.<a class="code-ref" href="../../../module-text.html#text.trim" title="Remove Unicode whitespace from both ends."><span class="tok-method">trim</span></a>(prompt));
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> ids = <a class="code-ref" href="../../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()."><span class="tok-type">list</span></a>&lt;<span class="tok-type">int</span>&gt;();
+    <span class="tok-keyword">for</span> piece <span class="tok-keyword">in</span> tok.<a class="code-ref" href="../../../module-tokenizer.html#tokenizer.encode_text" title="Encode the UTF-8 bytes of the supplied text."><span class="tok-method">encode_text</span></a>(dict.vocab,raw)? {
+        <span class="tok-keyword">let</span> id = <a class="code-ref" href="../../../module-core.html#option_ok_or" title="Turn a present option into a successful result, or use the given error for a missing value."><span class="tok-method">option_ok_or</span></a>(<a class="code-ref" href="../../../module-core.html#map_get" title="Return a copy of the value for an exact key as an option."><span class="tok-method">map_get</span></a>(dict.compact,piece),<span class="tok-string">&quot;unknown word or extra space&quot;</span>)?;
+        <a class="code-ref" href="../../../module-core.html#push" title="Add one element at the end of a mutable list."><span class="tok-method">push</span></a>(ids,id);
+    }
+    <span class="tok-keyword">if</span> <a class="code-ref" href="../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(ids) != <span class="tok-number">6</span> || ids[<span class="tok-number">0</span>] &gt;= <span class="tok-number">6</span> || ids[<span class="tok-number">2</span>] &gt;= <span class="tok-number">6</span> ||
+        ids[<span class="tok-number">1</span>] &lt; <span class="tok-number">6</span> || ids[<span class="tok-number">1</span>] &gt; <span class="tok-number">9</span> || ids[<span class="tok-number">3</span>] &lt; <span class="tok-number">6</span> || ids[<span class="tok-number">3</span>] &gt; <span class="tok-number">9</span> ||
+        ids[<span class="tok-number">4</span>] != <span class="tok-number">10</span> || (ids[<span class="tok-number">5</span>] != ids[<span class="tok-number">0</span>] &amp;&amp; ids[<span class="tok-number">5</span>] != ids[<span class="tok-number">2</span>]) {
+        <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;try pine red reed blue ? pine&quot;</span>);
+    }
+    <span class="tok-keyword">if</span> ids[<span class="tok-number">0</span>] == ids[<span class="tok-number">2</span>] || ids[<span class="tok-number">1</span>] == ids[<span class="tok-number">3</span>] { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;choose two different stations and flags&quot;</span>); }
+    <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(ids)
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">fn</span> <span class="tok-method">load</span>(<span class="tok-type">bytes</span> data) -&gt; <span class="tok-type">result</span>&lt;tf.<span class="tok-type">Model</span>&gt; {
+    <span class="tok-keyword">let</span> m = tf.<a class="code-ref" href="../../../module-transformer.html#transformer.decode" title="Read the configuration from metadata, check the complete directory against the expected names, floating data types and dimensions, then load the weights."><span class="tok-method">decode</span></a>(data)?;
+    <span class="tok-keyword">if</span> tf.<a class="code-ref" href="../../../module-transformer.html#transformer.config" title="Read the configuration stored in a model."><span class="tok-method">config</span></a>(m) != <span class="tok-method">config</span>() { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;incompatible flag model&quot;</span>); }
+    <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(m)
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">fn</span> <span class="tok-method">answer</span>(tf.<span class="tok-type">Model</span> m, <span class="tok-type">list</span>&lt;<span class="tok-type">int</span>&gt; ids) -&gt; <span class="tok-type">result</span>&lt;(<span class="tok-type">text</span>,<span class="tok-type">list</span>&lt;<span class="tok-type">f64</span>&gt;)&gt; {
+    <span class="tok-keyword">if</span> tf.<a class="code-ref" href="../../../module-transformer.html#transformer.config" title="Read the configuration stored in a model." tabindex="-1"><span class="tok-method">config</span></a>(m) != <span class="tok-method">config</span>() || <a class="code-ref" href="../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(ids) != <span class="tok-number">6</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;expected a six-token question&quot;</span>); }
+    <span class="tok-method">rank</span>(tf.<a class="code-ref" href="../../../module-transformer.html#transformer.cache" title="Read a prompt of zero or more token IDs into a fresh cache for the model."><span class="tok-method">cache</span></a>(m,ids)?)
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">fn</span> <span class="tok-method">rank</span>(tf.<span class="tok-type">Cache</span> state) -&gt; <span class="tok-type">result</span>&lt;(<span class="tok-type">text</span>,<span class="tok-type">list</span>&lt;<span class="tok-type">f64</span>&gt;)&gt; {
+    <span class="tok-keyword">let</span> logits = <a class="code-ref" href="../../../module-core.html#option_ok_or" title="Turn a present option into a successful result, or use the given error for a missing value." tabindex="-1"><span class="tok-method">option_ok_or</span></a>(tf.<a class="code-ref" href="../../../module-transformer.html#transformer.logits" title="Return the latest rank-one vector of scores for the next token, or none() for an empty cache."><span class="tok-method">logits</span></a>(state),<span class="tok-string">&quot;missing prediction&quot;</span>)?;
+    <span class="tok-keyword">if</span> t.<a class="code-ref" href="../../../module-tensor.html#tensor.shape" title="Return the ordered list of dimensions."><span class="tok-method">shape</span></a>(logits) != [<a class="code-ref" href="../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(<span class="tok-method">words</span>())] { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;incompatible vocabulary&quot;</span>); }
+    <span class="tok-keyword">let</span> best = t.<a class="code-ref" href="../../../module-tensor.html#tensor.top_k" title="Return the top k class indices of each final-axis row in descending score order."><span class="tok-method">top_k</span></a>(logits,<span class="tok-number">1</span>)?[<span class="tok-number">0</span>];
+    <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>((<span class="tok-method">words</span>()[best],t.<a class="code-ref" href="../../../module-tensor.html#tensor.data" title="Return a flat snapshot for a file, a chart or a matrix."><span class="tok-method">data</span></a>(t.<a class="code-ref" href="../../../module-tensor.html#tensor.softmax" title="Normalize exponentials on one axis after subtracting its maximum."><span class="tok-method">softmax</span></a>(logits,<span class="tok-number">0</span>)?)))
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../index.html">Contents</a>
+<a href="../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

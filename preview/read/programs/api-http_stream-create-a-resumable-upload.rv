@@ -1,0 +1,22 @@
+use std http_stream as wire;
+use std encoding;
+
+fn main() -> result<unit> {
+    let info = wire.tus_options(16)?;
+    print(int_text(wire.reply_status(info)));
+    let label = wire.tus_encode([("name",b"notes")])?;
+    let head = "POST /files HTTP/1.1\r\nHost: lab\r\nTus-Resumable: 1.0.0\r\n";
+    let fields = "Upload-Length: 5\r\nUpload-Metadata: "+label+"\r\n\r\n";
+    let req = wire.parse(encoding.bytes(head+fields),16)?;
+    let ok(method) = wire.tus_method(req) else { return err("version"); };
+    print(method);
+    let ok(item) = wire.tus_create(req,16) else { return err("invalid creation"); };
+    let pairs = wire.tus_metadata(item.metadata)?;
+    let (_,data) = pairs[0];
+    print(encoding.text(data)?);
+    print(int_text(wire.reply_status(wire.tus_created("/files/id")?)));
+    let errors = wire.Rejections(|_,code| wire.tus_error(code));
+    let reject = errors.respond;
+    print(int_text(wire.reply_status(reject(req,412)?)));
+    ok(())
+}

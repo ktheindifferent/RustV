@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>stdlib/sdl/src/frect.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../../site.css">
+<link rel="stylesheet" href="../../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../../index.html">Contents</a><a href="../../../../reference.html">API</a>
+<a href="../../../../../index.html#source/stdlib/sdl/src/frect.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../../sdl.html#follow-a-pointer-through-the-renderer">← RustV-SDL</a></div><h1 class="read-file">stdlib/sdl/src/frect.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// RustV-SDL, an independent port based on SDL 3.4.14.</span>
+<span class="tok-comment">// Original SDL copyright (C) 1997-2026 Sam Lantinga &lt;slouken@libsdl.org&gt;.</span>
+<span class="tok-comment">// SPDX-License-Identifier: Zlib</span>
+<span class="tok-comment">// See ../LICENSE.txt.</span>
+
+<span class="tok-keyword">use</span> native;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> math;
+
+<span class="tok-comment">// SDL&#39;s continuous coordinates include both endpoints. A point with zero</span>
+<span class="tok-comment">// extent remains a valid floating-point rectangle.</span>
+<span class="tok-keyword">copy</span> <span class="tok-keyword">struct</span> <span class="tok-type">SdlFRect</span>(<span class="tok-type">f32</span> x, <span class="tok-type">f32</span> y, <span class="tok-type">f32</span> w, <span class="tok-type">f32</span> h);
+<span class="tok-keyword">copy</span> <span class="tok-keyword">struct</span> <span class="tok-type">SdlFBounds</span>(<span class="tok-type">bool</span> found, <span class="tok-type">SdlFRect</span> value);
+<span class="tok-keyword">copy</span> <span class="tok-keyword">struct</span> <span class="tok-type">SdlFLine</span>(<span class="tok-type">bool</span> hit, <span class="tok-type">f32</span> x1, <span class="tok-type">f32</span> y1, <span class="tok-type">f32</span> x2, <span class="tok-type">f32</span> y2);
+
+<span class="tok-comment">// Choose the lower floating-point endpoint.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">low_f</span>(<span class="tok-type">f32</span> a, <span class="tok-type">f32</span> b) -&gt; <span class="tok-type">f32</span> { <span class="tok-keyword">return</span> <span class="tok-keyword">if</span> b &lt; a { b } <span class="tok-keyword">else</span> { a }; }
+<span class="tok-comment">// Choose the higher floating-point endpoint.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">high_f</span>(<span class="tok-type">f32</span> a, <span class="tok-type">f32</span> b) -&gt; <span class="tok-type">f32</span> { <span class="tok-keyword">return</span> <span class="tok-keyword">if</span> b &gt; a { b } <span class="tok-keyword">else</span> { a }; }
+<span class="tok-comment">// Recognize a negative width or height, allowing zero-length edges.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">empty_f</span>(<span class="tok-type">SdlFRect</span> r) -&gt; <span class="tok-type">bool</span> { <span class="tok-keyword">return</span> r.w &lt; <span class="tok-number">0.0</span> || r.h &lt; <span class="tok-number">0.0</span>; }
+
+<span class="tok-comment">// Check the coordinate and size thresholds used by floating rectangle arithmetic.</span>
+export <span class="tok-keyword">fn</span> <span class="tok-method">sdl_frect_safe</span>(<span class="tok-type">SdlFRect</span> r) -&gt; <span class="tok-type">bool</span> {
+    <span class="tok-keyword">return</span> !(r.x &lt;= -<span class="tok-number">1073741824.0</span> || r.x &gt;= <span class="tok-number">1073741824.0</span> ||
+             r.y &lt;= -<span class="tok-number">1073741824.0</span> || r.y &gt;= <span class="tok-number">1073741824.0</span> ||
+             r.w &gt;= <span class="tok-number">1073741824.0</span> || r.h &gt;= <span class="tok-number">1073741824.0</span>);
+}
+
+<span class="tok-comment">// Compute the common floating rectangle and whether its extents are valid.</span>
+export <span class="tok-keyword">fn</span> <span class="tok-method">sdl_frect_intersection</span>(<span class="tok-type">SdlFRect</span> a, <span class="tok-type">SdlFRect</span> b) -&gt; <span class="tok-type">SdlFBounds</span> {
+    <span class="tok-keyword">let</span> x = <span class="tok-method">high_f</span>(a.x, b.x);
+    <span class="tok-keyword">let</span> y = <span class="tok-method">high_f</span>(a.y, b.y);
+    <span class="tok-keyword">let</span> w = <span class="tok-method">low_f</span>(a.x + a.w, b.x + b.w) - x;
+    <span class="tok-keyword">let</span> h = <span class="tok-method">low_f</span>(a.y + a.h, b.y + b.h) - y;
+    <span class="tok-keyword">let</span> r = <span class="tok-type">SdlFRect</span>(x, y, w, h);
+    <span class="tok-keyword">return</span> <span class="tok-type">SdlFBounds</span>(!<span class="tok-method">empty_f</span>(r), r);
+}
+
+<span class="tok-comment">// Test for a floating intersection including touching edges.</span>
+export <span class="tok-keyword">fn</span> <span class="tok-method">sdl_frect_overlaps</span>(<span class="tok-type">SdlFRect</span> a, <span class="tok-type">SdlFRect</span> b) -&gt; <span class="tok-type">bool</span> {
+    <span class="tok-keyword">return</span> <span class="tok-method">sdl_frect_intersection</span>(a, b).found;
+}
+
+<span class="tok-comment">// Enclose both nonempty floating rectangles.</span>
+export <span class="tok-keyword">fn</span> <span class="tok-method">sdl_frect_union</span>(<span class="tok-type">SdlFRect</span> a, <span class="tok-type">SdlFRect</span> b) -&gt; <span class="tok-type">SdlFRect</span> {
+    <span class="tok-keyword">if</span> <span class="tok-method">empty_f</span>(a) {
+        <span class="tok-keyword">if</span> <span class="tok-method">empty_f</span>(b) { <span class="tok-keyword">return</span> <span class="tok-type">SdlFRect</span>(<span class="tok-number">0.0</span>, <span class="tok-number">0.0</span>, <span class="tok-number">0.0</span>, <span class="tok-number">0.0</span>); }
+        <span class="tok-keyword">return</span> b;
+    }
+    <span class="tok-keyword">if</span> <span class="tok-method">empty_f</span>(b) { <span class="tok-keyword">return</span> a; }
+    <span class="tok-keyword">let</span> x = <span class="tok-method">low_f</span>(a.x, b.x);
+    <span class="tok-keyword">let</span> y = <span class="tok-method">low_f</span>(a.y, b.y);
+    <span class="tok-keyword">return</span> <span class="tok-type">SdlFRect</span>(x, y, <span class="tok-method">high_f</span>(a.x + a.w, b.x + b.w) - x,
+                          <span class="tok-method">high_f</span>(a.y + a.h, b.y + b.h) - y);
+}
+
+<span class="tok-comment">// Bound the floating points admitted by the optional clip.</span>
+export <span class="tok-keyword">fn</span> <span class="tok-method">sdl_frect_points</span>(native.<span class="tok-type">View</span> points, <span class="tok-type">bool</span> clipped, <span class="tok-type">SdlFRect</span> clip, <span class="tok-type">bool</span> measure) -&gt; <span class="tok-type">SdlFBounds</span> {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> found = <span class="tok-number">false</span>;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> left = <span class="tok-number">0.0</span>;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> top = <span class="tok-number">0.0</span>;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> right = <span class="tok-number">0.0</span>;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> bottom = <span class="tok-number">0.0</span>;
+    <span class="tok-keyword">let</span> blank = <span class="tok-type">SdlFRect</span>(<span class="tok-number">0.0</span>, <span class="tok-number">0.0</span>, <span class="tok-number">0.0</span>, <span class="tok-number">0.0</span>);
+    <span class="tok-keyword">if</span> clipped &amp;&amp; <span class="tok-method">empty_f</span>(clip) { <span class="tok-keyword">return</span> <span class="tok-type">SdlFBounds</span>(<span class="tok-number">false</span>, blank); }
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..native.<span class="tok-method">length</span>(points) / <span class="tok-number">8</span> {
+        <span class="tok-keyword">let</span> x = native.<a class="code-ref" href="../../../../module-native.html#native.f32" title="Interpret four bytes as a single-precision floating-point value using host byte order."><span class="tok-type">f32</span></a>(points, i * <span class="tok-number">8</span>);
+        <span class="tok-keyword">let</span> y = native.<a class="code-ref" href="../../../../module-native.html#native.f32" title="Interpret four bytes as a single-precision floating-point value using host byte order." tabindex="-1"><span class="tok-type">f32</span></a>(points, i * <span class="tok-number">8</span> + <span class="tok-number">4</span>);
+        <span class="tok-keyword">if</span> clipped &amp;&amp; (x &lt; clip.x || x &gt; clip.x + clip.w ||
+                       y &lt; clip.y || y &gt; clip.y + clip.h) { <span class="tok-keyword">continue</span>; }
+        <span class="tok-keyword">if</span> !measure { <span class="tok-keyword">return</span> <span class="tok-type">SdlFBounds</span>(<span class="tok-number">true</span>, blank); }
+        <span class="tok-keyword">if</span> !found {
+            left = x;
+            right = x;
+            top = y;
+            bottom = y;
+            found = <span class="tok-number">true</span>;
+        } <span class="tok-keyword">else</span> {
+            left = <span class="tok-method">low_f</span>(left, x);
+            right = <span class="tok-method">high_f</span>(right, x);
+            top = <span class="tok-method">low_f</span>(top, y);
+            bottom = <span class="tok-method">high_f</span>(bottom, y);
+        }
+    }
+    <span class="tok-keyword">return</span> <span class="tok-type">SdlFBounds</span>(found, <span class="tok-type">SdlFRect</span>(left, top, right - left, bottom - top));
+}
+
+<span class="tok-comment">// Classify an endpoint by the sides of the rectangle it lies beyond.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">sides_f</span>(<span class="tok-type">SdlFRect</span> r, <span class="tok-type">f32</span> x, <span class="tok-type">f32</span> y) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">let</span> vert = <span class="tok-keyword">if</span> y &lt; r.y { <span class="tok-number">2</span> } <span class="tok-keyword">else</span> { <span class="tok-keyword">if</span> y &gt; r.y + r.h { <span class="tok-number">1</span> } <span class="tok-keyword">else</span> { <span class="tok-number">0</span> } };
+    <span class="tok-keyword">let</span> horiz = <span class="tok-keyword">if</span> x &lt; r.x { <span class="tok-number">4</span> } <span class="tok-keyword">else</span> { <span class="tok-keyword">if</span> x &gt; r.x + r.w { <span class="tok-number">8</span> } <span class="tok-keyword">else</span> { <span class="tok-number">0</span> } };
+    <span class="tok-keyword">return</span> vert | horiz;
+}
+
+<span class="tok-comment">// Clamp a floating coordinate to its allowed interval.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">bound_f</span>(<span class="tok-type">f32</span> x, <span class="tok-type">f32</span> lo, <span class="tok-type">f32</span> hi) -&gt; <span class="tok-type">f32</span> {
+    <span class="tok-keyword">return</span> <span class="tok-keyword">if</span> x &lt; lo { lo } <span class="tok-keyword">else</span> { <span class="tok-keyword">if</span> x &gt; hi { hi } <span class="tok-keyword">else</span> { x } };
+}
+
+<span class="tok-comment">// Differences round to single precision before the double precision</span>
+<span class="tok-comment">// multiply, divide and add. This order is visible at fractional edges.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">interpolate_f</span>(<span class="tok-type">f32</span> origin, <span class="tok-type">f32</span> delta, <span class="tok-type">f32</span> part, <span class="tok-type">f32</span> distance) -&gt; <span class="tok-type">f32</span> {
+    <span class="tok-keyword">return</span> math.<a class="code-ref" href="../../../../module-math.html#math.narrow" title="Convert a double to single precision."><span class="tok-method">narrow</span></a>(math.<a class="code-ref" href="../../../../module-math.html#math.widen" title="Convert an f32 to f64."><span class="tok-method">widen</span></a>(origin) + math.<a class="code-ref" href="../../../../module-math.html#math.widen" title="Convert an f32 to f64." tabindex="-1"><span class="tok-method">widen</span></a>(delta) * math.<a class="code-ref" href="../../../../module-math.html#math.widen" title="Convert an f32 to f64." tabindex="-1"><span class="tok-method">widen</span></a>(part) / math.<a class="code-ref" href="../../../../module-math.html#math.widen" title="Convert an f32 to f64." tabindex="-1"><span class="tok-method">widen</span></a>(distance));
+}
+
+<span class="tok-comment">// Clip a floating line segment and report its resulting endpoints.</span>
+export <span class="tok-keyword">fn</span> <span class="tok-method">sdl_frect_line</span>(<span class="tok-type">SdlFRect</span> r, <span class="tok-type">f32</span> ax, <span class="tok-type">f32</span> ay, <span class="tok-type">f32</span> bx, <span class="tok-type">f32</span> by) -&gt; <span class="tok-type">SdlFLine</span> {
+    <span class="tok-keyword">let</span> miss = <span class="tok-type">SdlFLine</span>(<span class="tok-number">false</span>, ax, ay, bx, by);
+    <span class="tok-keyword">if</span> <span class="tok-method">empty_f</span>(r) { <span class="tok-keyword">return</span> miss; }
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> x1 = ax;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> y1 = ay;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> x2 = bx;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> y2 = by;
+    <span class="tok-keyword">for</span> pass <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">9</span> {
+        <span class="tok-keyword">let</span> a = <span class="tok-method">sides_f</span>(r, x1, y1);
+        <span class="tok-keyword">let</span> b = <span class="tok-method">sides_f</span>(r, x2, y2);
+        <span class="tok-keyword">if</span> (a | b) == <span class="tok-number">0</span> { <span class="tok-keyword">return</span> <span class="tok-type">SdlFLine</span>(<span class="tok-number">true</span>, x1, y1, x2, y2); }
+        <span class="tok-keyword">if</span> (a &amp; b) != <span class="tok-number">0</span> { <span class="tok-keyword">return</span> miss; }
+        <span class="tok-keyword">if</span> pass == <span class="tok-number">0</span> &amp;&amp; y1 == y2 {
+            <span class="tok-keyword">return</span> <span class="tok-type">SdlFLine</span>(<span class="tok-number">true</span>, <span class="tok-method">bound_f</span>(x1, r.x, r.x + r.w), y1, <span class="tok-method">bound_f</span>(x2, r.x, r.x + r.w), y2);
+        }
+        <span class="tok-keyword">if</span> pass == <span class="tok-number">0</span> &amp;&amp; x1 == x2 {
+            <span class="tok-keyword">return</span> <span class="tok-type">SdlFLine</span>(<span class="tok-number">true</span>, x1, <span class="tok-method">bound_f</span>(y1, r.y, r.y + r.h), x2, <span class="tok-method">bound_f</span>(y2, r.y, r.y + r.h));
+        }
+        <span class="tok-keyword">let</span> side = <span class="tok-keyword">if</span> a != <span class="tok-number">0</span> { a } <span class="tok-keyword">else</span> { b };
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> x = <span class="tok-number">0.0</span>;
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> y = <span class="tok-number">0.0</span>;
+        <span class="tok-keyword">if</span> (side &amp; <span class="tok-number">3</span>) != <span class="tok-number">0</span> {
+            <span class="tok-keyword">if</span> y1 == y2 { <span class="tok-keyword">return</span> miss; }
+            y = <span class="tok-keyword">if</span> (side &amp; <span class="tok-number">2</span>) != <span class="tok-number">0</span> { r.y } <span class="tok-keyword">else</span> { r.y + r.h };
+            x = <span class="tok-method">interpolate_f</span>(x1, x2 - x1, y - y1, y2 - y1);
+        } <span class="tok-keyword">else</span> {
+            <span class="tok-keyword">if</span> x1 == x2 { <span class="tok-keyword">return</span> miss; }
+            x = <span class="tok-keyword">if</span> (side &amp; <span class="tok-number">4</span>) != <span class="tok-number">0</span> { r.x } <span class="tok-keyword">else</span> { r.x + r.w };
+            y = <span class="tok-method">interpolate_f</span>(y1, y2 - y1, x - x1, x2 - x1);
+        }
+        <span class="tok-keyword">if</span> a != <span class="tok-number">0</span> {
+            x1 = x;
+            y1 = y;
+        } <span class="tok-keyword">else</span> {
+            x2 = x;
+            y2 = y;
+        }
+    }
+    <span class="tok-keyword">return</span> miss;
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../../index.html">Contents</a>
+<a href="../../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

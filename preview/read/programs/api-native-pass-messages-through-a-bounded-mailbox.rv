@@ -1,0 +1,15 @@
+use native;
+
+export fn forward(native.Buffer box) -> bool {
+    let some(size) = native.mailbox_bytes(2, 8) else { return false; };
+    if native.capacity(box) < size || !native.mailbox_init(box, 2, 8, 7) ||
+        !native.mailbox_send(box, 19, b"frame") { return false; }
+    let view = native.view(box);
+    let some(head) = native.mailbox_peek(view, 0) else { return false; };
+    if !native.mailbox_send(box, 20, native.mailbox_data(view, head)) ||
+        !native.mailbox_release(box, head) { return false; }
+    let some(next) = native.mailbox_peek(view, 0) else { return false; };
+    let some(stats) = native.mailbox_stats(view) else { return false; };
+    return stats.count == 1 && next.tag == 20 && next.sequence == 2 &&
+        native.equal(native.mailbox_data(view, next), b"frame");
+}

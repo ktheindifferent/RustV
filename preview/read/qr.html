@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>QR codes and images · RustV 0.1.0-dev</title>
+<link rel="icon" href="../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../site.css">
+<link rel="stylesheet" href="../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="index.html" class="brand" aria-label="RustV reading view home"><img src="../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="index.html">Contents</a><a href="reference.html">API</a>
+<a href="../index.html#guide/qr" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow">Build / QR codes and images</div><h1 id="qr-codes-and-images">QR codes and images</h1><details class="chapter-menu"><summary>On this page</summary><nav><a href="#make-a-scannable-image" class="depth-2">Make a scannable image</a><a href="#read-one-or-more-symbols" class="depth-2">Read one or more symbols</a><a href="#decode-transform-and-export" class="depth-2">Decode, transform and export</a><a href="#check-a-symbol-after-drawing" class="depth-2">Check a symbol after drawing</a></nav></details>
+<p>Use <code>std qr</code> for QR symbols and <code>std raster</code> for still-image conversion. Both modules use RustV's immutable <code>image</code>. Pass the same image to <a href="lantern.html">LanternEngine</a>, a file encoder, a scanner, or another task. These operations run on the native SDK. They do not require an open window.</p>
+<h2 id="make-a-scannable-image">Make a scannable image</h2>
+<pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-keyword">use</span> <span class="tok-keyword">std</span> encoding;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> io;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> qr;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> raster;
+
+<span class="tok-keyword">fn</span> <span class="tok-method">main</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> code = qr.<a class="code-ref" href="module-qr.html#qr.encode" title="Encode bytes at correction level low, medium, quartile or high."><span class="tok-method">encode</span></a>(encoding.<a class="code-ref" href="module-encoding.html#encoding.bytes" title="Encode a text value as a UTF-8 byte buffer."><span class="tok-type">bytes</span></a>(<span class="tok-string">&quot;Welcome to RustV&quot;</span>), <span class="tok-string">&quot;medium&quot;</span>)?;
+    <span class="tok-keyword">let</span> picture = qr.<a class="code-ref" href="module-qr.html#qr.image" title="Render a square RGBA image with margin modules on each side and scale pixels per module."><span class="tok-type">image</span></a>(code, <span class="tok-number">4</span>, <span class="tok-number">8</span>, <span class="tok-number">false</span>)?;
+    <span class="tok-keyword">let</span> png = raster.<a class="code-ref" href="module-raster.html#raster.encode" title="PNG output stores 8-bit RGBA channels."><span class="tok-method">encode</span></a>(picture, <span class="tok-string">&quot;png&quot;</span>)?;
+    <span class="tok-keyword">return</span> io.<a class="code-ref" href="module-io.html#io.write_bytes" title="Send the exact bytes to standard output and flush."><span class="tok-method">write_bytes</span></a>(png);
+}
+</code></pre>
+<p>Save this as <code>hello.rv</code>, compile it with <code>rustv1 build hello.rv -o hello</code> and run <code>./hello &gt; hello.png</code>. For a text terminal, replace the last three lines of the function with <code>return io.write_line(qr.unicode(code, 4, false)?);</code>. The default terminal palette assumes a dark background.</p>
+<p><a href="module-qr.html#qr.encode"><code>qr.encode(data, level)?</code></a> accepts bytes and returns a <a href="api-types.html#qrcode"><code>qr.Code</code></a>. Use <a href="module-encoding.html#encoding.bytes"><code>encoding.bytes</code></a> for UTF-8 or pass binary data directly. The correction levels in increasing order are <code>low</code>, <code>medium</code>, <code>quartile</code> and <code>high</code>. Their single-letter forms <code>L</code>, <code>M</code>, <code>Q</code> and <code>H</code> work in either case. A higher level leaves less room for data in a symbol of a given size. If the payload is too large, encoding returns an error.</p>
+<div class="table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Call</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="module-qr.html#qr.size"><code>qr.size(code)</code></a></td>
+<td>Number of modules in a row, before any border.</td>
+</tr>
+<tr>
+<td><a href="module-qr.html#qr.version"><code>qr.version(code)</code></a></td>
+<td>Symbol version from 1 through 40.</td>
+</tr>
+<tr>
+<td><a href="module-qr.html#qr.level"><code>qr.level(code)</code></a></td>
+<td>Full, lowercase correction level.</td>
+</tr>
+<tr>
+<td><a href="module-qr.html#qr.dark"><code>qr.dark(code, column, row)</code></a></td>
+<td><a href="module-core.html#some"><code>some(true)</code></a> for a filled square, <a href="module-core.html#some"><code>some(false)</code></a> for an unfilled one, or <a href="module-core.html#none"><code>none()</code></a> outside the symbol.</td>
+</tr>
+<tr>
+<td><a href="module-qr.html#qr.image"><code>qr.image(code, margin, scale, invert)?</code></a></td>
+<td>An RGBA texture. Each module occupies <code>scale</code> pixels per side.</td>
+</tr>
+<tr>
+<td><a href="module-qr.html#qr.svg"><code>qr.svg(code, margin, invert)?</code></a></td>
+<td>An SVG string with a nominal scale of eight pixels per module.</td>
+</tr>
+<tr>
+<td><a href="module-qr.html#qr.unicode"><code>qr.unicode(code, margin, invert)?</code></a></td>
+<td>A multiline string using one terminal cell for two vertical modules.</td>
+</tr>
+</tbody>
+</table></div>
+<p>The margin is in modules on each side. A quiet border of four modules and a positive integer scale make a useful starting point. A raster's side length is <code>(qr.size(code) + 2 * margin) * scale</code>. Rendering checks the arithmetic and rejects zero scale or an oversized layout before allocating pixels. <code>invert</code> swaps the light and dark colors.</p>
+<h2 id="read-one-or-more-symbols">Read one or more symbols</h2>
+<pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-keyword">use</span> <span class="tok-keyword">std</span> io;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> qr;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> raster;
+
+<span class="tok-keyword">fn</span> <span class="tok-method">main</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> raw = io.<a class="code-ref" href="module-io.html#io.read_all" title="Read the remaining bytes and fail if they exceed limit."><span class="tok-method">read_all</span></a>(io.<a class="code-ref" href="module-io.html#io.stdin" title="Get a reader for the process-wide standard input buffer."><span class="tok-method">stdin</span></a>(), <span class="tok-number">16_777_216</span>)?;
+    <span class="tok-keyword">let</span> picture = raster.<a class="code-ref" href="module-raster.html#raster.decode" title="Detect a bitmap format from its header and decode a still RGBA image."><span class="tok-method">decode</span></a>(raw)?;
+    <span class="tok-keyword">for</span> message <span class="tok-keyword">in</span> qr.<a class="code-ref" href="module-qr.html#qr.read" title="Scan an image for QR symbols and decode each payload as UTF-8."><span class="tok-method">read</span></a>(picture)? {
+        io.<a class="code-ref" href="module-io.html#io.write_line" title="Write text followed by LF and flush standard output."><span class="tok-method">write_line</span></a>(message)?;
+    }
+    <span class="tok-keyword">return</span> <a class="code-ref" href="module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>(());
+}
+</code></pre>
+<p>Run the reader with <code>./reader &lt; hello.png</code>. A blank picture gives an empty list. A detected symbol with unreadable data produces an error. <a href="module-qr.html#qr.read"><code>qr.read</code></a> expects UTF-8. Use <a href="module-qr.html#qr.read_bytes"><code>qr.read_bytes(picture)?</code></a> for arbitrary payloads, which returns <code>list&lt;bytes&gt;</code>. For a light-on-dark source, try <a href="module-qr.html#qr.read"><code>qr.read(raster.invert(picture)?)?</code></a>.</p>
+<p>The reader can handle tilted, rotated and mirrored symbols. For a photo,
+keep the three corner markers in view. If the reader misses a small
+symbol, try the original image at full resolution before resizing it.</p>
+<h2 id="decode-transform-and-export">Decode, transform and export</h2>
+<p><a href="module-raster.html#raster.decode"><code>raster.decode(data)?</code></a> guesses a bitmap format from its header. <a href="module-raster.html#raster.decode_as"><code>raster.decode_as(data, &quot;tga&quot;)?</code></a> supplies a known format. Pass an extension without a leading dot. <a href="module-raster.html#raster.encode"><code>raster.encode(picture, &quot;png&quot;)?</code></a> returns bytes suitable for <a href="cli.html#stream-bytes">staged file writes</a>. The browser supports PNG, <a href="sdl.html#keep-a-transparent-bitmap">BMP</a> and QOI. On desktop, PNG, JPEG, BMP, GIF, TIFF, TGA, WebP and QOI are among the supported still-image formats. JPEG discards alpha and may change pixel values. The GIF decoder reads a single frame.</p>
+<p><a href="module-raster.html#raster.decode_svg"><code>raster.decode_svg(data)?</code></a> accepts SVG and gzip-compressed SVGZ. It draws the document to RGBA at its intrinsic size. Vector shapes work without system fonts on native, web and playground targets. See <a href="module-raster.html#topic-rasterize-a-vector-drawing">SVG drawing support and limits</a>. External and embedded image references are disabled. The decoder accepts up to 8 MiB of expanded SVG markup. For predictable rendering, use paths for labels or draw them as Lantern text after rasterization.</p>
+<div class="table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Transformation</th>
+<th>Behavior</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="module-raster.html#raster.crop"><code>raster.crop(picture, x, y, w, h)?</code></a></td>
+<td>Copy a rectangle wholly inside the source, starting at the upper left.</td>
+</tr>
+<tr>
+<td><a href="module-raster.html#raster.resize"><code>raster.resize(picture, w, h, filter)?</code></a></td>
+<td>Choose exact dimensions with <code>nearest</code>, <code>triangle</code>, <code>catmull-rom</code>, <code>gaussian</code> or <code>lanczos3</code>. Use <code>nearest</code> for hard pixel edges.</td>
+</tr>
+<tr>
+<td><a href="module-raster.html#raster.thumbnail"><code>raster.thumbnail(picture, w, h)?</code></a></td>
+<td>Fit within a bounding box, keeping proportions and avoiding enlargement.</td>
+</tr>
+<tr>
+<td><a href="module-raster.html#raster.rotate"><code>raster.rotate(picture, degrees)?</code></a></td>
+<td>Rotate clockwise in multiples of 90 degrees.</td>
+</tr>
+<tr>
+<td><a href="module-raster.html#raster.flip"><code>raster.flip(picture, horizontal)?</code></a></td>
+<td>Reflect left to right when true, top to bottom when false.</td>
+</tr>
+<tr>
+<td><a href="module-raster.html#raster.invert"><code>raster.invert(picture)?</code></a></td>
+<td>Invert RGB and keep alpha unchanged.</td>
+</tr>
+</tbody>
+</table></div>
+<p>The original pixels remain available after a transformation. Each image side must lie between 1 and 16,384 with a maximum area of 67,108,864 pixels. Individual codecs also have limits. Bound file reads using <a href="module-io.html#io.read_all"><code>io.read_all</code></a> to avoid accepting an unlimited compressed input.</p>
+<h2 id="check-a-symbol-after-drawing">Check a symbol after drawing</h2>
+<p>A <a href="lantern.html">Lantern frame</a> can include a QR symbol beside a title or
+illustration. Keep the four-module margin clear. Pass the finished image to
+<a href="module-qr.html#qr.read"><code>qr.read</code></a> and compare the decoded text with the original message before
+exporting it. For the example above, the result should be a one-element
+list containing <code>&quot;Welcome to RustV&quot;</code>.</p>
+<p>Try a second check with <a href="module-raster.html#raster.rotate"><code>raster.rotate(picture, 90)?</code></a>. A quarter turn
+preserves square modules, so the rotated code should carry the same text.</p>
+<p>The <a href="sources/tests/programs/formats/qr.rv.html">native checks</a> include multi-byte text, binary payloads, rejected input, exact SVG and raster comparisons, rotations, straight alpha and checked command-line ranges.</p>
+<nav class="pager" aria-label="Chapters"><a rel="prev" href="color.html">← Color and palettes</a><a rel="next" href="lantern.html">LanternEngine →</a></nav></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="index.html">Contents</a>
+<a href="../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

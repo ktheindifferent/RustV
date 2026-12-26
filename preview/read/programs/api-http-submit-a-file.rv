@@ -1,0 +1,29 @@
+use std http;
+use std multipart as mp;
+use std bytes;
+use std task;
+
+fn view(http.Request request) -> result<http.Reply> {
+    let ok(parts) = http.upload(request,2,1024) else { return http.plain(400,"Bad form"); };
+    let files = mp.files(parts,"data");
+    if list_len(files) != 1 { return http.plain(422,"Select one file"); }
+    let size = bytes.len(files[0].data);
+    http.plain(200,f"{size} bytes")
+}
+
+fn serve(http.Listener listener) -> result<unit> {
+    http.serve(listener,1,view)
+}
+
+fn main() -> result<unit> {
+    let server = http.listen("127.0.0.1:0",4096)?;
+    let jobs: task.Group<result<unit>> = task.group();
+    task.submit(jobs,server,serve);
+    let client = http.client(1,5000)?;
+    let post = http.request("POST","http://" + server.address + "/")?;
+    let file = mp.file("data","pixel.bin","application/octet-stream",hex"ff0000");
+    let call = http.multipart_body(post,"pixel-123",[file])?;
+    print(http.send(client,call,1024)?.body);
+    if let some(done) = task.next(jobs)? { done?; }
+    ok(())
+}

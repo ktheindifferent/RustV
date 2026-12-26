@@ -1,0 +1,18 @@
+use std bytes;
+use std db;
+use std mysql;
+
+fn main() -> result<unit> {
+    let cmd = db.statement("SELECT ?", [some("42")])?;
+    let prepare = mysql.prepare_packet(cmd)?;
+    let bind = mysql.execute_packet(7, cmd.values)?;
+    if bytes.index(prepare, 4) != 22 || bytes.index(bind, 4) != 23 {
+        return err("unexpected command");
+    }
+    let meta = hex"036465660000000176000c2d000b000000032000000000";
+    let field = mysql.column(meta)?;
+    if field != mysql.Column("v", 3, true) { return err("unexpected metadata"); }
+    let row = mysql.data_row(hex"00002a000000", [field])?;
+    print(field.name + " = " + option_unwrap_or(row[0], "NULL"));
+    ok(())
+}

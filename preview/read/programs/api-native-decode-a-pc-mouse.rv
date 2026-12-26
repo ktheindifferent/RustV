@@ -1,0 +1,41 @@
+use native;
+
+fn start_pointer(native.Buffer work, native.Surface screen) -> bool {
+    if !native.mouse_init(work,0,screen.width,screen.height) { return false; }
+    // Restore a previously selected position.
+    if !native.mouse_place(work,native.Point(40,32)) { return false; }
+    let some(p) = native.mouse_pointer(native.view(work)) else { return false; };
+    p.x == 40 && p.y == 32 && p.buttons == 0
+}
+
+fn left_press(native.Canvas canvas, native.MouseEvent event) -> option<native.Point> {
+    if event.cancelled || (event.pressed & 1) == 0 { return none(); }
+    native.canvas_pick(canvas,native.Point(event.after.x,event.after.y))
+}
+
+fn feed_pointer(native.Buffer work, native.Canvas canvas,
+    int byte, bool lost) -> option<native.Point> {
+    if lost {
+        native.mouse_cancel(work);
+        return none();
+    }
+    let event = native.mouse_step(work,byte)?;
+    left_press(canvas,event)
+}
+
+// A different driver can deliver the same event to the widget.
+fn tap(native.Canvas canvas, int x, int y) -> option<native.Point> {
+    let start = native.Pointer(x,y,0);
+    let end = native.Pointer(x,y,1);
+    left_press(canvas,native.MouseEvent(start,end,1,0,0,0,false,false,false))
+}
+
+export fn check_pointer(native.Buffer work) -> bool {
+    let some(screen) = native.surface(800,600,800,0) else { return false; };
+    let some(canvas) = native.canvas_fit(screen,400,300) else { return false; };
+    if !start_pointer(work,screen) { return false; }
+    if feed_pointer(work,canvas,0x09,false) != none() ||
+        feed_pointer(work,canvas,0x06,false) != none() { return false; }
+    let hit = feed_pointer(work,canvas,0x02,false);
+    hit == some(native.Point(23,15)) && hit == tap(canvas,46,30)
+}

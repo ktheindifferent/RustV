@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>tests/contracts/kernel/sdl_graphics.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../../site.css">
+<link rel="stylesheet" href="../../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../../index.html">Contents</a><a href="../../../../reference.html">API</a>
+<a href="../../../../../index.html#source/tests/contracts/kernel/sdl_graphics.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../../contract-tests.html#check-sdl-inputs-and-wave-streams">← Run contract tests</a></div><h1 class="read-file">tests/contracts/kernel/sdl_graphics.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-keyword">use</span> native;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> math;
+
+
+<span class="tok-comment">// ABI order, with unit size in bytes for both plain pixels and BC blocks.</span>
+<span class="tok-comment">// The three ASTC families share one table of block dimensions.</span>
+export <span class="tok-keyword">fn</span> <span class="tok-method">test_kernel_sdl_texture_sizes</span>(<span class="tok-type">int</span> n, native.<span class="tok-type">View</span> data, native.<span class="tok-type">Buffer</span> out,
+    native.<span class="tok-type">Buffer</span> work, native.<span class="tok-type">Buffer</span> report) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">let</span> <span class="tok-type">bytes</span> = hex<span class="tok-string">&quot;000101020402040804020202040810100810101010010204020408020408040810040102040204080408100102040204080408100404081010100204040405&quot;</span>;
+    <span class="tok-keyword">let</span> a = hex<span class="tok-string">&quot;04050506060808080a0a0a0a0c0c&quot;</span>;
+    <span class="tok-keyword">let</span> b = hex<span class="tok-string">&quot;04040505060506080506080a0a0c&quot;</span>;
+    <span class="tok-keyword">let</span> x = <span class="tok-method">_draw</span>(n,<span class="tok-number">0</span>)%<span class="tok-number">8193</span>;
+    <span class="tok-keyword">let</span> y = <span class="tok-method">_draw</span>(n,<span class="tok-number">1</span>)%<span class="tok-number">8193</span>;
+    <span class="tok-keyword">let</span> layers = <span class="tok-method">_draw</span>(n,<span class="tok-number">2</span>)%<span class="tok-number">4</span>;
+    <span class="tok-keyword">for</span> f <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">106</span> {
+        <span class="tok-keyword">let</span> bc = (f &gt;= <span class="tok-number">13</span> &amp;&amp; f &lt;= <span class="tok-number">20</span>) || (f &gt;= <span class="tok-number">54</span> &amp;&amp; f &lt;= <span class="tok-number">57</span>);
+        <span class="tok-keyword">let</span> astc = f &gt;= <span class="tok-number">63</span> &amp;&amp; f &lt; <span class="tok-number">105</span>;
+        <span class="tok-keyword">let</span> <span class="tok-type">unit</span> = <span class="tok-keyword">if</span> astc { <span class="tok-number">16</span> } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> f &lt; <span class="tok-number">63</span> { native.<a class="code-ref" href="../../../../module-native.html#native.u8" title="Read a single unsigned byte as an int from 0 through 255."><span class="tok-method">u8</span></a>(<span class="tok-type">bytes</span>,f) } <span class="tok-keyword">else</span> { <span class="tok-number">0</span> };
+        <span class="tok-keyword">let</span> width = <span class="tok-keyword">if</span> astc { native.<a class="code-ref" href="../../../../module-native.html#native.u8" title="Read a single unsigned byte as an int from 0 through 255." tabindex="-1"><span class="tok-method">u8</span></a>(a,(f-<span class="tok-number">63</span>)%<span class="tok-number">14</span>) } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> bc { <span class="tok-number">4</span> } <span class="tok-keyword">else</span> { <span class="tok-number">1</span> };
+        <span class="tok-keyword">let</span> height = <span class="tok-keyword">if</span> astc { native.<a class="code-ref" href="../../../../module-native.html#native.u8" title="Read a single unsigned byte as an int from 0 through 255." tabindex="-1"><span class="tok-method">u8</span></a>(b,(f-<span class="tok-number">63</span>)%<span class="tok-number">14</span>) } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> bc { <span class="tok-number">4</span> } <span class="tok-keyword">else</span> { <span class="tok-number">1</span> };
+        <span class="tok-keyword">let</span> columns = x/width + (<span class="tok-keyword">if</span> x%width == <span class="tok-number">0</span> { <span class="tok-number">0</span> } <span class="tok-keyword">else</span> { <span class="tok-number">1</span> });
+        <span class="tok-keyword">let</span> rows = y/height + (<span class="tok-keyword">if</span> y%height == <span class="tok-number">0</span> { <span class="tok-number">0</span> } <span class="tok-keyword">else</span> { <span class="tok-number">1</span> });
+        <span class="tok-keyword">let</span> size = columns*rows*<span class="tok-type">unit</span>*layers;
+        <span class="tok-keyword">let</span> storage = <span class="tok-keyword">if</span> (f &gt;= <span class="tok-number">2</span> &amp;&amp; f &lt;= <span class="tok-number">8</span>) || (f &gt;= <span class="tok-number">21</span> &amp;&amp; f &lt;= <span class="tok-number">51</span>) { <span class="tok-number">1</span> } <span class="tok-keyword">else</span> { <span class="tok-number">0</span> };
+        <span class="tok-keyword">if</span> <span class="tok-method">sdl_gpu_block_bytes</span>(f) != <span class="tok-type">unit</span> || <span class="tok-method">sdl_gpu_storage_write</span>(f) != storage ||
+            <span class="tok-method">sdl_gpu_texture_size</span>(f,x,y,layers) != size ||
+            <span class="tok-method">sdl_gpu_texture_size</span>(f,width+<span class="tok-number">1</span>,height+<span class="tok-number">1</span>,<span class="tok-number">1</span>) != <span class="tok-number">4</span>*<span class="tok-type">unit</span> {
+            <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report,b<span class="tok-string">&quot;compressed texture block rounding or ABI&quot;</span>);
+        }
+    }
+    <span class="tok-comment">// Texture queries use 32-bit SDL arithmetic. Allocation sizes have a</span>
+    <span class="tok-comment">// separate checked contract, including exactly UINT32_MAX bytes.</span>
+    <span class="tok-keyword">let</span> stride = n%<span class="tok-number">8192</span>+<span class="tok-number">1</span>;
+    <span class="tok-keyword">let</span> bound = <span class="tok-number">0xffffffff</span>/stride;
+    <span class="tok-keyword">if</span> <span class="tok-method">sdl_gpu_transfer_size</span>(stride,bound,<span class="tok-number">1</span>) != bound*stride ||
+        <span class="tok-method">sdl_gpu_transfer_size</span>(stride,bound+<span class="tok-number">1</span>,<span class="tok-number">1</span>) != <span class="tok-number">0</span> ||
+        <span class="tok-method">sdl_gpu_transfer_size</span>(bound+<span class="tok-number">1</span>,<span class="tok-number">1</span>,stride) != <span class="tok-number">0</span> ||
+        <span class="tok-method">sdl_gpu_transfer_size</span>(~<span class="tok-number">0</span>,<span class="tok-number">1</span>,~<span class="tok-number">0</span>) != <span class="tok-number">0</span> || <span class="tok-method">sdl_gpu_transfer_size</span>(x,y,<span class="tok-number">0</span>) != <span class="tok-number">0</span> ||
+        <span class="tok-method">sdl_gpu_transfer_size</span>(x,y,<span class="tok-number">4</span>) != x*y*<span class="tok-number">4</span> ||
+        <span class="tok-method">sdl_gpu_texture_size</span>(<span class="tok-number">13</span>,<span class="tok-number">0xffffffff</span>,<span class="tok-number">1</span>,<span class="tok-number">1</span>) != <span class="tok-number">0</span> ||
+        <span class="tok-method">sdl_gpu_texture_size</span>(<span class="tok-number">1</span>,<span class="tok-number">0x100000001</span>,~<span class="tok-number">0</span>,<span class="tok-number">1</span>) != <span class="tok-number">0xffffffff</span> ||
+        <span class="tok-method">sdl_gpu_block_bytes</span>(~<span class="tok-number">0</span>) != <span class="tok-number">0</span> || <span class="tok-method">sdl_gpu_storage_write</span>(~<span class="tok-number">0</span>) != <span class="tok-number">0</span> {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report,b<span class="tok-string">&quot;transfer overflow or texture truncation&quot;</span>);
+    }
+    <span class="tok-keyword">return</span> <span class="tok-number">0</span>;
+}
+
+export <span class="tok-keyword">fn</span> <span class="tok-method">test_kernel_sdl_rgb_layout</span>(<span class="tok-type">int</span> n, native.<span class="tok-type">View</span> data, native.<span class="tok-type">Buffer</span> out,
+    native.<span class="tok-type">Buffer</span> work, native.<span class="tok-type">Buffer</span> report) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">let</span> bits = native.<a class="code-ref" href="../../../../module-native.html#native.u8" title="Read a single unsigned byte as an int from 0 through 255." tabindex="-1"><span class="tok-method">u8</span></a>(hex<span class="tok-string">&quot;01020408101820&quot;</span>,n%<span class="tok-number">7</span>);
+    <span class="tok-keyword">let</span> <span class="tok-type">bytes</span> = (bits+<span class="tok-number">7</span>)/<span class="tok-number">8</span>;
+    <span class="tok-keyword">let</span> format = <span class="tok-number">0x10000000</span> | (bits&lt;&lt;<span class="tok-number">8</span>) | <span class="tok-type">bytes</span>;
+    <span class="tok-keyword">let</span> width = <span class="tok-method">_draw</span>(n,<span class="tok-number">0</span>)%<span class="tok-number">4096</span>;
+    <span class="tok-keyword">let</span> height = <span class="tok-method">_draw</span>(n,<span class="tok-number">1</span>)%<span class="tok-number">4096</span>;
+    <span class="tok-keyword">let</span> minimal = n%<span class="tok-number">2</span> == <span class="tok-number">0</span>;
+    <span class="tok-keyword">let</span> step = <span class="tok-keyword">if</span> minimal { <span class="tok-number">8</span> } <span class="tok-keyword">else</span> { <span class="tok-number">32</span> };
+    <span class="tok-keyword">let</span> pitch = ((width*bits+step-<span class="tok-number">1</span>)/step)*(step/<span class="tok-number">8</span>);
+    <span class="tok-keyword">let</span> size = pitch*height;
+    <span class="tok-keyword">let</span> layout = <span class="tok-method">sdl_rgb_layout</span>(format,width,height,minimal,~<span class="tok-number">0</span>);
+    <span class="tok-keyword">let</span> limit = <span class="tok-keyword">if</span> size == <span class="tok-number">0</span> { <span class="tok-number">0</span> } <span class="tok-keyword">else</span> { size-<span class="tok-number">1</span> };
+    <span class="tok-keyword">let</span> short = <span class="tok-method">sdl_rgb_layout</span>(format,width,height,minimal,limit);
+    <span class="tok-keyword">if</span> layout.error != <span class="tok-number">0</span> || layout.pitch != pitch || layout.size != size ||
+        (size &gt; <span class="tok-number">0</span> &amp;&amp; (short.error == <span class="tok-number">0</span> || short.size != <span class="tok-number">0</span> || short.pitch != <span class="tok-number">0</span>)) ||
+        <span class="tok-method">sdl_rgb_layout</span>(<span class="tok-number">0x16362004</span>,~<span class="tok-number">0</span>,<span class="tok-number">1</span>,<span class="tok-number">true</span>,~<span class="tok-number">0</span>).error != <span class="tok-number">1</span> ||
+        <span class="tok-method">sdl_rgb_layout</span>(<span class="tok-number">0x10000101</span>,~<span class="tok-number">0</span>,<span class="tok-number">1</span>,<span class="tok-number">true</span>,~<span class="tok-number">0</span>).error != <span class="tok-number">2</span> ||
+        <span class="tok-method">sdl_rgb_layout</span>(<span class="tok-number">0x10000801</span>,~<span class="tok-number">0</span>,<span class="tok-number">1</span>,<span class="tok-number">false</span>,~<span class="tok-number">0</span>).error != <span class="tok-number">2</span> ||
+        <span class="tok-method">sdl_rgb_layout</span>(<span class="tok-number">0x16362004</span>,<span class="tok-number">1</span>,~<span class="tok-number">0</span>,<span class="tok-number">true</span>,~<span class="tok-number">0</span>).error != <span class="tok-number">3</span> ||
+        <span class="tok-method">sdl_rgb_layout</span>(<span class="tok-number">0x32595559</span>,<span class="tok-number">1</span>,<span class="tok-number">1</span>,<span class="tok-number">true</span>,~<span class="tok-number">0</span>).error != <span class="tok-number">4</span> {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report,b<span class="tok-string">&quot;RGB alignment, checked products or error fields&quot;</span>);
+    }
+    <span class="tok-keyword">return</span> <span class="tok-number">0</span>;
+}
+
+export <span class="tok-keyword">fn</span> <span class="tok-method">test_kernel_sdl_gles_formats</span>(<span class="tok-type">int</span> n, native.<span class="tok-type">View</span> data, native.<span class="tok-type">Buffer</span> out,
+    native.<span class="tok-type">Buffer</span> work, native.<span class="tok-type">Buffer</span> report) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">let</span> factors = hex<span class="tok-string">&quot;000500000100000301030203030306030703040305030005&quot;</span>;
+    <span class="tok-keyword">let</span> equations = hex<span class="tok-string">&quot;000506800a800b80078008800005&quot;</span>;
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">12</span> {
+        <span class="tok-keyword">if</span> <span class="tok-method">sdl_gles_factor</span>(i) != <span class="tok-method">fixture_le16</span>(factors,<span class="tok-number">2</span>*i) ||
+            (i &lt; <span class="tok-number">7</span> &amp;&amp; <span class="tok-method">sdl_gles_equation</span>(i) != <span class="tok-method">fixture_le16</span>(equations,<span class="tok-number">2</span>*i)) {
+            <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report,b<span class="tok-string">&quot;blend factors or equations&quot;</span>);
+        }
+    }
+    <span class="tok-keyword">let</span> formats = hex<span class="tok-string">&quot;0000000004203616042076160418161604185616&quot;</span>;
+    <span class="tok-keyword">let</span> expected = hex<span class="tok-string">&quot;0403040304030403040305060403040605060403&quot;</span>;
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">1</span>..<span class="tok-number">5</span> {
+        <span class="tok-keyword">for</span> j <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">5</span> {
+            <span class="tok-keyword">if</span> <span class="tok-method">sdl_gles_source</span>(<span class="tok-method">fixture_le32</span>(formats,i*<span class="tok-number">4</span>),<span class="tok-method">fixture_le32</span>(formats,j*<span class="tok-number">4</span>)) !=
+                native.<a class="code-ref" href="../../../../module-native.html#native.u8" title="Read a single unsigned byte as an int from 0 through 255." tabindex="-1"><span class="tok-method">u8</span></a>(expected,(i-<span class="tok-number">1</span>)*<span class="tok-number">5</span>+j) {
+                <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report,b<span class="tok-string">&quot;swizzle or alpha shader&quot;</span>);
+            }
+        }
+    }
+    <span class="tok-keyword">if</span> <span class="tok-method">sdl_gles_source</span>(<span class="tok-number">0x13000801</span>,<span class="tok-number">0</span>) != <span class="tok-number">2</span> || <span class="tok-method">sdl_gles_source</span>(<span class="tok-number">0x56555949</span>,<span class="tok-number">0</span>) != <span class="tok-number">7</span> ||
+        <span class="tok-method">sdl_gles_source</span>(<span class="tok-number">0x32315659</span>,<span class="tok-number">0</span>) != <span class="tok-number">7</span> || <span class="tok-method">sdl_gles_source</span>(<span class="tok-number">0x3231564e</span>,<span class="tok-number">0</span>) != <span class="tok-number">8</span> ||
+        <span class="tok-method">sdl_gles_source</span>(<span class="tok-number">0x3132564e</span>,<span class="tok-number">0</span>) != <span class="tok-number">9</span> || <span class="tok-method">sdl_gles_source</span>(<span class="tok-number">0x2053454f</span>,<span class="tok-number">0</span>) != <span class="tok-number">10</span> ||
+        <span class="tok-method">sdl_gles_source</span>(~<span class="tok-number">0</span>,<span class="tok-number">0</span>) != <span class="tok-number">0</span> || <span class="tok-method">sdl_gles_source</span>(n,<span class="tok-method">_draw</span>(n,<span class="tok-number">1</span>)) &gt; <span class="tok-number">10</span> ||
+        <span class="tok-method">sdl_gles_factor</span>(~<span class="tok-number">0</span>) != <span class="tok-number">0x0500</span> || <span class="tok-method">sdl_gles_equation</span>(~<span class="tok-number">0</span>) != <span class="tok-number">0x0500</span> {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report,b<span class="tok-string">&quot;unsupported shader or operation&quot;</span>);
+    }
+    <span class="tok-keyword">return</span> <span class="tok-number">0</span>;
+}
+
+export <span class="tok-keyword">fn</span> <span class="tok-method">test_kernel_sdl_display_modes</span>(<span class="tok-type">int</span> n, native.<span class="tok-type">View</span> data, native.<span class="tok-type">Buffer</span> out,
+    native.<span class="tok-type">Buffer</span> work, native.<span class="tok-type">Buffer</span> report) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">let</span> reference = <span class="tok-type">SdlDisplayMode</span>(<span class="tok-number">1920i64</span>,<span class="tok-number">1080i64</span>,<span class="tok-number">0x16362004</span>,<span class="tok-number">60.0</span>,<span class="tok-number">1.0</span>);
+    <span class="tok-keyword">let</span> large = <span class="tok-type">SdlDisplayMode</span>(<span class="tok-number">3840i64</span>,<span class="tok-number">2160i64</span>,<span class="tok-number">0x16362004</span>,<span class="tok-number">60.0</span>,<span class="tok-number">2.0</span>);
+    <span class="tok-keyword">let</span> fast = <span class="tok-type">SdlDisplayMode</span>(<span class="tok-number">1920i64</span>,<span class="tok-number">1080i64</span>,<span class="tok-number">0x16362004</span>,<span class="tok-number">120.0</span>,<span class="tok-number">1.0</span>);
+    <span class="tok-keyword">let</span> tall = <span class="tok-type">SdlDisplayMode</span>(<span class="tok-number">1920i64</span>,<span class="tok-number">1200i64</span>,<span class="tok-number">0x16362004</span>,<span class="tok-number">60.0</span>,<span class="tok-number">1.0</span>);
+    <span class="tok-keyword">let</span> narrow = <span class="tok-type">SdlDisplayMode</span>(<span class="tok-number">1920i64</span>,<span class="tok-number">1080i64</span>,<span class="tok-number">0x15151002</span>,<span class="tok-number">120.0</span>,<span class="tok-number">1.0</span>);
+    <span class="tok-keyword">if</span> <span class="tok-method">sdl_format_pixel_size</span>(<span class="tok-number">0</span>) != <span class="tok-number">0</span> || <span class="tok-method">sdl_format_pixel_size</span>(<span class="tok-number">0x32595559</span>) != <span class="tok-number">2</span> ||
+        <span class="tok-method">sdl_format_pixel_size</span>(<span class="tok-number">0x59565955</span>) != <span class="tok-number">2</span> || <span class="tok-method">sdl_format_pixel_size</span>(<span class="tok-number">0x55595659</span>) != <span class="tok-number">2</span> ||
+        <span class="tok-method">sdl_format_pixel_size</span>(<span class="tok-number">0x30313050</span>) != <span class="tok-number">2</span> || <span class="tok-method">sdl_format_pixel_size</span>(<span class="tok-number">0x3231564e</span>) != <span class="tok-number">1</span> ||
+        <span class="tok-method">sdl_format_pixel_size</span>(<span class="tok-number">0x10000000</span>|(n&amp;<span class="tok-number">255</span>)) != (n&amp;<span class="tok-number">255</span>) ||
+        <span class="tok-method">sdl_compare_modes</span>(large,fast) != -<span class="tok-number">1i64</span> || <span class="tok-method">sdl_compare_modes</span>(fast,reference) != -<span class="tok-number">1i64</span> ||
+        <span class="tok-method">sdl_compare_modes</span>(tall,fast) != -<span class="tok-number">1i64</span> || <span class="tok-method">sdl_compare_modes</span>(narrow,reference) != <span class="tok-number">1i64</span> ||
+        <span class="tok-method">sdl_choose_mode</span>(<span class="tok-number">1921i64</span>,<span class="tok-number">1080i64</span>,<span class="tok-number">60.0</span>,<span class="tok-number">true</span>,<span class="tok-number">false</span>,large,reference) != <span class="tok-number">2</span> ||
+        <span class="tok-method">sdl_choose_mode</span>(<span class="tok-number">1920i64</span>,<span class="tok-number">1081i64</span>,<span class="tok-number">60.0</span>,<span class="tok-number">true</span>,<span class="tok-number">false</span>,large,reference) != <span class="tok-number">0</span> ||
+        <span class="tok-method">sdl_choose_mode</span>(<span class="tok-number">1920i64</span>,<span class="tok-number">1080i64</span>,<span class="tok-number">60.0</span>,<span class="tok-number">false</span>,<span class="tok-number">false</span>,reference,large) != <span class="tok-number">0</span> ||
+        <span class="tok-method">sdl_choose_mode</span>(<span class="tok-number">1920i64</span>,<span class="tok-number">1080i64</span>,<span class="tok-number">60.0</span>,<span class="tok-number">true</span>,<span class="tok-number">false</span>,reference,large) != <span class="tok-number">1</span> ||
+        <span class="tok-method">sdl_choose_mode</span>(<span class="tok-number">1920i64</span>,<span class="tok-number">1080i64</span>,<span class="tok-number">60.0</span>,<span class="tok-number">true</span>,<span class="tok-number">true</span>,reference,tall) != <span class="tok-number">0</span> ||
+        <span class="tok-method">sdl_choose_mode</span>(<span class="tok-number">1920i64</span>,<span class="tok-number">1080i64</span>,<span class="tok-number">60.0</span>,<span class="tok-number">true</span>,<span class="tok-number">true</span>,reference,fast) != <span class="tok-number">0</span> ||
+        <span class="tok-method">sdl_choose_mode</span>(<span class="tok-number">1920i64</span>,<span class="tok-number">1080i64</span>,<span class="tok-number">120.0</span>,<span class="tok-number">true</span>,<span class="tok-number">true</span>,reference,narrow) != <span class="tok-number">0</span> ||
+        <span class="tok-method">sdl_choose_mode</span>(<span class="tok-number">1920i64</span>,<span class="tok-number">1080i64</span>,<span class="tok-number">120.0</span>,<span class="tok-number">true</span>,<span class="tok-number">true</span>,reference,fast) != <span class="tok-number">1</span> {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report,b<span class="tok-string">&quot;mode order, aspect or refresh priority&quot;</span>);
+    }
+    <span class="tok-keyword">let</span> a = <span class="tok-type">SdlDisplayMode</span>(<span class="tok-number">1920i64</span>,<span class="tok-number">1080i64</span>,n,math.<a class="code-ref" href="../../../../module-math.html#math.from_bits" title="Interpret the low 32 bits of an integer as an f32."><span class="tok-method">from_bits</span></a>(n&amp;<span class="tok-number">0xffffffff</span>),<span class="tok-number">1.0</span>);
+    <span class="tok-keyword">let</span> b = <span class="tok-type">SdlDisplayMode</span>(<span class="tok-number">1920i64</span>,<span class="tok-number">1080i64</span>,n,<span class="tok-number">60.0</span>,math.<a class="code-ref" href="../../../../module-math.html#math.from_bits" title="Interpret the low 32 bits of an integer as an f32." tabindex="-1"><span class="tok-method">from_bits</span></a>(n&gt;&gt;<span class="tok-number">32</span>));
+    <span class="tok-keyword">let</span> order = <span class="tok-method">sdl_compare_modes</span>(a,b);
+    <span class="tok-keyword">if</span> order &lt; -<span class="tok-number">1i64</span> || order &gt; <span class="tok-number">1i64</span> || order+<span class="tok-method">sdl_compare_modes</span>(b,a) != <span class="tok-number">0i64</span> ||
+        <span class="tok-method">sdl_compare_modes</span>(b,b) != <span class="tok-number">0i64</span> || <span class="tok-method">sdl_format_pixel_size</span>(n) &gt; <span class="tok-number">255</span> ||
+        <span class="tok-method">sdl_choose_mode</span>(math.<a class="code-ref" href="../../../../module-math.html#math.i64_from_bits" title="Reinterpret an unsigned integer as a signed i64."><span class="tok-method">i64_from_bits</span></a>(n),<span class="tok-number">0i64</span>,<span class="tok-number">0.0</span>,<span class="tok-number">true</span>,<span class="tok-number">true</span>,a,b) &gt; <span class="tok-number">2</span> {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report,b<span class="tok-string">&quot;display comparator range or symmetry&quot;</span>);
+    }
+    <span class="tok-keyword">return</span> <span class="tok-number">0</span>;
+}
+
+export <span class="tok-keyword">fn</span> <span class="tok-method">test_kernel_sdl_nine_grid</span>(<span class="tok-type">int</span> n, native.<span class="tok-type">View</span> data, native.<span class="tok-type">Buffer</span> out,
+    native.<span class="tok-type">Buffer</span> work, native.<span class="tok-type">Buffer</span> report) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">let</span> left = math.<a class="code-ref" href="../../../../module-math.html#math.i64_from_bits" title="Reinterpret an unsigned integer as a signed i64." tabindex="-1"><span class="tok-method">i64_from_bits</span></a>(n%<span class="tok-number">64</span>);
+    <span class="tok-keyword">let</span> right = math.<a class="code-ref" href="../../../../module-math.html#math.i64_from_bits" title="Reinterpret an unsigned integer as a signed i64." tabindex="-1"><span class="tok-method">i64_from_bits</span></a>(<span class="tok-method">_draw</span>(n,<span class="tok-number">1</span>)%<span class="tok-number">64</span>);
+    <span class="tok-keyword">let</span> start = math.<a class="code-ref" href="../../../../module-math.html#math.from_i64" title="Convert a signed integer to f32, preserving its sign and rounding as needed."><span class="tok-method">from_i64</span></a>(left);
+    <span class="tok-keyword">let</span> end = math.<a class="code-ref" href="../../../../module-math.html#math.from_i64" title="Convert a signed integer to f32, preserving its sign and rounding as needed." tabindex="-1"><span class="tok-method">from_i64</span></a>(right);
+    <span class="tok-keyword">let</span> scale = <span class="tok-keyword">if</span> n%<span class="tok-number">2</span> == <span class="tok-number">0</span> { <span class="tok-number">1.25</span> } <span class="tok-keyword">else</span> { -<span class="tok-number">1.0</span> };
+    <span class="tok-keyword">let</span> src = <span class="tok-method">sdl_grid_axis</span>(-<span class="tok-number">2.0</span>,<span class="tok-number">128.0</span>,<span class="tok-number">4.0</span>,<span class="tok-number">33.0</span>,start,end,scale);
+    <span class="tok-keyword">let</span> dst = <span class="tok-method">sdl_surface_grid_axis</span>(-<span class="tok-number">2i64</span>,<span class="tok-number">128i64</span>,<span class="tok-number">4i64</span>,<span class="tok-number">33i64</span>,left,right,scale);
+    <span class="tok-keyword">let</span> first = <span class="tok-keyword">if</span> scale &gt; <span class="tok-number">0.0</span> { (<span class="tok-number">5i64</span>*left+<span class="tok-number">3i64</span>)/<span class="tok-number">4i64</span> } <span class="tok-keyword">else</span> { left };
+    <span class="tok-keyword">let</span> last = <span class="tok-keyword">if</span> scale &gt; <span class="tok-number">0.0</span> { (<span class="tok-number">5i64</span>*right+<span class="tok-number">3i64</span>)/<span class="tok-number">4i64</span> } <span class="tok-keyword">else</span> { right };
+    <span class="tok-keyword">let</span> a = <span class="tok-keyword">if</span> scale &gt; <span class="tok-number">0.0</span> { (<span class="tok-number">5i64</span>*left+<span class="tok-number">2i64</span>)/<span class="tok-number">4i64</span> } <span class="tok-keyword">else</span> { left };
+    <span class="tok-keyword">let</span> b = <span class="tok-keyword">if</span> scale &gt; <span class="tok-number">0.0</span> { (<span class="tok-number">5i64</span>*right+<span class="tok-number">2i64</span>)/<span class="tok-number">4i64</span> } <span class="tok-keyword">else</span> { right };
+    <span class="tok-keyword">if</span> src.first.span != math.<a class="code-ref" href="../../../../module-math.html#math.from_i64" title="Convert a signed integer to f32, preserving its sign and rounding as needed." tabindex="-1"><span class="tok-method">from_i64</span></a>(first) || src.last.span != math.<a class="code-ref" href="../../../../module-math.html#math.from_i64" title="Convert a signed integer to f32, preserving its sign and rounding as needed." tabindex="-1"><span class="tok-method">from_i64</span></a>(last) ||
+        src.middle.extent != <span class="tok-number">128.0</span>-start-end || src.middle.target != <span class="tok-number">4.0</span>+src.first.span ||
+        src.middle.target+src.middle.span != src.last.target || src.last.target+src.last.span != <span class="tok-number">37.0</span> ||
+        dst.first.span != a || dst.last.span != b || dst.middle.source != left-<span class="tok-number">2i64</span> ||
+        dst.middle.extent != <span class="tok-number">128i64</span>-left-right || dst.middle.target != a+<span class="tok-number">4i64</span> ||
+        dst.middle.target+dst.middle.span != dst.last.target || dst.last.target+b != <span class="tok-number">37i64</span> {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report,b<span class="tok-string">&quot;grid seams, overlap or border rounding&quot;</span>);
+    }
+    <span class="tok-keyword">let</span> huge = <span class="tok-method">sdl_surface_grid_axis</span>(-<span class="tok-number">2147483649i64</span>,<span class="tok-number">2147483648i64</span>,<span class="tok-number">0i64</span>,<span class="tok-number">0i64</span>,<span class="tok-number">1i64</span>,-<span class="tok-number">1i64</span>,
+        math.<a class="code-ref" href="../../../../module-math.html#math.from_bits" title="Interpret the low 32 bits of an integer as an f32." tabindex="-1"><span class="tok-method">from_bits</span></a>(<span class="tok-number">0x7f800000</span>));
+    <span class="tok-keyword">if</span> huge.first.source != -<span class="tok-number">2147483648i64</span> || huge.first.span != <span class="tok-number">2147483647i64</span> ||
+        huge.last.span != -<span class="tok-number">2147483648i64</span> || huge.middle.extent != <span class="tok-number">2147483647i64</span> {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report,b<span class="tok-string">&quot;surface coordinate saturation&quot;</span>);
+    }
+    <span class="tok-keyword">return</span> <span class="tok-number">0</span>;
+}
+
+<span class="tok-comment">// One source coordinate per destination pixel. The fixed borders copy</span>
+<span class="tok-comment">// unchanged. The center uses SDL&#39;s 16.16 nearest-neighbor sample step.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">panel_pixel</span>(<span class="tok-type">int</span> i, <span class="tok-type">int</span> span, <span class="tok-type">int</span> size, <span class="tok-type">int</span> first, <span class="tok-type">int</span> last) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">if</span> i &lt; first { <span class="tok-keyword">return</span> i; }
+    <span class="tok-keyword">if</span> i &gt;= span-last { <span class="tok-keyword">return</span> size-(span-i); }
+    <span class="tok-keyword">let</span> step = ((size-first-last)&lt;&lt;<span class="tok-number">16</span>)/(span-first-last);
+    <span class="tok-keyword">return</span> first+((<span class="tok-number">2</span>*(i-first)+<span class="tok-number">1</span>)*step)/<span class="tok-number">131072</span>;
+}
+
+export <span class="tok-keyword">fn</span> <span class="tok-method">test_kernel_sdl_panel_pixels</span>(<span class="tok-type">int</span> n, native.<span class="tok-type">View</span> data, native.<span class="tok-type">Buffer</span> out,
+    native.<span class="tok-type">Buffer</span> work, native.<span class="tok-type">Buffer</span> report) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">let</span> w = <span class="tok-number">3</span>+<span class="tok-method">_draw</span>(n,<span class="tok-number">1</span>)%<span class="tok-number">10</span>;
+    <span class="tok-keyword">let</span> h = <span class="tok-number">3</span>+<span class="tok-method">_draw</span>(n,<span class="tok-number">2</span>)%<span class="tok-number">10</span>;
+    <span class="tok-keyword">let</span> x = <span class="tok-number">2</span>+<span class="tok-method">_draw</span>(n,<span class="tok-number">3</span>)%<span class="tok-number">22</span>;
+    <span class="tok-keyword">let</span> y = <span class="tok-number">2</span>+<span class="tok-method">_draw</span>(n,<span class="tok-number">4</span>)%<span class="tok-number">22</span>;
+    <span class="tok-keyword">let</span> src = <span class="tok-type">SdlPlane</span>(w,h,<span class="tok-number">4</span>*w+<span class="tok-number">1</span>);
+    <span class="tok-keyword">let</span> dst = <span class="tok-type">SdlPlane</span>(x,y,<span class="tok-number">4</span>*x+<span class="tok-number">3</span>);
+    <span class="tok-keyword">let</span> need = (h-<span class="tok-number">1</span>)*src.pitch+<span class="tok-number">4</span>*w;
+    <span class="tok-keyword">let</span> count = (y-<span class="tok-number">1</span>)*dst.pitch+<span class="tok-number">4</span>*x;
+    <span class="tok-keyword">for</span> j <span class="tok-keyword">in</span> <span class="tok-number">0</span>..h {
+        <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..w { native.<a class="code-ref" href="../../../../module-native.html#native.put_u32" title="Store the low 32 bits in four bytes using host order."><span class="tok-method">put_u32</span></a>(work,j*src.pitch+<span class="tok-number">4</span>*i,<span class="tok-number">0x10203000</span>+j*w+i); }
+    }
+    <span class="tok-keyword">let</span> pixels = native.<a class="code-ref" href="../../../../module-native.html#native.slice" title="Borrow a read-only window at a byte offset and size."><span class="tok-method">slice</span></a>(native.<a class="code-ref" href="../../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer."><span class="tok-method">view</span></a>(work),<span class="tok-number">0</span>,need);
+    <span class="tok-keyword">let</span> plane = native.<a class="code-ref" href="../../../../module-native.html#native.region" title="Borrow a writable window inside a buffer."><span class="tok-method">region</span></a>(out,<span class="tok-number">0</span>,count);
+    <span class="tok-keyword">if</span> <span class="tok-method">stamp_panel</span>(pixels,src,plane,dst,~<span class="tok-number">0</span>,<span class="tok-number">0</span>,<span class="tok-number">1</span>,<span class="tok-number">1</span>) || <span class="tok-method">stamp_panel</span>(pixels,src,plane,dst,<span class="tok-number">1</span>,<span class="tok-number">0</span>,~<span class="tok-number">0</span>,<span class="tok-number">0</span>) ||
+        <span class="tok-method">stamp_panel</span>(pixels,src,plane,dst,<span class="tok-number">0</span>,~<span class="tok-number">0</span>,<span class="tok-number">1</span>,<span class="tok-number">0</span>) || <span class="tok-method">stamp_panel</span>(pixels,src,plane,dst,<span class="tok-number">0</span>,<span class="tok-number">1</span>,<span class="tok-number">0</span>,~<span class="tok-number">0</span>) ||
+        <span class="tok-method">stamp_panel</span>(pixels,src,plane,dst,w-<span class="tok-number">1</span>,<span class="tok-number">0</span>,<span class="tok-number">1</span>,<span class="tok-number">0</span>) || <span class="tok-method">stamp_panel</span>(pixels,src,plane,dst,<span class="tok-number">0</span>,h-<span class="tok-number">1</span>,<span class="tok-number">0</span>,<span class="tok-number">1</span>) ||
+        <span class="tok-method">stamp_panel</span>(pixels,src,native.<a class="code-ref" href="../../../../module-native.html#native.region" title="Borrow a writable window inside a buffer." tabindex="-1"><span class="tok-method">region</span></a>(out,<span class="tok-number">0</span>,count-<span class="tok-number">1</span>),dst,<span class="tok-number">1</span>,<span class="tok-number">1</span>,<span class="tok-number">1</span>,<span class="tok-number">1</span>) ||
+        <span class="tok-method">stamp_panel</span>(native.<a class="code-ref" href="../../../../module-native.html#native.slice" title="Borrow a read-only window at a byte offset and size." tabindex="-1"><span class="tok-method">slice</span></a>(pixels,<span class="tok-number">0</span>,need-<span class="tok-number">1</span>),src,plane,dst,<span class="tok-number">1</span>,<span class="tok-number">1</span>,<span class="tok-number">1</span>,<span class="tok-number">1</span>) || !<span class="tok-method">guard</span>(out,<span class="tok-number">0</span>) {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report,b<span class="tok-string">&quot;panel wrote with invalid borders or short plane&quot;</span>);
+    }
+    <span class="tok-keyword">let</span> left = n%<span class="tok-number">2</span>;
+    <span class="tok-keyword">let</span> top = (n&gt;&gt;<span class="tok-number">1</span>)%<span class="tok-number">2</span>;
+    <span class="tok-keyword">if</span> !<span class="tok-method">stamp_panel</span>(pixels,src,plane,dst,left,top,<span class="tok-number">1</span>,<span class="tok-number">1</span>) || !<span class="tok-method">guard</span>(out,count) {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report,b<span class="tok-string">&quot;panel rejected a valid plane or overwrote tail&quot;</span>);
+    }
+    <span class="tok-keyword">for</span> j <span class="tok-keyword">in</span> <span class="tok-number">0</span>..y {
+        <span class="tok-keyword">let</span> sy = <span class="tok-method">panel_pixel</span>(j,y,h,top,<span class="tok-number">1</span>);
+        <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..x {
+            <span class="tok-keyword">let</span> sx = <span class="tok-method">panel_pixel</span>(i,x,w,left,<span class="tok-number">1</span>);
+            <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../../module-native.html#native.u32" title="Load four bytes in host order and widen the unsigned value to int."><span class="tok-method">u32</span></a>(native.<a class="code-ref" href="../../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer." tabindex="-1"><span class="tok-method">view</span></a>(out),j*dst.pitch+<span class="tok-number">4</span>*i) != <span class="tok-number">0x10203000</span>+sy*w+sx {
+                <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report,b<span class="tok-string">&quot;panel pixel mismatch&quot;</span>);
+            }
+        }
+        <span class="tok-keyword">if</span> !<span class="tok-method">guard</span>(native.<a class="code-ref" href="../../../../module-native.html#native.region" title="Borrow a writable window inside a buffer." tabindex="-1"><span class="tok-method">region</span></a>(out,j*dst.pitch+<span class="tok-number">4</span>*x,<span class="tok-number">3</span>),<span class="tok-number">0</span>) {
+            <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report,b<span class="tok-string">&quot;panel row padding&quot;</span>);
+        }
+    }
+    <span class="tok-keyword">return</span> <span class="tok-number">0</span>;
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../../index.html">Contents</a>
+<a href="../../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

@@ -1,0 +1,17 @@
+use std mqtt as m;
+use std bytes as buf;
+
+fn main() -> result<unit> {
+    let config = m.Options("node",true,30,none(),none(),none());
+    let hello = m.connect(config)?;
+    let first = m.feed(m.decoder(1024)?,hello[0..1])?;
+    let stream = buf.join([hello[1..],m.ping(),m.disconnect()],b"");
+    let batch = m.feed(first.next,stream)?;
+    let client = option_ok_or(batch.packets[0].connection,"expected CONNECT")?;
+    print(client.client_id);
+    print(int_text(list_len(batch.packets)));
+    let ack = m.parse(m.connack(false,0)?)?;
+    print(int_text(ack.codes[0]));
+    if m.parse(m.pong())?.kind == m.Kind::PingResp { print("alive"); }
+    m.finish(batch.next)
+}

@@ -1,0 +1,20 @@
+use native;
+
+export fn plan(native.Buffer tables, int base) -> bool {
+    let address = 0xffff800000000000;
+    let size = 2097152;
+    let some(data) = native.x64_flags(true, false, false, false, 0) else { return false; };
+    let some(read) = native.x64_flags(false, false, false, false, 0) else { return false; };
+    if !native.x64_canonical(address) || !native.x64_init(tables, base, 40) ||
+        !native.x64_map(tables, address, 0x400000, size, 1, data) ||
+        !native.x64_split(tables, address, size) ||
+        !native.x64_protect(tables, address + 4096, 4096, 1, read) { return false; }
+    let view = native.view(tables);
+    let some(page) = native.x64_walk(view, address + 4097) else { return false; };
+    if page.flags != read || native.x64_translate(view, address + 4097) != some(0x401001) ||
+        !native.x64_protect(tables, address + 4096, 4096, 1, data) ||
+        !native.x64_merge(tables, address, size) ||
+        !native.x64_unmap(tables, address, size, 1) { return false; }
+    let some(stats) = native.x64_stats(view) else { return false; };
+    return stats.tables == 1 && stats.root == base + 4096;
+}

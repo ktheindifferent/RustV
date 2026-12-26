@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>examples/iot/trace_report.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../site.css">
+<link rel="stylesheet" href="../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../index.html">Contents</a><a href="../../../reference.html">API</a>
+<a href="../../../../index.html#source/examples/iot/trace_report.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../boards.html#inspect-a-recording">← Arduino and firmware</a></div><h1 class="read-file">examples/iot/trace_report.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-comment">// Inspect a saved Trace recording on the host. All output goes to stdout.</span>
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> <span class="tok-type">bytes</span> <span class="tok-keyword">as</span> buf;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> fs;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> io;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> math;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> plot;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> sensors;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> <span class="tok-type">text</span>;
+
+<span class="tok-keyword">fn</span> <span class="tok-method">report_channel</span>(<span class="tok-type">list</span>&lt;sensors.<span class="tok-type">Observation</span>&gt; rows, <span class="tok-type">int</span> channel) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> data = sensors.<a class="code-ref" href="../../../module-sensors.html#sensors.trace_channel" title="Extract A0 with 0 or A1 with 1."><span class="tok-method">trace_channel</span></a>(rows,channel)?;
+    <span class="tok-keyword">let</span> line = plot.<a class="code-ref" href="../../../module-plot.html#plot.trace" title="Supply 1 to 16,777,216 finite values."><span class="tok-method">trace</span></a>(data,sensors.<a class="code-ref" href="../../../module-sensors.html#sensors.trace_breaks" title="Get the indices where a new run starts, excluding index zero."><span class="tok-method">trace_breaks</span></a>(rows))?;
+    <span class="tok-keyword">let</span> all = plot.<a class="code-ref" href="../../../module-plot.html#plot.window" title="Give the total count, first visible sample and number of visible samples."><span class="tok-method">window</span></a>(plot.<a class="code-ref" href="../../../module-plot.html#plot.length" title="Return the number of samples."><span class="tok-method">length</span></a>(line),<span class="tok-number">0</span>,plot.<a class="code-ref" href="../../../module-plot.html#plot.length" title="Return the number of samples." tabindex="-1"><span class="tok-method">length</span></a>(line))?;
+    <span class="tok-keyword">let</span> s = plot.<a class="code-ref" href="../../../module-plot.html#plot.summarize" title="Compute the count, minimum and maximum values with their first indices, mean, root mean square and population standard deviation."><span class="tok-method">summarize</span></a>(line,all)?;
+    <span class="tok-keyword">let</span> a = math.<a class="code-ref" href="../../../module-math.html#math.saturating_int64" title="Convert an f64 directly to an unsigned int."><span class="tok-method">saturating_int64</span></a>(s.low);
+    <span class="tok-keyword">let</span> b = math.<a class="code-ref" href="../../../module-math.html#math.saturating_int64" title="Convert an f64 directly to an unsigned int." tabindex="-1"><span class="tok-method">saturating_int64</span></a>(s.high);
+    <span class="tok-keyword">let</span> hits = plot.<a class="code-ref" href="../../../module-plot.html#plot.crossings" title="Find rising (true) or falling (false) crossings of a finite level."><span class="tok-method">crossings</span></a>(line,all,<span class="tok-number">512f64</span>,<span class="tok-number">24f64</span>,<span class="tok-number">true</span>)?;
+    io.<a class="code-ref" href="../../../module-io.html#io.write_line" title="Write text followed by LF and flush standard output."><span class="tok-method">write_line</span></a>(<span class="tok-keyword">f</span><span class="tok-string">&quot;A</span><span class="tok-keyword">{</span>channel<span class="tok-keyword">}</span><span class="tok-string">   </span><span class="tok-keyword">{</span>a<span class="tok-keyword">}</span><span class="tok-string">..</span><span class="tok-keyword">{</span>b<span class="tok-keyword">}</span><span class="tok-string">   first peak at </span><span class="tok-keyword">{</span>s.maximum<span class="tok-keyword">}</span><span class="tok-string">   rising crossings </span><span class="tok-keyword">{</span><a class="code-ref" href="../../../module-core.html#list_len" title="Count the elements of a list in constant time."><span class="tok-method">list_len</span></a>(hits)<span class="tok-keyword">}</span><span class="tok-string">&quot;</span>)
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">export_table</span>(<span class="tok-type">list</span>&lt;sensors.<span class="tok-type">Observation</span>&gt; rows) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    io.<a class="code-ref" href="../../../module-io.html#io.write_line" title="Write text followed by LF and flush standard output." tabindex="-1"><span class="tok-method">write_line</span></a>(<span class="tok-string">&quot;run,run_ms,sequence,millis,a0,a1,micros,interval_ms,late,resumed,demo,input_error,missing&quot;</span>)?;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> run = <span class="tok-number">0</span>;
+    <span class="tok-keyword">for</span> r <span class="tok-keyword">in</span> rows {
+        <span class="tok-keyword">if</span> r.start { run += <span class="tok-number">1</span>; }
+        <span class="tok-keyword">let</span> s = r.sample;
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> lost = <span class="tok-string">&quot;&quot;</span>;
+        <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option."><span class="tok-method">some</span></a>(count) = r.missing { lost = <a class="code-ref" href="../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding."><span class="tok-method">int_text</span></a>(count); }
+        io.<a class="code-ref" href="../../../module-io.html#io.write_line" title="Write text followed by LF and flush standard output." tabindex="-1"><span class="tok-method">write_line</span></a>(<span class="tok-keyword">f</span><span class="tok-string">&quot;</span><span class="tok-keyword">{</span>run<span class="tok-keyword">}</span><span class="tok-string">,</span><span class="tok-keyword">{</span>r.run_ms<span class="tok-keyword">}</span><span class="tok-string">,</span><span class="tok-keyword">{</span>s.sequence<span class="tok-keyword">}</span><span class="tok-string">,</span><span class="tok-keyword">{</span>s.millis<span class="tok-keyword">}</span><span class="tok-string">,</span><span class="tok-keyword">{</span>s.a<span class="tok-keyword">}</span><span class="tok-string">,</span><span class="tok-keyword">{</span>s.b<span class="tok-keyword">}</span><span class="tok-string">,</span><span class="tok-keyword">{</span>s.micros<span class="tok-keyword">}</span><span class="tok-string">,</span><span class="tok-keyword">{</span>s.interval<span class="tok-keyword">}</span><span class="tok-string">,&quot;</span> +
+            <span class="tok-keyword">f</span><span class="tok-string">&quot;</span><span class="tok-keyword">{</span>s.late<span class="tok-keyword">}</span><span class="tok-string">,</span><span class="tok-keyword">{</span>s.resumed<span class="tok-keyword">}</span><span class="tok-string">,</span><span class="tok-keyword">{</span>s.demo<span class="tok-keyword">}</span><span class="tok-string">,</span><span class="tok-keyword">{</span>s.input_error<span class="tok-keyword">}</span><span class="tok-string">,</span><span class="tok-keyword">{</span>lost<span class="tok-keyword">}</span><span class="tok-string">&quot;</span>)?;
+    }
+    <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>(())
+}
+
+<span class="tok-comment">// Keep the entire output reversible, even in the browser&#39;s 1024-byte</span>
+<span class="tok-comment">// input field. The transfer is ASCII, so byte cuts never split a scalar.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">scope_parts</span>(<span class="tok-type">bytes</span> input) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">list</span>&lt;<span class="tok-type">text</span>&gt;&gt; {
+    <span class="tok-keyword">let</span> body = sensors.<a class="code-ref" href="../../../module-sensors.html#sensors.trace_export" title="Encode a complete capture of up to 49,152 bytes as RVADC1 &lt;length&gt; &lt;crc&gt; &lt;base64&gt;."><span class="tok-method">trace_export</span></a>(input)?;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> lines = <a class="code-ref" href="../../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()."><span class="tok-type">list</span></a>&lt;<span class="tok-type">text</span>&gt;();
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> offset = <span class="tok-number">0</span>;
+    <span class="tok-keyword">while</span> <span class="tok-type">text</span>.<a class="code-ref" href="../../../module-text.html#text.byte_len" title="Return the size of the UTF-8 encoding in bytes."><span class="tok-method">byte_len</span></a>(body)-offset &gt; <span class="tok-number">960</span> {
+        <a class="code-ref" href="../../../module-core.html#push" title="Add one element at the end of a mutable list."><span class="tok-method">push</span></a>(lines,body[offset..offset+<span class="tok-number">960</span>]);
+        offset += <span class="tok-number">960</span>;
+    }
+    <a class="code-ref" href="../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(lines,body[offset..]);
+    <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(lines)
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">main</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> files = <a class="code-ref" href="../../../module-core.html#args" title="Collect the program arguments after the executable name as a list of native paths."><span class="tok-method">args</span></a>();
+    <span class="tok-keyword">let</span> usage = <span class="tok-string">&quot;trace_report FILE.slip [--csv | --scope]&quot;</span>;
+    <span class="tok-keyword">if</span> <a class="code-ref" href="../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(files) &lt; <span class="tok-number">1</span> || <a class="code-ref" href="../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(files) &gt; <span class="tok-number">2</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type."><span class="tok-method">err</span></a>(usage); }
+    <span class="tok-keyword">let</span> input = fs.<a class="code-ref" href="../../../module-fs.html#fs.read_regular_bounded" title="Read at most maximum bytes from a regular file and reject larger input."><span class="tok-method">read_regular_bounded</span></a>(files[<span class="tok-number">0</span>],<span class="tok-number">1048576</span>)?;
+    <span class="tok-keyword">if</span> <a class="code-ref" href="../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(files) == <span class="tok-number">2</span> {
+        <span class="tok-keyword">if</span> files[<span class="tok-number">1</span>] == <a class="code-ref" href="../../../module-core.html#path" title="Convert text to a native path without accessing the filesystem."><span class="tok-type">path</span></a>(<span class="tok-string">&quot;--csv&quot;</span>) { <span class="tok-keyword">return</span> <span class="tok-method">export_table</span>(sensors.<a class="code-ref" href="../../../module-sensors.html#sensors.trace_decode" title="Read up to 1 MiB in bounded chunks."><span class="tok-method">trace_decode</span></a>(input)?); }
+        <span class="tok-keyword">if</span> files[<span class="tok-number">1</span>] != <a class="code-ref" href="../../../module-core.html#path" title="Convert text to a native path without accessing the filesystem." tabindex="-1"><span class="tok-type">path</span></a>(<span class="tok-string">&quot;--scope&quot;</span>) { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(usage); }
+        <span class="tok-keyword">for</span> part <span class="tok-keyword">in</span> <span class="tok-method">scope_parts</span>(input)? { io.<a class="code-ref" href="../../../module-io.html#io.write_line" title="Write text followed by LF and flush standard output." tabindex="-1"><span class="tok-method">write_line</span></a>(part)?; }
+        <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(());
+    }
+    <span class="tok-keyword">let</span> rows = sensors.<a class="code-ref" href="../../../module-sensors.html#sensors.trace_decode" title="Read up to 1 MiB in bounded chunks." tabindex="-1"><span class="tok-method">trace_decode</span></a>(input)?;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> lost = <span class="tok-number">0</span>;
+    <span class="tok-keyword">for</span> row <span class="tok-keyword">in</span> rows { lost += <a class="code-ref" href="../../../module-core.html#option_unwrap_or" title="Return the value inside a present option, falling back to the supplied default on absence."><span class="tok-method">option_unwrap_or</span></a>(row.missing,<span class="tok-number">0</span>); }
+    <span class="tok-keyword">let</span> runs = <span class="tok-number">1</span>+<a class="code-ref" href="../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(sensors.<a class="code-ref" href="../../../module-sensors.html#sensors.trace_breaks" title="Get the indices where a new run starts, excluding index zero." tabindex="-1"><span class="tok-method">trace_breaks</span></a>(rows));
+    io.<a class="code-ref" href="../../../module-io.html#io.write_line" title="Write text followed by LF and flush standard output." tabindex="-1"><span class="tok-method">write_line</span></a>(<span class="tok-keyword">f</span><span class="tok-string">&quot;Pairs </span><span class="tok-keyword">{</span><a class="code-ref" href="../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(rows)<span class="tok-keyword">}</span><span class="tok-string">   runs </span><span class="tok-keyword">{</span>runs<span class="tok-keyword">}</span><span class="tok-string">   known losses </span><span class="tok-keyword">{</span>lost<span class="tok-keyword">}</span><span class="tok-string">&quot;</span>)?;
+    <span class="tok-method">report_channel</span>(rows,<span class="tok-number">0</span>)?;
+    <span class="tok-method">report_channel</span>(rows,<span class="tok-number">1</span>)
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">test_scope_transfer</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> packets = <a class="code-ref" href="../../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()." tabindex="-1"><span class="tok-type">list</span></a>&lt;<span class="tok-type">bytes</span>&gt;();
+    <span class="tok-keyword">for</span> k <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">256</span> {
+        <span class="tok-keyword">let</span> pair = sensors.<a class="code-ref" href="../../../module-sensors.html#sensors.SamplePair" title="Build a pair in the order sequence, millis, a, b, micros, interval, late, resumed, demo, input_error."><span class="tok-type">SamplePair</span></a>(k,(<span class="tok-number">65524</span>+<span class="tok-number">4</span>*k)%<span class="tok-number">65536</span>,k,<span class="tok-number">1023</span>-k,<span class="tok-number">123</span>,<span class="tok-number">4</span>,<span class="tok-number">false</span>,<span class="tok-number">false</span>,<span class="tok-number">false</span>,<span class="tok-number">false</span>);
+        <a class="code-ref" href="../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(packets,sensors.<a class="code-ref" href="../../../module-sensors.html#sensors.trace_frame" title="Encode six little-endian words, append the big-endian CRC-16 and escape the result with SLIP."><span class="tok-method">trace_frame</span></a>(pair)?);
+    }
+    <span class="tok-keyword">let</span> raw = buf.<a class="code-ref" href="../../../module-bytes.html#bytes.join" title="Concatenate a list of buffers with the given separator between adjacent parts."><span class="tok-method">join</span></a>(packets,b<span class="tok-string">&quot;&quot;</span>);
+    <span class="tok-keyword">let</span> parts = <span class="tok-method">scope_parts</span>(raw)?;
+    <span class="tok-keyword">if</span> <a class="code-ref" href="../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(parts)&lt;<span class="tok-number">2</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;expected multiple lines&quot;</span>); }
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> body = <span class="tok-string">&quot;&quot;</span>;
+    <span class="tok-keyword">for</span> i, part <span class="tok-keyword">in</span> parts {
+        <span class="tok-keyword">if</span> <span class="tok-type">text</span>.<a class="code-ref" href="../../../module-text.html#text.byte_len" title="Return the size of the UTF-8 encoding in bytes." tabindex="-1"><span class="tok-method">byte_len</span></a>(part)&gt;<span class="tok-number">960</span> || part==<span class="tok-string">&quot;&quot;</span> || (i+<span class="tok-number">1</span>&lt;<a class="code-ref" href="../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(parts) &amp;&amp; <span class="tok-type">text</span>.<a class="code-ref" href="../../../module-text.html#text.byte_len" title="Return the size of the UTF-8 encoding in bytes." tabindex="-1"><span class="tok-method">byte_len</span></a>(part)!=<span class="tok-number">960</span>) {
+            <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;unexpected line length&quot;</span>);
+        }
+        <a class="code-ref" href="../../../module-core.html#text_append" title="Append a suffix to a mutable text binding or field."><span class="tok-method">text_append</span></a>(body,part+<span class="tok-string">&quot;\r\n&quot;</span>);
+    }
+    <span class="tok-keyword">if</span> sensors.<a class="code-ref" href="../../../module-sensors.html#sensors.trace_import" title="Check up to 66,000 bytes of text."><span class="tok-method">trace_import</span></a>(body)? != sensors.<a class="code-ref" href="../../../module-sensors.html#sensors.trace_decode" title="Read up to 1 MiB in bounded chunks." tabindex="-1"><span class="tok-method">trace_decode</span></a>(raw)? || <a class="code-ref" href="../../../module-core.html#is_ok" title="Test whether a result succeeded."><span class="tok-method">is_ok</span></a>(<span class="tok-method">scope_parts</span>(b<span class="tok-string">&quot;&quot;</span>)) {
+        <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;recording transfer&quot;</span>);
+    }
+    <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../index.html">Contents</a>
+<a href="../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

@@ -1,0 +1,744 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>stdlib/modules/sdl.rs · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../site.css">
+<link rel="stylesheet" href="../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../index.html">Contents</a><a href="../../../reference.html">API</a>
+<a href="../../../../index.html#source/stdlib/modules/sdl.rs" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../sdl.html#mix-samples-and-inspect-bytes">← RustV-SDL</a></div><h1 class="read-file">stdlib/modules/sdl.rs</h1><pre role="group" aria-label="Rust"><code tabindex="0" class="language-rust"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-comment">//! Portable RustV-SDL operations shared by the SDK and the playground.</span>
+<span class="tok-comment">//! The included functions come from the same pinned RustV sources that</span>
+<span class="tok-comment">//! implement the native SDL entry points in the Linux Lantern SDK.</span>
+#![<span class="tok-method">forbid</span>(unsafe_code)]
+<span class="tok-keyword">use</span> rustv_std::{worker, <span class="tok-type">Image</span>, <span class="tok-type">RvList</span>};
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span>::sync::<span class="tok-type">Arc</span>;
+
+<span class="tok-comment">// The same RustV sources implement the optional SDL C bindings. Borrow</span>
+<span class="tok-comment">// byte slices only for the duration of one synchronous call.</span>
+#[<span class="tok-method">allow</span>(non_snake_case)]
+mod host {
+    <span class="tok-keyword">use</span> super::{
+        policy::native::{<span class="tok-type">Buffer</span>, <span class="tok-type">View</span>},
+        <span class="tok-type">Image</span>,
+    };
+    <span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> rv__names&lt;<span class="tok-type">T</span>&gt;(
+        from: <span class="tok-type">String</span>,
+        input: <span class="tok-type">String</span>,
+        to: <span class="tok-type">String</span>,
+        output: <span class="tok-type">String</span>,
+        call: <span class="tok-keyword">impl</span> <span class="tok-type">Fn</span>(<span class="tok-type">View</span>, <span class="tok-type">View</span>, <span class="tok-type">View</span>, <span class="tok-type">View</span>) -&gt; <span class="tok-type">T</span>,
+    ) -&gt; <span class="tok-type">T</span> {
+        <span class="tok-method">call</span>(
+            <span class="tok-type">View</span>::<span class="tok-type">Read</span>(from.<span class="tok-method">as_bytes</span>()),
+            <span class="tok-type">View</span>::<span class="tok-type">Read</span>(input.<span class="tok-method">as_bytes</span>()),
+            <span class="tok-type">View</span>::<span class="tok-type">Read</span>(to.<span class="tok-method">as_bytes</span>()),
+            <span class="tok-type">View</span>::<span class="tok-type">Read</span>(output.<span class="tok-method">as_bytes</span>()),
+        )
+    }
+
+    <span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">rv__draw_limit</span>() -&gt; u64 {
+        super::<span class="tok-type">DRAW_LIMIT</span>
+    }
+
+    <span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">rv__sized</span>(w: u64, h: u64) -&gt; <span class="tok-type">Result</span>&lt;(), <span class="tok-type">String</span>&gt; {
+        super::super::raster::<span class="tok-method">size</span>(w, h).<span class="tok-type">map</span>(|_| ())
+    }
+
+    <span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">rv__shape</span>(source: <span class="tok-type">Image</span>) -&gt; <span class="tok-type">Result</span>&lt;(u64, u64), <span class="tok-type">String</span>&gt; {
+        <span class="tok-keyword">let</span> (w, h) = source.<span class="tok-method">dimensions</span>();
+        <span class="tok-method">rv__sized</span>(w <span class="tok-keyword">as</span> u64, h <span class="tok-keyword">as</span> u64)?;
+        <span class="tok-type">Ok</span>((w <span class="tok-keyword">as</span> u64, h <span class="tok-keyword">as</span> u64))
+    }
+
+    <span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">rv__from_rgba</span>(w: u64, h: u64, data: <span class="tok-type">Arc</span>&lt;[u8]&gt;) -&gt; <span class="tok-type">Result</span>&lt;<span class="tok-type">Image</span>, <span class="tok-type">String</span>&gt; {
+        <span class="tok-type">Image</span>::<span class="tok-method">from_rgba</span>(w, h, &amp;data)
+    }
+
+    <span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> rv__rgba&lt;<span class="tok-type">T</span>&gt;(
+        source: <span class="tok-type">Image</span>,
+        read: <span class="tok-keyword">impl</span> <span class="tok-type">Fn</span>(<span class="tok-type">View</span>, u64, u64) -&gt; <span class="tok-type">Result</span>&lt;<span class="tok-type">T</span>, <span class="tok-type">String</span>&gt;,
+    ) -&gt; <span class="tok-type">Result</span>&lt;<span class="tok-type">T</span>, <span class="tok-type">String</span>&gt; {
+        <span class="tok-keyword">let</span> (w, h, data) = source.<span class="tok-method">rgba_pixels</span>();
+        <span class="tok-method">drop</span>(source);
+        <span class="tok-method">rv__sized</span>(w <span class="tok-keyword">as</span> u64, h <span class="tok-keyword">as</span> u64)?;
+        <span class="tok-method">read</span>(<span class="tok-type">View</span>::<span class="tok-type">Read</span>(&amp;data), w <span class="tok-keyword">as</span> u64, h <span class="tok-keyword">as</span> u64)
+    }
+
+    <span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">rv__canvas</span>(
+        w: u64,
+        h: u64,
+        work: u64,
+        draw: <span class="tok-keyword">impl</span> <span class="tok-type">Fn</span>(<span class="tok-type">Buffer</span>, <span class="tok-type">Buffer</span>) -&gt; <span class="tok-type">Result</span>&lt;(), <span class="tok-type">String</span>&gt;,
+    ) -&gt; <span class="tok-type">Result</span>&lt;<span class="tok-type">Image</span>, <span class="tok-type">String</span>&gt; {
+        <span class="tok-method">rv__sized</span>(w, h)?;
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> out = vec![<span class="tok-number">0</span>; (w * h * <span class="tok-number">4</span>) <span class="tok-keyword">as</span> usize];
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> scratch = vec![<span class="tok-number">0</span>; work <span class="tok-keyword">as</span> usize];
+        <span class="tok-method">draw</span>(<span class="tok-type">Buffer</span>::<span class="tok-method">new</span>(&amp;<span class="tok-keyword">mut</span> out), <span class="tok-type">Buffer</span>::<span class="tok-method">new</span>(&amp;<span class="tok-keyword">mut</span> scratch))?;
+        <span class="tok-type">Image</span>::<span class="tok-method">from_rgba</span>(w, h, &amp;out)
+    }
+
+    <span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">rv__edit</span>(
+        source: <span class="tok-type">Image</span>,
+        work: u64,
+        draw: <span class="tok-keyword">impl</span> <span class="tok-type">Fn</span>(<span class="tok-type">Buffer</span>, u64, u64, <span class="tok-type">Buffer</span>) -&gt; <span class="tok-type">Result</span>&lt;(), <span class="tok-type">String</span>&gt;,
+    ) -&gt; <span class="tok-type">Result</span>&lt;<span class="tok-type">Image</span>, <span class="tok-type">String</span>&gt; {
+        <span class="tok-keyword">let</span> (w, h, <span class="tok-keyword">mut</span> data) = source.<span class="tok-method">rgba_pixels</span>();
+        <span class="tok-method">drop</span>(source);
+        <span class="tok-keyword">let</span> (w, h) = (w <span class="tok-keyword">as</span> u64, h <span class="tok-keyword">as</span> u64);
+        <span class="tok-method">rv__sized</span>(w, h)?;
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> scratch = vec![<span class="tok-number">0</span>; work <span class="tok-keyword">as</span> usize];
+        <span class="tok-method">draw</span>(<span class="tok-type">Buffer</span>::<span class="tok-method">new</span>(&amp;<span class="tok-keyword">mut</span> data), w, h, <span class="tok-type">Buffer</span>::<span class="tok-method">new</span>(&amp;<span class="tok-keyword">mut</span> scratch))?;
+        <span class="tok-type">Image</span>::<span class="tok-method">from_rgba</span>(w, h, &amp;data)
+    }
+
+    <span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">rv__tiles</span>(
+        canvas: <span class="tok-type">Image</span>,
+        source: <span class="tok-type">Image</span>,
+        plan: super::policy::rv_StampPlan,
+        draw: <span class="tok-keyword">impl</span> <span class="tok-type">Fn</span>(<span class="tok-type">View</span>, <span class="tok-type">Buffer</span>) -&gt; <span class="tok-type">Result</span>&lt;(), <span class="tok-type">String</span>&gt;,
+    ) -&gt; <span class="tok-type">Result</span>&lt;<span class="tok-type">Image</span>, <span class="tok-type">String</span>&gt; {
+        <span class="tok-keyword">let</span> [from, visible] = super::stamp::<span class="tok-method">rects</span>(plan);
+        <span class="tok-keyword">let</span> sprite = source.<span class="tok-method">rgba_region</span>(from)?;
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> dest = canvas.<span class="tok-method">rgba_region</span>(visible)?;
+        <span class="tok-method">draw</span>(<span class="tok-type">View</span>::<span class="tok-type">Read</span>(&amp;sprite), <span class="tok-type">Buffer</span>::<span class="tok-method">new</span>(&amp;<span class="tok-keyword">mut</span> dest))?;
+        canvas.<span class="tok-method">with_rgba_region</span>(visible, &amp;dest)
+    }
+
+    <span class="tok-keyword">use</span> <span class="tok-keyword">std</span>::sync::<span class="tok-type">Arc</span>;
+
+    <span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> rv__string_view&lt;<span class="tok-type">T</span>&gt;(<span class="tok-type">text</span>: <span class="tok-type">String</span>, read: <span class="tok-keyword">impl</span> <span class="tok-type">Fn</span>(<span class="tok-type">View</span>) -&gt; <span class="tok-type">T</span>) -&gt; <span class="tok-type">T</span> {
+        <span class="tok-method">read</span>(<span class="tok-type">View</span>::<span class="tok-type">Read</span>(<span class="tok-type">text</span>.<span class="tok-method">as_bytes</span>()))
+    }
+
+    <span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> rv__byte_view&lt;<span class="tok-type">T</span>&gt;(data: <span class="tok-type">Arc</span>&lt;[u8]&gt;, read: <span class="tok-keyword">impl</span> <span class="tok-type">Fn</span>(<span class="tok-type">View</span>) -&gt; <span class="tok-type">T</span>) -&gt; <span class="tok-type">T</span> {
+        <span class="tok-method">read</span>(<span class="tok-type">View</span>::<span class="tok-type">Read</span>(&amp;data))
+    }
+
+    <span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">rv__render</span>(
+        size: u64,
+        work: u64,
+        fill: <span class="tok-keyword">impl</span> <span class="tok-type">Fn</span>(<span class="tok-type">Buffer</span>, <span class="tok-type">Buffer</span>) -&gt; <span class="tok-type">Result</span>&lt;(), <span class="tok-type">String</span>&gt;,
+    ) -&gt; <span class="tok-type">Result</span>&lt;<span class="tok-type">Arc</span>&lt;[u8]&gt;, <span class="tok-type">String</span>&gt; {
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> out = vec![<span class="tok-number">0</span>; size <span class="tok-keyword">as</span> usize];
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> scratch = vec![<span class="tok-number">0</span>; work <span class="tok-keyword">as</span> usize];
+        <span class="tok-method">fill</span>(<span class="tok-type">Buffer</span>::<span class="tok-method">new</span>(&amp;<span class="tok-keyword">mut</span> out), <span class="tok-type">Buffer</span>::<span class="tok-method">new</span>(&amp;<span class="tok-keyword">mut</span> scratch))?;
+        <span class="tok-type">Ok</span>(out.<span class="tok-method">into</span>())
+    }
+
+    <span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">rv__message</span>(data: <span class="tok-type">View</span>&lt;&#39;_&gt;) -&gt; <span class="tok-type">String</span> {
+        <span class="tok-type">String</span>::<span class="tok-method">from_utf8_lossy</span>(&amp;<span class="tok-method">rv__copied</span>(data)).<span class="tok-method">into_owned</span>()
+    }
+
+    <span class="tok-comment">// Borrow either input alone if possible. The allocation is temporary</span>
+    <span class="tok-comment">// and the retained suffix never holds the full recording alive.</span>
+    <span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> rv__audio_window&lt;<span class="tok-type">T</span>&gt;(
+        prefix: <span class="tok-type">Arc</span>&lt;[u8]&gt;,
+        input: <span class="tok-type">Arc</span>&lt;[u8]&gt;,
+        read: <span class="tok-keyword">impl</span> <span class="tok-type">Fn</span>(<span class="tok-type">View</span>) -&gt; <span class="tok-type">T</span>,
+    ) -&gt; <span class="tok-type">T</span> {
+        <span class="tok-keyword">if</span> prefix.<span class="tok-method">is_empty</span>() {
+            <span class="tok-method">read</span>(<span class="tok-type">View</span>::<span class="tok-type">Read</span>(&amp;input))
+        } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> input.<span class="tok-method">is_empty</span>() {
+            <span class="tok-method">read</span>(<span class="tok-type">View</span>::<span class="tok-type">Read</span>(&amp;prefix))
+        } <span class="tok-keyword">else</span> {
+            <span class="tok-method">read</span>(<span class="tok-type">View</span>::<span class="tok-type">Read</span>(&amp;[&amp;prefix[..], &amp;input[..]].<span class="tok-method">concat</span>()))
+        }
+    }
+
+    <span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">rv__audio_table</span>(init: <span class="tok-keyword">impl</span> <span class="tok-type">Fn</span>(<span class="tok-type">Buffer</span>) -&gt; <span class="tok-type">bool</span>) -&gt; <span class="tok-type">Result</span>&lt;<span class="tok-type">Arc</span>&lt;[u8]&gt;, <span class="tok-type">String</span>&gt; {
+        static <span class="tok-type">TABLE</span>: <span class="tok-keyword">std</span>::sync::<span class="tok-type">OnceLock</span>&lt;<span class="tok-type">Option</span>&lt;<span class="tok-type">Arc</span>&lt;[u8]&gt;&gt;&gt; = <span class="tok-keyword">std</span>::sync::<span class="tok-type">OnceLock</span>::<span class="tok-method">new</span>();
+        <span class="tok-type">TABLE</span>
+            .<span class="tok-method">get_or_init</span>(|| {
+                <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> data = [<span class="tok-number">0</span>; <span class="tok-number">1536</span>];
+                <span class="tok-method">init</span>(<span class="tok-type">Buffer</span>::<span class="tok-method">new</span>(&amp;<span class="tok-keyword">mut</span> data)).<span class="tok-method">then</span>(|| <span class="tok-type">Arc</span>::<span class="tok-method">from</span>(data))
+            })
+            .<span class="tok-method">clone</span>()
+            .<span class="tok-method">ok_or_else</span>(|| <span class="tok-string">&quot;SDL audio filter initialization failed&quot;</span>.<span class="tok-method">into</span>())
+    }
+
+    <span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">rv__copied</span>(input: <span class="tok-type">View</span>&lt;&#39;_&gt;) -&gt; <span class="tok-type">Arc</span>&lt;[u8]&gt; {
+        <span class="tok-keyword">match</span> input {
+            <span class="tok-type">View</span>::<span class="tok-type">Read</span>(data) =&gt; data.<span class="tok-method">into</span>(),
+            <span class="tok-type">View</span>::<span class="tok-type">Cells</span>(data) =&gt; data.<span class="tok-method">iter</span>().<span class="tok-type">map</span>(<span class="tok-keyword">std</span>::cell::<span class="tok-type">Cell</span>::get).<span class="tok-method">collect</span>(),
+        }
+    }
+}
+#[<span class="tok-method">allow</span>(unused, nonstandard_style)]
+mod policy {
+    <span class="tok-keyword">use</span> super::<span class="tok-type">Image</span>;
+    include!(concat!(env!(<span class="tok-string">&quot;RUSTV_CORE_DIR&quot;</span>), <span class="tok-string">&quot;/sdl_api.rs&quot;</span>));
+}
+<span class="tok-keyword">pub</span> <span class="tok-keyword">use</span> policy::{rv_DateTime <span class="tok-keyword">as</span> <span class="tok-type">DateTime</span>, rv_DayInfo <span class="tok-keyword">as</span> <span class="tok-type">DayInfo</span>, rv_Roll <span class="tok-keyword">as</span> <span class="tok-type">Roll</span>};
+<span class="tok-keyword">impl</span> <span class="tok-type">Eq</span> <span class="tok-keyword">for</span> <span class="tok-type">DateTime</span> {}
+<span class="tok-keyword">impl</span> <span class="tok-type">Eq</span> <span class="tok-keyword">for</span> <span class="tok-type">DayInfo</span> {}
+
+#[<span class="tok-type">path</span> = <span class="tok-string">&quot;sdl/sdl_audio_stream.rs&quot;</span>]
+mod audio_stream;
+<span class="tok-keyword">pub</span> <span class="tok-keyword">use</span> audio_stream::<span class="tok-type">AudioStream</span>;
+#[<span class="tok-type">path</span> = <span class="tok-string">&quot;sdl/sdl_bitmap.rs&quot;</span>]
+<span class="tok-keyword">pub</span>(super) mod bitmap;
+#[<span class="tok-type">path</span> = <span class="tok-string">&quot;sdl/sdl_index.rs&quot;</span>]
+<span class="tok-keyword">pub</span> mod index;
+#[<span class="tok-type">path</span> = <span class="tok-string">&quot;sdl/sdl_mesh.rs&quot;</span>]
+<span class="tok-keyword">pub</span> mod mesh;
+#[<span class="tok-type">path</span> = <span class="tok-string">&quot;sdl/sdl_stamp.rs&quot;</span>]
+<span class="tok-keyword">pub</span> mod stamp;
+#[<span class="tok-type">path</span> = <span class="tok-string">&quot;sdl/sdl_stream.rs&quot;</span>]
+mod stream;
+#[<span class="tok-type">path</span> = <span class="tok-string">&quot;sdl/sdl_wave.rs&quot;</span>]
+#[<span class="tok-method">doc</span>(hidden)]
+<span class="tok-keyword">pub</span> mod wave;
+<span class="tok-keyword">pub</span> <span class="tok-keyword">use</span> stream::<span class="tok-type">Stream</span>;
+
+<span class="tok-comment">/// Open an independent copy of the bytes at position zero.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_memory</span>(data: <span class="tok-type">Arc</span>&lt;[u8]&gt;, mode: <span class="tok-type">String</span>) -&gt; <span class="tok-type">Result</span>&lt;<span class="tok-type">Stream</span>, <span class="tok-type">String</span>&gt; {
+    <span class="tok-type">Stream</span>::<span class="tok-method">open</span>(&amp;data, &amp;mode, stream::<span class="tok-type">LIMIT</span>)
+}
+
+<span class="tok-comment">/// Start with an empty growable file.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_writer</span>() -&gt; <span class="tok-type">Stream</span> {
+    <span class="tok-type">Stream</span>::<span class="tok-method">writer</span>(stream::<span class="tok-type">LIMIT</span>)
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_tell</span>(stream: <span class="tok-type">Stream</span>) -&gt; u64 {
+    stream.<span class="tok-method">tell</span>()
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_stream_size</span>(stream: <span class="tok-type">Stream</span>) -&gt; u64 {
+    stream.<span class="tok-method">size</span>()
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_seek</span>(stream: <span class="tok-type">Stream</span>, offset: <span class="tok-type">i64</span>, origin: <span class="tok-type">String</span>) -&gt; <span class="tok-type">Result</span>&lt;u64, <span class="tok-type">String</span>&gt; {
+    stream.<span class="tok-method">seek</span>(offset, origin)
+}
+
+<span class="tok-comment">/// Return a snapshot without changing the cursor.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_contents</span>(stream: <span class="tok-type">Stream</span>) -&gt; <span class="tok-type">Arc</span>&lt;[u8]&gt; {
+    stream.<span class="tok-method">contents</span>()
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_read_bytes</span>(stream: <span class="tok-type">Stream</span>, count: u64) -&gt; <span class="tok-type">Arc</span>&lt;[u8]&gt; {
+    stream.<span class="tok-method">read</span>(count)
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_read_exact</span>(stream: <span class="tok-type">Stream</span>, count: u64) -&gt; <span class="tok-type">Result</span>&lt;<span class="tok-type">Arc</span>&lt;[u8]&gt;, <span class="tok-type">String</span>&gt; {
+    stream.<span class="tok-method">read_exact</span>(count)
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_write_bytes</span>(stream: <span class="tok-type">Stream</span>, data: <span class="tok-type">Arc</span>&lt;[u8]&gt;) -&gt; <span class="tok-type">Result</span>&lt;u64, <span class="tok-type">String</span>&gt; {
+    stream.<span class="tok-method">write</span>(&amp;data)
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_read_uint</span>(stream: <span class="tok-type">Stream</span>, format: <span class="tok-type">String</span>) -&gt; <span class="tok-type">Result</span>&lt;u64, <span class="tok-type">String</span>&gt; {
+    stream.<span class="tok-method">read_uint</span>(format)
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_read_int</span>(stream: <span class="tok-type">Stream</span>, format: <span class="tok-type">String</span>) -&gt; <span class="tok-type">Result</span>&lt;<span class="tok-type">i64</span>, <span class="tok-type">String</span>&gt; {
+    stream.<span class="tok-method">read_int</span>(format)
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_write_uint</span>(stream: <span class="tok-type">Stream</span>, format: <span class="tok-type">String</span>, value: u64) -&gt; <span class="tok-type">Result</span>&lt;(), <span class="tok-type">String</span>&gt; {
+    stream.<span class="tok-method">write_uint</span>(format, value)
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_write_int</span>(stream: <span class="tok-type">Stream</span>, format: <span class="tok-type">String</span>, value: <span class="tok-type">i64</span>) -&gt; <span class="tok-type">Result</span>&lt;(), <span class="tok-type">String</span>&gt; {
+    stream.<span class="tok-method">write_int</span>(format, value)
+}
+
+<span class="tok-keyword">const</span> <span class="tok-type">DRAW_LIMIT</span>: u64 = <span class="tok-keyword">if</span> cfg!(target_family = <span class="tok-string">&quot;wasm&quot;</span>) {
+    <span class="tok-number">2</span> * <span class="tok-number">1024</span> * <span class="tok-number">1024</span>
+} <span class="tok-keyword">else</span> {
+    <span class="tok-number">64</span> * <span class="tok-number">1024</span> * <span class="tok-number">1024</span>
+};
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">use</span> policy::{
+    rv_IndexSpec <span class="tok-keyword">as</span> <span class="tok-type">IndexSpec</span>, rv_PixelSpec <span class="tok-keyword">as</span> <span class="tok-type">PixelSpec</span>, rv_Point <span class="tok-keyword">as</span> <span class="tok-type">Point</span>, rv_Rect <span class="tok-keyword">as</span> <span class="tok-type">Rect</span>,
+    rv_Vertex <span class="tok-keyword">as</span> <span class="tok-type">Vertex</span>,
+};
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_point</span>(x: <span class="tok-type">f32</span>, y: <span class="tok-type">f32</span>) -&gt; <span class="tok-type">Point</span> {
+    policy::<span class="tok-method">rv_point</span>(x, y)
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_rect</span>(x: <span class="tok-type">f32</span>, y: <span class="tok-type">f32</span>, width: u64, height: u64) -&gt; <span class="tok-type">Rect</span> {
+    policy::<span class="tok-method">rv_rect</span>(x, y, width, height)
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_surface</span>(width: u64, height: u64, rgba: u64) -&gt; <span class="tok-type">Result</span>&lt;<span class="tok-type">Image</span>, <span class="tok-type">String</span>&gt; {
+    <span class="tok-method">worker</span>(move || policy::<span class="tok-method">rv_surface</span>(width, height, rgba)).<span class="tok-keyword">await</span>
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_blit</span>(
+    canvas: <span class="tok-type">Image</span>,
+    source: <span class="tok-type">Image</span>,
+    target: <span class="tok-type">Rect</span>,
+    tint: u64,
+    mode: <span class="tok-type">String</span>,
+) -&gt; <span class="tok-type">Result</span>&lt;<span class="tok-type">Image</span>, <span class="tok-type">String</span>&gt; {
+    <span class="tok-method">worker</span>(move || policy::<span class="tok-method">rv_blit</span>(canvas, source, target, tint, mode)).<span class="tok-keyword">await</span>
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_blit_region</span>(
+    canvas: <span class="tok-type">Image</span>,
+    source: <span class="tok-type">Image</span>,
+    crop: <span class="tok-type">Rect</span>,
+    target: <span class="tok-type">Rect</span>,
+    tint: u64,
+    mode: <span class="tok-type">String</span>,
+) -&gt; <span class="tok-type">Result</span>&lt;<span class="tok-type">Image</span>, <span class="tok-type">String</span>&gt; {
+    <span class="tok-method">worker</span>(move || policy::<span class="tok-method">rv_blit_region</span>(canvas, source, crop, target, tint, mode)).<span class="tok-keyword">await</span>
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_draw_points</span>(
+    canvas: <span class="tok-type">Image</span>,
+    points: <span class="tok-type">RvList</span>&lt;<span class="tok-type">Point</span>&gt;,
+    rgba: u64,
+    mode: <span class="tok-type">String</span>,
+) -&gt; <span class="tok-type">Result</span>&lt;<span class="tok-type">Image</span>, <span class="tok-type">String</span>&gt; {
+    <span class="tok-method">worker</span>(move || {
+        policy::<span class="tok-method">rv_draw_points</span>(
+            canvas,
+            policy::<span class="tok-type">RvList</span>::<span class="tok-method">from_shared</span>(points.<span class="tok-method">into_shared</span>()),
+            rgba,
+            mode,
+        )
+    })
+    .<span class="tok-keyword">await</span>
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_draw_lines</span>(
+    canvas: <span class="tok-type">Image</span>,
+    points: <span class="tok-type">RvList</span>&lt;<span class="tok-type">Point</span>&gt;,
+    rgba: u64,
+    mode: <span class="tok-type">String</span>,
+) -&gt; <span class="tok-type">Result</span>&lt;<span class="tok-type">Image</span>, <span class="tok-type">String</span>&gt; {
+    <span class="tok-method">worker</span>(move || {
+        policy::<span class="tok-method">rv_draw_lines</span>(
+            canvas,
+            policy::<span class="tok-type">RvList</span>::<span class="tok-method">from_shared</span>(points.<span class="tok-method">into_shared</span>()),
+            rgba,
+            mode,
+        )
+    })
+    .<span class="tok-keyword">await</span>
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_fill_rects</span>(
+    canvas: <span class="tok-type">Image</span>,
+    rects: <span class="tok-type">RvList</span>&lt;<span class="tok-type">Rect</span>&gt;,
+    rgba: u64,
+    mode: <span class="tok-type">String</span>,
+) -&gt; <span class="tok-type">Result</span>&lt;<span class="tok-type">Image</span>, <span class="tok-type">String</span>&gt; {
+    <span class="tok-method">worker</span>(move || {
+        policy::<span class="tok-method">rv_fill_rects</span>(
+            canvas,
+            policy::<span class="tok-type">RvList</span>::<span class="tok-method">from_shared</span>(rects.<span class="tok-method">into_shared</span>()),
+            rgba,
+            mode,
+        )
+    })
+    .<span class="tok-keyword">await</span>
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_vertex</span>(x: <span class="tok-type">f32</span>, y: <span class="tok-type">f32</span>, u: <span class="tok-type">f32</span>, v: <span class="tok-type">f32</span>, rgba: u64) -&gt; <span class="tok-type">Vertex</span> {
+    policy::<span class="tok-method">rv_vertex</span>(x, y, u, v, rgba)
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_geometry</span>(
+    canvas: <span class="tok-type">Image</span>,
+    source: <span class="tok-type">Image</span>,
+    vertices: <span class="tok-type">RvList</span>&lt;<span class="tok-type">Vertex</span>&gt;,
+    indices: <span class="tok-type">RvList</span>&lt;u64&gt;,
+) -&gt; <span class="tok-type">Result</span>&lt;<span class="tok-type">Image</span>, <span class="tok-type">String</span>&gt; {
+    <span class="tok-method">worker</span>(move || {
+        policy::<span class="tok-method">rv_geometry</span>(
+            canvas,
+            source,
+            policy::<span class="tok-type">RvList</span>::<span class="tok-method">from_shared</span>(vertices.<span class="tok-method">into_shared</span>()),
+            policy::<span class="tok-type">RvList</span>::<span class="tok-method">from_shared</span>(indices.<span class="tok-method">into_shared</span>()),
+        )
+    })
+    .<span class="tok-keyword">await</span>
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_gamepad_label</span>(model: <span class="tok-type">String</span>, button: <span class="tok-type">String</span>) -&gt; <span class="tok-type">Result</span>&lt;<span class="tok-type">String</span>, <span class="tok-type">String</span>&gt; {
+    policy::<span class="tok-method">rv_gamepad_label</span>(model, button)
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_gamepad_value</span>(control: <span class="tok-type">String</span>, element: <span class="tok-type">String</span>, raw: <span class="tok-type">i64</span>) -&gt; <span class="tok-type">Result</span>&lt;<span class="tok-type">i64</span>, <span class="tok-type">String</span>&gt; {
+    policy::<span class="tok-method">rv_gamepad_value</span>(control, element, raw)
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_roll</span>(state: u64, limit: u64) -&gt; <span class="tok-type">Result</span>&lt;<span class="tok-type">Roll</span>, <span class="tok-type">String</span>&gt; {
+    policy::<span class="tok-method">rv_roll</span>(state, limit)
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_crc16</span>(seed: u64, data: <span class="tok-type">Arc</span>&lt;[u8]&gt;) -&gt; u64 {
+    <span class="tok-method">worker</span>(move || policy::<span class="tok-method">rv_crc16</span>(seed, data)).<span class="tok-keyword">await</span>
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_crc32</span>(seed: u64, data: <span class="tok-type">Arc</span>&lt;[u8]&gt;) -&gt; u64 {
+    <span class="tok-method">worker</span>(move || policy::<span class="tok-method">rv_crc32</span>(seed, data)).<span class="tok-keyword">await</span>
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_murmur3</span>(data: <span class="tok-type">Arc</span>&lt;[u8]&gt;, seed: u64) -&gt; u64 {
+    <span class="tok-method">worker</span>(move || policy::<span class="tok-method">rv_murmur3</span>(data, seed)).<span class="tok-keyword">await</span>
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_nine_slice</span>(
+    source: <span class="tok-type">Image</span>,
+    width: u64,
+    height: u64,
+    left: u64,
+    top: u64,
+    right: u64,
+    bottom: u64,
+) -&gt; <span class="tok-type">Result</span>&lt;<span class="tok-type">Image</span>, <span class="tok-type">String</span>&gt; {
+    <span class="tok-method">worker</span>(move || policy::<span class="tok-method">rv_nine_slice</span>(source, width, height, left, top, right, bottom)).<span class="tok-keyword">await</span>
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_resize</span>(
+    source: <span class="tok-type">Image</span>,
+    width: u64,
+    height: u64,
+    filter: <span class="tok-type">String</span>,
+) -&gt; <span class="tok-type">Result</span>&lt;<span class="tok-type">Image</span>, <span class="tok-type">String</span>&gt; {
+    <span class="tok-method">worker</span>(move || policy::<span class="tok-method">rv_resize</span>(source, width, height, filter)).<span class="tok-keyword">await</span>
+}
+
+<span class="tok-comment">// Rotation samples all four channels independently. Lantern can pass its</span>
+<span class="tok-comment">// packed ARGB pixels directly in native byte order. The playground uses RGBA.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">fn</span> <span class="tok-method">rotate_pixels</span>(
+    <span class="tok-type">bytes</span>: &amp;[u8],
+    w: usize,
+    h: usize,
+    degrees: <span class="tok-type">f32</span>,
+    filter: &amp;str,
+) -&gt; <span class="tok-type">Result</span>&lt;(usize, usize, <span class="tok-type">Vec</span>&lt;u8&gt;), <span class="tok-type">String</span>&gt; {
+    <span class="tok-method">rotate_checked</span>(<span class="tok-type">bytes</span>, w, h, degrees, filter, |w, h| {
+        super::raster::<span class="tok-method">size</span>(w, h).<span class="tok-method">is_ok</span>()
+    })
+}
+
+<span class="tok-comment">// A frozen playground frame can be wider than a standard image. Check</span>
+<span class="tok-comment">// both the original and the rotated bounding box against the caller&#39;s cap.</span>
+<span class="tok-keyword">pub</span>(crate) <span class="tok-keyword">fn</span> <span class="tok-method">rotate_checked</span>(
+    <span class="tok-type">bytes</span>: &amp;[u8],
+    w: usize,
+    h: usize,
+    degrees: <span class="tok-type">f32</span>,
+    filter: &amp;str,
+    fits: <span class="tok-keyword">impl</span> <span class="tok-type">Fn</span>(u64, u64) -&gt; <span class="tok-type">bool</span>,
+) -&gt; <span class="tok-type">Result</span>&lt;(usize, usize, <span class="tok-type">Vec</span>&lt;u8&gt;), <span class="tok-type">String</span>&gt; {
+    <span class="tok-keyword">use</span> policy::native::{<span class="tok-type">Buffer</span>, <span class="tok-type">View</span>};
+    <span class="tok-keyword">let</span> (w, h) = (w <span class="tok-keyword">as</span> u64, h <span class="tok-keyword">as</span> u64);
+    <span class="tok-keyword">if</span> !<span class="tok-method">fits</span>(w, h) {
+        <span class="tok-keyword">return</span> <span class="tok-type">Err</span>(<span class="tok-string">&quot;invalid image dimensions&quot;</span>.<span class="tok-method">into</span>());
+    }
+    <span class="tok-keyword">let</span> src = <span class="tok-type">View</span>::<span class="tok-type">Read</span>(<span class="tok-type">bytes</span>);
+    <span class="tok-keyword">let</span> turn = policy::<span class="tok-method">rv__turn</span>(src, w, h, degrees, filter.<span class="tok-method">into</span>())?;
+    <span class="tok-keyword">let</span> (width, height) = (turn.p_width, turn.p_height);
+    <span class="tok-keyword">if</span> !<span class="tok-method">fits</span>(width, height) {
+        <span class="tok-keyword">return</span> <span class="tok-type">Err</span>(<span class="tok-string">&quot;invalid image dimensions&quot;</span>.<span class="tok-method">into</span>());
+    }
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> out = vec![<span class="tok-number">0</span>; (width * height * <span class="tok-number">4</span>) <span class="tok-keyword">as</span> usize];
+    policy::<span class="tok-method">rv__rotate_into</span>(src, w, h, turn, <span class="tok-type">Buffer</span>::<span class="tok-method">new</span>(&amp;<span class="tok-keyword">mut</span> out))?;
+    <span class="tok-type">Ok</span>((width <span class="tok-keyword">as</span> usize, height <span class="tok-keyword">as</span> usize, out))
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_rotate</span>(source: <span class="tok-type">Image</span>, degrees: <span class="tok-type">f32</span>, filter: <span class="tok-type">String</span>) -&gt; <span class="tok-type">Result</span>&lt;<span class="tok-type">Image</span>, <span class="tok-type">String</span>&gt; {
+    <span class="tok-method">worker</span>(move || policy::<span class="tok-method">rv_rotate</span>(source, degrees, filter)).<span class="tok-keyword">await</span>
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_flip</span>(source: <span class="tok-type">Image</span>, horizontal: <span class="tok-type">bool</span>, vertical: <span class="tok-type">bool</span>) -&gt; <span class="tok-type">Result</span>&lt;<span class="tok-type">Image</span>, <span class="tok-type">String</span>&gt; {
+    <span class="tok-method">worker</span>(move || policy::<span class="tok-method">rv_flip</span>(source, horizontal, vertical)).<span class="tok-keyword">await</span>
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_closest</span>(palette: <span class="tok-type">RvList</span>&lt;u64&gt;, rgba: u64) -&gt; <span class="tok-type">Result</span>&lt;u64, <span class="tok-type">String</span>&gt; {
+    policy::<span class="tok-method">rv_closest</span>(policy::<span class="tok-type">RvList</span>::<span class="tok-method">from_shared</span>(palette.<span class="tok-method">into_shared</span>()), rgba)
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_quantize</span>(source: <span class="tok-type">Image</span>, palette: <span class="tok-type">RvList</span>&lt;u64&gt;) -&gt; <span class="tok-type">Result</span>&lt;<span class="tok-type">Image</span>, <span class="tok-type">String</span>&gt; {
+    <span class="tok-method">worker</span>(move || policy::<span class="tok-method">rv_quantize</span>(source, policy::<span class="tok-type">RvList</span>::<span class="tok-method">from_shared</span>(palette.<span class="tok-method">into_shared</span>())))
+        .<span class="tok-keyword">await</span>
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_index_spec</span>(bits: u64, order: <span class="tok-type">String</span>) -&gt; <span class="tok-type">Result</span>&lt;<span class="tok-type">IndexSpec</span>, <span class="tok-type">String</span>&gt; {
+    policy::<span class="tok-method">rv_index_spec</span>(bits, order)
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_index_bytes</span>(width: u64, height: u64, spec: <span class="tok-type">IndexSpec</span>) -&gt; <span class="tok-type">Result</span>&lt;u64, <span class="tok-type">String</span>&gt; {
+    policy::<span class="tok-method">rv_index_bytes</span>(width, height, spec)
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_pack_indices</span>(
+    indices: <span class="tok-type">Arc</span>&lt;[u8]&gt;,
+    width: u64,
+    height: u64,
+    spec: <span class="tok-type">IndexSpec</span>,
+) -&gt; <span class="tok-type">Result</span>&lt;<span class="tok-type">Arc</span>&lt;[u8]&gt;, <span class="tok-type">String</span>&gt; {
+    <span class="tok-method">worker</span>(move || policy::<span class="tok-method">rv_pack_indices</span>(indices, width, height, spec)).<span class="tok-keyword">await</span>
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_unpack_indices</span>(
+    data: <span class="tok-type">Arc</span>&lt;[u8]&gt;,
+    width: u64,
+    height: u64,
+    spec: <span class="tok-type">IndexSpec</span>,
+) -&gt; <span class="tok-type">Result</span>&lt;<span class="tok-type">Arc</span>&lt;[u8]&gt;, <span class="tok-type">String</span>&gt; {
+    <span class="tok-method">worker</span>(move || policy::<span class="tok-method">rv_unpack_indices</span>(data, width, height, spec)).<span class="tok-keyword">await</span>
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_encode_indexed</span>(
+    source: <span class="tok-type">Image</span>,
+    spec: <span class="tok-type">IndexSpec</span>,
+    palette: <span class="tok-type">RvList</span>&lt;u64&gt;,
+) -&gt; <span class="tok-type">Result</span>&lt;<span class="tok-type">Arc</span>&lt;[u8]&gt;, <span class="tok-type">String</span>&gt; {
+    <span class="tok-method">worker</span>(move || {
+        policy::<span class="tok-method">rv_encode_indexed</span>(
+            source,
+            spec,
+            policy::<span class="tok-type">RvList</span>::<span class="tok-method">from_shared</span>(palette.<span class="tok-method">into_shared</span>()),
+        )
+    })
+    .<span class="tok-keyword">await</span>
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_indexed_image</span>(
+    data: <span class="tok-type">Arc</span>&lt;[u8]&gt;,
+    width: u64,
+    height: u64,
+    spec: <span class="tok-type">IndexSpec</span>,
+    palette: <span class="tok-type">RvList</span>&lt;u64&gt;,
+) -&gt; <span class="tok-type">Result</span>&lt;<span class="tok-type">Image</span>, <span class="tok-type">String</span>&gt; {
+    <span class="tok-method">worker</span>(move || {
+        policy::<span class="tok-method">rv_indexed_image</span>(
+            data,
+            width,
+            height,
+            spec,
+            policy::<span class="tok-type">RvList</span>::<span class="tok-method">from_shared</span>(palette.<span class="tok-method">into_shared</span>()),
+        )
+    })
+    .<span class="tok-keyword">await</span>
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_pixel_spec</span>(format: <span class="tok-type">String</span>, space: <span class="tok-type">String</span>) -&gt; <span class="tok-type">Result</span>&lt;<span class="tok-type">PixelSpec</span>, <span class="tok-type">String</span>&gt; {
+    policy::<span class="tok-method">rv_pixel_spec</span>(format, space)
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_pixel_bytes</span>(width: u64, height: u64, spec: <span class="tok-type">PixelSpec</span>) -&gt; <span class="tok-type">Result</span>&lt;u64, <span class="tok-type">String</span>&gt; {
+    policy::<span class="tok-method">rv_pixel_bytes</span>(width, height, spec)
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_pixel_pitch</span>(width: u64, spec: <span class="tok-type">PixelSpec</span>) -&gt; <span class="tok-type">Result</span>&lt;u64, <span class="tok-type">String</span>&gt; {
+    policy::<span class="tok-method">rv_pixel_pitch</span>(width, spec)
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_pack_rows</span>(
+    data: <span class="tok-type">Arc</span>&lt;[u8]&gt;,
+    width: u64,
+    height: u64,
+    pitch: u64,
+    spec: <span class="tok-type">PixelSpec</span>,
+) -&gt; <span class="tok-type">Result</span>&lt;<span class="tok-type">Arc</span>&lt;[u8]&gt;, <span class="tok-type">String</span>&gt; {
+    <span class="tok-method">worker</span>(move || policy::<span class="tok-method">rv_pack_rows</span>(data, width, height, pitch, spec)).<span class="tok-keyword">await</span>
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_update_pixels</span>(
+    data: <span class="tok-type">Arc</span>&lt;[u8]&gt;,
+    width: u64,
+    height: u64,
+    spec: <span class="tok-type">PixelSpec</span>,
+    area: <span class="tok-type">Rect</span>,
+    patch: <span class="tok-type">Arc</span>&lt;[u8]&gt;,
+    pitch: u64,
+) -&gt; <span class="tok-type">Result</span>&lt;<span class="tok-type">Arc</span>&lt;[u8]&gt;, <span class="tok-type">String</span>&gt; {
+    <span class="tok-method">worker</span>(move || policy::<span class="tok-method">rv_update_pixels</span>(data, width, height, spec, area, patch, pitch)).<span class="tok-keyword">await</span>
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_encode_pixels</span>(source: <span class="tok-type">Image</span>, to: <span class="tok-type">PixelSpec</span>) -&gt; <span class="tok-type">Result</span>&lt;<span class="tok-type">Arc</span>&lt;[u8]&gt;, <span class="tok-type">String</span>&gt; {
+    <span class="tok-method">worker</span>(move || policy::<span class="tok-method">rv_encode_pixels</span>(source, to)).<span class="tok-keyword">await</span>
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_decode_pixels</span>(
+    data: <span class="tok-type">Arc</span>&lt;[u8]&gt;,
+    width: u64,
+    height: u64,
+    from: <span class="tok-type">PixelSpec</span>,
+) -&gt; <span class="tok-type">Result</span>&lt;<span class="tok-type">Image</span>, <span class="tok-type">String</span>&gt; {
+    <span class="tok-method">worker</span>(move || policy::<span class="tok-method">rv_decode_pixels</span>(data, width, height, from)).<span class="tok-keyword">await</span>
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_convert_pixels</span>(
+    data: <span class="tok-type">Arc</span>&lt;[u8]&gt;,
+    width: u64,
+    height: u64,
+    from: <span class="tok-type">PixelSpec</span>,
+    to: <span class="tok-type">PixelSpec</span>,
+) -&gt; <span class="tok-type">Result</span>&lt;<span class="tok-type">Arc</span>&lt;[u8]&gt;, <span class="tok-type">String</span>&gt; {
+    <span class="tok-method">worker</span>(move || policy::<span class="tok-method">rv_convert_pixels</span>(data, width, height, from, to)).<span class="tok-keyword">await</span>
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_pack</span>(format: <span class="tok-type">String</span>, rgba: u64) -&gt; <span class="tok-type">Result</span>&lt;u64, <span class="tok-type">String</span>&gt; {
+    policy::<span class="tok-method">rv_pack</span>(format, rgba)
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_unpack</span>(format: <span class="tok-type">String</span>, pixel: u64) -&gt; <span class="tok-type">Result</span>&lt;u64, <span class="tok-type">String</span>&gt; {
+    policy::<span class="tok-method">rv_unpack</span>(format, pixel)
+}
+
+<span class="tok-keyword">const</span> <span class="tok-type">AUDIO_MIB</span>: u64 = <span class="tok-keyword">if</span> cfg!(target_arch = <span class="tok-string">&quot;wasm32&quot;</span>) { <span class="tok-number">8</span> } <span class="tok-keyword">else</span> { <span class="tok-number">32</span> };
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">use</span> policy::{rv_AudioSpec <span class="tok-keyword">as</span> <span class="tok-type">AudioSpec</span>, rv_Wave <span class="tok-keyword">as</span> <span class="tok-type">Wave</span>};
+
+<span class="tok-comment">// The old host records implemented Debug. RustV derives equality</span>
+<span class="tok-comment">// independently of Debug for records containing owned strings.</span>
+macro_rules! debug_record {
+    ($name:ident, $($field:ident),+) =&gt; {
+        <span class="tok-keyword">impl</span> <span class="tok-keyword">std</span>::fmt::<span class="tok-type">Debug</span> <span class="tok-keyword">for</span> $name {
+            <span class="tok-keyword">fn</span> <span class="tok-method">fmt</span>(&amp;<span class="tok-keyword">self</span>, out: &amp;<span class="tok-keyword">mut</span> <span class="tok-keyword">std</span>::fmt::<span class="tok-type">Formatter</span>&lt;&#39;_&gt;) -&gt; <span class="tok-keyword">std</span>::fmt::<span class="tok-type">Result</span> {
+                out.<span class="tok-method">debug_struct</span>(stringify!($name))
+                    $(.<span class="tok-method">field</span>(stringify!($field), &amp;<span class="tok-keyword">self</span>.$field))+
+                    .<span class="tok-method">finish</span>()
+            }
+        }
+    };
+}
+
+debug_record!(<span class="tok-type">AudioSpec</span>, p_format, p_channels, p_rate);
+debug_record!(<span class="tok-type">Wave</span>, p_spec, p_frames, p_encoding, p_bits, p_samples);
+debug_record!(<span class="tok-type">PixelSpec</span>, p_format, p_space);
+debug_record!(<span class="tok-type">IndexSpec</span>, p_bits, p_order);
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_load_wav</span>(data: <span class="tok-type">Arc</span>&lt;[u8]&gt;) -&gt; <span class="tok-type">Result</span>&lt;<span class="tok-type">Wave</span>, <span class="tok-type">String</span>&gt; {
+    <span class="tok-method">worker</span>(move || policy::<span class="tok-method">rv_load_wav</span>(data, <span class="tok-type">AUDIO_MIB</span>)).<span class="tok-keyword">await</span>
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_save_wav</span>(samples: <span class="tok-type">Arc</span>&lt;[u8]&gt;, spec: <span class="tok-type">AudioSpec</span>) -&gt; <span class="tok-type">Result</span>&lt;<span class="tok-type">Arc</span>&lt;[u8]&gt;, <span class="tok-type">String</span>&gt; {
+    <span class="tok-method">worker</span>(move || policy::<span class="tok-method">rv_save_wav</span>(samples, spec, <span class="tok-type">AUDIO_MIB</span>)).<span class="tok-keyword">await</span>
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_audio_spec</span>(format: <span class="tok-type">String</span>, channels: u64, rate: u64) -&gt; <span class="tok-type">Result</span>&lt;<span class="tok-type">AudioSpec</span>, <span class="tok-type">String</span>&gt; {
+    policy::<span class="tok-method">rv_audio_spec</span>(format, channels, rate)
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_audio_frames</span>(data: <span class="tok-type">Arc</span>&lt;[u8]&gt;, spec: <span class="tok-type">AudioSpec</span>) -&gt; <span class="tok-type">Result</span>&lt;u64, <span class="tok-type">String</span>&gt; {
+    policy::<span class="tok-method">rv__count_frames</span>(data, spec)
+}
+
+<span class="tok-comment">/// Start a reusable converter for interleaved PCM sample frames.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_audio_stream</span>(from: <span class="tok-type">AudioSpec</span>, to: <span class="tok-type">AudioSpec</span>) -&gt; <span class="tok-type">Result</span>&lt;<span class="tok-type">AudioStream</span>, <span class="tok-type">String</span>&gt; {
+    <span class="tok-type">AudioStream</span>::<span class="tok-method">open</span>(from, to, <span class="tok-type">AUDIO_MIB</span> * <span class="tok-number">1024</span> * <span class="tok-number">1024</span>)
+}
+
+<span class="tok-comment">/// Return all complete output available without padding the recording.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_push_audio</span>(stream: <span class="tok-type">AudioStream</span>, data: <span class="tok-type">Arc</span>&lt;[u8]&gt;) -&gt; <span class="tok-type">Result</span>&lt;<span class="tok-type">Arc</span>&lt;[u8]&gt;, <span class="tok-type">String</span>&gt; {
+    <span class="tok-method">worker</span>(move || stream.<span class="tok-method">push</span>(<span class="tok-type">Some</span>(data))).<span class="tok-keyword">await</span>
+}
+
+<span class="tok-comment">/// Drain the filter and reset the stream for the next recording.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_finish_audio</span>(stream: <span class="tok-type">AudioStream</span>) -&gt; <span class="tok-type">Result</span>&lt;<span class="tok-type">Arc</span>&lt;[u8]&gt;, <span class="tok-type">String</span>&gt; {
+    <span class="tok-method">worker</span>(move || stream.<span class="tok-method">push</span>(<span class="tok-type">None</span>)).<span class="tok-keyword">await</span>
+}
+
+<span class="tok-comment">/// Each output lane selects a zero-based input channel or -1 for silence.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_remap_audio</span>(
+    data: <span class="tok-type">Arc</span>&lt;[u8]&gt;,
+    spec: <span class="tok-type">AudioSpec</span>,
+    channels: <span class="tok-type">RvList</span>&lt;<span class="tok-type">i64</span>&gt;,
+) -&gt; <span class="tok-type">Result</span>&lt;<span class="tok-type">Arc</span>&lt;[u8]&gt;, <span class="tok-type">String</span>&gt; {
+    <span class="tok-method">worker</span>(move || {
+        policy::<span class="tok-method">rv_remap_audio</span>(
+            data,
+            spec,
+            policy::<span class="tok-type">RvList</span>::<span class="tok-method">from_shared</span>(channels.<span class="tok-method">into_shared</span>()),
+            <span class="tok-type">AUDIO_MIB</span>,
+        )
+    })
+    .<span class="tok-keyword">await</span>
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_convert_audio</span>(
+    data: <span class="tok-type">Arc</span>&lt;[u8]&gt;,
+    from: <span class="tok-type">AudioSpec</span>,
+    to: <span class="tok-type">AudioSpec</span>,
+) -&gt; <span class="tok-type">Result</span>&lt;<span class="tok-type">Arc</span>&lt;[u8]&gt;, <span class="tok-type">String</span>&gt; {
+    <span class="tok-method">worker</span>(move || policy::<span class="tok-method">rv_convert_audio</span>(data, from, to, <span class="tok-type">AUDIO_MIB</span>)).<span class="tok-keyword">await</span>
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_mix</span>(
+    base: <span class="tok-type">Arc</span>&lt;[u8]&gt;,
+    source: <span class="tok-type">Arc</span>&lt;[u8]&gt;,
+    format: <span class="tok-type">String</span>,
+    volume: <span class="tok-type">f32</span>,
+) -&gt; <span class="tok-type">Result</span>&lt;<span class="tok-type">Arc</span>&lt;[u8]&gt;, <span class="tok-type">String</span>&gt; {
+    <span class="tok-method">worker</span>(move || policy::<span class="tok-method">rv_mix</span>(base, source, format, volume)).<span class="tok-keyword">await</span>
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_srgb_to_linear</span>(value: <span class="tok-type">f32</span>) -&gt; <span class="tok-type">f32</span> {
+    policy::<span class="tok-method">rv_srgb_to_linear</span>(value)
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_srgb_from_linear</span>(value: <span class="tok-type">f32</span>) -&gt; <span class="tok-type">f32</span> {
+    policy::<span class="tok-method">rv_srgb_from_linear</span>(value)
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_pq_to_nits</span>(value: <span class="tok-type">f32</span>) -&gt; <span class="tok-type">f32</span> {
+    policy::<span class="tok-method">rv_pq_to_nits</span>(value)
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_pq_from_nits</span>(value: <span class="tok-type">f32</span>) -&gt; <span class="tok-type">f32</span> {
+    policy::<span class="tok-method">rv_pq_from_nits</span>(value)
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_date</span>(year: <span class="tok-type">i64</span>, month: u64, day: u64) -&gt; <span class="tok-type">Result</span>&lt;<span class="tok-type">DateTime</span>, <span class="tok-type">String</span>&gt; {
+    policy::<span class="tok-method">rv_date</span>(year, month, day)
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_day_info</span>(date: <span class="tok-type">DateTime</span>) -&gt; <span class="tok-type">Result</span>&lt;<span class="tok-type">DayInfo</span>, <span class="tok-type">String</span>&gt; {
+    policy::<span class="tok-method">rv_day_info</span>(date)
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_utc</span>(nanos: <span class="tok-type">i64</span>) -&gt; <span class="tok-type">DateTime</span> {
+    policy::<span class="tok-method">rv_utc</span>(nanos)
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_timestamp</span>(date: <span class="tok-type">DateTime</span>) -&gt; <span class="tok-type">Result</span>&lt;<span class="tok-type">i64</span>, <span class="tok-type">String</span>&gt; {
+    policy::<span class="tok-method">rv_timestamp</span>(date)
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_to_filetime</span>(nanos: <span class="tok-type">i64</span>) -&gt; u64 {
+    policy::<span class="tok-method">rv_to_filetime</span>(nanos)
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_from_filetime</span>(ticks: u64) -&gt; <span class="tok-type">i64</span> {
+    policy::<span class="tok-method">rv_from_filetime</span>(ticks)
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_ticks_ns</span>(start: u64, now: u64, frequency: u64) -&gt; <span class="tok-type">Result</span>&lt;u64, <span class="tok-type">String</span>&gt; {
+    policy::<span class="tok-method">rv_ticks_ns</span>(start, now, frequency)
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_ticks_ms</span>(start: u64, now: u64, frequency: u64) -&gt; <span class="tok-type">Result</span>&lt;u64, <span class="tok-type">String</span>&gt; {
+    policy::<span class="tok-method">rv_ticks_ms</span>(start, now, frequency)
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../index.html">Contents</a>
+<a href="../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

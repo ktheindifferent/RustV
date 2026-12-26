@@ -1,0 +1,22 @@
+use native;
+
+export fn simulate(native.Buffer pages) -> int {
+    let some(q) = native.virtio_queue(8,2) else { return 1; };
+    if q != native.VirtioQueue(128,4096,8192,8224,9248) { return 1; }
+    if native.capacity(pages) < q.bytes || !native.virtio_init(pages,8) { return 2; }
+    let some(open) = native.virtio_event(0,8,16,0,b"") else { return 3; };
+    if open != native.VirtioDisk(true,16,8,0,0) { return 3; }
+    let reply = native.virtio_read(7);
+    if native.virtio_control(open,reply,pages,4096) != some(135) { return 4; }
+    native.put_u8(pages,q.payload,77);
+    native.put_u8(pages,q.header+16,0);
+    native.put_u32(pages,q.used+4,0);
+    native.put_u32(pages,q.used+8,513);
+    native.put_u16(pages,q.used+2,1);
+    let sector = native.virtio_complete(native.view(pages),4096,8,1,7,1);
+    if native.length(sector)!=512 || native.u8(sector,0)!=77 { return 5; }
+    let some(done) = native.virtio_event(1,8,16,7,sector) else { return 6; };
+    let status = native.virtio_control(done,native.virtio_exit(0),pages,4096);
+    if status != some(0) || native.virtio_submit(pages,4096,8,16,12,2) != some(2) { return 7; }
+    return 0;
+}

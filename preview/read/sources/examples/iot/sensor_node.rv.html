@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>examples/iot/sensor_node.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../site.css">
+<link rel="stylesheet" href="../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../index.html">Contents</a><a href="../../../reference.html">API</a>
+<a href="../../../../index.html#source/examples/iot/sensor_node.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow">Source file</div><h1 class="read-file">examples/iot/sensor_node.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-comment">// Run against a loopback MQTT 3.1.1 broker. After the optional port, pass</span>
+<span class="tok-comment">// a capture or &quot;-&quot; for the binary serial stream from arduino/light_probe.rv.</span>
+<span class="tok-comment">// The client subscribes to its own data for verification.</span>
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> io;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> <span class="tok-type">bytes</span> <span class="tok-keyword">as</span> buf;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> devices;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> wire;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> mqtt;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> encoding;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> json;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> net;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> time;
+
+<span class="tok-keyword">const</span> <span class="tok-type">TOPIC</span> = <span class="tok-string">&quot;rustv/demo/probe/light&quot;</span>;
+json <span class="tok-keyword">struct</span> <span class="tok-type">Sample</span>(<span class="tok-type">int</span> sequence, <span class="tok-type">int</span> raw, <span class="tok-type">int</span> microvolts, <span class="tok-type">int</span> pwm);
+<span class="tok-keyword">struct</span> <span class="tok-type">Station</span>(mqtt.<span class="tok-type">Client</span> client, mqtt.<span class="tok-type">Decoder</span> decoder, <span class="tok-type">list</span>&lt;mqtt.<span class="tok-type">Message</span>&gt; messages);
+
+<span class="tok-keyword">fn</span> <span class="tok-method">reading</span>(<span class="tok-type">int</span> number, <span class="tok-type">list</span>&lt;<span class="tok-type">int</span>&gt; samples) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">bytes</span>&gt; {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> filter = devices.<a class="code-ref" href="../../../module-devices.html#devices.window" title="Create an empty rolling window with room for 1 to 4,096 samples."><span class="tok-method">window</span></a>(<span class="tok-number">5</span>)?;
+    <span class="tok-keyword">for</span> raw <span class="tok-keyword">in</span> samples {
+        filter = devices.<a class="code-ref" href="../../../module-devices.html#devices.observe" title="Add an unsigned 32-bit reading."><span class="tok-method">observe</span></a>(filter, raw)?;
+    }
+    <span class="tok-keyword">let</span> stats = <a class="code-ref" href="../../../module-core.html#option_ok_or" title="Turn a present option into a successful result, or use the given error for a missing value."><span class="tok-method">option_ok_or</span></a>(devices.<a class="code-ref" href="../../../module-devices.html#devices.summarize" title="Return sample count, minimum, maximum, mean and median, or none() before the first sample."><span class="tok-method">summarize</span></a>(filter), <span class="tok-string">&quot;empty ADC window&quot;</span>)?;
+    <span class="tok-keyword">let</span> raw = stats.median;
+    <span class="tok-keyword">let</span> uv = devices.<a class="code-ref" href="../../../module-devices.html#devices.voltage" title="Convert a raw ADC code of 1 to 32 bits to microvolts using a positive 32-bit reference."><span class="tok-method">voltage</span></a>(raw, <span class="tok-number">10</span>, <span class="tok-number">5000000</span>)?;
+    <span class="tok-keyword">let</span> duty = devices.<a class="code-ref" href="../../../module-devices.html#devices.scale" title="Clamp a reading to the input interval and map to 32-bit output endpoints."><span class="tok-method">scale</span></a>(raw, <span class="tok-number">0</span>, <span class="tok-number">1023</span>, <span class="tok-number">10000</span>, <span class="tok-number">0</span>)?;
+    <span class="tok-keyword">let</span> record = <span class="tok-type">Sample</span>(number, raw, uv, devices.<a class="code-ref" href="../../../module-devices.html#devices.pwm" title="Convert a duty cycle of 0 to 10,000 basis points to a register value of 1 to 32 bits."><span class="tok-method">pwm</span></a>(duty, <span class="tok-number">8</span>)?);
+    <span class="tok-keyword">let</span> payload = encoding.<a class="code-ref" href="../../../module-encoding.html#encoding.bytes" title="Encode a text value as a UTF-8 byte buffer."><span class="tok-type">bytes</span></a>(json.<a class="code-ref" href="../../../module-json.html#json.encode_record" title="Serialize a typed value directly as compact JSON."><span class="tok-method">encode_record</span></a>(record)?);
+    <span class="tok-keyword">let</span> frame = wire.<a class="code-ref" href="../../../module-wire.html#wire.frame" title="Return the on-wire bytes."><span class="tok-method">frame</span></a>(wire.<span class="tok-type">Format</span>::<span class="tok-type">Cobs</span>, payload, <span class="tok-number">true</span>)?;
+    <span class="tok-keyword">let</span> serial = wire.<a class="code-ref" href="../../../module-wire.html#wire.decoder" title="Create a stream decoder for a maximum payload length of 0 to 65,535 bytes."><span class="tok-method">decoder</span></a>(wire.<span class="tok-type">Format</span>::<span class="tok-type">Cobs</span>, <span class="tok-number">256</span>, <span class="tok-number">true</span>)?;
+    <span class="tok-keyword">let</span> first = wire.<a class="code-ref" href="../../../module-wire.html#wire.feed" title="Feed at most 1 MiB at a time."><span class="tok-method">feed</span></a>(serial, frame[<span class="tok-number">0</span>..<span class="tok-number">3</span>])?;
+    <span class="tok-keyword">let</span> last = wire.<a class="code-ref" href="../../../module-wire.html#wire.feed" title="Feed at most 1 MiB at a time." tabindex="-1"><span class="tok-method">feed</span></a>(first.next, frame[<span class="tok-number">3</span>..])?;
+    wire.<a class="code-ref" href="../../../module-wire.html#wire.finish" title="At the end of the stream, check for an incomplete packet or an unfinished discard."><span class="tok-method">finish</span></a>(last.next)?;
+    <a class="code-ref" href="../../../module-core.html#option_ok_or" title="Turn a present option into a successful result, or use the given error for a missing value." tabindex="-1"><span class="tok-method">option_ok_or</span></a>(<a class="code-ref" href="../../../module-core.html#list_first" title="Return the first element inside some or none() for an empty list."><span class="tok-method">list_first</span></a>(last.frames), <span class="tok-string">&quot;invalid serial reading&quot;</span>)
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">flush</span>(net.<span class="tok-type">Connection</span> link, mqtt.<span class="tok-type">Step</span> step) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">for</span> data <span class="tok-keyword">in</span> step.writes {
+        net.<a class="code-ref" href="../../../module-net.html#net.tcp_write" title="Write all bytes within the timeout."><span class="tok-method">tcp_write</span></a>(link, data, <span class="tok-number">3000</span>)?;
+    }
+    <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>(())
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">exchange</span>(net.<span class="tok-type">Connection</span> link, <span class="tok-keyword">mut</span> mqtt.<span class="tok-type">Decoder</span> decoder, mqtt.<span class="tok-type">Step</span> action, <span class="tok-type">int</span> expected) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">Station</span>&gt; {
+    <span class="tok-method">flush</span>(link, action)?;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> client = action.client;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> messages = <a class="code-ref" href="../../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()."><span class="tok-type">list</span></a>&lt;mqtt.<span class="tok-type">Message</span>&gt;();
+    <span class="tok-keyword">let</span> start = time.<a class="code-ref" href="../../../module-time.html#time.monotonic_ms" title="Return whole milliseconds since this process first called the monotonic clock."><span class="tok-method">monotonic_ms</span></a>();
+    <span class="tok-comment">// A subscription delivery can arrive before our own acknowledgement.</span>
+    <span class="tok-comment">// Wait for both directions of the exchange without assuming packet order.</span>
+    <span class="tok-keyword">loop</span> {
+        <span class="tok-keyword">if</span> mqtt.<a class="code-ref" href="../../../module-mqtt.html#mqtt.phase" title="Inspect whether the client is connecting, online or closed."><span class="tok-method">phase</span></a>(client) == mqtt.<span class="tok-type">Phase</span>::<span class="tok-type">Online</span> &amp;&amp; mqtt.<a class="code-ref" href="../../../module-mqtt.html#mqtt.in_flight" title="Count outstanding outgoing requests and incoming QoS 2 publications separately."><span class="tok-method">in_flight</span></a>(client) == (<span class="tok-number">0</span>, <span class="tok-number">0</span>) &amp;&amp;
+            <a class="code-ref" href="../../../module-core.html#list_len" title="Count the elements of a list in constant time."><span class="tok-method">list_len</span></a>(messages) &gt;= expected {
+            <span class="tok-keyword">break</span>;
+        }
+        <span class="tok-keyword">if</span> time.<a class="code-ref" href="../../../module-time.html#time.monotonic_ms" title="Return whole milliseconds since this process first called the monotonic clock." tabindex="-1"><span class="tok-method">monotonic_ms</span></a>() - start &gt; <span class="tok-number">5000</span> {
+            <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type."><span class="tok-method">err</span></a>(<span class="tok-string">&quot;broker response deadline expired&quot;</span>);
+        }
+        <span class="tok-keyword">let</span> <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option."><span class="tok-method">some</span></a>(data) = net.<a class="code-ref" href="../../../module-net.html#net.tcp_read" title="Wait for up to limit bytes."><span class="tok-method">tcp_read</span></a>(link, <span class="tok-number">512</span>, <span class="tok-number">1000</span>)? <span class="tok-keyword">else</span> {
+            <span class="tok-keyword">let</span> idle = mqtt.<a class="code-ref" href="../../../module-mqtt.html#mqtt.advance" title="Check keepalive even when no incoming packet arrives."><span class="tok-method">advance</span></a>(client, time.<a class="code-ref" href="../../../module-time.html#time.monotonic_ms" title="Return whole milliseconds since this process first called the monotonic clock." tabindex="-1"><span class="tok-method">monotonic_ms</span></a>())?;
+            <span class="tok-method">flush</span>(link, idle)?;
+            client = idle.client;
+            <span class="tok-keyword">continue</span>;
+        };
+        <span class="tok-keyword">if</span> data == b<span class="tok-string">&quot;&quot;</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;broker closed the connection&quot;</span>); }
+        <span class="tok-keyword">let</span> batch = mqtt.<a class="code-ref" href="../../../module-mqtt.html#mqtt.feed" title="Feed up to 1 MiB plus five header bytes."><span class="tok-method">feed</span></a>(decoder, data)?;
+        decoder = batch.next;
+        <span class="tok-keyword">for</span> packet <span class="tok-keyword">in</span> batch.packets {
+            <span class="tok-keyword">if</span> packet.kind == mqtt.<span class="tok-type">Kind</span>::<span class="tok-type">SubAck</span> &amp;&amp; packet.codes != [<span class="tok-number">2</span>] {
+                <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;this demonstration requires QoS 2&quot;</span>);
+            }
+            <span class="tok-keyword">let</span> step = mqtt.<a class="code-ref" href="../../../module-mqtt.html#mqtt.receive" title="Process a decoded broker packet."><span class="tok-method">receive</span></a>(client, packet, time.<a class="code-ref" href="../../../module-time.html#time.monotonic_ms" title="Return whole milliseconds since this process first called the monotonic clock." tabindex="-1"><span class="tok-method">monotonic_ms</span></a>())?;
+            <span class="tok-method">flush</span>(link, step)?;
+            <a class="code-ref" href="../../../module-core.html#list_extend" title="Append every item of a second list in order."><span class="tok-method">list_extend</span></a>(messages, step.deliveries);
+            client = step.client;
+        }
+    }
+    <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(<span class="tok-type">Station</span>(client, decoder, messages))
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">collect_samples</span>(io.<span class="tok-type">Reader</span> input) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">list</span>&lt;<span class="tok-type">list</span>&lt;<span class="tok-type">int</span>&gt;&gt;&gt; {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> decoder = wire.<a class="code-ref" href="../../../module-wire.html#wire.decoder" title="Create a stream decoder for a maximum payload length of 0 to 65,535 bytes." tabindex="-1"><span class="tok-method">decoder</span></a>(wire.<span class="tok-type">Format</span>::<span class="tok-type">Slip</span>, <span class="tok-number">2</span>, <span class="tok-number">true</span>)?;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> groups = <a class="code-ref" href="../../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()." tabindex="-1"><span class="tok-type">list</span></a>&lt;<span class="tok-type">list</span>&lt;<span class="tok-type">int</span>&gt;&gt;();
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> group = <a class="code-ref" href="../../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()." tabindex="-1"><span class="tok-type">list</span></a>&lt;<span class="tok-type">int</span>&gt;();
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> remaining = <span class="tok-number">4096</span>;
+    <span class="tok-keyword">while</span> remaining &gt; <span class="tok-number">0</span> {
+        <span class="tok-keyword">let</span> data = io.<a class="code-ref" href="../../../module-io.html#io.read_chunk" title="Perform one read of up to size bytes, retrying interruptions."><span class="tok-method">read_chunk</span></a>(input, <span class="tok-keyword">if</span> remaining &lt; <span class="tok-number">32</span> { remaining } <span class="tok-keyword">else</span> { <span class="tok-number">32</span> })?;
+        <span class="tok-keyword">if</span> data == b<span class="tok-string">&quot;&quot;</span> {
+            wire.<a class="code-ref" href="../../../module-wire.html#wire.finish" title="At the end of the stream, check for an incomplete packet or an unfinished discard." tabindex="-1"><span class="tok-method">finish</span></a>(decoder)?;
+            <span class="tok-keyword">break</span>;
+        }
+        remaining -= buf.<a class="code-ref" href="../../../module-bytes.html#bytes.len" title="Return the number of octets in the buffer."><span class="tok-method">len</span></a>(data);
+        <span class="tok-keyword">let</span> batch = wire.<a class="code-ref" href="../../../module-wire.html#wire.feed" title="Feed at most 1 MiB at a time." tabindex="-1"><span class="tok-method">feed</span></a>(decoder, data)?;
+        decoder = batch.next;
+        <span class="tok-comment">// Wait for 15 good readings. A damaged frame or a partial packet</span>
+        <span class="tok-comment">// at the start of a capture cannot contribute to the median.</span>
+        <span class="tok-keyword">for</span> frame <span class="tok-keyword">in</span> batch.frames {
+            <span class="tok-keyword">if</span> buf.<a class="code-ref" href="../../../module-bytes.html#bytes.len" title="Return the number of octets in the buffer." tabindex="-1"><span class="tok-method">len</span></a>(frame) != <span class="tok-number">2</span> { <span class="tok-keyword">continue</span>; }
+            <span class="tok-keyword">let</span> value = frame[<span class="tok-number">0</span>] | (frame[<span class="tok-number">1</span>] &lt;&lt; <span class="tok-number">8</span>);
+            <span class="tok-keyword">if</span> value &gt; <span class="tok-number">1023</span> { <span class="tok-keyword">continue</span>; }
+            <a class="code-ref" href="../../../module-core.html#push" title="Add one element at the end of a mutable list."><span class="tok-method">push</span></a>(group, value);
+            <span class="tok-keyword">if</span> <a class="code-ref" href="../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(group) == <span class="tok-number">5</span> {
+                <a class="code-ref" href="../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(groups, group);
+                group = <a class="code-ref" href="../../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()." tabindex="-1"><span class="tok-type">list</span></a>&lt;<span class="tok-type">int</span>&gt;();
+                <span class="tok-keyword">if</span> <a class="code-ref" href="../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(groups) == <span class="tok-number">3</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(groups); }
+            }
+        }
+    }
+    <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;expected fifteen valid light-probe frames in the first 4096 bytes&quot;</span>)
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">run_probe</span>(net.<span class="tok-type">Connection</span> link, <span class="tok-type">list</span>&lt;<span class="tok-type">list</span>&lt;<span class="tok-type">int</span>&gt;&gt; groups) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> options = mqtt.<a class="code-ref" href="../../../module-mqtt.html#mqtt.Options" title="Provide a client identifier, clean session flag, keepalive interval of 0 to 65,535 seconds, optional username, optional binary password and optional last will."><span class="tok-type">Options</span></a>(<span class="tok-string">&quot;rustvLightProbe&quot;</span>, <span class="tok-number">true</span>, <span class="tok-number">30</span>, <a class="code-ref" href="../../../module-core.html#none" title="Construct an empty option."><span class="tok-method">none</span></a>(), <a class="code-ref" href="../../../module-core.html#none" title="Construct an empty option." tabindex="-1"><span class="tok-method">none</span></a>(), <a class="code-ref" href="../../../module-core.html#none" title="Construct an empty option." tabindex="-1"><span class="tok-method">none</span></a>());
+    <span class="tok-keyword">let</span> start = mqtt.<a class="code-ref" href="../../../module-mqtt.html#mqtt.start" title="Create a connecting client and emit CONNECT."><span class="tok-method">start</span></a>(options, time.<a class="code-ref" href="../../../module-time.html#time.monotonic_ms" title="Return whole milliseconds since this process first called the monotonic clock." tabindex="-1"><span class="tok-method">monotonic_ms</span></a>())?;
+    <span class="tok-keyword">let</span> connected = <span class="tok-method">exchange</span>(link, mqtt.<a class="code-ref" href="../../../module-mqtt.html#mqtt.decoder" title="Set a maximum remaining length up to 1 MiB."><span class="tok-method">decoder</span></a>(<span class="tok-number">4096</span>)?, start, <span class="tok-number">0</span>)?;
+    <span class="tok-keyword">let</span> subscribe = mqtt.<a class="code-ref" href="../../../module-mqtt.html#mqtt.watch" title="Queue a subscription."><span class="tok-method">watch</span></a>(connected.client, [(<span class="tok-type">TOPIC</span>, <span class="tok-number">2</span>)], time.<a class="code-ref" href="../../../module-time.html#time.monotonic_ms" title="Return whole milliseconds since this process first called the monotonic clock." tabindex="-1"><span class="tok-method">monotonic_ms</span></a>())?;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> state = <span class="tok-method">exchange</span>(link, connected.decoder, subscribe, <span class="tok-number">0</span>)?;
+    <span class="tok-keyword">for</span> qos, trace <span class="tok-keyword">in</span> groups {
+        <span class="tok-keyword">let</span> payload = <span class="tok-method">reading</span>(qos + <span class="tok-number">1</span>, trace)?;
+        <span class="tok-keyword">let</span> message = mqtt.<a class="code-ref" href="../../../module-mqtt.html#mqtt.Message" title="Supply a nonempty topic, a binary payload, a QoS from 0 to 2 and a retain flag."><span class="tok-type">Message</span></a>(<span class="tok-type">TOPIC</span>, payload, qos, <span class="tok-number">false</span>);
+        <span class="tok-keyword">let</span> next = mqtt.<a class="code-ref" href="../../../module-mqtt.html#mqtt.send" title="Queue a publication."><span class="tok-method">send</span></a>(state.client, message, time.<a class="code-ref" href="../../../module-time.html#time.monotonic_ms" title="Return whole milliseconds since this process first called the monotonic clock." tabindex="-1"><span class="tok-method">monotonic_ms</span></a>())?;
+        state = <span class="tok-method">exchange</span>(link, state.decoder, next, <span class="tok-number">1</span>)?;
+        <span class="tok-keyword">if</span> state.messages != [message] { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;unexpected broker echo&quot;</span>); }
+        <span class="tok-keyword">let</span> received: <span class="tok-type">Sample</span> = json.<a class="code-ref" href="../../../module-json.html#json.decode_bytes" title="Read exactly one JSON document from bytes."><span class="tok-method">decode_bytes</span></a>(state.messages[<span class="tok-number">0</span>].payload)?;
+        <a class="code-ref" href="../../../module-core.html#print" title="Write a line of text to standard output, adding a newline."><span class="tok-method">print</span></a>(<span class="tok-keyword">f</span><span class="tok-string">&quot;QoS </span><span class="tok-keyword">{</span>qos<span class="tok-keyword">}</span><span class="tok-string">   ADC </span><span class="tok-keyword">{</span>received.raw<span class="tok-keyword">}</span><span class="tok-string">   </span><span class="tok-keyword">{</span>received.microvolts<span class="tok-keyword">}</span><span class="tok-string"> uV   PWM </span><span class="tok-keyword">{</span>received.pwm<span class="tok-keyword">}</span><span class="tok-string">&quot;</span>);
+    }
+    <span class="tok-keyword">let</span> unsubscribe = mqtt.<a class="code-ref" href="../../../module-mqtt.html#mqtt.unwatch" title="Queue an unsubscribe request and retain its identifier until UNSUBACK."><span class="tok-method">unwatch</span></a>(state.client, [<span class="tok-type">TOPIC</span>], time.<a class="code-ref" href="../../../module-time.html#time.monotonic_ms" title="Return whole milliseconds since this process first called the monotonic clock." tabindex="-1"><span class="tok-method">monotonic_ms</span></a>())?;
+    state = <span class="tok-method">exchange</span>(link, state.decoder, unsubscribe, <span class="tok-number">0</span>)?;
+    mqtt.<a class="code-ref" href="../../../module-mqtt.html#mqtt.finish" title="Return an error if the stream ends inside a header or payload."><span class="tok-method">finish</span></a>(state.decoder)?;
+    <span class="tok-method">flush</span>(link, mqtt.<a class="code-ref" href="../../../module-mqtt.html#mqtt.stop" title="Emit DISCONNECT and mark the client closed."><span class="tok-method">stop</span></a>(state.client, time.<a class="code-ref" href="../../../module-time.html#time.monotonic_ms" title="Return whole milliseconds since this process first called the monotonic clock." tabindex="-1"><span class="tok-method">monotonic_ms</span></a>())?)?;
+    net.<a class="code-ref" href="../../../module-net.html#net.tcp_finish" title="Finish writing and keep reading the peer&#39;s response."><span class="tok-method">tcp_finish</span></a>(link, <span class="tok-number">3000</span>)
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">main</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> port = <span class="tok-number">1883</span>;
+    <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(arg) = <a class="code-ref" href="../../../module-core.html#list_first" title="Return the first element inside some or none() for an empty list." tabindex="-1"><span class="tok-method">list_first</span></a>(<a class="code-ref" href="../../../module-core.html#args" title="Collect the program arguments after the executable name as a list of native paths."><span class="tok-method">args</span></a>()) {
+        port = <a class="code-ref" href="../../../module-core.html#parse_int" title="Parse a decimal unsigned 64-bit integer from text."><span class="tok-method">parse_int</span></a>(<a class="code-ref" href="../../../module-core.html#path_text" title="Convert a native path to UTF-8 text."><span class="tok-method">path_text</span></a>(arg)?)?;
+        <span class="tok-keyword">if</span> port == <span class="tok-number">0</span> || port &gt; <span class="tok-number">65535</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;invalid port&quot;</span>); }
+    }
+    <span class="tok-keyword">let</span> files = <a class="code-ref" href="../../../module-core.html#args" title="Collect the program arguments after the executable name as a list of native paths." tabindex="-1"><span class="tok-method">args</span></a>();
+    <span class="tok-keyword">if</span> <a class="code-ref" href="../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(files) &gt; <span class="tok-number">2</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;usage: sensor_node [PORT [CAPTURE|-]]&quot;</span>); }
+    <span class="tok-keyword">let</span> groups = <span class="tok-keyword">if</span> <a class="code-ref" href="../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(files) == <span class="tok-number">2</span> {
+        <span class="tok-keyword">let</span> input = <span class="tok-keyword">if</span> files[<span class="tok-number">1</span>] == <a class="code-ref" href="../../../module-core.html#path" title="Convert text to a native path without accessing the filesystem."><span class="tok-type">path</span></a>(<span class="tok-string">&quot;-&quot;</span>) { io.<a class="code-ref" href="../../../module-io.html#io.stdin" title="Get a reader for the process-wide standard input buffer."><span class="tok-method">stdin</span></a>() } <span class="tok-keyword">else</span> { io.<a class="code-ref" href="../../../module-io.html#io.open" title="Open a buffered file reader positioned at the start."><span class="tok-method">open</span></a>(files[<span class="tok-number">1</span>])? };
+        <span class="tok-method">collect_samples</span>(input)?
+    } <span class="tok-keyword">else</span> {
+        [[<span class="tok-number">111</span>, <span class="tok-number">115</span>, <span class="tok-number">900</span>, <span class="tok-number">110</span>, <span class="tok-number">113</span>], [<span class="tok-number">501</span>, <span class="tok-number">509</span>, <span class="tok-number">510</span>, <span class="tok-number">512</span>, <span class="tok-number">514</span>], [<span class="tok-number">911</span>, <span class="tok-number">0</span>, <span class="tok-number">913</span>, <span class="tok-number">915</span>, <span class="tok-number">918</span>]]
+    };
+    <span class="tok-keyword">let</span> link = net.<a class="code-ref" href="../../../module-net.html#net.tcp_connect" title="Connect to an address such as localhost:9000."><span class="tok-method">tcp_connect</span></a>(<span class="tok-string">&quot;127.0.0.1:&quot;</span> + <a class="code-ref" href="../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding."><span class="tok-method">int_text</span></a>(port), <span class="tok-number">3000</span>)?;
+    <span class="tok-keyword">let</span> status = <span class="tok-method">run_probe</span>(link, groups);
+    net.<a class="code-ref" href="../../../module-net.html#net.tcp_close" title="Drop both halves of the connection."><span class="tok-method">tcp_close</span></a>(link);
+    status
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../index.html">Contents</a>
+<a href="../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

@@ -1,0 +1,29 @@
+use std http_stream as wire;
+use std bytes as buf;
+use std encoding;
+
+fn main() -> result<unit> {
+    let mut r = wire.receiver("GET",32)?;
+    let mut more = b"";
+    for packet in [
+        b"HTTP/1.1 103 Hints\r\nLink: </logo>\r\n\r\nHTTP/1.1 200 OK\r",
+        b"\nX-Tag: sun\r\nX-Tag: map\r\nTransfer-Encoding: chunked\r\n\r\n4\r\npi",
+        b"ne\r\n0\r\nX-Row: 7\r\n\r\nHTTP/1.1 204 Empty\r\n\r\n"
+    ] {
+        let part = wire.receive(r,packet)?;
+        if buf.len(part.data)>0 { print(encoding.text(part.data)?); }
+        r = part.state;
+        more = part.rest;
+    }
+    let head = option_ok_or(r.head,"missing response")?;
+    print(int_text(r.interim[0].status));
+    print(option_unwrap_or(wire.response_header(head,"X-Tag"),""));
+    print(text_join(wire.response_headers(head,"x-tag"),", "));
+    print(f"{r.received} bytes");
+    let next = wire.response(more,"GET",0)?;
+    print(int_text(next.head.status));
+    let old = wire.receive(wire.receiver("GET",8)?,b"HTTP/1.0 200 OK\r\n\r\nsea")?;
+    let last = wire.end_response(old.state)?;
+    print(int_text(last.received));
+    ok(())
+}

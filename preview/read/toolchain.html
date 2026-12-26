@@ -1,0 +1,1028 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>Native toolchain · RustV 0.1.0-dev</title>
+<link rel="icon" href="../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../site.css">
+<link rel="stylesheet" href="../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="index.html" class="brand" aria-label="RustV reading view home"><img src="../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="index.html">Contents</a><a href="reference.html">API</a>
+<a href="../index.html#guide/toolchain" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow">Build / Native toolchain</div><h1 id="native-toolchain-and-rust-interoperability">Native toolchain and Rust interoperability</h1><details class="chapter-menu"><summary>On this page</summary><nav><a href="#check-rustv-without-a-rust-compiler" class="depth-2">Check RustV without a Rust compiler</a><a href="#read-source-diagnostics-as-json" class="depth-3">Read source diagnostics as JSON</a><a href="#inspect-inferred-types" class="depth-3">Inspect inferred types</a><a href="#explore-a-library-in-the-native-console" class="depth-3">Explore a library in the native console</a><a href="#check-a-target-before-building" class="depth-2">Check a target before building</a><a href="#rustv-projects" class="depth-2">RustV projects</a><a href="#configure-project-settings" class="depth-3">Configure project settings</a><a href="#connect-a-local-assistant" class="depth-3">Connect a local assistant</a><a href="#lock-local-dependencies" class="depth-3">Lock local dependencies</a><a href="#share-a-library-offline" class="depth-3">Share a library offline</a><a href="#work-with-several-packages" class="depth-3">Work with several packages</a><a href="#start-a-practice-project" class="depth-3">Start a practice project</a><a href="#format-a-package" class="depth-3">Format a package</a><a href="#generate-a-project-api-reference" class="depth-3">Generate a project API reference</a><a href="#compare-two-library-apis" class="depth-3">Compare two library APIs</a><a href="#inspect-and-fix-code" class="depth-3">Inspect and fix code</a><a href="#run-tests-and-benchmarks" class="depth-3">Run tests and benchmarks</a><a href="#compare-benchmarks" class="depth-3">Compare benchmarks</a><a href="#trace-a-native-failure" class="depth-3">Trace a native failure</a><a href="#inspect-live-tasks" class="depth-3">Inspect live tasks</a><a href="#control-time-in-tests" class="depth-3">Control time in tests</a><a href="#cancellation-and-cleanup" class="depth-3">Cancellation and cleanup</a><a href="#measure-line-coverage" class="depth-3">Measure line coverage</a><a href="#reuse-work-between-edits" class="depth-3">Reuse work between edits</a><a href="#watch-for-changes" class="depth-3">Watch for changes</a><a href="#editor-support" class="depth-3">Editor support</a><a href="#application-builds" class="depth-2">Application builds</a><a href="#requiring-precompiled-dependencies" class="depth-2">Requiring precompiled dependencies</a><a href="#building-from-rust-source" class="depth-2">Building from Rust source</a><a href="#importing-a-cargo-dependency" class="depth-2">Importing a Cargo dependency</a><a href="#precompiled-sdk-packages" class="depth-2">Precompiled SDK packages</a><a href="#bootstrap" class="depth-2">Bootstrap</a><a href="#where-diagnostics-come-from" class="depth-3">Where diagnostics come from</a><a href="#check-source-compatibility" class="depth-3">Check source compatibility</a><a href="#compile-speed" class="depth-2">Compile speed</a><a href="#profile-translation" class="depth-3">Profile translation</a><a href="#replay-editor-changes" class="depth-3">Replay editor changes</a><a href="#startup-for-short-commands" class="depth-3">Startup for short commands</a><a href="#native-execution-speed" class="depth-3">Native execution speed</a><a href="#measure-heap-use-in-native-programs" class="depth-3">Measure heap use in native programs</a><a href="#accumulating-a-list-or-text" class="depth-3">Accumulating a list or text</a><a href="#local-linux-measurements" class="depth-3">Local Linux measurements</a><a href="#multi-file-applications-and-the-linux-sdk" class="depth-2">Multi-file applications and the Linux SDK</a><a href="#component-sources" class="depth-3">Component sources</a></nav></details>
+<h2 id="check-rustv-without-a-rust-compiler">Check RustV without a Rust compiler</h2>
+<p>Use <code>rustv check --fast</code> for quick feedback while editing. It checks the
+selected RustV sources, names, generic bounds, arguments, patterns,
+control flow and inferred types. The compiler includes signatures for
+standard modules and the <a href="toolchain.html#precompiled-sdk-packages">public SDK packages</a>. It creates no build or temporary files and never invokes
+Cargo or rustc.</p>
+<pre><code tabindex="0" class="language-sh">rustv check --fast
+rustv check --fast src/main.rv src/config.rv
+rustv check --fast --lib ./library
+rustv check --fast --locked ./app
+rustv watch check --fast ./app
+</code></pre>
+<p>A single driver can check loose RustV files or discover siblings beside
+<code>main.rv</code>. For manifest and dependency lock support, keep the SDK's
+<code>rustv-import</code> tool next to the compiler. Use a full <code>rustv check</code>
+before building. The source checker verifies method calls, specialized
+implementations and <a href="language.html#generic-constraints">captured RustV values</a>.
+The backend validates host types, the full future across suspension
+points, installed packages and target restrictions. Inputs using <code>use rust</code>, custom SDK packages outside the
+catalog or native Rust source files require the full check. The <code>--incremental-dir</code> option controls the native compiler cache.</p>
+<p>A library that declares <code>host fn</code> can pass its source check before a
+host exists. A successful check prints a note to compile the host.
+The JSON response includes <code>&quot;requires&quot;:[&quot;host&quot;]</code> and editor hover
+shows the same reminder. RustV has checked callers against the
+declaration. Only the host build can verify that its definition agrees.</p>
+<h3 id="read-source-diagnostics-as-json">Read source diagnostics as JSON</h3>
+<p>Use <code>rustv check --fast --json</code> to check sources in an editor script or a continuous integration job. It accepts the same project, <code>--lib</code>, <code>--workspace</code>, <code>--package</code> and <code>--locked</code> options as a fast check. The exit status is 0 for success and 1 for failure. Read one JSON object from standard output on either outcome.</p>
+<pre><code tabindex="0" class="language-json">{&quot;format&quot;:&quot;rustv-check-v1&quot;,&quot;ok&quot;:true,&quot;diagnostics&quot;:[]}
+</code></pre>
+<p>When a statement fails to parse, RustV can continue with independent statements or functions in the same check. It retries up to seven times after the first failure. An unbalanced body or broken declaration can still stop the check. An initializer used later in a function may cause RustV to skip the rest of that body to avoid reporting spurious missing names. For a missing semicolon before a statement such as <code>defer</code> or <code>continue</code>, <code>rustv fix --dry-run</code> previews the insertion before any trailing comment. The compiler never builds from recovered input.</p>
+<p>A diagnostic includes <code>severity</code>, an optional error <code>code</code>, <code>message</code>, a list of <code>help</code> strings and a <code>location</code>. When a function call has several invalid arguments, each one gets its own entry. Follow <code>related</code> to find other locations such as the function declaration. Workspace errors for a particular member include <code>package</code>.</p>
+<p>A location has a <code>path</code>, one-based <code>line</code> and Unicode character <code>column</code>, and zero-based UTF-8 byte offsets <code>start</code> and <code>end</code>. The end is exclusive. The location is <code>null</code> for errors that do not belong to a particular source token. The code is <code>null</code> for errors without a compiler code. This format covers the RustV source checker. Use the regular full check for backend diagnostics.</p>
+<h3 id="inspect-inferred-types">Inspect inferred types</h3>
+<p>Run <code>rustv types</code> to see what the source checker knows about unannotated local variables, callback and loop parameters, and names inside patterns. No entry point, native build or temporary directory is required.</p>
+<pre><code tabindex="0" class="language-sh">rustv types
+rustv types --locked ./app
+rustv types --json src/main.rv src/config.rv
+</code></pre>
+<p>The report uses constraints from the entire function. If <code>let pending = none();</code> is followed by a comparison with <a href="module-core.html#some"><code>some(true)</code></a>, the checker can report <code>pending: option&lt;bool&gt;</code>. It omits incomplete types and explicit annotations. Module names are canonical even when a file uses an alias.</p>
+<p>Text output gives the path, line, column, name and type. JSON output has <code>format</code> set to <code>rustv-types-v1</code> and an array of <code>bindings</code>. Each binding contains <code>path</code>, <code>line</code>, <code>column</code>, <code>name</code>, <code>type</code>, <code>start</code> and <code>end</code>. Lines and Unicode character columns start at one. The byte offsets start at zero and exclude the end of the identifier. A failed check prints the diagnostic and returns no bindings.</p>
+<h3 id="explore-a-library-in-the-native-console">Explore a library in the native console</h3>
+<p>Run <code>rustv console</code> for a scratch session or <code>rustv console weather</code> to
+load a local RustV library. Use <code>rustv console --locked weather</code> to check
+its lockfile first. The console imports the library's public modules and
+keeps its own lock on the selected sources. Restart after changing the
+library. The session never changes the project's lock.</p>
+<p>For example, create <code>weather</code> with <code>rustv new --lib weather</code> and put
+the following in a new file named <code>weather/station.rv</code>.</p>
+<pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-keyword">module</span> station;
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">fn</span> <span class="tok-method">valid</span>(<span class="tok-type">int</span> humidity) -&gt; <span class="tok-type">bool</span> { humidity &lt;= <span class="tok-number">100</span> }
+</code></pre>
+<p>Start <code>rustv console weather</code> and enter these commands one line at a time.</p>
+<pre><code tabindex="0" class="language-text">:sig station.valid
+:run let reading = 73
+:type station.valid(reading)
+:run station.valid(&quot;wet&quot;)
+:run station.valid(reading)
+:save lake
+:reset
+:quit
+</code></pre>
+<p>The first call with text reports a type error. The next call prints
+<code>bool = true</code>. Run <code>rustv test weather</code> to check the assertion in
+<code>weather/lake_test.rv</code>. The saved test includes the input value and calls
+<code>station.valid</code> again. It needs the library and no console history.</p>
+<div class="table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Command</th>
+<th>Behavior</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>:sig NAME</code></td>
+<td>Look up a public library declaration or an SDK call such as <a href="module-text.html#text.lower"><code>text.lower</code></a>.</td>
+</tr>
+<tr>
+<td><code>:use MODULE</code></td>
+<td>Import a standard module for this session, for example <code>:use text</code>.</td>
+</tr>
+<tr>
+<td><code>:type EXPR</code></td>
+<td>Infer the type without running the expression.</td>
+</tr>
+<tr>
+<td><code>:run EXPR</code></td>
+<td>Compile and execute one native expression. Use <code>:run let NAME = EXPR</code> to keep its value.</td>
+</tr>
+<tr>
+<td><code>:bindings</code></td>
+<td>Show stored values and inferred types.</td>
+</tr>
+<tr>
+<td><code>:save NAME</code></td>
+<td>Write the last successful expression as an assertion in a new <code>NAME_test.rv</code> beside the library entry, or in the working directory for a scratch session.</td>
+</tr>
+<tr>
+<td><code>:reset</code></td>
+<td>Clear stored values, standard imports and the last experiment. Keep the library loaded.</td>
+</tr>
+<tr>
+<td><code>:help</code> and <code>:quit</code></td>
+<td>List commands or leave the session. End of input also closes it.</td>
+</tr>
+</tbody>
+</table></div>
+<p>Only <code>:run</code> executes your expression. Use trusted code. It runs with
+your permissions in the current working directory. The child receives
+no terminal input. Its output appears when it exits. Failed evaluations
+keep earlier bindings and the previous successful experiment. External
+changes such as a file write survive errors and resets.</p>
+<p>Each successful binding holds a snapshot. Reusing it skips the original
+expression, including any file reads or writes. Rebind with
+<code>:run let reading = reading + 1</code>. Values must round-trip through
+<a href="module-json.html#topic-encode-typed-records">typed JSON</a> in at most 1 MiB. Use
+<code>:type</code> for function values, live handles and ambiguous optional values
+such as <code>option&lt;option&lt;int&gt;&gt;</code>. Review the saved source before sharing it.
+It contains the referenced inputs, and running the test repeats the last
+expression's effects.</p>
+<h2 id="check-a-target-before-building">Check a target before building</h2>
+<p>Use <code>--for</code> to check imports, individual calls and language features. The
+compiler reports a source location and an alternative when a target lacks
+an operation. The check reads RustV sources without invoking the backend.
+Use <code>--json</code> with the same command for structured diagnostics.</p>
+<pre><code tabindex="0" class="language-sh">rustv check --fast --for portable ./app
+rustv check --fast --for installed ./app
+rustv check --fast --for web --json ./app
+rustv capabilities url.ip
+rustv capabilities --json fixed-arrays
+</code></pre>
+<div class="table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Profile</th>
+<th>What it checks</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>installed</code></td>
+<td>This driver's SDK profile, installed packages and native Lantern engine</td>
+</tr>
+<tr>
+<td><code>full</code></td>
+<td>Full native SDK with the Lantern component</td>
+</tr>
+<tr>
+<td><code>portable</code></td>
+<td>Base portable SDK with graphics and without optional components</td>
+</tr>
+<tr>
+<td><code>sync</code></td>
+<td>Synchronous host imports and calls for <code>emit-sync</code></td>
+</tr>
+<tr>
+<td><code>web</code></td>
+<td>Compiled WebAssembly calls, including the in-memory CSV operations</td>
+</tr>
+<tr>
+<td><code>playground</code></td>
+<td>The interpreter's calls and syntax, including fixed arrays</td>
+</tr>
+</tbody>
+</table></div>
+<p>For example, <a href="module-url.html#url.ip"><code>url.ip</code></a> works on all five profiles. Use the full or portable
+native SDK for <a href="module-url.html#url.parse"><code>url.parse</code></a>. Use <code>rustv capabilities --json</code> for the complete
+list. The <code>targets</code> field names compatible profiles, <code>requires</code> identifies
+additional components and <code>installed</code> reports support in this installation.
+A normal <code>check --fast</code> without a profile remains usable with a standalone
+compiler. A target check does not link the application, verify a custom
+Rust host or run the playground's resource limits.</p>
+<p>In the VS Code extension set <code>rustv.server.target</code> to a profile to check
+unsaved edits. Clear the setting to resume target-independent checking.
+Other clients can start <code>rustv lsp --stdio --for playground</code>. Hover over
+a library call for its targets, even when the manual is unavailable.</p>
+<h2 id="rustv-projects">RustV projects</h2>
+<p>In 0.0.8, <code>rustv new garden</code> creates <code>RustV.toml</code> and <code>main.rv</code>. Choose <code>rustv new --lib music</code> for a library with <code>lib.rv</code> or <code>rustv new --lantern --template garden song</code> for a game. The commands below use the SDK on PATH. From a checkout, build with <code>make compiler</code> and add its <code>build</code> directory to PATH.</p>
+<pre><code tabindex="0" class="language-sh">rustv new concert
+cd concert
+rustv sources
+rustv fmt --check
+rustv check
+rustv run
+rustv build
+</code></pre>
+<p>The executable goes in <code>.rustv/build/</code>. Pass <code>-o FILE</code> to choose another location. Add a second function in a sibling <code>.rv</code> file and call it from <code>main.rv</code>. Inside a project, commands can use the current directory. A subdirectory can find its enclosing manifest. From elsewhere, pass the project directory or <code>RustV.toml</code> as the input. Use <code>rustv check --lib</code> to check a library.</p>
+<p>Without an explicit entry, RustV looks for <code>main.rv</code>, <code>src/main.rv</code>, <code>lib.rv</code> or <code>src/lib.rv</code>, in that order. It includes ordinary <code>.rv</code> files beside the entry, skipping hidden files, symlinks, <code>*_test.rv</code> and <code>*.test.rv</code>. Run <code>rustv sources</code> before sharing a project. An explicit file list such as <code>rustv check main.rv helpers.rv</code> continues to mean exactly those files.</p>
+<p>Run <code>rustv test</code> from the project root, <code>src/</code> or <code>tests/</code> to use the same package fixtures. The compiler and editor stop searching for a manifest at a Git repository boundary. If a directory inside another package is a separate project, pass it explicitly with <code>rustv test .</code> or give it its own <code>RustV.toml</code>.</p>
+<p>To select sources yourself, edit <code>RustV.toml</code>. For example, this package uses an entry point in <code>src</code>, one additional source and a local dependency.</p>
+<pre><code tabindex="0" class="language-toml">[package]
+name = &quot;concert&quot;
+version = &quot;0.1.0&quot;
+entry = &quot;src/main.rv&quot;
+sources = [&quot;src/score.rv&quot;]
+
+[dependencies]
+music = { path = &quot;../music&quot; }
+</code></pre>
+<p>Paths start at the manifest directory. Listing <code>sources</code> switches off sibling discovery. The entry is always included, even with <code>sources = []</code>. A dependency points to a local library directory or a single <code>.rv</code> file. RustV follows nested dependencies, shares duplicate sources, and reports dependency cycles. It does not download packages or run build scripts to discover source files. Use <a href="toolchain.html#work-with-several-packages">native workspaces</a> to run a command across packages.</p>
+<p>Keep names from different libraries separate with <a href="language.html#local-modules">local modules</a>.
+When the music library declares <code>module notes;</code>, write
+<code>use local music.notes as tune;</code> to call <code>tune.play()</code>. The shorter
+<code>use local notes as tune;</code> works for a unique module. Each package
+chooses its own dependency keys. See <a href="language.html#import-a-module-from-a-dependency">package imports</a>
+for resolving two libraries with the same module and type names.</p>
+<h3 id="configure-project-settings">Configure project settings</h3>
+<p>From a project root or its <code>src</code> directory, open <code>rustv env</code>. Use <strong>Ctrl+N</strong> for a new name, <strong>Enter</strong> to replace the selected value, <strong>Ctrl+K</strong> to remove it, <strong>Ctrl+O</strong> to write and <strong>Ctrl+X</strong> to exit. Use the arrow keys to navigate. <strong>Ctrl+U</strong> clears the active field and <strong>Ctrl+C</strong> cancels it. Value fields start empty and display a mask. Pressing Enter with an empty field stores an empty value.</p>
+<p>The full-screen editor uses a Unix terminal with system <code>stty</code>. Use <code>rustv env --line</code> for a prompt with <code>list</code>, <code>set NAME</code>, <code>unset NAME</code>, <code>save</code> and <code>quit</code>. Other terminals use this mode automatically. Pass <code>--project DIRECTORY</code> to select a different RustV project root.</p>
+<pre><code tabindex="0" class="language-sh">rustv env --set DATABASE_URL
+rustv env --list
+rustv env --check
+rustv env --example &gt; .env.example
+rustv env --unset OLD_NAME
+</code></pre>
+<p><code>--set</code> reads one line from standard input, hiding interactive input. Keep values out of command arguments and shell history. <code>--list</code> prints names only. <code>--check</code> requires an existing, valid file. Redirection replaces a template, so review the destination first. The editor retains comments in <code>.env</code> and excludes comments and values from the template. Read <a href="module-dotenv.html">the file format</a> for limits and quoting.</p>
+<p>New projects include Git exclusions for <code>.env</code> and <code>.env.*</code> with an exception for <code>.env.example</code>. Existing projects receive the rules on save. Inside a Git worktree, the editor needs Git to verify that <code>.env</code> is untracked and ignored. It refuses symlinks, special files and changes detected since opening the file. On Unix, a saved file has owner-only read and write access. Git exclusions cannot remove previously committed secrets from history. Rotate exposed credentials.</p>
+<p>Applications opt in with <code>use std dotenv;</code>, <a href="module-dotenv.html#dotenv.load"><code>dotenv.load(path(&quot;.env&quot;))?</code></a> and <a href="module-dotenv.html#dotenv.lookup"><code>dotenv.lookup(settings, &quot;DATABASE_URL&quot;)</code></a>. The compiler never sources the file and the editor never executes values. Keep credentials in server-side applications and out of browser bundles.</p>
+<h3 id="connect-a-local-assistant">Connect a local assistant</h3>
+<p>Configure a client that supports the Model Context Protocol over standard input and output. Point <code>--project</code> at the root containing <code>RustV.toml</code>, <code>main.rv</code> or <code>lib.rv</code>. With no explicit selection, the command uses the current RustV project when available. Use <code>--no-project</code> to offer only language and SDK help.</p>
+<pre><code tabindex="0" class="language-json">{
+  &quot;mcpServers&quot;: {
+    &quot;rustv&quot;: {
+      &quot;command&quot;: &quot;rustv&quot;,
+      &quot;args&quot;: [&quot;mcp&quot;, &quot;--stdio&quot;, &quot;--project&quot;, &quot;./demo&quot;]
+    }
+  }
+}
+</code></pre>
+<div class="table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Tool</th>
+<th>What the assistant can request</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>rustv_syntax</code></td>
+<td>Select <code>topic</code> from <code>basics</code>, <code>errors</code>, <code>projects</code>, <code>environment</code> or <code>testing</code> for an explanation and example.</td>
+</tr>
+<tr>
+<td><code>rustv_api</code></td>
+<td>Filter the installed driver's signature catalog by <code>prefix</code> such as <code>webapp.</code>. Check target availability with <code>rustv capabilities</code>.</td>
+</tr>
+<tr>
+<td><code>project_environment</code></td>
+<td>Compare names in <code>.env</code> and <code>.env.example</code> and report <code>set</code>, <code>empty</code> or <code>missing</code>. Available only with a project.</td>
+</tr>
+</tbody>
+</table></div>
+<p>Both search tools accept <code>prefix</code>, <code>offset</code> and <code>limit</code>. The default page has 32 rows and the maximum is 64. Use <code>nextOffset</code> until it is null. Clients can also read <code>rustv://language/quickstart</code> and, with a project, the first 64 names from <code>rustv://project/environment</code>.</p>
+<p>The server provides names and presence metadata. It never supplies credential values, comments or inherited environment variables. It accepts no arbitrary file paths, commands or writes. Names can reveal which services a project uses. Use <code>--no-project</code> if you prefer to keep even those details local. Configure actual values yourself through <code>rustv env</code>.</p>
+<h3 id="lock-local-dependencies">Lock local dependencies</h3>
+<p>Run <code>rustv lock</code> in your project and commit <code>RustV.lock</code> alongside
+<code>RustV.toml</code>. It lists the resolved paths and SHA-256 checksums for the
+local libraries, including their manifests, nested sources, declared assets,
+license files and files read by <a href="module-core.html#embed_text"><code>embed_text</code></a> and <a href="module-core.html#embed_bytes"><code>embed_bytes</code></a>. Your own application code and tests
+can change without refreshing the lock.</p>
+<pre><code tabindex="0" class="language-sh">rustv lock
+rustv lock --check
+rustv test --locked
+rustv build --locked -O
+</code></pre>
+<p>Use <code>--locked</code> with a project directory or manifest for <code>check</code>, <code>build</code>,
+<code>test</code>, <code>run</code>, <code>watch</code>, <code>web</code>, <code>preview</code>, <code>play</code> and <code>package</code>. It checks the lock
+before compiling. Ordinary builds keep using the current local files.
+After changing a library, review the changes and run <code>rustv lock</code> again
+to accept them. A changed path, a new sibling source or different line
+endings can change a checksum. Moving the workspace as a whole preserves
+the relative paths. The lock tracks local dependencies only. Keep
+<code>Cargo.lock</code> too when using external Cargo packages.</p>
+<h3 id="share-a-library-offline">Share a library offline</h3>
+<p>A RustV library ZIP carries source for one version of a package and all its
+local dependencies. Give your library a version in <code>RustV.toml</code>. For
+example, a weather library with its entry point at <code>src/lib.rv</code> can use</p>
+<pre><code tabindex="0" class="language-toml">[package]
+name = &quot;weather&quot;
+version = &quot;1.2.0&quot;
+entry = &quot;src/lib.rv&quot;
+assets = [&quot;data/regions.csv&quot;]
+licenses = [&quot;legal/terms.txt&quot;]
+</code></pre>
+<p>The two lists are optional. Each path names a regular file inside the package.
+RustV also collects files used by <a href="module-core.html#embed_text"><code>embed_text</code></a> and <a href="module-core.html#embed_bytes"><code>embed_bytes</code></a> and common
+license and notice files at the top of each library. Check the ZIP contents
+and permissions before sharing it. Separate test files and unselected
+sources stay out. An application entry point belongs in a separate package.</p>
+<pre><code tabindex="0" class="language-sh">rustv lock ./weather
+rustv library export --locked ./weather -o weather-1.2.0.zip
+rustv library verify weather-1.2.0.zip
+</code></pre>
+<p>Transfer the ZIP to another machine. Export prints a SHA-256 digest for the
+whole ZIP. Get that value from the sender through a trusted channel and pass
+it with <code>--sha256 HASH</code> to <code>verify</code> or <code>import</code> to check the expected bytes.
+The checksums inside the ZIP detect damage. They cannot identify a publisher.</p>
+<p>The reader accepts v1 libraries exported by earlier SDKs. Exporting again
+can change the ZIP compression and its digest. Keep the original ZIP for
+an existing pin. The limit is 4,096 regular files and 128 MiB of contents,
+including <code>SHA256SUMS</code>. Member paths can use up to 240 UTF-8 bytes. Use
+portable names without Windows device names, trailing dots or spaces.</p>
+<pre><code tabindex="0" class="language-sh">rustv library import weather-1.2.0.zip --as north ./client
+rustv test --locked ./client
+rustv run --locked ./client
+</code></pre>
+<p>If the library declares <code>module config;</code>, the client can now write
+<code>use local north.config;</code>. Import verifies the library and its dependency
+lock, places the files under <code>vendor/weather-1.2.0/</code>, adds the dependency
+key and refreshes the client lock. The package name is the default key.
+Keep <code>vendor/</code>, <code>RustV.toml</code> and <code>RustV.lock</code> together when moving the project.</p>
+<p>To upgrade after reviewing a new version, run
+<code>rustv library import weather-2.0.0.zip --as north --replace ./client</code>.
+The earlier copy stays available. Repeat the command with the previous
+archive to switch back. A modified installation or stale project lock
+needs review before an update. Imports require no registry or network
+connection. Library ZIPs support up to 4,096 files and 128 MiB unpacked,
+including their manifests and checksums.</p>
+<h3 id="work-with-several-packages">Work with several packages</h3>
+<p>A workspace groups RustV packages for checks, tests and lock updates. Place a <code>RustV.toml</code> above the package directories and list them in the order you want to visit them.</p>
+<pre><code tabindex="0" class="language-toml">[workspace]
+members = [&quot;libraries/units&quot;, &quot;libraries/report&quot;, &quot;viewer&quot;]
+</code></pre>
+<p>Give every member its own <code>RustV.toml</code> and a unique package name. For example, <code>viewer/RustV.toml</code> can select one of the libraries.</p>
+<pre><code tabindex="0" class="language-toml">[package]
+name = &quot;viewer&quot;
+
+[dependencies]
+report = &quot;../libraries/report&quot;
+</code></pre>
+<p>Only declared dependencies contribute source files. If <code>report</code> needs <code>units</code>, declare <code>units = &quot;../units&quot;</code> under <code>[dependencies]</code> in <code>libraries/report/RustV.toml</code>. Use <code>rustv tree</code> in a package to show each dependency name and resolved path. Repeated paths are marked <code>(*)</code> and expanded once per package. Use <code>--json</code> for a list of packages with a name, path and edges. Each edge has <code>from</code>, <code>alias</code> and <code>path</code>. Paths are relative to the selected package or workspace root.</p>
+<pre><code tabindex="0" class="language-sh">rustv tree --workspace
+rustv tree --workspace --json
+rustv sources --workspace --package viewer
+rustv check --fast --workspace
+rustv lock --workspace
+rustv lock --check --workspace
+rustv check --workspace --locked
+rustv test --workspace --locked --filter totals
+</code></pre>
+<p>With no path, <code>--workspace</code> searches upward from your current directory through the nearest Git root. You can also give the workspace directory or its <code>RustV.toml</code> explicitly. Add <code>--package NAME</code> to select a single member. Ordinary commands in a member directory still operate on that package. A <code>lib.rv</code> entry selects library checking automatically under <code>--workspace</code>. Pass <code>--lib</code> to check custom library entry names.</p>
+<p>Each package runs its own tests with its own working directory and fixtures. Test names can repeat across packages. A filter only needs a match in one selected package. A failing package leaves the others free to run. Use <code>rustv test --workspace --lcov team.info</code> for <a href="toolchain.html#measure-line-coverage">one combined coverage report</a>. A package contributes its own production files once. Only its own tests count toward them. Use <code>--package</code> to restrict the report.</p>
+<p>Commit a <code>RustV.lock</code> in each package. RustV prepares every selected lock before replacing any file. Each replacement is atomic. An interruption during publication can leave some packages updated. Run <code>rustv lock --check --workspace</code> to verify them all. With <code>--locked</code>, all selected locks must pass before the first test runs. The runner checks each lock again before starting its suite.</p>
+<p>A workspace manifest contains only <code>[workspace]</code> with 1 to 256 member directories. Use relative paths with forward slashes inside the workspace. Keep symlinks, wildcards and parent components out of member paths. The separate <a href="native-projects.html">Cargo migration commands</a> use <code>siblings</code> and <code>mounts</code> in their own manifests.</p>
+<h3 id="start-a-practice-project">Start a practice project</h3>
+<p>With the matching offline manual installed, choose a
+<a href="playground.html#practice-with-function-checks">function exercise</a>.
+From a checkout, run <code>make docs</code> once first.</p>
+<pre><code tabindex="0" class="language-sh">rustv new --exercise --list
+rustv new --exercise fares tickets
+cd tickets
+rustv test
+</code></pre>
+<p>The first run shows which prices the ferry charges incorrectly. Read
+<code>README.md</code> for the fare rules and a hint. Edit <code>fare</code> in <code>main.rv</code> and
+run <code>rustv test</code> until all seven cases pass. To run the tests on every
+save, use <code>rustv watch test</code>. Press Ctrl+C to stop.</p>
+<p><code>rustv run</code> prints the result for a single passenger. The tests in
+<code>tests/exercise.rv</code> call the function at each age, including the exact
+birthdays when prices change. Each new project starts from the original
+lesson. Browser drafts stay in the browser.</p>
+<h3 id="format-a-package">Format a package</h3>
+<p>Run <code>rustv fmt</code> to update the package's source files, sibling <code>*_test.rv</code> or <code>*.test.rv</code> files, and direct <code>.rv</code> files under <code>tests/</code>. Local dependencies keep their own formatting. You can also pass one or more source paths.</p>
+<p>Use <code>rustv fmt --check</code> in CI to list files that need formatting and exit with a failure status without writing. Use <code>rustv fmt --stdout main.rv</code> to preview the result for one file. The formatter preserves comments, literal spellings and the file's LF or CRLF convention. It scans the result again before writing to check that the program's tokens are unchanged. Run <code>rustv check</code> separately to check syntax and types.</p>
+<h3 id="generate-a-project-api-reference">Generate a project API reference</h3>
+<p>Run <code>rustv doc</code> inside a project to write <code>.rustv/doc/index.html</code>. Open the file directly or share it as a single page. Search with <code>/</code>, press Enter to follow the first match and clear the filter with Escape. Headings and links work offline with scripting disabled.</p>
+<pre><code tabindex="0" class="language-sh">rustv doc
+rustv doc --private -o internal.html
+rustv doc --json -o api.json
+rustv doc --check --json -o api.json
+</code></pre>
+<p>Place <code>//</code> or <code>///</code> comments directly above a module, declaration, method or variant. Wrap a name such as <code>`orders.Order`</code> in backticks to link to that declaration. HTML in comments appears as text. The page groups signatures by module and shows source locations, record fields, enum payloads and trait implementations.</p>
+<p>Follow <strong>Implements</strong> from a record or enum to a trait, or <strong>Implemented by</strong> to go back. An empty <code>impl</code> counts even when all methods use defaults. A trait's signature links to its direct <a href="language.html#supertraits">supertraits</a>. <strong>Required by</strong> lists the traits that name it as a parent.</p>
+<p>By default the reference includes shared top-level declarations and <code>pub</code> items from local modules. The application's <code>main</code> function, separate test files and dependency declarations are omitted. Use <code>--private</code> to include internal module declarations. Inspect the output before sharing it, especially comments, constant values and default arguments.</p>
+<p>A directory or <code>RustV.toml</code> selects a project. Use <code>--locked</code> to check its dependency lock. You can also pass source files explicitly. Use <code>--stdout</code> to print HTML. <code>--json</code> prints a <code>rustv-doc-v1</code> object with the project name, module descriptions and a list of declarations. Each signature that uses local imports includes an <code>imports</code> map from alias to resolved module. The HTML page identifies external types on hover. Supply <code>-o FILE</code> to save either format. <code>--check</code> compares the saved file with the current sources without changing anything. It fails for a missing or outdated file. Repeated writes accept a previous RustV reference in the same format.</p>
+<p>The JSON entries have optional <code>implements</code>, <code>implemented_by</code>, <code>supertraits</code> and <code>required_by</code> arrays. Each contains sorted, qualified declaration names. The arrays list direct links between declarations in this reference. Empty arrays are omitted. Built-in bounds such as <code>ord</code> remain in the signature. For a generic implementation, check the <code>impl</code> declaration for any additional bounds on its type arguments. The <code>trait</code> field on a method identifies its contract.</p>
+<p>Use <code>rustv docs</code> to search the installed SDK manual.</p>
+<h3 id="compare-two-library-apis">Compare two library APIs</h3>
+<p>Use <code>rustv api diff</code> before publishing a library. Each input can be a project
+directory, a RustV source or an earlier <code>rustv doc --json</code> export with a
+<code>.json</code> extension. Keep the old export outside the library's source tree.
+For example, export the API before editing, then compare after making a change.</p>
+<pre><code tabindex="0" class="language-sh">rustv doc --json ./station -o before.json
+rustv api diff before.json ./station
+rustv api diff --locked --json before.json ./station
+</code></pre>
+<p>The command uses the same public declarations as <code>rustv doc</code>. It ignores
+file locations, comments, formatting and private edits. It flags removed
+declarations, changed parameter names, stronger generic bounds and newly
+required trait methods. For example, changing <code>fn offset(int value)</code> to
+<code>fn offset(int delta)</code> breaks calls written as <code>offset(value: 3)</code> even
+when positional calls still build. The JSON export includes a <code>required</code>
+boolean on trait methods so the checker can recognize a default body.</p>
+<div class="table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Exit</th>
+<th>Result in the report</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>0</td>
+<td><code>compatible</code></td>
+<td>No known incompatibilities or uncertain comparisons</td>
+</tr>
+<tr>
+<td>1</td>
+<td><code>breaking</code></td>
+<td>At least one breaking change, possibly alongside unknown changes</td>
+</tr>
+<tr>
+<td>2</td>
+<td><code>unknown</code></td>
+<td>The checker needs help classifying a change or reading a saved export</td>
+</tr>
+</tbody>
+</table></div>
+<p>With <code>--json</code>, the <code>rustv-api-diff-v1</code> report contains <code>status</code>, counts
+and a <code>changes</code> list. Each change gives a <code>code</code>, <code>symbol</code>, <code>message</code> and
+the <code>before</code> and <code>after</code> signatures. A command or build error can also
+exit unsuccessfully. Require a valid report before using the counts in CI.
+Review unknowns such as changed return types, unrelated trait bounds
+and older exports that omit the relevant method information. Run client
+tests to check behavior and dependencies outside the public signatures.</p>
+<p>The driver builds its bundled RustV comparison program in a private
+temporary directory using the installed SDK. It reads the selected
+libraries without running their code. <code>--locked</code> checks project locks
+for directory inputs. Saved exports need no original sources.</p>
+<h3 id="inspect-and-fix-code">Inspect and fix code</h3>
+<pre><code tabindex="0" class="language-sh">rustv lint
+rustv lint --deny-warnings
+rustv lint --json src/main.rv src/util.rv
+rustv fix --dry-run
+rustv fix --check
+rustv fix
+</code></pre>
+<p><code>rustv lint</code> checks the selected sources and reports unused imports, local bindings, unnecessary <code>mut</code> and unused private functions. It also flags statements after an unconditional exit, assignment of a variable to itself, constant conditions and redundant boolean tests. A name beginning with <code>_</code> marks an intentionally unused binding. The analysis keeps uncertain uses and never deletes a function. Use <code>rustv check</code> for the full native type check.</p>
+<p>Since 0.1.0-dev a statement such as <a href="module-io.html#io.open"><code>io.open(file);</code></a> produces <code>unused-result</code>. Propagate with <code>?</code> or handle both cases. To intentionally ignore the whole result write <code>let _ = io.open(file);</code>. Review this choice before migrating a project that uses <code>--deny-warnings</code>. <code>rustv fix</code> leaves these sites alone.</p>
+<p>Warnings include a file, line and column. <code>--json</code> returns an array with <code>path</code>, one-based <code>line</code> and <code>column</code>, <code>code</code>, <code>message</code> and <code>fixable</code>. Columns count Unicode characters. Use <code>--deny-warnings</code> to make warnings fail the command.</p>
+<p><code>rustv fix --dry-run</code> previews verified edits. <code>--check</code> also exits unsuccessfully when edits are available. Running <code>rustv fix</code> applies those edits. It can insert a missing semicolon before another statement, add a missing standard import, accept a compiler spelling hint for a standard module or operation, remove an unused import or <code>mut</code>, prefix an unused local with <code>_</code> and simplify conditions such as <code>if ready == false</code>. Initializers still run. The command leaves ambiguous cases, self-assignments, unreachable code and constant conditions for review.</p>
+<p>A directory includes package sources and tests. Local dependencies are read for checking and left untouched. An explicit source list selects just those files. RustV checks the proposed edits together in memory with the SDK-only compiler before writing any source. Files that require Cargo cannot pass that verification. If verification fails the command leaves the sources unchanged. Review the diff and rerun the tests after applying fixes.</p>
+<h3 id="run-tests-and-benchmarks">Run tests and benchmarks</h3>
+<p>Start with a working example in the installed SDK.</p>
+<pre><code tabindex="0" class="language-sh">rustv new --lib counter
+cd counter
+rustv test --list
+rustv test
+</code></pre>
+<p>RustV finds top-level functions named <code>test_*</code> in the package's sources and test files. Put them beside the entry point in <code>*_test.rv</code> or <code>*.test.rv</code>, or in direct <code>.rv</code> children of <code>tests/</code>. Those extra files stay out of a normal application build. Local dependency functions are available to call, but their tests run only in their own package. An explicit list of source paths selects just those files.</p>
+<p>Each case takes no parameters. Return <code>unit</code>, a boolean, a process status (<code>int</code>) or a <code>result&lt;unit&gt;</code> or <code>result&lt;int&gt;</code>. A failed assertion, <code>false</code>, a nonzero status or an error fails the case. RustV compiles one executable and runs each case in a separate process from the package root. A suite does not call the application's <code>main</code>. Use <code>rustv test --filter double</code> for names containing <code>double</code>. See <a href="module-test.html">the test library</a> for assertions and fixture files.</p>
+<p>Add <code>--with-tests</code> to <code>rustv new --lantern</code> to include sample cases. An SDK with Lantern core can <a href="lantern-web.html#check-the-harvest-in-pearlight">test a game's rules</a> even when its <code>main</code> opens a window. Call your scoring, movement or collision functions directly. A case that calls an engine function fails with the name of the call. Use the <a href="lantern.html#build-the-development-sdk">Lantern SDK</a> for cases that require native frames or sound.</p>
+<p>To practice reading failures, create a library with <code>rustv new --lib scores</code>.
+In <code>scores/lib_test.rv</code>, change the expected value from <code>42</code> to <code>43</code> and run
+<code>rustv test scores</code>. Look for the location of the failed assertion.</p>
+<pre><code tabindex="0" class="language-text">lib_test.rv:4:5: expected 43, received 42
+</code></pre>
+<p>The location can point into a helper in another file. Columns start at
+one and count Unicode characters. The <code>FAILED</code> line identifies the test
+that called the helper. Restore <code>42</code> and rerun the test. Set
+<code>RUSTV_RAW_ERRORS=1</code> to see the original Rust panic for an assertion.</p>
+<p>For <a href="module-test.html#topic-check-rows-of-data">parameterized tests and generated inputs</a>, return the result of <a href="module-test.html#test.table"><code>test.table</code></a>, <a href="module-test.html#test.integers"><code>test.integers</code></a> or <a href="module-test.html#test.property"><code>test.property</code></a> from a <code>test_</code> function. A failed generated case prints its seed, index and trial. Use <a href="module-test.html#test.check"><code>test.check</code></a> when a failing input has a custom structure and you want to reduce it.</p>
+<p>To measure a function, add a <code>bench_</code> case to <code>lib_test.rv</code>.</p>
+<pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-keyword">fn</span> <span class="tok-method">bench_double</span>() -&gt; <span class="tok-type">bool</span> {
+    <span class="tok-keyword">return</span> <span class="tok-method">double</span>(<span class="tok-number">21</span>) == <span class="tok-number">42</span>;
+}
+</code></pre>
+<p>Run <code>rustv test --bench --iterations 1000</code> for an optimized build. RustV measures the repeated calls inside the process and reports the mean time in nanoseconds. The default is 100 iterations. Keep setup and printing out of the case when comparing timings. Optimizers can simplify constant expressions like the one above.</p>
+<h3 id="compare-benchmarks">Compare benchmarks</h3>
+<pre><code tabindex="0" class="language-sh">rustv bench --list
+rustv bench --iterations 1000 --samples 7 --save before
+rustv bench --history
+rustv bench --compare before --save after
+rustv bench --compare before --filter parse --max-regression 15
+</code></pre>
+<p><code>rustv bench</code> finds the same <code>bench_</code> functions as <code>rustv test --bench</code>. It builds an optimized executable once, starts a fresh process per case and times several batches of calls inside that process. The reported time per iteration is the median batch duration divided by the number of iterations. An even sample count uses the midpoint of the two middle times. The defaults are five samples and 100 iterations per sample. Choose 1 to 101 samples and 1 to 10,000,000 iterations.</p>
+<p>Use <code>--save NAME</code> to keep raw sample durations in <code>.rustv/benchmarks/bench-NAME.json</code> under the package root. With explicit source files the directory is relative to the current working directory. Names use up to 64 ASCII letters, digits, underscores or hyphens and cannot start with a hyphen. Pick a new name for each successful run. An ordinary run saves nothing. <code>--history</code> shows each saved run and its per-case medians.</p>
+<p><code>--compare NAME</code> reuses the sample and iteration counts and checks the architecture, operating system and selected case names. A positive percentage means slower. For reliable comparisons, use the same machine, power settings and background load. <code>--max-regression</code> accepts a nonnegative whole percentage. A case that exceeds the limit fails the command and prevents saving new results. The original report stays intact.</p>
+<h3 id="trace-a-native-failure">Trace a native failure</h3>
+<p>A native executable built by <code>rustv build</code> or <code>rustv run</code> reports RustV source locations for failures such as an invalid subscript and checked integer overflow. Start at the first line, then follow <code>called from</code> to the callers. A child failure includes <code>spawned at</code>. A failed join can also be reported by the parent. These locations are recorded during compilation and work in optimized builds. Only the filename and RustV function name are stored. Module names distinguish functions from different modules.</p>
+<p>The stack follows RustV functions across suspension points. A native callback, external library or hand-written host can have no RustV frame. A call into such code names the last known RustV site when available. At most 64 frames are retained per polling thread. The report names the number of unavailable inner frames when this bound is exceeded. Set <code>RUSTV_RAW_ERRORS=1</code> when running a program to use the underlying panic report.</p>
+<h3 id="inspect-live-tasks">Inspect live tasks</h3>
+<p>Start a program with a new snapshot filename. The snapshot is local to this run.</p>
+<pre><code tabindex="0" class="language-sh">rustv run --tasks tasks.json server.rv
+</code></pre>
+<p>Read it while the application is running from a second terminal in the same directory.</p>
+<pre><code tabindex="0" class="language-sh">rustv tasks tasks.json
+rustv tasks --json tasks.json
+</code></pre>
+<p>For an already built executable set <code>RUSTV_TASK_SNAPSHOT</code> to a new file. The writer samples live tasks every 25 ms. Look for a producer in <a href="module-task.html#task.send"><code>task.send</code></a> with a full queue, follow its parent number to the task that launched it and check the indicated source line. A wait disappears after completion or cancellation. A missing wait means the inspector has no active instrumented operation for that task. Short waits can finish between samples.</p>
+<p>The version 1 JSON object contains <code>schema</code>, <code>pid</code>, <code>finished</code>, <code>omitted</code> and <code>tasks</code>. Each task gives its <code>id</code>, optional <code>parent</code>, <code>spawn</code> site and current <code>wait</code>. A site contains <code>file</code>, <code>function</code>, <code>line</code> and <code>column</code>. A wait records the operation, elapsed <code>milliseconds</code>, its site and, for a queue when available, <code>queued</code> and <code>capacity</code> observed on entry. The inspector keeps up to 1024 live tasks and one current wait per task. It records no message data, argument values or event history. The final snapshot marks normal termination. A crash or forced exit may leave the last live snapshot. Without a snapshot filename the program starts no sampler.</p>
+<h3 id="control-time-in-tests">Control time in tests</h3>
+<pre><code tabindex="0" class="language-sh">rustv test --virtual-time clock.rv
+rustv test --record-time clock.trace clock.rv
+rustv test --replay-time clock.trace --repeat 100 clock.rv
+</code></pre>
+<p>Use the <a href="module-test.html#topic-control-a-scheduler-clock">clock example</a> for <code>clock.rv</code>. Each case runs in its own process on a single scheduler thread with a paused monotonic clock. Use <a href="module-test.html#test.advance"><code>test.advance</code></a> for an explicit step. When every task is parked, the scheduler can also advance directly to its next timer. Sleep, retries, group waits, channel timers, deadlines and <a href="module-time.html#time.monotonic_ms"><code>time.monotonic_ms</code></a> share this clock. Check readiness with a channel before advancing if another task must already be waiting. Test real network connections, blocking I/O, wall time and external processes separately. Their completion order is outside the scheduler's control.</p>
+<p>Recording and replay enable virtual time. Choose a new trace file for a single project. The text format begins with <code>rustv-time-v1</code> and groups advances, <a href="module-test.html#test.event"><code>test.event</code></a> checkpoints and <a href="module-task.html#task.select_pair"><code>task.select_pair</code></a> outcomes by case. Each event carries elapsed virtual milliseconds. A trace can hold up to 1 MiB per case and 16 MiB in total. Recording keeps events from failing cases. Pass the same filter or a narrower one to replay a case. Replay supplies the recorded steps and checks the exact order, times and outcomes. It fails on extra, missing or changed events. Use <code>--repeat</code> with replay for 1 to 10000 independent runs of each selected case. A failure stops repetition of that case.</p>
+<h3 id="cancellation-and-cleanup">Cancellation and cleanup</h3>
+<p>Make a request token with <a href="module-task.html#task.deadline"><code>task.deadline(parent, milliseconds)</code></a> once. Pass it to each <a href="module-task.html#topic-wait-for-readings-or-configuration">queue or job wait</a> and to <a href="module-io.html#topic-publish-output-after-validation">staged publication</a>. An operation that restarts a relative timeout at every step can exceed the caller's budget.</p>
+<div class="table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Exit</th>
+<th>Children and queues</th>
+<th>Output and cleanup</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Success, early return or <code>?</code></td>
+<td>The function joins its <code>spawn</code> children. An ordinary error return still joins. Explicit groups retain their own jobs until drained, cancelled or dropped.</td>
+<td>Registered <code>defer</code> actions run in reverse order on ordinary scope exit and may suspend. A staged file needs a commit. An <a href="module-io.html#io.with_writer"><code>io.with_writer</code></a> callback publishes only on success.</td>
+</tr>
+<tr>
+<td>A token fires or a wait times out</td>
+<td>An interrupted queue wait leaves the message or free slot available. <a href="module-task.html#task.next_until"><code>task.next_until</code></a> stops the wait, keeping the job. Pass the token into children for cooperative shutdown.</td>
+<td>Already completed writes remain visible. Check the token again with <a href="module-io.html#io.commit_until"><code>io.commit_until</code></a> at the final publication boundary. A token alone never runs cleanup.</td>
+</tr>
+<tr>
+<td>The enclosing operation is dropped, including during an implicit join</td>
+<td>Dropping <a href="module-task.html#task.run_until"><code>task.run_until</code></a> work or a timed-out callback requests termination of its guarded children at suspension points. Group cancellation also needs a drain to wait for shutdown.</td>
+<td>A pending <code>defer</code> can be interrupted. The final owner of an unpublished stage abandons it. Running blocking work may still complete, including writes and a replacement already submitted to the OS.</td>
+</tr>
+<tr>
+<td>Panic</td>
+<td>Unwinding drops owned guards. A failed <code>spawn</code> child is reported when joined.</td>
+<td>Asynchronous <code>defer</code> actions have no unwind guarantee. An uncommitted stage is abandoned when its last owner drops. Process abort and power loss cannot guarantee cleanup.</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="measure-line-coverage">Measure line coverage</h3>
+<pre><code tabindex="0" class="language-sh">rustv test --coverage
+rustv test --filter parse --coverage
+rustv test --coverage-by-test --lcov coverage.info
+rustv test --lcov coverage.info --min-coverage 80 --min-branch-coverage 75
+</code></pre>
+<p>The native test runner shows the number of covered RustV lines in each file, the missed line ranges and the project total. <code>--lcov</code> and <code>--min-coverage</code> turn coverage on automatically. The minimum is a whole percentage from 0 to 100. RustV checks it against the exact fraction after writing the report. For example, 7 of 11 lines falls short of 64%.</p>
+<p>Use <code>--coverage-by-test</code> to turn on coverage and print the lines each case reached. A row such as <code>covered  test_empty  lib.rv  3-4, 7-8</code> means that case ran lines 3, 4, 7 and 8. Each file with a hit has its own row. Use <code>--filter</code> to narrow the list. The LCOV file still contains the combined counts for all selected tests.</p>
+<p>A line counts when a statement or a single-expression callback starts there. A loop executed repeatedly and several statements on one line count once per test. A covered line can still contain an untested branch. The report identifies missing outcomes by line and column. Each <code>if</code> contributes true and false paths, including an implicit fallthrough. Each <code>match</code> arm contributes one path when its guard succeeds. Each <code>?</code> counts continuing and propagating separately, even inside a local <code>try</code> block. <code>--min-branch-coverage</code> sets an independent minimum percentage when branches exist. Declarations, empty bodies, blank lines and comments alone add no lines.</p>
+<p>A project measures its own sources. Dedicated test files, inline <code>test_</code> and <code>bench_</code> functions and local dependencies stay out of the total. For explicit source lists, <code>*_test.rv</code> and <code>*.test.rv</code> files also stay out. Use <code>--filter</code> to measure selected tests. Coverage needs at least one test and one executable source line. It cannot run with <code>--bench</code> or <code>--list</code>.</p>
+<p>LCOV stores absolute source paths and the number of tests that reached each line and branch. Each <code>BRDA</code> record uses a separate decision number even on a shared line. A dash means no outcome of the decision ran and a zero means another outcome ran. A relative report filename resolves from the command's working directory. Use a new file or an existing RustV coverage report. Ordinary assertion failures still produce a report and a failing exit status. If a test exits without returning coverage data, the runner reports incomplete coverage and preserves the previous file.</p>
+<h3 id="reuse-work-between-edits">Reuse work between edits</h3>
+<p>For a multi-file RustV project, choose a private directory on a local disk.</p>
+<pre><code tabindex="0" class="language-sh">rustv check --incremental-dir .rustv/cache
+rustv build --incremental-dir .rustv/cache
+</code></pre>
+<p>Both commands resolve the current project, read its local dependencies and
+embedded files, and report errors in the original sources on each pass.
+The backend can reuse work for unchanged modules. Adding a sibling file
+keeps the other modules' names stable. Checks and executable builds have
+separate entries. Optimized builds also have their own entries.</p>
+<p>Set <code>RUSTV_INCREMENTAL_DIR</code> to enable this for builds in your shell.
+An explicit flag takes precedence. Plain <code>rustv check</code> ignores the variable
+to keep editor and command-line checks free of cache writes. Set
+<code>RUSTV_FORCE_REBUILD=1</code> for a fresh build or delete the cache between
+builds to reclaim space. For whole-executable reuse in portable SDKs,
+see <a href="portable-sdk.html#reuse-unchanged-target-links">the link cache</a>.</p>
+<h3 id="watch-for-changes">Watch for changes</h3>
+<p>Run <code>rustv watch</code> to check the project and repeat after a change. Use <code>rustv watch --lib</code> for libraries. Choose <code>rustv watch build</code>, <code>rustv watch test</code> or <code>rustv watch run</code> to repeat another command. The watcher waits for each command to finish and picks up edits made while that command was running.</p>
+<p>Use <code>rustv watch check --fast</code> to keep a RustV checker in memory.
+After a successful check, editing a function body checks that function
+again and skips unchanged bodies. A change to a top-level function's
+signature, visibility or defaults rechecks that function and the functions
+that depend on it, including indirect callers. Adding or removing a
+function also rechecks references to its name. A name inside a default
+argument or an interpolated expression counts as a reference. The same
+word in a comment or literal text does not.</p>
+<p>The checker follows changes to a constant value or a type alias through
+other constants and aliases. For example, changing <code>WIDTH</code> in another file
+can affect a function returning <code>Row</code> when <code>type Row = array&lt;int, WIDTH&gt;;</code>.
+A record field, trait or method change rechecks the affected callers,
+including uses through inferred types, inherited defaults and aliases.
+A shared name may cause extra checks. Unrelated functions can stay cached.
+Changing imports, the file list or a declaration the checker cannot
+track still triggers a full check. Functions that embed files always check their inputs.
+A failed edit leaves the last successful snapshot intact. The cache
+disappears when you stop watching.
+Use <code>--lib</code> or <code>--locked</code> as needed. The separate <code>--incremental-dir</code>
+option applies to native checks and builds.</p>
+<p>The watcher follows source files, local dependencies, manifests, <code>RustV.lock</code>, new sibling files and paths named by <a href="module-core.html#embed_text"><code>embed_text</code></a> and <a href="module-core.html#embed_bytes"><code>embed_bytes</code></a>. Watching tests also includes test files and literal fixture names. It compares file contents, so touching a source file without editing it skips a rebuild. For assets larger than 128 KiB it uses file size and modification time.</p>
+<ul>
+<li><code>rustv watch test --filter parse</code> runs tests whose names contain <code>parse</code>.</li>
+<li><code>rustv watch check --locked</code> verifies the <a href="toolchain.html#lock-local-dependencies">dependency lock</a> on each pass. After a dependency edit, updating <code>RustV.lock</code> triggers another check.</li>
+<li><code>rustv watch build --incremental-dir .rustv/cache</code> lets the compiler reuse intermediate work across edits. This option also works with <code>check</code>, <code>test</code> and <code>run</code>. Choose a writable directory relative to the current directory or use an absolute path. The first pass populates the cache. For one check, use <code>rustv check --incremental-dir .rustv/cache</code>. An ordinary <code>rustv check</code> leaves the project untouched even when the shell sets <code>RUSTV_INCREMENTAL_DIR</code> for builds. Builds with external packages or native library output can skip this cache.</li>
+</ul>
+<p>The default interval is 300 ms. Set <code>--interval</code> in milliseconds or use <code>--once</code> to run one pass and return the command status. Stop watching with Ctrl+C. For Lantern games, <a href="lantern-web.html#test-movement-while-the-game-runs"><code>rustv play --tests</code></a> shows test results in the browser. You can edit separate tests and their fixtures without restarting the game.</p>
+<h3 id="editor-support">Editor support</h3>
+<p>Enable inlay hints in your editor to display <a href="toolchain.html#inspect-inferred-types">inferred types</a> beside bindings. Hover over a local variable to see its type where available. Hints use the current text of all open project files. While the checker finds an error, the editor suppresses hints for that snapshot.</p>
+<p>Start <code>rustv lsp --stdio</code> from an editor that supports the Language Server Protocol. Associate <code>.rv</code> files with the <code>rustv</code> language. The compiler reads local file URIs and UTF-16 positions. Open a project containing <code>main.rv</code>, <code>lib.rv</code> or <code>RustV.toml</code> to navigate between files. Standalone files work too.</p>
+<p>Keep the SDK together when configuring the editor. The <code>rustv-import</code> executable next to the compiler reads <code>RustV.toml</code>. Rename uses the compiler backend to check the edited project. If project symbols are missing or a rename fails, run <code>rustv doctor --quick</code> with the same executable your editor uses.</p>
+<p>Type a dot after a module name, a record or one of its fields to see available members. Type <code>::</code> after an enum name, including an explicit type such as <code>Status::&lt;int&gt;</code>, to list its variants. Choosing <code>trim</code> after <code>text.</code> can add the missing <code>use std text;</code> for you. At the start of an argument, completion suggests unused parameter names from the function or method and inserts the colon.</p>
+<p>In an annotation, typing a dot after a library name suggests <a href="language.html#library-types">types</a> with their bounds and default arguments. Hover over a record type to inspect its fields. Hover over a call to see its signature. The compiler includes parameter names, return types and record fields for standard modules, Lantern and SDK packages. Completions and signature help work without a manual. A matching offline manual adds descriptions and playground support information for calls with the same signature. Set <code>RUSTV_DOCS</code> to the directory containing its <code>index.html</code> to select a manual.</p>
+<p>Use <strong>Go to Definition</strong>, <strong>Find All References</strong> and the outline to explore functions, methods, variables, record fields and local modules. For a field, references include labels in record literals and accesses through nested records. The server checks unsaved buffers together, reports source errors and offers quick fixes for suggested spellings and missing standard imports. When a block ends with a discarded value of the expected type, the editor can remove just the trailing semicolon. <strong>Format Document</strong> returns the same edits as <code>rustv fmt</code>.</p>
+<p>If an operation needs a stronger <a href="language.html#generic-constraints">generic bound</a>, select the operation and open <strong>Quick Fix</strong>. For example, using <code>x &amp; x</code> with <code>T: show + number</code> offers <strong>Require integer for T</strong>. It changes the declaration to <code>T: show + integer</code>. Review callers before accepting this change. Floating-point arguments will no longer be accepted. The command-line fixer leaves these decisions to you.</p>
+<p>Use <strong>Go to Symbol in Workspace</strong> to search the project's source files, local libraries, tests and open files. A qualified search such as <code>deliveries.score</code> narrows the results to one module.</p>
+<p><strong>Rename Symbol</strong> (F2 in VS Code) updates a declaration and its uses, including named arguments, interpolated expressions and matching trait implementations. The server checks for changes in name resolution and asks the compiler to verify the edited project, including test files. Review the proposed edits in the editor. Other projects that import a public name need a separate update. The entry point, module names, standard APIs and dependencies are outside the rename scope.</p>
+<p>While you type, the editor uses the same incremental RustV checks as
+<code>watch check --fast</code>. Run <code>rustv check</code> to include native diagnostics.
+SDK imports use the SDK checker. Background checks never run the application
+or an external Cargo build. Run <code>rustv check</code> explicitly for projects using
+<code>use rust</code>. In VS Code, <strong>RustV Language Tools</strong> starts the server in trusted
+workspaces. Set <code>rustv.server.path</code> to the absolute path of a development
+compiler if it isn't on PATH. Set <code>rustv.server.enabled</code> to false for
+highlighting alone.</p>
+<p>To make a game in VS Code, open a trusted workspace folder and choose <strong>RustV: New Lantern Game</strong> from the Command Palette. The picker searches the installed compiler's starters. Pick <strong>Pearlight</strong>, enter a new folder name and choose <strong>Play with Tests</strong>. Open <code>harvest_test.rv</code> to <a href="lantern-web.html#check-the-harvest-in-pearlight">try changing the score</a>. The command works from an empty folder and leaves existing folders alone.</p>
+<p>Other editors can run <code>rustv new --lantern --list --json</code>. Each entry in the returned array contains a template <code>name</code>, a <code>title</code>, a <code>description</code>, a <code>demo</code> flag and a <code>tests</code> array of sample filenames. Pass the name to <code>--template</code> with <code>--with-tests</code>. Include <code>--with-demo</code> when the flag is true to copy the recording.</p>
+<p>To run saved code, open a source file in a trusted project and choose <strong>Run RustV Project</strong> in the VS Code editor toolbar. <strong>Run Project Tests</strong> starts <code>rustv test</code> from the file's directory. <strong>Play Lantern</strong> and <a href="lantern-web.html#test-movement-while-the-game-runs"><strong>Play Lantern with Tests</strong></a> start a live preview. The task terminal prints the address. Disable <code>rustv.preview.openBrowser</code> to open the URL yourself or choose a fixed port with <code>rustv.preview.port</code>. Press Ctrl+C in the terminal to stop the preview.</p>
+<h2 id="application-builds">Application builds</h2>
+<p>Use <a href="application-bundles.html"><code>rustv bundle</code></a> to deliver an executable with assets, libraries and notices for the current host.</p>
+<p><code>make compiler</code> builds the Rust seed, the compiler components written in RustV, and the host's standard libraries. Cargo uses the workspace lockfile under <code>stdlib/</code>. The Linux build needs GNU Make 4.3+, Git, Python 3.11+, rustc and Cargo from the same toolchain, a C compiler, an archiver, pkg-config, libc, OpenSSL and ALSA development files.</p>
+<p>Games can use <a href="lantern-music.html">Lantern music</a> and the <a href="sdl.html#convert-recorded-audio">RustV-SDL audio converter</a> directly. The build compiles the synthesizer in <a href="sources/core/audio/sound.rv.html">core/audio/sound.rv</a> for each target and verifies the <a href="sdl.html#build-from-source">SDL implementation</a> in native Lantern packages.</p>
+<p>The <a href="sources/stdlib/vendor/README.md.html">SDK mirror</a> includes every registry dependency selected by the standard library, Rust importer, playground, SDK compatibility tests and pinned LanternEngine revision. The builder checks each source release, keeps simultaneous versions separate and invokes Cargo with <code>--locked --offline</code>. Neither <code>make compiler</code> nor <code>make sdk-linux</code> needs a preloaded Cargo cache. A project choosing <code>use rust</code> resolves its own dependencies. The <a href="lantern.html">engine build</a> also needs a <a href="https://github.com/ktheindifferent/LanternEngine" rel="noreferrer">LanternEngine checkout</a> and native development files.</p>
+<p>Repeated builds can <a href="sources/stdlib/vendor/README.md.html">reuse Cargo’s per-file checksums</a> after matching them against the tracked archive inventory. Every source file and archive is still hashed. Run <code>python3 tools/vendor_sdk.py --receipts</code> after changing the set of locked archives to regenerate that inventory offline.</p>
+<p>On Debian x86-64 with Bubblewrap, run <code>python3 tools/check_offline_build.py build/offline-check</code> to reproduce a clean build from HEAD. The test creates a new source tree, hides the user's home directory and disables the network. After packaging, it builds and executes SDK clients with an empty executable search path. Add <code>--docs</code> after preparing the WebAssembly target, or <code>--lantern-dir stdlib/lantern</code> to include the optional engine build after initializing both <a href="lantern.html#build-the-development-sdk">game submodules</a>. Use <code>--sdl-dir</code> to supply the matching SDL checkout elsewhere.</p>
+<p>During SDK construction the builder verifies the <code>libgit2-sys</code> source archive against its Cargo.lock SHA-256 and applies RustV's checkout permissions and SSH trust-file patches in a private build directory. Cargo compiles that copy. Checkout operations can use Git-style modes so the kernel applies the user's umask and default ACLs. The SDK's <code>sources/libgit2-sys-*/</code> directory includes the original source archive, patches, license and checksums. Application builds use the resulting precompiled library. <a href="sources/tools/patches/libgit2-worktree-mode.patch.html">Checkout patch</a> · <a href="sources/tools/patches/libgit2-known-hosts.patch.html">SSH trust-file patch</a></p>
+<p><code>rustv1 build program.rv -o program</code> emits the application as Rust and invokes rustc. Runtime, Lantern and standard module implementations are already compiled. Programs pay for native code generation, applicable generic instantiations and linking. A standard-only build can run offline with the SDK and matching host Rust toolchain. Playback uses a separate precompiled library so a WAV converter can run without opening a sound device.</p>
+<p><code>make sdk</code> writes <code>build/rustv-sdk.tar.gz</code>. Extract the archive into one directory and run its <code>rustv1</code> there or by absolute path. Keep the archive's directory structure together. <code>sdk.version</code> records the exact rustc revision, host and library hashes. Build a new SDK for each supported host/toolchain pair. Compiled applications can be moved independently and use the target's normal system libraries.</p>
+<p>Use the <a href="lantern-web.html">Lantern Web SDK</a> to compile a game to WebAssembly. <code>rustv1 web</code> uses the matching target libraries and linker from the installed package.</p>
+<h2 id="requiring-precompiled-dependencies">Requiring precompiled dependencies</h2>
+<p>Inside a project, <code>rustv build --sdk-only -o app</code> checks the selected
+application sources and local dependencies. Separate tests stay out of
+the build. Use <code>rustv sources</code> to inspect the selection.</p>
+<p>Use <code>rustv1 build --sdk-only main.rv helpers.rv -o app</code> to keep application
+builds on the direct compiler path. A <code>use rust</code> import in any source reports
+the file, line, column and crate before starting Cargo or writing generated
+project files. Standard modules, Lantern, installed <code>use sdk</code> packages and
+supported <code>.rs</code> source translation remain available. A missing SDK package
+is still an error. Omit the flag to allow the usual Cargo integration.</p>
+<p>The flag controls dependency resolution. The compiler still translates and
+compiles application code and links it with the matching SDK. The host SDK
+still needs its matching Rust toolchain. Preparing the SDK itself uses Cargo.</p>
+<h2 id="building-from-rust-source">Building from Rust source</h2>
+<p>For a Rust host that calls RustV from its existing event loop, use <a href="embedded.html">synchronous modules</a>. The host can compile the generated module for its own target. The engine-enabled SDK can also link a native LanternEngine application directly.</p>
+<p>Pass a supported <code>.rs</code> file to the same build command. The driver runs the adjacent <code>rustv-import</code> binary, reads its RustV output, and builds it alongside any <code>.rv</code> inputs. A translation error includes the Rust input location and stops the build. Cargo is needed to assemble the importer from source. The installed Linux SDK can translate and build a supported program with an empty executable search path. <a href="rust-import.html">Supported syntax and examples</a></p>
+<h2 id="importing-a-cargo-dependency">Importing a Cargo dependency</h2>
+<p>Place a regular Cargo manifest in the RustV source directory or an ancestor. Declare the generated binary target once. Cargo's dependency syntax supports versions, features, local paths and renamed dependencies.</p>
+<pre><code tabindex="0" class="language-toml">[package]
+name = &quot;my-url-tool&quot;
+version = &quot;0.1.0&quot;
+edition = &quot;2021&quot;
+
+[[bin]]
+name = &quot;rustv_app&quot;
+path = &quot;.rustv/main.rs&quot;
+
+[dependencies]
+url = &quot;2&quot;
+</code></pre>
+<pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-keyword">use</span> rust url;
+
+<span class="tok-keyword">fn</span> <span class="tok-method">host</span>(<span class="tok-type">text</span> input) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">text</span>&gt; {
+    <span class="tok-keyword">let</span> address = <a class="code-ref" href="module-core.html#rust_result" title="Convert a Rust result’s displayable error into the default RustV text error, keeping the successful value unchanged."><span class="tok-method">rust_result</span></a>(url.<span class="tok-type">Url</span>.<span class="tok-method">parse</span>(<a class="code-ref" href="module-core.html#borrow" title="Produce a shared Rust reference for an immediate argument to an imported Rust call."><span class="tok-method">borrow</span></a>(input)))?;
+    <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <a class="code-ref" href="module-core.html#some" title="Wrap a value as the present case of an option."><span class="tok-method">some</span></a>(name) = address.<span class="tok-method">host_str</span>() { <span class="tok-keyword">return</span> <a class="code-ref" href="module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>(<a class="code-ref" href="module-core.html#owned" title="Call Rust’s to_owned on a borrowed result, such as converting a borrowed string slice to RustV text."><span class="tok-method">owned</span></a>(name)); }
+    <span class="tok-keyword">return</span> <a class="code-ref" href="module-core.html#err" title="Construct a failed result with an error of the declared type."><span class="tok-method">err</span></a>(<span class="tok-string">&quot;URL has no host&quot;</span>);
+}
+</code></pre>
+<p>Use the same build command as for standard-only programs. The compiler emits a call to <code>url::Url::parse</code>. Cargo resolves and builds the graph declared by the project's manifest and retains the build products across application edits. Commit the project lockfile. The driver serializes writes to the generated binary source under <code>.rustv/</code> and copies a successful executable to the requested output. The SDK version participates in Cargo's freshness checks. Reserve <code>.rustv/</code> for generated files.</p>
+<p>RustV <code>int</code>, <code>text</code>, <code>bytes</code>, <code>option&lt;T&gt;</code> and <code>result&lt;T,E&gt;</code> lower to <code>u64</code>, <code>String</code>, <code>Arc&lt;[u8]&gt;</code>, <code>Option&lt;T&gt;</code> and <code>Result&lt;T,E&gt;</code>. External type paths use dots, e.g. <code>url.Url</code>. Rust functions are synchronous unless you explicitly await their returned future with <a href="module-core.html#await_rust"><code>await_rust(call)</code></a>. Use <a href="module-core.html#borrow"><code>borrow(value)</code></a> for an immediate reference argument, <a href="module-core.html#owned"><code>owned(value)</code></a> to copy a borrowed result, and <a href="module-core.html#rust_result"><code>rust_result(value)</code></a> to convert a displayable Rust error to RustV's default text error. Rust checks the generated calls and lifetimes. RustV binding reads have value semantics and generally require cloneable values. A Rust adapter crate can expose macros, callbacks, mutable borrows and generic APIs through ordinary functions. Method-call syntax is available in files with explicit Rust imports.</p>
+<p>Run <code>make check-interop</code> for an executable test of successful and failed URL parsing. The example is under <a href="sources/examples/rust_url/README.md.html">examples/rust_url</a>.</p>
+<h2 id="precompiled-sdk-packages">Precompiled SDK packages</h2>
+<p>You can check code using the twelve documented SDK packages before
+installing them. Run <code>rustv check --fast</code> for call and argument checks or
+<code>rustv types</code> to inspect inferred values. The editor shows which calls need
+<a href="module-core.html#await_rust"><code>await_rust</code></a>. Wrap the call first and then apply <code>?</code> to propagate errors.</p>
+<pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-keyword">use</span> sdk directory_reader <span class="tok-keyword">as</span> files;
+
+<span class="tok-keyword">fn</span> <span class="tok-method">main</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> reader = <a class="code-ref" href="module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value."><span class="tok-method">await_rust</span></a>(files.<a class="code-ref" href="module-directory_reader.html#directory_reader.open" title="Pass a native directory path."><span class="tok-method">open</span></a>(<a class="code-ref" href="module-core.html#path" title="Convert text to a native path without accessing the filesystem."><span class="tok-type">path</span></a>(<span class="tok-string">&quot;.&quot;</span>)))?;
+    <span class="tok-keyword">let</span> page = <a class="code-ref" href="module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value." tabindex="-1"><span class="tok-method">await_rust</span></a>(files.<a class="code-ref" href="module-directory_reader.html#directory_reader.next" title="Pass the reader and a limit from 1 to 4096."><span class="tok-method">next</span></a>(limit: <span class="tok-number">10</span>, reader: reader))?;
+    <a class="code-ref" href="module-core.html#print" title="Write a line of text to standard output, adding a newline."><span class="tok-method">print</span></a>(<a class="code-ref" href="module-core.html#int_text" title="Format an unsigned integer in decimal with no padding."><span class="tok-method">int_text</span></a>(<a class="code-ref" href="module-core.html#list_len" title="Count the elements of a list in constant time."><span class="tok-method">list_len</span></a>(page.entries)));
+    <a class="code-ref" href="module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>(())
+}
+</code></pre>
+<p>Here <code>page</code> is a <a href="api-types.html#directory_readerbatch"><code>directory_reader.Batch</code></a>. The compiler checks
+<code>page.entries</code> as a <code>list&lt;directory_reader.Entry&gt;</code> and checks the labels
+<code>reader</code> and <code>limit</code> in either order. Use <code>rustv check</code> with the installed
+package before shipping. A fast check cannot tell whether the target SDK
+contains the package.</p>
+<p><a href="sqlite.html">SQLite snapshots</a> provide parameterized, read-only queries on
+existing local databases through <code>use sdk sqlite;</code>. The SDK builds the
+SQLite engine and Rust adapter together.
+In RustV 0.0.8, <a href="module-sqlite_store.html">SQLite transactions</a> add
+creation and checked write batches with <code>use sdk sqlite_store;</code>.</p>
+<p>For a local web viewer, import <a href="local-http.html">loopback HTTP</a> with <code>use sdk local_http;</code>. Choose the package when preparing a <a href="portable-sdk.html">portable SDK</a>. The compiler passes its rlib directly to the matched backend. The Rust type and calling conventions above apply, including <a href="module-core.html#await_rust"><code>await_rust</code></a> for a package function returning a future. A project can combine SDK packages with <code>use rust</code> dependencies. A package name must have one resolution method throughout a build. The compiler reports a missing installed package before invoking the backend.</p>
+<h2 id="bootstrap">Bootstrap</h2>
+<p>The Rust seed emits the scanner, record-layout parser and renderer, binary-expression parser, type parser and function signature parser from <code>compiler/*.rv</code>. Stage one runs those components when compiling applications. RustV's binary-expression parser implements precedence and left associativity, including short-circuit expressions. The RustV type parser resolves built-ins, nested collection and result types, and qualified standard, Lantern and Rust crate types to their Rust representations. It reads the shared token list and returns the next token position so malformed types retain their source location.</p>
+<p>The <a href="sources/compiler/symbols.rv.html">declaration index</a> locates functions, records, enums and type aliases across source files. It skips function bodies, tracks braces in parameter defaults and records the source range of each enum payload. The compiler and editor share these ranges. The <a href="sources/compiler/types.rv.html">signature parser</a> discovers callback arguments across source files before reading bodies. It records the type and position of each parameter and checks the return type. A partial signature keeps the name positions so an earlier duplicate wins over a later syntax error.</p>
+<p>The <a href="sources/compiler/inference.rv.html">type checker</a> follows types through calls, operators and collections. It checks unused functions and code inside branches that never run. The seed compiler, self-hosted compilers and language server use the same embedded standard library signatures. These checks work offline, before the host compiler checks remaining types and bounds.</p>
+<p>The <a href="sources/compiler/lints.rv.html">control-flow linter</a> finds suspicious conditions, self-assignments and code following an unconditional exit. The driver uses the editor's binding index to qualify warnings and check proposed changes.</p>
+<p>The <a href="sources/compiler/formats.rv.html">format parser</a> validates signs, base prefixes, widths, precision and numeric styles inside interpolated strings. It bounds the parsed numbers while reading the digits, even if a literal contains thousands of zeros.</p>
+<p>The <a href="sources/compiler/constraints.rv.html">constraint checker</a> resolves built-in and user-defined generic bounds. It checks that each implementation provides the methods and parameter labels promised by its trait. The seed uses <a href="sources/bootstrap/constraints.rs.html">the same rules</a>.</p>
+<p>The <a href="sources/compiler/syntax.rv.html">syntax parser</a> identifies statements, recognizes assignments through nested indices and parses binding and return forms. It reads primary expressions such as literals, prefix operations and constructors. Each result carries the first unread token, including on errors. The <a href="sources/compiler/patterns.rv.html">pattern parser</a> reads pattern heads, variant paths and record fields. The driver can then enter a nested scope or read a function's arguments. The seed uses a <a href="sources/bootstrap/syntax_seed.rs.html">Rust implementation</a> of the same interface. Rust still handles local module qualification, nested control flow, scope checks, backend invocation and native type checks.</p>
+<p>Run <code>make bootstrap-report</code> for a per-component comparison. The command regenerates each component with all three compilers and fails if the output differs. It writes <code>build/bootstrap-progress.json</code> with source and output SHA-256 hashes, counts of declared functions, source lines excluding comments and blanks, and generated byte counts. These measurements describe the compiler components written in RustV. Full self-hosting also requires the remaining parser, semantic checks, emitter and driver.</p>
+<p><code>make check-bootstrap</code> runs this comparison, checks type spellings, <a href="sources/tests/compiler/signatures.py.html">function signatures</a> and diagnostic positions across all three compilers, and executes word count through the second compiler. Keep the Rust seed as a reproducible starting point and run the same language and diagnostic fixtures at each migration.</p>
+<h3 id="where-diagnostics-come-from">Where diagnostics come from</h3>
+<p>Start at the first RustV source location in an error. A message such as
+<code>app.rv:4:12: unknown field hits in Row</code> points at the use of <code>Row</code>.
+Its declaration may be in a different file. Compare the field names first,
+then check whether a pattern should end in <code>..</code>.</p>
+<div class="table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Check</th>
+<th>What the compiler knows</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="sources/compiler/scanner.rv.html">Scanning</a> and <a href="sources/bootstrap/literals.rs.html">literal decoding</a></td>
+<td>The original token position, valid escape sequences and the precision of a decimal literal.</td>
+</tr>
+<tr>
+<td><a href="sources/compiler/types.rv.html">Type syntax</a></td>
+<td>The end of a type, including nested angle brackets. In <code>let ids: set&lt;int&gt;=set&lt;int&gt;();</code> the first <code>&gt;</code> closes the type. In <code>n &gt;= 2</code> the same characters form a comparison.</td>
+</tr>
+<tr>
+<td><a href="sources/bootstrap/patterns.rs.html">Pattern coverage</a></td>
+<td>Which unguarded alternatives already cover a value. For example, <code>0..5</code> and <code>5..10</code> together make a later <code>3..7</code> unreachable.</td>
+</tr>
+<tr>
+<td><a href="sources/bootstrap/declarations.rs.html">Declarations</a></td>
+<td>The functions, record fields and enum variants declared across the input files. This check runs after parsing, so a caller can appear before the function it calls.</td>
+</tr>
+</tbody>
+</table></div>
+<p>The playground runs these checks on the editor source before execution.
+The native backend also checks the types of expressions, callback return
+values and combinations of fields in a match. Use <code>rustv1 build</code> for
+the final check of a native application.</p>
+<p>To trace a complete example, compare the <a href="sources/examples/station_report.rv.html">station report</a>
+with its <a href="sources/bootstrap/sets.rs.html">ordered set operations</a> and
+<a href="sources/stdlib/modules/seq.rs.html">sequence callbacks</a>. From the repository root,
+run the following commands to inspect its generated Rust.</p>
+<pre><code tabindex="0" class="language-sh">make compiler
+build/rustv1 emit-module examples/station_report.rv -o build/station_report.rs
+</code></pre>
+<h3 id="check-source-compatibility">Check source compatibility</h3>
+<p>Use an installed compiler from a previous release to find the files that
+release could translate on their own. Run the comparison from a Git
+checkout with the corresponding tag available locally.</p>
+<pre><code tabindex="0" class="language-sh">make build/rustv2
+python3 tools/check_compatibility.py --revision v0.0.4 \
+  --reference previous/build/rustv1 --lint
+</code></pre>
+<p>The command extracts the selected revision into a temporary directory.
+It checks the reference version and runs <code>emit-module</code> on each RustV
+source. Every input accepted by the reference must still translate in
+all three current stages. The current stages must agree byte for byte.
+The report also lists changes in generated Rust relative to the reference.
+Use <code>--strict-reference</code> to fail on those changes, even when the current
+stages agree.</p>
+<p>The optional <code>--lint</code> compares diagnostics and exit codes across the
+current stages and with the reference. Strict mode also fails on changed
+reference lint reports. Use <code>--allow-added-lint CODE</code> for a new warning
+that is part of a documented migration. Existing diagnostics still have to
+match. A file that depends on types in another file can emit a
+module yet fail lint on its own. <code>build/source-compatibility.json</code> lists
+those files separately from inputs the reference skipped. Use the
+project tests to check linking and runtime behavior.</p>
+<h2 id="compile-speed">Compile speed</h2>
+<p><code>make bench</code> times seven native builds per workload after a warm-up, then runs 2,000 sleeping children alongside a busy child. On Linux it samples process threads and resident memory. Run it after the SDK build on an otherwise idle machine. Measure cold SDK installation, first external Cargo build, source-only rebuild and warm native compilation separately. The V comparison in the initial study used V 0.5.3's default backend. Equivalent applications and matching cache conditions are needed for comparisons.</p>
+<p><code>make bench-frontend</code> measures translation alone. To compare another version,
+give the tool its compiler executable and a directory of RustV compiler
+sources both versions understand. Use matching build profiles.</p>
+<pre><code tabindex="0" class="language-sh">python3 tools/bench_frontend.py --repetitions 15 \
+  --reference previous/build/rustv1 \
+  --compiler-sources previous/compiler build/rustv1
+</code></pre>
+<p>To isolate startup, run <code>python3 tools/bench_frontend.py --startup --repetitions 50 build/rustv1</code>. Each measurement starts a new <code>check --fast</code> process on a small program. The five inputs exercise a prelude call, a library call, a generic callback, a named argument and a record field. Both drivers in a comparison need to support <code>check --fast</code>. The report includes timings and input hashes. This mode generates no Rust code.</p>
+<p>Pass <code>--links 4000</code> to add a type inference workload. It links 4,000 option
+variables before assigning a concrete value. Checking that value must
+resolve the whole group. The other workloads cover the compiler sources,
+generic signatures and comparisons.</p>
+<p>The tool warms each driver on every workload. Each round measures every
+workload, rotating which program runs first and which driver starts each
+pair. This spreads changes in machine load across the suite. The tool checks
+that the current stages produce identical Rust and checks the previous
+version separately.
+<code>build/bench-frontend.json</code> includes input hashes, generated size, clone and
+pin counts, and median elapsed time for each workload. On systems with
+child process accounting it includes CPU time as well. To compare short
+runs with an older compiler, run both drivers with the current tool.
+Earlier versions could include an extra polling delay on Unix. Positive reductions
+mean the new driver took less time. Totals add the workload medians. They
+exclude the Rust backend and linker.</p>
+<h3 id="profile-translation">Profile translation</h3>
+<p>Run the profiler with Valgrind installed. Supply a previous driver and a shared set of compiler sources to compare versions. This command profiles the same four workloads as <code>bench_frontend.py --links 4000</code>.</p>
+<pre><code tabindex="0" class="language-sh">python3 tools/profile_frontend.py --reference previous/build/rustv1 \
+  --compiler-sources previous/compiler --keep build/heap build/rustv1
+</code></pre>
+<p>Read <code>build/profile-frontend.json</code> for total allocation counts, bytes allocated over the whole process and live bytes at the global heap peak. The detailed reports in <code>build/heap</code> identify allocation sites. Run the timing benchmark separately to avoid the cost of instrumentation.</p>
+<p>On Linux, add <code>--instructions 5</code> to collect the median of five hardware instruction counts per workload with <code>perf</code>. Each measurement needs one unscaled count of user instructions covering the whole run. Use <code>--no-heap</code> with that option to skip Valgrind and omit <code>--keep</code>. The timing and profiling tools require fresh output in each round. Each translation must match the same compiler’s warmup byte for byte. Different compilers can emit different code.</p>
+<p>To compare repeated translations, save each timing run with a distinct
+<code>--output</code> name. Use the same <code>--reference</code>, inputs and repetition count
+each time. The following command also reads a profile of those inputs.</p>
+<pre><code tabindex="0" class="language-sh">python3 tools/compare_frontend.py build/round-*.json --profile build/profile-frontend.json
+</code></pre>
+<p>The report checks input and translation hashes before showing the range
+for each workload and the median reduction across runs. It keeps peak
+memory separate for each process. Omit <code>--profile</code> for timing alone.
+Add <code>--edits build/edits.jsonl</code> to summarize output saved from
+<code>python3 tools/bench_edits.py --json build/rustv1</code>. The editor section
+reports initial opens separately from edits and groups measurements by
+compiler, project size and checking mode.</p>
+<h3 id="replay-editor-changes">Replay editor changes</h3>
+<p>Use a saved request stream to measure the incremental checker with a profiler.
+Each request carries the full project in memory. Generate the stream once,
+then feed the same bytes to each driver. This example opens a 12-file
+project and changes a constant 70 times.</p>
+<pre><code tabindex="0" class="language-sh">python3 tools/bench_edits.py --emit-stream constant --rounds 70 &gt; build/edits.stream
+build/rustv1 lsp --check-stream &lt; build/edits.stream &gt; build/edits.reply
+</code></pre>
+<p>Choose <code>edit</code> for a function body, <code>signature</code> for a new function,
+<code>constant</code> for an array length or <code>alias</code> for its element type.
+Use <code>--rounds 0</code> for the initial check alone. Use <code>--files 1 --functions 176</code>
+to put all 176 helpers and the entry point in a single file.</p>
+<p>The reply contains one framed JSON record per request. Check for empty
+<code>errors</code> and <code>diagnostics</code> and inspect the number of <code>reused</code> functions.
+On Linux you can prefix the compiler command with <code>perf stat -e instructions:u</code>
+or <code>valgrind --tool=dhat</code>. For end-to-end edit latency, run
+<code>python3 tools/bench_edits.py build/rustv1</code> to include the editor queue,
+index and transport.</p>
+<p>Use <code>python3 tools/check_edit_latency.py --reference OLD_DRIVER NEW_DRIVER</code>
+to repeat the 468-edit benchmark with both compilers. It reports the
+median, 95th percentile and maximum and returns a failure if any edit
+on the new driver exceeds 50 ms. A document open is timed separately.
+Choose <code>--limit MILLISECONDS</code> to use a different budget.</p>
+<p>For a separate end-to-end native build comparison, run
+<code>python3 tools/bench_project.py --samples 5 OLD_DRIVER NEW_DRIVER</code>.
+Each trial generates the same 100 input files, starts with an empty
+incremental cache, rebuilds unchanged and changes one method default.
+It verifies the program's output after each build. JSON includes all
+samples and medians for elapsed milliseconds, executable bytes and peak
+memory in KiB (largest individual process on Linux and macOS, otherwise
+<code>null</code>). Use <code>-O</code> to compare optimized applications.</p>
+<h3 id="startup-for-short-commands">Startup for short commands</h3>
+<p>A standalone native program can run on the calling thread if all its source
+files are RustV, it uses no <code>spawn</code> and it imports only
+<a href="cli.html#list-available-imports">modules available to synchronous hosts</a>.
+It can still suspend. Timers use the runtime and blocking operations can
+start a worker when needed. In this mode <code>print</code> and <code>stderr</code> write directly.
+The compiler makes the choice for the whole program. A child task in
+another file, a <code>std task</code> import, Lantern or a host integration keeps
+the shared scheduler.</p>
+<p>Run <code>make bench-startup</code> to time short commands in fresh processes. The
+four cases read an empty argument list, print a line, print 200 lines or
+wait for a 5 ms timer and print a message. Each launch checks the complete
+output. For a paired comparison with another SDK, run
+<code>python3 tools/bench_native.py --startup --reference previous/build/rustv1</code>.
+The default report in <code>build/bench-startup.json</code> records 24 rounds per
+case. Wall time includes the timer delay. Process CPU time, when available,
+counts the work done by the program and its runtime.</p>
+<h3 id="native-execution-speed">Native execution speed</h3>
+<p>Run <code>make bench-native</code> with rustc and a GCC-compatible C compiler on PATH.
+It builds the same five workloads in RustV, Rust and C at optimization
+level 3. The arithmetic loop and a call to a helper compute the same result.
+The <code>indexed</code> loop sums integers at random positions. Two more loops read
+records that contain a number and its decimal spelling. The <code>records</code> loop
+binds each selected record to a local and adds its number and text length.
+The <code>fields</code> loop reads the number directly and adds one if the spelling
+starts with 1. C allocates its arrays at their final size. All inputs keep
+the unsigned sums within 64 bits.</p>
+<p>The harness checks short runs against Python, warms each executable, rotates
+their order and verifies every checksum. Each measurement includes process
+startup, table construction and printing the answer. Build time is separate.
+<code>build/bench-native.json</code> records the flags, compiler versions, input hashes,
+binary sizes, wall time and, where available, child CPU time. These five
+workloads measure specific operations. An application with I/O or scheduling
+needs its own measurements.</p>
+<p>To compare another RustV driver with its adjacent SDK, run</p>
+<pre><code tabindex="0" class="language-sh">python3 tools/bench_native.py --reference previous/build/rustv1 --rounds 12
+</code></pre>
+<p>With <code>--reference</code>, the last columns compare RustV drivers in each round.
+Positive percentages mean less time with the current compiler. The report
+uses the median of the individual reductions, so a change in machine load
+between rounds has less influence. <code>faster</code> counts the pairs where the
+current driver’s program took less time. The JSON includes both quartiles
+for each metric. A pair with a zero timer reading is excluded. Inspect the
+raw samples and repeat on an idle host before drawing wider conclusions.</p>
+<p>On Linux with access to hardware counters, run</p>
+<pre><code tabindex="0" class="language-sh">python3 tools/bench_native.py --instructions --rounds 5
+</code></pre>
+<p>This counts user-space instructions for each program with
+<code>perf stat -e instructions:u</code>. It checks the same answers and writes
+<code>build/bench-native-instructions.json</code>. The counter has to run for the
+whole sample. A missing, partial or ambiguous count stops the run. This
+mode also works with <code>--startup</code>, <code>--updates</code> and <code>--reference</code>. With a
+reference, <code>fewer</code> counts the rounds in which the current program executed
+fewer instructions. Use a separate timed run for latency. A cache miss
+and an arithmetic operation can take very different amounts of time.</p>
+<h3 id="measure-heap-use-in-native-programs">Measure heap use in native programs</h3>
+<p>With Valgrind on your path, run</p>
+<pre><code tabindex="0" class="language-sh">python3 tools/bench_native.py --heap --updates --count 1024 --seed 73 --keep build/updates-heap
+</code></pre>
+<p>Read <code>build/bench-updates-heap.json</code> for the number of allocations, total
+bytes allocated and live bytes at the global heap peak. These counts
+include startup. The peak excludes the stack and executable code.
+<code>--keep</code> saves a DHAT report for each measured process so you can
+inspect individual allocation sites.</p>
+<p>Run with <code>--startup</code> for short programs or omit both workload flags to
+compare RustV, Rust and C. The default is one measured round after a
+warmup. Use <code>--rounds</code> for more samples. Each answer must match the
+unprofiled run. With <code>--reference</code>, a zero allocation count is a valid
+measurement. A percentage change needs a nonzero reference value.
+Measure time and instructions in separate runs.</p>
+<h3 id="accumulating-a-list-or-text">Accumulating a list or text</h3>
+<p>Run <code>make bench-updates</code> to compare direct <code>push</code>, updates through a helper
+or a callback, <a href="module-collections.html">queues</a> and text appends. The <code>forward</code>
+and <code>forward_text</code> cases add a second helper between the caller and the
+update. The <code>deque</code> case appends each number at the back. The <code>priority</code>
+case distributes the same numbers among 31 priorities.
+To measure the same source with an earlier RustV compiler, run</p>
+<pre><code tabindex="0" class="language-sh">python3 tools/bench_native.py --updates --reference previous/build/rustv1 --count 24000 --seed 73
+</code></pre>
+<p>Each result is checked against the sum of the input sequence or the expected
+byte length. The default report is <code>build/bench-updates.json</code>. The workload
+includes program startup. Use modest counts when comparing against versions
+that copy the entire list on each call.</p>
+<p>When a function ends with <a href="module-core.html#push"><code>push(rows, item);</code></a> followed by <code>rows</code>, the
+compiler can move <code>item</code> into the list. In a loop it checks that the item
+belongs to the current iteration. You can keep using ordinary assignments
+and retain earlier versions when you need them.</p>
+<p>With <code>rows = append(rows, item);</code>, RustV can transfer the old value to
+<code>append</code> when no other argument needs it. An earlier <code>let saved = rows;</code>
+still keeps its snapshot. Editing that shared list copies its contents once
+so <code>saved</code> stays intact. A call such as <code>rows = append(rows, list_len(rows));</code>
+keeps both reads because the second argument also uses <code>rows</code>.</p>
+<p>A helper that ends in <code>append(rows, item)</code> can pass <code>rows</code> on without
+making another snapshot. This also works with explicit returns and nested
+constructors. For <code>return (name, name);</code>, the first slot gets a copy and
+the second takes the original. Reusable closures and expressions that can
+exit partway through a call keep their snapshots.</p>
+<h3 id="local-linux-measurements">Local Linux measurements</h3>
+<p>On the x86-64 Linux development host with rustc 1.99.0-nightly (8ab9fdff5), application build times included emitting Rust, compiling and linking the executable. Both columns use warm filesystem caches and an already-built compiler.</p>
+<div class="table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Program</th>
+<th style="text-align:right">Earlier compiler</th>
+<th style="text-align:right">Precompiled SDK</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Hello world</td>
+<td style="text-align:right">338 ms</td>
+<td style="text-align:right">68 ms</td>
+</tr>
+<tr>
+<td>Tasks</td>
+<td style="text-align:right">346 ms</td>
+<td style="text-align:right">104 ms</td>
+</tr>
+<tr>
+<td>Word count</td>
+<td style="text-align:right">421 ms</td>
+<td style="text-align:right">134 ms</td>
+</tr>
+<tr>
+<td>Lantern geometry</td>
+<td style="text-align:right">456 ms</td>
+<td style="text-align:right">103 ms</td>
+</tr>
+</tbody>
+</table></div>
+<p>V 0.5.3 built the equivalent hello-world executable in 119 ms on this host during the baseline study. The scheduler benchmark completed in 505 ms with a sampled peak of 10 threads and 4,220 KiB RSS. Its 100 ms timer woke after 101 ms.</p>
+<p>For the external URL example, one run with cached crate downloads took 15.06 s with an empty Cargo target directory, 92 ms with no edit, 200 ms after an application edit, and 7.75 s after enabling the dependency's serde feature. These figures are local measurements. The lockfile, dependency features, linker, host load and Cargo cache all affect results.</p>
+<p><code>emit-module</code> translates one or more RustV sources into an asynchronous module for inclusion in a Rust crate. Each file declares its own imports. The files can call one another's functions. For example, run <code>build/rustv1 emit-module native/lantern/*.rv -o build/lantern_api.rs</code> to translate the Lantern helpers.</p>
+<p>The host module brings <code>rustv_std::prelude::*</code> into scope and provides the selected standard modules under <code>rustv_modules</code>. For <code>use lantern;</code> it also supplies the <code>lantern</code> name. <a href="sources/native/lantern.rs.html">The native host</a> uses its own engine bindings. The playable documentation loads the same <a href="sources/native/lantern/controls.rv.html">RustV source</a> in its interpreter. The bootstrap check compares the generated helpers across compiler stages.</p>
+<h2 id="multi-file-applications-and-the-linux-sdk">Multi-file applications and the Linux SDK</h2>
+<p>Use <code>rustv1 build -O main.rv -o app</code> or <code>build --optimize</code> to optimize
+the application. The option belongs immediately after <code>build</code>. The backend
+keeps integer overflow checks enabled in both modes. Optimization takes
+longer to compile and helps with compute-heavy loops such as formatting
+binary data. In 0.0.8, optimized SDK applications also drop debug sections
+and retain function symbols for backtraces. Use the default build for
+debugging. The precompiled SDK stays unchanged. A packaged compiler
+tracks the selected mode in the executable's build receipt.</p>
+<p>Pass all source paths in one invocation. Each file declares its own imports. Functions and records share an application namespace. The compiler emits each input file as a Rust module with explicit exports so the backend can partition code generation at file boundaries. Filenames determine module order, with the supplied path breaking ties. Reordering the same inputs preserves the module numbers that enter the executable. When the matched Rust backend supports parallel frontend queries, multi-file builds use up to eight available workers. Single-file builds retain the backend default. A direct Rust import selects Cargo for the whole application and the driver locates the manifest from the first source path on the command line.</p>
+<pre><code tabindex="0" class="language-sh">build/rustv1 build main.rv helpers.rv -o build/app
+</code></pre>
+<p>On x86-64 Debian GNU/Linux, <code>make sdk-linux</code> creates <code>build/rustv-linux-sdk.tar.gz</code> with a static RustV driver, the matching Rust backend and LLD, GNU startup objects, the dynamic loader, native libraries and public Mozilla trust anchors. Extract it into an installation directory before building standard-only applications. Each resulting executable refers to that installation's absolute loader and library paths. Rebuild applications after moving the SDK. The kernel must support x86-64 Linux. DNS, networking, user configuration and credentials still come from the execution environment.</p>
+<p>For a staged installation, set <code>RUSTV_RUNTIME_SDK=/opt/rustv</code> when compiling with the bundled backend. The compiler reads build inputs from its current installation and records the specified absolute path for the runtime loader, libraries, CA bundle and SDK assets. Install the matching SDK at that path on the target. Several applications can share it. The regression test builds the same sources using two different SDK mount points for one deployment path, compares the executable bytes, and runs the result.</p>
+<p>On a repeated default Linux SDK build the driver checks the source paths and contents, output path, build environment and installed compiler and library file identities. It skips rustc and the linker when these inputs match and the executable's contents and permissions verify against a SHA-256 receipt. The driver stores the receipt in a Linux user extended attribute on the executable. It publishes a completed build and its receipt together. Copying the executable without extended attributes or using a filesystem without user extended attributes causes a rebuild. The executable runs either way.</p>
+<p>Set <code>RUSTV_FORCE_REBUILD=1</code> to run the backend again and see its diagnostics. Direct Cargo imports, explicit Rust incremental builds and compiler or dynamic-loader overrides keep their existing build paths. <a href="sources/tests/compiler/build_reuse.py.html">Driver regression tests</a></p>
+<p>A bundled build that imports Parquet links to <code>librustv_sdk.so</code> and Rust's shared standard library. Programs using smaller subsets can link SDK code from precompiled static libraries. The compiler and document converters stay in the SDK installation. A Linux executable built with the bundled backend still references the SDK loader even if its application code uses only the core library.</p>
+<p><code>make sdk-linux-full</code> includes the private Linux filesystem for sandboxed document conversion in <code>build/rustv-linux-full-sdk.tar.gz</code>. The packaging host needs Docker Buildx and access to Debian packages. Installed applications invoke the included Bubblewrap, resource limiter and converters directly. The full SDK also includes Git, Git LFS, a shell for configured token commands, Qt, a private TigerVNC display server and a private D-Bus daemon for desktop tray sessions. Document conversion requires kernel support for unprivileged user namespaces. The image's Debian package/version inventory is under <code>engines/usr/share/rustv-engine-packages.tsv</code> for the document layer and <code>engines/usr/share/rustv-runtime-packages.tsv</code> for the full environment.</p>
+<h3 id="component-sources">Component sources</h3>
+<p>Linux releases include source archives for the bundled Rust compiler and LLVM, the SDK’s locked Cargo dependencies, and the Debian source packages corresponding to its native libraries and Linux engines. The release’s <code>SOURCE-MANIFEST.json</code> records source versions, archive names, upstream locations and SHA-256 digests. Source files from RustV itself, including the build scripts and libgit2 patch, are in the version tag. Component notices are under <code>licenses/</code>, <code>backend/licenses/rust/</code> and <code>engines/usr/share/doc/</code> in the SDK.</p>
+<p>Download all numbered third-party source parts from the same release. From the directory containing them, run:</p>
+<pre><code tabindex="0" class="language-sh">mkdir upstream-sources
+cat rustv-0.0.9-third-party-sources.tar.part-* | tar -x -C upstream-sources
+</code></pre>
+<p>To regenerate the source mirror, use the packaged SDK or its archive. The inventory reads installed Debian source metadata and resolves historical versions through the Debian snapshot archive. The mirror verifies every file against the manifest before writing the numbered assets.</p>
+<pre><code tabindex="0" class="language-sh">python3 tools/release_sources.py inventory /path/to/full-sdk SOURCE-MANIFEST.json
+python3 tools/release_sources.py mirror SOURCE-MANIFEST.json ./source-cache ./release-assets
+</code></pre>
+<p>Run <code>make check-sdk-linux-full</code> to unpack and test the release archive, including the Rust importer, virtual desktop, timer, vault, Git LFS and document engines. The standalone desktop fixture uses a host <code>gdbus</code> client to check the SDK’s StatusNotifierItem interface. The SSH fixture uses Paramiko, Git, Git LFS and OpenSSH tools on the test host. The Linux SDK tests use Bubblewrap to run an application build with an empty executable search path.</p>
+<p>To measure <a href="toolchain.html#reuse-work-between-edits">incremental compilation</a>, compare a first build with a second build after editing a single input file. Use the same output path for both.</p>
+<nav class="pager" aria-label="Chapters"><a rel="prev" href="host-metrics.html">← Memory and CPU counters</a><a rel="next" href="contract-tests.html">Run contract tests →</a></nav></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="index.html">Contents</a>
+<a href="../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

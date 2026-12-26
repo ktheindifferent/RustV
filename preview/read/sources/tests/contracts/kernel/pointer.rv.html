@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>tests/contracts/kernel/pointer.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../../site.css">
+<link rel="stylesheet" href="../../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../../index.html">Contents</a><a href="../../../../reference.html">API</a>
+<a href="../../../../../index.html#source/tests/contracts/kernel/pointer.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../../contract-tests.html#check-sdl-inputs-and-wave-streams">← Run contract tests</a></div><h1 class="read-file">tests/contracts/kernel/pointer.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-keyword">use</span> native;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> math;
+
+export <span class="tok-keyword">fn</span> <span class="tok-method">test_kernel_pointer_motion</span>(<span class="tok-type">int</span> n, native.<span class="tok-type">View</span> data, native.<span class="tok-type">Buffer</span> out,
+    native.<span class="tok-type">Buffer</span> work, native.<span class="tok-type">Buffer</span> report) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">let</span> zero = <span class="tok-type">SdlPoint2</span>(<span class="tok-number">0.0</span>, <span class="tok-number">0.0</span>);
+    <span class="tok-keyword">let</span> cursor = <span class="tok-type">SdlPoint2</span>(<span class="tok-number">8.0</span>, <span class="tok-number">4.0</span>);
+    <span class="tok-keyword">let</span> area = <span class="tok-type">SdlRect</span>(<span class="tok-number">0i64</span>, <span class="tok-number">0i64</span>, <span class="tok-number">16i64</span>, <span class="tok-number">8i64</span>);
+    <span class="tok-keyword">let</span> size = <span class="tok-type">SdlPoint2</span>(<span class="tok-number">16.0</span>, <span class="tok-number">8.0</span>);
+    <span class="tok-keyword">let</span> x = math.<a class="code-ref" href="../../../../module-math.html#math.from_int" title="Convert an unsigned integer to f32."><span class="tok-method">from_int</span></a>(n &amp; <span class="tok-number">255</span>) / <span class="tok-number">4.0</span> - <span class="tok-number">32.0</span>;
+    <span class="tok-keyword">let</span> y = math.<a class="code-ref" href="../../../../module-math.html#math.from_int" title="Convert an unsigned integer to f32." tabindex="-1"><span class="tok-method">from_int</span></a>((n &gt;&gt; <span class="tok-number">8</span>) &amp; <span class="tok-number">255</span>) / <span class="tok-number">4.0</span> - <span class="tok-number">32.0</span>;
+    <span class="tok-keyword">let</span> input = <span class="tok-type">SdlPoint2</span>(x, y);
+    <span class="tok-keyword">let</span> inside = x &gt;= <span class="tok-number">0.0</span> &amp;&amp; x &lt; <span class="tok-number">16.0</span> &amp;&amp; y &gt;= <span class="tok-number">0.0</span> &amp;&amp; y &lt; <span class="tok-number">8.0</span>;
+    <span class="tok-keyword">if</span> <span class="tok-method">sdl_pointer_inside</span>(input, size, <span class="tok-number">false</span>) != inside || !<span class="tok-method">sdl_pointer_inside</span>(input, size, <span class="tok-number">true</span>) {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report, b<span class="tok-string">&quot;capture and outer edges&quot;</span>);
+    }
+    <span class="tok-keyword">let</span> rest = <span class="tok-type">SdlPoint2</span>(-<span class="tok-number">0.5</span>, <span class="tok-number">0.75</span>);
+    <span class="tok-keyword">let</span> wheel = <span class="tok-method">sdl_wheel</span>(rest, input, <span class="tok-number">true</span>);
+    <span class="tok-keyword">if</span> wheel.amount.x != wheel.steps.x || wheel.amount.y != wheel.steps.y ||
+        wheel.steps.x + wheel.residual.x != x - <span class="tok-number">0.5</span> || wheel.steps.y + wheel.residual.y != y + <span class="tok-number">0.75</span> ||
+        wheel.residual.x &lt;= -<span class="tok-number">1.0</span> || wheel.residual.x &gt;= <span class="tok-number">1.0</span> ||
+        wheel.residual.y &lt;= -<span class="tok-number">1.0</span> || wheel.residual.y &gt;= <span class="tok-number">1.0</span> ||
+        <span class="tok-method">sdl_wheel</span>(rest, input, <span class="tok-number">false</span>).amount.y != y {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report, b<span class="tok-string">&quot;wheel steps and residual&quot;</span>);
+    }
+    <span class="tok-keyword">let</span> state = <span class="tok-type">SdlPointerState</span>(cursor, cursor, zero, rest, <span class="tok-number">0.0f64</span>, <span class="tok-number">0.0f64</span>, <span class="tok-number">true</span>);
+    <span class="tok-keyword">let</span> motion = <span class="tok-method">sdl_pointer_motion</span>(state, input, <span class="tok-number">1.0</span>, <span class="tok-number">true</span>, <span class="tok-number">true</span>, <span class="tok-number">false</span>, <span class="tok-number">true</span>, area);
+    <span class="tok-keyword">let</span> point = motion.state.position;
+    <span class="tok-keyword">if</span> !<span class="tok-method">sdl_pointer_inside</span>(point, size, <span class="tok-number">false</span>) ||
+        motion.delta.x != wheel.steps.x || motion.delta.y != wheel.steps.y ||
+        motion.state.accumulated.x != motion.delta.x || motion.state.travel_y != math.<a class="code-ref" href="../../../../module-math.html#math.widen" title="Convert an f32 to f64."><span class="tok-method">widen</span></a>(motion.delta.y) ||
+        motion.send != (motion.delta.x != <span class="tok-number">0.0</span> || motion.delta.y != <span class="tok-number">0.0</span>) ||
+        <span class="tok-method">sdl_pointer_motion</span>(state, cursor, <span class="tok-number">1.0</span>, <span class="tok-number">false</span>, <span class="tok-number">false</span>, <span class="tok-number">false</span>, <span class="tok-number">true</span>, area).send {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report, b<span class="tok-string">&quot;motion scaling and clipping&quot;</span>);
+    }
+    <span class="tok-keyword">let</span> count = n &amp; <span class="tok-number">255</span>;
+    <span class="tok-keyword">let</span> clicks = <span class="tok-method">sdl_pointer_clicks</span>(<span class="tok-number">199</span>, <span class="tok-number">100</span>, <span class="tok-number">100</span>, count, <span class="tok-number">2.0f64</span>, -<span class="tok-number">2.0f64</span>, <span class="tok-number">2i64</span>);
+    <span class="tok-keyword">if</span> clicks != (<span class="tok-keyword">if</span> count &lt; <span class="tok-number">255</span> { count + <span class="tok-number">1</span> } <span class="tok-keyword">else</span> { <span class="tok-number">255</span> }) ||
+        <span class="tok-method">sdl_pointer_clicks</span>(<span class="tok-number">200</span>, <span class="tok-number">100</span>, <span class="tok-number">100</span>, count, <span class="tok-number">0.0f64</span>, <span class="tok-number">0.0f64</span>, <span class="tok-number">2i64</span>) != <span class="tok-number">1</span> ||
+        <span class="tok-method">sdl_pointer_clicks</span>(<span class="tok-number">110</span>, <span class="tok-number">100</span>, <span class="tok-number">100</span>, n, -<span class="tok-number">2.5f64</span>, <span class="tok-number">0.0f64</span>, <span class="tok-number">2i64</span>) != <span class="tok-number">1</span> {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report, b<span class="tok-string">&quot;click distance, delay and saturation&quot;</span>);
+    }
+    <span class="tok-keyword">return</span> <span class="tok-number">0</span>;
+}
+
+export <span class="tok-keyword">fn</span> <span class="tok-method">test_kernel_touch</span>(<span class="tok-type">int</span> n, native.<span class="tok-type">View</span> data, native.<span class="tok-type">Buffer</span> out,
+    native.<span class="tok-type">Buffer</span> work, native.<span class="tok-type">Buffer</span> report) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">let</span> owner = <span class="tok-type">SdlContact</span>(<span class="tok-number">0</span>, <span class="tok-number">0</span>, <span class="tok-number">false</span>);
+    <span class="tok-keyword">let</span> input = <span class="tok-type">SdlContact</span>(n, n ^ <span class="tok-number">15</span>, <span class="tok-number">true</span>);
+    <span class="tok-keyword">let</span> other = <span class="tok-type">SdlContact</span>(n, n ^ <span class="tok-number">14</span>, <span class="tok-number">true</span>);
+    <span class="tok-keyword">let</span> active = <span class="tok-method">sdl_touch_owner</span>(owner, input, <span class="tok-number">true</span>);
+    <span class="tok-keyword">let</span> unchanged = <span class="tok-method">sdl_touch_owner</span>(active, other, <span class="tok-number">false</span>);
+    <span class="tok-keyword">let</span> policy = <span class="tok-type">SdlTouchPolicy</span>(<span class="tok-number">false</span>, <span class="tok-number">false</span>, <span class="tok-number">true</span>, <span class="tok-number">true</span>, <span class="tok-number">true</span>, <span class="tok-number">true</span>);
+    <span class="tok-keyword">let</span> x = math.<a class="code-ref" href="../../../../module-math.html#math.from_int" title="Convert an unsigned integer to f32." tabindex="-1"><span class="tok-method">from_int</span></a>(n &amp; <span class="tok-number">255</span>) / <span class="tok-number">64.0</span> - <span class="tok-number">1.0</span>;
+    <span class="tok-keyword">let</span> y = math.<a class="code-ref" href="../../../../module-math.html#math.from_int" title="Convert an unsigned integer to f32." tabindex="-1"><span class="tok-method">from_int</span></a>((n &gt;&gt; <span class="tok-number">8</span>) &amp; <span class="tok-number">255</span>) / <span class="tok-number">64.0</span> - <span class="tok-number">1.0</span>;
+    <span class="tok-keyword">let</span> pt = <span class="tok-type">SdlPoint2</span>(x, y);
+    <span class="tok-keyword">let</span> first = <span class="tok-method">sdl_touch_pointer</span>(owner, input, policy, pt, <span class="tok-number">16i64</span>, <span class="tok-number">8i64</span>, <span class="tok-number">true</span>, <span class="tok-number">false</span>);
+    <span class="tok-keyword">let</span> last = <span class="tok-method">sdl_touch_pointer</span>(active, input, policy, pt, <span class="tok-number">16i64</span>, <span class="tok-number">8i64</span>, <span class="tok-number">false</span>, <span class="tok-number">false</span>);
+    <span class="tok-keyword">if</span> !unchanged.active || unchanged.finger != input.finger || <span class="tok-method">sdl_touch_owner</span>(active, input, <span class="tok-number">false</span>).active ||
+        !first.press || !first.move_pointer || first.release || !first.accept || !first.track ||
+        first.position.x &lt; <span class="tok-number">0.0</span> || first.position.x &gt; <span class="tok-number">15.0</span> || first.position.y &lt; <span class="tok-number">0.0</span> || first.position.y &gt; <span class="tok-number">7.0</span> ||
+        !last.release || last.press || last.move_pointer ||
+        <span class="tok-method">sdl_touch_pointer</span>(active, other, policy, pt, <span class="tok-number">16i64</span>, <span class="tok-number">8i64</span>, <span class="tok-number">false</span>, <span class="tok-number">false</span>).release {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report, b<span class="tok-string">&quot;finger ownership and pixel boundaries&quot;</span>);
+    }
+    <span class="tok-keyword">let</span> zero = <span class="tok-type">SdlTouchSample</span>(<span class="tok-type">SdlPoint2</span>(<span class="tok-number">0.0</span>, <span class="tok-number">0.0</span>), <span class="tok-number">0.0</span>);
+    <span class="tok-keyword">let</span> current = <span class="tok-type">SdlTouchSample</span>(pt, <span class="tok-number">0.5</span>);
+    <span class="tok-keyword">let</span> start = <span class="tok-method">sdl_touch_change</span>(zero, current, <span class="tok-number">true</span>, <span class="tok-number">true</span>, <span class="tok-number">false</span>);
+    <span class="tok-keyword">let</span> move = <span class="tok-method">sdl_touch_change</span>(zero, current, <span class="tok-number">true</span>, <span class="tok-number">false</span>, <span class="tok-number">true</span>);
+    <span class="tok-keyword">let</span> stop = <span class="tok-method">sdl_touch_change</span>(current, zero, <span class="tok-number">true</span>, <span class="tok-number">false</span>, <span class="tok-number">false</span>);
+    <span class="tok-keyword">if</span> !start.send || !start.begin || !start.cancel || !move.send || move.delta.x != x ||
+        move.delta.y != y || !stop.send || stop.sample.position.x != x || stop.sample.pressure != <span class="tok-number">0.0</span> ||
+        <span class="tok-method">sdl_touch_change</span>(current, current, <span class="tok-number">true</span>, <span class="tok-number">false</span>, <span class="tok-number">true</span>).send {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report, b<span class="tok-string">&quot;finger lifecycle&quot;</span>);
+    }
+    <span class="tok-keyword">return</span> <span class="tok-number">0</span>;
+}
+
+export <span class="tok-keyword">fn</span> <span class="tok-method">test_kernel_pen</span>(<span class="tok-type">int</span> n, native.<span class="tok-type">View</span> data, native.<span class="tok-type">Buffer</span> out,
+    native.<span class="tok-type">Buffer</span> work, native.<span class="tok-type">Buffer</span> report) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">let</span> id = <span class="tok-number">1</span> + n % <span class="tok-number">65535</span>;
+    <span class="tok-keyword">let</span> index = n % <span class="tok-number">9</span>;
+    <span class="tok-keyword">let</span> position = <span class="tok-type">SdlPoint2</span>(math.<a class="code-ref" href="../../../../module-math.html#math.from_int" title="Convert an unsigned integer to f32." tabindex="-1"><span class="tok-method">from_int</span></a>(n &amp; <span class="tok-number">31</span>), math.<a class="code-ref" href="../../../../module-math.html#math.from_int" title="Convert an unsigned integer to f32." tabindex="-1"><span class="tok-method">from_int</span></a>((n &gt;&gt; <span class="tok-number">5</span>) &amp; <span class="tok-number">15</span>));
+    <span class="tok-keyword">let</span> size = <span class="tok-type">SdlPoint2</span>(<span class="tok-number">32.0</span>, <span class="tok-number">16.0</span>);
+    <span class="tok-keyword">let</span> press = <span class="tok-type">SdlPenCommand</span>(<span class="tok-number">0</span>, <span class="tok-number">0</span>, position, <span class="tok-number">0.5</span>, <span class="tok-number">true</span>, <span class="tok-number">true</span>, <span class="tok-number">true</span>);
+    <span class="tok-keyword">let</span> axis = <span class="tok-type">SdlPenCommand</span>(<span class="tok-number">1</span>, index, position, <span class="tok-number">0.5</span>, <span class="tok-number">false</span>, <span class="tok-number">false</span>, <span class="tok-number">false</span>);
+    <span class="tok-keyword">let</span> button = <span class="tok-type">SdlPenCommand</span>(<span class="tok-number">3</span>, index, position, <span class="tok-number">0.0</span>, <span class="tok-number">true</span>, <span class="tok-number">false</span>, <span class="tok-number">false</span>);
+    <span class="tok-keyword">let</span> change = <span class="tok-method">sdl_pen_change</span>(<span class="tok-number">0</span>, position, <span class="tok-number">0.0</span>, <span class="tok-number">false</span>, press);
+    <span class="tok-keyword">let</span> pressure = <span class="tok-method">sdl_pen_change</span>(<span class="tok-number">0</span>, position, <span class="tok-number">0.0</span>, <span class="tok-number">false</span>, axis);
+    <span class="tok-keyword">let</span> action = <span class="tok-method">sdl_pen_change</span>(<span class="tok-number">0</span>, position, <span class="tok-number">0.0</span>, <span class="tok-number">false</span>, button);
+    <span class="tok-keyword">if</span> <span class="tok-method">sdl_pen_capability</span>(index) != (<span class="tok-keyword">if</span> index &gt; <span class="tok-number">5</span> { <span class="tok-number">0</span> } <span class="tok-keyword">else</span> { <span class="tok-number">1</span> &lt;&lt; index }) ||
+        <span class="tok-method">sdl_pen_capability</span>(~<span class="tok-number">0</span>) != <span class="tok-number">0</span> || change.flags != <span class="tok-number">0x40000001</span> || !change.send ||
+        pressure.send != (index &lt; <span class="tok-number">7</span>) || pressure.value != (<span class="tok-keyword">if</span> index &lt; <span class="tok-number">7</span> { <span class="tok-number">0.5</span> } <span class="tok-keyword">else</span> { <span class="tok-number">0.0</span> }) ||
+        action.send != (index &gt;= <span class="tok-number">1</span> &amp;&amp; index &lt;= <span class="tok-number">5</span>) || action.enter != action.send {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report, b<span class="tok-string">&quot;axis and button limits&quot;</span>);
+    }
+    <span class="tok-keyword">let</span> owner = <span class="tok-method">sdl_pen_owner</span>(<span class="tok-number">0</span>, id, <span class="tok-number">true</span>);
+    <span class="tok-keyword">let</span> route = <span class="tok-method">sdl_pen_route</span>(<span class="tok-number">0</span>, id, press, position, size, <span class="tok-number">true</span>, <span class="tok-number">true</span>);
+    <span class="tok-keyword">let</span> foreign = <span class="tok-method">sdl_pen_route</span>(owner, id + <span class="tok-number">1</span>, press, position, size, <span class="tok-number">true</span>, <span class="tok-number">true</span>);
+    <span class="tok-keyword">if</span> owner != id || <span class="tok-method">sdl_pen_owner</span>(owner, id + <span class="tok-number">1</span>, <span class="tok-number">false</span>) != id || <span class="tok-method">sdl_pen_owner</span>(owner, id, <span class="tok-number">false</span>) != <span class="tok-number">0</span> ||
+        !route.touch || !route.move_pointer || route.mouse_button != <span class="tok-number">1</span> ||
+        route.normalized.x * size.x != position.x || route.normalized.y * size.y != position.y ||
+        foreign.touch || foreign.move_pointer || foreign.mouse_button != <span class="tok-number">0</span> {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report, b<span class="tok-string">&quot;pen release and normalized coordinates&quot;</span>);
+    }
+    <span class="tok-keyword">return</span> <span class="tok-number">0</span>;
+}
+
+<span class="tok-comment">// A queued departure must leave the proximity bit set until the next</span>
+<span class="tok-comment">// motion or button cancels it, or a definitive departure clears it.</span>
+export <span class="tok-keyword">fn</span> <span class="tok-method">test_kernel_pen_sequence</span>(<span class="tok-type">int</span> n, native.<span class="tok-type">View</span> data, native.<span class="tok-type">Buffer</span> out,
+    native.<span class="tok-type">Buffer</span> work, native.<span class="tok-type">Buffer</span> report) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">let</span> pos = <span class="tok-type">SdlPoint2</span>(math.<a class="code-ref" href="../../../../module-math.html#math.from_int" title="Convert an unsigned integer to f32." tabindex="-1"><span class="tok-method">from_int</span></a>(n &amp; <span class="tok-number">65535</span>), <span class="tok-number">4.0</span>);
+    <span class="tok-keyword">let</span> next = <span class="tok-type">SdlPoint2</span>(pos.x + <span class="tok-number">1.0</span>, -<span class="tok-number">1.0</span>);
+    <span class="tok-keyword">let</span> enter = <span class="tok-type">SdlPenCommand</span>(<span class="tok-number">4</span>, <span class="tok-number">0</span>, pos, <span class="tok-number">0.0</span>, <span class="tok-number">true</span>, <span class="tok-number">false</span>, <span class="tok-number">false</span>);
+    <span class="tok-keyword">let</span> queue = <span class="tok-type">SdlPenCommand</span>(<span class="tok-number">4</span>, <span class="tok-number">0</span>, pos, <span class="tok-number">0.0</span>, <span class="tok-number">false</span>, <span class="tok-number">false</span>, <span class="tok-number">false</span>);
+    <span class="tok-keyword">let</span> leave = <span class="tok-type">SdlPenCommand</span>(<span class="tok-number">4</span>, <span class="tok-number">0</span>, pos, <span class="tok-number">0.0</span>, <span class="tok-number">false</span>, <span class="tok-number">false</span>, <span class="tok-number">true</span>);
+    <span class="tok-keyword">let</span> move = <span class="tok-type">SdlPenCommand</span>(<span class="tok-number">2</span>, <span class="tok-number">0</span>, next, <span class="tok-number">0.0</span>, <span class="tok-number">false</span>, <span class="tok-number">false</span>, <span class="tok-number">false</span>);
+    <span class="tok-keyword">let</span> base = n &amp; <span class="tok-number">0x3e</span>;
+    <span class="tok-keyword">let</span> inside = base | <span class="tok-number">0x80000000</span>;
+    <span class="tok-keyword">let</span> unknown = <span class="tok-type">SdlPenCommand</span>(<span class="tok-number">5</span> + n % <span class="tok-number">1024</span>, ~<span class="tok-number">0</span>, next, <span class="tok-number">1.0</span>, <span class="tok-number">true</span>, <span class="tok-number">true</span>, <span class="tok-number">true</span>);
+    <span class="tok-keyword">let</span> ignored = <span class="tok-method">sdl_pen_change</span>(inside, pos, <span class="tok-number">0.25</span>, <span class="tok-number">true</span>, unknown);
+    <span class="tok-keyword">if</span> ignored.flags != inside || ignored.send || ignored.enter || !ignored.pending ||
+        ignored.value != <span class="tok-number">0.25</span> || ignored.position.x != pos.x || ignored.position.y != pos.y {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report, b<span class="tok-string">&quot;unknown pen command changed state&quot;</span>);
+    }
+    <span class="tok-keyword">let</span> start = <span class="tok-method">sdl_pen_change</span>(base, pos, <span class="tok-number">0.25</span>, <span class="tok-number">false</span>, enter);
+    <span class="tok-keyword">let</span> same = <span class="tok-method">sdl_pen_change</span>(start.flags, pos, <span class="tok-number">0.25</span>, <span class="tok-number">false</span>, enter);
+    <span class="tok-keyword">let</span> pending = <span class="tok-method">sdl_pen_change</span>(start.flags, pos, <span class="tok-number">0.25</span>, <span class="tok-number">false</span>, queue);
+    <span class="tok-keyword">let</span> cancel = <span class="tok-method">sdl_pen_change</span>(pending.flags, pos, <span class="tok-number">0.25</span>, pending.pending, move);
+    <span class="tok-keyword">let</span> end = <span class="tok-method">sdl_pen_change</span>(pending.flags, pos, <span class="tok-number">0.25</span>, pending.pending, leave);
+    <span class="tok-keyword">if</span> start.flags != inside || !start.send || same.send || start.pending ||
+        pending.flags != inside || !pending.pending || pending.send ||
+        cancel.pending || cancel.enter || !cancel.send || cancel.flags != inside ||
+        cancel.position.x != next.x || cancel.position.y != next.y || cancel.value != <span class="tok-number">0.25</span> ||
+        !end.send || end.pending || end.flags != base {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report, b<span class="tok-string">&quot;queued pen departure and cancellation&quot;</span>);
+    }
+    <span class="tok-keyword">let</span> implied = <span class="tok-method">sdl_pen_change</span>(base, pos, <span class="tok-number">0.25</span>, <span class="tok-number">false</span>, move);
+    <span class="tok-keyword">let</span> still = <span class="tok-method">sdl_pen_change</span>(inside, next, <span class="tok-number">0.25</span>, <span class="tok-number">true</span>, move);
+    <span class="tok-keyword">if</span> !implied.enter || !implied.send || implied.flags != inside ||
+        still.send || still.enter || still.pending { <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report, b<span class="tok-string">&quot;pen motion deduplication&quot;</span>); }
+
+    <span class="tok-keyword">let</span> tip = <span class="tok-type">SdlPenCommand</span>(<span class="tok-number">0</span>, <span class="tok-number">0</span>, pos, <span class="tok-number">0.0</span>, <span class="tok-number">true</span>, <span class="tok-number">true</span>, <span class="tok-number">false</span>);
+    <span class="tok-keyword">let</span> up = <span class="tok-type">SdlPenCommand</span>(<span class="tok-number">0</span>, <span class="tok-number">0</span>, pos, <span class="tok-number">0.0</span>, <span class="tok-number">false</span>, <span class="tok-number">false</span>, <span class="tok-number">false</span>);
+    <span class="tok-keyword">let</span> contact = <span class="tok-method">sdl_pen_change</span>(inside, pos, <span class="tok-number">0.0</span>, <span class="tok-number">false</span>, tip);
+    <span class="tok-keyword">let</span> state = <span class="tok-method">sdl_pen_change</span>(contact.flags, pos, <span class="tok-number">0.0</span>, <span class="tok-number">false</span>, up);
+    <span class="tok-keyword">if</span> !contact.send || !state.send || state.flags != inside || contact.flags != (inside | <span class="tok-number">0x40000001</span>) ||
+        <span class="tok-method">sdl_pen_change</span>(state.flags, pos, <span class="tok-number">0.0</span>, <span class="tok-number">false</span>, up).send {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report, b<span class="tok-string">&quot;pen contact or eraser release&quot;</span>);
+    }
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> array[<span class="tok-number">0</span>, <span class="tok-number">1</span>, <span class="tok-number">2</span>, <span class="tok-number">3</span>, <span class="tok-number">4</span>, <span class="tok-number">5</span>, <span class="tok-number">6</span>, ~<span class="tok-number">0</span>] {
+        <span class="tok-keyword">let</span> down = <span class="tok-type">SdlPenCommand</span>(<span class="tok-number">3</span>, i, pos, <span class="tok-number">0.0</span>, <span class="tok-number">true</span>, <span class="tok-number">false</span>, <span class="tok-number">false</span>);
+        <span class="tok-keyword">let</span> release = <span class="tok-type">SdlPenCommand</span>(<span class="tok-number">3</span>, i, pos, <span class="tok-number">0.0</span>, <span class="tok-number">false</span>, <span class="tok-number">false</span>, <span class="tok-number">false</span>);
+        <span class="tok-keyword">let</span> pushed = <span class="tok-method">sdl_pen_change</span>(<span class="tok-number">0x80000001</span>, pos, <span class="tok-number">0.0</span>, <span class="tok-number">true</span>, down);
+        <span class="tok-keyword">if</span> i == <span class="tok-number">0</span> || i &gt; <span class="tok-number">5</span> {
+            <span class="tok-keyword">if</span> pushed.send || pushed.enter || !pushed.pending || pushed.flags != <span class="tok-number">0x80000001</span> {
+                <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report, b<span class="tok-string">&quot;invalid barrel button changed state&quot;</span>);
+            }
+        } <span class="tok-keyword">else</span> {
+            <span class="tok-keyword">let</span> held = <span class="tok-method">sdl_pen_change</span>(pushed.flags, pos, <span class="tok-number">0.0</span>, <span class="tok-number">false</span>, down);
+            <span class="tok-keyword">let</span> released = <span class="tok-method">sdl_pen_change</span>(held.flags, pos, <span class="tok-number">0.0</span>, <span class="tok-number">false</span>, release);
+            <span class="tok-keyword">if</span> !pushed.send || pushed.enter || pushed.pending || pushed.flags != (<span class="tok-number">0x80000001</span> | (<span class="tok-number">1</span> &lt;&lt; i)) ||
+                held.send || !released.send || released.flags != <span class="tok-number">0x80000001</span> {
+                <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report, b<span class="tok-string">&quot;barrel button edge or preserved contact&quot;</span>);
+            }
+        }
+    }
+    <span class="tok-keyword">return</span> <span class="tok-number">0</span>;
+}
+
+export <span class="tok-keyword">fn</span> <span class="tok-method">test_kernel_pen_routes</span>(<span class="tok-type">int</span> n, native.<span class="tok-type">View</span> data, native.<span class="tok-type">Buffer</span> out,
+    native.<span class="tok-type">Buffer</span> work, native.<span class="tok-type">Buffer</span> report) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">let</span> id = <span class="tok-number">1</span> + n % <span class="tok-number">65535</span>;
+    <span class="tok-keyword">let</span> size = <span class="tok-type">SdlPoint2</span>(<span class="tok-number">256.0</span>, <span class="tok-number">512.0</span>);
+    <span class="tok-keyword">let</span> pos = <span class="tok-type">SdlPoint2</span>(math.<a class="code-ref" href="../../../../module-math.html#math.from_int" title="Convert an unsigned integer to f32." tabindex="-1"><span class="tok-method">from_int</span></a>(n &amp; <span class="tok-number">255</span>), math.<a class="code-ref" href="../../../../module-math.html#math.from_int" title="Convert an unsigned integer to f32." tabindex="-1"><span class="tok-method">from_int</span></a>((n &gt;&gt; <span class="tok-number">8</span>) &amp; <span class="tok-number">511</span>));
+    <span class="tok-keyword">let</span> move = <span class="tok-type">SdlPenCommand</span>(<span class="tok-number">2</span>, <span class="tok-number">0</span>, pos, <span class="tok-number">0.0</span>, <span class="tok-number">false</span>, <span class="tok-number">false</span>, <span class="tok-number">false</span>);
+    <span class="tok-keyword">let</span> up = <span class="tok-type">SdlPenCommand</span>(<span class="tok-number">0</span>, <span class="tok-number">0</span>, pos, <span class="tok-number">0.0</span>, <span class="tok-number">false</span>, <span class="tok-number">false</span>, <span class="tok-number">false</span>);
+    <span class="tok-keyword">let</span> inactive = <span class="tok-type">SdlPenCommand</span>(<span class="tok-number">4</span>, <span class="tok-number">0</span>, pos, <span class="tok-number">0.0</span>, <span class="tok-number">false</span>, <span class="tok-number">false</span>, <span class="tok-number">true</span>);
+    <span class="tok-keyword">if</span> <span class="tok-method">sdl_pen_owner</span>(id, id + <span class="tok-number">1</span>, <span class="tok-number">true</span>) != id || <span class="tok-method">sdl_pen_owner</span>(id, id, <span class="tok-number">true</span>) != id ||
+        <span class="tok-method">sdl_pen_owner</span>(<span class="tok-number">0</span>, id, <span class="tok-number">false</span>) != <span class="tok-number">0</span> { <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report, b<span class="tok-string">&quot;competing pen owner&quot;</span>); }
+    <span class="tok-keyword">for</span> mask <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">4</span> {
+        <span class="tok-keyword">let</span> mouse = (mask &amp; <span class="tok-number">1</span>) != <span class="tok-number">0</span>;
+        <span class="tok-keyword">let</span> touch = (mask &amp; <span class="tok-number">2</span>) != <span class="tok-number">0</span>;
+        <span class="tok-keyword">let</span> drag = <span class="tok-method">sdl_pen_route</span>(id, id, move, pos, size, mouse, touch);
+        <span class="tok-keyword">let</span> hover = <span class="tok-method">sdl_pen_route</span>(<span class="tok-number">0</span>, id, move, pos, size, mouse, touch);
+        <span class="tok-keyword">let</span> lift = <span class="tok-method">sdl_pen_route</span>(id, id, up, pos, size, mouse, touch);
+        <span class="tok-keyword">let</span> idle = <span class="tok-method">sdl_pen_route</span>(<span class="tok-number">0</span>, id, inactive, pos, <span class="tok-type">SdlPoint2</span>(<span class="tok-number">0.0</span>, <span class="tok-number">0.0</span>), mouse, touch);
+        <span class="tok-keyword">if</span> drag.move_pointer != mouse || drag.touch || drag.touch_motion != touch ||
+            hover.move_pointer != mouse || hover.touch_motion || hover.touch ||
+            lift.move_pointer || lift.touch != touch || lift.mouse_button != (<span class="tok-keyword">if</span> mouse { <span class="tok-number">1</span> } <span class="tok-keyword">else</span> { <span class="tok-number">0</span> }) ||
+            idle.touch || idle.touch_motion || idle.move_pointer || idle.mouse_button != <span class="tok-number">0</span> ||
+            idle.normalized.x != <span class="tok-number">0.0</span> || idle.normalized.y != <span class="tok-number">0.0</span> {
+            <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report, b<span class="tok-string">&quot;stylus drag, hover and release routing&quot;</span>);
+        }
+        <span class="tok-keyword">if</span> touch &amp;&amp; (drag.normalized.x * size.x != pos.x || drag.normalized.y * size.y != pos.y ||
+                     lift.normalized.x != drag.normalized.x || lift.normalized.y != drag.normalized.y) {
+            <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report, b<span class="tok-string">&quot;pen position normalization&quot;</span>);
+        }
+        <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">8</span> {
+            <span class="tok-keyword">let</span> button = <span class="tok-type">SdlPenCommand</span>(<span class="tok-number">3</span>, i, pos, <span class="tok-number">0.0</span>, <span class="tok-number">true</span>, <span class="tok-number">false</span>, <span class="tok-number">false</span>);
+            <span class="tok-keyword">let</span> axis = <span class="tok-type">SdlPenCommand</span>(<span class="tok-number">1</span>, i, pos, <span class="tok-number">0.5</span>, <span class="tok-number">false</span>, <span class="tok-number">false</span>, <span class="tok-number">false</span>);
+            <span class="tok-keyword">let</span> routed = <span class="tok-method">sdl_pen_route</span>(id, id, button, pos, size, mouse, touch);
+            <span class="tok-keyword">let</span> pressure = <span class="tok-method">sdl_pen_route</span>(id, id, axis, pos, size, mouse, touch);
+            <span class="tok-keyword">let</span> expected = array[<span class="tok-number">0</span>, <span class="tok-number">3</span>, <span class="tok-number">2</span>, <span class="tok-number">4</span>, <span class="tok-number">5</span>, <span class="tok-number">0</span>, <span class="tok-number">0</span>, <span class="tok-number">0</span>];
+            <span class="tok-keyword">if</span> routed.mouse_button != (<span class="tok-keyword">if</span> mouse { expected[i] } <span class="tok-keyword">else</span> { <span class="tok-number">0</span> }) ||
+                routed.touch || routed.touch_motion || routed.move_pointer ||
+                pressure.touch_motion != (touch &amp;&amp; i == <span class="tok-number">0</span>) || pressure.touch || pressure.move_pointer ||
+                <span class="tok-method">sdl_pen_route</span>(<span class="tok-number">0</span>, id, axis, pos, size, mouse, touch).touch_motion {
+                <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report, b<span class="tok-string">&quot;pen axis or mouse button mapping&quot;</span>);
+            }
+        }
+    }
+    <span class="tok-keyword">return</span> <span class="tok-number">0</span>;
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../../index.html">Contents</a>
+<a href="../../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

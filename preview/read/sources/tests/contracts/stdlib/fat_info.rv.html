@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>tests/contracts/stdlib/fat_info.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../../site.css">
+<link rel="stylesheet" href="../../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../../index.html">Contents</a><a href="../../../../reference.html">API</a>
+<a href="../../../../../index.html#source/tests/contracts/stdlib/fat_info.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../../contract-tests.html#run-from-a-terminal">← Run contract tests</a></div><h1 class="read-file">tests/contracts/stdlib/fat_info.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-comment">// Link the production sector encoder directly. Vary the cluster counts</span>
+<span class="tok-comment">// without allocating a 32 MiB image for every generated input.</span>
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> buffer;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> <span class="tok-type">bytes</span>;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> encoding;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> test;
+
+<span class="tok-keyword">fn</span> <span class="tok-method">test_fat_info_sector</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> padding = buffer.<a class="code-ref" href="../../../../module-buffer.html#buffer.fill" title="Repeat a single value from 0 through 255 to make a buffer of at most 128 MiB."><span class="tok-method">fill</span></a>(<span class="tok-number">480</span>, <span class="tok-number">0</span>)?;
+    <span class="tok-keyword">let</span> reserved = buffer.<a class="code-ref" href="../../../../module-buffer.html#buffer.fill" title="Repeat a single value from 0 through 255 to make a buffer of at most 128 MiB." tabindex="-1"><span class="tok-method">fill</span></a>(<span class="tok-number">12</span>, <span class="tok-number">0</span>)?;
+    <span class="tok-method">trials</span>(|n| {
+        <span class="tok-keyword">let</span> clusters = <span class="tok-number">65525</span> + n % <span class="tok-number">180000</span>;
+        <span class="tok-keyword">let</span> sectors = (clusters + <span class="tok-number">2</span> + <span class="tok-number">127</span>) / <span class="tok-number">128</span>;
+        <span class="tok-keyword">let</span> g = <span class="tok-type">Geometry</span>(<span class="tok-number">32</span>, <span class="tok-number">512</span>, <span class="tok-number">512</span>, <span class="tok-number">32</span> + <span class="tok-number">2</span> * sectors + clusters, clusters,
+                         <span class="tok-number">32</span>, <span class="tok-number">2</span>, sectors, <span class="tok-number">2</span>, <span class="tok-number">0</span>, <span class="tok-number">0</span>, <span class="tok-number">0</span>, <span class="tok-string">&quot;FAT32&quot;</span>);
+        <span class="tok-keyword">for</span> used <span class="tok-keyword">in</span> [<span class="tok-number">1</span>, <span class="tok-number">1</span> + <span class="tok-method">draw</span>(n, <span class="tok-number">0</span>) % clusters, clusters - <span class="tok-number">1</span>, clusters] {
+            <span class="tok-keyword">let</span> info = <span class="tok-method">_fsinfo</span>(g, used)?;
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal."><span class="tok-method">equal</span></a>(<span class="tok-type">bytes</span>.<a class="code-ref" href="../../../../module-bytes.html#bytes.len" title="Return the number of octets in the buffer."><span class="tok-method">len</span></a>(info), <span class="tok-number">512</span>);
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(info[..<span class="tok-number">4</span>], hex<span class="tok-string">&quot;52526141&quot;</span>);
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(info[<span class="tok-number">4</span>..<span class="tok-number">484</span>], padding);
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(info[<span class="tok-number">484</span>..<span class="tok-number">488</span>], hex<span class="tok-string">&quot;72724161&quot;</span>);
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(encoding.<a class="code-ref" href="../../../../module-encoding.html#encoding.read_uint_le" title="Read an unsigned field at a zero-based byte offset, least significant byte first."><span class="tok-method">read_uint_le</span></a>(info, <span class="tok-number">488</span>, <span class="tok-number">4</span>), <a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option."><span class="tok-method">some</span></a>(clusters - used));
+            <span class="tok-keyword">let</span> next = <span class="tok-keyword">if</span> used &lt; clusters { used + <span class="tok-number">2</span> } <span class="tok-keyword">else</span> { <span class="tok-number">0xffffffff</span> };
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(encoding.<a class="code-ref" href="../../../../module-encoding.html#encoding.read_uint_le" title="Read an unsigned field at a zero-based byte offset, least significant byte first." tabindex="-1"><span class="tok-method">read_uint_le</span></a>(info, <span class="tok-number">492</span>, <span class="tok-number">4</span>), <a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(next));
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(info[<span class="tok-number">496</span>..<span class="tok-number">508</span>], reserved);
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(info[<span class="tok-number">508</span>..], hex<span class="tok-string">&quot;000055aa&quot;</span>);
+        }
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>(())
+    })
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../../index.html">Contents</a>
+<a href="../../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>stdlib/sdl/src/scale.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../../site.css">
+<link rel="stylesheet" href="../../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../../index.html">Contents</a><a href="../../../../reference.html">API</a>
+<a href="../../../../../index.html#source/stdlib/sdl/src/scale.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../../sdl.html#follow-a-pointer-through-the-renderer">← RustV-SDL</a></div><h1 class="read-file">stdlib/sdl/src/scale.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// RustV-SDL, an independent port based on SDL 3.4.14.</span>
+<span class="tok-comment">// Original SDL copyright (C) 1997-2026 Sam Lantinga &lt;slouken@libsdl.org&gt;.</span>
+<span class="tok-comment">// SPDX-License-Identifier: Zlib</span>
+<span class="tok-comment">// See ../LICENSE.txt.</span>
+
+<span class="tok-keyword">use</span> native;
+
+<span class="tok-keyword">copy</span> <span class="tok-keyword">struct</span> <span class="tok-type">SdlPlane</span>(<span class="tok-type">int</span> width, <span class="tok-type">int</span> height, <span class="tok-type">int</span> pitch);
+
+<span class="tok-comment">// Check that the plane&#39;s rows and pitch fit the supplied byte length.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">valid_plane</span>(<span class="tok-type">SdlPlane</span> p, <span class="tok-type">int</span> <span class="tok-type">bytes</span>, <span class="tok-type">int</span> size) -&gt; <span class="tok-type">bool</span> {
+    <span class="tok-keyword">if</span> p.width == <span class="tok-number">0</span> || p.height == <span class="tok-number">0</span> || p.width &gt; <span class="tok-number">65535</span> || p.height &gt; <span class="tok-number">65535</span> { <span class="tok-keyword">return</span> <span class="tok-number">false</span>; }
+    <span class="tok-keyword">if</span> p.pitch == <span class="tok-number">0</span> || p.width * <span class="tok-type">bytes</span> &gt; p.pitch { <span class="tok-keyword">return</span> <span class="tok-number">false</span>; }
+    <span class="tok-keyword">let</span> row = p.width * <span class="tok-type">bytes</span>;
+    <span class="tok-keyword">return</span> size &gt;= row &amp;&amp; p.height - <span class="tok-number">1</span> &lt;= (size - row) / p.pitch;
+}
+
+<span class="tok-comment">// A whole-number zoom repeats the same source pixel for a run. SDL&#39;s</span>
+<span class="tok-comment">// truncated step can drift on long rows. Check the last run still starts</span>
+<span class="tok-comment">// at the right pixel before using this path.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">repeat_count</span>(<span class="tok-type">int</span> width, <span class="tok-type">int</span> target, <span class="tok-type">int</span> step) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">if</span> target &lt;= width || target % width != <span class="tok-number">0</span> { <span class="tok-keyword">return</span> <span class="tok-number">0</span>; }
+    <span class="tok-keyword">let</span> n = target / width;
+    <span class="tok-keyword">if</span> (<span class="tok-number">65536</span> - n * step) * (width - <span class="tok-number">1</span>) &gt; step / <span class="tok-number">2</span> { <span class="tok-keyword">return</span> <span class="tok-number">0</span>; }
+    <span class="tok-keyword">return</span> n;
+}
+
+<span class="tok-comment">// Expand one source row into the requested destination width.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">enlarge_row</span>(native.<span class="tok-type">View</span> source, native.<span class="tok-type">Buffer</span> out, <span class="tok-type">int</span> <span class="tok-type">bytes</span>, <span class="tok-type">int</span> n) {
+    <span class="tok-keyword">let</span> width = native.<a class="code-ref" href="../../../../module-native.html#native.length" title="Return the readable byte count of a view."><span class="tok-method">length</span></a>(source) / <span class="tok-type">bytes</span>;
+    <span class="tok-keyword">if</span> <span class="tok-type">bytes</span> == <span class="tok-number">4</span> &amp;&amp; (n == <span class="tok-number">2</span> || n == <span class="tok-number">4</span>) {
+        <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..width {
+            <span class="tok-keyword">let</span> pixel = native.<a class="code-ref" href="../../../../module-native.html#native.u32" title="Load four bytes in host order and widen the unsigned value to int."><span class="tok-method">u32</span></a>(source, i * <span class="tok-number">4</span>);
+            <span class="tok-keyword">let</span> pair = pixel | (pixel &lt;&lt; <span class="tok-number">32</span>);
+            <span class="tok-keyword">let</span> offset = i * n * <span class="tok-number">4</span>;
+            native.<a class="code-ref" href="../../../../module-native.html#native.put_u64" title="Write all 64 bits of an int to eight consecutive bytes in host order."><span class="tok-method">put_u64</span></a>(out, offset, pair);
+            <span class="tok-keyword">if</span> n == <span class="tok-number">4</span> { native.<a class="code-ref" href="../../../../module-native.html#native.put_u64" title="Write all 64 bits of an int to eight consecutive bytes in host order." tabindex="-1"><span class="tok-method">put_u64</span></a>(out, offset + <span class="tok-number">8</span>, pair); }
+        }
+        <span class="tok-keyword">return</span>;
+    }
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..width {
+        <span class="tok-keyword">let</span> at = i * <span class="tok-type">bytes</span>;
+        <span class="tok-keyword">let</span> target = at * n;
+        <span class="tok-keyword">if</span> <span class="tok-type">bytes</span> == <span class="tok-number">4</span> {
+            native.<a class="code-ref" href="../../../../module-native.html#native.fill_u32" title="Write count consecutive four-byte values in host order using the low 32 bits."><span class="tok-method">fill_u32</span></a>(out, target, n, native.<a class="code-ref" href="../../../../module-native.html#native.u32" title="Load four bytes in host order and widen the unsigned value to int." tabindex="-1"><span class="tok-method">u32</span></a>(source, at));
+        } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> <span class="tok-type">bytes</span> == <span class="tok-number">3</span> || <span class="tok-type">bytes</span> &gt; <span class="tok-number">4</span> {
+            <span class="tok-keyword">for</span> j <span class="tok-keyword">in</span> <span class="tok-number">0</span>..n {
+                native.<a class="code-ref" href="../../../../module-native.html#native.copy" title="Move size bytes from source offset from to destination offset to, including overlapping ranges."><span class="tok-keyword">copy</span></a>(out, target + j * <span class="tok-type">bytes</span>, source, at, <span class="tok-type">bytes</span>);
+            }
+        } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> <span class="tok-type">bytes</span> == <span class="tok-number">2</span> {
+            native.<a class="code-ref" href="../../../../module-native.html#native.fill_u16" title="Repeat the low 16 bits in host order, using two bytes per element."><span class="tok-method">fill_u16</span></a>(out, target, n, native.<a class="code-ref" href="../../../../module-native.html#native.u16" title="Read an unsigned 16-bit value in host order and widen it to int."><span class="tok-method">u16</span></a>(source, at));
+        } <span class="tok-keyword">else</span> {
+            native.<a class="code-ref" href="../../../../module-native.html#native.fill_u8" title="Repeat the low byte of value for count bytes starting at offset."><span class="tok-method">fill_u8</span></a>(out, target, n, native.<a class="code-ref" href="../../../../module-native.html#native.u8" title="Read a single unsigned byte as an int from 0 through 255."><span class="tok-method">u8</span></a>(source, at));
+        }
+    }
+}
+
+<span class="tok-comment">// Rescale compatible planes using nearest source pixels.</span>
+export <span class="tok-keyword">fn</span> <span class="tok-method">sdl_nearest</span>(native.<span class="tok-type">View</span> src, <span class="tok-type">SdlPlane</span> from, native.<span class="tok-type">Buffer</span> dst, <span class="tok-type">SdlPlane</span> to,
+                      <span class="tok-type">int</span> <span class="tok-type">bytes</span>, <span class="tok-type">bool</span> independent) -&gt; <span class="tok-type">bool</span> {
+    <span class="tok-keyword">if</span> <span class="tok-type">bytes</span> == <span class="tok-number">0</span> || (<span class="tok-type">bytes</span> &gt; <span class="tok-number">4</span> &amp;&amp; <span class="tok-type">bytes</span> != <span class="tok-number">6</span> &amp;&amp; <span class="tok-type">bytes</span> != <span class="tok-number">8</span> &amp;&amp; <span class="tok-type">bytes</span> != <span class="tok-number">12</span> &amp;&amp; <span class="tok-type">bytes</span> != <span class="tok-number">16</span>) {
+        <span class="tok-keyword">return</span> <span class="tok-number">false</span>;
+    }
+    <span class="tok-keyword">if</span> !<span class="tok-method">valid_plane</span>(from, <span class="tok-type">bytes</span>, native.<a class="code-ref" href="../../../../module-native.html#native.length" title="Return the readable byte count of a view." tabindex="-1"><span class="tok-method">length</span></a>(src)) || !<span class="tok-method">valid_plane</span>(to, <span class="tok-type">bytes</span>, native.<a class="code-ref" href="../../../../module-native.html#native.capacity" title="Return the writable byte count of a buffer."><span class="tok-method">capacity</span></a>(dst)) { <span class="tok-keyword">return</span> <span class="tok-number">false</span>; }
+    <span class="tok-keyword">let</span> dx = (from.width &lt;&lt; <span class="tok-number">16</span>) / to.width;
+    <span class="tok-keyword">let</span> dy = (from.height &lt;&lt; <span class="tok-number">16</span>) / to.height;
+    <span class="tok-keyword">let</span> n = <span class="tok-keyword">if</span> independent { <span class="tok-method">repeat_count</span>(from.width, to.width, dx) } <span class="tok-keyword">else</span> { <span class="tok-number">0</span> };
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> previous = native.<a class="code-ref" href="../../../../module-native.html#native.length" title="Return the readable byte count of a view." tabindex="-1"><span class="tok-method">length</span></a>(src);
+    <span class="tok-keyword">for</span> y <span class="tok-keyword">in</span> <span class="tok-number">0</span>..to.height {
+        <span class="tok-keyword">let</span> sy = ((dy / <span class="tok-number">2</span> + y * dy) &gt;&gt; <span class="tok-number">16</span>) * from.pitch;
+        <span class="tok-keyword">let</span> ty = y * to.pitch;
+        <span class="tok-keyword">if</span> independent &amp;&amp; sy == previous {
+            native.<a class="code-ref" href="../../../../module-native.html#native.copy" title="Move size bytes from source offset from to destination offset to, including overlapping ranges." tabindex="-1"><span class="tok-keyword">copy</span></a>(dst, ty, native.<a class="code-ref" href="../../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer."><span class="tok-method">view</span></a>(dst), ty - to.pitch, to.width * <span class="tok-type">bytes</span>);
+            <span class="tok-keyword">continue</span>;
+        }
+        previous = sy;
+        <span class="tok-keyword">if</span> independent &amp;&amp; from.width == to.width {
+            native.<a class="code-ref" href="../../../../module-native.html#native.copy" title="Move size bytes from source offset from to destination offset to, including overlapping ranges." tabindex="-1"><span class="tok-keyword">copy</span></a>(dst, ty, src, sy, to.width * <span class="tok-type">bytes</span>);
+            <span class="tok-keyword">continue</span>;
+        }
+        <span class="tok-keyword">if</span> n &gt; <span class="tok-number">1</span> {
+            <span class="tok-keyword">let</span> row = native.<a class="code-ref" href="../../../../module-native.html#native.slice" title="Borrow a read-only window at a byte offset and size."><span class="tok-method">slice</span></a>(src, sy, from.width * <span class="tok-type">bytes</span>);
+            <span class="tok-method">enlarge_row</span>(row, native.<a class="code-ref" href="../../../../module-native.html#native.region" title="Borrow a writable window inside a buffer."><span class="tok-method">region</span></a>(dst, ty, to.width * <span class="tok-type">bytes</span>), <span class="tok-type">bytes</span>, n);
+            <span class="tok-keyword">continue</span>;
+        }
+        <span class="tok-keyword">for</span> x <span class="tok-keyword">in</span> <span class="tok-number">0</span>..to.width {
+            <span class="tok-keyword">let</span> si = sy + ((dx / <span class="tok-number">2</span> + x * dx) &gt;&gt; <span class="tok-number">16</span>) * <span class="tok-type">bytes</span>;
+            <span class="tok-keyword">let</span> ti = ty + x * <span class="tok-type">bytes</span>;
+            <span class="tok-keyword">if</span> <span class="tok-type">bytes</span> == <span class="tok-number">4</span> {
+                native.<a class="code-ref" href="../../../../module-native.html#native.put_u32" title="Store the low 32 bits in four bytes using host order."><span class="tok-method">put_u32</span></a>(dst, ti, native.<a class="code-ref" href="../../../../module-native.html#native.u32" title="Load four bytes in host order and widen the unsigned value to int." tabindex="-1"><span class="tok-method">u32</span></a>(src, si));
+            } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> <span class="tok-type">bytes</span> == <span class="tok-number">3</span> || <span class="tok-type">bytes</span> &gt; <span class="tok-number">4</span> {
+                <span class="tok-comment">// Preserve every component, including raw half and float encodings.</span>
+                native.<a class="code-ref" href="../../../../module-native.html#native.copy" title="Move size bytes from source offset from to destination offset to, including overlapping ranges." tabindex="-1"><span class="tok-keyword">copy</span></a>(dst, ti, src, si, <span class="tok-type">bytes</span>);
+            } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> <span class="tok-type">bytes</span> == <span class="tok-number">2</span> {
+                native.<a class="code-ref" href="../../../../module-native.html#native.put_u16" title="Store the low 16 bits of an integer in two bytes in host order."><span class="tok-method">put_u16</span></a>(dst, ti, native.<a class="code-ref" href="../../../../module-native.html#native.u16" title="Read an unsigned 16-bit value in host order and widen it to int." tabindex="-1"><span class="tok-method">u16</span></a>(src, si));
+            } <span class="tok-keyword">else</span> {
+                native.<a class="code-ref" href="../../../../module-native.html#native.put_u8" title="Store the low eight bits of an unsigned integer in one byte."><span class="tok-method">put_u8</span></a>(dst, ti, native.<a class="code-ref" href="../../../../module-native.html#native.u8" title="Read a single unsigned byte as an int from 0 through 255." tabindex="-1"><span class="tok-method">u8</span></a>(src, si));
+            }
+        }
+    }
+    <span class="tok-keyword">return</span> <span class="tok-number">true</span>;
+}
+
+<span class="tok-comment">// At exact 2x and 4x zoom the same fractions repeat. Half a run at</span>
+<span class="tok-comment">// either edge clamps to the first or last column. The interior steps</span>
+<span class="tok-comment">// visit each source pixel once with no temporary image.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">linear_zoom</span>(native.<span class="tok-type">View</span> top, native.<span class="tok-type">View</span> bottom, native.<span class="tok-type">Buffer</span> dst,
+               <span class="tok-type">int</span> width, <span class="tok-type">int</span> weight, <span class="tok-type">bool</span> precise, <span class="tok-type">bool</span> four) {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> left = <span class="tok-method">sdl_vertical</span>(native.<a class="code-ref" href="../../../../module-native.html#native.u32" title="Load four bytes in host order and widen the unsigned value to int." tabindex="-1"><span class="tok-method">u32</span></a>(top, <span class="tok-number">0</span>), native.<a class="code-ref" href="../../../../module-native.html#native.u32" title="Load four bytes in host order and widen the unsigned value to int." tabindex="-1"><span class="tok-method">u32</span></a>(bottom, <span class="tok-number">0</span>), weight, precise);
+    <span class="tok-keyword">let</span> edge = <span class="tok-keyword">if</span> four { <span class="tok-number">2</span> } <span class="tok-keyword">else</span> { <span class="tok-number">1</span> };
+    native.<a class="code-ref" href="../../../../module-native.html#native.fill_u32" title="Write count consecutive four-byte values in host order using the low 32 bits." tabindex="-1"><span class="tok-method">fill_u32</span></a>(dst, <span class="tok-number">0</span>, edge, <span class="tok-method">sdl_horizontal</span>(left, left, <span class="tok-number">0</span>));
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> pos = edge * <span class="tok-number">4</span>;
+    <span class="tok-keyword">for</span> x <span class="tok-keyword">in</span> <span class="tok-number">1</span>..width {
+        <span class="tok-keyword">let</span> right = <span class="tok-method">sdl_vertical</span>(native.<a class="code-ref" href="../../../../module-native.html#native.u32" title="Load four bytes in host order and widen the unsigned value to int." tabindex="-1"><span class="tok-method">u32</span></a>(top, x * <span class="tok-number">4</span>), native.<a class="code-ref" href="../../../../module-native.html#native.u32" title="Load four bytes in host order and widen the unsigned value to int." tabindex="-1"><span class="tok-method">u32</span></a>(bottom, x * <span class="tok-number">4</span>), weight, precise);
+        <span class="tok-keyword">if</span> four {
+            native.<a class="code-ref" href="../../../../module-native.html#native.put_u32" title="Store the low 32 bits in four bytes using host order." tabindex="-1"><span class="tok-method">put_u32</span></a>(dst, pos, <span class="tok-method">sdl_horizontal</span>(left, right, <span class="tok-number">16</span>));
+            native.<a class="code-ref" href="../../../../module-native.html#native.put_u32" title="Store the low 32 bits in four bytes using host order." tabindex="-1"><span class="tok-method">put_u32</span></a>(dst, pos + <span class="tok-number">4</span>, <span class="tok-method">sdl_horizontal</span>(left, right, <span class="tok-number">48</span>));
+            native.<a class="code-ref" href="../../../../module-native.html#native.put_u32" title="Store the low 32 bits in four bytes using host order." tabindex="-1"><span class="tok-method">put_u32</span></a>(dst, pos + <span class="tok-number">8</span>, <span class="tok-method">sdl_horizontal</span>(left, right, <span class="tok-number">80</span>));
+            native.<a class="code-ref" href="../../../../module-native.html#native.put_u32" title="Store the low 32 bits in four bytes using host order." tabindex="-1"><span class="tok-method">put_u32</span></a>(dst, pos + <span class="tok-number">12</span>, <span class="tok-method">sdl_horizontal</span>(left, right, <span class="tok-number">112</span>));
+            pos += <span class="tok-number">16</span>;
+        } <span class="tok-keyword">else</span> {
+            native.<a class="code-ref" href="../../../../module-native.html#native.put_u32" title="Store the low 32 bits in four bytes using host order." tabindex="-1"><span class="tok-method">put_u32</span></a>(dst, pos, <span class="tok-method">sdl_horizontal</span>(left, right, <span class="tok-number">32</span>));
+            native.<a class="code-ref" href="../../../../module-native.html#native.put_u32" title="Store the low 32 bits in four bytes using host order." tabindex="-1"><span class="tok-method">put_u32</span></a>(dst, pos + <span class="tok-number">4</span>, <span class="tok-method">sdl_horizontal</span>(left, right, <span class="tok-number">96</span>));
+            pos += <span class="tok-number">8</span>;
+        }
+        left = right;
+    }
+    native.<a class="code-ref" href="../../../../module-native.html#native.fill_u32" title="Write count consecutive four-byte values in host order using the low 32 bits." tabindex="-1"><span class="tok-method">fill_u32</span></a>(dst, pos, edge, <span class="tok-method">sdl_horizontal</span>(left, left, <span class="tok-number">0</span>));
+}
+
+<span class="tok-comment">// Resample four-byte pixels by interpolating neighboring rows and columns.</span>
+export <span class="tok-keyword">fn</span> <span class="tok-method">sdl_bilinear</span>(native.<span class="tok-type">View</span> src, <span class="tok-type">SdlPlane</span> from, native.<span class="tok-type">Buffer</span> dst, <span class="tok-type">SdlPlane</span> to,
+                       <span class="tok-type">bool</span> precise, <span class="tok-type">bool</span> independent) -&gt; <span class="tok-type">bool</span> {
+    <span class="tok-keyword">if</span> !<span class="tok-method">valid_plane</span>(from, <span class="tok-number">4</span>, native.<a class="code-ref" href="../../../../module-native.html#native.length" title="Return the readable byte count of a view." tabindex="-1"><span class="tok-method">length</span></a>(src)) || !<span class="tok-method">valid_plane</span>(to, <span class="tok-number">4</span>, native.<a class="code-ref" href="../../../../module-native.html#native.capacity" title="Return the writable byte count of a buffer." tabindex="-1"><span class="tok-method">capacity</span></a>(dst)) { <span class="tok-keyword">return</span> <span class="tok-number">false</span>; }
+    <span class="tok-keyword">let</span> dx = (from.width &lt;&lt; <span class="tok-number">16</span>) / to.width;
+    <span class="tok-keyword">let</span> dy = (from.height &lt;&lt; <span class="tok-number">16</span>) / to.height;
+    <span class="tok-keyword">for</span> y <span class="tok-keyword">in</span> <span class="tok-number">0</span>..to.height {
+        <span class="tok-keyword">let</span> v = <span class="tok-method">sdl_sample</span>(y, dy, from.height);
+        <span class="tok-keyword">let</span> top = v.first * from.pitch;
+        <span class="tok-keyword">let</span> bottom = v.second * from.pitch;
+        <span class="tok-keyword">let</span> out = y * to.pitch;
+        <span class="tok-keyword">if</span> independent &amp;&amp; (to.width == from.width * <span class="tok-number">4</span> || to.width == from.width * <span class="tok-number">2</span>) {
+            <span class="tok-method">linear_zoom</span>(native.<a class="code-ref" href="../../../../module-native.html#native.slice" title="Borrow a read-only window at a byte offset and size." tabindex="-1"><span class="tok-method">slice</span></a>(src, top, from.width * <span class="tok-number">4</span>), native.<a class="code-ref" href="../../../../module-native.html#native.slice" title="Borrow a read-only window at a byte offset and size." tabindex="-1"><span class="tok-method">slice</span></a>(src, bottom, from.width * <span class="tok-number">4</span>),
+                        native.<a class="code-ref" href="../../../../module-native.html#native.region" title="Borrow a writable window inside a buffer." tabindex="-1"><span class="tok-method">region</span></a>(dst, out, to.width * <span class="tok-number">4</span>), from.width, v.weight, precise, to.width == from.width * <span class="tok-number">4</span>);
+            <span class="tok-keyword">continue</span>;
+        }
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> previous = from.width;
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> previous_right = from.width;
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> left = <span class="tok-number">0</span>;
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> right = <span class="tok-number">0</span>;
+        <span class="tok-keyword">for</span> x <span class="tok-keyword">in</span> <span class="tok-number">0</span>..to.width {
+            <span class="tok-keyword">let</span> u = <span class="tok-method">sdl_sample</span>(x, dx, from.width);
+            <span class="tok-comment">// Neighbors share one or both vertical samples during enlargement.</span>
+            <span class="tok-comment">// Re-read both when the destination could modify the source.</span>
+            <span class="tok-keyword">if</span> !independent || u.first != previous {
+                <span class="tok-keyword">if</span> independent &amp;&amp; u.first == previous_right {
+                    left = right;
+                } <span class="tok-keyword">else</span> {
+                    <span class="tok-keyword">let</span> i = u.first * <span class="tok-number">4</span>;
+                    left = <span class="tok-method">sdl_vertical</span>(native.<a class="code-ref" href="../../../../module-native.html#native.u32" title="Load four bytes in host order and widen the unsigned value to int." tabindex="-1"><span class="tok-method">u32</span></a>(src, top + i), native.<a class="code-ref" href="../../../../module-native.html#native.u32" title="Load four bytes in host order and widen the unsigned value to int." tabindex="-1"><span class="tok-method">u32</span></a>(src, bottom + i), v.weight, precise);
+                }
+                previous = u.first;
+            }
+            <span class="tok-keyword">if</span> !independent || u.second != previous_right {
+                <span class="tok-keyword">let</span> j = u.second * <span class="tok-number">4</span>;
+                right = <span class="tok-method">sdl_vertical</span>(native.<a class="code-ref" href="../../../../module-native.html#native.u32" title="Load four bytes in host order and widen the unsigned value to int." tabindex="-1"><span class="tok-method">u32</span></a>(src, top + j), native.<a class="code-ref" href="../../../../module-native.html#native.u32" title="Load four bytes in host order and widen the unsigned value to int." tabindex="-1"><span class="tok-method">u32</span></a>(src, bottom + j), v.weight, precise);
+                previous_right = u.second;
+            }
+            <span class="tok-keyword">let</span> value = <span class="tok-method">sdl_horizontal</span>(left, right, u.weight);
+            native.<a class="code-ref" href="../../../../module-native.html#native.put_u32" title="Store the low 32 bits in four bytes using host order." tabindex="-1"><span class="tok-method">put_u32</span></a>(dst, out + x * <span class="tok-number">4</span>, value);
+        }
+    }
+    <span class="tok-keyword">return</span> <span class="tok-number">true</span>;
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../../index.html">Contents</a>
+<a href="../../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

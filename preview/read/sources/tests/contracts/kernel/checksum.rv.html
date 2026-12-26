@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>tests/contracts/kernel/checksum.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../../site.css">
+<link rel="stylesheet" href="../../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../../index.html">Contents</a><a href="../../../../reference.html">API</a>
+<a href="../../../../../index.html#source/tests/contracts/kernel/checksum.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../../contract-tests.html#check-sdl-inputs-and-wave-streams">← Run contract tests</a></div><h1 class="read-file">tests/contracts/kernel/checksum.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-keyword">use</span> native;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> math;
+
+export <span class="tok-keyword">fn</span> <span class="tok-method">test_kernel_checksums</span>(<span class="tok-type">int</span> n, native.<span class="tok-type">View</span> data, native.<span class="tok-type">Buffer</span> out,
+    native.<span class="tok-type">Buffer</span> work, native.<span class="tok-type">Buffer</span> report) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">if</span> <span class="tok-method">sdl_crc32</span>(<span class="tok-number">0</span>, b<span class="tok-string">&quot;123456789&quot;</span>) != <span class="tok-number">0xcbf43926</span> || <span class="tok-method">sdl_crc16</span>(<span class="tok-number">0</span>, b<span class="tok-string">&quot;123456789&quot;</span>) != <span class="tok-number">0xbb3d</span> {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report, b<span class="tok-string">&quot;CRC check vector&quot;</span>);
+    }
+    <span class="tok-keyword">let</span> size = native.<a class="code-ref" href="../../../../module-native.html#native.length" title="Return the readable byte count of a view."><span class="tok-method">length</span></a>(data);
+    <span class="tok-keyword">let</span> split = <span class="tok-method">_draw</span>(n, <span class="tok-number">70</span>) % (size + <span class="tok-number">1</span>);
+    <span class="tok-keyword">let</span> first = native.<a class="code-ref" href="../../../../module-native.html#native.slice" title="Borrow a read-only window at a byte offset and size."><span class="tok-method">slice</span></a>(data, <span class="tok-number">0</span>, split);
+    <span class="tok-keyword">let</span> last = native.<a class="code-ref" href="../../../../module-native.html#native.slice" title="Borrow a read-only window at a byte offset and size." tabindex="-1"><span class="tok-method">slice</span></a>(data, split, size - split);
+    <span class="tok-keyword">let</span> small = <span class="tok-method">sdl_crc16</span>(n, data);
+    <span class="tok-keyword">let</span> large = <span class="tok-method">sdl_crc32</span>(n, data);
+    <span class="tok-keyword">if</span> small &gt; <span class="tok-number">65535</span> || large &gt; <span class="tok-number">0xffffffff</span> ||
+        <span class="tok-method">sdl_crc16</span>(<span class="tok-method">sdl_crc16</span>(n &amp; <span class="tok-number">65535</span>, first), last) != small ||
+        <span class="tok-method">sdl_crc32</span>(<span class="tok-method">sdl_crc32</span>(n &amp; <span class="tok-number">0xffffffff</span>, first), last) != large ||
+        <span class="tok-method">sdl_crc16</span>(n, b<span class="tok-string">&quot;&quot;</span>) != (n &amp; <span class="tok-number">65535</span>) || <span class="tok-method">sdl_crc32</span>(n, b<span class="tok-string">&quot;&quot;</span>) != (n &amp; <span class="tok-number">0xffffffff</span>) {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report, b<span class="tok-string">&quot;seed or chunk boundary&quot;</span>);
+    }
+    <span class="tok-keyword">if</span> <span class="tok-method">sdl_murmur3</span>(b<span class="tok-string">&quot;&quot;</span>, <span class="tok-number">0</span>) != <span class="tok-number">0</span> || <span class="tok-method">sdl_murmur3</span>(b<span class="tok-string">&quot;foo&quot;</span>, <span class="tok-number">0</span>) != <span class="tok-number">0xf6a5c420</span> ||
+        <span class="tok-method">sdl_murmur3</span>(b<span class="tok-string">&quot;hello&quot;</span>, <span class="tok-number">0</span>) != <span class="tok-number">0x248bfa47</span> || <span class="tok-method">sdl_murmur3</span>(b<span class="tok-string">&quot;abc&quot;</span>, <span class="tok-number">42</span>) != <span class="tok-number">0x4e4f1e68</span> {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report, b<span class="tok-string">&quot;Murmur3 check vector&quot;</span>);
+    }
+    <span class="tok-keyword">let</span> offset = <span class="tok-number">1</span> + n % <span class="tok-number">7</span>;
+    <span class="tok-keyword">if</span> !native.<a class="code-ref" href="../../../../module-native.html#native.copy" title="Move size bytes from source offset from to destination offset to, including overlapping ranges."><span class="tok-keyword">copy</span></a>(out, offset, data, <span class="tok-number">0</span>, size) { <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report, b<span class="tok-string">&quot;copy to unaligned address&quot;</span>); }
+    <span class="tok-keyword">let</span> unaligned = native.<a class="code-ref" href="../../../../module-native.html#native.slice" title="Borrow a read-only window at a byte offset and size." tabindex="-1"><span class="tok-method">slice</span></a>(native.<a class="code-ref" href="../../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer."><span class="tok-method">view</span></a>(out), offset, size);
+    <span class="tok-keyword">let</span> digest = <span class="tok-method">sdl_murmur3</span>(data, n);
+    <span class="tok-keyword">if</span> digest &gt; <span class="tok-number">0xffffffff</span> || digest != <span class="tok-method">sdl_murmur3</span>(unaligned, n &amp; <span class="tok-number">0xffffffff</span>) ||
+        native.<a class="code-ref" href="../../../../module-native.html#native.u8" title="Read a single unsigned byte as an int from 0 through 255."><span class="tok-method">u8</span></a>(native.<a class="code-ref" href="../../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer." tabindex="-1"><span class="tok-method">view</span></a>(out), offset - <span class="tok-number">1</span>) != <span class="tok-number">0xa5</span> || !<span class="tok-method">guard</span>(out, offset + size) {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report, b<span class="tok-string">&quot;unaligned tail or seed mask&quot;</span>);
+    }
+    <span class="tok-keyword">return</span> <span class="tok-number">0</span>;
+}
+
+<span class="tok-comment">// Exercise the exported slice adapter separately from native.* and</span>
+<span class="tok-comment">// std hash. Resume at every input&#39;s chosen split, including empty ends.</span>
+export <span class="tok-keyword">fn</span> <span class="tok-method">test_kernel_checksum_slices</span>(<span class="tok-type">int</span> n, native.<span class="tok-type">View</span> data, native.<span class="tok-type">Buffer</span> out,
+    native.<span class="tok-type">Buffer</span> work, native.<span class="tok-type">Buffer</span> report) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">if</span> <span class="tok-method">crc32</span>(b<span class="tok-string">&quot;123456789&quot;</span>) != <span class="tok-number">0xcbf43926</span> || <span class="tok-method">adler32</span>(b<span class="tok-string">&quot;Wikipedia&quot;</span>) != <span class="tok-number">0x11e60398</span> ||
+        <span class="tok-method">crc32</span>(b<span class="tok-string">&quot;&quot;</span>) != <span class="tok-number">0</span> || <span class="tok-method">adler32</span>(b<span class="tok-string">&quot;&quot;</span>) != <span class="tok-number">1</span> {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report, b<span class="tok-string">&quot;slice checksum vector&quot;</span>);
+    }
+    <span class="tok-keyword">let</span> size = native.<a class="code-ref" href="../../../../module-native.html#native.length" title="Return the readable byte count of a view." tabindex="-1"><span class="tok-method">length</span></a>(data);
+    <span class="tok-keyword">let</span> split = <span class="tok-method">_draw</span>(n, <span class="tok-number">71</span>) % (size + <span class="tok-number">1</span>);
+    <span class="tok-keyword">let</span> left = native.<a class="code-ref" href="../../../../module-native.html#native.slice" title="Borrow a read-only window at a byte offset and size." tabindex="-1"><span class="tok-method">slice</span></a>(data, <span class="tok-number">0</span>, split);
+    <span class="tok-keyword">let</span> right = native.<a class="code-ref" href="../../../../module-native.html#native.slice" title="Borrow a read-only window at a byte offset and size." tabindex="-1"><span class="tok-method">slice</span></a>(data, split, size - split);
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> a = n &amp; <span class="tok-number">65535</span>;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> b = (n &gt;&gt; <span class="tok-number">16</span>) &amp; <span class="tok-number">65535</span>;
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..size {
+        a = (a + native.<a class="code-ref" href="../../../../module-native.html#native.u8" title="Read a single unsigned byte as an int from 0 through 255." tabindex="-1"><span class="tok-method">u8</span></a>(data, i)) % <span class="tok-number">65521</span>;
+        b = (b + a) % <span class="tok-number">65521</span>;
+    }
+    <span class="tok-keyword">let</span> adler = <span class="tok-method">adler32_append</span>(n, data);
+    <span class="tok-keyword">let</span> crc = <span class="tok-method">crc32_append</span>(n, data);
+    <span class="tok-keyword">if</span> adler != (a | (b &lt;&lt; <span class="tok-number">16</span>)) || crc != <span class="tok-method">sdl_crc32</span>(n, data) || crc &gt; <span class="tok-number">0xffffffff</span> ||
+        <span class="tok-method">adler32_append</span>(<span class="tok-method">adler32_append</span>(n, left), right) != adler ||
+        <span class="tok-method">crc32_append</span>(<span class="tok-method">crc32_append</span>(n, left), right) != crc ||
+        <span class="tok-method">adler32_append</span>(n, b<span class="tok-string">&quot;&quot;</span>) != (n &amp; <span class="tok-number">0xffffffff</span>) || <span class="tok-method">crc32_append</span>(n, b<span class="tok-string">&quot;&quot;</span>) != (n &amp; <span class="tok-number">0xffffffff</span>) {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report, b<span class="tok-string">&quot;slice checksum seed or fragment&quot;</span>);
+    }
+    <span class="tok-keyword">if</span> <span class="tok-method">adler32_append</span>(<span class="tok-method">adler32</span>(left), right) != <span class="tok-method">adler32</span>(data) ||
+        <span class="tok-method">crc32_append</span>(<span class="tok-method">crc32</span>(left), right) != <span class="tok-method">crc32</span>(data) || <span class="tok-method">crc32</span>(data) != <span class="tok-method">sdl_crc32</span>(<span class="tok-number">0</span>, data) {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report, b<span class="tok-string">&quot;slice checksum resume&quot;</span>);
+    }
+    <span class="tok-keyword">return</span> <span class="tok-number">0</span>;
+}
+
+export <span class="tok-keyword">fn</span> <span class="tok-method">test_kernel_random</span>(<span class="tok-type">int</span> n, native.<span class="tok-type">View</span> data, native.<span class="tok-type">Buffer</span> out,
+    native.<span class="tok-type">Buffer</span> work, native.<span class="tok-type">Buffer</span> report) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">let</span> draw = <span class="tok-method">sdl_rand_bits</span>(n);
+    <span class="tok-keyword">let</span> low = (n &amp; <span class="tok-number">0xffffffff</span>) * <span class="tok-number">0xff1cd035</span> + <span class="tok-number">5</span>;
+    <span class="tok-keyword">let</span> high = (((n &gt;&gt; <span class="tok-number">32</span>) * <span class="tok-number">0xff1cd035</span>) + (low &gt;&gt; <span class="tok-number">32</span>)) &amp; <span class="tok-number">0xffffffff</span>;
+    <span class="tok-keyword">if</span> draw.word != high || draw.state != ((high &lt;&lt; <span class="tok-number">32</span>) | (low &amp; <span class="tok-number">0xffffffff</span>)) {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report, b<span class="tok-string">&quot;state carry&quot;</span>);
+    }
+    <span class="tok-keyword">let</span> limit = n &amp; <span class="tok-number">0x7fffffff</span>;
+    <span class="tok-keyword">let</span> bounded = <span class="tok-method">sdl_rand</span>(n, math.<a class="code-ref" href="../../../../module-math.html#math.i64_from_bits" title="Reinterpret an unsigned integer as a signed i64."><span class="tok-method">i64_from_bits</span></a>(limit));
+    <span class="tok-keyword">let</span> negative = <span class="tok-method">sdl_rand</span>(n, -<span class="tok-number">1i64</span>);
+    <span class="tok-keyword">let</span> zero = <span class="tok-method">sdl_rand</span>(n, <span class="tok-number">0i64</span>);
+    <span class="tok-keyword">let</span> large = <span class="tok-method">sdl_rand</span>(n, <span class="tok-number">2147483648i64</span>);
+    <span class="tok-keyword">let</span> <span class="tok-type">unit</span> = <span class="tok-method">sdl_randf</span>(n);
+    <span class="tok-keyword">if</span> negative.state != n || negative.word != <span class="tok-number">0</span> || large.state != n || large.word != <span class="tok-number">0</span> ||
+        zero.state != draw.state || zero.word != <span class="tok-number">0</span> || bounded.state != draw.state ||
+        bounded.word != (high * limit) &gt;&gt; <span class="tok-number">32</span> || (limit &gt; <span class="tok-number">0</span> &amp;&amp; bounded.word &gt;= limit) ||
+        <span class="tok-type">unit</span>.state != draw.state || <span class="tok-type">unit</span>.value &lt; <span class="tok-number">0.0</span> || <span class="tok-type">unit</span>.value &gt;= <span class="tok-number">1.0</span> ||
+        <span class="tok-type">unit</span>.value * <span class="tok-number">16777216.0</span> != math.<a class="code-ref" href="../../../../module-math.html#math.from_int" title="Convert an unsigned integer to f32."><span class="tok-method">from_int</span></a>(high &gt;&gt; <span class="tok-number">8</span>) {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report, b<span class="tok-string">&quot;bounded draws&quot;</span>);
+    }
+    <span class="tok-keyword">return</span> <span class="tok-number">0</span>;
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../../index.html">Contents</a>
+<a href="../../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

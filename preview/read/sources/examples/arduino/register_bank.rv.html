@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>examples/arduino/register_bank.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../site.css">
+<link rel="stylesheet" href="../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../index.html">Contents</a><a href="../../../reference.html">API</a>
+<a href="../../../../index.html#source/examples/arduino/register_bank.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../boards.html#read-a-register-station">← Arduino and firmware</a></div><h1 class="read-file">examples/arduino/register_bank.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-comment">// Read-only Modbus RTU station 17. Function 4 exposes two ADC channels,</span>
+<span class="tok-comment">// the successful read count and the running maximum of channel zero.</span>
+<span class="tok-comment">// Ground D2 at reset for repeatable data without attached sensors.</span>
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> modbus <span class="tok-keyword">as</span> bus;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> math;
+
+host <span class="tok-keyword">fn</span> <span class="tok-method">pin_input</span>(<span class="tok-type">int</span> pin, <span class="tok-type">bool</span> pullup);
+host <span class="tok-keyword">fn</span> <span class="tok-method">digital_read</span>(<span class="tok-type">int</span> pin) -&gt; <span class="tok-type">bool</span>;
+host <span class="tok-keyword">fn</span> <span class="tok-method">analog_read</span>(<span class="tok-type">int</span> channel) -&gt; u16;
+host <span class="tok-keyword">fn</span> <span class="tok-method">serial_config</span>(<span class="tok-type">int</span> baud, <span class="tok-type">text</span> format);
+host <span class="tok-keyword">fn</span> <span class="tok-method">serial_poll</span>() -&gt; u16;
+host <span class="tok-keyword">fn</span> <span class="tok-method">serial_put</span>(u16 value);
+host <span class="tok-keyword">fn</span> <span class="tok-method">micros</span>() -&gt; u16;
+
+<span class="tok-keyword">const</span> <span class="tok-type">UNIT</span>: u16 = 17u16;
+<span class="tok-keyword">const</span> <span class="tok-type">EMPTY</span>: u16 = 65535u16;
+<span class="tok-keyword">const</span> <span class="tok-type">WIDTH</span> = <span class="tok-number">8</span>;
+
+<span class="tok-keyword">copy</span> <span class="tok-keyword">struct</span> <span class="tok-type">Station</span>(array&lt;u16,<span class="tok-type">WIDTH</span>&gt; packet, <span class="tok-type">int</span> used, u16 last, <span class="tok-type">bool</span> bad,
+    u16 count, u16 peak, <span class="tok-type">bool</span> demo);
+
+<span class="tok-keyword">fn</span> <span class="tok-method">emit</span>(u16 check, u16 value) -&gt; u16 {
+    <span class="tok-method">serial_put</span>(value&amp;255u16);
+    bus.<a class="code-ref" href="../../../module-modbus.html#modbus.update_crc" title="Fold the low eight bits of a u16 into a running CRC."><span class="tok-method">update_crc</span></a>(check,value)
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">tail</span>(u16 check) {
+    <span class="tok-method">serial_put</span>(check&amp;255u16);
+    <span class="tok-method">serial_put</span>(check&gt;&gt;<span class="tok-number">8</span>);
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">report</span>(u16 code, u16 reason) {
+    <span class="tok-keyword">let</span> start = <span class="tok-method">emit</span>(65535u16,<span class="tok-type">UNIT</span>);
+    <span class="tok-keyword">let</span> error = <span class="tok-method">emit</span>(start,code|128u16);
+    <span class="tok-method">tail</span>(<span class="tok-method">emit</span>(error,reason));
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">answer</span>(<span class="tok-keyword">mut</span> <span class="tok-type">Station</span> s) -&gt; <span class="tok-type">Station</span> {
+    <span class="tok-keyword">if</span> s.bad || s.used != <span class="tok-type">WIDTH</span> || s.packet[<span class="tok-number">0</span>] != <span class="tok-type">UNIT</span> { <span class="tok-keyword">return</span> s; }
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> check = 65535u16;
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-type">WIDTH</span> { check = bus.<a class="code-ref" href="../../../module-modbus.html#modbus.update_crc" title="Fold the low eight bits of a u16 into a running CRC." tabindex="-1"><span class="tok-method">update_crc</span></a>(check,s.packet[i]); }
+    <span class="tok-keyword">if</span> check != 0u16 { <span class="tok-keyword">return</span> s; }
+    <span class="tok-keyword">let</span> code = s.packet[<span class="tok-number">1</span>];
+    <span class="tok-keyword">if</span> code == 0u16 || code &gt;= 128u16 { <span class="tok-keyword">return</span> s; }
+    <span class="tok-keyword">if</span> code != 4u16 { <span class="tok-method">report</span>(code,1u16); <span class="tok-keyword">return</span> s; }
+    <span class="tok-keyword">let</span> first = (s.packet[<span class="tok-number">2</span>]&lt;&lt;<span class="tok-number">8</span>) | s.packet[<span class="tok-number">3</span>];
+    <span class="tok-keyword">let</span> n = (s.packet[<span class="tok-number">4</span>]&lt;&lt;<span class="tok-number">8</span>) | s.packet[<span class="tok-number">5</span>];
+    <span class="tok-keyword">if</span> n == 0u16 || n &gt; 125u16 { <span class="tok-method">report</span>(code,3u16); <span class="tok-keyword">return</span> s; }
+    <span class="tok-keyword">if</span> first &gt;= 4u16 || n &gt; 4u16-first { <span class="tok-method">report</span>(code,2u16); <span class="tok-keyword">return</span> s; }
+
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> a = 0u16;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> b = 0u16;
+    <span class="tok-keyword">if</span> s.demo {
+        a = math.<a class="code-ref" href="../../../module-math.html#math.wrapping_add" title="Add at the operand width."><span class="tok-method">wrapping_add</span></a>(113u16,s.count)&amp;1023u16;
+        b = 1023u16-a;
+    } <span class="tok-keyword">else</span> {
+        a = <span class="tok-method">analog_read</span>(<span class="tok-number">0</span>);
+        b = <span class="tok-method">analog_read</span>(<span class="tok-number">1</span>);
+    }
+    <span class="tok-keyword">if</span> a &gt; 1023u16 || b &gt; 1023u16 { <span class="tok-method">report</span>(code,4u16); <span class="tok-keyword">return</span> s; }
+    s.count = math.<a class="code-ref" href="../../../module-math.html#math.wrapping_add" title="Add at the operand width." tabindex="-1"><span class="tok-method">wrapping_add</span></a>(s.count,1u16);
+    <span class="tok-keyword">if</span> a &gt; s.peak { s.peak = a; }
+    <span class="tok-keyword">let</span> samples = array[a,b,s.count,s.peak];
+    <span class="tok-keyword">let</span> start: <span class="tok-type">int</span> = <a class="code-ref" href="../../../module-core.html#option_unwrap_or" title="Return the value inside a present option, falling back to the supplied default on absence."><span class="tok-method">option_unwrap_or</span></a>(<a class="code-ref" href="../../../module-core.html#to_int" title="Convert any integer to an unsigned int."><span class="tok-method">to_int</span></a>(first),<span class="tok-number">0</span>);
+    <span class="tok-keyword">let</span> end: <span class="tok-type">int</span> = start+<a class="code-ref" href="../../../module-core.html#option_unwrap_or" title="Return the value inside a present option, falling back to the supplied default on absence." tabindex="-1"><span class="tok-method">option_unwrap_or</span></a>(<a class="code-ref" href="../../../module-core.html#to_int" title="Convert any integer to an unsigned int." tabindex="-1"><span class="tok-method">to_int</span></a>(n),<span class="tok-number">0</span>);
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> crc = <span class="tok-method">emit</span>(65535u16,<span class="tok-type">UNIT</span>);
+    crc = <span class="tok-method">emit</span>(crc,code);
+    crc = <span class="tok-method">emit</span>(crc,n*2u16);
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> start..end {
+        crc = <span class="tok-method">emit</span>(crc,samples[i]&gt;&gt;<span class="tok-number">8</span>);
+        crc = <span class="tok-method">emit</span>(crc,samples[i]);
+    }
+    <span class="tok-method">tail</span>(crc);
+    s
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">setup</span>() -&gt; <span class="tok-type">Station</span> {
+    <span class="tok-method">pin_input</span>(<span class="tok-number">2</span>,<span class="tok-number">true</span>);
+    <span class="tok-method">serial_config</span>(<span class="tok-number">9600</span>,<span class="tok-string">&quot;8E1&quot;</span>);
+    <span class="tok-type">Station</span>(array[0u16;<span class="tok-type">WIDTH</span>],<span class="tok-number">0</span>,0u16,<span class="tok-number">false</span>,0u16,0u16,!<span class="tok-method">digital_read</span>(<span class="tok-number">2</span>))
+}
+
+<span class="tok-comment">// UART observations are at the end of each 11-bit character. A byte</span>
+<span class="tok-comment">// following an idle interval therefore adds one character to the gap.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">receive</span>(<span class="tok-keyword">mut</span> <span class="tok-type">Station</span> s, u16 now, u16 value) -&gt; <span class="tok-type">Station</span> {
+    <span class="tok-keyword">let</span> gap = math.<a class="code-ref" href="../../../module-math.html#math.wrapping_sub" title="Subtract at the operand width, discarding any borrow."><span class="tok-method">wrapping_sub</span></a>(now,s.last);
+    <span class="tok-keyword">if</span> s.used &gt; <span class="tok-number">0</span> || s.bad {
+        <span class="tok-keyword">if</span> (value == <span class="tok-type">EMPTY</span> &amp;&amp; gap &gt;= 4011u16) || gap &gt;= 5157u16 {
+            s = <span class="tok-method">answer</span>(s);
+            s.used = <span class="tok-number">0</span>;
+            s.bad = <span class="tok-number">false</span>;
+        } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> value != <span class="tok-type">EMPTY</span> &amp;&amp; gap &gt; 2864u16 { s.bad = <span class="tok-number">true</span>; }
+    }
+    <span class="tok-keyword">if</span> value == <span class="tok-type">EMPTY</span> { <span class="tok-keyword">return</span> s; }
+    s.last = now;
+    <span class="tok-keyword">if</span> value &gt; 255u16 || s.used == <span class="tok-type">WIDTH</span> { s.bad = <span class="tok-number">true</span>; }
+    <span class="tok-keyword">if</span> !s.bad {
+        s.packet[s.used] = value;
+        s.used += <span class="tok-number">1</span>;
+    }
+    s
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">cycle</span>(<span class="tok-type">Station</span> state) -&gt; <span class="tok-type">Station</span> {
+    <span class="tok-keyword">let</span> value = <span class="tok-method">serial_poll</span>();
+    <span class="tok-method">receive</span>(state,<span class="tok-method">micros</span>(),value)
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../index.html">Contents</a>
+<a href="../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

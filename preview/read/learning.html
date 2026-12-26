@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>Train an image classifier · RustV 0.1.0-dev</title>
+<link rel="icon" href="../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../site.css">
+<link rel="stylesheet" href="../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="index.html" class="brand" aria-label="RustV reading view home"><img src="../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="index.html">Contents</a><a href="reference.html">API</a>
+<a href="../index.html#guide/learning" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow">Build / Train an image classifier</div><h1 id="train-an-image-classifier">Train an image classifier</h1><details class="chapter-menu"><summary>On this page</summary><nav><a href="#try-the-pad" class="depth-2">Try the pad</a><a href="#take-the-pad-offline" class="depth-3">Take the pad offline</a><a href="#train-from-scratch" class="depth-2">Train from scratch</a><a href="#save-the-right-state" class="depth-2">Save the right state</a><a href="#test-the-model-on-damaged-marks" class="depth-2">Test the model on damaged marks</a><a href="#recognize-a-drawn-gesture" class="depth-2">Recognize a drawn gesture</a><a href="#fly-the-route" class="depth-3">Fly the route</a><a href="#train-the-gesture-reader" class="depth-3">Train the gesture reader</a><a href="#enlarge-a-sprite-with-loupe" class="depth-2">Enlarge a sprite with Loupe</a><a href="#enlarge-an-image-or-an-atlas" class="depth-3">Enlarge an image or an atlas</a><a href="#train-on-masks" class="depth-3">Train on masks</a><a href="#edit-a-sprite-in-loupe-studio" class="depth-2">Edit a sprite in Loupe Studio</a></nav></details>
+<p>Ink Lab learns four marks on an eight-by-eight grid. Draw a plus, a cross, a box or a diamond and watch the scores change as you draw. The <a href="sources/examples/ai/ink_pad.rv.html">Lantern pad</a> includes a small trained model, so you can try it before running the trainer.</p>
+<p><img src="../assets/ink.png" alt="Ink Lab showing a hand-drawn cross, four sample buttons and class scores" /></p>
+<p>For stroke sequences, <a href="learning.html#recognize-a-drawn-gesture">fly a mail route in Windpost</a>. To reconstruct an image, <a href="learning.html#enlarge-a-sprite-with-loupe">enlarge a sprite with Loupe</a>.</p>
+<h2 id="try-the-pad">Try the pad</h2>
+<p>With the <a href="lantern.html#build-the-development-sdk">Lantern development SDK</a>, run the two source files together from the checkout root.</p>
+<pre><code tabindex="0" class="language-sh">make compiler-lantern
+build/lantern-local/rustv1 run examples/ai/ink.rv examples/ai/ink_pad.rv
+</code></pre>
+<p>Pick a sample, or press <strong>C</strong> to clear the pad. Drag from an empty cell to draw. Start on a filled cell or use the right mouse button to erase. <strong>Z</strong> undoes a stroke, sample or clear. <strong>Escape</strong> closes the window.</p>
+<p>The pad predicts only after the pixels change. On a blank pad it leaves the scores empty. A score is the model’s share of the four possible answers. Other shapes can also receive high scores. For example, break one edge of the box and watch the other scores as you erase.</p>
+<h3 id="take-the-pad-offline">Take the pad offline</h3>
+<p>With the <a href="lantern-web.html">web target</a>, export a single HTML file including the model and a <a href="sources/examples/ai/ink_pad.json.html">recorded drawing</a>.</p>
+<pre><code tabindex="0" class="language-sh">make compiler-lantern-web
+build/lantern-local/rustv1 web --replay examples/ai/ink_pad.json examples/ai/ink.rv examples/ai/ink_pad.rv -o build/ink.html
+</code></pre>
+<p>Open <code>build/ink.html</code> directly in a browser. Choose <strong>Replays → Watch example</strong> to see a cross take shape. Use <strong>Resume</strong> if the browser prefers reduced motion. Add <code>--playground</code> after <code>web</code> to include the source.</p>
+<h2 id="train-from-scratch">Train from scratch</h2>
+<p>Use the regular compiler for the <a href="sources/examples/ai/learn_ink.rv.html">trainer</a>. It generates all samples locally. The optional output path receives the final weights. Use a new name to keep the supplied model.</p>
+<pre><code tabindex="0" class="language-sh">make compiler
+build/rustv1 build examples/ai/ink.rv examples/ai/learn_ink.rv -o build/learn-ink
+build/learn-ink build/trained.safetensors
+</code></pre>
+<p>Every batch contains four classes at twelve different centers, with fresh deterministic noise on every pixel. Four other centers stay out of training. After 60 steps the trainer reads back the exported weights and tests each held-out center with four noise patterns per class. On the reference run it recognized all 64 of those marks.</p>
+<p>The <a href="sources/examples/ai/ink.rv.html">shared graph</a> has 148 trainable numbers.</p>
+<div class="table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Layer</th>
+<th>Output per image</th>
+<th style="text-align:right">Parameters</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Eight three-by-three filters, bias and ReLU</td>
+<td>6 × 6 × 8</td>
+<td style="text-align:right">72 + 8</td>
+</tr>
+<tr>
+<td>Strongest response and average response of each filter</td>
+<td>16</td>
+<td style="text-align:right">0</td>
+</tr>
+<tr>
+<td>Matrix product and bias</td>
+<td>4 scores</td>
+<td style="text-align:right">64 + 4</td>
+</tr>
+</tbody>
+</table></div>
+<p>Each image is a single channel. Its enclosing <a href="module-tensor.html">tensor</a> has shape <code>[batch, 8, 8, 1]</code>. Pooling the whole response map lets the model recognize a feature at different positions. Averaging it also tells the model how often that feature occurs.</p>
+<p>The trainer requests <code>loss</code>. The graph compares the four raw scores with a <a href="module-neural.html">one-hot label</a> using cross entropy. <a href="module-autodiff.html">Reverse-mode differentiation</a> sends gradients through both pooling branches to the same filters. Each Adam step limits the global gradient norm to one and uses a learning rate of 0.025. The pad requests <code>probability</code> instead. That branch needs no labels.</p>
+<h2 id="save-the-right-state">Save the right state</h2>
+<p>At step 30 the trainer writes the optimizer state to an in-memory <a href="module-safetensors.html">SafeTensors file</a>, reads it back, checks equality and continues from the restored state. For a restart across processes, persist those bytes and keep the same graph and data generator. The step number also chooses the next batch’s noise.</p>
+<div class="table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Purpose</th>
+<th>Saved data</th>
+<th>Number format</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Continue training</td>
+<td>Weights, both Adam moments and the update count</td>
+<td><code>F64</code></td>
+</tr>
+<tr>
+<td>Run the pad</td>
+<td>Weights and a model version</td>
+<td><code>F32</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>The pad embeds <code>examples/ai/ink.safetensors</code> at compile time. To try your own trained file, change the <a href="module-core.html#embed_bytes"><code>embed_bytes</code></a> path in a copy of the pad beside that file and rebuild. The loader checks the model tag, all four names, types and dimensions before use.</p>
+<h2 id="test-the-model-on-damaged-marks">Test the model on damaged marks</h2>
+<pre><code tabindex="0" class="language-sh">build/rustv1 test examples/ai/ink.rv examples/ai/ink_test.rv
+</code></pre>
+<p>The <a href="sources/examples/ai/ink_test.rv.html">tests</a> check all 64 clean marks. A second set uses only the held-out centers, removes one lit cell from each mark and increases pixel noise from 12% to 20%. The supplied weights recognized 233 of those 256 damaged marks on the reference run. The test requires at least 224. These synthetic examples measure this generator’s four shapes. For handwriting or a new drawing style, train and evaluate on examples of that style.</p>
+<h2 id="recognize-a-drawn-gesture">Recognize a drawn gesture</h2>
+<p><a href="sources/examples/ai/windpost.rv.html">Windpost</a> uses the order of the points in a stroke. Draw a circle clockwise, then draw over the same path in reverse. The shape stays the same, but your direction tells the pilot which signal you meant.</p>
+<p><img src="../assets/windpost.png" alt="A mail plane over the island with the next wind signal on a card" /></p>
+<h3 id="fly-the-route">Fly the route</h3>
+<p>From a checkout with the <a href="lantern.html#build-the-development-sdk">Lantern SDK</a>, run the shared model, sample generator and game together.</p>
+<pre><code tabindex="0" class="language-sh">make compiler-lantern
+build/lantern-local/rustv1 run examples/ai/ribbons.rv examples/ai/ribbon_samples.rv examples/ai/windpost.rv
+</code></pre>
+<p>Draw the signal on the card in one continuous stroke over the island. Lift your finger or release the mouse button to submit it. Follow the arrow for swipes and circles. Either direction works for a peak or a valley. Deliver all eight signals to finish.</p>
+<ul>
+<li>Press <strong>Space</strong> to toggle the guide and <strong>Escape</strong> to cancel a stroke.</li>
+<li>Press <strong>P</strong> for practice. Move between signals with <strong>Left</strong> and <strong>Right</strong>. Watch how a reversed swipe changes the answer. Press <strong>P</strong> again to return to the route.</li>
+<li>Press <strong>R</strong> to start over. A score of at least 60% on the requested signal advances the plane if that signal wins. Short strokes and long scribbles can be rejected before scoring. The eight scores compare the available choices. An unfamiliar shape can still score highly.</li>
+</ul>
+<p>Export a self-contained page with the <a href="sources/examples/ai/windpost.json.html">recorded route</a> and the trained weights. Open it locally and pick <strong>Replays → Watch example</strong>. Use the compiled <a href="lantern-web.html">web target</a> for this canvas.</p>
+<pre><code tabindex="0" class="language-sh">make compiler-lantern-web
+build/lantern-local/rustv1 web --replay examples/ai/windpost.json examples/ai/ribbons.rv examples/ai/ribbon_samples.rv examples/ai/windpost.rv -o build/windpost.html
+</code></pre>
+<h3 id="train-the-gesture-reader">Train the gesture reader</h3>
+<p>The regular SDK can <a href="sources/examples/ai/learn_ribbons.rv.html">train</a> and <a href="sources/examples/ai/ribbons_test.rv.html">test</a> the model without opening a window. Choose a new output file to keep the supplied weights. Omit the output path to train and evaluate in memory.</p>
+<pre><code tabindex="0" class="language-sh">build/rustv1 test examples/ai/ribbons.rv examples/ai/ribbon_samples.rv examples/ai/ribbons_test.rv
+build/rustv1 build -O examples/ai/ribbons.rv examples/ai/ribbon_samples.rv examples/ai/learn_ribbons.rv -o build/learn_ribbons
+build/learn_ribbons build/reader.safetensors
+</code></pre>
+<ol>
+<li>The <a href="sources/examples/ai/ribbon_samples.rv.html">generator</a> varies angle, speed, sampling rate, size, start position and jitter. Each training batch has three examples of each signal.</li>
+<li><a href="sources/examples/ai/ribbons.rv.html">Preprocessing</a> fits a <a href="module-strokes.html">stroke</a> inside a square and resamples it by distance. Each time step carries two coordinates and a unit direction. Training and gameplay call the same function.</li>
+<li>A <a href="module-autodiff.html#topic-carry-state-across-a-stream">GRU</a> reads 12–24 steps per row. Lengths mask the padding. A linear layer maps the last valid 12-value state to eight scores. Training minimizes sparse cross-entropy and uses Adam with gradient clipping.</li>
+<li>After 240 updates the trainer writes 752 parameters as F32 values in a <a href="module-safetensors.html">SafeTensors</a> buffer. It reloads that buffer to measure accuracy on 512 fresh synthetic strokes. The separate test suite uses manually specified paths and their scaled, translated and reversed copies.</li>
+</ol>
+<p>The shipped model recognized all 512 generated test strokes in the reference run. That measures performance on this generator. To evaluate a drawing app, collect new examples across people, devices and input speeds, keep them out of training and measure each class separately.</p>
+<p>To try another checkpoint in Windpost, copy the three game sources and <code>windpost.json</code> into a new directory. Put the new weights there as <code>ribbons.safetensors</code> and rebuild using those copies. The program embeds the model when compiled.</p>
+<h2 id="enlarge-a-sprite-with-loupe">Enlarge a sprite with Loupe</h2>
+<p>Loupe predicts a 2× sprite from a small RGBA image. Its 288 learned values fit in a 1,528-byte <a href="module-safetensors.html">SafeTensors</a> file at <code>examples/ai/loupe.safetensors</code>. Use it for artwork with silhouettes and simple edges. Try nearest-neighbor resizing when the exact grid of a pixel drawing matters.</p>
+<h3 id="enlarge-an-image-or-an-atlas">Enlarge an image or an atlas</h3>
+<p>Use a new output name. This example reads an existing PNG. Replace <code>icon.png</code> with an image of up to 65,536 pixels and at most 512 pixels along either edge.</p>
+<pre><code tabindex="0" class="language-sh">build/rustv1 build examples/ai/loupe.rv examples/ai/enlarge.rv -o build/enlarge
+build/enlarge icon.png build/icon-2x.png
+</code></pre>
+<p>For a sprite sheet from <a href="web-forms.html#pack-sprites-in-cutline">Cutline</a>, pass the complete RVAT file. The model sees one restored sprite at a time, so an adjacent tile in the packed image cannot supply colors to the prediction.</p>
+<pre><code tabindex="0" class="language-sh">build/enlarge --atlas sprites.rvat build/sprites-2x.rvat
+</code></pre>
+<p>Loupe restores the margins, doubles both dimensions, trims transparent edges, adds a one-pixel gutter and extrudes one pixel. The new atlas preserves frame names and order. Look up the <a href="module-atlas.html">new rectangles</a> by name. The input limit is 4 MiB, 256 frames and 65,536 pixels across all restored sprites. A thin or repeated frame counts at its full source size. A frame's edges may each contain up to 512 pixels.</p>
+<h3 id="train-on-masks">Train on masks</h3>
+<pre><code tabindex="0" class="language-sh">build/rustv1 build examples/ai/loupe.rv examples/ai/loupe_samples.rv examples/ai/learn_loupe.rv -o build/learn-loupe
+build/learn-loupe build/learned.safetensors
+build/enlarge icon.png build/trained-2x.png build/learned.safetensors
+build/rustv1 test examples/ai/loupe.rv examples/ai/loupe_samples.rv examples/ai/loupe_test.rv
+</code></pre>
+<ol>
+<li><a href="sources/examples/ai/loupe_samples.rv.html">Generate shapes</a> on a 16 × 16 grid. Average each 2 × 2 square to make an 8 × 8 input. The trainer visits 3,840 examples in 480 steps. Validation uses a separate set of 24 masks.</li>
+<li><a href="sources/examples/ai/loupe.rv.html">Detect edges</a> with twelve 3 × 3 filters, then apply one 3 × 3 filter per feature channel. Add the original features to the second layer. A 1 × 1 projection gives four detail values per input pixel.</li>
+<li><a href="module-tensor.html#topic-move-channels-into-pixels">Rearrange those channels</a> into a square. Subtract the average of its four values and add the low-resolution input to each. Before clipping, average pooling recovers the input up to rounding error.</li>
+<li>Train with Adam and mean squared error. Reload the saved F32 weights before scoring. The bundled model obtained the following results on 128 held-out masks generated by the same procedure. Lower error is better.</li>
+</ol>
+<div class="table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Method</th>
+<th style="text-align:right">Mean squared error</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Nearest neighbor</td>
+<td style="text-align:right">0.021636</td>
+</tr>
+<tr>
+<td>Bilinear</td>
+<td style="text-align:right">0.021144</td>
+</tr>
+<tr>
+<td>Loupe</td>
+<td style="text-align:right">0.015941</td>
+</tr>
+</tbody>
+</table></div>
+<p>These measurements cover the generated masks. Evaluate your own artwork separately. The PNG path applies the model to <a href="module-vision.html#topic-preserve-transparent-edges">premultiplied color and alpha</a> independently. It processes <a href="module-vision.html#topic-process-an-image-in-tiles">overlapping tiles</a> with two input pixels of context. The final values stay within the local 3 × 3 range so a constant neighborhood stays constant. Clipping, removing premultiplication and rounding to bytes can change the average.</p>
+<h2 id="edit-a-sprite-in-loupe-studio">Edit a sprite in Loupe Studio</h2>
+<p>Try the <a href="sources/examples/ai/loupe_view.rv.html">editor</a> with the <a href="lantern.html#build-the-development-sdk">Lantern SDK</a>. It begins with a puffin on a 48 × 36 canvas. The two sides show the same drawing enlarged to 96 × 72. The left repeats each input pixel four times. The right uses the <a href="learning.html#enlarge-a-sprite-with-loupe">Loupe network</a>. Drag the divider over the bird's eye to compare the results.</p>
+<pre><code tabindex="0" class="language-sh">build/lantern-local/rustv1 run examples/ai/loupe.rv examples/ai/loupe_view.rv
+</code></pre>
+<ul>
+<li>Choose <strong>Pen</strong> or a swatch to draw. <strong>Rub</strong> erases to transparency. Release the pointer to record one undo step. Loupe predicts one tile per frame and reuses tiles outside the edited region. The counter below the palette shows how many remain. Saving waits for the last tile. Use <strong>Z</strong> and <strong>Y</strong> to undo and redo up to 32 steps. <strong>Clear</strong> starts a blank drawing. <strong>Puffin</strong> restores the example.</li>
+<li>Use the wheel to zoom around the pointer or the <strong>−</strong>, <strong>Fit</strong> and <strong>+</strong> buttons to zoom at the center. Select <strong>Pan</strong> to drag a magnified view. Tab switches the arrows between the image and the divider. Shift moves sixteen pixels. Escape cancels an active drag or closes the editor.</li>
+<li><strong>Pixels</strong>, <strong>Both</strong> and <strong>Loupe</strong> set the divider. <strong>Save PNG</strong> or <strong>S</strong> exports the full prediction with transparency, regardless of zoom and divider position. The desktop writes <code>loupe-&lt;checksum&gt;.png</code> in the working directory and replaces any file with that name. In the browser, use the player's Save button to download.</li>
+</ul>
+<p>Export the <a href="sources/examples/ai/loupe_view.json.html">recorded edit</a> as a self-contained page. Omit <code>--replay examples/ai/loupe_view.json</code> to start in the live editor.</p>
+<pre><code tabindex="0" class="language-sh">build/lantern-local/rustv1 web --replay examples/ai/loupe_view.json examples/ai/loupe.rv examples/ai/loupe_view.rv -o build/loupe-studio.html
+</code></pre>
+<p>The <a href="module-ui.html#topic-pan-and-zoom-a-canvas">canvas and divider controls</a> only need integer geometry. <a href="module-lantern.html#topic-compare-two-images">Lantern</a> samples two visible images once per projection. Moving the divider clips these images without running the model again.</p>
+<nav class="pager" aria-label="Chapters"><a rel="prev" href="data.html">← Data processing</a><a rel="next" href="text-models.html">Build text models →</a></nav></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="index.html">Contents</a>
+<a href="../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

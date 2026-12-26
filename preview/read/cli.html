@@ -1,0 +1,326 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>Command-line tools · RustV 0.1.0-dev</title>
+<link rel="icon" href="../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../site.css">
+<link rel="stylesheet" href="../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="index.html" class="brand" aria-label="RustV reading view home"><img src="../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="index.html">Contents</a><a href="reference.html">API</a>
+<a href="../index.html#guide/cli" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow">Build / Command-line tools</div><h1 id="building-a-command-line-tool">Building a command-line tool</h1><details class="chapter-menu"><summary>On this page</summary><nav><a href="#list-available-imports" class="depth-2">List available imports</a><a href="#read-files-or-standard-input" class="depth-2">Read files or standard input</a><a href="#declare-the-interface" class="depth-2">Declare the interface</a><a href="#stream-bytes" class="depth-2">Stream bytes</a><a href="#display-bytes-in-a-terminal" class="depth-2">Display bytes in a terminal</a><a href="#replace-text-and-binary-data" class="depth-2">Replace text and binary data</a><a href="#publish-a-completed-file" class="depth-2">Publish a completed file</a><a href="#hash-a-stream" class="depth-2">Hash a stream</a><a href="#export-a-console-program" class="depth-2">Export a console program</a><a href="#build-without-cargo" class="depth-2">Build without Cargo</a></nav></details>
+<p>The SDK supplies option parsing, native paths, byte streams and BLAKE3. A RustV application imports those modules directly. Use <code>rustv1 --modules</code> to list the standard modules in an installation. Use <code>rustv1 --version</code> to check the driver.</p>
+<h2 id="list-available-imports">List available imports</h2>
+<p>Use these commands with the RustV 0.0.8 compiler. Each list is sorted by the name you use in <code>use std</code>.</p>
+<div class="table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Command</th>
+<th>Standard modules shown</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>rustv --modules</code></td>
+<td>Native modules in this SDK. Portable kits show the modules shared by the installed target packs.</td>
+</tr>
+<tr>
+<td><code>rustv --modules --sync</code></td>
+<td>Imports accepted by <a href="embedded.html#scope">synchronous Rust modules</a>.</td>
+</tr>
+<tr>
+<td><code>rustv --modules --web</code></td>
+<td>Imports supported by the compiled WebAssembly target.</td>
+</tr>
+<tr>
+<td><code>rustv --modules --json</code></td>
+<td>All three lists in a JSON object with the keys <code>native</code>, <code>synchronous</code> and <code>compiledWeb</code>.</td>
+</tr>
+</tbody>
+</table></div>
+<p>The last two target lists describe which imports the compiler accepts. A web build still needs the <a href="portable-sdk.html">Lantern component</a>. Individual calls can have additional platform requirements. For example, <code>io</code> is available in compiled web programs, where streams use the application's console.</p>
+<h2 id="read-files-or-standard-input">Read files or standard input</h2>
+<p>Build the <a href="sources/examples/checksum.rv.html">checksum example</a> and compare a pipe with a file.</p>
+<pre><code tabindex="0" class="language-sh">make compiler
+build/rustv1 build examples/checksum.rv -o build/checksum
+printf abc | build/checksum --bare
+printf abc &gt; build/input.txt
+build/checksum build/input.txt
+build/checksum --help
+</code></pre>
+<p>The first digest starts with <code>6437b3ac</code>. The second command adds two spaces and the filename. Keep filenames as <code>path</code> through parsing and I/O. <a href="module-fs.html#fs.display"><code>fs.display</code></a> substitutes a replacement character for invalid Unicode bytes and is intended for display. <a href="module-core.html#path_text"><code>path_text</code></a> reports conversion errors.</p>
+<h2 id="declare-the-interface">Declare the interface</h2>
+<p>The playground supplies the arguments <code>-n2 Sam</code>. If you build the program as <code>greet</code> in the current directory, run <code>./greet -n2 Sam</code> for the same result.</p>
+<pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-keyword">use</span> <span class="tok-keyword">std</span> cli;
+
+<span class="tok-keyword">fn</span> <span class="tok-method">main</span>() -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">let</span> spec = cli.<a class="code-ref" href="module-cli.html#cli.command" title="Combine a command name, version, description and argument list into a reusable specification."><span class="tok-method">command</span></a>(<span class="tok-string">&quot;greet&quot;</span>, <span class="tok-string">&quot;1.0&quot;</span>, <span class="tok-string">&quot;Greet a reader&quot;</span>, [
+        cli.<a class="code-ref" href="module-cli.html#cli.default_value" title="Supply text to parse when the user omits a value."><span class="tok-method">default_value</span></a>(cli.<a class="code-ref" href="module-cli.html#cli.number" title="Declare an option that parses an unsigned integer."><span class="tok-method">number</span></a>(<span class="tok-string">&quot;times&quot;</span>, <span class="tok-string">&quot;n&quot;</span>, <span class="tok-string">&quot;N&quot;</span>, <span class="tok-string">&quot;Repetitions&quot;</span>), <span class="tok-string">&quot;1&quot;</span>),
+        cli.<a class="code-ref" href="module-cli.html#cli.required" title="Make an argument mandatory."><span class="tok-method">required</span></a>(cli.<a class="code-ref" href="module-cli.html#cli.positional" title="Declare text consumed by position without a switch."><span class="tok-method">positional</span></a>(<span class="tok-string">&quot;name&quot;</span>, <span class="tok-string">&quot;NAME&quot;</span>, <span class="tok-string">&quot;Reader&quot;</span>))
+    ]);
+    <span class="tok-keyword">match</span> cli.<a class="code-ref" href="module-cli.html#cli.parse_args" title="Parse the current program’s arguments without printing or exiting."><span class="tok-method">parse_args</span></a>(spec) {
+        <a class="code-ref" href="module-core.html#err" title="Construct a failed result with an error of the declared type."><span class="tok-method">err</span></a>(issue) { <span class="tok-keyword">return</span> cli.<a class="code-ref" href="module-cli.html#cli.report" title="Write the diagnostic message to its chosen stream, flush and return its status."><span class="tok-method">report</span></a>(issue); }
+        <a class="code-ref" href="module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>(flags) {
+            <span class="tok-keyword">let</span> count = <a class="code-ref" href="module-core.html#option_unwrap_or" title="Return the value inside a present option, falling back to the supplied default on absence."><span class="tok-method">option_unwrap_or</span></a>(cli.<a class="code-ref" href="module-cli.html#cli.get_int" title="Retrieve a parsed unsigned integer or none() when the name is missing or has a different type."><span class="tok-method">get_int</span></a>(flags, <span class="tok-string">&quot;times&quot;</span>), <span class="tok-number">1</span>);
+            <span class="tok-keyword">let</span> name = <a class="code-ref" href="module-core.html#option_unwrap_or" title="Return the value inside a present option, falling back to the supplied default on absence." tabindex="-1"><span class="tok-method">option_unwrap_or</span></a>(cli.<a class="code-ref" href="module-cli.html#cli.get" title="Read a single text value, including a parsed default."><span class="tok-method">get</span></a>(flags, <span class="tok-string">&quot;name&quot;</span>), <span class="tok-string">&quot;&quot;</span>);
+            <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..count { <a class="code-ref" href="module-core.html#print" title="Write a line of text to standard output, adding a newline."><span class="tok-method">print</span></a>(<a class="code-ref" href="module-core.html#text_join" title="Combine text elements in order with the separator between adjacent values."><span class="tok-method">text_join</span></a>([<span class="tok-string">&quot;Hello&quot;</span>, name], <span class="tok-string">&quot; &quot;</span>)); }
+            <span class="tok-keyword">return</span> <span class="tok-number">0</span>;
+        }
+    }
+}
+</code></pre>
+<p class="read-run"><a href="programs/guide-greet.rv" download="main.rv">Download source (.rv)</a><span><a href="../index.html#play/guide-greet">Try in the playground ↗</a> (requires JavaScript)</span></p><figure class="api-output"><figcaption>Playground output</figcaption><samp>Hello Sam
+Hello Sam
+</samp></figure><p>Try <code>-n3 Sam</code> to add a third greeting. An invalid unsigned integer reports a usage error and returns status 2. <code>--help</code> and <code>--version</code> return status 0. Omit generated version handling by supplying an empty version.</p>
+<p><a href="module-cli.html#cli.command"><code>cli.command(name, version, description, arguments)</code></a> returns a <a href="api-types.html#clicommand"><code>cli.Command</code></a>. Arguments are a list of <a href="api-types.html#cliargument"><code>cli.Argument</code></a> values. Use bare long names and either one alphanumeric short name or <code>&quot;&quot;</code>. Give each parameter a help string. Two newlines separate the summary used by <code>-h</code> from further detail shown by <code>--help</code>.</p>
+<div class="table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Declaration</th>
+<th>Reading a <a href="api-types.html#climatches"><code>cli.Matches</code></a> value</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="module-cli.html#cli.flag"><code>cli.flag(name, short, help)</code></a></td>
+<td><a href="module-cli.html#cli.has"><code>cli.has(flags, name)</code></a> returns whether the user supplied it.</td>
+</tr>
+<tr>
+<td><a href="module-cli.html#cli.count"><code>cli.count(name, short, help)</code></a></td>
+<td><a href="module-cli.html#cli.occurrences"><code>cli.occurrences(flags, name)</code></a> counts occurrences up to 255.</td>
+</tr>
+<tr>
+<td><a href="module-cli.html#cli.value"><code>cli.value(name, short, label, help)</code></a></td>
+<td><a href="module-cli.html#cli.get"><code>cli.get(flags, name)</code></a> returns <code>option&lt;text&gt;</code>.</td>
+</tr>
+<tr>
+<td><a href="module-cli.html#cli.number"><code>cli.number(name, short, label, help)</code></a></td>
+<td><a href="module-cli.html#cli.get_int"><code>cli.get_int(flags, name)</code></a> returns <code>option&lt;int&gt;</code>.</td>
+</tr>
+<tr>
+<td><a href="module-cli.html#cli.file"><code>cli.file(name, short, label, help)</code></a></td>
+<td><a href="module-cli.html#cli.get_path"><code>cli.get_path(flags, name)</code></a> returns <code>option&lt;path&gt;</code>.</td>
+</tr>
+<tr>
+<td><a href="module-cli.html#cli.positional"><code>cli.positional(name, label, help)</code></a></td>
+<td>Read a positional text argument with <a href="module-cli.html#cli.get"><code>cli.get</code></a>.</td>
+</tr>
+<tr>
+<td><a href="module-cli.html#cli.operand"><code>cli.operand(name, label, help)</code></a></td>
+<td>Read a positional native path with <a href="module-cli.html#cli.get_path"><code>cli.get_path</code></a>.</td>
+</tr>
+</tbody>
+</table></div>
+<p>Apply <a href="module-cli.html#cli.required"><code>cli.required(arg)</code></a> to require an argument or <a href="module-cli.html#cli.repeat"><code>cli.repeat(arg)</code></a> to collect multiple values. Use <a href="module-cli.html#cli.values"><code>cli.values</code></a>, <a href="module-cli.html#cli.numbers"><code>cli.numbers</code></a> or <a href="module-cli.html#cli.paths"><code>cli.paths</code></a> to retrieve those values in input order. Put required operands before optional ones and a repeated operand last. Use <code>--</code> to stop option parsing, or <a href="module-cli.html#cli.allow_hyphen"><code>cli.allow_hyphen(arg)</code></a> to accept option-like values for one parameter.</p>
+<p><a href="module-cli.html#cli.choices"><code>cli.choices(arg, [&quot;json&quot;, &quot;csv&quot;])</code></a> limits a text value. <a href="module-cli.html#cli.default_value"><code>cli.default_value(arg, &quot;5&quot;)</code></a> supplies a default that passes through the argument's parser. <a href="module-cli.html#cli.has"><code>cli.has</code></a> only reports values provided on the command line. <a href="module-cli.html#cli.requires"><code>cli.requires(arg, other_name)</code></a> and <a href="module-cli.html#cli.conflicts"><code>cli.conflicts(arg, names)</code></a> express relationships by name. Single-value readers return <a href="module-core.html#none"><code>none()</code></a> for missing names or incompatible types. List readers return an empty list.</p>
+<p>Add a child with <a href="module-cli.html#cli.subcommand"><code>cli.subcommand(parent, child)</code></a>. Repeat to nest commands. <a href="module-cli.html#cli.selected"><code>cli.selected(matches)</code></a> yields the child name as an option. <a href="module-cli.html#cli.child"><code>cli.child(matches, name)</code></a> yields an optional child match. Read each level's arguments from that level's match.</p>
+<p><a href="module-cli.html#cli.require_command"><code>cli.require_command(spec)</code></a> requires one of the declared subcommands and shows help on an empty invocation. <a href="module-cli.html#cli.after_help"><code>cli.after_help(spec, examples)</code></a> appends examples. <a href="module-cli.html#cli.display_name"><code>cli.display_name(spec, name)</code></a> controls the name used in version and help output.</p>
+<p>Use <a href="module-cli.html#cli.required_unless"><code>cli.required_unless(arg, names)</code></a> to require an argument unless the user supplied at least one of the named alternatives. Apply <a href="module-cli.html#cli.ignore_case"><code>cli.ignore_case(arg)</code></a> to case-insensitive text choices. <a href="module-cli.html#cli.path_hint"><code>cli.path_hint(arg)</code></a> tells shell completions that a native path or a text argument can be filled with a filename.</p>
+<p>Use <a href="module-cli.html#cli.command_alias"><code>cli.command_alias(child, &quot;colour&quot;)</code></a> to accept an alternative child name without listing it. <a href="module-cli.html#cli.selected"><code>cli.selected</code></a> returns the canonical name. Duplicate names and aliases across siblings are rejected. <a href="module-cli.html#cli.long_about"><code>cli.long_about(spec, text)</code></a> sets a separate long description. <a href="module-cli.html#cli.alphabetical"><code>cli.alphabetical(spec)</code></a> sorts commands and flags in usage output. <a href="module-cli.html#cli.hide_default"><code>cli.hide_default(arg)</code></a> and <a href="module-cli.html#cli.hide_choices"><code>cli.hide_choices(arg)</code></a> omit the corresponding help details while retaining the default and validation.</p>
+<p>Add alternate spellings with <a href="module-cli.html#cli.alias"><code>cli.alias(arg, long, short)</code></a>. Pass an empty string for either unused spelling. Alternate spellings stay out of the help text. <a href="module-cli.html#cli.summary"><code>cli.summary(arg, brief)</code></a> overrides only the short help description. <a href="module-cli.html#cli.help_template"><code>cli.help_template(spec, template)</code></a> customizes the layout with placeholders such as <code>{name}</code>, <code>{version}</code>, <code>{usage}</code> and <code>{all-args}</code>.</p>
+<p><a href="module-cli.html#cli.parse_args"><code>cli.parse_args(spec)</code></a> uses the process arguments. <a href="module-cli.html#cli.parse"><code>cli.parse(spec, paths)</code></a> accepts an explicit <code>list&lt;path&gt;</code> without the executable name. Both return <code>result&lt;cli.Matches, cli.Diagnostic&gt;</code>. Parsing never exits. Diagnostics carry <code>message</code>, <code>status</code> and <code>stderr</code>. Use <a href="module-cli.html#cli.report"><code>cli.report(issue)</code></a> to write the message to the intended stream and return a status, or inspect the fields in a test.</p>
+<p>Use <a href="module-cli.html#cli.visible_alias"><code>cli.visible_alias(arg, long, short)</code></a> to list aliases in help. Use
+<a href="module-cli.html#cli.short_only"><code>cli.short_only(arg)</code></a> for a short option without a long form and
+<a href="module-cli.html#cli.hidden"><code>cli.hidden(arg)</code></a> to omit a compatibility switch from help. With
+<a href="module-cli.html#cli.overrides"><code>cli.overrides(arg, other_name)</code></a>, the last of the two arguments wins.
+<a href="module-cli.html#cli.nonzero"><code>cli.nonzero(cli.number(...))</code></a> rejects zero. Apply <a href="module-cli.html#cli.range"><code>cli.range(arg, minimum, maximum)</code></a>
+to an integer argument to restrict both user input and defaults to an
+inclusive range. An empty range yields a diagnostic. Supply one help string per
+possible value using <a href="module-cli.html#cli.describe_choices"><code>cli.describe_choices(cli.choices(arg, values), descriptions)</code></a>.</p>
+<p>Use <a href="module-cli.html#cli.help_width"><code>cli.help_width(spec, columns)</code></a> to cap line wrapping at 1 to 4096
+columns. <a href="module-cli.html#cli.completion"><code>cli.completion(spec, shell)?</code></a> returns a completion script for
+<code>bash</code>, <code>elvish</code>, <code>fish</code>, <code>powershell</code> or <code>zsh</code>. Offer it as output
+from a command such as <code>myapp --completion fish</code>. The SDK does not install
+anything into a user's shell. Generate a fresh script after adding options,
+aliases, choices or subcommands. The scripts follow the selected command
+and consume option values before looking for another subcommand.
+<a href="module-cli.html#cli.hidden"><code>cli.hidden</code></a> and <a href="module-cli.html#cli.hide_choices"><code>cli.hide_choices</code></a> control suggestions. Treat the generated
+text as shell code and use trusted command definitions.</p>
+<p>Pass a declared value and a short spelling to <a href="module-cli.html#cli.choice_alias"><code>cli.choice_alias(arg, &quot;uuid7&quot;, &quot;u7&quot;)</code></a>. Either spelling yields <code>&quot;uuid7&quot;</code> from <a href="module-cli.html#cli.get"><code>cli.get</code></a>. Aliases must be distinct from other spellings in the same option, including when <a href="module-cli.html#cli.ignore_case"><code>cli.ignore_case</code></a> is set. An unknown target yields a command diagnostic.</p>
+<p><a href="module-cli.html#cli.fixed_width"><code>cli.fixed_width(spec, columns)</code></a> sets an explicit wrapping width up to 4096 for the whole command tree. Zero preserves the source layout. <a href="module-cli.html#cli.hidden_command"><code>cli.hidden_command(child)</code></a> leaves a subcommand callable while omitting it from help. Use <a href="module-cli.html#cli.author"><code>cli.author(spec, name)</code></a> to add author metadata and <a href="module-cli.html#cli.manpage"><code>cli.manpage(spec)?</code></a> to render the command as roff text in the SDK or playground. An application decides where to save the result.</p>
+<p><a href="lessons/flags.html">Try the argument parser</a> and inspect <code>--help</code> without installing the native SDK.</p>
+<h2 id="stream-bytes">Stream bytes</h2>
+<p><a href="module-io.html#io.stdin"><code>io.stdin()</code></a> returns an <a href="api-types.html#ioreader"><code>io.Reader</code></a>. <a href="module-io.html#io.open"><code>io.open(file)?</code></a> opens a buffered file reader. A dash is a literal filename unless your program chooses to interpret it as standard input. Copies share a single cursor. Read operations run on workers.</p>
+<div class="table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Operation</th>
+<th>Behavior</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="module-io.html#io.read_chunk"><code>io.read_chunk(reader, size)?</code></a></td>
+<td>Read up to 1–16,777,216 bytes per call. A short read may precede more data. An empty buffer signals EOF.</td>
+</tr>
+<tr>
+<td><a href="module-io.html#io.read_up_to"><code>io.read_up_to(reader, size)?</code></a></td>
+<td>Fill the request unless EOF arrives first. Accept zero through 16 MiB. On live input this may wait for more data.</td>
+</tr>
+<tr>
+<td><a href="module-io.html#io.skip"><code>io.skip(reader, distance)?</code></a></td>
+<td>Seek forward on files, or consume bytes on stdin and pipes. Return the distance traversed. A file can seek beyond EOF.</td>
+</tr>
+<tr>
+<td><a href="module-io.html#io.seek"><code>io.seek(reader, offset)?</code></a></td>
+<td>Set an absolute file position and return it.</td>
+</tr>
+<tr>
+<td><a href="module-io.html#io.seek_tail"><code>io.seek_tail(reader, length)?</code></a></td>
+<td>Seek to a file position the specified number of bytes before EOF. Return its absolute position.</td>
+</tr>
+<tr>
+<td><a href="module-io.html#io.read_all"><code>io.read_all(reader, limit)?</code></a></td>
+<td>Collect the remaining bytes. Read at most one byte past the limit and report an error on excess input.</td>
+</tr>
+<tr>
+<td><a href="module-io.html#io.next_line"><code>io.next_line(reader)?</code></a></td>
+<td>Return an optional UTF-8 line without LF or CRLF. Preserve empty lines and the final unterminated line.</td>
+</tr>
+<tr>
+<td><a href="module-io.html#io.write_bytes"><code>io.write_bytes(data)?</code></a></td>
+<td>Write all bytes to stdout and flush, without text conversion or a newline.</td>
+</tr>
+<tr>
+<td><a href="module-io.html#io.write_text"><code>io.write_text(value)?</code></a> and <a href="module-io.html#io.write_line"><code>io.write_line(value)?</code></a></td>
+<td>Write UTF-8 and flush. The latter adds a newline.</td>
+</tr>
+<tr>
+<td><a href="module-io.html#io.stdin_terminal"><code>io.stdin_terminal()</code></a> and <a href="module-io.html#io.stdout_terminal"><code>io.stdout_terminal()</code></a></td>
+<td>Test whether the corresponding stream connects to a terminal.</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="display-bytes-in-a-terminal">Display bytes in a terminal</h2>
+<p>Build <a href="sources/examples/byte_view.rv.html">one row of a byte viewer</a> with the SDK.</p>
+<pre><code tabindex="0" class="language-sh">build/rustv1 build examples/byte_view.rv -o build/byte-view
+printf 'xRV\377' | NO_COLOR=1 build/byte-view -s1 -c3
+</code></pre>
+<p>The row reads <code>00000001 52 56 FF</code>. The first number is the actual byte
+offset. The viewer uses <a href="module-cli.html#topic-validate-numbers-and-count-switches"><code>cli.range</code></a> to accept lengths
+from 1 through 256 for both <code>--length</code> and its alias <code>--bytes</code>. Invalid
+lengths exit with status 2 before the viewer opens a file or reads stdin.
+At the end of input a row can contain fewer bytes than requested.</p>
+<p><a href="module-text.html#text.radix"><code>text.radix(value, base, width, uppercase)?</code></a> converts an
+unsigned integer to base 2 through 36, padding with zeros to at least
+<code>width</code> digits. Width can be zero through 4096. Larger values retain
+all significant digits.</p>
+<p>Import <code>use std terminal;</code> and check <a href="module-terminal.html#terminal.size"><code>terminal.size()</code></a> for an optional
+record with <code>columns</code> and <code>rows</code>. Piped output often has no known size.
+<a href="module-terminal.html#terminal.stdout_colors"><code>terminal.stdout_colors()</code></a> and <a href="module-terminal.html#terminal.stderr_colors"><code>terminal.stderr_colors()</code></a> report
+<code>basic</code>, <code>palette</code> and <code>truecolor</code> support independently. Use
+<a href="module-terminal.html#terminal.foreground"><code>terminal.foreground(&quot;cyan&quot;)</code></a> for an optional ANSI prefix or
+<a href="module-terminal.html#terminal.rgb"><code>terminal.rgb(40, 180, 255)?</code></a> for 24-bit color. Each channel accepts
+0 through 255. Append <a href="module-terminal.html#terminal.reset_foreground"><code>terminal.reset_foreground()</code></a> to restore the
+default foreground. The program chooses when to emit those bytes.</p>
+<h2 id="replace-text-and-binary-data">Replace text and binary data</h2>
+<p>Build the <a href="sources/examples/replace.rv.html">record filter</a> and feed it lines of different lengths.</p>
+<pre><code tabindex="0" class="language-sh">build/rustv1 build examples/replace.rv -o build/replace
+printf 'draft draft\ndraft' | build/replace
+</code></pre>
+<p>The output is <code>ready draft</code>, a line break, then <code>ready</code> with no final newline. A record can contain arbitrary bytes. The delimiter itself is copied unchanged. For NUL-separated records pass <code>0</code> in place of <code>10</code>.</p>
+<ul>
+<li>Use <a href="module-regex.html#regex.escape"><code>regex.escape(find)</code></a> for a literal search. <a href="module-regex.html#regex.replace"><code>regex.replace(pattern, text, replacement, limit, literal)</code></a> accepts a pattern from <a href="module-regex.html#regex.compile"><code>regex.compile</code></a>. Zero replaces every match. Set <code>literal</code> to true to insert replacement text verbatim. Otherwise <code>$1</code> and <code>$name</code> expand captures. Use braces to separate a capture from neighboring letters.</li>
+<li><a href="module-regex.html#regex.compile_bytes"><code>regex.compile_bytes(pattern, ignore_case, multiline, dot_all)?</code></a> creates a <a href="api-types.html#regexbytepattern"><code>regex.BytePattern</code></a>. Use <code>(?-u:...)</code> within a pattern to match raw bytes outside UTF-8. <a href="module-regex.html#regex.replace_bytes"><code>regex.replace_bytes(pattern, data, replacement, limit, literal)</code></a> accepts and returns <code>bytes</code>.</li>
+<li><a href="module-regex.html#regex.replace_records"><code>regex.replace_records(pattern, reader, writer, delimiter, replacement, limit, literal)?</code></a> works on one record at a time. Memory use depends on the largest record and its replacement. The limit applies separately to each record. The result counts processed records. Two adjacent delimiters enclose an empty record. EOF after a delimiter adds no record.</li>
+<li><a href="module-text.html#text.codepoint"><code>text.codepoint(ch)</code></a> accepts exactly one Unicode scalar and returns <code>option&lt;int&gt;</code>. <a href="module-text.html#text.from_codepoint"><code>text.from_codepoint(n)</code></a> returns <a href="module-core.html#none"><code>none()</code></a> for a surrogate or any value above <code>0x10ffff</code>. <a href="module-text.html#text.parse_radix"><code>text.parse_radix(digits, base)</code></a> returns an optional unsigned integer for bases 2 through 36.</li>
+</ul>
+<h2 id="publish-a-completed-file">Publish a completed file</h2>
+<pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-keyword">use</span> <span class="tok-keyword">std</span> io;
+
+<span class="tok-keyword">fn</span> <span class="tok-method">main</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> output = io.<a class="code-ref" href="module-io.html#io.stage" title="Create a temporary output file in the destination’s existing parent directory."><span class="tok-method">stage</span></a>(<a class="code-ref" href="module-core.html#path" title="Convert text to a native path without accessing the filesystem."><span class="tok-type">path</span></a>(<span class="tok-string">&quot;message.txt&quot;</span>))?;
+    io.<a class="code-ref" href="module-io.html#io.write" title="Write the complete buffer to a writer."><span class="tok-method">write</span></a>(output, b<span class="tok-string">&quot;ready\n&quot;</span>)?;
+    <span class="tok-keyword">return</span> io.<a class="code-ref" href="module-io.html#io.commit" title="Flush and sync a staged file, replace its destination and close every copy of the writer."><span class="tok-method">commit</span></a>(output);
+}
+</code></pre>
+<p><a href="module-io.html#io.stage"><code>io.stage(file)?</code></a> creates a private temporary file in the same directory. It rejects existing directories, symbolic links and other non-regular destinations. Resolve a link explicitly with <a href="module-fs.html#fs.canonical"><code>fs.canonical(file)?</code></a> if you intend to replace its target. A successful <a href="module-io.html#io.commit"><code>io.commit(output)?</code></a> flushes the data and replaces the path by rename. On Unix it keeps the prior read, write and execute bits. Ownership, special bits, extended attributes and hard-link relationships can change. A directory sync error after replacement reports that the file changed.</p>
+<p>Copies of <a href="api-types.html#iowriter"><code>io.Writer</code></a> share state. A write failure, <a href="module-io.html#io.discard"><code>io.discard(output)?</code></a> or dropping all handles abandons the staged output. A closed file handle cannot commit again. For <a href="module-io.html#io.stdout"><code>io.stdout()</code></a> each write goes directly to the terminal or pipe. Commit flushes the stream. Bytes already written to stdout cannot be recalled.</p>
+<p><a href="module-io.html#io.stdin_terminal"><code>io.stdin_terminal()</code></a>, <a href="module-io.html#io.stdout_terminal"><code>io.stdout_terminal()</code></a> and <a href="module-io.html#io.stderr_terminal"><code>io.stderr_terminal()</code></a> report whether each stream is attached to a terminal. Check each separately, since the user may redirect output to a file while reading diagnostics on screen. See <a href="color.html#style-a-terminal">terminal paint</a> for styled text.</p>
+<h2 id="hash-a-stream">Hash a stream</h2>
+<p><a href="module-hash.html#hash.blake3"><code>hash.blake3()</code></a> creates an initial state. <a href="module-hash.html#hash.keyed"><code>hash.keyed(key)?</code></a> takes exactly 32 bytes. <a href="module-hash.html#hash.derive_key"><code>hash.derive_key(context)</code></a> selects key derivation mode. Each produces a <a href="api-types.html#hashblake3"><code>hash.Blake3</code></a>. Save the returned value of every update. Earlier states stay usable, so two tasks can hash separate suffixes of a shared prefix.</p>
+<ul>
+<li><a href="module-hash.html#hash.update"><code>hash.update(state, bytes)</code></a> returns the extended state.</li>
+<li><a href="module-hash.html#hash.read"><code>hash.read(state, reader)?</code></a> reads to EOF without retaining the whole input.</li>
+<li><a href="module-hash.html#hash.pool"><code>hash.pool(threads)?</code></a> creates a reusable worker pool. Zero selects the Rayon default. <a href="module-hash.html#hash.mapped"><code>hash.mapped(state, file, pool)?</code></a> uses BLAKE3's parallel file path when available. Only map files that will stay unchanged during the read.</li>
+<li><a href="module-hash.html#hash.digest"><code>hash.digest(state)</code></a> returns 32 bytes. <a href="module-hash.html#hash.output"><code>hash.output(state, offset, length)?</code></a> returns a slice of the extended output, up to 16 MiB per call. Offsets and lengths count bytes before encoding.</li>
+<li><a href="module-hash.html#hash.equal"><code>hash.equal(left, right)</code></a> compares byte buffers with the SDK's <code>constant_time_eq</code> implementation. <a href="module-encoding.html#encoding.hex"><code>encoding.hex</code></a> and <a href="module-encoding.html#encoding.hex_upper"><code>encoding.hex_upper</code></a> format bytes. <a href="module-encoding.html#encoding.unhex"><code>encoding.unhex</code></a> decodes either case.</li>
+</ul>
+<h2 id="export-a-console-program">Export a console program</h2>
+<p><code>rustv web --console</code> exports a text program with editable arguments and
+standard input. The page runs locally in a worker. Each run starts a fresh
+instance and reports standard output, standard error and the exit code.
+No canvas or <code>use lantern</code> import is required.</p>
+<div class="table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Output</th>
+<th>Command</th>
+<th>Requirement</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Standalone HTML with source</td>
+<td><code>rustv web --console --playground report.rv -o report.html</code></td>
+<td>Portable SDK and matching offline manual</td>
+</tr>
+<tr>
+<td>Standalone HTML with compiled code</td>
+<td><code>rustv web --console report.rv -o report.html</code></td>
+<td><a href="portable-sdk.html#compile-console-programs-for-the-web">Console or Lantern component</a></td>
+</tr>
+<tr>
+<td>WebAssembly module</td>
+<td><code>rustv web --console report.rv -o report.wasm</code></td>
+<td><a href="portable-sdk.html#compile-console-programs-for-the-web">Console or Lantern component</a> and a host for the module</td>
+</tr>
+</tbody>
+</table></div>
+<p>For HTML, arguments after <code>--</code> are the initial values. For instance,
+<code>rustv web --console --playground examples/word_count.rv -o words.html -- &quot;pear apple pear&quot;</code>
+preserves the phrase as one argument. The <a href="sources/examples/word_count.rv.html">word counter</a>
+prints one CSV row per word. You can also choose <strong>HTML</strong> in the
+<a href="playground.html#save-a-console-program">playground</a> after a successful run.</p>
+<p>The console accepts up to 256 arguments and 32 KiB of UTF-8 input, including
+the arguments and one separator between each pair. <a href="module-io.html#topic-echo-a-line-of-text"><code>io.read_line</code></a>
+returns <a href="module-core.html#ok"><code>ok(none())</code></a> at the end of the supplied text. Use <a href="module-io.html#io.write_text"><code>io.write_text</code></a>,
+<a href="module-io.html#io.write_line"><code>io.write_line</code></a>, <code>print</code> and <code>stderr</code> for output. Terminal checks return
+<code>false</code>. Browser programs can offer a download with <a href="module-core.html#write_bytes"><code>write_bytes</code></a>.
+A native filesystem, child processes and background tasks require a native
+build. The HTML runner stops a program after ten seconds. Keep output
+within 64 KiB.</p>
+<p>For a raw module, the <a href="sources/web/worker.js.html">compiled worker</a> exports
+<code>compiledProgram(binary)</code>. Call the returned function with
+<code>{args: [&quot;two words&quot;], stdin: &quot;line\n&quot;}</code>. It returns <code>stdout</code>, <code>stderr</code>
+and <code>status</code> on completion, or <code>error</code> on a runtime failure. A returned
+<a href="module-core.html#err"><code>err(message)</code></a> prints <code>Error: message</code> on standard error and exits with
+code 1. The <a href="lantern-web.html#use-the-module-in-a-different-page">module protocol</a>
+uses <code>reserve</code>, <code>start</code> and <code>message</code>. Console programs need no frame or
+update calls.</p>
+<h2 id="build-without-cargo">Build without Cargo</h2>
+<p>The SDK builder verifies <a href="sources/stdlib/vendor/README.md.html">mirrored crate sources</a> and precompiles their RustV bindings. Creating the base SDK from source requires a compatible Rust toolchain and native development files. The repository includes all locked registry packages for the compiler and standard library. An installed Linux SDK can compile these applications with an empty executable search path and an empty Cargo home.</p>
+<pre><code tabindex="0" class="language-sh">make sdk-linux
+mkdir -p build/local-sdk build/no-cargo
+tar -xzf build/rustv-linux-sdk.tar.gz -C build/local-sdk
+env -i PATH= HOME=&quot;$PWD/build/no-cargo&quot; CARGO_HOME=&quot;$PWD/build/no-cargo&quot; \
+  &quot;$PWD/build/local-sdk/rustv1&quot; build examples/checksum.rv -o build/local-checksum
+printf abc | build/local-checksum -b
+</code></pre>
+<p>Keep the SDK installation in that location while using its applications. To distribute a movable folder or ZIP, <a href="application-bundles.html">bundle the application</a> from source. For an application compiled with <code>use rust</code>, see <a href="toolchain.html">Cargo interoperability</a>.</p>
+<nav class="pager" aria-label="Chapters"><a rel="prev" href="standard.html">← Standard SDK</a><a rel="next" href="data.html">Data processing →</a></nav></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="index.html">Contents</a>
+<a href="../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

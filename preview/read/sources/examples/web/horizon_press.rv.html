@@ -1,0 +1,309 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>examples/web/horizon_press.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../site.css">
+<link rel="stylesheet" href="../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../index.html">Contents</a><a href="../../../reference.html">API</a>
+<a href="../../../../index.html#source/examples/web/horizon_press.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow">Source file</div><h1 class="read-file">examples/web/horizon_press.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-comment">// A local, stateless print designer. Submit the same form with an Accept</span>
+<span class="tok-comment">// header of application/json to get a link to the artwork as data.</span>
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> forms <span class="tok-keyword">as</span> f;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> html <span class="tok-keyword">as</span> h;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> webapp <span class="tok-keyword">as</span> w;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> http;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> json;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> math;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> <span class="tok-type">text</span>;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> encoding;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> io;
+
+json <span class="tok-keyword">struct</span> <span class="tok-type">Proof</span>(<span class="tok-type">text</span> title, <span class="tok-type">text</span> ink, <span class="tok-type">int</span> light, <span class="tok-type">bool</span> forest, <span class="tok-type">int</span> copies, <span class="tok-type">text</span> artwork);
+<span class="tok-keyword">copy</span> <span class="tok-keyword">struct</span> <span class="tok-type">Ink</span>(<span class="tok-type">int</span> top, <span class="tok-type">int</span> low, <span class="tok-type">int</span> sun, <span class="tok-type">int</span> mist, <span class="tok-type">int</span> ridge, <span class="tok-type">int</span> pine, <span class="tok-type">int</span> lake, <span class="tok-type">int</span> foam);
+
+<span class="tok-keyword">fn</span> <span class="tok-method">paper</span>() -&gt; <span class="tok-type">result</span>&lt;f.<span class="tok-type">Form</span>&gt; {
+    f.<a class="code-ref" href="../../../module-forms.html#forms.create" title="Validate up to 4,096 unique fields."><span class="tok-method">create</span></a>([
+        f.<a class="code-ref" href="../../../module-forms.html#forms.required" title="Require nonblank input, a date, a choice or a checked box."><span class="tok-method">required</span></a>(f.<a class="code-ref" href="../../../module-forms.html#forms.input" title="Add a single-line text field with a limit of 1 to 262,144 Unicode scalars."><span class="tok-method">input</span></a>(<span class="tok-string">&quot;title&quot;</span>, <span class="tok-string">&quot;Print title&quot;</span>, <span class="tok-string">&quot;Somewhere North&quot;</span>, <span class="tok-number">32</span>)),
+        f.<a class="code-ref" href="../../../module-forms.html#forms.required" title="Require nonblank input, a date, a choice or a checked box." tabindex="-1"><span class="tok-method">required</span></a>(f.<a class="code-ref" href="../../../module-forms.html#forms.choice" title="Supply one to 4,096 pairs of stored values and captions."><span class="tok-method">choice</span></a>(<span class="tok-string">&quot;ink&quot;</span>, <span class="tok-string">&quot;Colorway&quot;</span>, <span class="tok-string">&quot;rose&quot;</span>, [
+            (<span class="tok-string">&quot;rose&quot;</span>, <span class="tok-string">&quot;Rose dusk&quot;</span>), (<span class="tok-string">&quot;jade&quot;</span>, <span class="tok-string">&quot;Jade lake&quot;</span>), (<span class="tok-string">&quot;blue&quot;</span>, <span class="tok-string">&quot;Blue hour&quot;</span>)
+        ])),
+        f.<a class="code-ref" href="../../../module-forms.html#forms.slider" title="Make a required integer with a positive step."><span class="tok-method">slider</span></a>(<span class="tok-string">&quot;light&quot;</span>, <span class="tok-string">&quot;Sun height&quot;</span>, <span class="tok-number">55</span>, <span class="tok-number">0</span>, <span class="tok-number">100</span>, <span class="tok-number">5</span>),
+        f.<a class="code-ref" href="../../../module-forms.html#forms.toggle" title="Create a checkbox with text values &quot;1&quot; for checked and &quot;0&quot; for unchecked."><span class="tok-method">toggle</span></a>(<span class="tok-string">&quot;forest&quot;</span>, <span class="tok-string">&quot;Pine forest&quot;</span>, <span class="tok-number">true</span>),
+        f.<a class="code-ref" href="../../../module-forms.html#forms.integer" title="Make a required unsigned integer field with inclusive endpoints."><span class="tok-method">integer</span></a>(<span class="tok-string">&quot;copies&quot;</span>, <span class="tok-string">&quot;Edition size&quot;</span>, <span class="tok-number">24</span>, <span class="tok-number">1</span>, <span class="tok-number">250</span>)
+    ])
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">palette</span>(<span class="tok-type">text</span> name) -&gt; <span class="tok-type">Ink</span> {
+    <span class="tok-keyword">if</span> name == <span class="tok-string">&quot;jade&quot;</span> {
+        <span class="tok-keyword">return</span> <span class="tok-type">Ink</span>(<span class="tok-number">0x1e6467</span>, <span class="tok-number">0xf9e3ac</span>, <span class="tok-number">0xfff5cb</span>, <span class="tok-number">0x99ba98</span>, <span class="tok-number">0x418e81</span>, <span class="tok-number">0x103c43</span>, <span class="tok-number">0x24848b</span>, <span class="tok-number">0xd8ecce</span>);
+    }
+    <span class="tok-keyword">if</span> name == <span class="tok-string">&quot;blue&quot;</span> {
+        <span class="tok-keyword">return</span> <span class="tok-type">Ink</span>(<span class="tok-number">0x202664</span>, <span class="tok-number">0xe38ca7</span>, <span class="tok-number">0xffeaa0</span>, <span class="tok-number">0x9673a0</span>, <span class="tok-number">0x554986</span>, <span class="tok-number">0x1a234e</span>, <span class="tok-number">0x464da3</span>, <span class="tok-number">0xffcbba</span>);
+    }
+    <span class="tok-type">Ink</span>(<span class="tok-number">0xd14d53</span>, <span class="tok-number">0xffbf8b</span>, <span class="tok-number">0xffedc2</span>, <span class="tok-number">0xdc8279</span>, <span class="tok-number">0x914568</span>, <span class="tok-number">0x292947</span>, <span class="tok-number">0x635583</span>, <span class="tok-number">0xffaf99</span>)
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">gap</span>(<span class="tok-type">int</span> x, <span class="tok-type">int</span> y) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">if</span> x &lt; y { y - x } <span class="tok-keyword">else</span> { x - y }
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">blend</span>(<span class="tok-type">int</span> first, <span class="tok-type">int</span> last, <span class="tok-type">int</span> t) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> out = <span class="tok-number">0</span>;
+    <span class="tok-keyword">for</span> bit <span class="tok-keyword">in</span> [<span class="tok-number">0</span>, <span class="tok-number">8</span>, <span class="tok-number">16</span>] {
+        <span class="tok-keyword">let</span> a = first &gt;&gt; bit &amp; <span class="tok-number">255</span>;
+        <span class="tok-keyword">let</span> b = last &gt;&gt; bit &amp; <span class="tok-number">255</span>;
+        out |= ((a * (<span class="tok-number">256</span> - t) + b * t) / <span class="tok-number">256</span>) &lt;&lt; bit;
+    }
+    out
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">height_at</span>(<span class="tok-type">int</span> x, <span class="tok-type">int</span> wavelength, <span class="tok-type">int</span> amplitude) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">let</span> angle = math.<a class="code-ref" href="../../../module-math.html#math.real" title="Convert an unsigned integer to f64."><span class="tok-method">real</span></a>(x) / math.<a class="code-ref" href="../../../module-math.html#math.real" title="Convert an unsigned integer to f64." tabindex="-1"><span class="tok-method">real</span></a>(wavelength);
+    <a class="code-ref" href="../../../module-core.html#option_unwrap_or" title="Return the value inside a present option, falling back to the supplied default on absence."><span class="tok-method">option_unwrap_or</span></a>(math.<a class="code-ref" href="../../../module-math.html#math.floor_int" title="Round a finite, nonnegative f64 down to an unsigned integer."><span class="tok-method">floor_int</span></a>(math.<a class="code-ref" href="../../../module-math.html#math.real" title="Convert an unsigned integer to f64." tabindex="-1"><span class="tok-method">real</span></a>(amplitude) * (math.<a class="code-ref" href="../../../module-math.html#math.sin64" title="Compute the sine of an angle in radians."><span class="tok-method">sin64</span></a>(angle) + math.<a class="code-ref" href="../../../module-math.html#math.real" title="Convert an unsigned integer to f64." tabindex="-1"><span class="tok-method">real</span></a>(<span class="tok-number">1</span>))), <span class="tok-number">0</span>)
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">artwork</span>(<span class="tok-type">Proof</span> spec) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">bytes</span>&gt; {
+    <span class="tok-keyword">let</span> c = <span class="tok-method">palette</span>(spec.ink);
+    <span class="tok-keyword">let</span> center = <span class="tok-number">136</span> - spec.light;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> pixels = [<span class="tok-number">0</span>; <span class="tok-number">384</span> * <span class="tok-number">288</span>];
+    <span class="tok-keyword">for</span> y <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">288</span> {
+        <span class="tok-keyword">let</span> color = <span class="tok-keyword">if</span> y &lt; <span class="tok-number">192</span> {
+            <span class="tok-method">blend</span>(c.top, c.low, y * <span class="tok-number">256</span> / <span class="tok-number">192</span>)
+        } <span class="tok-keyword">else</span> {
+            <span class="tok-method">blend</span>(c.foam, c.lake, <span class="tok-number">104</span> + (y - <span class="tok-number">192</span>) * <span class="tok-number">151</span> / <span class="tok-number">96</span>)
+        };
+        <span class="tok-keyword">for</span> x <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">384</span> {
+            pixels[y * <span class="tok-number">384</span> + x] = color;
+        }
+    }
+    <span class="tok-comment">// Silhouettes are evaluated once per column. Small horizontal glints</span>
+    <span class="tok-comment">// interrupt the reflection. Each set of controls produces the same PNG.</span>
+    <span class="tok-keyword">for</span> x <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">384</span> {
+        <span class="tok-keyword">let</span> far = <span class="tok-number">97</span> + <span class="tok-method">height_at</span>(x + <span class="tok-number">220</span>, <span class="tok-number">34</span>, <span class="tok-number">20</span>) + <span class="tok-method">height_at</span>(x + <span class="tok-number">5</span>, <span class="tok-number">9</span>, <span class="tok-number">6</span>) + <span class="tok-method">height_at</span>(x, <span class="tok-number">4</span>, <span class="tok-number">3</span>);
+        <span class="tok-keyword">let</span> ridge = <span class="tok-number">116</span> + <span class="tok-method">height_at</span>(x + <span class="tok-number">83</span>, <span class="tok-number">47</span>, <span class="tok-number">19</span>) + <span class="tok-method">height_at</span>(x, <span class="tok-number">16</span>, <span class="tok-number">7</span>) + <span class="tok-method">height_at</span>(x, <span class="tok-number">5</span>, <span class="tok-number">2</span>);
+        <span class="tok-keyword">let</span> edge = <span class="tok-number">157</span> + <span class="tok-method">height_at</span>(x + <span class="tok-number">14</span>, <span class="tok-number">39</span>, <span class="tok-number">14</span>) + <span class="tok-method">height_at</span>(x, <span class="tok-number">11</span>, <span class="tok-number">3</span>);
+        <span class="tok-keyword">let</span> dx = <span class="tok-method">gap</span>(x, <span class="tok-number">233</span>);
+        <span class="tok-keyword">for</span> y <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">192</span> {
+            <span class="tok-keyword">let</span> dy = <span class="tok-method">gap</span>(y, center);
+            <span class="tok-keyword">let</span> i = y * <span class="tok-number">384</span> + x;
+            <span class="tok-keyword">if</span> y &gt;= edge &amp;&amp; spec.forest {
+                pixels[i] = c.pine;
+            } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> y &gt;= ridge {
+                pixels[i] = c.ridge;
+            } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> y &gt;= far {
+                pixels[i] = c.mist;
+            } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> dx * dx + dy * dy &lt; <span class="tok-number">42</span> * <span class="tok-number">42</span> {
+                pixels[i] = c.sun;
+            } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> (x * <span class="tok-number">37</span> + <span class="tok-number">51</span>) * (y * <span class="tok-number">71</span> + <span class="tok-number">27</span>) % <span class="tok-number">1373</span> == <span class="tok-number">0</span> &amp;&amp; y &lt; <span class="tok-number">85</span> {
+                pixels[i] = c.sun;
+            }
+        }
+        <span class="tok-keyword">for</span> y <span class="tok-keyword">in</span> <span class="tok-number">192</span>..<span class="tok-number">288</span> {
+            <span class="tok-keyword">let</span> at = y * <span class="tok-number">384</span> + x;
+            <span class="tok-keyword">let</span> ripple = (y * y * <span class="tok-number">19</span> + <span class="tok-number">31</span> * (x / <span class="tok-number">14</span>) + x / <span class="tok-number">7</span>) % <span class="tok-number">91</span>;
+            <span class="tok-keyword">if</span> dx &lt; <span class="tok-number">16</span> + y % <span class="tok-number">18</span> + (y - <span class="tok-number">192</span>) / <span class="tok-number">4</span> &amp;&amp; ripple % <span class="tok-number">10</span> &lt; <span class="tok-number">5</span> &amp;&amp; y % <span class="tok-number">3</span> != <span class="tok-number">0</span> {
+                pixels[at] = c.sun;
+            } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> ripple &lt; <span class="tok-number">6</span> {
+                pixels[at] = c.foam;
+            } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> ripple &gt; <span class="tok-number">86</span> {
+                pixels[at] = c.lake;
+            }
+        }
+        <span class="tok-keyword">if</span> spec.forest {
+            <span class="tok-keyword">let</span> base = <span class="tok-number">235</span> + <span class="tok-method">height_at</span>(x, <span class="tok-number">51</span>, <span class="tok-number">20</span>) + <span class="tok-method">height_at</span>(x, <span class="tok-number">18</span>, <span class="tok-number">7</span>);
+            <span class="tok-keyword">for</span> y <span class="tok-keyword">in</span> <span class="tok-number">231</span>..<span class="tok-number">288</span> {
+                <span class="tok-keyword">if</span> y &gt;= base {
+                    pixels[y * <span class="tok-number">384</span> + x] = c.pine;
+                }
+            }
+        }
+    }
+    <span class="tok-keyword">if</span> spec.forest {
+        <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">54</span> {
+            <span class="tok-keyword">let</span> x = <span class="tok-number">6</span> + i * <span class="tok-number">7</span>;
+            <span class="tok-keyword">let</span> base = <span class="tok-number">157</span> + <span class="tok-method">height_at</span>(x + <span class="tok-number">14</span>, <span class="tok-number">39</span>, <span class="tok-number">14</span>) + <span class="tok-method">height_at</span>(x, <span class="tok-number">11</span>, <span class="tok-number">3</span>);
+            <span class="tok-keyword">let</span> height = <span class="tok-number">8</span> + i * i * <span class="tok-number">7</span> % <span class="tok-number">17</span> + <span class="tok-method">gap</span>(<span class="tok-number">22</span>, i) / <span class="tok-number">4</span>;
+            <span class="tok-keyword">for</span> y <span class="tok-keyword">in</span> <span class="tok-number">0</span>..height {
+                <span class="tok-keyword">let</span> width = <span class="tok-keyword">if</span> y + <span class="tok-number">2</span> &lt; height { y / <span class="tok-number">6</span> + (y % <span class="tok-number">6</span>) / <span class="tok-number">3</span> } <span class="tok-keyword">else</span> { <span class="tok-number">0</span> };
+                <span class="tok-keyword">for</span> tx <span class="tok-keyword">in</span> (x - width)..(x + width + <span class="tok-number">1</span>) {
+                    pixels[(base + <span class="tok-number">3</span> - height + y) * <span class="tok-number">384</span> + tx] = c.pine;
+                }
+            }
+        }
+    }
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-method">list_len</span>(pixels) {
+        pixels[i] = (pixels[i] &lt;&lt; <span class="tok-number">8</span>) | <span class="tok-number">255</span>;
+    }
+    <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>(<a class="code-ref" href="../../../module-core.html#encode_png" title="Encode an image into PNG file bytes."><span class="tok-method">encode_png</span></a>(<a class="code-ref" href="../../../module-core.html#image_from_pixels" title="Construct an image from one packed 0xRRGGBBAA integer per pixel."><span class="tok-method">image_from_pixels</span></a>(<span class="tok-number">384</span>, <span class="tok-number">288</span>, pixels)?))
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">css</span>() -&gt; <span class="tok-type">bytes</span> {
+    encoding.<a class="code-ref" href="../../../module-encoding.html#encoding.bytes" title="Encode a text value as a UTF-8 byte buffer."><span class="tok-type">bytes</span></a>(<a class="code-ref" href="../../../module-core.html#text_join" title="Combine text elements in order with the separator between adjacent values."><span class="tok-method">text_join</span></a>([
+        <span class="tok-string">&quot;*{box-sizing:border-box}&quot;</span>,
+        <span class="tok-string">&quot;body{margin:0;background:#eae6dc;color:#222c30;font:16px/1.45 system-ui,sans-serif}&quot;</span>,
+        <span class="tok-string">&quot;main,header,footer{width:min(1060px,91%);margin:auto}&quot;</span>,
+        <span class="tok-string">&quot;header,footer{display:flex;align-items:center;justify-content:space-between;gap:1em}&quot;</span>,
+        <span class="tok-string">&quot;header{border-bottom:2px solid;padding:24px 0}footer{border-top:1px solid #8e938c;padding:20px 0}&quot;</span>,
+        <span class="tok-string">&quot;header strong{letter-spacing:-.06em;font-size:25px}header strong:before{content:&#39;◒&#39;;color:#b33f30;margin-right:10px}&quot;</span>,
+        <span class="tok-string">&quot;header small,footer,section&gt;small,figcaption small{font:700 11px/1.45 monospace;text-transform:uppercase;letter-spacing:.1em}&quot;</span>,
+        <span class="tok-string">&quot;main{display:grid;grid-template-columns:36% 58%;gap:6%;align-items:center;padding:44px 0}&quot;</span>,
+        <span class="tok-string">&quot;h1,h2{font-family:Georgia,serif;font-weight:400;letter-spacing:-.045em;line-height:1.05;overflow-wrap:anywhere}&quot;</span>,
+        <span class="tok-string">&quot;h1{font-size:clamp(38px,5vw,64px);margin:10px 0 24px}h2{font-size:clamp(28px,4vw,46px);margin:18px 0 8px}&quot;</span>,
+        <span class="tok-string">&quot;section&gt;small{color:#a3392d}&quot;</span>,
+        <span class="tok-string">&quot;form{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:18px}&quot;</span>,
+        <span class="tok-string">&quot;.field{display:flex;flex-direction:column;gap:7px}.field:nth-child(-n+3),button{grid-column:1/-1}&quot;</span>,
+        <span class="tok-string">&quot;.field:nth-child(4){justify-content:space-between;align-items:flex-start}&quot;</span>,
+        <span class="tok-string">&quot;label,button,a{font-weight:650;font-size:14px}label span{color:#b33f30}&quot;</span>,
+        <span class="tok-string">&quot;input,select,button{font-family:inherit;font-size:16px;padding:10px 12px;min-width:0;border:1px solid #817f77;background:#fdfbf4;color:inherit;border-radius:5px}&quot;</span>,
+        <span class="tok-string">&quot;input,select{accent-color:#ac382a;width:100%}input[type=range]{padding:0;margin:0;cursor:pointer}&quot;</span>,
+        <span class="tok-string">&quot;input[type=checkbox]{width:24px;height:24px;margin:0 0 9px;cursor:pointer}&quot;</span>,
+        <span class="tok-string">&quot;button{margin-top:4px;cursor:pointer;padding:14px 20px;background:#202f31;color:#fffdf5;border:none}&quot;</span>,
+        <span class="tok-string">&quot;button:hover{background:#a3392d}button:after{content:&#39; →&#39;}&quot;</span>,
+        <span class="tok-string">&quot;a{color:inherit;text-underline-offset:4px}a:hover,.error{color:#a3392d}&quot;</span>,
+        <span class="tok-string">&quot;figure{margin:0;background:#fffdf4;padding:6% 6% 8%;box-shadow:0 16px 28px #3e302f24,0 3px 5px #4b342617}&quot;</span>,
+        <span class="tok-string">&quot;img{display:block;width:100%;height:auto;image-rendering:pixelated}&quot;</span>,
+        <span class="tok-string">&quot;figcaption{display:flex;align-items:baseline;justify-content:space-between;gap:16px}&quot;</span>,
+        <span class="tok-string">&quot;figcaption small{white-space:nowrap}footer a{font-size:12px}&quot;</span>,
+        <span class="tok-string">&quot;[aria-invalid=true]{outline:1px solid #a3392d}&quot;</span>,
+        <span class="tok-string">&quot;@media(max-width:740px){main{display:flex;flex-direction:column;gap:36px;padding:28px 0}section,figure{width:100%}header small{max-width:95px}header strong{font-size:22px}footer{flex-wrap:wrap}}&quot;</span>
+    ], <span class="tok-string">&quot;\n&quot;</span>))
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">proof</span>(f.<span class="tok-type">Form</span> data) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">Proof</span>&gt; {
+    <span class="tok-keyword">let</span> title = f.<a class="code-ref" href="../../../module-forms.html#forms.value" title="Get draft text for a known field, including disabled or invalid values."><span class="tok-method">value</span></a>(data, <span class="tok-string">&quot;title&quot;</span>)?;
+    <span class="tok-keyword">let</span> ink = f.<a class="code-ref" href="../../../module-forms.html#forms.value" title="Get draft text for a known field, including disabled or invalid values." tabindex="-1"><span class="tok-method">value</span></a>(data, <span class="tok-string">&quot;ink&quot;</span>)?;
+    <span class="tok-keyword">let</span> light = f.<a class="code-ref" href="../../../module-forms.html#forms.number" title="Read an integer or slider after checking its syntax, range and step."><span class="tok-method">number</span></a>(data, <span class="tok-string">&quot;light&quot;</span>)?;
+    <span class="tok-keyword">let</span> forest = f.<a class="code-ref" href="../../../module-forms.html#forms.checked" title="Decode a checkbox draft."><span class="tok-method">checked</span></a>(data, <span class="tok-string">&quot;forest&quot;</span>)?;
+    <span class="tok-keyword">let</span> flag = <span class="tok-keyword">if</span> forest { <span class="tok-string">&quot;1&quot;</span> } <span class="tok-keyword">else</span> { <span class="tok-string">&quot;0&quot;</span> };
+    <span class="tok-keyword">let</span> <span class="tok-type">path</span> = <span class="tok-string">&quot;/art/&quot;</span> + ink + <span class="tok-string">&quot;?light=&quot;</span> + <a class="code-ref" href="../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding."><span class="tok-method">int_text</span></a>(light) + <span class="tok-string">&quot;&amp;forest=&quot;</span> + flag;
+    <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(<span class="tok-type">Proof</span>(title, ink, light, forest, f.<a class="code-ref" href="../../../module-forms.html#forms.number" title="Read an integer or slider after checking its syntax, range and step." tabindex="-1"><span class="tok-method">number</span></a>(data, <span class="tok-string">&quot;copies&quot;</span>)?, <span class="tok-type">path</span>))
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">group</span>(<span class="tok-type">text</span> tag, <span class="tok-type">list</span>&lt;h.<span class="tok-type">Markup</span>&gt; parts) -&gt; <span class="tok-type">result</span>&lt;h.<span class="tok-type">Markup</span>&gt; {
+    h.<a class="code-ref" href="../../../module-html.html#html.element" title="Build a structural or text element such as main, article, p, h1, em, ul or table."><span class="tok-method">element</span></a>(tag, <a class="code-ref" href="../../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()."><span class="tok-type">list</span></a>&lt;(<span class="tok-type">text</span>, <span class="tok-type">text</span>)&gt;(), parts)
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">editor</span>(f.<span class="tok-type">Form</span> data, <span class="tok-type">bool</span> updated) -&gt; <span class="tok-type">result</span>&lt;h.<span class="tok-type">Markup</span>&gt; {
+    <span class="tok-keyword">let</span> valid = f.<a class="code-ref" href="../../../module-forms.html#forms.valid" title="Check every enabled control including application errors, even before a user has visited the field."><span class="tok-method">valid</span></a>(data);
+    <span class="tok-keyword">let</span> sample = <span class="tok-keyword">if</span> valid { <span class="tok-method">proof</span>(data)? } <span class="tok-keyword">else</span> { <span class="tok-method">proof</span>(<span class="tok-method">paper</span>()?)? };
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> status = <span class="tok-string">&quot;Landscape series  /  01&quot;</span>;
+    <span class="tok-keyword">if</span> !valid {
+        status = <span class="tok-string">&quot;Check the highlighted fields&quot;</span>;
+    } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> updated {
+        status = <span class="tok-string">&quot;Updated proof&quot;</span>;
+    }
+    <span class="tok-keyword">let</span> header = <span class="tok-method">group</span>(<span class="tok-string">&quot;header&quot;</span>, [h.<a class="code-ref" href="../../../module-html.html#html.block" title="Wrap plain text in one supported element without attributes."><span class="tok-method">block</span></a>(<span class="tok-string">&quot;strong&quot;</span>, <span class="tok-string">&quot;Horizon Press&quot;</span>)?, h.<a class="code-ref" href="../../../module-html.html#html.block" title="Wrap plain text in one supported element without attributes." tabindex="-1"><span class="tok-method">block</span></a>(<span class="tok-string">&quot;small&quot;</span>, <span class="tok-string">&quot;Independent print studio&quot;</span>)?])?;
+    <span class="tok-keyword">let</span> form = h.<a class="code-ref" href="../../../module-html.html#html.form" title="Generate a URL-encoded POST form with the specified ID, local action and submit caption."><span class="tok-method">form</span></a>(data, <span class="tok-string">&quot;design&quot;</span>, <span class="tok-string">&quot;/proof&quot;</span>, <span class="tok-string">&quot;Update proof&quot;</span>)?;
+    <span class="tok-keyword">let</span> controls = <span class="tok-method">group</span>(<span class="tok-string">&quot;section&quot;</span>, [h.<a class="code-ref" href="../../../module-html.html#html.block" title="Wrap plain text in one supported element without attributes." tabindex="-1"><span class="tok-method">block</span></a>(<span class="tok-string">&quot;small&quot;</span>, status)?, h.<a class="code-ref" href="../../../module-html.html#html.block" title="Wrap plain text in one supported element without attributes." tabindex="-1"><span class="tok-method">block</span></a>(<span class="tok-string">&quot;h1&quot;</span>, <span class="tok-string">&quot;Make a print&quot;</span>)?, form])?;
+    <span class="tok-keyword">let</span> picture = h.<a class="code-ref" href="../../../module-html.html#html.image" title="Embed a local image with alternative text and positive width and height."><span class="tok-type">image</span></a>(sample.artwork, <span class="tok-string">&quot;A mountain lake in the &quot;</span> + sample.ink + <span class="tok-string">&quot; colorway&quot;</span>, <span class="tok-number">384</span>, <span class="tok-number">288</span>)?;
+    <span class="tok-keyword">let</span> words = <span class="tok-method">group</span>(<span class="tok-string">&quot;figcaption&quot;</span>, [h.<a class="code-ref" href="../../../module-html.html#html.block" title="Wrap plain text in one supported element without attributes." tabindex="-1"><span class="tok-method">block</span></a>(<span class="tok-string">&quot;h2&quot;</span>, sample.title)?, h.<a class="code-ref" href="../../../module-html.html#html.block" title="Wrap plain text in one supported element without attributes." tabindex="-1"><span class="tok-method">block</span></a>(<span class="tok-string">&quot;small&quot;</span>, <span class="tok-keyword">f</span><span class="tok-string">&quot;No. 01 / </span><span class="tok-keyword">{</span>sample.copies<span class="tok-keyword">}</span><span class="tok-string">&quot;</span>)?])?;
+    <span class="tok-keyword">let</span> poster = <span class="tok-method">group</span>(<span class="tok-string">&quot;figure&quot;</span>, [picture, words])?;
+    <span class="tok-keyword">let</span> main_area = <span class="tok-method">group</span>(<span class="tok-string">&quot;main&quot;</span>, [controls, poster])?;
+    <span class="tok-keyword">let</span> footer = <span class="tok-method">group</span>(<span class="tok-string">&quot;footer&quot;</span>, [h.<a class="code-ref" href="../../../module-html.html#html.block" title="Wrap plain text in one supported element without attributes." tabindex="-1"><span class="tok-method">block</span></a>(<span class="tok-string">&quot;small&quot;</span>, <span class="tok-string">&quot;Printed with RustV&quot;</span>)?, h.<a class="code-ref" href="../../../module-html.html#html.link" title="Link to a local path and display a plain caption."><span class="tok-method">link</span></a>(<span class="tok-string">&quot;/&quot;</span>, <span class="tok-string">&quot;Reset&quot;</span>)?,
+        h.<a class="code-ref" href="../../../module-html.html#html.link" title="Link to a local path and display a plain caption." tabindex="-1"><span class="tok-method">link</span></a>(sample.artwork, <span class="tok-string">&quot;Open PNG&quot;</span>)?])?;
+    h.<a class="code-ref" href="../../../module-html.html#html.page" title="Return a complete UTF-8 document with a language tag, escaped title, device-width viewport, optional local stylesheet and the supplied body fragments."><span class="tok-method">page</span></a>(<span class="tok-string">&quot;en&quot;</span>, sample.title + <span class="tok-string">&quot; | Horizon Press&quot;</span>, [header, main_area, footer], <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option."><span class="tok-method">some</span></a>(<span class="tok-string">&quot;/base.css&quot;</span>))
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">landscape</span>(http.<span class="tok-type">Request</span> request, w.<span class="tok-type">Match</span> route) -&gt; <span class="tok-type">result</span>&lt;http.<span class="tok-type">Reply</span>&gt; {
+    <span class="tok-keyword">let</span> <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(pairs) = http.<a class="code-ref" href="../../../module-http.html#http.query_pairs" title="Decode the raw query as ordered URL-encoded pairs, including repeated keys."><span class="tok-method">query_pairs</span></a>(request) <span class="tok-keyword">else</span> {
+        <span class="tok-keyword">return</span> http.<a class="code-ref" href="../../../module-http.html#http.plain" title="Build a UTF-8 plain text response from a status and a string."><span class="tok-method">plain</span></a>(<span class="tok-number">400</span>, <span class="tok-string">&quot;Invalid parameters&quot;</span>);
+    };
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> data = f.<a class="code-ref" href="../../../module-forms.html#forms.edit" title="Replace the draft text of an enabled field."><span class="tok-method">edit</span></a>(<span class="tok-method">paper</span>()?, <span class="tok-string">&quot;ink&quot;</span>, w.<a class="code-ref" href="../../../module-webapp.html#webapp.parameter" title="Return a decoded capture or an error for an unknown name."><span class="tok-method">parameter</span></a>(route, <span class="tok-string">&quot;ink&quot;</span>)?)?;
+    <span class="tok-keyword">if</span> <a class="code-ref" href="../../../module-core.html#list_len" title="Count the elements of a list in constant time."><span class="tok-method">list_len</span></a>(pairs) != <span class="tok-number">2</span> {
+        <span class="tok-keyword">return</span> http.<a class="code-ref" href="../../../module-http.html#http.plain" title="Build a UTF-8 plain text response from a status and a string." tabindex="-1"><span class="tok-method">plain</span></a>(<span class="tok-number">400</span>, <span class="tok-string">&quot;Expected a height and forest setting&quot;</span>);
+    }
+    <span class="tok-keyword">for</span> key <span class="tok-keyword">in</span> [<span class="tok-string">&quot;light&quot;</span>, <span class="tok-string">&quot;forest&quot;</span>] {
+        <span class="tok-keyword">let</span> <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(value) = w.<a class="code-ref" href="../../../module-webapp.html#webapp.single" title="Return none() when absent and some(value) for one occurrence."><span class="tok-method">single</span></a>(pairs, key) <span class="tok-keyword">else</span> {
+            <span class="tok-keyword">return</span> http.<a class="code-ref" href="../../../module-http.html#http.plain" title="Build a UTF-8 plain text response from a status and a string." tabindex="-1"><span class="tok-method">plain</span></a>(<span class="tok-number">400</span>, <span class="tok-string">&quot;Repeated parameter&quot;</span>);
+        };
+        data = f.<a class="code-ref" href="../../../module-forms.html#forms.edit" title="Replace the draft text of an enabled field." tabindex="-1"><span class="tok-method">edit</span></a>(data, key, <a class="code-ref" href="../../../module-core.html#option_unwrap_or" title="Return the value inside a present option, falling back to the supplied default on absence." tabindex="-1"><span class="tok-method">option_unwrap_or</span></a>(value, <span class="tok-string">&quot;&quot;</span>))?;
+    }
+    <span class="tok-keyword">if</span> !f.<a class="code-ref" href="../../../module-forms.html#forms.valid" title="Check every enabled control including application errors, even before a user has visited the field." tabindex="-1"><span class="tok-method">valid</span></a>(data) {
+        <span class="tok-keyword">return</span> http.<a class="code-ref" href="../../../module-http.html#http.plain" title="Build a UTF-8 plain text response from a status and a string." tabindex="-1"><span class="tok-method">plain</span></a>(<span class="tok-number">400</span>, <span class="tok-string">&quot;Invalid artwork settings&quot;</span>);
+    }
+    <span class="tok-keyword">let</span> spec = <span class="tok-method">proof</span>(data)?;
+    <span class="tok-keyword">let</span> tag = <span class="tok-string">&quot;\&quot;landscape-1-&quot;</span> + encoding.<a class="code-ref" href="../../../module-encoding.html#encoding.sha256" title="Return the SHA-256 digest of one buffer as 64 lowercase hexadecimal characters."><span class="tok-method">sha256</span></a>(encoding.<a class="code-ref" href="../../../module-encoding.html#encoding.bytes" title="Encode a text value as a UTF-8 byte buffer." tabindex="-1"><span class="tok-type">bytes</span></a>(spec.artwork)) + <span class="tok-string">&quot;\&quot;&quot;</span>;
+    http.<a class="code-ref" href="../../../module-http.html#http.asset" title="Serve a byte string for GET or HEAD."><span class="tok-method">asset</span></a>(request, <span class="tok-string">&quot;image/png&quot;</span>, <span class="tok-method">artwork</span>(spec)?, tag)
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">respond</span>(http.<span class="tok-type">Request</span> request, f.<span class="tok-type">Form</span> data, <span class="tok-type">bool</span> updated) -&gt; <span class="tok-type">result</span>&lt;http.<span class="tok-type">Reply</span>&gt; {
+    <span class="tok-keyword">let</span> <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(chosen) = http.<a class="code-ref" href="../../../module-http.html#http.accepts" title="Select a media type from the server&#39;s offers with webapp.negotiate."><span class="tok-method">accepts</span></a>(request, [<span class="tok-string">&quot;text/html&quot;</span>, <span class="tok-string">&quot;application/json&quot;</span>]) <span class="tok-keyword">else</span> {
+        <span class="tok-keyword">return</span> http.<a class="code-ref" href="../../../module-http.html#http.plain" title="Build a UTF-8 plain text response from a status and a string." tabindex="-1"><span class="tok-method">plain</span></a>(<span class="tok-number">400</span>, <span class="tok-string">&quot;Unsupported Accept header&quot;</span>);
+    };
+    <span class="tok-keyword">let</span> <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(kind) = chosen <span class="tok-keyword">else</span> {
+        <span class="tok-keyword">return</span> http.<a class="code-ref" href="../../../module-http.html#http.plain" title="Build a UTF-8 plain text response from a status and a string." tabindex="-1"><span class="tok-method">plain</span></a>(<span class="tok-number">406</span>, <span class="tok-string">&quot;Expected HTML or JSON&quot;</span>);
+    };
+    <span class="tok-keyword">if</span> kind == <span class="tok-string">&quot;application/json&quot;</span> {
+        <span class="tok-keyword">if</span> !f.<a class="code-ref" href="../../../module-forms.html#forms.valid" title="Check every enabled control including application errors, even before a user has visited the field." tabindex="-1"><span class="tok-method">valid</span></a>(data) {
+            <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> errors = <a class="code-ref" href="../../../module-core.html#map" title="Create an empty ordered map with map&lt;K,V&gt;()."><span class="tok-type">map</span></a>&lt;<span class="tok-type">text</span>, <span class="tok-type">text</span>&gt;();
+            <span class="tok-keyword">for</span> issue <span class="tok-keyword">in</span> f.<a class="code-ref" href="../../../module-forms.html#forms.issues" title="Collect one error per invalid enabled field in declaration order."><span class="tok-method">issues</span></a>(data) {
+                <a class="code-ref" href="../../../module-core.html#put" title="Insert a key and value or replace the value already stored there."><span class="tok-method">put</span></a>(errors, issue.name, issue.message);
+            }
+            <span class="tok-keyword">return</span> http.<a class="code-ref" href="../../../module-http.html#http.json_reply" title="Serialize a json.Value to an application/json response."><span class="tok-method">json_reply</span></a>(<span class="tok-number">422</span>, json.<a class="code-ref" href="../../../module-json.html#json.value" title="Convert a value with the json bound to a dynamic JSON tree."><span class="tok-method">value</span></a>(errors)?);
+        }
+        <span class="tok-keyword">return</span> http.<a class="code-ref" href="../../../module-http.html#http.json_reply" title="Serialize a json.Value to an application/json response." tabindex="-1"><span class="tok-method">json_reply</span></a>(<span class="tok-number">200</span>, json.<a class="code-ref" href="../../../module-json.html#json.value" title="Convert a value with the json bound to a dynamic JSON tree." tabindex="-1"><span class="tok-method">value</span></a>(<span class="tok-method">proof</span>(data)?)?);
+    }
+    <span class="tok-keyword">let</span> status = <span class="tok-keyword">if</span> f.<a class="code-ref" href="../../../module-forms.html#forms.valid" title="Check every enabled control including application errors, even before a user has visited the field." tabindex="-1"><span class="tok-method">valid</span></a>(data) { <span class="tok-number">200</span> } <span class="tok-keyword">else</span> { <span class="tok-number">422</span> };
+    http.<a class="code-ref" href="../../../module-http.html#http.html_reply" title="Build an HTML response with UTF-8 encoding from an html.Markup fragment."><span class="tok-method">html_reply</span></a>(status, <span class="tok-method">editor</span>(data, updated)?)
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">service</span>(http.<span class="tok-type">Request</span> request) -&gt; <span class="tok-type">result</span>&lt;http.<span class="tok-type">Reply</span>&gt; {
+    <span class="tok-keyword">let</span> table = w.<a class="code-ref" href="../../../module-webapp.html#webapp.router" title="Check up to 4,096 declarations."><span class="tok-method">router</span></a>([
+        w.<a class="code-ref" href="../../../module-webapp.html#webapp.Route" title="Declare a name, method and pattern."><span class="tok-type">Route</span></a>(<span class="tok-string">&quot;index&quot;</span>, <span class="tok-string">&quot;GET&quot;</span>, <span class="tok-string">&quot;/&quot;</span>),
+        w.<a class="code-ref" href="../../../module-webapp.html#webapp.Route" title="Declare a name, method and pattern." tabindex="-1"><span class="tok-type">Route</span></a>(<span class="tok-string">&quot;update&quot;</span>, <span class="tok-string">&quot;POST&quot;</span>, <span class="tok-string">&quot;/proof&quot;</span>),
+        w.<a class="code-ref" href="../../../module-webapp.html#webapp.Route" title="Declare a name, method and pattern." tabindex="-1"><span class="tok-type">Route</span></a>(<span class="tok-string">&quot;artwork&quot;</span>, <span class="tok-string">&quot;GET&quot;</span>, <span class="tok-string">&quot;/art/:ink&quot;</span>),
+        w.<a class="code-ref" href="../../../module-webapp.html#webapp.Route" title="Declare a name, method and pattern." tabindex="-1"><span class="tok-type">Route</span></a>(<span class="tok-string">&quot;style&quot;</span>, <span class="tok-string">&quot;GET&quot;</span>, <span class="tok-string">&quot;/base.css&quot;</span>),
+        w.<a class="code-ref" href="../../../module-webapp.html#webapp.Route" title="Declare a name, method and pattern." tabindex="-1"><span class="tok-type">Route</span></a>(<span class="tok-string">&quot;icon&quot;</span>, <span class="tok-string">&quot;GET&quot;</span>, <span class="tok-string">&quot;/favicon.ico&quot;</span>)
+    ])?;
+    <span class="tok-keyword">let</span> <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(route) = http.<a class="code-ref" href="../../../module-http.html#http.dispatch" title="Match the request method and path."><span class="tok-method">dispatch</span></a>(request, table) <span class="tok-keyword">else</span> {
+        <span class="tok-keyword">return</span> http.<a class="code-ref" href="../../../module-http.html#http.plain" title="Build a UTF-8 plain text response from a status and a string." tabindex="-1"><span class="tok-method">plain</span></a>(<span class="tok-number">400</span>, <span class="tok-string">&quot;Invalid path&quot;</span>);
+    };
+    <span class="tok-keyword">if</span> route.status != w.<span class="tok-type">Status</span>::<span class="tok-type">Found</span> {
+        <span class="tok-keyword">return</span> http.<a class="code-ref" href="../../../module-http.html#http.route_reply" title="Convert an unmatched result into a 404, 405 or automatic 204 OPTIONS response."><span class="tok-method">route_reply</span></a>(route);
+    }
+    <span class="tok-keyword">if</span> route.name == <span class="tok-string">&quot;style&quot;</span> {
+        <span class="tok-keyword">let</span> data = <span class="tok-method">css</span>();
+        <span class="tok-keyword">let</span> tag = <span class="tok-string">&quot;\&quot;&quot;</span> + encoding.<a class="code-ref" href="../../../module-encoding.html#encoding.sha256" title="Return the SHA-256 digest of one buffer as 64 lowercase hexadecimal characters." tabindex="-1"><span class="tok-method">sha256</span></a>(data) + <span class="tok-string">&quot;\&quot;&quot;</span>;
+        <span class="tok-keyword">return</span> http.<a class="code-ref" href="../../../module-http.html#http.asset" title="Serve a byte string for GET or HEAD." tabindex="-1"><span class="tok-method">asset</span></a>(request, <span class="tok-string">&quot;text/css; charset=utf-8&quot;</span>, data, tag);
+    }
+    <span class="tok-keyword">if</span> route.name == <span class="tok-string">&quot;icon&quot;</span> {
+        <span class="tok-keyword">return</span> http.<a class="code-ref" href="../../../module-http.html#http.plain" title="Build a UTF-8 plain text response from a status and a string." tabindex="-1"><span class="tok-method">plain</span></a>(<span class="tok-number">204</span>, <span class="tok-string">&quot;&quot;</span>);
+    }
+    <span class="tok-keyword">if</span> route.name == <span class="tok-string">&quot;artwork&quot;</span> {
+        <span class="tok-keyword">return</span> <span class="tok-method">landscape</span>(request, route);
+    }
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> model = <span class="tok-method">paper</span>()?;
+    <span class="tok-keyword">if</span> route.name == <span class="tok-string">&quot;update&quot;</span> {
+        <span class="tok-keyword">let</span> <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(next) = http.<a class="code-ref" href="../../../module-http.html#http.form" title="Read an application/x-www-form-urlencoded body into an existing form."><span class="tok-method">form</span></a>(request, model) <span class="tok-keyword">else</span> {
+            <span class="tok-keyword">return</span> http.<a class="code-ref" href="../../../module-http.html#http.plain" title="Build a UTF-8 plain text response from a status and a string." tabindex="-1"><span class="tok-method">plain</span></a>(<span class="tok-number">400</span>, <span class="tok-string">&quot;Expected the studio form&quot;</span>);
+        };
+        model = next;
+    }
+    <span class="tok-keyword">let</span> response = <span class="tok-method">respond</span>(request, model, route.name == <span class="tok-string">&quot;update&quot;</span>)?;
+    http.<a class="code-ref" href="../../../module-http.html#http.with_header" title="Return an updated response with a header added or replaced."><span class="tok-method">with_header</span></a>(response, <span class="tok-string">&quot;Vary&quot;</span>, <span class="tok-string">&quot;Accept&quot;</span>)
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">main</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> server = http.<a class="code-ref" href="../../../module-http.html#http.listen" title="Bind a numeric IP address and port."><span class="tok-method">listen</span></a>(<span class="tok-string">&quot;127.0.0.1:0&quot;</span>, <span class="tok-number">16384</span>)?;
+    io.<a class="code-ref" href="../../../module-io.html#io.write_line" title="Write text followed by LF and flush standard output."><span class="tok-method">write_line</span></a>(<span class="tok-string">&quot;http://&quot;</span> + server.address + <span class="tok-string">&quot;/&quot;</span>)?;
+    http.<a class="code-ref" href="../../../module-http.html#http.serve" title="Pass a listener, a connection count and a named function taking one http.Request and returning result&lt;http.Reply&gt;."><span class="tok-method">serve</span></a>(server, <span class="tok-number">0</span>, service)
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../index.html">Contents</a>
+<a href="../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

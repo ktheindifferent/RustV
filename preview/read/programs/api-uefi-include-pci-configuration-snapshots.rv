@@ -1,0 +1,16 @@
+use std elf;
+use std pe;
+use std uefi;
+
+fn main() -> result<unit> {
+    let code = elf.Part(".text",6,16,hex"31c0c3",0);
+    let start = elf.Symbol("kernel",1,2,0,1,0,3);
+    let file = elf.relocatable64(62,true,[code],[start],list<elf.Relocation>())?;
+    let program = uefi.link(file,"kernel")?;
+    let settings = uefi.defaults();
+    let base = pe.parse(uefi.application(program,settings,b"")?)?;
+    let next = pe.parse(uefi.application(uefi.with_pci(program),settings,b"")?)?;
+    let added = pe.header(next).image_size - pe.header(base).image_size;
+    print(f"{added / 4096} additional pages");
+    ok(())
+}

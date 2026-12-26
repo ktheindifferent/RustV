@@ -1,0 +1,21 @@
+use std task;
+
+fn main() -> result<unit> {
+    let request = task.deadline(task.cancellation(), 30000);
+    let sensor: task.Channel<int> = task.channel_of(1)?;
+    let config = task.channel(1)?;
+    task.send(sensor.sender, 34)?;
+    let event = task.select_pair(sensor.receiver, config.receiver, request, 1000);
+    if let some(value) = event.left {
+        let jobs: task.Group<int> = task.group();
+        task.submit(jobs, value, |reading| reading * 2);
+        if let some(next) = task.next_until(jobs, request)? {
+            if let some(total) = next { print(f"Twice the reading is {total}"); }
+        }
+    }
+    if let some(setting) = event.right { print(setting); }
+    if event.cancelled { print("Request ended"); }
+    if event.timed_out { print("No reading yet"); }
+    if event.closed { print("Both inputs ended"); }
+    ok(())
+}

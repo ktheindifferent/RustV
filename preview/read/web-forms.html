@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>Build a local CSV dashboard · RustV 0.1.0-dev</title>
+<link rel="icon" href="../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../site.css">
+<link rel="stylesheet" href="../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="index.html" class="brand" aria-label="RustV reading view home"><img src="../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="index.html">Contents</a><a href="reference.html">API</a>
+<a href="../index.html#guide/web-forms" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow">Build / Build a local CSV dashboard</div><h1 id="build-a-local-csv-dashboard">Build a local CSV dashboard</h1><details class="chapter-menu"><summary>On this page</summary><nav><a href="#try-a-file" class="depth-2">Try a file</a><a href="#follow-one-request" class="depth-2">Follow one request</a><a href="#resume-the-sample-feed" class="depth-2">Resume the sample feed</a><a href="#try-a-different-output" class="depth-2">Try a different output</a><a href="#try-a-typed-booking-form" class="depth-2">Try a typed booking form</a><a href="#watch-a-recording-arrive" class="depth-2">Watch a recording arrive</a><a href="#build-a-streaming-handler" class="depth-3">Build a streaming handler</a><a href="#receive-a-delivery-in-parcel" class="depth-2">Receive a delivery in Parcel</a><a href="#send-a-file-from-the-terminal" class="depth-3">Send a file from the terminal</a><a href="#how-publication-works" class="depth-3">How publication works</a><a href="#resume-with-waypoint-and-carry" class="depth-2">Resume with Waypoint and Carry</a><a href="#what-survives-a-restart" class="depth-3">What survives a restart</a><a href="#receive-a-file" class="depth-2">Receive a file</a><a href="#pack-sprites-in-cutline" class="depth-2">Pack sprites in Cutline</a><a href="#compare-a-recording-in-listening-room" class="depth-2">Compare a recording in Listening Room</a></nav></details>
+<p>Fieldbook turns one or more CSV files into charts and a table of summary statistics per file. The app serves HTML, CSS and inline SVG from a RustV program. It runs on the full SDK and needs no external services or browser scripts.</p>
+<p><img src="../assets/fieldbook.png" alt="Fieldbook with temperature, humidity and soil moisture plots above a file picker" /></p>
+<h2 id="try-a-file">Try a file</h2>
+<p>Run the example from a source checkout and open the printed loopback URL. In an extracted SDK use <code>./rustv</code> in place of <code>build/rustv1</code>.</p>
+<pre><code tabindex="0" class="language-sh">build/rustv1 run examples/web/fieldbook.rv
+</code></pre>
+<p>Choose <strong>Sample CSV</strong> or save these lines as <code>probe.csv</code> in UTF-8.</p>
+<pre><code tabindex="0" class="language-text">label,value
+06:00,13.5
+09:00,18.0
+12:00,22.5
+15:00,21
+18:00,17.5
+</code></pre>
+<p>Name the collection, select the file and choose <strong>Plot readings</strong>. The large number is the last reading, 17.50. The graph spaces the readings in file order. For this sample the mean is 18.50 and the median is 18.00. Labels identify samples and do not affect spacing. Each chart scales independently.</p>
+<p>Select up to four files at a time. Give each a header with <code>label</code> and <code>value</code> columns, 2 to 4,096 rows and a total file size up to 128 KiB. Files are read into memory for one request. Resetting the workspace fetches the original day of sample readings. Stop the server with Ctrl+C.</p>
+<h2 id="follow-one-request">Follow one request</h2>
+<p>Open <code>examples/web/fieldbook.rv</code> and follow these functions in order.</p>
+<ol>
+<li><code>page</code> creates a <a href="module-html.html#topic-upload-files-and-plot-readings">multipart form</a> with a required collection name and a file picker. The accept list helps the user choose files. A client can still send any bytes.</li>
+<li><code>service</code> <a href="module-webapp.html#topic-match-a-path-and-build-a-link">matches</a> POST <code>/view</code>, then checks the <a href="module-http.html#topic-submit-a-file">upload</a> against the per-part and count limits. The listener separately caps the entire request body, leaving room for headers and boundaries.</li>
+<li><code>read_files</code> uses <a href="module-multipart.html#topic-bind-text-controls">multipart.bind</a> to validate the title. It checks every file's contents by decoding UTF-8 and then <a href="module-csv.html#topic-decode-named-columns">CSV records</a>. A filename becomes a display label and is never opened as a local path.</li>
+<li><code>card</code> checks row counts, labels and finite numbers before computing <a href="module-stats.html">quantiles</a> and the mean. It renders a <a href="module-html.html#topic-upload-files-and-plot-readings">sparkline</a> and textual measurements. Change a value to <code>NaN</code> to see the validation response.</li>
+<li><code>page</code> escapes the title, filenames and labels. The reply includes <code>Cache-Control: no-store</code>. Malformed forms return 400. A readable form with unusable data returns 422.</li>
+</ol>
+<h2 id="resume-the-sample-feed">Resume the sample feed</h2>
+<p>The same process exposes the 24 sample temperature readings at <code>/events</code>. This is independent of the upload route. No uploaded readings appear in the feed. Copy the printed URL into <code>base</code>, including its trailing slash, and request the last two records.</p>
+<pre><code tabindex="0" class="language-sh">curl -i -H 'Last-Event-ID: 22' &quot;${base}events&quot;
+</code></pre>
+<p>Expect IDs 23 and 24. Repeat with ID 24 for a 204 response. The server sends a complete <a href="module-http.html#topic-read-an-event-stream">event batch</a> with each request. A RustV client can also process ongoing streams with <a href="module-sse.html#topic-send-a-sequence">sse.feed</a>, saving the decoder between chunks and carrying the last committed ID across reconnects.</p>
+<h2 id="try-a-different-output">Try a different output</h2>
+<p>Run <code>build/rustv1 run examples/web/horizon_press.rv</code> for a print designer. Its form reuses the same <a href="module-forms.html">validation model</a> with URL-encoded data. The result is available as an HTML page or as JSON according to the Accept header. Its PNG route supports conditional and byte range requests.</p>
+<h2 id="try-a-typed-booking-form">Try a typed booking form</h2>
+<p><a href="sources/examples/web/room_desk.rv.html">Room Desk</a> connects a browser and a typed
+RustV client to one local handler. Try it in a checkout with the full SDK.</p>
+<pre><code tabindex="0" class="language-sh">build/rustv1 run examples/web/room_desk.rv
+</code></pre>
+<p>The first stay ends before arrival. The second crosses leap day. Both
+requests run through a real listener that stops after its second response.</p>
+<pre><code tabindex="0" class="language-text">422 2028-02-28
+200 2028-03-01
+</code></pre>
+<p>For the interactive version, start the server and open the printed URL.</p>
+<pre><code tabindex="0" class="language-sh">build/rustv1 build examples/web/room_desk.rv -o build/room-desk
+build/room-desk serve
+</code></pre>
+<p>Choose an earlier departure. The page preserves both dates and marks
+the second field. Correct it, submit again and follow <strong>Open API description</strong>
+to inspect <code>POST /stay</code>. Stop with Ctrl+C. The demo checks inputs locally
+and stores no reservation.</p>
+<ol>
+<li><code>desk</code> declares the form's wire types, names and encoded size.
+<a href="module-webapp.html#topic-share-a-typed-endpoint-with-a-client">The client</a> uses
+exactly these declarations to build the request.</li>
+<li><code>handle</code> checks the method before <a href="module-http.html#topic-connect-a-service">binding the request</a>.
+Unknown or duplicate fields give a 400 response. An unmatched route
+gets the usual 404, 405 or OPTIONS handling.</li>
+<li><code>validate</code> reuses <a href="module-forms.html#topic-validate-related-fields-and-ignore-late-replies">the same field rules</a>
+a local panel could use. <code>page</code> renders the submitted draft with a 422
+response for a date error or a 200 response for a valid stay.</li>
+</ol>
+<h2 id="watch-a-recording-arrive">Watch a recording arrive</h2>
+<p>Weather relay serves the same recording as a progressively rendered page, a CSV download and a resumable event feed. It sends readings from a recording at regular intervals. It does not require a connected sensor.</p>
+<p><img src="../assets/relay.png" alt="Weather relay showing the latest reading, trend and completed recording" /></p>
+<p>Run the server in a terminal. Open its printed URL to watch 12 samples arrive, one every 380 milliseconds. Choose <strong>Replay</strong> to start over. Each new HTML fragment contains a reading, summary, chart and progress bar. The stylesheet shows the latest summary. No browser script is needed.</p>
+<pre><code tabindex="0" class="language-sh">build/rustv1 run examples/web/relay.rv
+</code></pre>
+<p>Use <code>/?fast</code> to shorten the delay to 50 milliseconds. To replay your own data, stop the server and run the following command with a temperature file from the <a href="module-sensors.html">climate logger</a>. The CSV must use the same <code>label,value</code> columns as above. Supply 1 through 64 readings between −50 and 150 °C, with nonblank labels of at most 80 UTF-8 bytes. Input is limited to 64 KiB.</p>
+<pre><code tabindex="0" class="language-sh">build/rustv1 run examples/web/relay.rv -- temperature.csv
+</code></pre>
+<p>In another terminal, use the current printed address in place of the example port. The observer prints one JSON record per reading. Run the second command with the last ID you saved to resume after that reading.</p>
+<pre><code tabindex="0" class="language-sh">build/rustv1 run examples/web/observe.rv -- http://127.0.0.1:8000/
+build/rustv1 run examples/web/observe.rv -- http://127.0.0.1:8000/ 7
+</code></pre>
+<p>With the sample recording the second call returns IDs 8 through 12. Passing 12 stops immediately. The observer sends Last-Event-ID to <code>/events</code>. The server checks the offset, returns 204 at the end, and otherwise emits one <code>reading</code> event per remaining row. IDs count from one within the current recording. Start from zero after changing recordings.</p>
+<h3 id="build-a-streaming-handler">Build a streaming handler</h3>
+<ol>
+<li>Bind <a href="module-net.html#net.tcp_listen"><code>net.tcp_listen</code></a> on loopback and pass it to <a href="module-http.html#topic-stream-a-response">http.serve_streams</a>. The example allows eight simultaneous exchanges and no request body.</li>
+<li>Capture the parsed recording in both callbacks of <a href="module-http_stream.html#topic-set-connection-limits">http_stream.Service</a>. The response callback selects a fixed download, a streamed page or an event feed from the path and headers.</li>
+<li>Return the next fragment for each zero-based index. Use <a href="module-html.html#topic-show-progress-as-data-arrives">html.page_parts</a> around escaped markup or <a href="module-sse.html#topic-send-a-sequence">sse.block</a> around JSON. Return <a href="module-core.html#ok"><code>ok(none())</code></a> after the last fragment. The server handles chunk boundaries and closes the connection.</li>
+<li>Stop the example with Ctrl+C. In a larger application, keep the cancellation token and call <a href="module-task.html#task.cancel"><code>task.cancel</code></a> to stop accepting clients and interrupt active work. Wait for the summary before closing the listener.</li>
+</ol>
+<h2 id="receive-a-delivery-in-parcel">Receive a delivery in Parcel</h2>
+<p><a href="sources/examples/web/parcel.rv.html">Parcel</a> creates a new folder for each delivery. It listens on a temporary loopback port. Use a destination you control. Leave the server running while you open its printed address in your browser.</p>
+<pre><code tabindex="0" class="language-sh">build/rustv1 run examples/web/parcel.rv -- build/inbox
+</code></pre>
+<p><img src="../assets/parcel.png" alt="Parcel with a multiple-file picker and a Save delivery button" /></p>
+<p>Choose up to 16 files and press <strong>Save delivery</strong>. The 64 MiB budget includes the multipart headers and boundaries, so leave a little room for them. A receipt shows the original names, assigned filenames, sizes and SHA-256 checksums. You can reload that page without submitting the files again.</p>
+<p>Every successful delivery creates a <code>parcel-</code> directory under <code>build/inbox</code>. It contains <code>receipt.json</code>, <code>file-1.bin</code>, <code>file-2.bin</code> and so on. Parcel uses the submitted filenames only in the receipt. Two files with the same original name stay separate. The server keeps recent receipt pages in memory. The saved folders remain after Ctrl+C.</p>
+<h3 id="send-a-file-from-the-terminal">Send a file from the terminal</h3>
+<p>In another terminal, set <code>INBOX</code> to the exact URL printed on startup. To send one file without a multipart envelope, append <code>/put</code>. A raw PUT can use all 64 MiB.</p>
+<pre><code tabindex="0" class="language-sh">printf 'Lake survey\n' &gt; sample.txt
+curl --fail --upload-file sample.txt &quot;$INBOX/put&quot;
+</code></pre>
+<p>The server returns a JSON receipt. Retrying a completed upload creates another folder. Check the destination first if the connection closed while waiting for the reply.</p>
+<h3 id="how-publication-works">How publication works</h3>
+<p><a href="module-http.html#topic-stream-an-upload">http.serve_uploads</a> checks the body budget, passes the headers to the application and waits for each write before reading the next block. For browser uploads, <a href="module-multipart.html#topic-process-a-body-in-chunks">multipart.feed</a> produces file pieces. Each completed file goes in a <a href="module-fs.html#topic-publish-a-complete-directory">temporary directory</a> beside the destination.</p>
+<p>Only after the HTTP message and multipart form are complete does Parcel check the files, write the receipt and publish the whole directory with <a href="module-fs.html#fs.publish_dir"><code>fs.publish_dir</code></a>. If an upload ends early, the staged files are discarded. A successful save does not check whether a file is safe to open. Keep untrusted uploads separate from programs and configuration.</p>
+<h2 id="resume-with-waypoint-and-carry">Resume with Waypoint and Carry</h2>
+<p><a href="sources/examples/web/waypoint.rv.html">Waypoint</a> accepts files up to 256 MiB from local <a href="https://tus.io/protocols/resumable-upload" rel="noreferrer">tus 1.0</a> clients. <a href="sources/examples/web/carry.rv.html">Carry</a> sends one MiB at a time. Try pausing after a single chunk and restarting both programs.</p>
+<p>Start Waypoint in a terminal. Use a dedicated directory on a filesystem that supports publishing a directory without replacing another.</p>
+<pre><code tabindex="0" class="language-sh">build/rustv1 run examples/web/waypoint.rv -- build/waypoint 8246
+</code></pre>
+<p>Copy the printed address into <code>STATION</code> in a second terminal. The random part belongs to this directory and survives restarts. Keep the address, receipts and download links private. The example listens only on loopback and rejects browser requests that carry an Origin header. It does not authenticate local clients.</p>
+<p>Use a file larger than one MiB. This example sends the compiler executable itself. The last argument limits this run to one chunk.</p>
+<pre><code tabindex="0" class="language-sh">STATION='http://127.0.0.1:8246/replace-with-the-printed-key/files'
+build/rustv1 run examples/web/carry.rv -- &quot;$STATION&quot; build/rustv1 build/receipt.json 1
+</code></pre>
+<p>Carry creates a receipt with the assigned upload path, file length and SHA-256 digest. A successful first run pauses at byte 1048576. Stop Waypoint with Ctrl+C and start it again using the same directory. Omit the chunk count to finish the transfer.</p>
+<pre><code tabindex="0" class="language-sh">build/rustv1 run examples/web/carry.rv -- &quot;$STATION&quot; build/rustv1 build/receipt.json
+</code></pre>
+<p>Check the starting offset. Carry asks Waypoint for the saved count, checks the receipt and seeks to that byte. Repeat the command after a lost reply. A changed file or a different station fails before new bytes are sent. If the port changed, use the newly printed station address. To send a different file, choose a fresh receipt name.</p>
+<p>Copy the final <code>/content</code> link into <code>DOWNLOAD</code> and compare the bytes.</p>
+<pre><code tabindex="0" class="language-sh">curl -fsS &quot;$DOWNLOAD&quot; -o build/copy
+cmp build/rustv1 build/copy
+</code></pre>
+<h3 id="what-survives-a-restart">What survives a restart</h3>
+<p><a href="module-http.html#topic-store-resumable-uploads">http.tus_store</a> assigns an ID and stores metadata in <code>upload.json</code>. A numbered directory contains one committed PATCH, with <code>body</code> and <code>extent.json</code> published together. Competing uploads to the same position cannot both publish. The first complete directory wins. GET and HEAD on the download path reject unfinished files. Completed files support ranges across chunk boundaries.</p>
+<p>Keep the folder under application control. The server treats the supplied digest as metadata. Use an independent comparison when integrity matters. Successful and abandoned uploads consume disk space until removed. Stop the server before clearing its dedicated folder. Deleting <code>station.txt</code> changes the station identity and invalidates existing receipts.</p>
+<h2 id="receive-a-file">Receive a file</h2>
+<p>Serve a file in one terminal. In another terminal, replace the example URL with the one printed by the server.</p>
+<pre><code tabindex="0" class="language-sh">build/rustv1 run examples/web/download.rv -- README.md
+</code></pre>
+<pre><code tabindex="0" class="language-sh">build/rustv1 run examples/web/receive.rv -- http://127.0.0.1:8000/download copy.md
+cmp README.md copy.md
+</code></pre>
+<p><a href="sources/examples/web/receive.rv.html">Receive</a> accepts the loopback server's exact URL form. It asks for one response and a closed connection, reads in blocks of up to 64 KiB and passes each block to <a href="module-http_stream.html#topic-read-a-response">http_stream.receive</a>. It allows 256 MiB, five seconds per read and two minutes for the read loop.</p>
+<p>A complete download requires HTTP 200, explicit framing and no content encoding. Any unexpected bytes before the connection closes fail the transfer. <a href="module-io.html">io.with_writer</a> discards the staged copy when parsing or reading fails. Stop the server with Ctrl+C.</p>
+<p>For general HTTP clients, including HTTPS, use <a href="module-http.html">std http</a>. This example demonstrates the codec on a local socket.</p>
+<h2 id="pack-sprites-in-cutline">Pack sprites in Cutline</h2>
+<p><a href="sources/examples/web/cutline.rv.html">Cutline</a> turns a PNG into a sprite sheet. Run the local editor and open the printed loopback address. It starts with eight sea creatures drawn in RustV. Pass a file after <code>--</code> to start with your own artwork.</p>
+<pre><code tabindex="0" class="language-sh">build/rustv1 run examples/web/cutline.rv
+</code></pre>
+<p><img src="../assets/cutline.png" alt="Cutline showing the original sea creatures, the packed atlas and the download controls" /></p>
+<ol>
+<li>Pick <strong>Alpha islands</strong> to separate shapes by transparency. Lower <strong>Alpha cutoff</strong> to include faint edges or raise <strong>Min. area</strong> to ignore small flecks. Turn off <strong>Join diagonal pixels</strong> to separate shapes touching at a corner.</li>
+<li>For a strip of animation frames, choose <strong>Regular grid</strong> instead. Set columns, rows, outer inset and gap. Each cell must contain a whole number of pixels in each direction. <strong>Single sprite</strong> keeps one frame.</li>
+<li>Choose <strong>Trim empty borders</strong> to remove transparent margins. Cutline remembers the offsets so the animation keeps its alignment. <strong>Extrude</strong> copies edge pixels around a frame. <strong>Padding</strong> leaves space between frames.</li>
+<li>Press <strong>Pack sheet</strong>. Compare the source and output. Toggle <strong>Balance sheet sides</strong> to compare a compact shape with the smallest area found by the packer. Choose a frame name to download that sprite on its original canvas.</li>
+</ol>
+<p><strong>Download RVAT</strong> saves a self-contained <a href="module-atlas.html">atlas</a>. <strong>Sheet PNG</strong> and <strong>JSON</strong> give the image and coordinates separately. <strong>Directory</strong> saves the binary frame table for use with decoded RGBA pixels. Try the result in <a href="lantern.html#play-reef-roll">Reef Roll</a>.</p>
+<p>To rebuild the original game art without opening the editor, redirect the starter export to a file.</p>
+<pre><code tabindex="0" class="language-sh">build/rustv1 build examples/web/cutline.rv -o build/cutline
+build/cutline --starter &gt; build/reef_roll.rvat
+cmp build/reef_roll.rvat examples/lantern/reef_roll.rvat
+</code></pre>
+<p>A PNG can use up to 4 MiB and 1,048,576 pixels, with neither side above 2,048. Keep at most 256 frames and fit the packed sheet within 2,048 × 2,048. A failed upload leaves your previous sheet available.</p>
+<p>Cutline keeps a single project in memory. A second tab can display an older revision. If a save reports a conflict, reopen the printed address. Download the files you want before repacking or stopping the server with Ctrl+C.</p>
+<h2 id="compare-a-recording-in-listening-room">Compare a recording in Listening Room</h2>
+<p>Run <a href="sources/examples/web/listening_room.rv.html">Listening Room</a> with the full SDK and open the printed loopback address. The app serves ordinary HTML, CSS, inline SVG and browser audio controls. It starts with a file picker. You can also supply your own WAV on the command line.</p>
+<pre><code tabindex="0" class="language-sh">build/rustv1 run examples/web/listening_room.rv
+# Or start with a local file
+build/rustv1 run examples/web/listening_room.rv -- recording.wav
+</code></pre>
+<p><img src="../assets/listening-room.png" alt="Listening Room with a local recording picker and an empty studio" /></p>
+<p>Choose a mono or stereo <strong>16-bit PCM WAV</strong> at 8–96 kHz. The source file can be up to 8 MiB and contain at most 2,097,152 samples across all channels. At 48 kHz in stereo that's about 21.8 seconds. Choose <strong>Compare filters</strong> to see the original spectrum, a 350 Hz low-pass version and a 1.3 kHz high-pass version. Each filter runs separately per channel. All three players share one gain, reduced if a peak would clip. Choose <strong>Save WAV</strong> on any version to keep it.</p>
+<p>The RustV handler checks the printed host and the form's origin. It ignores the uploaded filename and reads the file through a temporary path. A bad upload leaves the previous session available. Only the latest successful comparison stays in memory. It is shared by everyone who can reach this local process. A new comparison can make a previous page's player links expire. Stop the server with Ctrl+C.</p>
+<p>The <a href="module-html.html#topic-play-a-recording">media helpers</a> supply controls and <a href="module-html.html#topic-draw-a-waveform">waveforms</a>. Each comparison gets a new version ID. Each WAV uses its versioned path as its ETag. The <a href="module-http_stream.html#topic-resume-a-download">download handler</a> responds to range and conditional requests, so the players can seek without a browser script.</p>
+<nav class="pager" aria-label="Chapters"><a rel="prev" href="local-http.html">← Loopback HTTP</a><a rel="next" href="toml.html">TOML configuration →</a></nav></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="index.html">Contents</a>
+<a href="../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

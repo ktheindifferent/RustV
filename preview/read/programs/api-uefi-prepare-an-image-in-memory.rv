@@ -1,0 +1,20 @@
+use std elf;
+use std uefi;
+use std pe;
+
+fn main() -> result<unit> {
+    let code = elf.Part(".text", 6, 16, hex"31c0c3", 0);
+    let entry = elf.Symbol("rv_kernel", 1, 2, 0, 1, 0, 3);
+    let obj = elf.relocatable64(62, true, [code], [entry], list<elf.Relocation>())?;
+    let kernel = uefi.link(obj, "rv_kernel")?;
+    let sizes = uefi.summary(kernel);
+    let preset = uefi.defaults();
+    let settings = uefi.Options(65536, preset.stack, preset.map_capacity, false);
+    let app = uefi.application(kernel, settings, b"welcome")?;
+    let image = pe.parse(app)?;
+    let header = pe.header(image);
+    print(f"Kernel RVA {sizes.entry}, firmware entry {header.entry}");
+    print(f"{list_len(pe.sections(image))} sections");
+    print(f"{settings.workspace} bytes reserved for work");
+    ok(())
+}

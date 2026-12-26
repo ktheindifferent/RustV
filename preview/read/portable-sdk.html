@@ -1,0 +1,809 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>Portable SDKs · RustV 0.1.0-dev</title>
+<link rel="icon" href="../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../site.css">
+<link rel="stylesheet" href="../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="index.html" class="brand" aria-label="RustV reading view home"><img src="../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="index.html">Contents</a><a href="reference.html">API</a>
+<a href="../index.html#guide/portable-sdk" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow">Build / Portable SDKs</div><h1 id="portable-sdk">Portable SDK</h1><details class="chapter-menu"><summary>On this page</summary><nav><a href="#use-a-release-kit" class="depth-2">Use a release kit</a><a href="#compile-console-programs-for-the-web" class="depth-2">Compile console programs for the web</a><a href="#add-the-http-client" class="depth-2">Add the HTTP client</a><a href="#add-lantern-to-a-release-kit" class="depth-2">Add Lantern to a release kit</a><a href="#manage-the-sdk" class="depth-2">Manage the SDK</a><a href="#compile-a-rust-host" class="depth-2">Compile a Rust host</a><a href="#build-several-programs" class="depth-2">Build several programs</a><a href="#build-a-local-native-sdk-without-serde" class="depth-2">Build a local native SDK without Serde</a><a href="#prepare-the-host-sdk" class="depth-2">Prepare the host SDK</a><a href="#skip-graphics-for-command-line-programs" class="depth-3">Skip graphics for command-line programs</a><a href="#precompile-data-libraries" class="depth-3">Precompile data libraries</a><a href="#select-sdk-packages" class="depth-3">Select SDK packages</a><a href="#extend-an-installed-sdk-offline" class="depth-2">Extend an installed SDK offline</a><a href="#use-another-target" class="depth-2">Use another target</a><a href="#build-for-several-targets-in-one-pass" class="depth-2">Build for several targets in one pass</a><a href="#prepare-native-linker-inputs-once" class="depth-2">Prepare native linker inputs once</a><a href="#export-prebuilt-targets" class="depth-2">Export prebuilt targets</a><a href="#extend-exported-packs" class="depth-3">Extend exported packs</a><a href="#reuse-unchanged-target-links" class="depth-2">Reuse unchanged target links</a><a href="#carry-the-backend-with-the-sdk" class="depth-2">Carry the backend with the SDK</a><a href="#module-coverage" class="depth-2">Module coverage</a></nav></details>
+<p>Use this profile to build command-line programs with precompiled standard
+modules. A native compiler and source importer can serve one or more
+target library directories. The driver can use an installed or embedded
+Rust backend. Application builds never create a Cargo project.</p>
+<h2 id="use-a-release-kit">Use a release kit</h2>
+<p>The RustV 0.0.9 downloads for Linux, macOS and Windows each come in x86-64
+and ARM64 editions. Choose the host that runs <code>rustv</code>. Each archive has
+the matching Rust compiler and Cargo, <a href="sqlite.html">SQLite</a>, <a href="host-metrics.html">host metrics</a>,
+<a href="local-http.html">loopback HTTP</a> and a copy of the offline playground.
+Native programs need the host C linker. Use a C toolchain on Linux,
+Command Line Tools on macOS or the Visual Studio C++ Build Tools on Windows.</p>
+<p>The 0.0.9 full Linux SDK includes a <code>pdfdetach</code> executable affected by
+<a href="https://security-tracker.debian.org/tracker/CVE-2026-131842" rel="noreferrer">CVE-2026-131842</a>.
+Running that utility to extract attachments from a malicious PDF can write
+outside the output directory with the invoking user's privileges. If it is not
+needed, remove both <code>engines/usr/bin/pdfdetach</code> and <code>engines/bin/pdfdetach</code>
+from the installed SDK.
+RustV PDF text extraction uses <code>pdftotext</code> instead. Removing the executable
+does not patch the bundled Poppler libraries or the published archive.</p>
+<p>The one-line installer checks <code>rustc --version</code> and <code>cargo --version</code>. If either
+command is unavailable, it adds the bundled toolchain to PATH. RustV always
+uses its own backend. You can run the same installer offline with the archive
+and <code>SHA256SUMS</code> in the current directory using <code>sh install.sh --from .</code>
+or <code>.\install.ps1 -From .</code> in PowerShell.</p>
+<p>After installing, try <code>rustv --version</code> and <code>rustv targets</code>. The <code>rustv1</code> command remains available. If you extracted the
+archive by hand, open a terminal in its directory and use <code>./rustv1</code> or
+<code>.\rustv1.exe</code> in PowerShell. Run <code>./rustv1 run hello.rv</code> there to compile
+and run the included greeting. Open <code>site/index.html</code> to edit a lesson
+offline, or <a href="portable-sdk.html#module-coverage">make a Lantern game</a>.</p>
+<p>For text programs, <a href="cli.html#export-a-console-program"><code>rustv web --console --playground</code></a>
+uses the included manual to produce an offline HTML console. To compile
+a program, install the console component.</p>
+<h2 id="compile-console-programs-for-the-web">Compile console programs for the web</h2>
+<p>Run <code>rustv sdk list</code> in a matching 0.1.0 native portable kit. A kit with
+<code>console</code> available can build standalone HTML or raw WebAssembly for text
+programs. For an offline or development installation, put the matching
+<code>rustv-…-console.tar.gz</code> in <code>downloads</code>. Try the word counter from a
+RustV source checkout.</p>
+<pre><code tabindex="0" class="language-sh">rustv sdk add console --from downloads
+rustv sdk verify console
+rustv web --console examples/word_count.rv -o words.html -- &quot;pear apple pear&quot;
+rustv web --console examples/word_count.rv -o words.wasm
+</code></pre>
+<p>The first export opens offline with editable arguments. Run it to see
+<code>apple,1</code> and <code>pear,2</code>. The second export expects a
+<a href="cli.html#export-a-console-program">WebAssembly host</a>. For a published kit
+that offers the component, <code>rustv sdk add console</code> downloads it directly.</p>
+<p>The console component includes its own WebAssembly target libraries.
+Programs importing Lantern, <code>std color</code>, <code>std raster</code> or <code>std sdl</code> use
+the <a href="portable-sdk.html#add-lantern-to-a-release-kit">Lantern component</a>, including in
+console mode. The Lantern component can also compile text programs on
+its own. With both installed, RustV chooses the smaller target for text
+programs that do not use these imports.</p>
+<h2 id="add-the-http-client">Add the HTTP client</h2>
+<p>A matching native 0.1.0 portable SDK can add outbound HTTP and HTTPS
+support. Run <code>rustv sdk list</code> to see which components your kit supports.
+Development builds require the offline form. Put the matching
+<code>rustv-…-http.tar.gz</code> in a directory such as <code>downloads</code>, then run</p>
+<pre><code tabindex="0" class="language-sh">rustv sdk add http --from downloads
+rustv sdk verify http
+rustv capabilities http.get_public_bytes
+</code></pre>
+<p>For a published kit with this component, <code>rustv sdk add http</code> fetches its
+pinned archive. Repeat installation verifies the installed files locally.
+Keep each component with the kit that supplied its checksums. The component
+targets the kit's native host. Cross-target packs do not inherit it.</p>
+<p>Use <a href="module-http.html"><code>std http</code></a> in a program. For example, save this as
+<code>fetch.rv</code> to accept a URL and print the size of a download of up to
+one MiB. The ten-second deadline includes redirects and body reads.</p>
+<pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-keyword">use</span> <span class="tok-keyword">std</span> <span class="tok-type">bytes</span>;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> http;
+
+<span class="tok-keyword">fn</span> <span class="tok-method">main</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> <a class="code-ref" href="module-core.html#some" title="Wrap a value as the present case of an option."><span class="tok-method">some</span></a>(address) = <a class="code-ref" href="module-core.html#list_get" title="Read an element at a zero-based index."><span class="tok-method">list_get</span></a>(<a class="code-ref" href="module-core.html#args" title="Collect the program arguments after the executable name as a list of native paths."><span class="tok-method">args</span></a>(), <span class="tok-number">0</span>) <span class="tok-keyword">else</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="module-core.html#err" title="Construct a failed result with an error of the declared type."><span class="tok-method">err</span></a>(<span class="tok-string">&quot;expected a URL&quot;</span>); };
+    <span class="tok-keyword">let</span> data = http.<a class="code-ref" href="module-http.html#http.get_public_bytes" title="Download an anonymous HTTP or HTTPS response as bytes within one overall deadline."><span class="tok-method">get_public_bytes</span></a>(<a class="code-ref" href="module-core.html#path_text" title="Convert a native path to UTF-8 text."><span class="tok-method">path_text</span></a>(address)?, <span class="tok-string">&quot;*/*&quot;</span>, <span class="tok-number">1048576</span>, <span class="tok-number">10000</span>)?;
+    <a class="code-ref" href="module-core.html#print" title="Write a line of text to standard output, adding a newline."><span class="tok-method">print</span></a>(<a class="code-ref" href="module-core.html#int_text" title="Format an unsigned integer in decimal with no padding."><span class="tok-method">int_text</span></a>(<span class="tok-type">bytes</span>.<a class="code-ref" href="module-bytes.html#bytes.len" title="Return the number of octets in the buffer."><span class="tok-method">len</span></a>(data)));
+    <a class="code-ref" href="module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>(())
+}
+</code></pre>
+<p>Try <code>rustv run fetch.rv -- https://example.org/</code>. Check the installed kit
+with <code>rustv check --for installed fetch.rv</code>. The <code>portable</code> check profile
+describes a base kit without optional components.</p>
+<h2 id="add-lantern-to-a-release-kit">Add Lantern to a release kit</h2>
+<p>The base kit can run <code>rustv play</code> and export a self-contained HTML game
+with <code>rustv package</code>. RustV 0.0.8 kits with a matching
+component can also open a native window, render a PNG preview and
+compile the game to WebAssembly. Check the kit first.</p>
+<pre><code tabindex="0" class="language-sh">rustv sdk list
+rustv sdk add lantern
+rustv new --lantern --template pearlight --with-demo orchard
+rustv preview orchard --replay orchard/demo.json -o harvest.png
+rustv package --compiled orchard -o orchard.html
+rustv play --native orchard
+</code></pre>
+<p>To add the engine during installation, use <code>sh install.sh --lantern</code>
+or <code>.\install.ps1 -Lantern</code> in PowerShell. The same flags work with
+the offline installers. For an upgrade use <code>rustv update --lantern</code>.
+The installer checks the engine before switching to the new kit.</p>
+<p>Each optional archive belongs to one host and one RustV build. The SDK
+checks its SHA-256 digest before extraction and verifies each file before
+making the targets available. <code>rustv sdk verify lantern</code> checks an existing
+installation. A repeat <code>add</code> checks the files locally.</p>
+<p>For offline installation put the matching <code>rustv-…-lantern.tar.gz</code> in a
+folder and run <code>rustv sdk add lantern --from FOLDER</code>. Use this form for a
+development build. Both methods use <code>tar</code>. The online command also
+requires <code>curl</code>. Compiled web export uses the included Rust compiler and
+WebAssembly linker. Native programs still use the host C linker.
+A component belongs to its installation, so run <code>sdk add lantern</code> again
+after switching to a new SDK.</p>
+<h2 id="manage-the-sdk">Manage the SDK</h2>
+<p>Use <code>rustv doctor</code> to find the active SDK, inspect its tools and libraries and compile, link and run a small program in a temporary directory. Use <code>rustv doctor --quick</code> to skip that last step. The manual and native Lantern window support are optional.</p>
+<p>Open the manual with <code>rustv docs</code>. Use <code>--print</code> to display the local URL without launching a browser. Set <code>RUSTV_DOCS</code> to use an extracted copy of the matching manual instead.</p>
+<pre><code tabindex="0" class="language-sh">rustv docs --play jelly
+rustv docs --guide language
+rustv docs --api test.equal
+rustv docs --gallery
+rustv docs --print color
+</code></pre>
+<p>Use <code>rustv update --check</code> to compare versions without installing anything. It queries the latest stable RustV release on GitHub over HTTPS using curl. Run <code>rustv update</code> to install a newer release. A newer development version stays in place. The installer built into the current compiler checks the host archive against the selected release's <code>SHA256SUMS</code> and verifies the extracted tools before switching to the new kit. The old version remains on disk.</p>
+<p>For an offline upgrade from 0.0.4 or 0.0.7, put the 0.0.9 portable archive for your host and <code>SHA256SUMS</code> in a trusted directory. Open a terminal there and select the new version explicitly. Without <code>--version</code>, offline selection defaults to the running compiler's version.</p>
+<pre><code tabindex="0" class="language-sh">rustv update --check --version 0.0.9 --from .
+rustv update --version 0.0.9 --from .
+</code></pre>
+<p>The first command compares versions. The second verifies and installs the archive. To include native Lantern and compiled WebAssembly, place the matching <code>rustv-…-lantern.tar.gz</code> in the same directory and append <code>--lantern</code> to the second command. Open a new terminal, check <code>rustv --version</code> and run <code>rustv doctor</code>. With the optional engine, run <code>rustv sdk verify lantern</code> too.</p>
+<p>An explicit <code>--version</code> can also select an older release. Choose <code>--prefix DIRECTORY</code> for a separate installation and <code>--no-path</code> to leave shell profiles and the Windows user PATH unchanged.</p>
+<h2 id="compile-a-rust-host">Compile a Rust host</h2>
+<p>In portable kits, use <code>rustv1 sdk-crates</code> to list one target
+and crate name per line. The list contains each uniquely named Rust
+library in a target's <code>stdlib-deps</code>. Availability and compiled features
+depend on the kit. Use the exact name shown, including underscores.
+Select a different pack directory with <code>--sdk-root DIR</code>, as for
+<code>rustv1 targets</code>.</p>
+<p>When several archives have the same name, use either of these listings.</p>
+<ul>
+<li><code>rustv1 sdk-crates --versions</code> lists unambiguous <code>NAME@VERSION</code>
+selectors. For example, if the selected targets all list
+<code>serde_json@1.0.157</code>, use <code>--sdk-crate serde_json@1.0.157</code> or
+<code>sdk-crates = [&quot;serde_json@1.0.157&quot;]</code> in a program manifest. Versions
+match exactly. Each target can use a different archive hash. A pack
+built before the version index was added has no entries in this view.</li>
+<li><code>rustv1 sdk-crates --variants</code> lists every <code>NAME#HASH</code> selector,
+including different builds of the same version. Copy the entire
+selector, including the hash after the crate name. This form also
+works with older compatible packs. The hash is the filename suffix
+assigned by Cargo and can change when the target, compiler or build
+settings change. It does not identify a semantic version.</li>
+</ul>
+<p>Choose one selector per crate name. In Rust source the import is still
+<code>serde_json</code>. A selector must resolve to exactly one file for every
+requested target. When a single hash is absent on another target, use
+an available version selector or build those targets separately. The
+driver never fetches a missing dependency.</p>
+<p>Save the following function in <code>counter.rv</code>.</p>
+<pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-keyword">fn</span> <span class="tok-method">next_count</span>(<span class="tok-type">int</span> value) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">return</span> value + <span class="tok-number">1</span>;
+}
+</code></pre>
+<p>Save the Rust entry point in <code>host.rs</code>. The include makes the synchronous
+module available at compile time. Rust still resolves <code>mod</code> declarations
+and relative file paths from the original crate root.</p>
+<pre role="group" aria-label="Rust"><code tabindex="0" class="language-rust">include!(env!(<span class="tok-string">&quot;RUSTV_MODULE&quot;</span>));
+
+<span class="tok-keyword">fn</span> <span class="tok-method">main</span>() {
+    <span class="tok-keyword">let</span> count = rustv::<span class="tok-method">rv_next_count</span>(<span class="tok-number">41</span>);
+    println!(<span class="tok-string">&quot;{}&quot;</span>, serde_json::json!({<span class="tok-string">&quot;count&quot;</span>: count}));
+}
+</code></pre>
+<p>Pick a kit with <code>--data-libs</code> on the desired targets to use <code>serde_json</code>. The first build uses
+the default target. The second creates one executable per target.</p>
+<pre><code tabindex="0" class="language-sh">rustv1 sdk-crates
+rustv1 build --rust-host host.rs --sdk-crate serde_json counter.rv -o counter
+rustv1 build --rust-host host.rs --sdk-crate serde_json --all-targets --out-dir out counter.rv -o counter
+</code></pre>
+<p>The driver translates the RustV inputs together once, then passes the
+generated <a href="embedded.html">synchronous module</a> to each target compiler as
+<code>RUSTV_MODULE</code>. The path exists only during compilation. Omit the include
+and the <code>.rv</code> inputs for a plain Rust entry point. Each Rust host uses
+edition 2024, the crate name <code>rustv_host</code> and <code>cfg(rustv_host)</code>.
+Use trusted Rust sources and SDKs. Native Rust and proc macros keep their
+usual compiler privileges.</p>
+<ul>
+<li>Repeat <code>--sdk-crate</code> before the RustV file list for each direct
+dependency. Use a bare name for an unambiguous crate, or qualify it
+with an exact version or archive suffix as described above.</li>
+<li>Add <code>--test</code> to build a Rust test executable. Run it only on its matching
+platform. Use <code>--deny-warnings</code> for strict checks or <code>-O</code> for optimization.</li>
+<li>Host builds always use the SDK. They do not evaluate Cargo manifests,
+run build scripts or select new dependency features. Provide required
+generated files and build environment variables before invoking the
+compiler. <code>--sdk-only</code> is accepted for consistency.</li>
+<li>Set <code>RUSTV_INCREMENTAL_DIR</code> to a writable local folder for repeated
+edits. The Rust backend saves intermediate compiler work separately
+for each target, host source path and test mode. A build reads the
+current RustV module, runs the backend and links each selected output.
+Use a private folder. During compilation the driver also writes the
+translated module there and removes it when the compiler returns.
+A busy filename causes that job to use its own temporary directory.
+The first build can take longer, so measure the edits you make most often.
+Remove the variable or set it to an empty value to disable this option.</li>
+<li><code>--cache-dir</code> is unavailable for this mode. A Rust host can pull in
+additional source files, assets and environment values that a RustV
+source cache cannot track. Existing outputs survive a failed link.</li>
+</ul>
+<h2 id="build-several-programs">Build several programs</h2>
+<p>Use the portable SDK to build a set of independent programs
+for the same targets. List the inputs in a TOML file. Each program can
+share files with other entries. A Rust host can also use prebuilt SDK
+libraries. This command does not invoke Cargo, a shell or a project
+build script.</p>
+<p>Save the following as <code>programs.toml</code> next to the source files.</p>
+<pre><code tabindex="0" class="language-toml">[[program]]
+name = &quot;plain-app&quot;
+sources = [&quot;show.rv&quot;, &quot;shared value.rv&quot;]
+
+[[program]]
+name = &quot;mixed&quot;
+rust-host = &quot;show.rs&quot;
+sdk-crates = [&quot;serde_json&quot;]
+deny-warnings = true
+sources = [&quot;shared value.rv&quot;]
+</code></pre>
+<p>In <code>shared value.rv</code>, define a function used by both programs.</p>
+<pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-keyword">fn</span> <span class="tok-method">total</span>() -&gt; <span class="tok-type">int</span> { <span class="tok-keyword">return</span> <span class="tok-number">42</span>; }
+</code></pre>
+<p>In <code>show.rv</code>, supply the RustV entry point.</p>
+<pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-keyword">fn</span> <span class="tok-method">main</span>() { <a class="code-ref" href="module-core.html#print" title="Write a line of text to standard output, adding a newline."><span class="tok-method">print</span></a>(<a class="code-ref" href="module-core.html#int_text" title="Format an unsigned integer in decimal with no padding."><span class="tok-method">int_text</span></a>(<span class="tok-method">total</span>())); }
+</code></pre>
+<p>In <code>show.rs</code>, call the synchronous RustV module from Rust.</p>
+<pre role="group" aria-label="Rust"><code tabindex="0" class="language-rust">include!(env!(<span class="tok-string">&quot;RUSTV_MODULE&quot;</span>));
+<span class="tok-keyword">fn</span> <span class="tok-method">main</span>() {
+    println!(<span class="tok-string">&quot;{}&quot;</span>, serde_json::<span class="tok-method">to_string</span>(&amp;rustv::<span class="tok-method">rv_total</span>()).<span class="tok-method">unwrap</span>());
+}
+</code></pre>
+<p>Use a kit with <code>--data-libs</code> on the selected targets for <code>serde_json</code>.</p>
+<pre><code tabindex="0" class="language-sh">rustv1 build --programs programs.toml --all-targets --out-dir out --cache-dir cache --jobs 3
+</code></pre>
+<p>Each target gets a directory under <code>out</code> with both programs. Windows
+executables have the <code>.exe</code> suffix. Replace <code>--all-targets</code> with repeated
+<code>--target TRIPLE</code> flags for a subset or omit target flags for the kit's
+default. <code>--jobs</code> sets a common limit on concurrent links. As with
+individual builds, <code>--sdk-root</code> selects installed packs and <code>-O</code> enables
+optimization. Use trusted inputs and a private cache.</p>
+<p>For a smaller edit cycle, select a program by its exact manifest name.</p>
+<pre><code tabindex="0" class="language-sh">rustv1 build --programs programs.toml --program plain-app --all-targets --out-dir out --cache-dir cache
+</code></pre>
+<p>Repeat <code>--program NAME</code> to request several programs. Omit it to build
+everything. The driver keeps manifest order, rejects duplicate or unknown
+selections and leaves other binaries alone. It validates the whole manifest
+and checks the listed source paths, including those for skipped programs.
+Only the selected programs require their SDK packages and named Rust
+libraries. If you change a shared file, select every program that should
+pick up the edit or rebuild the whole manifest.</p>
+<ul>
+<li>Supply a regular UTF-8 manifest up to 64 KiB. Program names use up to
+96 ASCII letters, digits, underscores and hyphens. Avoid a leading
+hyphen, Windows device names and duplicate names ignoring case.</li>
+<li>Paths use forward slashes and are relative to the manifest's directory.
+List <code>.rv</code> files explicitly under <code>sources</code>. A Rust host specifies a
+<code>.rs</code> root under <code>rust-host</code> and may omit the RustV module. Only hosts
+accept <code>sdk-crates</code> and <code>deny-warnings</code>.</li>
+<li>With <code>--cache-dir</code>, ordinary RustV applications use the link cache.
+Add <a href="portable-sdk.html#reuse-unchanged-target-links"><code>--incremental</code></a> to save backend
+work between edits to each selected application.
+Hosts use backend intermediates in a separate folder and always relink.
+An explicit <code>RUSTV_INCREMENTAL_DIR</code> selects backend reuse for each
+program. An empty value disables automatic host intermediates.</li>
+<li>The driver finishes all links before replacing any previous file.
+A compile or link error leaves the previous set in place. Final
+publication uses individual renames, so a filesystem error at that
+step can leave a partial update. Remove obsolete programs separately.</li>
+</ul>
+<h2 id="build-a-local-native-sdk-without-serde">Build a local native SDK without Serde</h2>
+<p>From a source checkout with the native <a href="getting-started.html#build-from-source">build prerequisites</a>,
+run <code>make direct-sdk</code>. This builds the native compiler and standard modules
+under <code>build/direct-sdk/</code>. RustV programs use the local host
+toolchain. No release archive is created.</p>
+<pre><code tabindex="0" class="language-sh">build/direct-sdk/rustv run tests/programs/types/typed_json.rv
+make check-direct-sdk
+</code></pre>
+<p>The local kit includes typed JSON, CSV, TOML and bounded Zstandard snapshots.
+Generated records use RustV field visitors. Use <code>make compiler</code> for Rust hosts
+that implement Serde traits or exchange <code>serde_json::Value</code>. Keep generated
+Rust modules and libraries from the same profile together. Both kits can
+coexist. They share source generation and the offline mirror, with separate
+library directories and Cargo build caches.</p>
+<h2 id="prepare-the-host-sdk">Prepare the host SDK</h2>
+<p>Install Python 3.11 or newer, rustc and Cargo from one toolchain and the
+host C compiler, archiver and linker. On macOS use the Command Line Tools.
+From the RustV source directory, choose a new directory for each SDK.</p>
+<pre><code tabindex="0" class="language-sh">python3 tools/build_portable_sdk.py --output build/host
+python3 tests/sdk/portable_sdk.py build/host
+build/host/rustv1 build examples/word_count.rv -o build/word_count
+build/word_count &quot;pear apple pear&quot;
+</code></pre>
+<p>The builder verifies the <a href="sources/stdlib/vendor/README.md.html">SDK source mirror</a> and
+RustV-SDL sources, compiles both optimized drivers, the locked library graph
+and importer offline with Cargo, collects target libraries and host proc macros,
+and links a sample without running it. The directory appears only after
+the link succeeds. The builder refuses to overwrite an existing SDK.
+By default it writes to <code>build/portable/TARGET</code>. Move the directory as a
+unit. Rebuild it after changing Rust versions. Inspect <code>sdk.version</code> for
+the toolchain, host, target and hashes of the top-level libraries and
+selected packages.</p>
+<h3 id="skip-graphics-for-command-line-programs">Skip graphics for command-line programs</h3>
+<p>Add <code>--headless</code> to omit the QR, raster, SDL and Lantern libraries from
+every selected target. Setup skips their generated code, image codecs,
+QR dependencies and graphics metadata. This reduces the dependency graph
+for command-line programs and services. Standard kits retain graphics.</p>
+<pre><code tabindex="0" class="language-sh">python3 tools/build_portable_sdk.py --headless --release-packages --data-libs --output build/headless
+build/headless/rustv1 --modules
+build/headless/rustv1 doctor
+python3 tests/sdk/portable_sdk.py build/headless
+</code></pre>
+<p>The flag also works with repeated <code>--target</code> options and
+<a href="portable-sdk.html#prepare-native-linker-inputs-once"><code>--prebuilt-runtime</code></a>. Verify those
+kits with <code>python3 tests/sdk/prebuilt_runtime.py KIT</code>. Each <code>sdk.version</code>
+records the choice. The driver checks the selected pack before linking a
+graphics import. Use a regular kit for graphics applications and release
+archives.</p>
+<h3 id="precompile-data-libraries">Precompile data libraries</h3>
+<p>All six 0.0.8 release kits include precompiled data libraries. Older
+0.0.3 kits require a rebuild to add them. Check for a <code>data-libs</code> line
+in the target's <code>sdk.version</code>.
+Custom 0.1.0 kits use the RustV record reader and writer by default.
+Add <code>--data-libs</code> if a Rust host imports <code>serde</code> or <code>serde_json</code>, exchanges
+<code>serde_json::Value</code> with <a href="api-types.html#jsonvalue"><code>json.Value</code></a>, or needs the Serde traits on generated
+records. Rebuild generated Rust code with the matching SDK. RustV programs
+can use <a href="module-json.html">the JSON module</a> in either profile. The builder
+resolves features once with all selected packages. This option works
+with one or more targets. Custom builds can still select
+<code>--release-packages</code> independently.</p>
+<pre><code tabindex="0" class="language-sh">python3 tools/build_portable_sdk.py --data-libs --output build/data
+python3 tests/sdk/portable_data.py build/data
+</code></pre>
+<p>The kit records <code>data-libs</code> in each target's <code>sdk.version</code>. A
+<a href="portable-sdk.html#compile-a-rust-host">Rust host</a> can use <code>#[cfg(rustv_data)]</code> for code
+that needs these features. Select its direct dependencies individually
+with <code>--sdk-crate</code>. The profile can be combined with <code>--prebuilt-runtime</code>.</p>
+<div class="table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Library</th>
+<th>Available in this profile</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>serde_json</td>
+<td>JSON values for native Rust host compatibility</td>
+</tr>
+<tr>
+<td>rusqlite</td>
+<td>Bundled SQLite, statement caching, progress hooks, backup and checked unsigned parameters</td>
+</tr>
+<tr>
+<td>tokio</td>
+<td>Async file operations and Rust macros</td>
+</tr>
+</tbody>
+</table></div>
+<p>Use <a href="module-tracing.html"><code>std tracing</code></a> to emit structured events and time
+nested spans. The data example sends the stored identifier back to RustV
+for logging. Rust hosts using <code>--sdk-crate tracing</code> should now declare
+<code>tracing</code> in Cargo.</p>
+<p>Use <a href="module-time.html#topic-show-local-time-for-a-utc-instant"><code>std time</code></a> for the clock,
+zone offsets and RFC 3339 timestamps. The <a href="sources/tests/programs/runtime/portable_data.rv.html">data example</a>
+passes a formatted timestamp and its IANA name to a Rust host as JSON strings.
+Use <a href="module-url.html#topic-check-a-cidr-block"><code>url.network</code></a> for CIDR strings.
+Rust hosts importing <code>chrono</code>, <code>chrono-tz</code> or <code>ipnet</code> should declare them
+in Cargo.</p>
+<p>Use <a href="module-uuid.html"><code>std uuid</code></a> for identifiers. A Rust host can exchange
+<a href="module-uuid.html#uuid.hyphenated"><code>uuid.hyphenated</code></a> text or <a href="module-uuid.html#uuid.bytes"><code>uuid.bytes</code></a> with RustV. Hosts using the Rust
+<code>uuid</code> crate directly must now declare it in their own Cargo manifest.</p>
+<p>This option prepares Rust dependencies. Use <code>--package sqlite</code> as well
+for RustV's <a href="sqlite.html">SQLite package</a>. Keep the libraries together as
+a unit. Swapping one rlib between kits can break type identity or cause
+the linker to select different features. The test round-trips a typed
+record through an in-memory database. It executes native code only.</p>
+<h3 id="select-sdk-packages">Select SDK packages</h3>
+<p>To include a precompiled package, repeat <code>--package NAME</code> for each
+selection. The builder accepts only workspace packages under
+<code>stdlib/packages</code> marked <code>portable = true</code> in <code>[package.metadata.rustv]</code>.
+The package and library must share the same Rust identifier. Cargo resolves
+the selected packages with the standard modules so that exported types
+use the same dependency versions. Applications import them with
+<code>use sdk NAME;</code>. No package is selected by default. Use <code>--release-packages</code>
+to select every package marked <code>release = true</code> and <code>portable = true</code>.
+Combine it with <code>--package NAME</code> to add a development package.
+For example, include
+<a href="sqlite.html">SQLite</a>, <a href="host-metrics.html">host metrics</a> and <a href="local-http.html">loopback HTTP</a> together.</p>
+<pre><code tabindex="0" class="language-sh">python3 tools/build_portable_sdk.py --package sqlite --package host_metrics --package local_http --output build/viewer-sdk
+</code></pre>
+<p>Add <code>--package sqlite_store</code> for <a href="module-sqlite_store.html">checked SQLite transactions</a>.
+The 0.0.8 portable kits include this binding. The 0.0.2 archives
+include only the read package.</p>
+<p>Add <code>--package zip_writer</code> for <a href="module-zip_writer.html">in-memory ZIP files</a>.
+Use <a href="module-zip_writer.html#zip_writer.create"><code>zip_writer.create</code></a> to write ZIP and ZIP64 records and
+<a href="module-zip_writer.html#zip_writer.read"><code>zip_writer.read</code></a> to check and decompress files on a worker. Native
+Rust hosts using <code>--sdk-crate zip</code> or <code>--sdk-crate flate2</code> now need to
+declare those dependencies in Cargo. Run <code>python3 tests/sdk/zip_writer.py KIT</code>
+to link both compiler stages and check interoperability with Python.</p>
+<h2 id="extend-an-installed-sdk-offline">Extend an installed SDK offline</h2>
+<p>The 0.0.8 portable releases already include the twelve packages selected by <code>--release-packages</code>. These include gzip, SQLite reads and transactions, ZIP writing, local HTTP and all the metrics bindings below. Use this section for a custom kit that omits a package or an older compatible kit. Adding an installed binding a second time fails.</p>
+<p>Some packages can be built offline with an installed kit. For example,
+the extension tool compiles the <a href="module-gzip.html">gzip</a> codec from RustV
+sources using the kit's own compiler and links it with the installed runtime.
+When preparing a kit from source, add <code>--package gzip</code>.
+To extend an existing 0.0.2 portable kit from a matching source checkout
+that includes the binding, use a fresh output directory.</p>
+<pre><code tabindex="0" class="language-sh">python3 tools/extend_portable_sdk.py --sdk build/host --package gzip --output build/compressed
+build/compressed/rustv1 build --sdk-only tests/programs/packages/gzip.rv -o build/roundtrip
+build/roundtrip
+</code></pre>
+<p>The 0.0.2 release kits include the SQLite reader. To try the
+<a href="module-sqlite_store.html#topic-create-and-update-a-counter">transaction example</a>
+with a copy of that SDK, run</p>
+<pre><code tabindex="0" class="language-sh">python3 tools/extend_portable_sdk.py --sdk build/host --package sqlite_store --package gzip --output build/extended
+</code></pre>
+<p>The extension uses the installed compiler to build the RustV staging
+helper for each 0.0.2 target and records its checksum in <code>sdk.version</code>.
+Current kits already include the helper. Use a normal SDK build if your
+kit lacks the reader's compiled dependencies.</p>
+<p>To add <a href="module-clock_metrics.html">Linux clock status</a> and <a href="module-pressure_metrics.html">resource pressure</a>
+to a 0.0.2 or custom kit with a single precompiled libc and the matching
+<code>rustv_std</code> in each pack, select either binding or both. Choose only
+packages the kit lacks. Extending the kit keeps its linker requirements.
+On 0.0.2, keep the host C linker on PATH when building the programs.</p>
+<pre><code tabindex="0" class="language-sh">python3 tools/extend_portable_sdk.py --sdk build/host --package clock_metrics --package pressure_metrics --output build/metrics-kit
+build/metrics-kit/rustv1 build --sdk-only tests/programs/packages/clock_metrics.rv -o build/clock-sample
+build/metrics-kit/rustv1 build --sdk-only tests/programs/packages/pressure_metrics.rv -o build/pressure-sample
+</code></pre>
+<p>For <a href="module-directory_reader.html">bounded directory visits</a>, select
+<code>--package directory_reader</code>. It uses the precompiled <code>libc</code> and
+<code>rustv_std</code> in each compatible kit, including version 0.0.2.</p>
+<p>To add <a href="module-file_metadata.html">file observations</a>, select
+<code>--package file_metadata</code>. The extension uses the host kit's compiler
+to translate the RustV timestamp formatter. Each pack needs its matching
+<code>rustv_std</code>. Current and 0.0.2 kits can use this binding offline.</p>
+<pre><code tabindex="0" class="language-sh">python3 tools/extend_portable_sdk.py --sdk build/host --package file_metadata --output build/files-kit
+build/files-kit/rustv1 build --sdk-only tests/programs/packages/file_metadata.rv -o build/file-sample
+</code></pre>
+<p>The extension tool copies the trusted SDK, compiles only the new binding
+as an rlib for each installed target and records each digest in
+<code>sdk.version</code>. It uses the kit's embedded compiler if present, otherwise
+the matching installed rustc. It never runs Cargo or fetches dependencies.
+It requires Python 3.11 or later. A multi-target kit needs a separate
+matching dependency set for each target.</p>
+<p>The binding must opt in with <code>portable = true</code> and <code>precompiled-deps = true</code>
+under <code>[package.metadata.rustv]</code>. Use only for a direct library with no
+build script or Cargo feature selection whose dependencies already have
+the required versions and features in the matching SDK. Missing or
+ambiguous libraries fail the extension. Older kits must be explicitly
+listed in the binding's <code>compatible-sdk-versions</code>. Use a normal SDK build to change
+the dependency graph or replace an installed package.</p>
+<h2 id="use-another-target">Use another target</h2>
+<p>Install the target's Rust standard library and C toolchain first. For
+example, on an Intel Mac with the macOS SDK and MinGW-w64 installed, use
+these commands after adding the corresponding targets with rustup.</p>
+<pre><code tabindex="0" class="language-sh">python3 tools/build_portable_sdk.py --target aarch64-apple-darwin
+python3 tools/build_portable_sdk.py --target x86_64-pc-windows-gnu
+build/portable/x86_64-pc-windows-gnu/rustv1 build examples/word_count.rv -o build/words.exe
+</code></pre>
+<p>When the default linker is unsuitable, set the Cargo target variable
+such as <code>CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER</code> to its executable
+path for SDK preparation and application compilation. The driver reads
+that variable directly. C build scripts may also need <code>CC_aarch64_unknown_linux_gnu</code>
+and <code>AR_aarch64_unknown_linux_gnu</code> while preparing the SDK.</p>
+<h2 id="build-for-several-targets-in-one-pass">Build for several targets in one pass</h2>
+<p>Repeat <code>--target</code> during SDK preparation to build one pair of native
+drivers, one Rust source importer and a <code>targets/TRIPLE</code> pack for each
+destination. Prepare a kit on each host OS and CPU that runs the driver.
+The generated modules and host build cache are shared across targets.
+The default directory for a multi-target SDK is <code>build/portable/multi</code>.</p>
+<p>For example, on macOS with Command Line Tools installed, first install the
+Rust standard libraries for the targets below. With Zig 0.14.1 on PATH or
+<code>ZIG</code> set to its executable, run the following from the RustV repository.</p>
+<pre><code tabindex="0" class="language-sh">python3 tools/build_portable_sdk.py --output build/kit --zig \
+    --target x86_64-apple-darwin --target aarch64-apple-darwin \
+    --target x86_64-unknown-linux-gnu --target aarch64-unknown-linux-gnu \
+    --target x86_64-pc-windows-gnu
+build/kit/rustv1 targets
+build/kit/rustv1 build --all-targets --out-dir build/apps examples/word_count.rv -o words
+build/kit/rustv1 build --target x86_64-pc-windows-gnu examples/word_count.rv -o build/words.exe
+python3 tests/sdk/multi_target.py build/kit
+</code></pre>
+<p>On Linux or Windows, select targets with installed platform SDKs and Rust
+standard libraries. The same driver sources build with the native host
+toolchain. Use <code>rustv1.exe</code> on Windows. The Zig adapter is a native
+executable on all hosts. Every foreign link requires compatible system
+libraries and a supported linker. No emulator, container, shell script
+or foreign RustV driver runs during application compilation.</p>
+<p>During Zig setup the builder selects target-specific <code>CC</code>, <code>AR</code> and
+<code>RANLIB</code> executables together. This keeps the archive index in the
+target's format, including when a Mac prepares Linux libraries. Packs
+that still use Zig to link include all three executables. They live
+beside <code>sdk.version</code> in the kit root or in <code>targets/TRIPLE</code>. Keep
+Zig on PATH or set <code>ZIG</code> to the executable when using them directly.
+For a Cargo build, select each executable with the same underscored
+target suffix, for example <code>CC_x86_64_unknown_linux_gnu</code>,
+<code>AR_x86_64_unknown_linux_gnu</code> and <code>RANLIB_x86_64_unknown_linux_gnu</code>.
+Packs with a prebuilt runtime only use the adapters during setup. The
+setup host keeps them in <code>build/portable-generated/TRIPLE</code>.</p>
+<ul>
+<li><code>build --target TRIPLE</code> selects one pack. Repeat the flag to select
+several or use <code>--all-targets</code> for all installed packs. A multi-target
+kit defaults to its host pack, which must be installed to build without
+target flags. A single-target kit keeps its configured default.</li>
+<li><code>--out-dir DIR</code> writes <code>DIR/TRIPLE/NAME</code>, appending <code>.exe</code> for Windows
+if necessary. Use a plain name after <code>-o</code>. For one target without
+<code>--out-dir</code>, give the exact output path. The parent must exist.</li>
+<li>The frontend reads, imports and translates the input files once.
+Backends run concurrently with a default of up to three workers.
+Use <code>--jobs N</code> to adjust the bound (1 through 64). Give each application
+its own <code>RUSTV_INCREMENTAL_DIR</code>. Target caches are separated below it.
+Link failures discard all staged files and preserve old binaries.
+Successful outputs are published with one rename per file. A filesystem
+error during publication can leave some files already updated.</li>
+<li><code>targets</code> lists the installed triples. <code>--sdk-root DIR</code> on either
+command selects a trusted directory of packs named by triple or one
+standalone portable SDK. It overrides <code>RUSTV_TARGET_DIR</code>. This also
+works with existing single-target SDKs made on the same host with the
+same Rust and RustV versions. The driver checks the target, host,
+compiler identities and required libraries before linking. SDKs
+contain executable code, including host proc macros and linkers.</li>
+<li><code>--zig</code> during preparation uses Zig for all selected targets. Use
+repeated <code>--zig-target TRIPLE</code> instead to mix Zig with platform
+linkers. The adapter maps x86-64 and ARM64 Linux GNU and musl, x86-64
+Windows GNU and x86-64 and ARM64 macOS. For macOS, set <code>SDKROOT</code> to
+an installed macOS SDK or use the host's <code>xcrun</code>. For Windows GNU the
+adapter uses Zig's C runtime and unwind library. Windows MSVC requires
+a separately configured MSVC-compatible toolchain. Keep Zig's global
+cache between runs. An explicit Cargo linker variable takes precedence.
+When preparing a foreign pack, the builder selects the target linker
+for Rust dependencies that also produce shared libraries. macOS shared
+libraries use <code>rust-lld</code> to preserve their exported-symbol lists.
+Windows GNU passes the export definition to Zig as a file input.
+ARM64 Linux GNU uses Zig to prepare its startup files and libraries
+in both modes. Rust's LLD then links shared dependencies and programs
+with the Cortex-A53 workaround enabled. With <code>--zig</code> this uses your
+installed Rust toolchain unless you also select <code>--embed-tools</code>.
+Native build scripts and proc macros keep the host linker.</li>
+</ul>
+<h2 id="prepare-native-linker-inputs-once">Prepare native linker inputs once</h2>
+<p>Use <code>--prebuilt-runtime</code> in place of <code>--zig</code> to put the installed Rust
+compiler, its LLD linker and prebuilt target runtime files in the kit.
+This avoids running Zig, a C compiler or a shell to link applications.
+It also avoids rebuilding C runtime files when the kit moves or Zig's
+global cache is empty. This mode is opt-in. The standard release
+archives retain their original native linker requirements.</p>
+<pre><code tabindex="0" class="language-sh">python3 tools/build_portable_sdk.py --output build/native-kit --prebuilt-runtime \
+    --target x86_64-unknown-linux-gnu --target aarch64-unknown-linux-gnu \
+    --target x86_64-pc-windows-gnu
+build/native-kit/rustv1 build --sdk-only --all-targets --out-dir build/out examples/word_count.rv -o words
+python3 tests/sdk/prebuilt_runtime.py build/native-kit
+</code></pre>
+<p>Prepare a separate kit for each build host. Install the chosen rustup
+target libraries and use Zig 0.14.1 for setup. From an Intel or ARM Mac
+with its platform SDK, add <code>--target x86_64-apple-darwin</code> and
+<code>--target aarch64-apple-darwin</code> as needed. The Apple SDK remains external.
+Set <code>SDKROOT</code> to its absolute path when <code>xcrun</code> is unavailable. No foreign
+program runs during preparation. A <a href="portable-sdk.html#export-prebuilt-targets">target export</a>
+can move individual packs between compatible kits. Matching backend
+versions alone cannot make proc macros from one build host usable on another.</p>
+<p>On Linux GNU, the kit carries startup objects, link-time glibc stubs and
+unwind support. Executables still need glibc and the platform loader at
+runtime. For Windows GNU, a native adapter selects the MinGW startup
+object and UCRT import libraries. If an older target reports an unresolved
+<code>nanosleep64</code> from a MinGW library, rebuild the Windows target with the
+updated setup tools and export it again. The compatibility object travels
+with the target. Other Windows libraries may require a separate linker.
+Add <code>--embed-cargo</code> during setup for a Windows GNU target with the
+<a href="native-projects.html#reuse-compiled-dependencies">native project's resource compiler</a>.
+The builder uses Zig 0.14.1's resinator and Aro sources. Application
+builds can compile project resources without an installed Zig or MinGW.
+Native packs using that target also create Windows GNU import libraries
+for Rust <code>raw-dylib</code> declarations with the kit's own LLD.</p>
+<p>macOS uses the Mach-O linker directly. This option
+supports exactly the five triples above. Use a configured toolchain for
+other targets. An explicit <code>CARGO_TARGET_..._LINKER</code> bypasses the prebuilt
+runtime on that target and disables link reuse for it.</p>
+<p>The builder checks a sample link for each selected target. A missing
+runtime input stops preparation. Runtime file digests appear in each
+<code>sdk.version</code>. The builder records the Zig version and available component
+notices in <code>runtime-notices</code> for kits with Zig runtime files. Review
+component notices before redistributing an SDK. See
+<a href="sources/tests/sdk/prebuilt_runtime.py.html">the compiler tests</a> for a clean environment
+check using both stages with an empty PATH.</p>
+<p>In RustV 0.0.8, <code>rustv doctor --quick</code> checks each installed
+target pack and the recorded runtime digests. For Lantern core, it also
+checks the files needed to check a game and run its tests. If either file
+is missing, reinstall the matching SDK. Headless packs omit both files.
+<code>rustv doctor</code> also links a sample for every installed target and runs
+only an exact host match.
+To test a foreign-only kit, use explicit target flags or <code>--all-targets</code>.
+The unqualified multi-target build still selects the host by default.</p>
+<h2 id="export-prebuilt-targets">Export prebuilt targets</h2>
+<p>In 0.0.8, use <code>rustv targets --export</code> to share targets between
+compatible installations. To produce packs, start with the
+<a href="portable-sdk.html#prepare-native-linker-inputs-once"><code>--prebuilt-runtime</code> kit</a> above.
+An installed 0.0.8 SDK can receive them. Choose a new directory
+outside the producer's kit with an existing parent. Repeat <code>--target</code> to
+check and export only those targets, or omit it to check and export
+every installed pack.</p>
+<pre><code tabindex="0" class="language-sh">build/native-kit/rustv targets --export build/extra-packs \
+    --target aarch64-unknown-linux-gnu --target x86_64-pc-windows-gnu
+</code></pre>
+<p>Move the resulting directory as a unit. The receiving machine needs a
+RustV driver with export support, the same host triple, Rust compiler
+commit and RustV version, and the bundled host toolchain including LLD.
+Use trusted packs because they include host proc macros and may contain
+a linker adapter. The receiving kit can have just its native target.</p>
+<pre><code tabindex="0" class="language-sh">rustv targets --sdk-root build/extra-packs
+rustv build --sdk-only --sdk-root build/extra-packs --all-targets \
+    --out-dir build/out examples/word_count.rv -o words
+</code></pre>
+<p>The development compiler also accepts this export with
+<a href="native-projects.html#reuse-compiled-dependencies"><code>rustv1 project prepare</code> and <code>project build --pack</code></a>.
+For these commands, use a kit with embedded Cargo and specify one target
+per command. The project dependency pack stays separate from the export.</p>
+<p>The standalone example produces <code>build/out/aarch64-unknown-linux-gnu/words</code> and
+<code>build/out/x86_64-pc-windows-gnu/words.exe</code>. On the respective systems,
+run the program with the argument <code>&quot;light rustv light&quot;</code> to see <code>light,2</code>
+and <code>rustv,1</code>.</p>
+<p>The export carries the selected Rust standard libraries, RustV libraries,
+precompiled packages, runtime inputs and available notices. The driver
+uses the original installation's compiler and linker. No dependency
+build, rustup download or Zig invocation is needed on the receiving
+machine. Apple targets still require a local Apple SDK. Review component
+notices before redistributing a pack.</p>
+<p><code>--sdk-root</code> selects the exported set for that invocation. It also works
+with <code>--programs</code>, <code>--rust-host</code> and <code>--cache-dir</code>. Use <code>--target</code> or
+<code>--all-targets</code> for exports that omit the default target. The export
+command reads the packs installed beside the driver and leaves that
+installation unchanged.</p>
+<h3 id="extend-exported-packs">Extend exported packs</h3>
+<p>Suppose the <a href="portable-sdk.html#export-prebuilt-targets">export above</a> lacks
+<a href="module-directory_reader.html"><code>directory_reader</code></a>. From a RustV source
+checkout, use a matching host SDK to add the package offline. Here
+<code>build/host</code> is the directory containing <code>rustv</code> and <code>toolchain</code>.
+Choose a new output directory outside both inputs.</p>
+<pre><code tabindex="0" class="language-sh">python3 tools/extend_portable_sdk.py --sdk build/host \
+    --sdk-root build/extra-packs --package directory_reader --output build/readers
+build/host/rustv build --sdk-only --sdk-root build/readers --all-targets \
+    --out-dir build/out tests/programs/packages/directory_reader.rv -o visit-test
+</code></pre>
+<p>The tool checks that the packs match the host SDK. It uses the host
+compiler, each exported standard library and the dependencies already
+in each pack. The extended directory keeps the notices and works with
+<code>--sdk-root</code> just like the original. Neither input changes. To copy
+and <a href="portable-sdk.html#extend-an-installed-sdk-offline">extend a whole SDK</a>, omit
+<code>--sdk-root</code>.</p>
+<h2 id="reuse-unchanged-target-links">Reuse unchanged target links</h2>
+<p>For local development pass a private directory to <code>--cache-dir</code> before
+the sources. Use the same directory on later invocations. This works with
+one target or many and can restore missing output files.</p>
+<pre><code tabindex="0" class="language-sh">build/kit/rustv1 build --cache-dir build/links --all-targets \
+    --out-dir build/apps examples/word_count.rv -o words
+python3 tests/sdk/portable_reuse.py build/kit
+</code></pre>
+<p>With <code>--cache-dir</code>, an existing executable with the same bytes and
+permissions can keep its modification time. This applies to <code>--programs</code>
+as well. Changed or missing executables are restored. Mixed Rust hosts
+still relink so changes to included files take effect. The prebuilt
+Windows GNU linker omits the build time from the executable. Set
+<code>RUSTV_FORCE_REBUILD=1</code> to replace even unchanged outputs.</p>
+<p>For repeated edits to a larger application, add <code>--incremental</code> to the
+same command. It requires <code>--cache-dir DIR</code> and also works with <code>--programs</code>.
+Unchanged applications still restore their executables. When a source
+or asset changes, the backend can reuse intermediate work for that
+application and target. The first build may take longer and use much more
+disk space. For a clean comparison time several edits in both modes.</p>
+<pre><code tabindex="0" class="language-sh">build/kit/rustv1 build --cache-dir build/links --incremental --all-targets \
+    --out-dir build/apps examples/word_count.rv -o words
+</code></pre>
+<p>Use a private cache on a local disk. The compiler briefly stages the
+translation inside <code>DIR/rustv-incremental</code> and removes it when the
+backend returns. A file already occupying the staging name is left alone.
+Remove the intermediate directory between builds to reclaim space.
+Use <code>RUSTV_FORCE_REBUILD=1</code> to skip both forms of reuse for that invocation.
+If you already set <code>RUSTV_INCREMENTAL_DIR</code>, unset it before selecting
+<code>--incremental</code>. The environment variable alone keeps the previous
+backend-only mode and bypasses whole-executable restores.</p>
+<p>Within a working directory, <code>--programs</code> keeps one cached executable per
+manifest, program name and target for programs written entirely in RustV.
+Reordering the same <code>sources</code> entries can reuse that executable. Adding,
+moving or removing a file replaces it after a successful link. If a new
+file has a syntax error, undoing the edit can restore the last good build.
+With <code>--incremental</code>, unchanged files in a multi-file program keep their
+generated module names even when another file sorts before them. The same
+applies to a <code>RustV.toml</code> project, including local dependencies. Editing
+the source list replaces the project's previous successful link for
+that output name and target.</p>
+<p>To save only backend intermediates, use
+<code>rustv build --incremental-dir .rustv/cache</code>. This also works with
+<code>--programs</code> and the <a href="toolchain.html#reuse-work-between-edits">ordinary compiler</a>.
+Use <code>--incremental-dir</code> separately from <code>--cache-dir</code> and <code>--incremental</code>.</p>
+<p>With <code>--incremental</code>, an ordinary application can also restore a link
+after a comment or formatting edit. The compiler reads and translates
+the edited files first. Reuse requires identical generated code,
+resolved module and package sets, source paths, embedded assets and
+other link inputs. Moving a function or a traced operation can change the locations in a
+panic report and trigger a rebuild. Adding an unused import can also
+change the link.
+A syntax error is reported even when a previous executable exists.</p>
+<p>An explicit source list on the command line still uses the set of paths
+to distinguish cache entries. Without <code>--incremental</code>, and for Lantern,
+the key also includes the source contents after Rust import.
+All modes check generated code, embedded asset contents, optimization and incremental modes,
+the native driver, target manifest, library file stamps, selected compiler
+inputs and relevant environment settings. The compiler hashes executable bytes with
+SHA-256 as it copies them into or out of the cache. It verifies the
+digest before accepting a restored file. The compiler prints <code>reused TARGET PATH</code> on
+stderr for hits. Invalid entries and unsupported cache inputs fall back
+to linking. Cached and freshly linked files share the same staging rules.</p>
+<p>If two identical builds both link, check the environment. An explicit
+target linker disables reuse for that target. Setting <code>RUSTV_FORCE_REBUILD</code>
+or using a nonempty <code>RUSTV_INCREMENTAL_DIR</code> skips the link cache for the
+entire build. RustV also skips it when a variable starts with <code>LD_</code>,
+<code>DYLD_</code>, <code>LLD_</code>, <code>LLVM_</code>, <code>RUSTC_</code>, <code>LIBRARY_PATH</code>, <code>COMPILER_PATH</code> or
+<code>GCC_EXEC_PREFIX</code>. These settings can change which tools or libraries
+the linker uses. For example, some CI runners set <code>LD_LIBRARY_PATH</code>
+when installing Python. Keep any settings your application needs.</p>
+<p>Use a trusted cache and immutable SDKs. A checksum detects accidental
+damage. Anyone who can write this directory can supply executable code.
+Clear it or choose a fresh directory when replacing an external platform
+SDK, system linker, sysroot or other toolchain component in place.
+The driver does not hash system headers or every library's contents.
+No shared or network cache is required. Omitting the flag leaves the
+cache untouched.</p>
+<h2 id="carry-the-backend-with-the-sdk">Carry the backend with the SDK</h2>
+<p>Add <code>--embed-tools</code> during preparation to copy the installed rustup
+compiler and standard library components for the host and selected
+targets. The builder reads the rustup component manifests. Pass
+<code>--embed-tools --embed-cargo</code> to include the matching Cargo executable,
+notices and manual pages as the release kits do.
+When Zig is selected, use an unpacked Zig distribution with its
+<code>lib</code> directory and <code>LICENSE</code> next to the executable. The kit includes
+these files too. This trades local disk space for a relocatable build
+environment. Move the entire SDK together. An explicit <code>ZIG</code> overrides
+the embedded Zig. A platform SDK such as macOS, Android or MSVC and
+any separately selected linker remain external. No Apple SDK is copied.
+Review component notices before redistributing any kit.</p>
+<p>The builder links a sample for every target before publishing the SDK.
+<code>python3 tests/sdk/portable_sdk.py SINGLE_SDK</code> exercises a single target.
+<code>python3 tests/sdk/multi_target.py MULTI_SDK</code> tests both native compiler
+stages with mixed inputs, changed sources and a forced link failure.
+The tests execute only binaries matching the host triple.</p>
+<h2 id="module-coverage">Module coverage</h2>
+<p>Run <code>rustv1 --modules</code> to list the standard modules shared by the installed packs.
+The compiler also <a href="cli.html#list-available-imports">lists imports by target</a> with <code>rustv1 --modules --json</code>.
+These include <code>cli</code>, <code>csv</code>, <code>fs</code>, <code>grid</code>, <code>hash</code>, <code>math</code>, <code>music</code>, <code>seq</code>,
+<code>text</code>, <code>time</code> and <code>url</code>. Existing platform limits on individual operations
+still apply. Compressed JSON snapshots require the full profile.</p>
+<p>For a read-only loopback server, import <a href="local-http.html"><code>sdk local_http</code></a>.
+The portable kits include this package. <a href="portable-sdk.html#add-the-http-client">Add the HTTP client</a>
+for outbound requests. The <code>std http</code> server API requires the full SDK. Run <code>rustv check examples/server.rv</code>
+from a checkout to verify the installed package. <code>check --fast</code> alone
+checks the source and cannot confirm that a module is installed.</p>
+<p>RustV 0.0.8 kits include <a href="module-crypto.html"><code>std crypto</code></a> and can read
+existing <a href="module-encoding.html#topic-open-an-authenticated-message"><code>encoding.open_aes256_gcm</code></a>
+messages. Use a full build for this operation on 0.0.2.</p>
+<p>Kits prepared without <code>--headless</code> include <code>qr</code>, <code>raster</code>, <code>sdl</code>, Lantern
+core and the public types for checking games. In RustV 0.0.8,
+<a href="lantern-web.html#check-the-harvest-in-pearlight">run game logic tests</a>
+with <code>rustv test</code>. You can test movement and scoring without a display.
+Native engine calls need the <a href="portable-sdk.html#add-lantern-to-a-release-kit">Lantern component</a> or the combined Linux Lantern SDK.</p>
+<p>The release kits can export a playable page right away. If you built your own
+kit, extract the <a href="README.html">offline manual</a> into a folder named <code>site</code>
+beside <code>rustv1</code> or set <code>RUSTV_DOCS</code> to the extracted folder.</p>
+<pre><code tabindex="0" class="language-sh">rustv1 new --lantern --template garden song
+rustv1 check song
+rustv1 web --playground song -o song.html
+</code></pre>
+<p>Open <code>song.html</code> and tap the flowers. <a href="lantern.html">Native game windows</a> require the separate engine build.</p>
+<p>Portable native programs can <a href="module-process.html">run child processes</a>.
+Programs launched by name must be installed separately. An optional
+<a href="module-http.html">HTTP component</a> provides client calls.</p>
+<p>Use the <a href="toolchain.html">full toolchain</a> for Cargo imports,
+repository storage, archive, playback, desktop, document, Git, HTTP servers,
+LFS, Parquet, service, syntax and vault APIs. The portable
+profile omits the Linux shared runtime image.
+It leaves the default workspace features and Linux packaging intact.</p>
+<nav class="pager" aria-label="Chapters"><a rel="prev" href="contract-tests.html">← Run contract tests</a><a rel="next" href="application-bundles.html">Distribute a native application →</a></nav></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="index.html">Contents</a>
+<a href="../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

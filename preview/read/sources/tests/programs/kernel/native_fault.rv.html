@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>tests/programs/kernel/native_fault.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../../site.css">
+<link rel="stylesheet" href="../../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../../index.html">Contents</a><a href="../../../../reference.html">API</a>
+<a href="../../../../../index.html#source/tests/programs/kernel/native_fault.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../../kernels.html#locate-a-fault-in-source">← Boot a RustV kernel</a></div><h1 class="read-file">tests/programs/kernel/native_fault.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-comment">// Deliberately fail in a disposable QEMU guest. The host checks both</span>
+<span class="tok-comment">// the saved fault data and the one-way transition to the halt path.</span>
+<span class="tok-keyword">use</span> native;
+
+<span class="tok-keyword">fn</span> <span class="tok-method">dive</span>(<span class="tok-type">int</span> depth, <span class="tok-type">int</span> seed, native.<span class="tok-type">Buffer</span> work) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> steps = array[<span class="tok-number">0</span>; <span class="tok-number">32</span>];
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">32</span> { steps[i] = (seed+i) &amp; <span class="tok-number">255</span>; }
+    <span class="tok-keyword">if</span> depth == <span class="tok-number">0</span> { <span class="tok-keyword">return</span> steps[seed &amp; <span class="tok-number">31</span>]; }
+    <span class="tok-keyword">let</span> after = <span class="tok-method">dive</span>(depth-<span class="tok-number">1</span>,seed+<span class="tok-number">1</span>,work);
+    native.<a class="code-ref" href="../../../../module-native.html#native.put_u8" title="Store the low eight bits of an unsigned integer in one byte."><span class="tok-method">put_u8</span></a>(work,<span class="tok-number">0</span>,steps[after &amp; <span class="tok-number">31</span>]);
+    <span class="tok-keyword">return</span> steps[after &amp; <span class="tok-number">31</span>];
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">bad_index</span>(<span class="tok-type">int</span> i) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">let</span> values = array[<span class="tok-number">11</span>,<span class="tok-number">14</span>,<span class="tok-number">17</span>];
+    <span class="tok-keyword">return</span> values[i];
+}
+
+export <span class="tok-keyword">fn</span> <span class="tok-method">kernel</span>(native.<span class="tok-type">Buffer</span> video, native.<span class="tok-type">View</span> boot, native.<span class="tok-type">Buffer</span> work) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">let</span> input = native.<a class="code-ref" href="../../../../module-native.html#native.boot_resource" title="Borrow just the embedded resource."><span class="tok-method">boot_resource</span></a>(boot);
+    <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../../module-native.html#native.equal" title="Compare two views for the same length and identical byte contents."><span class="tok-method">equal</span></a>(input,b<span class="tok-string">&quot;ok&quot;</span>) { <span class="tok-keyword">return</span> <span class="tok-number">67</span>; }
+    <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../../module-native.html#native.equal" title="Compare two views for the same length and identical byte contents." tabindex="-1"><span class="tok-method">equal</span></a>(input,b<span class="tok-string">&quot;stack&quot;</span>) { <span class="tok-keyword">return</span> <span class="tok-method">dive</span>(<span class="tok-number">65536</span>,native.<a class="code-ref" href="../../../../module-native.html#native.length" title="Return the readable byte count of a view."><span class="tok-method">length</span></a>(boot),work); }
+    <span class="tok-keyword">return</span> <span class="tok-method">bad_index</span>(native.<a class="code-ref" href="../../../../module-native.html#native.length" title="Return the readable byte count of a view." tabindex="-1"><span class="tok-method">length</span></a>(boot));
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">fault</span>(native.<span class="tok-type">Buffer</span> video, native.<span class="tok-type">View</span> boot, native.<span class="tok-type">View</span> frame, native.<span class="tok-type">View</span> report) -&gt; <span class="tok-type">bool</span> {
+    <span class="tok-keyword">let</span> <a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option."><span class="tok-method">some</span></a>(f) = native.<a class="code-ref" href="../../../../module-native.html#native.x64_fault" title="Decode 24 little-endian words."><span class="tok-method">x64_fault</span></a>(frame) <span class="tok-keyword">else</span> { <span class="tok-keyword">return</span> <span class="tok-number">false</span>; };
+    <span class="tok-keyword">let</span> <a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(info) = native.<a class="code-ref" href="../../../../module-native.html#native.boot_info" title="Validate a little-endian version 1 boot header, visible display extent, payload and map ranges, workspace and stack sizes."><span class="tok-method">boot_info</span></a>(boot) <span class="tok-keyword">else</span> { <span class="tok-keyword">return</span> <span class="tok-number">false</span>; };
+    <span class="tok-keyword">let</span> guard = info.workspace + info.workspace_size;
+    <span class="tok-keyword">let</span> recursive = native.<a class="code-ref" href="../../../../module-native.html#native.equal" title="Compare two views for the same length and identical byte contents." tabindex="-1"><span class="tok-method">equal</span></a>(native.<a class="code-ref" href="../../../../module-native.html#native.boot_resource" title="Borrow just the embedded resource." tabindex="-1"><span class="tok-method">boot_resource</span></a>(boot),b<span class="tok-string">&quot;again&quot;</span>);
+    <span class="tok-keyword">if</span> recursive || f.cs != <span class="tok-number">8</span> || f.ss != <span class="tok-number">16</span> || f.vector != <span class="tok-number">14</span> ||
+        f.cr2 &lt; guard || f.cr2 &gt;= guard+<span class="tok-number">4096</span> || f.error != <span class="tok-number">2</span> ||
+        f.cr3 != info.workspace-<span class="tok-number">1048576</span>+<span class="tok-number">4096</span> ||
+        f.rip &lt; info.image_base || f.rip &gt;= info.image_base+info.image_size ||
+        native.<a class="code-ref" href="../../../../module-native.html#native.x64_register" title="Return a general register by its instruction encoding number."><span class="tok-method">x64_register</span></a>(frame,<span class="tok-number">4</span>) != <a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(f.rsp) || native.<a class="code-ref" href="../../../../module-native.html#native.length" title="Return the readable byte count of a view." tabindex="-1"><span class="tok-method">length</span></a>(report) &lt; <span class="tok-number">500</span> {
+        <span class="tok-keyword">return</span> <span class="tok-method">bad_index</span>(native.<a class="code-ref" href="../../../../module-native.html#native.length" title="Return the readable byte count of a view." tabindex="-1"><span class="tok-method">length</span></a>(frame)) == <span class="tok-number">0</span>;
+    }
+    <span class="tok-keyword">return</span> native.<a class="code-ref" href="../../../../module-native.html#native.x64_fault_screen" title="Draw up to 1,024 bytes of report text on the boot display."><span class="tok-method">x64_fault_screen</span></a>(video,boot,report);
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../../index.html">Contents</a>
+<a href="../../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

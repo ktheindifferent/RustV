@@ -1,0 +1,28 @@
+use std mqtt as m;
+
+fn main() -> result<unit> {
+    let settings = m.Options("probe",false,5,none(),none(),none());
+    let hello = m.start(settings,0)?;
+    let welcome = m.receive(hello.client,m.parse(m.connack(false,0)?)?,10)?;
+    if m.phase(welcome.client) == m.Phase::Online { print("connected"); }
+    let watching = m.watch(welcome.client,[("lab/#",1)],20)?;
+    let subscribed = m.receive(watching.client,m.parse(m.suback(watching.issued,[1])?)?,30)?;
+    let sample = m.Message("lab/humidity",b"55",1,false);
+    let sent = m.send(subscribed.client,sample,40)?;
+    let (outgoing,incoming) = m.in_flight(sent.client);
+    print(f"pending {outgoing} out, {incoming} in");
+    let retry = m.reconnect(sent.client,100)?;
+    let resumed = m.receive(retry.client,m.parse(m.connack(true,0)?)?,110)?;
+    let replay = m.parse(resumed.writes[0])?;
+    print(f"replayed {replay.duplicate}");
+    let ack = m.parse(m.receipt(m.Kind::PubAck,sent.issued)?)?;
+    let done = m.receive(resumed.client,ack,120)?;
+    let idle = m.advance(done.client,5110)?;
+    let live = m.receive(idle.client,m.parse(m.pong())?,5120)?;
+    let remove = m.unwatch(live.client,["lab/#"],5130)?;
+    let confirm = m.parse(m.receipt(m.Kind::UnsubAck,remove.issued)?)?;
+    let ready = m.receive(remove.client,confirm,5140)?;
+    let end = m.stop(ready.client,5150)?;
+    if end.writes == [m.disconnect()] { print("finished"); }
+    ok(())
+}

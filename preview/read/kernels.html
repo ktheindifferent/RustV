@@ -1,0 +1,894 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>Boot a RustV kernel · RustV 0.1.0-dev</title>
+<link rel="icon" href="../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../site.css">
+<link rel="stylesheet" href="../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="index.html" class="brand" aria-label="RustV reading view home"><img src="../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="index.html">Contents</a><a href="reference.html">API</a>
+<a href="../index.html#guide/kernels" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow">Build / Boot a RustV kernel</div><h1 id="boot-a-rustv-kernel">Boot a RustV kernel</h1><details class="chapter-menu"><summary>On this page</summary><nav><a href="#build-the-boot-report" class="depth-2">Build the boot report</a><a href="#share-a-binary-record" class="depth-2">Share a binary record</a><a href="#describe-a-partition-table" class="depth-2">Describe a partition table</a><a href="#pack-named-boot-files" class="depth-2">Pack named boot files</a><a href="#read-a-fat-volume-after-boot" class="depth-2">Read a FAT volume after boot</a><a href="#build-a-boot-disk" class="depth-2">Build a boot disk</a><a href="#run-in-qemu" class="depth-2">Run in QEMU</a><a href="#sleep-between-interrupts" class="depth-2">Sleep between interrupts</a><a href="#run-periodic-jobs" class="depth-2">Run periodic jobs</a><a href="#combine-input-with-a-deadline" class="depth-2">Combine input with a deadline</a><a href="#time-laps-with-split-clock" class="depth-3">Time laps with Split Clock</a><a href="#read-a-pc-keyboard" class="depth-2">Read a PC keyboard</a><a href="#boot-trailhead" class="depth-3">Boot Trailhead</a><a href="#read-a-pc-mouse" class="depth-2">Read a PC mouse</a><a href="#paint-a-sprite-in-finch" class="depth-3">Paint a sprite in Finch</a><a href="#run-an-interactive-serial-monitor" class="depth-2">Run an interactive serial monitor</a><a href="#write-a-serial-kernel" class="depth-3">Write a serial kernel</a><a href="#read-a-virtio-disk" class="depth-2">Read a VirtIO disk</a><a href="#read-a-second-disk" class="depth-2">Read a second disk</a><a href="#write-a-disk-callback" class="depth-3">Write a disk callback</a><a href="#find-partitions-on-a-disk" class="depth-2">Find partitions on a disk</a><a href="#open-a-file-on-a-second-disk" class="depth-2">Open a file on a second disk</a><a href="#browse-a-disk-over-serial" class="depth-2">Browse a disk over serial</a><a href="#select-a-primary-mbr-partition" class="depth-3">Select a primary MBR partition</a><a href="#write-a-combined-callback" class="depth-3">Write a combined callback</a><a href="#write-a-kernel" class="depth-2">Write a kernel</a><a href="#understand-the-handoff" class="depth-2">Understand the handoff</a><a href="#capture-firmware-tables" class="depth-2">Capture firmware tables</a><a href="#collect-pci-devices" class="depth-2">Collect PCI devices</a><a href="#print-a-boot-log" class="depth-2">Print a boot log</a><a href="#reserve-a-physical-range" class="depth-2">Reserve a physical range</a><a href="#divide-the-workspace" class="depth-2">Divide the workspace</a><a href="#run-cooperative-jobs" class="depth-2">Run cooperative jobs</a><a href="#use-four-level-paging" class="depth-2">Use four-level paging</a><a href="#stop-on-a-kernel-fault" class="depth-2">Stop on a kernel fault</a><a href="#locate-a-fault-in-source" class="depth-2">Locate a fault in source</a><a href="#set-memory-limits" class="depth-2">Set memory limits</a></nav></details>
+<p>Build a freestanding x86-64 program that draws a report in the framebuffer after leaving firmware boot services. Its <a href="sources/examples/os/boot_card.rv.html">source</a> includes a tiny bitmap font. The memory figures and colored cells come from the running machine.</p>
+<p><img src="../assets/boot-card.png" alt="A RustV kernel showing conventional memory, workspace, display dimensions and the firmware memory map" /></p>
+<h2 id="build-the-boot-report">Build the boot report</h2>
+<p>Use an x86-64 Linux checkout with the <a href="toolchain.html">source toolchain</a>. This builds a host command and a file named <code>BOOTX64.EFI</code>. It leaves the host’s boot configuration alone.</p>
+<pre><code tabindex="0" class="language-sh">make compiler-os
+mkdir -p build/esp/EFI/BOOT
+build/rustv-os examples/os/boot_card.rv -o build/esp/EFI/BOOT/BOOTX64.EFI
+</code></pre>
+<p>The Linux SDK also includes <code>rustv-os</code> beside <code>rustv1</code>. To build the <a href="sources/examples/os/compile.rv.html">command</a> separately, run <code>rustv1 build examples/os/compile.rv -o rustv-os</code> and supply <code>--compiler /path/to/rustv1</code> if the compiler is elsewhere.</p>
+<p>To customize the status line, supply a short file with <code>--resource</code>. The example displays up to 49 bytes. Its font covers Latin letters, digits, spaces and a few punctuation marks. A different kernel can use the same resource for arbitrary data up to 32 MiB.</p>
+<pre><code tabindex="0" class="language-sh">printf 'HELLO FROM THE RESOURCE FILE' &gt; build/message.txt
+build/rustv-os -r build/message.txt examples/os/boot_card.rv -o build/esp/EFI/BOOT/BOOTX64.EFI
+</code></pre>
+<h2 id="share-a-binary-record">Share a binary record</h2>
+<p>The <a href="sources/examples/os/scope.rv.html">temperature display</a> plots a file of readings after boot. A <a href="sources/examples/os/scope_data.rv.html">desktop program</a> makes the file. Both use one <a href="sources/examples/os/samples.rvp.html">packed declaration</a>, with explicit byte order, two bit fields in the same byte and an array of signed 24-bit millidegree values.</p>
+<pre><code tabindex="0" class="language-text">packed struct Samples(32) {
+    u16be marker at 0;
+    u16le sequence at 2;
+    msb(0, 3) version at 4;
+    lsb(0, 4) count at 4;
+    u24be color at 5;
+    i24le readings[8] at 8;
+}
+</code></pre>
+<p>Generate the desktop helpers, make the sample file and build a boot disk. The commands below use a checkout. In an extracted Linux SDK, run <code>mkdir -p build</code> in place of <code>make compiler-os</code> and invoke <code>./rustv-os</code> and <code>./rustv1</code> from the kit root. Keep the generated files under <code>build/</code>.</p>
+<pre><code tabindex="0" class="language-sh">make compiler-os
+build/rustv-os --emit-layout hosted examples/os/samples.rvp -o build/host_samples.rv
+build/rustv1 run build/host_samples.rv examples/os/scope_data.rv -- build/samples.bin
+build/rustv-os examples/os/scope.rv examples/os/samples.rvp --paging --stack 65536 \
+    --resource build/samples.bin -o build/scope.img
+</code></pre>
+<p><a href="kernels.html#run-in-qemu">Run the disk in QEMU</a> using <code>build/scope.img</code>. The demo produces 144 readings in 576 bytes. To use a recorded series, pass the path to a UTF-8 CSV file after <code>build/samples.bin</code> on the <code>build/rustv1 run</code> line. Use headers <code>label,value</code> and 2 to 256 data rows. Each value is a temperature between −100 and 150 °C. The display validates every frame, including the reserved bit and unused array elements, before drawing. The plot fits the range of this capture.</p>
+<p>The host gets a <code>Samples</code> record, <code>size_Samples()</code>, <code>read_Samples</code> and <code>write_Samples</code>. In the kernel, the reader takes a <a href="api-types.html#nativeview"><code>native.View</code></a> and the writer takes a <a href="api-types.html#nativebuffer"><code>native.Buffer</code></a>. The writer checks all values before changing any byte. It preserves gaps, so start with cleared storage to keep reserved bits zero. See <a href="module-packed.html"><code>std packed</code></a> for the complete grammar, dynamic access and signed-width limits.</p>
+<p>Pass up to 32 record declarations across the <code>.rvp</code> files alongside the <code>.rv</code> sources. To use a record as a field, declare it earlier in the same file. <code>rustv-os</code> generates the freestanding helpers in its temporary build directory. For a standalone archive or to inspect the generated code, use <code>build/rustv-os --emit-layout native examples/os/samples.rvp -o build/kernel_samples.rv</code> and compile that file alongside the kernel instead. Give each record a distinct name. Use one generated variant per program.</p>
+<h2 id="describe-a-partition-table">Describe a partition table</h2>
+<p>The <a href="sources/examples/os/partition.rvp.html">partition declaration</a> describes a 512-byte boot sector with four primary slots. Each slot contains two three-byte addresses. The <a href="sources/examples/os/legacy_data.rv.html">image builder</a> uses those types to write a sample disk with FAT12 volumes in slots 1 and 4. The middle two slots are empty.</p>
+<pre><code tabindex="0" class="language-sh">make compiler-os
+build/rustv-os --emit-layout hosted examples/os/partition.rvp -o build/host_partitions.rv
+build/rustv1 run build/host_partitions.rv examples/os/legacy_data.rv -- build/legacy.raw
+</code></pre>
+<p>Read a sector with <code>read_BootSector(data, 0)</code>. After matching <a href="module-core.html#some"><code>some(header)</code></a>, <code>header.slots[3].start</code> is the LBA of slot 4 and <code>header.slots[3].last.sector</code> is its last sector number in the legacy address. The generated writer checks each field before changing the buffer. The first 440 bytes and bytes 444 and 445 belong to no field and survive a write.</p>
+<p>A successful decode only checks that all the bytes are present. Validate the signature, partition types and extents before using them. The sample checks the result with <a href="module-disk.html#topic-build-and-inspect-a-small-disk"><code>disk.mbr</code></a>. A kernel can use <a href="module-native.html#topic-inspect-primary-mbr-slots"><code>native.mbr_table</code></a> and <a href="module-native.html#native.mbr_entry"><code>native.mbr_entry</code></a> for the same checks.</p>
+<p>The <a href="module-packed.html#topic-embed-one-record-in-another">packed record API</a> also lets a tool read or update an individual field by name. For the start of the last slot, use <code>slots[3].start</code> with index zero. See <a href="https://uefi.org/specs/UEFI/2.10/05_GUID_Partition_Table_Format.html" rel="noreferrer">the UEFI partition format</a> for the legacy and protective MBR layouts.</p>
+<h2 id="pack-named-boot-files">Pack named boot files</h2>
+<p>Repeat <code>--file NAME=PATH</code> to package several files. The name to the left of the first equals sign is the relative path inside the kernel's archive. The right side names a regular file on the build host. Quote the whole argument if it contains spaces. The example kernel displays the contents of <code>boot/message.txt</code> on the status line.</p>
+<pre><code tabindex="0" class="language-sh">printf 'TWO FILES LOADED' &gt; build/message.txt
+printf 'scale=2\n' &gt; build/display.conf
+build/rustv-os --checksum --file boot/message.txt=build/message.txt \
+    --file etc/display=build/display.conf examples/os/boot_card.rv -o build/boot.img
+</code></pre>
+<p>The <a href="module-initrd.html">archive writer</a> builds an uncompressed <code>newc</code> archive by default. <code>--checksum</code> selects the <code>crc</code> variant with a 32-bit additive sum per file. The 32 MiB budget includes headers and padding. Missing parents count toward the 1,024-entry limit. You can also build just the archive, inspect its contents, then attach the unchanged bytes with <code>--resource</code>.</p>
+<pre><code tabindex="0" class="language-sh">build/rustv-os --checksum -f boot/message.txt=build/message.txt \
+    -f etc/display=build/display.conf -o build/files.cpio
+build/rustv1 build examples/os/inspect.rv -o build/inspect
+build/inspect --initrd build/files.cpio
+build/rustv-os -r build/files.cpio examples/os/boot_card.rv -o build/boot.img
+</code></pre>
+<p>In a kernel, pass <a href="module-native.html#native.boot_resource"><code>native.boot_resource(boot)</code></a> to <a href="module-native.html#topic-read-named-boot-files"><code>native.initrd_find</code></a> and read the matching entry with <a href="module-native.html#native.initrd_data"><code>native.initrd_data</code></a>. Both names and contents borrow the existing memory. To enumerate files, validate once with <a href="module-native.html#native.initrd_count"><code>native.initrd_count</code></a>, start at offset zero and follow each entry's <code>next</code> field. The reader uses a 16 KiB name table on the stack during validation.</p>
+<h2 id="read-a-fat-volume-after-boot">Read a FAT volume after boot</h2>
+<p><a href="sources/examples/os/cabinet.rv.html">Cabinet</a> uses the <a href="module-native.html#topic-browse-an-in-memory-fat-volume">native FAT reader</a> on bytes already in memory. Build a separate data volume with <a href="sources/examples/os/cabinet_data.rv.html">the example writer</a>. It contains seven files and fits in 64 KiB. The outer boot disk still has its own GPT and EFI system partition.</p>
+<pre><code tabindex="0" class="language-sh">make compiler-os
+build/rustv1 run examples/os/cabinet_data.rv -- build/survey.fat
+build/rustv-os examples/os/cabinet.rv --paging --stack 65536 \
+    --resource build/survey.fat -o build/cabinet.img
+</code></pre>
+<p><a href="kernels.html#run-in-qemu">Boot the disk</a> using <code>build/cabinet.img</code>. The viewer lists up to eleven entries. Each row has a directory marker or a byte count. Names over 34 bytes use the short alias to keep the row on one line.</p>
+<p><img src="../assets/cabinet.png" alt="Cabinet listing the root of the survey volume" /></p>
+<p>To preview one file, put the data volume and an entry path inside a <a href="kernels.html#pack-named-boot-files">named archive</a>. The example removes a final line break from the path. Set it to a folder to list that directory instead.</p>
+<pre><code tabindex="0" class="language-sh">printf '%s\n' 'Survey notes/Morning report.txt' &gt; build/entry.txt
+build/rustv-os examples/os/cabinet.rv --paging --stack 65536 \
+    --file image=build/survey.fat --file path=build/entry.txt -o build/report.img
+</code></pre>
+<p>The viewer reads up to 512 bytes. An invalid UTF-8 prefix switches to a hex preview of up to 128 bytes. The kernel reads the supplied volume without a heap, firmware calls or a storage driver. The boot resource limit is 32 MiB including any archive overhead. For a larger volume, call the same functions from a native library with a borrowed view.</p>
+<h2 id="build-a-boot-disk">Build a boot disk</h2>
+<p>Choose an <code>.img</code> output to get a complete GPT disk with an EFI System Partition and two matching allocation tables. The host command uses <a href="module-disk.html"><code>std disk</code></a> and <a href="module-fat.html"><code>std fat</code></a>, then reads the application back before committing the output file.</p>
+<pre><code tabindex="0" class="language-sh">build/rustv-os examples/os/boot_card.rv -o build/boot.img
+build/rustv1 build examples/os/inspect.rv -o build/inspect
+build/inspect build/boot.img
+</code></pre>
+<p>The default image is 66 MiB. The 64 MiB FAT32 partition starts at sector 2048 and contains <code>/EFI/BOOT/BOOTX64.EFI</code>. One MiB at each end leaves room for the protective MBR, primary GPT and backup GPT. The <a href="sources/examples/os/inspect.rv.html">inspector</a> prints partition bounds, table status, cluster counts and the EFI relocation count. Use <code>--table-only</code> for a disk with unformatted partitions, <code>--volume</code> for a bare FAT volume or <code>--files-only</code> to skip the boot application check. It reads regular files up to 128 MiB and leaves them unchanged.</p>
+<p>Use <code>--volume-mib</code> to select a partition size from 33 to 126 MiB. The disk and partition identifiers default to separate random UUIDs. For repeatable disk assembly, provide both with <code>--disk-id</code> and <code>--partition-id</code>, using distinct hyphenated GUIDs. Choose new identifiers for disks that will coexist. Disk options apply only to <code>.img</code> output.</p>
+<h2 id="run-in-qemu">Run in QEMU</h2>
+<p>Use QEMU with an x64 OVMF firmware pair. The following paths are common on Debian. The firmware variables use a temporary snapshot, and the virtual disk is a read-only view of <code>build/esp</code>. Close the window when the report appears.</p>
+<pre><code tabindex="0" class="language-sh">qemu-system-x86_64 -nodefaults -machine q35,accel=tcg -cpu max -m 256M \
+  -nic none -no-reboot -vga std -display gtk -serial none \
+  -drive if=pflash,format=raw,unit=0,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
+  -drive if=pflash,format=raw,unit=1,snapshot=on,file=/usr/share/OVMF/OVMF_VARS_4M.fd \
+  -drive if=virtio,format=raw,readonly=on,file=fat:build/esp
+</code></pre>
+<p>To boot the raw disk, replace <code>file=fat:build/esp</code> on the last line with <code>file=build/boot.img</code>. This exercises the partition table and filesystem in the image itself. Keep the disk read-only during the test.</p>
+<p>For an automated run, <code>make check-os</code> uses GNU timeout, the same QEMU machine and no display window. Set <code>RUSTV_OVMF_CODE</code> and <code>RUSTV_OVMF_VARS</code> to change the firmware paths. The tests cover graphics, headless operation, archive linking, a raw GPT disk, the boot report and the freestanding memory and array operations. A normal image has no QEMU port writes. The test command adds <code>--emulator</code> and attaches a debug console and exit device. A trace of <code>EK</code> indicates that the adapter reached EFI entry and then the kernel call. The debug exit status is twice the low seven bits of the return value plus one.</p>
+<h2 id="sleep-between-interrupts">Sleep between interrupts</h2>
+<p>Try <a href="sources/examples/os/pulse.rv.html">Pulse</a> on the QEMU q35 PC described above. The green row advances once per ten timer deliveries. Press a key to add an amber mark. Hold a key to check repeat suppression. Escape stops the example.</p>
+<pre><code tabindex="0" class="language-sh">make compiler-os
+mkdir -p build/pulse/EFI/BOOT
+build/rustv-os --interrupts --keyboard --paging --workspace 4096 --stack 65536 \
+    examples/os/pulse.rv -o build/pulse/EFI/BOOT/BOOTX64.EFI
+</code></pre>
+<p><img src="../assets/pulse.png" alt="Pulse showing 25 green timer marks and the five key presses in RUSTV" /></p>
+<p>Use the <a href="kernels.html#run-in-qemu">QEMU command</a> with <code>build/pulse</code> as its FAT directory. For a timer alone, omit <code>--keyboard</code>. This kernel stops after 100 delivered ticks.</p>
+<pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-keyword">use</span> native;
+
+<span class="tok-keyword">fn</span> <span class="tok-method">kernel</span>(native.<span class="tok-type">Buffer</span> video, native.<span class="tok-type">View</span> boot, native.<span class="tok-type">Buffer</span> work,
+    native.<span class="tok-type">Interrupt</span> event) -&gt; <span class="tok-type">option</span>&lt;<span class="tok-type">int</span>&gt; {
+    <span class="tok-keyword">if</span> event.ticks == <span class="tok-number">100</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="module-core.html#some" title="Wrap a value as the present case of an option."><span class="tok-method">some</span></a>(<span class="tok-number">0</span>); }
+    <a class="code-ref" href="module-core.html#none" title="Construct an empty option."><span class="tok-method">none</span></a>()
+}
+</code></pre>
+<p>The <a href="module-native.html#topic-decode-a-returning-interrupt">opening event</a> runs once. Return <a href="module-core.html#none"><code>none()</code></a> to sleep again, or <a href="module-core.html#some"><code>some(0)</code></a> through <a href="module-core.html#some"><code>some(127)</code></a> to stop. The loader uses <code>STI</code> immediately followed by <code>HLT</code>. A hardware stub saves the report, acknowledges the device and returns with <code>IRETQ</code>. RustV code runs on its normal stack with interrupts disabled. Keep callbacks short. A slow callback can coalesce timer edges or lose input. Use the <a href="kernels.html#run-periodic-jobs">PM timer</a> for elapsed time.</p>
+<p>This opt-in path takes ownership of PIT channel 0 and the legacy interrupt controllers on the boot processor. It selects a divisor of 11,932 (about 100 Hz) and vectors 32 and 33. It requires an enabled xAPIC at <code>0xfee00000</code> and a legacy PIC declared by ACPI. An optional translated PS/2 keyboard needs the firmware's 8042 flag. The reference target is QEMU with OVMF. Test in a disposable guest. Other routing, x2APIC and physical boards are unqualified.</p>
+<p><code>--interrupts</code> includes ACPI capture and <a href="kernels.html#stop-on-a-kernel-fault">fault handling</a>. Pair it with <code>--paging</code> for guarded stacks. The adapter rejects <code>--timer</code>, <code>--mouse</code>, <code>--serial</code> and <code>--ata</code>, which use polling callbacks. Emulator logs include <code>I</code> after arming the controller. A failed setup returns 120.</p>
+<h2 id="run-periodic-jobs">Run periodic jobs</h2>
+<p>Boot <a href="sources/examples/os/cadence.rv.html">Cadence</a> to watch three jobs share a hardware timer and the <a href="kernels.html#run-cooperative-jobs">cooperative queue</a>. Use the <a href="kernels.html#run-in-qemu">QEMU command</a> above after building the application.</p>
+<pre><code tabindex="0" class="language-sh">make compiler-os
+mkdir -p build/esp/EFI/BOOT
+build/rustv-os --timer --paging --stack 65536 --workspace 4096 \
+  examples/os/cadence.rv -o build/esp/EFI/BOOT/BOOTX64.EFI
+</code></pre>
+<p>Each lane starts on the same clock. Jobs run every 50, 100 or 200 ms for 3.2 seconds. A tall bar indicates a completed turn. A short grey mark indicates a skipped period. Try changing the first period in <code>period</code>. Keep <code>SPAN</code> equal to 64 of the shortest periods so the chart still has 64, 32 and 16 slots.</p>
+<p>A timer kernel takes the usual three spans and a <a href="module-native.html#topic-schedule-a-kernel-callback">tick</a>. For a small example, save this source as <code>build/wait.rv</code> and substitute it for <code>examples/os/cadence.rv</code> above. The program waits one second before stopping.</p>
+<pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-keyword">use</span> native;
+
+<span class="tok-keyword">fn</span> <span class="tok-method">kernel</span>(native.<span class="tok-type">Buffer</span> video, native.<span class="tok-type">View</span> boot, native.<span class="tok-type">Buffer</span> work, native.<span class="tok-type">Tick</span> tick) -&gt; native.<span class="tok-type">Alarm</span> {
+    <span class="tok-keyword">if</span> tick.first { <span class="tok-keyword">return</span> native.<a class="code-ref" href="module-native.html#native.wake_at" title="Request a callback at or after this absolute nanosecond deadline."><span class="tok-method">wake_at</span></a>(<span class="tok-number">1000000000</span>); }
+    <span class="tok-keyword">if</span> tick.now &lt; tick.deadline { <span class="tok-keyword">return</span> native.<a class="code-ref" href="module-native.html#native.timer_stop" title="Request termination with status 0 through 127."><span class="tok-method">timer_stop</span></a>(<span class="tok-number">1</span>); }
+    native.<a class="code-ref" href="module-native.html#native.timer_stop" title="Request termination with status 0 through 127." tabindex="-1"><span class="tok-method">timer_stop</span></a>(<span class="tok-number">0</span>)
+}
+</code></pre>
+<p>Time zero is the first sample after firmware exit. All deadlines use that origin and nanoseconds. For periodic work use <a href="module-native.html#native.periodic"><code>native.periodic</code></a> with the previous scheduled time. That keeps the original phase after slow turns. In a queue, call <a href="module-native.html#native.work_advance"><code>native.work_advance(queue,tick.now)</code></a> before dispatch. Use <a href="module-native.html#native.work_stats"><code>native.work_stats</code></a> to find the next absolute deadline once the ready queue is empty.</p>
+<p><code>--timer</code> implies <code>--acpi</code>. It accepts source kernels with optional <code>--pci</code> and <code>--paging</code>. Use a <a href="kernels.html#combine-input-with-a-deadline">timed device entry</a> to include <code>--serial</code> or <code>--ata</code>. The standalone timer adapter reserves 96 bytes of stack and does not borrow space from the workspace. It reads an aligned System I/O <a href="https://uefi.org/specs/ACPI/6.6/04_ACPI_Hardware_Specification.html" rel="noreferrer">ACPI PM timer</a> identified by the <a href="https://uefi.org/specs/ACPI/6.6/05_ACPI_Software_Programming_Model.html" rel="noreferrer">fixed ACPI description table</a>. No firmware timers, interrupts or register writes are needed.</p>
+<p>The loop polls with interrupts disabled and consumes a CPU while waiting. It resamples long waits about every half second. Keep callbacks short. A 24-bit counter at 3,579,545 Hz reaches half a cycle in about 2.34 seconds. A delay that long can make the next reading ambiguous. An entire missed wrap is undetectable. This is elapsed time while running, with no calendar, suspend or preemption support.</p>
+<p>With <code>--emulator</code> the debug trace adds <code>T</code> after <code>K</code> on successful setup. Missing or unsupported hardware, inconsistent samples, an invalid response or a poll that exhausts 16,777,216 attempts stops with status 120. A setup or polling failure adds <code>C</code>. Tests cover QEMU with OVMF. Physical hardware remains unverified.</p>
+<h2 id="combine-input-with-a-deadline">Combine input with a deadline</h2>
+<p>Enable <code>--timer</code> and either <code>--serial</code>, <code>--ata</code> or both. You can also enable the <a href="kernels.html#read-a-pc-keyboard">PC keyboard</a>. A single callback handles elapsed time, input and completed reads. The loader probes only the requested devices. The ACPI counter and firmware requirements are the same as for <a href="kernels.html#run-periodic-jobs">periodic jobs</a>. The adapter reserves 5,280 stack bytes.</p>
+<pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-keyword">use</span> native;
+
+<span class="tok-keyword">fn</span> <span class="tok-method">kernel</span>(native.<span class="tok-type">Buffer</span> video, native.<span class="tok-type">View</span> boot, native.<span class="tok-type">Buffer</span> work, native.<span class="tok-type">Tick</span> tick,
+    native.<span class="tok-type">IoEvent</span> event, native.<span class="tok-type">View</span> sector, native.<span class="tok-type">Buffer</span> out) -&gt; native.<span class="tok-type">IoReply</span> {
+    <span class="tok-keyword">let</span> w = native.<a class="code-ref" href="module-native.html#native.writer" title="Create a cursor at offset zero."><span class="tok-method">writer</span></a>();
+    <span class="tok-keyword">if</span> tick.first { <span class="tok-keyword">return</span> native.<a class="code-ref" href="module-native.html#native.io_until" title="Attach an absolute nanosecond deadline to a wait, output continuation or disk read."><span class="tok-method">io_until</span></a>(native.<a class="code-ref" href="module-native.html#native.io_wait" title="Drain the writer&#39;s output and wait."><span class="tok-method">io_wait</span></a>(w),<span class="tok-number">2000000000</span>); }
+    <span class="tok-keyword">if</span> event.serial != <a class="code-ref" href="module-core.html#none" title="Construct an empty option."><span class="tok-method">none</span></a>() { <span class="tok-keyword">return</span> native.<a class="code-ref" href="module-native.html#native.io_exit" title="Drain the output and stop with status 0 to 127."><span class="tok-method">io_exit</span></a>(w,<span class="tok-number">0</span>); }
+    <span class="tok-keyword">if</span> tick.ready { <span class="tok-keyword">return</span> native.<a class="code-ref" href="module-native.html#native.io_exit" title="Drain the output and stop with status 0 to 127." tabindex="-1"><span class="tok-method">io_exit</span></a>(w,<span class="tok-number">1</span>); }
+    native.<a class="code-ref" href="module-native.html#native.io_until" title="Attach an absolute nanosecond deadline to a wait, output continuation or disk read." tabindex="-1"><span class="tok-method">io_until</span></a>(native.<a class="code-ref" href="module-native.html#native.io_wait" title="Drain the writer&#39;s output and wait." tabindex="-1"><span class="tok-method">io_wait</span></a>(w),tick.deadline)
+}
+</code></pre>
+<p>Build this example with <code>--timer --serial</code>. It stops on serial activity or after two seconds. Use <a href="module-native.html#topic-wait-for-a-device-or-a-deadline"><code>native.io_until</code></a> to schedule another absolute deadline. An ordinary reply cancels the previous one. A long wait can span several hidden samples.</p>
+<div class="table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>What woke the kernel</th>
+<th>What to inspect</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>First call</td>
+<td><code>tick.first</code> and the result of disk identification, a serial opening or an empty event, in that order of precedence.</td>
+</tr>
+<tr>
+<td>Serial activity</td>
+<td><code>event.serial</code> contains a byte, line error or continuation.</td>
+</tr>
+<tr>
+<td>Disk completion</td>
+<td>Check <code>event.disk</code> and its fault code before using the sector.</td>
+</tr>
+<tr>
+<td>Keyboard input</td>
+<td><code>event.keyboard</code> carries a byte and any controller errors.</td>
+</tr>
+<tr>
+<td>Timer alone</td>
+<td><code>tick.ready</code> is true and all three input fields are empty. A previously identified drive is still available.</td>
+</tr>
+</tbody>
+</table></div>
+<p>A device event can coincide with an expired deadline. Check <code>tick.ready</code> and <code>tick.late</code> on every call. Output drains and disk transfers run to completion before the next call. They can delay a deadline. Without <code>--serial</code>, return an empty writer. A rejected device reply stops with status 121 before sending bytes. Timer setup and sampling failures use 120 and UART hardware failures use 123.</p>
+<h3 id="time-laps-with-split-clock">Time laps with Split Clock</h3>
+<p><a href="sources/examples/os/splits.rv.html">Split Clock</a> records up to 48 lap marks in memory and exports them through COM1. A display is optional. This build also reads a comparison table from sector zero of a separate ATA disk. The <a href="sources/examples/os/splits.rvp.html">layout</a> generates both the host writer and the kernel reader.</p>
+<pre><code tabindex="0" class="language-sh">make compiler-os
+mkdir -p build/esp/EFI/BOOT
+build/rustv-os --emit-layout hosted examples/os/splits.rvp -o build/goals.rv
+build/rustv1 build build/goals.rv examples/os/split_goals.rv -o build/split-goals
+build/split-goals build/goals.raw
+build/rustv-os --timer --serial --ata --paging --stack 65536 --workspace 4096 \
+  examples/os/splits.rvp examples/os/splits.rv -o build/esp/EFI/BOOT/BOOTX64.EFI
+</code></pre>
+<p>Use the <a href="kernels.html#run-in-qemu">QEMU command</a> with <code>-serial stdio</code> in place of <code>-serial none</code>. Add these three options to the command to attach the reference disk under a temporary snapshot.</p>
+<pre><code tabindex="0" class="language-sh">-device isa-ide,id=channel \
+-drive if=none,format=raw,snapshot=on,id=goals,file=build/goals.raw \
+-device ide-hd,drive=goals,bus=channel.0,unit=0
+</code></pre>
+<p>In the serial terminal, press <strong>S</strong> to start or pause and <strong>L</strong> to mark a lap. The six most recent laps appear on the display. A mint marker means you reached the lap at or before its cumulative target. Gold means later. Pausing excludes time until the next start. <strong>R</strong> resets the session. <strong>Q</strong> stops the kernel. Use <strong>C</strong> before quitting or resetting to export the table.</p>
+<p>Save just the CSV, starting with <code>lap,elapsed_ns,lap_ns</code>, to <code>build/laps.csv</code>. Run <code>build/split-goals build/goals.raw build/laps.csv</code> while QEMU is closed to use those times on the next boot. The writer checks the numbering, cumulative nanoseconds and each lap duration. The kernel checks the signature, CRC-32 and increasing targets. An absent or invalid table leaves free timing available. For a standalone stopwatch omit <code>--ata</code> and the reference disk.</p>
+<h2 id="read-a-pc-keyboard">Read a PC keyboard</h2>
+<p>Use <code>rustv-os --keyboard</code> to receive physical key presses and releases after firmware exit. The flag enables the <a href="kernels.html#combine-input-with-a-deadline">timer and device callback</a>. Add <code>--serial</code> for COM1 or <code>--ata</code> for disk reads. You can enable both. With just the keyboard, the opening event has no device data.</p>
+<p>Save this as <code>build/key.rv</code>. It waits up to 30 seconds for Escape. A timeout returns status 2. Every other key keeps the original deadline.</p>
+<pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-keyword">use</span> native;
+
+<span class="tok-keyword">fn</span> <span class="tok-method">kernel</span>(native.<span class="tok-type">Buffer</span> video, native.<span class="tok-type">View</span> boot, native.<span class="tok-type">Buffer</span> work, native.<span class="tok-type">Tick</span> t,
+    native.<span class="tok-type">IoEvent</span> event, native.<span class="tok-type">View</span> data, native.<span class="tok-type">Buffer</span> out) -&gt; native.<span class="tok-type">IoReply</span> {
+    <span class="tok-keyword">let</span> w = native.<a class="code-ref" href="module-native.html#native.writer" title="Create a cursor at offset zero."><span class="tok-method">writer</span></a>();
+    <span class="tok-keyword">let</span> keys = native.<a class="code-ref" href="module-native.html#native.region" title="Borrow a writable window inside a buffer."><span class="tok-method">region</span></a>(work,<span class="tok-number">0</span>,<span class="tok-number">40</span>);
+    <span class="tok-keyword">if</span> t.first {
+        <span class="tok-keyword">if</span> !native.<a class="code-ref" href="module-native.html#native.keyboard_init" title="Initialize the first 40 bytes."><span class="tok-method">keyboard_init</span></a>(keys) { <span class="tok-keyword">return</span> native.<a class="code-ref" href="module-native.html#native.io_exit" title="Drain the output and stop with status 0 to 127."><span class="tok-method">io_exit</span></a>(w,<span class="tok-number">1</span>); }
+        <span class="tok-keyword">return</span> native.<a class="code-ref" href="module-native.html#native.io_until" title="Attach an absolute nanosecond deadline to a wait, output continuation or disk read."><span class="tok-method">io_until</span></a>(native.<a class="code-ref" href="module-native.html#native.io_wait" title="Drain the writer&#39;s output and wait."><span class="tok-method">io_wait</span></a>(w),<span class="tok-number">30000000000</span>);
+    }
+    <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <a class="code-ref" href="module-core.html#some" title="Wrap a value as the present case of an option."><span class="tok-method">some</span></a>(key) = native.<a class="code-ref" href="module-native.html#native.read_key" title="Advance the keyboard decoder by one event."><span class="tok-method">read_key</span></a>(keys,event) {
+        <span class="tok-keyword">if</span> key.code == <span class="tok-number">1</span> &amp;&amp; key.pressed { <span class="tok-keyword">return</span> native.<a class="code-ref" href="module-native.html#native.io_exit" title="Drain the output and stop with status 0 to 127." tabindex="-1"><span class="tok-method">io_exit</span></a>(w,<span class="tok-number">0</span>); }
+    }
+    <span class="tok-keyword">if</span> t.ready { <span class="tok-keyword">return</span> native.<a class="code-ref" href="module-native.html#native.io_exit" title="Drain the output and stop with status 0 to 127." tabindex="-1"><span class="tok-method">io_exit</span></a>(w,<span class="tok-number">2</span>); }
+    native.<a class="code-ref" href="module-native.html#native.io_until" title="Attach an absolute nanosecond deadline to a wait, output continuation or disk read." tabindex="-1"><span class="tok-method">io_until</span></a>(native.<a class="code-ref" href="module-native.html#native.io_wait" title="Drain the writer&#39;s output and wait." tabindex="-1"><span class="tok-method">io_wait</span></a>(w),t.deadline)
+}
+</code></pre>
+<pre><code tabindex="0" class="language-sh">mkdir -p build/esp/EFI/BOOT
+build/rustv-os --keyboard build/key.rv -o build/esp/EFI/BOOT/BOOTX64.EFI
+</code></pre>
+<p>Use the <a href="kernels.html#run-in-qemu">QEMU command</a> and focus its window. <code>--emulator</code> enables the test exit and trace ports. The keyboard marker is <code>B</code>, immediately after timer setup (<code>T</code>). See <a href="sources/tests/programs/kernel/native_keyboard.rv.html">the QEMU test</a> for an editing session using <a href="module-native.html#native.key_for_line"><code>native.key_for_line</code></a> and <a href="module-native.html#native.line_step"><code>native.line_step</code></a>. See <a href="module-native.html#topic-decode-a-pc-keyboard">the decoder</a> for physical codes and US character mapping.</p>
+<p>The target is an x86 PC with a firmware-configured <a href="https://wiki.osdev.org/I8042_PS/2_Controller" rel="noreferrer">8042 controller</a> and translated <a href="https://wiki.osdev.org/PS2_Keyboard#Scan_Code_Set_1" rel="noreferrer">scan set 1</a>. The adapter checks the <a href="https://uefi.org/specs/ACPI/6.5_A/05_ACPI_Software_Programming_Model.html" rel="noreferrer">ACPI FADT boot architecture flags</a> before enabling port access. Missing support stops the handoff with status 120. Passing the check does not guarantee a connected keyboard. The loader polls ports <code>0x64</code> and <code>0x60</code>, consumes auxiliary bytes without forwarding them, and leaves controller settings and LEDs alone. USB keyboards need firmware emulation or a separate USB driver. Test on QEMU first.</p>
+<p>Read <code>event.keyboard</code> to inspect timeouts and parity errors. <a href="module-native.html#topic-read-the-pc-keyboard">native.read_key</a> handles both and clears held keys on lost input. Keep the 40-byte state separate from the line editor. The callback can receive a timer wake and a key together. Check <code>t.ready</code> independently.</p>
+<h3 id="boot-trailhead">Boot Trailhead</h3>
+<p><a href="sources/examples/os/trailhead.rv.html">Trailhead</a> is a packing list, a stopwatch and a device browser. It runs after firmware exit, draws straight into the framebuffer and keeps its state in 4 KiB of workspace.</p>
+<p><img src="../assets/trailhead.png" alt="A mountain lake beside a seven-item day pack, with Water filter selected" /></p>
+<p>Build a disk from the <a href="sources/examples/os/trailhead.rvp.html">record layout</a>, <a href="sources/examples/os/trail_model.rv.html">editing logic</a> and display code. In the SDK use <code>./rustv-os</code>. The QEMU window needs an 800 × 600 or larger display.</p>
+<pre><code tabindex="0" class="language-sh">build/rustv-os --keyboard --serial --pci --paging --emulator \
+  --stack 65536 --workspace 4096 \
+  examples/os/trailhead.rvp examples/os/trail_model.rv examples/os/trailhead.rv \
+  -o build/trailhead.img
+qemu-system-x86_64 -nodefaults -machine q35,accel=tcg -cpu max -m 256M \
+  -nic none -no-reboot -vga std -display gtk -monitor none -serial file:build/trip.log \
+  -device isa-debug-exit,iobase=0xf4,iosize=4 \
+  -drive if=pflash,format=raw,unit=0,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
+  -drive if=pflash,format=raw,unit=1,snapshot=on,file=/usr/share/OVMF/OVMF_VARS_4M.fd \
+  -drive if=virtio,format=raw,readonly=on,file=build/trailhead.img
+</code></pre>
+<p>Focus the window. Press <strong>1</strong>, <strong>2</strong> or <strong>3</strong> to open a page. Tab and the left and right arrows change pages. Esc returns to Pack.</p>
+<div class="table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Page</th>
+<th>Keys</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Pack</td>
+<td>Move with Up, Down, Home and End. Space checks an item. Press <strong>N</strong> to add, Enter to edit and Delete to remove. In the editor, use arrows and Backspace, then Enter to accept or Esc to cancel.</td>
+</tr>
+<tr>
+<td>Pack history</td>
+<td><strong>U</strong> or Ctrl+Z undoes a change. <strong>Y</strong> or Ctrl+Y redoes it. Trailhead remembers 64 changes. A new change clears the redo history.</td>
+</tr>
+<tr>
+<td>Clock</td>
+<td>Space pauses or resumes, <strong>L</strong> keeps a mark and <strong>R</strong> resets. The clock continues across pages, keeps the six latest distinct marks and stops at 24 hours.</td>
+</tr>
+<tr>
+<td>System</td>
+<td>Browse the PCI devices with Up, Down, Home and End.</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>Save before quitting.</strong> On Pack, press <strong>S</strong> to send a copy to COM1. Press <strong>Q</strong> and Enter to quit, or Esc to stay. QEMU exits with status 1 for a successful debug exit. No changes go back to the boot disk.</p>
+<p>To resume, add <code>--resource build/trip.log</code> to the build command. Use a fresh serial file for the next session. Trailhead reads the last complete export from a log up to 1 MiB, including one with firmware output or a later partial save. Only the list is saved.</p>
+<p>You can also write your own <code>pack.txt</code> and pass <code>--resource pack.txt</code>.</p>
+<pre><code tabindex="0" class="language-text">[x] Map
+[ ] Water filter
+[ ] Rain shell
+</code></pre>
+<p>Use one row per item with a space after the closing bracket. A plain file can hold up to 32 rows and 1,100 bytes. Each label needs 1 to 28 printable ASCII characters with at least one non-space character. Use LF or CRLF. A single blank line starts an empty list. A zero-byte resource selects the sample list. A malformed list shows a warning and loads the sample.</p>
+<h2 id="read-a-pc-mouse">Read a PC mouse</h2>
+<p>Use <code>rustv-os --mouse</code> on a PC with a dual-channel <a href="https://wiki.osdev.org/I8042_PS/2_Controller" rel="noreferrer">8042 controller</a> and a <a href="https://wiki.osdev.org/PS/2_Mouse" rel="noreferrer">PS/2 mouse</a> on port two. This includes the keyboard and timer. Add <code>--serial</code> or <code>--ata</code> to keep using either device.</p>
+<p>Save the following as <code>build/point.rv</code>. It waits 30 seconds for a left click inside the center 320 by 180 panel. A small gold square follows the pointer. A click in the margin leaves the deadline unchanged.</p>
+<pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-keyword">use</span> native;
+
+<span class="tok-keyword">fn</span> <span class="tok-method">mark</span>(native.<span class="tok-type">Buffer</span> video, native.<span class="tok-type">Canvas</span> panel, native.<span class="tok-type">Pointer</span> at, <span class="tok-type">int</span> rgb) -&gt; <span class="tok-type">unit</span> {
+    <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <a class="code-ref" href="module-core.html#some" title="Wrap a value as the present case of an option."><span class="tok-method">some</span></a>(pixel) = native.<a class="code-ref" href="module-native.html#native.canvas_pick" title="Convert a physical screen point to a logical pixel inside a canvas or a nested region."><span class="tok-method">canvas_pick</span></a>(panel,native.<a class="code-ref" href="module-native.html#native.Point" title="A logical integer position measured from the upper left, with x increasing to the right and y increasing downwards."><span class="tok-type">Point</span></a>(at.x,at.y)) {
+        <span class="tok-keyword">let</span> x = <span class="tok-keyword">if</span> pixel.x == <span class="tok-number">0</span> { <span class="tok-number">0</span> } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> pixel.x &gt; <span class="tok-number">318</span> { <span class="tok-number">317</span> } <span class="tok-keyword">else</span> { pixel.x-<span class="tok-number">1</span> };
+        <span class="tok-keyword">let</span> y = <span class="tok-keyword">if</span> pixel.y == <span class="tok-number">0</span> { <span class="tok-number">0</span> } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> pixel.y &gt; <span class="tok-number">178</span> { <span class="tok-number">177</span> } <span class="tok-keyword">else</span> { pixel.y-<span class="tok-number">1</span> };
+        native.<a class="code-ref" href="module-native.html#native.canvas_fill" title="Fill a logical rectangle."><span class="tok-method">canvas_fill</span></a>(video,panel,x,y,<span class="tok-number">3</span>,<span class="tok-number">3</span>,rgb);
+    }
+    ()
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">kernel</span>(native.<span class="tok-type">Buffer</span> video, native.<span class="tok-type">View</span> boot, native.<span class="tok-type">Buffer</span> work, native.<span class="tok-type">Tick</span> tick,
+    native.<span class="tok-type">IoEvent</span> event, native.<span class="tok-type">View</span> data, native.<span class="tok-type">Buffer</span> out) -&gt; native.<span class="tok-type">IoReply</span> {
+    <span class="tok-keyword">let</span> w = native.<a class="code-ref" href="module-native.html#native.writer" title="Create a cursor at offset zero."><span class="tok-method">writer</span></a>();
+    <span class="tok-keyword">let</span> <a class="code-ref" href="module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(screen) = native.<a class="code-ref" href="module-native.html#native.boot_surface" title="Read geometry and format from a checked boot record."><span class="tok-method">boot_surface</span></a>(boot) <span class="tok-keyword">else</span> { <span class="tok-keyword">return</span> native.<a class="code-ref" href="module-native.html#native.io_exit" title="Drain the output and stop with status 0 to 127."><span class="tok-method">io_exit</span></a>(w,<span class="tok-number">1</span>); };
+    <span class="tok-keyword">let</span> <a class="code-ref" href="module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(panel) = native.<a class="code-ref" href="module-native.html#native.canvas_fit" title="Choose the largest integer scale that fits, then center the logical rectangle."><span class="tok-method">canvas_fit</span></a>(screen,<span class="tok-number">320</span>,<span class="tok-number">180</span>) <span class="tok-keyword">else</span> { <span class="tok-keyword">return</span> native.<a class="code-ref" href="module-native.html#native.io_exit" title="Drain the output and stop with status 0 to 127." tabindex="-1"><span class="tok-method">io_exit</span></a>(w,<span class="tok-number">1</span>); };
+    <span class="tok-keyword">if</span> tick.first {
+        <span class="tok-keyword">if</span> !native.<a class="code-ref" href="module-native.html#native.mouse_init" title="Start at (width/2,height/2) with all buttons up."><span class="tok-method">mouse_init</span></a>(work,<span class="tok-number">0</span>,screen.width,screen.height) ||
+            !native.<a class="code-ref" href="module-native.html#native.canvas_fill" title="Fill a logical rectangle." tabindex="-1"><span class="tok-method">canvas_fill</span></a>(video,panel,<span class="tok-number">0</span>,<span class="tok-number">0</span>,<span class="tok-number">320</span>,<span class="tok-number">180</span>,<span class="tok-number">0x203954</span>) {
+            <span class="tok-keyword">return</span> native.<a class="code-ref" href="module-native.html#native.io_exit" title="Drain the output and stop with status 0 to 127." tabindex="-1"><span class="tok-method">io_exit</span></a>(w,<span class="tok-number">1</span>);
+        }
+        <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <a class="code-ref" href="module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(at) = native.<a class="code-ref" href="module-native.html#native.mouse_pointer" title="Read the last complete position and held buttons, including while waiting for the rest of a packet."><span class="tok-method">mouse_pointer</span></a>(native.<a class="code-ref" href="module-native.html#native.view" title="Borrow a read-only view of a writable buffer."><span class="tok-method">view</span></a>(work)) {
+            <span class="tok-method">mark</span>(video,panel,at,<span class="tok-number">0xffc54d</span>);
+        }
+        <span class="tok-keyword">return</span> native.<a class="code-ref" href="module-native.html#native.io_until" title="Attach an absolute nanosecond deadline to a wait, output continuation or disk read."><span class="tok-method">io_until</span></a>(native.<a class="code-ref" href="module-native.html#native.io_wait" title="Drain the writer&#39;s output and wait."><span class="tok-method">io_wait</span></a>(w),<span class="tok-number">30000000000</span>);
+    }
+    <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <a class="code-ref" href="module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(e) = native.<a class="code-ref" href="module-native.html#native.read_mouse" title="Pass each IoEvent to this function with a buffer initialized by native.mouse_init."><span class="tok-method">read_mouse</span></a>(work,event) {
+        <span class="tok-method">mark</span>(video,panel,e.before,<span class="tok-number">0x203954</span>);
+        <span class="tok-method">mark</span>(video,panel,e.after,<span class="tok-number">0xffc54d</span>);
+        <span class="tok-keyword">let</span> p = native.<a class="code-ref" href="module-native.html#native.Point" title="A logical integer position measured from the upper left, with x increasing to the right and y increasing downwards." tabindex="-1"><span class="tok-type">Point</span></a>(e.after.x,e.after.y);
+        <span class="tok-keyword">if</span> !e.cancelled &amp;&amp; (e.pressed &amp; <span class="tok-number">1</span>) != <span class="tok-number">0</span> &amp;&amp; native.<a class="code-ref" href="module-native.html#native.canvas_pick" title="Convert a physical screen point to a logical pixel inside a canvas or a nested region." tabindex="-1"><span class="tok-method">canvas_pick</span></a>(panel,p) != <a class="code-ref" href="module-core.html#none" title="Construct an empty option."><span class="tok-method">none</span></a>() {
+            <span class="tok-keyword">return</span> native.<a class="code-ref" href="module-native.html#native.io_exit" title="Drain the output and stop with status 0 to 127." tabindex="-1"><span class="tok-method">io_exit</span></a>(w,<span class="tok-number">0</span>);
+        }
+    }
+    <span class="tok-keyword">if</span> tick.ready { <span class="tok-keyword">return</span> native.<a class="code-ref" href="module-native.html#native.io_exit" title="Drain the output and stop with status 0 to 127." tabindex="-1"><span class="tok-method">io_exit</span></a>(w,<span class="tok-number">2</span>); }
+    native.<a class="code-ref" href="module-native.html#native.io_until" title="Attach an absolute nanosecond deadline to a wait, output continuation or disk read." tabindex="-1"><span class="tok-method">io_until</span></a>(native.<a class="code-ref" href="module-native.html#native.io_wait" title="Drain the writer&#39;s output and wait." tabindex="-1"><span class="tok-method">io_wait</span></a>(w),tick.deadline)
+}
+</code></pre>
+<pre><code tabindex="0" class="language-sh">mkdir -p build/esp/EFI/BOOT
+build/rustv-os --mouse --emulator build/point.rv -o build/esp/EFI/BOOT/BOOTX64.EFI
+</code></pre>
+<p>Run the image in <a href="kernels.html#run-in-qemu">QEMU</a> with its standard PS/2 mouse. Avoid adding an absolute USB tablet. Click the gold square to exit. On a solid background you can erase the old position by painting over it. With a more complex <a href="module-native.html#topic-draw-a-scaled-panel">canvas</a>, save and restore the covered pixels.</p>
+<p>The loader checks the same ACPI flag as <code>--keyboard</code>, inhibits both ports and discards queued firmware input. It checks the second clock before sending any mouse commands, recognizes IDs 0, 3 and 4 and tries the wheel and extra-button sample rates. Setup restores the keyboard and leaves translation and interrupt settings alone. The emulator writes <code>M</code> after successful setup. Missing hardware, an unexpected response or an exhausted wait stops startup with status 120. Use <code>--keyboard</code> alone when a second port is unavailable.</p>
+<p>See <a href="module-native.html#topic-read-a-pc-mouse">the adapter</a> and <a href="sources/tests/programs/kernel/native_mouse.rv.html">the four QEMU configurations</a>. The loader requires an auxiliary source flag in the controller status byte. Direct USB input, interrupts and hot-plug recovery need separate drivers. This path has been tested under emulation.</p>
+<h3 id="paint-a-sprite-in-finch">Paint a sprite in Finch</h3>
+<p><a href="sources/examples/os/finch.rv.html">Finch</a> is a three-frame pixel editor. It runs on a 624 × 384 logical canvas, scaled to the screen by a whole number from one through six. Try it with an 800 × 600 or larger framebuffer. The preview plays frames 1, 2, 3, 2 in a loop. You can edit one frame while the others play.</p>
+<p><img src="../assets/finch.png" alt="Finch showing a teal bird, three poses, four drawing tools and a sixteen-color palette" /></p>
+<p>Build the <a href="sources/examples/os/finch.rvp.html">state record</a>, <a href="sources/examples/os/finch_model.rv.html">editor model</a> and display together. In the extracted SDK replace <code>build/rustv-os</code> with <code>./rustv-os</code> and <code>build/rustv1</code> with <code>./rustv</code>. The serial capture is a binary file. Choose a new filename each time you run QEMU so you keep your earlier exports.</p>
+<pre><code tabindex="0" class="language-sh">mkdir -p build
+build/rustv-os --mouse --serial --paging --emulator \
+  --stack 65536 --workspace 102400 \
+  examples/os/finch.rvp examples/os/finch_model.rv examples/os/finch.rv \
+  -o build/finch.img
+qemu-system-x86_64 -nodefaults -machine q35,accel=tcg -cpu max -m 256M \
+  -nic none -no-reboot -device VGA,xres=1280,yres=800 -display gtk \
+  -monitor none -serial file:build/finch.log \
+  -device isa-debug-exit,iobase=0xf4,iosize=4 \
+  -drive if=pflash,format=raw,unit=0,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
+  -drive if=pflash,format=raw,unit=1,snapshot=on,file=/usr/share/OVMF/OVMF_VARS_4M.fd \
+  -drive if=virtio,format=raw,readonly=on,file=build/finch.img
+</code></pre>
+<p>Click inside the emulator to capture the pointer. Choose a swatch and <strong>Fill</strong>, then click the bird’s orange breast. Choose <strong>Line</strong>, drag across the bottom row and release. <strong>Copy Next</strong> replaces the next frame and selects it. Use <strong>Undo</strong> to restore it. Click <strong>Export</strong> to write all three frames.</p>
+<div class="table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Action</th>
+<th>Mouse and keys</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Draw</td>
+<td>Drag with the left button. Press <strong>D</strong> for pen, <strong>L</strong> for line, <strong>F</strong> for a four-neighbor fill or <strong>E</strong> for eraser. Esc or releasing outside the drawing board cancels the stroke.</td>
+</tr>
+<tr>
+<td>Color</td>
+<td>Roll the wheel to change ink. The middle button samples RGBA, including transparency. Hold the right button to erase with any tool.</td>
+</tr>
+<tr>
+<td>Animate</td>
+<td>Select a thumbnail with <strong>1</strong>, <strong>2</strong>, <strong>3</strong> or the left and right arrows. <strong>C</strong> copies to the next frame. Space pauses or resumes. <strong>G</strong> toggles the grid.</td>
+</tr>
+<tr>
+<td>History</td>
+<td><strong>U</strong> and <strong>Y</strong>, Ctrl+Z and Ctrl+Y, or the two side buttons undo and redo up to 64 edits across frames. A new change discards the redo path.</td>
+</tr>
+<tr>
+<td>Export</td>
+<td><strong>S</strong> or Ctrl+S sends a snapshot to COM1. Allow the transfer to finish before closing QEMU.</td>
+</tr>
+<tr>
+<td>Clear or quit</td>
+<td>Delete clears the current frame. <strong>Q</strong> quits. Confirm with a second click or Enter. Esc cancels. Quitting does not export.</td>
+</tr>
+</tbody>
+</table></div>
+<p>Use <a href="sources/examples/os/finch_sheet.rv.html">finch_sheet</a> to take the last complete, checksum-valid snapshot from the capture. Its input can also be a 48 × 16 PNG or a three-frame <a href="module-atlas.html#topic-save-and-load-a-sheet">RVAT</a> atlas. The tool reads regular files up to 16 MiB and replaces its output on success.</p>
+<pre><code tabindex="0" class="language-sh">build/rustv1 build examples/os/finch_sheet.rv -o build/finch_sheet
+build/finch_sheet build/finch.log build/bird.rvat
+build/finch_sheet build/bird.rvat build/bird.png
+build/finch_sheet build/bird.png build/recolored.rvat
+</code></pre>
+<p>To continue editing, add <code>--resource build/bird.rvat</code> or <code>--resource build/finch.log</code> to the boot build. Convert PNGs to RVAT first. The editor accepts three frames in directory order, each with an original size of 16 × 16, including trimmed frames. Saving writes a single horizontal strip named <code>finch-0</code> through <code>finch-2</code>. The history and selected tools stay in memory only.</p>
+<p>In a game, use <a href="module-atlas.html#atlas.decode"><code>atlas.decode</code></a> with the RVAT bytes and <a href="lantern.html#draw-a-trimmed-frame">draw each frame</a>. For a web workflow open the PNG in <a href="web-forms.html#pack-sprites-in-cutline">Cutline</a>, choose <strong>Regular grid</strong> with three columns and one row, and save the repacked sheet.</p>
+<h2 id="run-an-interactive-serial-monitor">Run an interactive serial monitor</h2>
+<p>Use <code>--serial</code> when a kernel should accept commands after leaving firmware services. The <a href="sources/examples/os/monitor.rv.html">monitor</a> can inspect memory totals, list the PCI snapshot and read an in-memory FAT volume. It runs without a display or a heap.</p>
+<p>Build the sample data volume and a bootable disk. The command uses the sample from <a href="kernels.html#read-a-fat-volume-after-boot">Cabinet</a>. In the extracted Linux SDK, create <code>build</code> and use <code>./rustv</code> and <code>./rustv-os</code>.</p>
+<pre><code tabindex="0" class="language-sh">make compiler-os
+build/rustv1 run examples/os/cabinet_data.rv -- build/survey.fat
+build/rustv-os --serial --pci --acpi --paging --emulator \
+  --resource build/survey.fat examples/os/monitor.rv -o build/monitor.img
+qemu-system-x86_64 -nodefaults -machine q35,accel=tcg -cpu max -m 256M \
+  -nic none -no-reboot -vga none -display none -monitor none -serial stdio \
+  -device isa-debug-exit,iobase=0xf4,iosize=4 \
+  -drive if=pflash,format=raw,unit=0,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
+  -drive if=pflash,format=raw,unit=1,snapshot=on,file=/usr/share/OVMF/OVMF_VARS_4M.fd \
+  -drive if=virtio,format=raw,readonly=on,file=build/monitor.img
+</code></pre>
+<p>Wait for <code>rv&gt;</code>. Enter these commands one at a time. Type paths with spaces directly, without quotes.</p>
+<pre><code tabindex="0" class="language-text">info
+pci
+ls
+ls Survey notes
+cat Survey notes/Morning report.txt
+cat Survey notes/sample.bin
+quit
+</code></pre>
+<p>The sample binary displays as <code>\xab\xff\x01#</code>. The monitor escapes bytes outside printable ASCII and converts line feeds to CRLF. It reads files up to 64 KiB in 512-byte pieces. Commands have a 256-byte limit. Use the arrow keys, Home, End, Delete or Backspace to edit. Ctrl+C cancels a line when the terminal forwards it. Use <code>quit</code> to stop. This returns zero from the kernel, so the debug device exits QEMU with host status 1.</p>
+<h3 id="write-a-serial-kernel">Write a serial kernel</h3>
+<p>Use this entry signature in a RustV source file. Here the first call greets the user. Later calls echo a byte or stop on <code>q</code>.</p>
+<pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-keyword">use</span> native;
+
+<span class="tok-keyword">fn</span> <span class="tok-method">kernel</span>(native.<span class="tok-type">Buffer</span> video, native.<span class="tok-type">View</span> boot, native.<span class="tok-type">Buffer</span> work,
+    native.<span class="tok-type">SerialEvent</span> event, native.<span class="tok-type">Buffer</span> out) -&gt; native.<span class="tok-type">SerialReply</span> {
+    <span class="tok-keyword">let</span> w = native.<a class="code-ref" href="module-native.html#native.writer" title="Create a cursor at offset zero."><span class="tok-method">writer</span></a>();
+    <span class="tok-keyword">if</span> event.opened {
+        <span class="tok-keyword">return</span> native.<a class="code-ref" href="module-native.html#native.serial_wait" title="Send the written prefix and wait for input."><span class="tok-method">serial_wait</span></a>(native.<a class="code-ref" href="module-native.html#native.write_bytes" title="Append a complete view."><span class="tok-method">write_bytes</span></a>(out,w,b<span class="tok-string">&quot;Ready\r\n&quot;</span>));
+    }
+    <span class="tok-keyword">if</span> event.errors != <span class="tok-number">0</span> { <span class="tok-keyword">return</span> native.<a class="code-ref" href="module-native.html#native.serial_exit" title="Send the final prefix, drain transmission and stop with a status between 0 and 127."><span class="tok-method">serial_exit</span></a>(w,<span class="tok-number">1</span>); }
+    <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <a class="code-ref" href="module-core.html#some" title="Wrap a value as the present case of an option."><span class="tok-method">some</span></a>(c) = event.data {
+        <span class="tok-keyword">if</span> c == <span class="tok-number">113</span> { <span class="tok-keyword">return</span> native.<a class="code-ref" href="module-native.html#native.serial_exit" title="Send the final prefix, drain transmission and stop with a status between 0 and 127." tabindex="-1"><span class="tok-method">serial_exit</span></a>(w,<span class="tok-number">0</span>); }
+        <span class="tok-keyword">return</span> native.<a class="code-ref" href="module-native.html#native.serial_wait" title="Send the written prefix and wait for input." tabindex="-1"><span class="tok-method">serial_wait</span></a>(native.<a class="code-ref" href="module-native.html#native.write_byte" title="Append one value from 0 through 255."><span class="tok-method">write_byte</span></a>(out,w,c));
+    }
+    native.<a class="code-ref" href="module-native.html#native.serial_wait" title="Send the written prefix and wait for input." tabindex="-1"><span class="tok-method">serial_wait</span></a>(w)
+}
+</code></pre>
+<p>The first three parameters keep the <a href="kernels.html#understand-the-handoff">ordinary handoff</a>. The workspace persists between calls. The adapter clears the 4 KiB output buffer on every call. Save any state needed after return in <code>work</code>. The output and argument area consumes 4,128 bytes of the configured stack. A <a href="module-native.html#topic-format-into-a-fixed-buffer">writer</a> checks each append. Use <a href="module-native.html#topic-handle-a-serial-event">serial actions</a> to wait, continue writing or stop. <a href="module-native.html#topic-edit-a-line-of-input">Line editing</a> works across calls and rejects a malformed or overflowing command as a unit.</p>
+<p>The source command verifies the signature and rejects <code>--serial</code> with precompiled inputs. <a href="module-uefi.html#topic-select-a-serial-entry">uefi.with_serial</a> is the lower-level interface. The adapter polls a <a href="https://www.ti.com/lit/ds/symlink/tl16c550c.pdf" rel="noreferrer">16550-compatible UART</a> at COM1 (0x3f8). It selects divisor one, 115200 baud with the standard PC clock, eight data bits, no parity and one stop bit. Receive waits are indefinite. A transmit wait has a limit of 1,048,576 polls. Keep handlers short and pace input when sending large replies. No interrupt driver or flow control is installed.</p>
+<p>The serial adapter has been tested in QEMU with OVMF. Run the example there. A successful debug trace adds <code>S</code> after <code>K</code>. A missing port or stuck transmitter produces <code>U</code> and status 123. An invalid callback result stops with status 122. <code>--emulator</code> enables the debug and exit ports independently of serial I/O.</p>
+<h2 id="read-a-virtio-disk">Read a VirtIO disk</h2>
+<p>The <a href="sources/examples/os/disk_file.rv.html">file reader</a> can open the same GPT partition and FAT file over either ATA or a transitional VirtIO block device. Compile the VirtIO entry and attach the EFI volume as a modern-only device so the guest probes just the data disk.</p>
+<pre><code tabindex="0" class="language-sh">make compiler-os
+build/rustv1 run examples/os/volume_data.rv -- build/volumes.raw
+build/rustv-os --virtio-block --entry virtio_file --paging --stack 65536 \
+  --workspace 36864 examples/os/disk_file.rv -o build/virtio.img
+qemu-system-x86_64 -nodefaults -machine q35,accel=tcg -cpu max -m 256M \
+  -nic none -no-reboot -vga std -display gtk -serial none \
+  -drive if=pflash,format=raw,unit=0,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
+  -drive if=pflash,format=raw,unit=1,snapshot=on,file=/usr/share/OVMF/OVMF_VARS_4M.fd \
+  -drive if=none,id=boot,format=raw,readonly=on,file=build/virtio.img \
+  -device virtio-blk-pci,drive=boot,disable-legacy=on,bootindex=1 \
+  -drive if=none,id=data,format=raw,readonly=on,file=build/volumes.raw \
+  -device virtio-blk-pci,drive=data,disable-legacy=off,disable-modern=on
+</code></pre>
+<p>For a minimal reader save this as <code>first.rv</code>. Build with <code>build/rustv-os --virtio-block --paging first.rv -o build/first.img</code> and use <code>first.img</code> in place of <code>virtio.img</code> above.</p>
+<pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-keyword">use</span> native;
+
+<span class="tok-keyword">fn</span> <span class="tok-method">kernel</span>(native.<span class="tok-type">Buffer</span> video, native.<span class="tok-type">View</span> boot, native.<span class="tok-type">Buffer</span> work,
+    native.<span class="tok-type">VirtioDisk</span> disk, native.<span class="tok-type">View</span> sector) -&gt; native.<span class="tok-type">VirtioReply</span> {
+    <span class="tok-keyword">if</span> disk.fault != <span class="tok-number">0</span> { <span class="tok-keyword">return</span> native.<a class="code-ref" href="module-native.html#native.virtio_exit" title="Request an exit status from 0 through 127."><span class="tok-method">virtio_exit</span></a>(<span class="tok-number">60</span>+disk.fault); }
+    <span class="tok-keyword">if</span> disk.opened { <span class="tok-keyword">return</span> native.<a class="code-ref" href="module-native.html#native.virtio_read" title="Ask the transport for one absolute 512-byte sector."><span class="tok-method">virtio_read</span></a>(<span class="tok-number">0</span>); }
+    <span class="tok-keyword">if</span> native.<a class="code-ref" href="module-native.html#native.u16" title="Read an unsigned 16-bit value in host order and widen it to int."><span class="tok-method">u16</span></a>(sector,<span class="tok-number">510</span>) != <span class="tok-number">0xaa55</span> { <span class="tok-keyword">return</span> native.<a class="code-ref" href="module-native.html#native.virtio_exit" title="Request an exit status from 0 through 127." tabindex="-1"><span class="tok-method">virtio_exit</span></a>(<span class="tok-number">1</span>); }
+    native.<a class="code-ref" href="module-native.html#native.virtio_exit" title="Request an exit status from 0 through 127." tabindex="-1"><span class="tok-method">virtio_exit</span></a>(<span class="tok-number">0</span>)
+}
+</code></pre>
+<p>At discovery, read <a href="module-disk.html#disk.sectors"><code>disk.sectors</code></a> and <code>disk.entries</code>. Return <a href="module-native.html#native.virtio_read"><code>native.virtio_read(lba)</code></a> to request one absolute 512-byte sector. A successful response carries <code>disk.lba</code> and a borrowed sector. Consume or copy it before returning. An empty window accompanies discovery and every error. Return <a href="module-native.html#native.virtio_exit"><code>native.virtio_exit(code)</code></a> after an error or when the job is complete. Exit codes are 0 through 127. Invalid requests stop with code 121. In emulator mode the loader writes <code>V</code> to the debug console when entering the transport.</p>
+<p>This driver targets a trusted x86-64 QEMU guest after firmware exit. It uses the first matching transitional PCI block function on bus zero, an assigned I/O BAR, queue zero with 4 through 1,024 entries and polling without MSI-X. It assumes coherent identity-mapped memory. It never requests a disk write. It adds 72 KiB above the requested kernel stack for the live queue and a private snapshot. Keep <code>--serial</code>, <code>--ata</code>, timer, input, interrupt and exception callbacks in separate images. The driver accepts <code>--pci</code>, <code>--acpi</code> and <code>--paging</code>.</p>
+<p>See <a href="module-native.html#topic-read-a-virtio-block-queue">split queue operations</a> for the standalone API and <a href="module-uefi.html#topic-link-a-virtio-disk-entry">the object ABI</a> for the eight stack arguments.</p>
+<h2 id="read-a-second-disk">Read a second disk</h2>
+<p><a href="sources/examples/os/disk_survey.rv.html">Disk Survey</a> boots from a virtual EFI disk and reads a separate ATA drive <strong>after firmware exit</strong>. The two disks have different roles. Changing the data disk needs no rebuild. Use the 64 KiB <a href="kernels.html#read-a-fat-volume-after-boot">sample volume</a> for a first run.</p>
+<pre><code tabindex="0" class="language-sh">make compiler-os
+build/rustv1 run examples/os/cabinet_data.rv -- build/survey.fat
+build/rustv-os --ata --paging --stack 65536 examples/os/disk_survey.rv -o build/disk_survey.img
+qemu-system-x86_64 -nodefaults -machine q35,accel=tcg -cpu max -m 256M \
+  -nic none -no-reboot -vga std -display gtk -serial none \
+  -drive if=pflash,format=raw,unit=0,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
+  -drive if=pflash,format=raw,unit=1,snapshot=on,file=/usr/share/OVMF/OVMF_VARS_4M.fd \
+  -drive if=virtio,format=raw,readonly=on,file=build/disk_survey.img \
+  -device isa-ide,id=channel \
+  -drive if=none,format=raw,snapshot=on,id=unit,file=build/survey.fat \
+  -device ide-hd,drive=unit,bus=channel.0,unit=0
+</code></pre>
+<p><img src="../assets/disk-survey.png" alt="Disk Survey showing a 128-sector ATA disk, a chart of nonzero byte counts and two checksums" /></p>
+<p>The kernel samples up to 128 sectors evenly, including the first and last. The graph shows how many bytes in each sample are nonzero. The checksums cover the concatenated samples, which include the whole disk only for disks of at most 128 sectors. Supply <code>--resource sums.bin</code> to compare against an expected CRC-32 and Adler-32, each four bytes little-endian in that order. Status 69 means a mismatch. Omit the resource for a visual inspection.</p>
+<h3 id="write-a-disk-callback">Write a disk callback</h3>
+<pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-keyword">use</span> native;
+
+<span class="tok-keyword">fn</span> <span class="tok-method">kernel</span>(native.<span class="tok-type">Buffer</span> video, native.<span class="tok-type">View</span> boot, native.<span class="tok-type">Buffer</span> work,
+    native.<span class="tok-type">AtaEvent</span> event, native.<span class="tok-type">View</span> sector) -&gt; native.<span class="tok-type">AtaReply</span> {
+    <span class="tok-keyword">if</span> event.fault != <span class="tok-number">0</span> { <span class="tok-keyword">return</span> native.<a class="code-ref" href="module-native.html#native.ata_exit" title="Request a stop with status 0 through 127."><span class="tok-method">ata_exit</span></a>(<span class="tok-number">60</span> + event.fault); }
+    <span class="tok-keyword">let</span> <a class="code-ref" href="module-core.html#some" title="Wrap a value as the present case of an option."><span class="tok-method">some</span></a>(drive) = event.drive <span class="tok-keyword">else</span> { <span class="tok-keyword">return</span> native.<a class="code-ref" href="module-native.html#native.ata_exit" title="Request a stop with status 0 through 127." tabindex="-1"><span class="tok-method">ata_exit</span></a>(<span class="tok-number">65</span>); };
+    <span class="tok-keyword">if</span> event.opened { <span class="tok-keyword">return</span> native.<a class="code-ref" href="module-native.html#native.ata_read" title="Ask for one sector at a zero-based absolute LBA."><span class="tok-method">ata_read</span></a>(drive.sectors - <span class="tok-number">1</span>); }
+    <span class="tok-keyword">if</span> !native.<a class="code-ref" href="module-native.html#native.put_u32" title="Store the low 32 bits in four bytes using host order."><span class="tok-method">put_u32</span></a>(work,<span class="tok-number">0</span>,native.<a class="code-ref" href="module-native.html#native.crc32" title="Compute the IEEE CRC-32 used by gzip."><span class="tok-method">crc32</span></a>(sector)) { <span class="tok-keyword">return</span> native.<a class="code-ref" href="module-native.html#native.ata_exit" title="Request a stop with status 0 through 127." tabindex="-1"><span class="tok-method">ata_exit</span></a>(<span class="tok-number">66</span>); }
+    native.<a class="code-ref" href="module-native.html#native.ata_exit" title="Request a stop with status 0 through 127." tabindex="-1"><span class="tok-method">ata_exit</span></a>(<span class="tok-number">0</span>)
+}
+</code></pre>
+<p>Build the source with <code>rustv-os --ata</code>. After optional page setup, the adapter sends IDENTIFY DEVICE and calls <code>kernel</code> with <code>opened</code> set. Check <code>fault</code> first. The first successful call provides the identification bytes. Subsequent calls provide the 512 bytes at the requested LBA. Each return asks for a single read or stops with a status between 0 and 127. The source command checks the signature. It rejects precompiled inputs. Adding <code>--serial</code> selects the <a href="kernels.html#write-a-combined-callback">combined callback</a>. You may combine <code>--ata</code> with <code>--acpi</code>, <code>--pci</code> and <code>--paging</code>.</p>
+<p>Keep persistent data in <code>work</code>. The incoming view lasts for one call. A failed transfer supplies an empty view. No further reads are allowed after failure. See <a href="module-native.html#topic-handle-an-ata-transfer">event fields and codes</a>. The adapter reserves 1,056 bytes of stack in addition to the kernel's own stack usage. Use <a href="module-native.html#topic-plan-a-byte-range-on-a-block-device">block ranges</a> to combine partial sectors. An out-of-range request or invalid reply stops the wrapper with 121. Under <code>--emulator</code> the adapter adds <code>D</code> to the trace after <code>K</code>.</p>
+<p>This experimental adapter targets the QEMU primary ATA master on ports <code>0x1f0</code> through <code>0x1f7</code> and <code>0x3f6</code>. It uses programmed I/O, supports LBA28 and LBA48, and requires 512-byte logical sectors. Each polling phase has a limit of 1,048,576 status checks. The limit counts polls, so it gives no wall-clock guarantee. The adapter issues no disk writes. AHCI, NVMe, secondary drives, interrupts and physical hardware are outside the tested configuration.</p>
+<p>For the device protocol see the <a href="https://crs.s3lab.io/cs4348/2024/fall/_static/read/hardware/ATA8-ACS.pdf" rel="noreferrer">ATA8-ACS working draft</a> and <a href="https://wiki.osdev.org/ATA_PIO_Mode" rel="noreferrer">ATA PIO register guide</a>. For the raw entry convention see <a href="module-uefi.html#topic-select-a-disk-entry">uefi.with_ata</a>.</p>
+<h2 id="find-partitions-on-a-disk">Find partitions on a disk</h2>
+<p>The <a href="sources/examples/os/volumes.rv.html">partition map</a> asks for metadata sectors after firmware exit. The work buffer holds both GPT headers and partition tables. Disk contents stay on the data drive. For a 128-slot disk with 512-byte sectors and 128-byte entries, reading both copies takes 67 sector reads and 34,080 bytes of GPT workspace. The display needs another 108 bytes for a name.</p>
+<pre><code tabindex="0" class="language-sh">make compiler-os
+build/rustv1 run examples/os/volume_data.rv -- build/volumes.raw
+build/rustv-os --ata --paging --stack 65536 examples/os/volumes.rv -o build/volumes.img
+</code></pre>
+<p>Use the <a href="kernels.html#read-a-second-disk">second-disk QEMU command</a>. Set the virtio boot file to <code>build/volumes.img</code> and the IDE data file to <code>build/volumes.raw</code>. The <a href="sources/examples/os/volume_data.rv.html">data generator</a> creates four small FAT12 volumes on a 512 KiB disk. Keep the two disks separate. The sample's EFI system partition holds a text file and has no boot program.</p>
+<p><img src="../assets/partition-map.png" alt="Four occupied GPT slots, their locations and the status of both GPT copies and the protective MBR" /></p>
+<p>The bar spans the disk. Colors match rows in slot order and dark gaps represent space outside partitions. The table lists the first nine occupied slots. ESP means EFI system partition. The small font displays up to 16 characters per name and uses a question mark outside printable ASCII.</p>
+<p>Start a <a href="module-native.html#topic-read-gpt-sectors-on-demand">GPT scan</a> on the opening ATA event. Each subsequent event supplies one whole sector. Reserve the same workspace between calls. On completion, read <a href="module-native.html#topic-use-a-gpt-partition">partition entries</a> and use <a href="module-native.html#native.gpt_lba"><code>native.gpt_lba</code></a> to translate addresses. A partition's slot number need not be consecutive with its neighbors.</p>
+<p>The sample stops with status 0 on a clean disk, 2 when reading from the backup, 3 when only the primary is usable and 4 when both tables are valid but the protective MBR is missing or invalid. A reader fault returns 70 plus its code. Two inconsistent valid tables give status 75. No recovery path writes to the disk.</p>
+<h2 id="open-a-file-on-a-second-disk">Open a file on a second disk</h2>
+<p><a href="sources/examples/os/disk_file.rv.html">File Reader</a> boots from virtio and reads a file from a separate IDE disk. With the sample below, it opens GPT slot 5, finds <code>Current/Harbor winds.txt</code>, and displays the first page. The file stays on the data disk. Only a 512-byte preview and the running CRC-32 are kept.</p>
+<pre><code tabindex="0" class="language-sh">make compiler-os
+build/rustv1 run examples/os/volume_data.rv -- build/volumes.raw
+build/rustv-os --ata --paging --stack 65536 --workspace 36864 \
+  examples/os/disk_file.rv -o build/disk_file.img
+</code></pre>
+<p>Use the <a href="kernels.html#read-a-second-disk">second-disk QEMU command</a> with <code>build/disk_file.img</code> for virtio and <code>build/volumes.raw</code> for IDE. Expect 116 bytes and CRC-32 <code>167764F8</code>.</p>
+<p><img src="../assets/disk-file.png" alt="File Reader showing the GPT slot, long name, wind readings, number of reads and CRC-32" /></p>
+<p>To view a different file, package its path and a decimal GPT slot as small text files. The path uses forward slashes. Omit <code>slot</code> when the IDE disk itself is a FAT volume. A trailing CR or LF in the request is ignored.</p>
+<pre><code tabindex="0" class="language-sh">printf '2\n' &gt; build/slot.txt
+printf 'Logs/Station 01.csv\n' &gt; build/path.txt
+build/rustv-os --ata --paging --stack 65536 --workspace 36864 \
+  --file slot=build/slot.txt --file path=build/path.txt \
+  examples/os/disk_file.rv -o build/station.img
+</code></pre>
+<p>The first 544 bytes hold counters and preview data. The rest holds <a href="kernels.html#find-partitions-on-a-disk">GPT state</a> until the kernel copies the selected bounds. Then the <a href="module-native.html#topic-stream-a-fat-file-from-disk">FAT stream</a> reuses the same buffer. A raw FAT volume with 512-byte sectors needs just 3,552 bytes plus the path for this viewer. The firmware handoff, stack, input sector and framebuffer are separate.</p>
+<p>In a custom callback, pass the partition start LBA and sector count to <a href="module-native.html#native.fat_stream_begin"><code>native.fat_stream_begin</code></a>. Each request already contains an absolute LBA. On the next ATA event pass <code>event.lba</code> and the borrowed sector to <a href="module-native.html#native.fat_stream_feed"><code>native.fat_stream_feed</code></a>. Consume a nonempty chunk before checking for completion or scheduling another read. Never retain the sector between callbacks. Use a stable disk throughout the operation.</p>
+<p>A successful read returns status zero. GPT lookup of an empty slot gives 77. A FAT error gives 80 plus the <a href="module-native.html#topic-stream-a-fat-file-from-disk">fault code</a>, including 86 for a missing file. For headless checks, <code>--file check=PATH</code> can supply two little-endian 32-bit integers, first the expected size and then the expected CRC-32. A mismatch returns 91. The check covers every byte, including bytes beyond the preview.</p>
+<h2 id="browse-a-disk-over-serial">Browse a disk over serial</h2>
+<p><a href="sources/examples/os/browser.rv.html">Disk Browser</a> accepts commands on COM1 and reads a second disk after firmware exit. It needs neither a display nor a heap. Keep the <a href="sources/examples/os/browser.rvp.html">packed state declaration</a> next to the source. The compiler generates checked readers and writers for its fields.</p>
+<pre><code tabindex="0" class="language-sh">make compiler-os
+build/rustv1 run examples/os/volume_data.rv -- build/volumes.raw
+build/rustv-os --serial --ata --paging --workspace 40960 --stack 65536 \
+  examples/os/browser.rv examples/os/browser.rvp -o build/browser.img
+qemu-system-x86_64 -nodefaults -machine q35,accel=tcg -cpu max -m 256M \
+  -nic none -no-reboot -display none -serial stdio -monitor none \
+  -drive if=pflash,format=raw,unit=0,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
+  -drive if=pflash,format=raw,unit=1,snapshot=on,file=/usr/share/OVMF/OVMF_VARS_4M.fd \
+  -drive if=virtio,format=raw,readonly=on,file=build/browser.img \
+  -device isa-ide,id=channel \
+  -drive if=none,format=raw,snapshot=on,id=unit,file=build/volumes.raw \
+  -device ide-hd,drive=unit,bus=channel.0,unit=0
+</code></pre>
+<p>Wait for <code>disk&gt; </code> after each command. The first selection spans the entire disk. Try the following commands on the sample image.</p>
+<pre><code tabindex="0" class="language-text">map
+use 5
+ls
+ls Current
+stat Current/Harbor winds.txt
+read 35 26 Current/Harbor winds.txt
+crc Current/Harbor winds.txt
+use 2
+ls Logs
+cat Logs/Station 01.csv
+quit
+</code></pre>
+<p><code>ls</code> and <code>ls /</code> list the selected root. <code>ls DIR</code> shows names with a file size in bytes or <code>&lt;DIR&gt;</code>. A short alias in brackets is an alternative spelling. For example, <code>stat Current/HARBOR~2.TXT</code> opens the same file as <code>stat Current/Harbor winds.txt</code>. The kernel <a href="module-native.html#topic-list-a-fat-directory-from-disk">walks the directory</a> one sector at a time and can pause between names to flush the serial buffer.</p>
+<p>The 26-byte read gives <code>North channel    8.4 knots</code>. CRC-32 for the whole file is <code>167764f8</code>. <code>use 0</code> returns to the raw disk. A failed lookup preserves the previous selection. <code>info</code> includes the number of sector reads. <code>cat</code> streams the entire file. For large files start with <code>stat</code> and use <code>read OFFSET COUNT PATH</code> to limit output. The browser escapes binary data and accepts spaces in paths without quotes. A missing disk leaves the console available. In a normal image <code>quit</code> stops the kernel. Close QEMU from the host, or use <a href="kernels.html#run-in-qemu">emulator mode</a> for an automated exit.</p>
+<h3 id="select-a-primary-mbr-partition">Select a primary MBR partition</h3>
+<p>For a disk with a <a href="module-native.html#topic-inspect-primary-mbr-slots">master boot record</a>, use <code>mbr</code> to show the original slot numbers, starting sectors, lengths, hexadecimal types and active flags. <code>use mbr SLOT</code> selects a primary partition. The command validates the entire table before changing the selection. It skips empty slots and refuses extended partition containers and protective entries. Use <code>map</code> on a GPT disk.</p>
+<p>To try both volumes in the <a href="kernels.html#describe-a-partition-table">two-partition sample</a>, build <code>legacy.raw</code> as shown there. In the QEMU command change <code>file=build/volumes.raw</code> to <code>file=build/legacy.raw</code>. Use the same browser boot disk.</p>
+<pre><code tabindex="0" class="language-text">mbr
+use mbr 1
+ls Records
+cat Records/Levels.csv
+use mbr 3
+info
+use mbr 4
+cat Read me.txt
+crc Read me.txt
+use 0
+quit
+</code></pre>
+<p>After the empty slot 3, <code>info</code> still shows slot 1. The file in slot 4 has CRC-32 <code>173730c5</code>. Both <code>use 0</code> and a fresh boot start with the whole disk.</p>
+<h3 id="write-a-combined-callback">Write a combined callback</h3>
+<p>Selecting both flags requires a source kernel with this signature.</p>
+<pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-keyword">use</span> native;
+
+<span class="tok-keyword">fn</span> <span class="tok-method">kernel</span>(native.<span class="tok-type">Buffer</span> video, native.<span class="tok-type">View</span> boot, native.<span class="tok-type">Buffer</span> work,
+    native.<span class="tok-type">IoEvent</span> event, native.<span class="tok-type">View</span> sector, native.<span class="tok-type">Buffer</span> out) -&gt; native.<span class="tok-type">IoReply</span> {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> w = native.<a class="code-ref" href="module-native.html#native.writer" title="Create a cursor at offset zero."><span class="tok-method">writer</span></a>();
+    <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <a class="code-ref" href="module-core.html#some" title="Wrap a value as the present case of an option."><span class="tok-method">some</span></a>(disk) = event.disk {
+        <span class="tok-keyword">if</span> disk.fault != <span class="tok-number">0</span> {
+            w = native.<a class="code-ref" href="module-native.html#native.write_bytes" title="Append a complete view."><span class="tok-method">write_bytes</span></a>(out,w,b<span class="tok-string">&quot;No disk data\r\n&quot;</span>);
+        } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> disk.opened {
+            <span class="tok-keyword">return</span> native.<a class="code-ref" href="module-native.html#native.io_read" title="Transmit the writer&#39;s bytes, then request one absolute LBA."><span class="tok-method">io_read</span></a>(w,<span class="tok-number">0</span>);
+        } <span class="tok-keyword">else</span> {
+            w = native.<a class="code-ref" href="module-native.html#native.write_number" title="Write an unsigned integer in base 2 through 36 with lowercase digits."><span class="tok-method">write_number</span></a>(out,w,native.<a class="code-ref" href="module-native.html#native.crc32" title="Compute the IEEE CRC-32 used by gzip."><span class="tok-method">crc32</span></a>(sector),<span class="tok-number">16</span>,<span class="tok-number">8</span>);
+            w = native.<a class="code-ref" href="module-native.html#native.write_bytes" title="Append a complete view." tabindex="-1"><span class="tok-method">write_bytes</span></a>(out,w,b<span class="tok-string">&quot;\r\n&quot;</span>);
+        }
+        <span class="tok-keyword">return</span> native.<a class="code-ref" href="module-native.html#native.io_serial" title="Use a native.SerialReply to transmit a message and wait for a byte, request another callback for more output or stop."><span class="tok-method">io_serial</span></a>(native.<a class="code-ref" href="module-native.html#native.serial_wait" title="Send the written prefix and wait for input."><span class="tok-method">serial_wait</span></a>(w));
+    }
+    <span class="tok-keyword">return</span> native.<a class="code-ref" href="module-native.html#native.io_serial" title="Use a native.SerialReply to transmit a message and wait for a byte, request another callback for more output or stop." tabindex="-1"><span class="tok-method">io_serial</span></a>(native.<a class="code-ref" href="module-native.html#native.serial_exit" title="Send the final prefix, drain transmission and stop with a status between 0 and 127."><span class="tok-method">serial_exit</span></a>(w,<span class="tok-number">0</span>));
+}
+</code></pre>
+<p>Return a <a href="module-native.html#topic-handle-serial-input-and-disk-reads-together">device action</a> to select the next operation. An initial disk event follows COM1 setup. The kernel may request one sector at a time. A read completes or faults before the next callback. The loader drains outgoing serial bytes before dispatching an action. Wait for the prompt before sending another command because serial input is polled and long transfers can fill the hardware FIFO.</p>
+<p>The adapter uses 5,200 bytes of the configured stack for arguments, sector storage and output. Work persists. In this example, a 40-byte record stores the volume bounds, selection, progress and checksum. The line editor and GPT name buffer fit before byte 1,280. All remaining bytes are available to the GPT and FAT readers. The combined loader adds one executable page before object code. At the object level use <a href="module-uefi.html#topic-link-a-combined-console-and-disk-entry">uefi.link_io</a> to account for this page during relocation.</p>
+<h2 id="write-a-kernel">Write a kernel</h2>
+<p>For an ordinary one-shot entry, define <code>kernel</code> with these three parameters, in order. The names are up to you. Every file that uses borrowed buffers needs <code>use native;</code>. This example fills the display with gray when one is available and returns a status.</p>
+<pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-keyword">use</span> native;
+
+<span class="tok-keyword">fn</span> <span class="tok-method">kernel</span>(native.<span class="tok-type">Buffer</span> screen, native.<span class="tok-type">View</span> boot, native.<span class="tok-type">Buffer</span> work) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">let</span> <a class="code-ref" href="module-core.html#some" title="Wrap a value as the present case of an option."><span class="tok-method">some</span></a>(info) = native.<a class="code-ref" href="module-native.html#native.boot_info" title="Validate a little-endian version 1 boot header, visible display extent, payload and map ranges, workspace and stack sizes."><span class="tok-method">boot_info</span></a>(boot) <span class="tok-keyword">else</span> { <span class="tok-keyword">return</span> <span class="tok-number">1</span>; };
+    <span class="tok-keyword">if</span> native.<a class="code-ref" href="module-native.html#native.capacity" title="Return the writable byte count of a buffer."><span class="tok-method">capacity</span></a>(work) != info.workspace_size { <span class="tok-keyword">return</span> <span class="tok-number">2</span>; }
+    <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <a class="code-ref" href="module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(s) = native.<a class="code-ref" href="module-native.html#native.boot_surface" title="Read geometry and format from a checked boot record."><span class="tok-method">boot_surface</span></a>(boot) {
+        <span class="tok-keyword">if</span> !native.<a class="code-ref" href="module-native.html#native.surface_fill" title="Fill a visible rectangle."><span class="tok-method">surface_fill</span></a>(screen, s, <span class="tok-number">0</span>, <span class="tok-number">0</span>, s.width, s.height, <span class="tok-number">0x292929</span>) { <span class="tok-keyword">return</span> <span class="tok-number">3</span>; }
+    }
+    <span class="tok-keyword">return</span> <span class="tok-number">0</span>;
+}
+</code></pre>
+<p>Pass one or more <code>.rv</code> paths to <code>rustv-os</code>. It adds a typed RustV adapter, invokes <a href="native.html#build-and-runtime"><code>build-lib</code></a> and links the resulting archive in memory. The compiler checks argument and return types. Use integers, fixed-width values, copy records, loops, <a href="module-native.html">native byte windows</a> and allocation-free math. The compiler still uses its existing Rust backend. There is no hosted process, global heap, console or filesystem in this environment. An arithmetic panic stops the kernel.</p>
+<p>For RustV source files, <code>--entry NAME</code> selects the function to call in place of <code>kernel</code>. The compiler checks its parameters and return type for the selected device. Use this to share a filesystem or renderer between two drivers, as in <a href="kernels.html#read-a-virtio-disk">the VirtIO example</a>.</p>
+<p>To link an existing archive instead, export <code>kernel</code> with <code>export fn</code>, build it with <code>rustv1 build-lib kernel.rv -o kernel.a</code>, then run <code>rustv-os kernel.a -o BOOTX64.EFI</code>. A single ELF object also works. The default symbol is <code>rv_kernel</code>. Use <code>--entry NAME</code> for a different external name. This path requires a trusted object with the exact AMD64 System V calling convention and signature. See <a href="module-uefi.html#topic-prepare-an-image-in-memory">linker limits</a>.</p>
+<h2 id="understand-the-handoff">Understand the handoff</h2>
+<p>The adapter reads the <a href="https://uefi.org/specs/UEFI/2.11/04_EFI_System_Table.html" rel="noreferrer">EFI system table</a>, requests the current <a href="https://uefi.org/specs/UEFI/2.11/12_Protocols_Console_Support.html" rel="noreferrer">graphics mode</a>, and records the ACPI table address if available. It calls <a href="https://uefi.org/specs/UEFI/2.11/07_Services_Boot_Services.html" rel="noreferrer">GetMemoryMap and ExitBootServices</a> consecutively, retrying up to three times when the map key changes. It clears the direction flag, disables maskable interrupts and switches to a dedicated stack. Returning from the kernel halts. Add <a href="kernels.html#stop-on-a-kernel-fault"><code>--faults</code></a> for a terminal exception handler. There is no scheduler.</p>
+<p>The first parameter is a writable view of <code>pitch × height</code> pixels, with four bytes per pixel. Use pitch when moving between rows. A machine without a supported direct display gets an empty buffer. The third parameter is a separate zeroed workspace. The image remains live and contains code, globals, resource, map, workspace and stack.</p>
+<p>The second parameter starts with a 160-byte header. All fields use little-endian byte order. Addresses are numeric values. Read through the supplied windows and keep their lifetimes within the kernel call.</p>
+<div class="table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Byte offset</th>
+<th>Width</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>0</td>
+<td>8</td>
+<td>ASCII <code>RUSTVOS1</code></td>
+</tr>
+<tr>
+<td>8, 12</td>
+<td>4 each</td>
+<td>Version 1 and header length</td>
+</tr>
+<tr>
+<td>16, 24</td>
+<td>8 each</td>
+<td>Framebuffer address and exposed byte length</td>
+</tr>
+<tr>
+<td>32, 36, 40</td>
+<td>4 each</td>
+<td>Width, height and pitch in pixels</td>
+</tr>
+<tr>
+<td>44</td>
+<td>4</td>
+<td>Bytes in memory are RGBX (0), BGRX (1) or no direct display (255)</td>
+</tr>
+<tr>
+<td>48, 56</td>
+<td>8 each</td>
+<td>Memory map byte offset within this view and byte length</td>
+</tr>
+<tr>
+<td>64, 72</td>
+<td>8, 4</td>
+<td>Descriptor stride and version</td>
+</tr>
+<tr>
+<td>80</td>
+<td>8</td>
+<td>Last map key, for diagnostics only</td>
+</tr>
+<tr>
+<td>88, 96</td>
+<td>8 each</td>
+<td>Relocated image base and in-memory image size</td>
+</tr>
+<tr>
+<td>104, 112</td>
+<td>8 each</td>
+<td>Workspace address and byte length</td>
+</tr>
+<tr>
+<td>120</td>
+<td>8</td>
+<td>ACPI root pointer address, or zero</td>
+</tr>
+<tr>
+<td>128</td>
+<td>8</td>
+<td>Kernel stack size in bytes</td>
+</tr>
+<tr>
+<td>136, 144</td>
+<td>8 each</td>
+<td>Resource offset within this view and length</td>
+</tr>
+<tr>
+<td>152</td>
+<td>8</td>
+<td>System table address at entry</td>
+</tr>
+</tbody>
+</table></div>
+<p>Use <a href="module-native.html#topic-inspect-a-boot-record"><code>native.boot_info</code></a> to read this header. Iterate from zero up to <code>info.region_count</code> with <a href="module-native.html#native.boot_region"><code>native.boot_region(boot, i)</code></a>. For custom decoders, <a href="module-native.html#native.boot_map"><code>native.boot_map</code></a> exposes the full array with the reported stride. Each descriptor starts with a four-byte kind at 0. Its physical address, virtual address, 4 KiB page count and attributes are eight-byte fields at 8, 16, 24 and 32. The example counts conventional pages (kind 7) without the runtime or special-purpose flags.</p>
+<h2 id="capture-firmware-tables">Capture firmware tables</h2>
+<p>Add <code>--acpi</code> when building a RustV source kernel. The boot report replaces its status line with the number of enabled processors, I/O APICs and PCIe configuration windows if the interrupt table is available. Use <a href="kernels.html#run-in-qemu">Run in QEMU</a> with <code>-smp 4</code> to reproduce this four-processor example.</p>
+<pre><code tabindex="0" class="language-sh">printf 'FIRMWARE TABLES AND BOOT FILES LOADED' &gt; build/message.txt
+build/rustv-os --acpi --paging --checksum --file boot/message.txt=build/message.txt examples/os/boot_card.rv -o build/boot.img
+</code></pre>
+<p><img src="../assets/boot-tables.png" alt="A boot report with four enabled processors, one I/O APIC, one PCIe window and a message from a named boot file" /></p>
+<p>After leaving boot services, the adapter copies selected tables under the existing firmware translations. The optional page setup happens next. The snapshot occupies 512 KiB of image memory between the resource and the memory map. The image reserves this space as zero-filled memory so the reservation adds no payload bytes to the file. The collector itself adds code. The workspace and kernel signature stay the same.</p>
+<p>Use <a href="module-native.html#topic-inspect-a-firmware-snapshot"><code>native.boot_tables</code></a> to check availability. Look up <code>b&quot;APIC&quot;</code> for <a href="module-native.html#topic-read-interrupt-controllers">interrupt topology</a> and <code>b&quot;MCFG&quot;</code> for <a href="module-native.html#topic-locate-a-pcie-configuration-register">PCIe windows</a>. Read the copies even when paging is off. The addresses in the tables are physical numbers. Counting an enabled processor does not start it.</p>
+<p>The collector requires the RSDP, directory and each requested table to fit in individual ACPI reclaimable or ACPI NVS descriptors. It assumes the firmware identity mappings used by OVMF and accepts at most 256 directory entries. It skips duplicate physical addresses and child tables that do not fit, have bad checksums or fall outside permitted regions. The selected signatures are <code>APIC</code>, <code>MCFG</code>, <code>FACP</code> and <code>HPET</code>. A missing or unusable root leaves the snapshot unavailable. Design a fallback for a missing table. The boot report continues with the memory map.</p>
+<h2 id="collect-pci-devices">Collect PCI devices</h2>
+<p>Build with <code>--pci</code> to include PCI function addresses and configuration snapshots. For a boot report with CPU and device counts, combine this option with <code>--acpi</code>. The options work independently.</p>
+<pre><code tabindex="0" class="language-sh">printf 'DEVICE INVENTORY AND FIRMWARE TABLES LOADED' &gt; build/message.txt
+build/rustv-os --pci --acpi --paging --checksum --file boot/message.txt=build/message.txt examples/os/boot_card.rv -o build/devices.img
+</code></pre>
+<p><img src="../assets/boot-pci.png" alt="Boot report for nine PCI functions, two storage controllers, four MSI-X capabilities and four processors" /></p>
+<p>Use the <a href="kernels.html#run-in-qemu">QEMU command above</a> with the new image. For the configuration in the picture, add the following options and set the virtual CPU count to four.</p>
+<pre><code tabindex="0" class="language-sh">-smp 4 \
+-device pcie-root-port,id=branch,chassis=1,addr=0x09 \
+-device virtio-balloon-pci,bus=branch,disable-legacy=on \
+-device qemu-xhci,id=xhci,addr=0x08
+</code></pre>
+<p>Before the final memory map the boot adapter asks for <a href="https://uefi.org/specs/UEFI/2.10/14_Protocols_PCI_Bus_Support.html" rel="noreferrer">UEFI PCI I/O handles</a>. For each handle, it requests the location and 256 conventional configuration bytes. It reserves 19 pages in memory before the optional ACPI area or memory map and leaves the boot header and resource unchanged. The loader issues no configuration writes.</p>
+<p>In a kernel, call <a href="module-native.html#topic-inspect-a-pci-inventory"><code>native.pci_inventory</code></a> first. Missing firmware support, more than 256 handles or an invalid inventory can leave the result unavailable. A failed individual read reduces <code>count</code> below <code>handles</code>. Even a complete capture covers only the functions firmware exposed through that protocol.</p>
+<ol>
+<li>For each index below <code>count</code>, get the segment, bus, device and function with <a href="module-native.html#native.pci_location"><code>native.pci_location</code></a>. Pass the bytes from <a href="module-native.html#native.pci_config"><code>native.pci_config</code></a> to <a href="module-native.html#native.pci_header"><code>native.pci_header</code></a>.</li>
+<li>Look up the class code and identify compatible devices by vendor and device ID. Use <a href="module-native.html#topic-read-pci-resources"><code>native.pci_bar</code></a> to inspect resource slots. A 64-bit memory BAR occupies two slots. Obtain the size separately before calculating register addresses.</li>
+<li>Inspect <a href="module-native.html#topic-walk-pci-capabilities">PCI capabilities</a> and <a href="module-native.html#topic-decode-interrupt-capabilities">interrupt tables</a>. The boot snapshot covers the conventional list. Extended capabilities require a separate view with up to 4 KiB of configuration space. MSI-X vector and pending tables live outside configuration space.</li>
+</ol>
+<p>The snapshot is for discovery. Device registers can change after boot. The API does not map device pages, claim resources, start DMA or enable interrupts.</p>
+<h2 id="print-a-boot-log">Print a boot log</h2>
+<p>The <a href="module-native.html#topic-write-to-a-framebuffer-console">framebuffer console</a> works before a heap or a filesystem is available. Keep its returned state across calls. The state holds no framebuffer pointer, so each write takes the buffer explicitly.</p>
+<pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-keyword">use</span> native;
+
+<span class="tok-keyword">fn</span> <span class="tok-method">kernel</span>(native.<span class="tok-type">Buffer</span> video, native.<span class="tok-type">View</span> boot, native.<span class="tok-type">Buffer</span> work) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">let</span> <a class="code-ref" href="module-core.html#some" title="Wrap a value as the present case of an option."><span class="tok-method">some</span></a>(screen) = native.<a class="code-ref" href="module-native.html#native.boot_surface" title="Read geometry and format from a checked boot record."><span class="tok-method">boot_surface</span></a>(boot) <span class="tok-keyword">else</span> { <span class="tok-keyword">return</span> <span class="tok-number">1</span>; };
+    <span class="tok-keyword">let</span> <a class="code-ref" href="module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(start) = native.<a class="code-ref" href="module-native.html#native.console" title="Create a console over a pixel rectangle at x and y with the given width, height and positive integer scale."><span class="tok-method">console</span></a>(screen, <span class="tok-number">0</span>, <span class="tok-number">0</span>, screen.width, screen.height, <span class="tok-number">2</span>) <span class="tok-keyword">else</span> { <span class="tok-keyword">return</span> <span class="tok-number">2</span>; };
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> c = native.<a class="code-ref" href="module-native.html#native.console_clear" title="Paint the cell area with the current background, return to the top left and discard any unfinished UTF-8 sequence."><span class="tok-method">console_clear</span></a>(video, start);
+    c = native.<a class="code-ref" href="module-native.html#native.console_write" title="Write UTF-8 from a separate byte view."><span class="tok-method">console_write</span></a>(video, c, b<span class="tok-string">&quot;Workspace bytes  &quot;</span>);
+    c = native.<a class="code-ref" href="module-native.html#native.console_number" title="Print an unsigned integer in base 2 through 36 with uppercase digits."><span class="tok-method">console_number</span></a>(video, c, native.<a class="code-ref" href="module-native.html#native.capacity" title="Return the writable byte count of a buffer."><span class="tok-method">capacity</span></a>(work), <span class="tok-number">10</span>, <span class="tok-number">0</span>);
+    c = native.<a class="code-ref" href="module-native.html#native.console_write" title="Write UTF-8 from a separate byte view." tabindex="-1"><span class="tok-method">console_write</span></a>(video, c, b<span class="tok-string">&quot;\n&quot;</span>);
+    <span class="tok-keyword">if</span> c.failed { <span class="tok-keyword">return</span> <span class="tok-number">3</span>; }
+    <span class="tok-keyword">return</span> <span class="tok-number">0</span>;
+}
+</code></pre>
+<p>The <a href="sources/examples/os/inventory.rv.html">inventory kernel</a> adds device addresses, processor counts and interrupt capabilities from the firmware snapshot. Build the disk and follow <a href="kernels.html#run-in-qemu">Run in QEMU</a> with <code>build/inventory.img</code>.</p>
+<pre><code tabindex="0" class="language-sh">make compiler-os
+build/rustv-os --pci --acpi --paging --stack 65536 examples/os/inventory.rv -o build/inventory.img
+</code></pre>
+<p>At 800×600 or larger the example shows up to nine PCI functions. Its compact layout fits eight at 640×480. The footer compares the displayed count with the number of firmware handles. The vector column reports MSI-X table size or MSI capacity. It makes no claim about which interrupts are enabled. A missing display returns 33 to the emulator. A drawn inventory returns 32.</p>
+<h2 id="reserve-a-physical-range">Reserve a physical range</h2>
+<p>A <a href="module-native.html#topic-allocate-physical-frames">frame pool</a> uses two bits per 4 KiB page in a private part of the workspace. A pool for the first GiB needs 65,584 bytes. Firmware can list ranges in any order. The importer excludes gaps, nonconventional memory and pages already occupied by the boot image. It rejects overlapping descriptors in this window. Keep the metadata for the lifetime of the pool and never include the same page in two pools.</p>
+<pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-keyword">use</span> native;
+
+<span class="tok-keyword">fn</span> <span class="tok-method">kernel</span>(native.<span class="tok-type">Buffer</span> screen, native.<span class="tok-type">View</span> boot, native.<span class="tok-type">Buffer</span> work) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">let</span> <a class="code-ref" href="module-core.html#some" title="Wrap a value as the present case of an option."><span class="tok-method">some</span></a>(size) = native.<a class="code-ref" href="module-native.html#native.frame_bytes" title="Return the required byte count for one through 67,108,864 pages."><span class="tok-method">frame_bytes</span></a>(<span class="tok-number">262144</span>) <span class="tok-keyword">else</span> { <span class="tok-keyword">return</span> <span class="tok-number">1</span>; };
+    <span class="tok-keyword">let</span> pool = native.<a class="code-ref" href="module-native.html#native.region" title="Borrow a writable window inside a buffer."><span class="tok-method">region</span></a>(work, <span class="tok-number">0</span>, size);
+    <span class="tok-keyword">if</span> !native.<a class="code-ref" href="module-native.html#native.frame_from_boot" title="Import a window from a boot record kept separate from the pool."><span class="tok-method">frame_from_boot</span></a>(pool, <span class="tok-number">0</span>, <span class="tok-number">262144</span>, boot) { <span class="tok-keyword">return</span> <span class="tok-number">2</span>; }
+    <span class="tok-keyword">let</span> <a class="code-ref" href="module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(address) = native.<a class="code-ref" href="module-native.html#native.frame_alloc" title="Allocate a contiguous run with next-fit search and wraparound."><span class="tok-method">frame_alloc</span></a>(pool, <span class="tok-number">512</span>, <span class="tok-number">512</span>) <span class="tok-keyword">else</span> { <span class="tok-keyword">return</span> <span class="tok-number">3</span>; };
+    <span class="tok-keyword">if</span> address % <span class="tok-number">2097152</span> != <span class="tok-number">0</span> { <span class="tok-keyword">return</span> <span class="tok-number">4</span>; }
+    <span class="tok-keyword">if</span> !native.<a class="code-ref" href="module-native.html#native.frame_free" title="Release a whole allocation by its starting address and original page count."><span class="tok-method">frame_free</span></a>(pool, address, <span class="tok-number">512</span>) { <span class="tok-keyword">return</span> <span class="tok-number">5</span>; }
+    <span class="tok-keyword">return</span> <span class="tok-number">0</span>;
+}
+</code></pre>
+<p>A successful allocation marks pages as owned and returns a physical byte address. This does not create a mapping or allow pointer dereferences. Use <a href="module-native.html#native.region"><code>native.region</code></a> for writable subranges of existing buffers. The <a href="sources/tests/programs/kernel/native_memory.rv.html">memory tests</a> exercise the allocator against an independent model and then use the map from the running machine.</p>
+<h2 id="divide-the-workspace">Divide the workspace</h2>
+<p>A small fixed array fits on the kernel stack. Larger data can live in the supplied workspace. Split it into disjoint regions before initializing either allocator. Pass the actual base of the second region so its allocations respect physical alignment. This example uses the first 65,584 bytes for frame metadata and the remaining bytes for a variable-sized buffer.</p>
+<pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-keyword">use</span> native;
+
+<span class="tok-keyword">fn</span> <span class="tok-method">kernel</span>(native.<span class="tok-type">Buffer</span> screen, native.<span class="tok-type">View</span> boot, native.<span class="tok-type">Buffer</span> work) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">let</span> <a class="code-ref" href="module-core.html#some" title="Wrap a value as the present case of an option."><span class="tok-method">some</span></a>(info) = native.<a class="code-ref" href="module-native.html#native.boot_info" title="Validate a little-endian version 1 boot header, visible display extent, payload and map ranges, workspace and stack sizes."><span class="tok-method">boot_info</span></a>(boot) <span class="tok-keyword">else</span> { <span class="tok-keyword">return</span> <span class="tok-number">1</span>; };
+    <span class="tok-keyword">let</span> <a class="code-ref" href="module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(size) = native.<a class="code-ref" href="module-native.html#native.frame_bytes" title="Return the required byte count for one through 67,108,864 pages."><span class="tok-method">frame_bytes</span></a>(<span class="tok-number">262144</span>) <span class="tok-keyword">else</span> { <span class="tok-keyword">return</span> <span class="tok-number">2</span>; };
+    <span class="tok-keyword">if</span> native.<a class="code-ref" href="module-native.html#native.capacity" title="Return the writable byte count of a buffer."><span class="tok-method">capacity</span></a>(work) != info.workspace_size || size &gt; info.workspace_size { <span class="tok-keyword">return</span> <span class="tok-number">3</span>; }
+    <span class="tok-keyword">let</span> frames = native.<a class="code-ref" href="module-native.html#native.region" title="Borrow a writable window inside a buffer."><span class="tok-method">region</span></a>(work, <span class="tok-number">0</span>, size);
+    <span class="tok-keyword">let</span> heap = native.<a class="code-ref" href="module-native.html#native.region" title="Borrow a writable window inside a buffer." tabindex="-1"><span class="tok-method">region</span></a>(work, size, info.workspace_size - size);
+    <span class="tok-keyword">if</span> !native.<a class="code-ref" href="module-native.html#native.frame_from_boot" title="Import a window from a boot record kept separate from the pool."><span class="tok-method">frame_from_boot</span></a>(frames, <span class="tok-number">0</span>, <span class="tok-number">262144</span>, boot) ||
+        !native.<a class="code-ref" href="module-native.html#native.heap_init" title="Initialize a buffer of at least 89 bytes."><span class="tok-method">heap_init</span></a>(heap, info.workspace + size) { <span class="tok-keyword">return</span> <span class="tok-number">4</span>; }
+    <span class="tok-keyword">let</span> <a class="code-ref" href="module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(page) = native.<a class="code-ref" href="module-native.html#native.heap_alloc" title="Request a positive number of zeroed bytes with a power-of-two alignment."><span class="tok-method">heap_alloc</span></a>(heap, <span class="tok-number">4096</span>, <span class="tok-number">4096</span>) <span class="tok-keyword">else</span> { <span class="tok-keyword">return</span> <span class="tok-number">5</span>; };
+    <span class="tok-keyword">let</span> buffer = native.<a class="code-ref" href="module-native.html#native.heap_region" title="Borrow exactly the live payload for writing."><span class="tok-method">heap_region</span></a>(heap, page);
+    <span class="tok-keyword">if</span> page.address % <span class="tok-number">4096</span> != <span class="tok-number">0</span> || !native.<a class="code-ref" href="module-native.html#native.put_u32" title="Store the low 32 bits in four bytes using host order."><span class="tok-method">put_u32</span></a>(buffer, <span class="tok-number">4092</span>, <span class="tok-number">42</span>) { <span class="tok-keyword">return</span> <span class="tok-number">6</span>; }
+    <span class="tok-keyword">if</span> !native.<a class="code-ref" href="module-native.html#native.heap_free" title="Return a live allocation to the same heap and merge neighboring free spans."><span class="tok-method">heap_free</span></a>(heap, page) { <span class="tok-keyword">return</span> <span class="tok-number">7</span>; }
+    <span class="tok-keyword">return</span> <span class="tok-number">0</span>;
+}
+</code></pre>
+<p>The <a href="module-native.html#topic-allocate-temporary-buffers-in-a-workspace">workspace heap</a> supplies writable storage. Its metadata needs a 48-byte header plus 40 bytes per span and any alignment padding. It walks the spans before mutation. Keep it under a single owner and discard any outstanding windows before changing a block. The frame pool already excludes the whole boot image, so the two allocators manage disjoint resources.</p>
+<h2 id="run-cooperative-jobs">Run cooperative jobs</h2>
+<p>The <a href="sources/examples/os/logbook.rv.html">boot log viewer</a> uses a <a href="module-native.html#topic-dispatch-cooperative-jobs">work queue</a> and a <a href="module-native.html#topic-pass-messages-through-a-bounded-mailbox">mailbox</a>. One job reads the boot resource in 17-byte chunks. A second job checks the offsets and displays the UTF-8 stream. The log can be up to 4,096 bytes. Run this example from a source checkout.</p>
+<pre><code tabindex="0" class="language-sh">make compiler-os
+printf 'Reader ready\nDisplay ready\nInput → mailbox → console\n' &gt; build/log.txt
+build/rustv-os examples/os/logbook.rv --resource build/log.txt --paging \
+    --stack 65536 -o build/logbook.img
+</code></pre>
+<p><a href="kernels.html#run-in-qemu">Boot the image in QEMU</a> using <code>build/logbook.img</code>. A three-slot mailbox makes the higher-priority reader wait for space. Transfer a payload with <code>mailbox_send</code> before notifying the receiver. Read the oldest payload before <code>mailbox_release</code> clears the slot. Signal the sender when space becomes available. The example uses a zero-length final message, which is distinct from an empty mailbox.</p>
+<p>For other drivers, keep each dispatch short. Store a state number or buffer offset in its value. Call <code>work_advance</code> with a monotonic tick, then <code>work_next</code> to select a job. A turn ends with <code>work_yield</code>, <code>work_wait</code> or <code>work_finish</code>. If nothing is ready, inspect <code>work_stats</code> for the next deadline. Pending signals are latched across turns. Use a mailbox for events that must stay distinct.</p>
+<p>These helpers operate on one owner's buffers. Serialize access from other CPUs and interrupt handlers yourself. The application supplies its clock and event source. Use <a href="kernels.html#run-periodic-jobs">timer callbacks</a> to drive deadlines after firmware exit. Dispatch remains cooperative.</p>
+<h2 id="use-four-level-paging">Use four-level paging</h2>
+<p>By default the kernel continues using firmware translations. On a QEMU x64 guest you can give a source kernel its own address space with <code>--paging</code>. The kernel signature stays the same. Build the image and use the raw disk command from <a href="kernels.html#run-in-qemu">Run in QEMU</a>.</p>
+<pre><code tabindex="0" class="language-sh">build/rustv-os --paging examples/os/boot_card.rv -o build/boot.img
+</code></pre>
+<p>The adapter calls a RustV <a href="module-native.html#topic-set-up-a-paged-efi-handoff">page setup function</a> after leaving firmware boot services. It reserves 1 MiB for the tables below the workspace and one 4 KiB unmapped guard page between the workspace and stack. It uses 4 KiB identity mappings, so mapped bytes keep the same numeric addresses.</p>
+<div class="table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Region</th>
+<th>Kernel access</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>EFI header, constants, boot record, resource, memory map, page tables</td>
+<td>Read</td>
+</tr>
+<tr>
+<td>Adapter and kernel code</td>
+<td>Read and execute</td>
+</tr>
+<tr>
+<td>Globals, workspace and stack</td>
+<td>Read and write</td>
+</tr>
+<tr>
+<td>Direct framebuffer, when present</td>
+<td>Read and write with page attribute table index 3</td>
+</tr>
+<tr>
+<td>Null page, stack guard and other physical memory</td>
+<td>Unmapped</td>
+</tr>
+</tbody>
+</table></div>
+<p>The setup function checks address width and alignment. The adapter checks for execute-disable support, rejects active five-level paging, PCID or CET, enables <code>EFER.NXE</code>, clears global translations, installs the new root in <code>CR3</code> and sets <code>CR0.WP</code>. The <a href="https://cdrdv2-public.intel.com/922486/325384-092-sdm-vol-3abcd.pdf" rel="noreferrer">Intel system programming guide</a> describes the page-table format in the paging chapter. This example assumes QEMU's firmware cache settings. Add <a href="kernels.html#stop-on-a-kernel-fault"><code>--faults</code></a> to see the failing address on an unmapped access. Firmware and ACPI addresses in the boot record are informational.</p>
+<p>Use a QEMU monitor to run <code>info registers</code>, <code>info mem</code> and <code>info tlb</code> after the report appears. In emulator mode a successful handoff prints <code>EPK</code> on the debug console. A setup failure prints <code>EX</code> and exits with code 124 through the debug device. Without the debug device the failure path halts. The CLI generates the setup function for RustV source files. For custom objects see <a href="module-uefi.html#topic-link-a-page-setup-function"><code>uefi.link_paged</code></a>.</p>
+<p>The <a href="module-native.html#topic-prepare-x86-64-page-tables">table builder</a> also works without booting. It supports ranges of 4 KiB, 2 MiB and 1 GiB leaves, splits, merges and checked permission changes. Use it on separate, inactive table storage. The active arena is outside the kernel's writable workspace.</p>
+<h2 id="stop-on-a-kernel-fault">Stop on a kernel fault</h2>
+<p>For a source kernel, add <code>--faults</code> to install a handler after firmware exit. Pair it with <a href="kernels.html#use-four-level-paging"><code>--paging</code></a> to catch access to the stack guard. The kernel's entry type stays the same.</p>
+<pre><code tabindex="0" class="language-sh">build/rustv-os --faults --paging examples/os/boot_card.rv -o build/boot.img
+</code></pre>
+<p>Run the disk <a href="kernels.html#run-in-qemu">in QEMU</a>. A normal boot displays the usual report. An exception draws a register dump and halts. Start with the vector and error code, then check <code>RIP</code> and the image-relative offset. For a page fault, the report identifies the access, address and reason. <code>CR2</code> may contain a previous address on other vectors. A RustV panic after installation enters vector 255. Its instruction pointer is inside the abort adapter.</p>
+<p>Use <code>--fault-handler</code> to supply your own display. This flag enables <code>--faults</code> too. The <a href="sources/examples/os/fault_banner.rv.html">banner example</a> checks whether a failed write reached the kernel stack guard.</p>
+<pre><code tabindex="0" class="language-sh">build/rustv-os --fault-handler --paging examples/os/boot_card.rv examples/os/fault_banner.rv -o build/boot.img
+</code></pre>
+<p>Define <code>fn fault(native.Buffer video, native.View boot, native.View frame, native.View report) -&gt; bool</code>. Use <a href="module-native.html#topic-inspect-an-x64-fault"><code>native.x64_fault</code></a> on the saved frame. The last argument contains the finished plain text report. Return <code>true</code> after drawing or <code>false</code> to request the default screen. Keep the callback small. It has a 64 KiB emergency stack, no workspace and no way to resume the interrupted code. A fault while reporting halts immediately. On a headless guest <code>video</code> is empty.</p>
+<p>The extra loader code takes one 4 KiB page. Another 284 KiB of memory holds the <a href="module-native.html#topic-prepare-x64-exception-tables">descriptor tables</a>, a latch and four stacks. With paging each stack has an unmapped page below it. The tables become read-only when the new page map takes effect. The handler covers the boot processor. It leaves maskable interrupts disabled and does not schedule tasks or acknowledge devices.</p>
+<p>With <code>--emulator</code> the debug console prints <code>F</code> after installation, <code>!</code> on a fault and the report text after the callback. The debug exit value is <code>96 + (vector &amp; 31)</code>. Read the report for the full vector. A second fault prints another <code>!</code> and exits with 127. Setup rejection prints <code>X</code> and exits with 124. Keep the register dump local since it contains addresses. See <a href="sources/tests/programs/kernel/uefi_faults.rv.html">the QEMU checks</a> for an abort, a stack overflow, a recursive fault and a non-maskable interrupt.</p>
+<h2 id="locate-a-fault-in-source">Locate a fault in source</h2>
+<p>Add <code>--symbols</code> when you want the crash screen and the emulator log to identify the interrupted function. The option works with the default screen, a custom handler or a kernel that calls <a href="module-native.html#topic-look-up-a-kernel-address"><code>native.boot_symbol</code></a> directly.</p>
+<pre><code tabindex="0" class="language-sh">build/rustv-os --faults --symbols --paging examples/os/boot_card.rv -o build/boot.img
+</code></pre>
+<p>The page-guard check in <code>make check-os</code> uses a recursive helper in <a href="sources/tests/programs/kernel/native_fault.rv.html">the guest fixture</a>. An example report ends with these lines.</p>
+<pre><code tabindex="0" class="language-text">In     dive + 0x55
+From   native_fault.rv   line 6
+</code></pre>
+<p>The displacement counts bytes from the start of the compiled function. It can change with the compiler and optimization settings. Line 6 is the <strong>function declaration</strong>. The exact expression may have been inlined, and a shared abort path can be outside the recorded functions. In these cases, the original register values and image offset are still available.</p>
+<p>Source builds record the final filename component and one-based declaration line where possible. Use short ASCII basenames to keep names readable. A path component with unsupported characters becomes <code>input-N.rv</code> using its one-based input position. A file being scanned can contain up to 4 MiB and 262,144 tokens. An object or archive can supply function names and sizes without RustV source. The new table sits before the resource, so <a href="module-native.html#topic-inspect-a-boot-record"><code>native.boot_resource</code></a> still returns the original bytes. Omit <code>--symbols</code> to leave labels out of the image.</p>
+<p>Use <a href="module-uefi.html#topic-find-a-function-by-image-offset"><code>uefi.function_at</code></a> with the same linked program to look up an image offset on the host. Address gaps stay unnamed. Keep debug builds and reports with the source version they describe.</p>
+<h2 id="set-memory-limits">Set memory limits</h2>
+<p>Pass values in bytes, in multiples of 4,096. Increase the map budget if firmware reports that the buffer is too small.</p>
+<div class="table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Flag</th>
+<th>Default</th>
+<th>Range</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>--workspace</code></td>
+<td>4 MiB</td>
+<td>0 through 64 MiB</td>
+</tr>
+<tr>
+<td><code>--stack</code></td>
+<td>256 KiB</td>
+<td>64 KiB through 8 MiB</td>
+</tr>
+<tr>
+<td><code>--map</code></td>
+<td>256 KiB</td>
+<td>4 KiB through 4 MiB</td>
+</tr>
+</tbody>
+</table></div>
+<p>This is an unsigned development image tested with QEMU and OVMF. Use disposable virtual machines. Hardware boot, Secure Boot signing, changing the display mode, loading additional objects, editing live page tables and enabling interrupts are outside this example.</p>
+<nav class="pager" aria-label="Chapters"><a rel="prev" href="boards.html">← Arduino and firmware</a><a rel="next" href="native.html">C and C++ libraries →</a></nav></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="index.html">Contents</a>
+<a href="../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

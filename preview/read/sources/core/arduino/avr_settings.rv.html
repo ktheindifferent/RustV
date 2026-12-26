@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>core/arduino/avr_settings.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../site.css">
+<link rel="stylesheet" href="../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../index.html">Contents</a><a href="../../../reference.html">API</a>
+<a href="../../../../index.html#source/core/arduino/avr_settings.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../contract-tests.html#check-settings-after-an-interrupted-write">← Run contract tests</a></div><h1 class="read-file">core/arduino/avr_settings.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-comment">// A ring of 24-byte records for the AVR board compiler. Offsets 0 and 1</span>
+<span class="tok-comment">// hold the commit marker and format. The next ten little-endian words are</span>
+<span class="tok-comment">// schema, generation and eight values. CRC-16/MODBUS covers bytes 1..22.</span>
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> math;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> modbus;
+
+<span class="tok-comment">// Return the device capacity in bytes for the selected board.</span>
+host <span class="tok-keyword">fn</span> <span class="tok-method">eeprom_size</span>() -&gt; <span class="tok-type">int</span>;
+<span class="tok-comment">// Wait for a pending write and return the byte as a zero-extended word.</span>
+host <span class="tok-keyword">fn</span> <span class="tok-method">eeprom_read</span>(<span class="tok-type">int</span> at) -&gt; u16;
+<span class="tok-comment">// Write the low byte only when the cell differs, then wait for completion.</span>
+host <span class="tok-keyword">fn</span> <span class="tok-method">eeprom_update</span>(<span class="tok-type">int</span> at, u16 value);
+
+<span class="tok-keyword">const</span> <span class="tok-type">SETTINGS_BYTES</span> = <span class="tok-number">24</span>;
+<span class="tok-keyword">const</span> <span class="tok-type">SETTINGS_WORDS</span> = <span class="tok-number">8</span>;
+<span class="tok-keyword">const</span> <span class="tok-type">SETTINGS_READY</span>: u16 = 165u16;
+<span class="tok-keyword">const</span> <span class="tok-type">SETTINGS_FORMAT</span>: u16 = 1u16;
+
+<span class="tok-keyword">copy</span> <span class="tok-keyword">struct</span> <span class="tok-type">Settings</span>(<span class="tok-type">bool</span> valid, <span class="tok-type">int</span> slot, u16 schema, u16 generation,
+    array&lt;u16,<span class="tok-type">SETTINGS_WORDS</span>&gt; values);
+
+<span class="tok-comment">// Check capacity before multiplying an untrusted slot count or adding a base.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">settings_fit</span>(<span class="tok-type">int</span> base, <span class="tok-type">int</span> slots) -&gt; <span class="tok-type">bool</span> {
+    <span class="tok-keyword">let</span> size: <span class="tok-type">int</span> = <span class="tok-method">eeprom_size</span>();
+    base &lt;= size &amp;&amp; slots &gt;= <span class="tok-number">2</span> &amp;&amp; slots &lt;= (size-base)/<span class="tok-type">SETTINGS_BYTES</span>
+}
+
+<span class="tok-comment">// Return a zeroed record with no authority to replace saved values.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">settings_empty</span>() -&gt; <span class="tok-type">Settings</span> {
+    <span class="tok-type">Settings</span>(<span class="tok-number">false</span>,<span class="tok-number">0</span>,0u16,0u16,array[0u16;<span class="tok-type">SETTINGS_WORDS</span>])
+}
+
+<span class="tok-comment">// Only call after checking that the entire slot fits.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">settings_read_word</span>(<span class="tok-type">int</span> at) -&gt; u16 {
+    <span class="tok-method">eeprom_read</span>(at) | (<span class="tok-method">eeprom_read</span>(at+<span class="tok-number">1</span>)&lt;&lt;<span class="tok-number">8</span>)
+}
+
+<span class="tok-comment">// Check the tag and integrity of one slot before exposing its contents.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">settings_read</span>(<span class="tok-type">int</span> base, <span class="tok-type">int</span> slot) -&gt; <span class="tok-type">Settings</span> {
+    <span class="tok-keyword">let</span> size: <span class="tok-type">int</span> = <span class="tok-method">eeprom_size</span>();
+    <span class="tok-keyword">if</span> base &gt; size || slot &gt;= (size-base)/<span class="tok-type">SETTINGS_BYTES</span> { <span class="tok-keyword">return</span> <span class="tok-method">settings_empty</span>(); }
+    <span class="tok-keyword">let</span> at: <span class="tok-type">int</span> = base+slot*<span class="tok-type">SETTINGS_BYTES</span>;
+    <span class="tok-keyword">if</span> <span class="tok-method">eeprom_read</span>(at) != <span class="tok-type">SETTINGS_READY</span> || <span class="tok-method">eeprom_read</span>(at+<span class="tok-number">1</span>) != <span class="tok-type">SETTINGS_FORMAT</span> {
+        <span class="tok-keyword">return</span> <span class="tok-method">settings_empty</span>();
+    }
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> crc = 65535u16;
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">1</span>..<span class="tok-number">22</span> { crc = modbus.<a class="code-ref" href="../../../module-modbus.html#modbus.update_crc" title="Fold the low eight bits of a u16 into a running CRC."><span class="tok-method">update_crc</span></a>(crc,<span class="tok-method">eeprom_read</span>(at+i)); }
+    <span class="tok-keyword">if</span> <span class="tok-method">settings_read_word</span>(at+<span class="tok-number">22</span>) != crc { <span class="tok-keyword">return</span> <span class="tok-method">settings_empty</span>(); }
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> values = array[0u16;<span class="tok-type">SETTINGS_WORDS</span>];
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-type">SETTINGS_WORDS</span> { values[i] = <span class="tok-method">settings_read_word</span>(at+<span class="tok-number">6</span>+<span class="tok-number">2</span>*i); }
+    <span class="tok-type">Settings</span>(<span class="tok-number">true</span>,slot,<span class="tok-method">settings_read_word</span>(at+<span class="tok-number">2</span>),<span class="tok-method">settings_read_word</span>(at+<span class="tok-number">4</span>),values)
+}
+
+<span class="tok-comment">// Read the latest complete record, including its application schema.</span>
+<span class="tok-comment">// At most 170 consecutive generations fit on any supported target, so</span>
+<span class="tok-comment">// wrap at 65535 cannot span half of the serial number space.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">settings_load</span>(<span class="tok-type">int</span> base, <span class="tok-type">int</span> slots) -&gt; <span class="tok-type">Settings</span> {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> best = <span class="tok-method">settings_empty</span>();
+    <span class="tok-keyword">if</span> !<span class="tok-method">settings_fit</span>(base,slots) { <span class="tok-keyword">return</span> best; }
+    <span class="tok-keyword">for</span> slot <span class="tok-keyword">in</span> <span class="tok-number">0</span>..slots {
+        <span class="tok-keyword">let</span> item = <span class="tok-method">settings_read</span>(base,slot);
+        <span class="tok-keyword">if</span> item.valid {
+            <span class="tok-keyword">let</span> gap = math.<a class="code-ref" href="../../../module-math.html#math.wrapping_sub" title="Subtract at the operand width, discarding any borrow."><span class="tok-method">wrapping_sub</span></a>(item.generation,best.generation);
+            <span class="tok-keyword">if</span> !best.valid || (gap != 0u16 &amp;&amp; gap &lt; 32768u16) { best = item; }
+        }
+    }
+    best
+}
+
+<span class="tok-comment">// Verify each byte before advancing. A failed cell leaves the destination</span>
+<span class="tok-comment">// invalid or unchanged. eeprom_update skips identical bytes in hardware.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">settings_put</span>(<span class="tok-type">int</span> at, u16 value) -&gt; <span class="tok-type">bool</span> {
+    <span class="tok-method">eeprom_update</span>(at,value&amp;255u16);
+    <span class="tok-method">eeprom_read</span>(at) == (value&amp;255u16)
+}
+
+<span class="tok-comment">// Store a little-endian word only while the slot is uncommitted.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">settings_write_word</span>(<span class="tok-type">int</span> at, u16 value) -&gt; <span class="tok-type">bool</span> {
+    <span class="tok-method">settings_put</span>(at,value) &amp;&amp; <span class="tok-method">settings_put</span>(at+<span class="tok-number">1</span>,value&gt;&gt;<span class="tok-number">8</span>)
+}
+
+<span class="tok-comment">// Skip a write, including the marker, when no application value changed.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">settings_equal</span>(<span class="tok-type">Settings</span> old, u16 schema, array&lt;u16,<span class="tok-type">SETTINGS_WORDS</span>&gt; values) -&gt; <span class="tok-type">bool</span> {
+    <span class="tok-keyword">if</span> !old.valid || old.schema != schema { <span class="tok-keyword">return</span> <span class="tok-number">false</span>; }
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-type">SETTINGS_WORDS</span> {
+        <span class="tok-keyword">if</span> old.values[i] != values[i] { <span class="tok-keyword">return</span> <span class="tok-number">false</span>; }
+    }
+    <span class="tok-number">true</span>
+}
+
+<span class="tok-comment">// Only mark the replacement complete after its body and checksum are</span>
+<span class="tok-comment">// durable. Keep the previous slot intact throughout the operation.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">settings_save</span>(<span class="tok-type">int</span> base, <span class="tok-type">int</span> slots, u16 schema, array&lt;u16,<span class="tok-type">SETTINGS_WORDS</span>&gt; values) -&gt; <span class="tok-type">bool</span> {
+    <span class="tok-keyword">if</span> !<span class="tok-method">settings_fit</span>(base,slots) { <span class="tok-keyword">return</span> <span class="tok-number">false</span>; }
+    <span class="tok-keyword">let</span> old = <span class="tok-method">settings_load</span>(base,slots);
+    <span class="tok-keyword">if</span> <span class="tok-method">settings_equal</span>(old,schema,values) { <span class="tok-keyword">return</span> <span class="tok-number">true</span>; }
+    <span class="tok-keyword">let</span> next: <span class="tok-type">int</span> = <span class="tok-keyword">if</span> old.valid { (old.slot+<span class="tok-number">1</span>)%slots } <span class="tok-keyword">else</span> { <span class="tok-number">0</span> };
+    <span class="tok-keyword">let</span> generation = <span class="tok-keyword">if</span> old.valid { math.<a class="code-ref" href="../../../module-math.html#math.wrapping_add" title="Add at the operand width."><span class="tok-method">wrapping_add</span></a>(old.generation,1u16) } <span class="tok-keyword">else</span> { 0u16 };
+    <span class="tok-keyword">let</span> at: <span class="tok-type">int</span> = base+next*<span class="tok-type">SETTINGS_BYTES</span>;
+    <span class="tok-keyword">if</span> !<span class="tok-method">settings_put</span>(at,0u16) || !<span class="tok-method">settings_put</span>(at+<span class="tok-number">1</span>,<span class="tok-type">SETTINGS_FORMAT</span>) { <span class="tok-keyword">return</span> <span class="tok-number">false</span>; }
+    <span class="tok-keyword">if</span> !<span class="tok-method">settings_write_word</span>(at+<span class="tok-number">2</span>,schema) || !<span class="tok-method">settings_write_word</span>(at+<span class="tok-number">4</span>,generation) {
+        <span class="tok-keyword">return</span> <span class="tok-number">false</span>;
+    }
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-type">SETTINGS_WORDS</span> {
+        <span class="tok-keyword">if</span> !<span class="tok-method">settings_write_word</span>(at+<span class="tok-number">6</span>+<span class="tok-number">2</span>*i,values[i]) { <span class="tok-keyword">return</span> <span class="tok-number">false</span>; }
+    }
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> crc = 65535u16;
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">1</span>..<span class="tok-number">22</span> { crc = modbus.<a class="code-ref" href="../../../module-modbus.html#modbus.update_crc" title="Fold the low eight bits of a u16 into a running CRC." tabindex="-1"><span class="tok-method">update_crc</span></a>(crc,<span class="tok-method">eeprom_read</span>(at+i)); }
+    <span class="tok-keyword">if</span> !<span class="tok-method">settings_write_word</span>(at+<span class="tok-number">22</span>,crc) { <span class="tok-keyword">return</span> <span class="tok-number">false</span>; }
+    <span class="tok-method">settings_put</span>(at,<span class="tok-type">SETTINGS_READY</span>)
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../index.html">Contents</a>
+<a href="../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

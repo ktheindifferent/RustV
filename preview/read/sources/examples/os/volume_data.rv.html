@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>examples/os/volume_data.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../site.css">
+<link rel="stylesheet" href="../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../index.html">Contents</a><a href="../../../reference.html">API</a>
+<a href="../../../../index.html#source/examples/os/volume_data.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../kernels.html#find-partitions-on-a-disk">← Boot a RustV kernel</a></div><h1 class="read-file">examples/os/volume_data.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-comment">// Build a small GPT data disk with four FAT volumes. Use a separate</span>
+<span class="tok-comment">// virtio disk for the EFI program in the emulator.</span>
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> disk;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> fat;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> io;
+
+<span class="tok-keyword">const</span> <span class="tok-type">BASIC</span> = <span class="tok-string">&quot;ebd0a0a2-b9e5-4433-87c0-68b6b72699c7&quot;</span>;
+
+<span class="tok-keyword">fn</span> <span class="tok-method">make_disk</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">bytes</span>&gt; {
+    <span class="tok-keyword">let</span> boot = disk.<a class="code-ref" href="../../../module-disk.html#disk.Partition" title="Describe one GPT slot with a type GUID, unique partition GUID, name of up to 36 UTF-16 units, first sector, positive sector count and attribute bits."><span class="tok-type">Partition</span></a>(<span class="tok-number">1</span>,disk.<a class="code-ref" href="../../../module-disk.html#disk.efi_type" title="Return the EFI System Partition type identifier."><span class="tok-method">efi_type</span></a>(),<span class="tok-string">&quot;83df374b-0a8f-4b94-b0fa-78113b553790&quot;</span>,
+        <span class="tok-string">&quot;System files&quot;</span>,<span class="tok-number">64</span>,<span class="tok-number">128</span>,<span class="tok-number">0</span>);
+    <span class="tok-keyword">let</span> logs = disk.<a class="code-ref" href="../../../module-disk.html#disk.Partition" title="Describe one GPT slot with a type GUID, unique partition GUID, name of up to 36 UTF-16 units, first sector, positive sector count and attribute bits." tabindex="-1"><span class="tok-type">Partition</span></a>(<span class="tok-number">2</span>,<span class="tok-type">BASIC</span>,<span class="tok-string">&quot;6cd609d0-517e-4d0a-a369-6fe381157594&quot;</span>,
+        <span class="tok-string">&quot;Station logs&quot;</span>,<span class="tok-number">256</span>,<span class="tok-number">192</span>,<span class="tok-number">0</span>);
+    <span class="tok-keyword">let</span> reports = disk.<a class="code-ref" href="../../../module-disk.html#disk.Partition" title="Describe one GPT slot with a type GUID, unique partition GUID, name of up to 36 UTF-16 units, first sector, positive sector count and attribute bits." tabindex="-1"><span class="tok-type">Partition</span></a>(<span class="tok-number">5</span>,<span class="tok-type">BASIC</span>,<span class="tok-string">&quot;83b32128-ed44-46ea-8201-633700a86217&quot;</span>,
+        <span class="tok-string">&quot;Survey reports&quot;</span>,<span class="tok-number">512</span>,<span class="tok-number">128</span>,<span class="tok-number">0</span>);
+    <span class="tok-keyword">let</span> old = disk.<a class="code-ref" href="../../../module-disk.html#disk.Partition" title="Describe one GPT slot with a type GUID, unique partition GUID, name of up to 36 UTF-16 units, first sector, positive sector count and attribute bits." tabindex="-1"><span class="tok-type">Partition</span></a>(<span class="tok-number">8</span>,<span class="tok-type">BASIC</span>,<span class="tok-string">&quot;a87d9797-d8ce-426a-a079-df985dd225b6&quot;</span>,
+        <span class="tok-string">&quot;Field archive&quot;</span>,<span class="tok-number">768</span>,<span class="tok-number">192</span>,<span class="tok-number">1</span>&lt;&lt;<span class="tok-number">60</span>);
+    <span class="tok-keyword">let</span> note = b<span class="tok-string">&quot;Reading from the survey partition\n\nNorth channel    8.4 knots\nSouth pier       4.5 knots\nWest pontoon     6.2 knots\n&quot;</span>;
+    <span class="tok-keyword">let</span> system = fat.<a class="code-ref" href="../../../module-fat.html#fat.build" title="Create a volume with 512-byte sectors."><span class="tok-method">build</span></a>(<span class="tok-number">12</span>,boot.sectors,boot.start,<span class="tok-number">1</span>,<span class="tok-string">&quot;SYSTEM&quot;</span>,[
+        fat.<a class="code-ref" href="../../../module-fat.html#fat.Source" title="Supply a path, a directory flag and the file bytes."><span class="tok-type">Source</span></a>(<span class="tok-string">&quot;Read me.txt&quot;</span>,<span class="tok-number">false</span>,b<span class="tok-string">&quot;This disk holds data. Boot the application from a separate drive.\n&quot;</span>)
+    ])?;
+    <span class="tok-keyword">let</span> station = fat.<a class="code-ref" href="../../../module-fat.html#fat.build" title="Create a volume with 512-byte sectors." tabindex="-1"><span class="tok-method">build</span></a>(<span class="tok-number">12</span>,logs.sectors,logs.start,<span class="tok-number">2</span>,<span class="tok-string">&quot;LOGS&quot;</span>,[
+        fat.<a class="code-ref" href="../../../module-fat.html#fat.Source" title="Supply a path, a directory flag and the file bytes." tabindex="-1"><span class="tok-type">Source</span></a>(<span class="tok-string">&quot;Logs/Station 01.csv&quot;</span>,<span class="tok-number">false</span>,b<span class="tok-string">&quot;hour,speed\n12,4.2\n13,4.7\n&quot;</span>),
+        fat.<a class="code-ref" href="../../../module-fat.html#fat.Source" title="Supply a path, a directory flag and the file bytes." tabindex="-1"><span class="tok-type">Source</span></a>(<span class="tok-string">&quot;Logs/Station 02.csv&quot;</span>,<span class="tok-number">false</span>,b<span class="tok-string">&quot;hour,speed\n12,6.8\n13,6.3\n&quot;</span>)
+    ])?;
+    <span class="tok-keyword">let</span> journal = fat.<a class="code-ref" href="../../../module-fat.html#fat.build" title="Create a volume with 512-byte sectors." tabindex="-1"><span class="tok-method">build</span></a>(<span class="tok-number">12</span>,reports.sectors,reports.start,<span class="tok-number">5</span>,<span class="tok-string">&quot;REPORTS&quot;</span>,[
+        fat.<a class="code-ref" href="../../../module-fat.html#fat.Source" title="Supply a path, a directory flag and the file bytes." tabindex="-1"><span class="tok-type">Source</span></a>(<span class="tok-string">&quot;Current/Harbor winds.txt&quot;</span>,<span class="tok-number">false</span>,note),
+        fat.<a class="code-ref" href="../../../module-fat.html#fat.Source" title="Supply a path, a directory flag and the file bytes." tabindex="-1"><span class="tok-type">Source</span></a>(<span class="tok-string">&quot;Current/Next shift.txt&quot;</span>,<span class="tok-number">false</span>,b<span class="tok-string">&quot;Next report due by 16:00.\n&quot;</span>)
+    ])?;
+    <span class="tok-keyword">let</span> archive = fat.<a class="code-ref" href="../../../module-fat.html#fat.build" title="Create a volume with 512-byte sectors." tabindex="-1"><span class="tok-method">build</span></a>(<span class="tok-number">12</span>,old.sectors,old.start,<span class="tok-number">8</span>,<span class="tok-string">&quot;ARCHIVE&quot;</span>,[
+        fat.<a class="code-ref" href="../../../module-fat.html#fat.Source" title="Supply a path, a directory flag and the file bytes." tabindex="-1"><span class="tok-type">Source</span></a>(<span class="tok-string">&quot;Past trips&quot;</span>,<span class="tok-number">true</span>,b<span class="tok-string">&quot;&quot;</span>)
+    ])?;
+    <span class="tok-keyword">let</span> file = disk.<a class="code-ref" href="../../../module-disk.html#disk.build" title="Write a protective MBR, two GPTs with matching CRC-32 checksums and the supplied volumes."><span class="tok-method">build</span></a>(<span class="tok-number">512</span>,<span class="tok-number">1024</span>,<span class="tok-string">&quot;9fcb8bbd-7121-4d28-a771-6f5cdaf977e3&quot;</span>,[
+        disk.<a class="code-ref" href="../../../module-disk.html#disk.Volume" title="Pair the descriptor with the initial partition contents."><span class="tok-type">Volume</span></a>(boot,system),disk.<a class="code-ref" href="../../../module-disk.html#disk.Volume" title="Pair the descriptor with the initial partition contents." tabindex="-1"><span class="tok-type">Volume</span></a>(logs,station),disk.<a class="code-ref" href="../../../module-disk.html#disk.Volume" title="Pair the descriptor with the initial partition contents." tabindex="-1"><span class="tok-type">Volume</span></a>(reports,journal),disk.<a class="code-ref" href="../../../module-disk.html#disk.Volume" title="Pair the descriptor with the initial partition contents." tabindex="-1"><span class="tok-type">Volume</span></a>(old,archive)
+    ])?;
+    <span class="tok-keyword">let</span> <span class="tok-type">image</span> = disk.<a class="code-ref" href="../../../module-disk.html#disk.parse" title="Validate both GPT 1.0 headers, their sector bounds, table checksums, partition spans, identifiers and UTF-16 names."><span class="tok-method">parse</span></a>(file,<span class="tok-number">512</span>)?;
+    <span class="tok-keyword">let</span> h = disk.<a class="code-ref" href="../../../module-disk.html#disk.header" title="Return the layout and status of the primary GPT, backup GPT and protective MBR."><span class="tok-method">header</span></a>(<span class="tok-type">image</span>);
+    <span class="tok-keyword">if</span> !h.primary || !h.backup || !h.protective ||
+        disk.<a class="code-ref" href="../../../module-disk.html#disk.partitions" title="List occupied entries in slot order."><span class="tok-method">partitions</span></a>(<span class="tok-type">image</span>) != [boot,logs,reports,old] { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type."><span class="tok-method">err</span></a>(<span class="tok-string">&quot;partition mismatch&quot;</span>); }
+    <span class="tok-keyword">for</span> slot <span class="tok-keyword">in</span> [<span class="tok-number">1</span>,<span class="tok-number">2</span>,<span class="tok-number">5</span>,<span class="tok-number">8</span>] {
+        <span class="tok-keyword">let</span> volume = fat.<a class="code-ref" href="../../../module-fat.html#fat.parse" title="Check the boot sector, volume bounds, cluster geometry, reserved entries and table capacity."><span class="tok-method">parse</span></a>(disk.<a class="code-ref" href="../../../module-disk.html#disk.content" title="Read the complete partition in the numbered slot, including unused space."><span class="tok-method">content</span></a>(<span class="tok-type">image</span>,slot)?)?;
+        <span class="tok-keyword">if</span> fat.<a class="code-ref" href="../../../module-fat.html#fat.check" title="Walk all reachable entries and count free, bad and unreachable clusters."><span class="tok-method">check</span></a>(volume)?.lost != <span class="tok-number">0</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;unclaimed clusters&quot;</span>); }
+        <span class="tok-keyword">if</span> slot == <span class="tok-number">5</span> &amp;&amp; fat.<a class="code-ref" href="../../../module-fat.html#fat.read" title="Read a complete file after checking the length of its allocation chain."><span class="tok-method">read</span></a>(volume,<span class="tok-string">&quot;Current/Harbor winds.txt&quot;</span>)? != note {
+            <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;report changed&quot;</span>);
+        }
+    }
+    <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>(file)
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">main</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> files = <a class="code-ref" href="../../../module-core.html#args" title="Collect the program arguments after the executable name as a list of native paths."><span class="tok-method">args</span></a>();
+    <span class="tok-keyword">if</span> <a class="code-ref" href="../../../module-core.html#list_len" title="Count the elements of a list in constant time."><span class="tok-method">list_len</span></a>(files) != <span class="tok-number">1</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;volume_data OUTPUT.raw&quot;</span>); }
+    <span class="tok-keyword">let</span> <span class="tok-type">image</span> = <span class="tok-method">make_disk</span>()?;
+    <span class="tok-keyword">let</span> out = io.<a class="code-ref" href="../../../module-io.html#io.stage" title="Create a temporary output file in the destination’s existing parent directory."><span class="tok-method">stage</span></a>(files[<span class="tok-number">0</span>])?;
+    io.<a class="code-ref" href="../../../module-io.html#io.write" title="Write the complete buffer to a writer."><span class="tok-method">write</span></a>(out,<span class="tok-type">image</span>)?;
+    io.<a class="code-ref" href="../../../module-io.html#io.commit" title="Flush and sync a staged file, replace its destination and close every copy of the writer."><span class="tok-method">commit</span></a>(out)?;
+    <a class="code-ref" href="../../../module-core.html#print" title="Write a line of text to standard output, adding a newline."><span class="tok-method">print</span></a>(<span class="tok-string">&quot;GPT   1024 sectors   4 FAT12 volumes&quot;</span>);
+    <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../index.html">Contents</a>
+<a href="../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>Read a station log · RustV 0.1.0-dev</title>
+<link rel="icon" href="../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../site.css">
+<link rel="stylesheet" href="../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="index.html" class="brand" aria-label="RustV reading view home"><img src="../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="index.html">Contents</a><a href="reference.html">API</a>
+<a href="../index.html#guide/sequences" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow">Learn / Read a station log</div><h1 id="read-a-station-log">Read a station log</h1><details class="chapter-menu"><summary>On this page</summary><nav><a href="#decide-what-counts-as-a-stop" class="depth-2">Decide what counts as a stop</a><a href="#build-a-stop-report" class="depth-2">Build a stop report</a><a href="#keep-the-row-numbers" class="depth-2">Keep the row numbers</a><a href="#check-the-clock" class="depth-2">Check the clock</a><a href="#change-the-input" class="depth-2">Change the input</a></nav></details>
+<p>A route starts at Lake, stops at Pine and returns to Lake. A sensor reports twice during the first stop and drops one reading. Count the reports at each stop and show the time since the first reading. Keep the original row numbers so you can find each stop in the log.</p>
+<h2 id="decide-what-counts-as-a-stop">Decide what counts as a stop</h2>
+<p>Each data row has a minute and a station name. A line starting with <code>#</code> at the beginning of the log belongs to the header. Number the data rows from one, including damaged rows. The first two names differ in case and spacing, but both identify Lake.</p>
+<div class="table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Row</th>
+<th>Input</th>
+<th>What to keep</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td><code>10,Lake</code></td>
+<td>Start a stop at Lake.</td>
+</tr>
+<tr>
+<td>2</td>
+<td><code>14, LAKE</code></td>
+<td>Add a second report to the same stop.</td>
+</tr>
+<tr>
+<td>3</td>
+<td><code>-</code></td>
+<td>Skip the damaged row.</td>
+</tr>
+<tr>
+<td>4</td>
+<td><code>16,Pine</code></td>
+<td>Start a stop at Pine.</td>
+</tr>
+<tr>
+<td>5</td>
+<td><code>21,Lake</code></td>
+<td>Start a new stop at Lake.</td>
+</tr>
+</tbody>
+</table></div>
+<p>Use <a href="module-seq.html#seq.chunk_by"><code>seq.chunk_by</code></a> when a change of name starts a stop. If you want a daily total for each station across every stop, use <a href="module-seq.html#seq.count_by"><code>seq.count_by</code></a>.</p>
+<h2 id="build-a-stop-report">Build a stop report</h2>
+<p>Run this program, then look for row 4 in the output. Each stop lists its first row, the normalized station name and the number of reports. The final line tracks every valid reading after the first, including the second reading at Lake.</p>
+<pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-keyword">use</span> <span class="tok-keyword">std</span> seq;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> <span class="tok-type">text</span>;
+
+<span class="tok-keyword">struct</span> <span class="tok-type">Visit</span>(<span class="tok-type">int</span> row, <span class="tok-type">int</span> minute, <span class="tok-type">text</span> station);
+
+<span class="tok-keyword">fn</span> <span class="tok-method">comment</span>(<span class="tok-type">text</span> line) -&gt; <span class="tok-type">bool</span> {
+    <span class="tok-keyword">return</span> <span class="tok-type">text</span>.<a class="code-ref" href="module-text.html#text.starts_with" title="Test for an exact, case-sensitive prefix."><span class="tok-method">starts_with</span></a>(line, <span class="tok-string">&quot;#&quot;</span>);
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">parse_visit</span>(<span class="tok-type">int</span> index, <span class="tok-type">text</span> line) -&gt; <span class="tok-type">option</span>&lt;<span class="tok-type">Visit</span>&gt; {
+    <span class="tok-keyword">let</span> <a class="code-ref" href="module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>(parts) = <span class="tok-type">text</span>.<a class="code-ref" href="module-text.html#text.split_once" title="Split on the first exact separator and return a two-element list."><span class="tok-method">split_once</span></a>(line, <span class="tok-string">&quot;,&quot;</span>) <span class="tok-keyword">else</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="module-core.html#none" title="Construct an empty option."><span class="tok-method">none</span></a>(); };
+    <span class="tok-keyword">let</span> <a class="code-ref" href="module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(minute) = <a class="code-ref" href="module-core.html#parse_int" title="Parse a decimal unsigned 64-bit integer from text."><span class="tok-method">parse_int</span></a>(<span class="tok-type">text</span>.<a class="code-ref" href="module-text.html#text.trim" title="Remove Unicode whitespace from both ends."><span class="tok-method">trim</span></a>(parts[<span class="tok-number">0</span>])) <span class="tok-keyword">else</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="module-core.html#none" title="Construct an empty option." tabindex="-1"><span class="tok-method">none</span></a>(); };
+    <span class="tok-keyword">let</span> name = <span class="tok-type">text</span>.<a class="code-ref" href="module-text.html#text.lower" title="Apply Unicode 18.0 default lowercase mappings to the whole string."><span class="tok-method">lower</span></a>(<span class="tok-type">text</span>.<a class="code-ref" href="module-text.html#text.trim" title="Remove Unicode whitespace from both ends." tabindex="-1"><span class="tok-method">trim</span></a>(parts[<span class="tok-number">1</span>]));
+    <span class="tok-keyword">if</span> name == <span class="tok-string">&quot;&quot;</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="module-core.html#none" title="Construct an empty option." tabindex="-1"><span class="tok-method">none</span></a>(); }
+    <span class="tok-keyword">return</span> <a class="code-ref" href="module-core.html#some" title="Wrap a value as the present case of an option."><span class="tok-method">some</span></a>(<span class="tok-type">Visit</span>(index + <span class="tok-number">1</span>, minute, name));
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">key</span>(<span class="tok-type">Visit</span> v) -&gt; <span class="tok-type">text</span> { <span class="tok-keyword">return</span> v.station; }
+<span class="tok-keyword">fn</span> <span class="tok-method">reversed</span>(<span class="tok-type">Visit</span> a, <span class="tok-type">Visit</span> b) -&gt; <span class="tok-type">bool</span> { <span class="tok-keyword">return</span> b.minute &lt; a.minute; }
+<span class="tok-keyword">fn</span> <span class="tok-method">gap</span>(<span class="tok-type">Visit</span> a, <span class="tok-type">Visit</span> b) -&gt; <span class="tok-type">int</span> { <span class="tok-keyword">return</span> b.minute - a.minute; }
+<span class="tok-keyword">fn</span> <span class="tok-method">add</span>(<span class="tok-type">int</span> total, <span class="tok-type">int</span> n) -&gt; <span class="tok-type">int</span> { <span class="tok-keyword">return</span> total + n; }
+
+<span class="tok-keyword">fn</span> <span class="tok-method">main</span>() {
+    <span class="tok-keyword">let</span> lines = [<span class="tok-string">&quot;# route B&quot;</span>, <span class="tok-string">&quot;10,Lake&quot;</span>, <span class="tok-string">&quot;14, LAKE&quot;</span>, <span class="tok-string">&quot;-&quot;</span>, <span class="tok-string">&quot;16,Pine&quot;</span>, <span class="tok-string">&quot;21,Lake&quot;</span>];
+    <span class="tok-keyword">let</span> rows = seq.<a class="code-ref" href="module-seq.html#seq.drop_while" title="Skip the matching prefix."><span class="tok-method">drop_while</span></a>(lines, comment);
+    <span class="tok-keyword">let</span> visits = seq.<a class="code-ref" href="module-seq.html#seq.filter_map_indexed" title="Transform selected items using their original indices."><span class="tok-method">filter_map_indexed</span></a>(rows, parse_visit);
+    <span class="tok-keyword">if</span> <a class="code-ref" href="module-core.html#list_len" title="Count the elements of a list in constant time."><span class="tok-method">list_len</span></a>(visits) == <span class="tok-number">0</span> {
+        <a class="code-ref" href="module-core.html#print" title="Write a line of text to standard output, adding a newline."><span class="tok-method">print</span></a>(<span class="tok-string">&quot;No visits&quot;</span>);
+        <span class="tok-keyword">return</span>;
+    }
+    <span class="tok-keyword">if</span> <a class="code-ref" href="module-core.html#list_contains" title="Test for an equal element, stopping at the first match."><span class="tok-method">list_contains</span></a>(seq.<a class="code-ref" href="module-seq.html#seq.pairwise" title="Combine consecutive items in their original order."><span class="tok-method">pairwise</span></a>(visits, reversed), <span class="tok-number">true</span>) {
+        <a class="code-ref" href="module-core.html#print" title="Write a line of text to standard output, adding a newline." tabindex="-1"><span class="tok-method">print</span></a>(<span class="tok-string">&quot;Check the time order&quot;</span>);
+        <span class="tok-keyword">return</span>;
+    }
+    <span class="tok-keyword">for</span> stop <span class="tok-keyword">in</span> seq.<a class="code-ref" href="module-seq.html#seq.chunk_by" title="Start a new group whenever the key changes."><span class="tok-method">chunk_by</span></a>(visits, key) {
+        <span class="tok-keyword">let</span> first = stop[<span class="tok-number">0</span>];
+        <a class="code-ref" href="module-core.html#print" title="Write a line of text to standard output, adding a newline." tabindex="-1"><span class="tok-method">print</span></a>(<span class="tok-keyword">f</span><span class="tok-string">&quot;row </span><span class="tok-keyword">{</span>first.row<span class="tok-keyword">}</span><span class="tok-string"> | </span><span class="tok-keyword">{</span>first.station<span class="tok-keyword">}</span><span class="tok-string"> | </span><span class="tok-keyword">{</span><a class="code-ref" href="module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(stop)<span class="tok-keyword">}</span><span class="tok-string">&quot;</span>);
+    }
+    <span class="tok-keyword">let</span> gaps = seq.<a class="code-ref" href="module-seq.html#seq.pairwise" title="Combine consecutive items in their original order." tabindex="-1"><span class="tok-method">pairwise</span></a>(visits, gap);
+    <span class="tok-keyword">let</span> elapsed = seq.<a class="code-ref" href="module-seq.html#seq.scan" title="Collect the accumulator after each step."><span class="tok-method">scan</span></a>(gaps, <span class="tok-number">0</span>, add);
+    <span class="tok-keyword">if</span> <a class="code-ref" href="module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(elapsed) &gt; <span class="tok-number">0</span> {
+        <span class="tok-keyword">let</span> times = <a class="code-ref" href="module-core.html#text_join" title="Combine text elements in order with the separator between adjacent values."><span class="tok-method">text_join</span></a>(seq.<a class="code-ref" href="module-seq.html#seq.map" title="Transform each item with a one-argument callback and collect the results in input order."><span class="tok-type">map</span></a>(elapsed, <a class="code-ref" href="module-core.html#int_text" title="Format an unsigned integer in decimal with no padding.">int_text</a>), <span class="tok-string">&quot;, &quot;</span>);
+        <a class="code-ref" href="module-core.html#print" title="Write a line of text to standard output, adding a newline." tabindex="-1"><span class="tok-method">print</span></a>(<span class="tok-keyword">f</span><span class="tok-string">&quot;elapsed minutes | </span><span class="tok-keyword">{</span>times<span class="tok-keyword">}</span><span class="tok-string">&quot;</span>);
+    }
+}
+</code></pre>
+<p class="read-run"><a href="programs/guide-station-log.rv" download="main.rv">Download source (.rv)</a><span><a href="../index.html#play/guide-station-log">Try in the playground ↗</a> (requires JavaScript)</span></p><figure class="api-output"><figcaption>Playground output</figcaption><samp>row 1 | lake | 2
+row 4 | pine | 1
+row 5 | lake | 1
+elapsed minutes | 4, 6, 11
+</samp></figure><h2 id="keep-the-row-numbers">Keep the row numbers</h2>
+<p><a href="module-seq.html#seq.drop_while"><code>seq.drop_while</code></a> removes the leading header. <a href="module-seq.html#seq.filter_map_indexed"><code>seq.filter_map_indexed</code></a> then hands each remaining row to <code>parse_visit</code> with its zero-based index. Returning <a href="module-core.html#none"><code>none()</code></a> for row 3 leaves the index of Pine unchanged. Adding one inside <code>parse_visit</code> makes Pine row 4.</p>
+<p>The parser uses <a href="module-text.html#text.split_once"><code>text.split_once</code></a> for a simple, unquoted format. Missing commas, invalid minutes and blank names all skip a row. For fields with quotes or embedded line breaks, <a href="data.html#read-fields-as-bytes">decode CSV records</a> before transforming them.</p>
+<p>When a missing report is allowed but a bad minute must stop the import,
+use <a href="module-seq.html#topic-report-the-first-broken-row"><code>seq.try_filter_map_indexed</code></a>.
+Return <a href="module-core.html#ok"><code>ok(none())</code></a> for a deliberate gap and <a href="module-core.html#err"><code>err(f&quot;Check row {i + 1}&quot;)</code></a>
+for a damaged report. The callback sees each original index, including
+the positions of skipped rows.</p>
+<h2 id="check-the-clock">Check the clock</h2>
+<p><a href="module-seq.html#seq.pairwise"><code>seq.pairwise</code></a> passes consecutive visits to a callback. First check for decreasing timestamps so subtraction is safe for unsigned <code>int</code> values. With minutes <code>10, 14, 16, 21</code>, the second pass computes gaps of <code>4, 2, 5</code>.</p>
+<p><a href="module-seq.html#seq.scan"><code>seq.scan</code></a> starts with a total of zero and saves the result of each addition. That gives <code>4, 6, 11</code>. The initial zero stays out of the result. A single visit has no gaps, so the program omits the elapsed time line.</p>
+<h2 id="change-the-input">Change the input</h2>
+<p>Open the playground and try these edits one at a time. Restore the original input between runs.</p>
+<ul>
+<li>Change <code>16,Pine</code> to <code>16,Lake</code>. All four usable reports now belong to one stop. The elapsed times stay the same.</li>
+<li>Change <code>16,Pine</code> to <code>12,Pine</code>. The minute falls from 14 to 12, so the program prints <code>Check the time order</code>.</li>
+<li>Replace the list with <code>[&quot;# route B&quot;, &quot;-&quot;, &quot;bad,Lake&quot;, &quot;12, &quot;]</code>. The parser rejects all three rows and the program prints <code>No visits</code>.</li>
+</ul>
+<p>Continue with <a href="module-seq.html">grouping and transforming lists</a> or <a href="collections.html#count-valid-reports">counting valid weather reports</a>.</p>
+<nav class="pager" aria-label="Chapters"><a rel="prev" href="collections.html">← Working with collections</a><a rel="next" href="playground.html">Interactive tutorials →</a></nav></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="index.html">Contents</a>
+<a href="../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

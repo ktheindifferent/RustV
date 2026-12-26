@@ -1,0 +1,21 @@
+use std elf;
+use std encoding;
+
+fn main() -> result<unit> {
+    let body = elf.Part(".text", 6, 16, hex"e800000000c3", 0);
+    let start = elf.Symbol("start", 1, 2, 0, 1, 0, 6);
+    let target = elf.Symbol("target", 1, 2, 0, 0, 0, 0);
+    let patch = elf.Relocation(1, 1, 2, 4, some(-4i64));
+    let file = elf.relocatable64(62, true, [body], [start, target], [patch])?;
+    let obj = elf.parse(file)?;
+    let h = elf.header(obj);
+    let parts = elf.sections(obj);
+    let table = option_ok_or(elf.find(obj, ".symtab"), "missing symbols")?;
+    let symbols = elf.symbols(obj, table)?;
+    let refs = option_ok_or(elf.find(obj, ".rela.text"), "missing relocations")?;
+    let fix = elf.relocations(obj, refs)?[0];
+    print(f"ELF{h.bits} / machine {h.machine}");
+    print(parts[1].name + " " + encoding.hex(elf.contents(obj, 1)?));
+    print(symbols[1].name + " calls " + symbols[fix.symbol].name);
+    ok(())
+}

@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>compiler/scanner.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../site.css">
+<link rel="stylesheet" href="../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../index.html">Contents</a><a href="../../reference.html">API</a>
+<a href="../../../index.html#source/compiler/scanner.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../toolchain.html#where-diagnostics-come-from">← Native toolchain</a></div><h1 class="read-file">compiler/scanner.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// Input bytes are 0..255. byte_at returns 256 at end of input.</span>
+<span class="tok-comment">// Span kinds: 1 trivia, 2 token, 3 invalid.</span>
+<span class="tok-keyword">struct</span> <span class="tok-type">Span</span>(<span class="tok-type">int</span> kind, <span class="tok-type">int</span> end);
+
+<span class="tok-keyword">fn</span> <span class="tok-method">digit</span>(<span class="tok-type">int</span> c) -&gt; <span class="tok-type">bool</span> {
+    <span class="tok-keyword">return</span> c &gt;= <span class="tok-number">48</span> &amp;&amp; c &lt;= <span class="tok-number">57</span>;
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">letter</span>(<span class="tok-type">int</span> c) -&gt; <span class="tok-type">bool</span> {
+    <span class="tok-keyword">return</span> c &gt;= <span class="tok-number">97</span> &amp;&amp; c &lt;= <span class="tok-number">122</span> || c == <span class="tok-number">95</span> || c &gt;= <span class="tok-number">65</span> &amp;&amp; c &lt;= <span class="tok-number">90</span>;
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">word_byte</span>(<span class="tok-type">int</span> c) -&gt; <span class="tok-type">bool</span> {
+    <span class="tok-keyword">return</span> <span class="tok-method">letter</span>(c) || <span class="tok-method">digit</span>(c);
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">string_span</span>(<span class="tok-type">bytes</span> source, <span class="tok-type">int</span> start) -&gt; <span class="tok-type">Span</span> {
+    <span class="tok-keyword">if</span> <a class="code-ref" href="../../module-core.html#byte_at" title="Read one octet at a zero-based index."><span class="tok-method">byte_at</span></a>(source, start) == <span class="tok-number">256</span> { <span class="tok-keyword">return</span> <span class="tok-type">Span</span>(<span class="tok-number">3</span>, start); }
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> pos = start + <span class="tok-number">1</span>;
+    <span class="tok-keyword">loop</span> {
+        <span class="tok-keyword">let</span> c = <a class="code-ref" href="../../module-core.html#byte_at" title="Read one octet at a zero-based index." tabindex="-1"><span class="tok-method">byte_at</span></a>(source, pos);
+        <span class="tok-keyword">if</span> c == <span class="tok-number">34</span> { <span class="tok-keyword">return</span> <span class="tok-type">Span</span>(<span class="tok-number">2</span>, pos + <span class="tok-number">1</span>); }
+        <span class="tok-keyword">if</span> c == <span class="tok-number">10</span> || c == <span class="tok-number">256</span> { <span class="tok-keyword">return</span> <span class="tok-type">Span</span>(<span class="tok-number">3</span>, start); }
+        pos += <span class="tok-keyword">if</span> c == <span class="tok-number">92</span> { <span class="tok-number">2</span> } <span class="tok-keyword">else</span> { <span class="tok-number">1</span> };
+    }
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">word_span</span>(<span class="tok-type">bytes</span> source, <span class="tok-type">int</span> start) -&gt; <span class="tok-type">Span</span> {
+    <span class="tok-keyword">if</span> <a class="code-ref" href="../../module-core.html#byte_at" title="Read one octet at a zero-based index." tabindex="-1"><span class="tok-method">byte_at</span></a>(source, start) == <span class="tok-number">256</span> { <span class="tok-keyword">return</span> <span class="tok-type">Span</span>(<span class="tok-number">3</span>, start); }
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> pos = start + <span class="tok-number">1</span>;
+    <span class="tok-keyword">while</span> <span class="tok-method">word_byte</span>(<a class="code-ref" href="../../module-core.html#byte_at" title="Read one octet at a zero-based index." tabindex="-1"><span class="tok-method">byte_at</span></a>(source, pos)) { pos += <span class="tok-number">1</span>; }
+    <span class="tok-keyword">return</span> <span class="tok-type">Span</span>(<span class="tok-number">2</span>, pos);
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">digits_end</span>(<span class="tok-type">bytes</span> source, <span class="tok-type">int</span> start) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> pos = start;
+    <span class="tok-keyword">loop</span> {
+        <span class="tok-keyword">let</span> c = <a class="code-ref" href="../../module-core.html#byte_at" title="Read one octet at a zero-based index." tabindex="-1"><span class="tok-method">byte_at</span></a>(source, pos);
+        <span class="tok-keyword">if</span> !<span class="tok-method">digit</span>(c) &amp;&amp; c != <span class="tok-number">95</span> { <span class="tok-keyword">return</span> pos; }
+        pos += <span class="tok-number">1</span>;
+    }
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">number_span</span>(<span class="tok-type">bytes</span> source, <span class="tok-type">int</span> start, <span class="tok-type">int</span> first) -&gt; <span class="tok-type">Span</span> {
+    <span class="tok-keyword">if</span> <a class="code-ref" href="../../module-core.html#byte_at" title="Read one octet at a zero-based index." tabindex="-1"><span class="tok-method">byte_at</span></a>(source, start) == <span class="tok-number">256</span> { <span class="tok-keyword">return</span> <span class="tok-type">Span</span>(<span class="tok-number">3</span>, start); }
+    <span class="tok-comment">// Base prefixes 0b, 0o and 0x. Consume the entire candidate so the parser</span>
+    <span class="tok-comment">// can reject invalid digits or an overflowing literal at its source location.</span>
+    <span class="tok-keyword">let</span> prefix = <a class="code-ref" href="../../module-core.html#byte_at" title="Read one octet at a zero-based index." tabindex="-1"><span class="tok-method">byte_at</span></a>(source, start + <span class="tok-number">1</span>);
+    <span class="tok-keyword">if</span> first == <span class="tok-number">48</span> &amp;&amp; (prefix == <span class="tok-number">98</span> || prefix == <span class="tok-number">111</span> || prefix == <span class="tok-number">120</span>) {
+        <span class="tok-keyword">return</span> <span class="tok-method">word_span</span>(source, start);
+    }
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> end = <span class="tok-method">digits_end</span>(source, start + <span class="tok-number">1</span>);
+    <span class="tok-keyword">let</span> suffix = <span class="tok-method">suffix_end</span>(source, end);
+    <span class="tok-keyword">if</span> suffix != end { <span class="tok-keyword">return</span> <span class="tok-type">Span</span>(<span class="tok-number">2</span>, suffix); }
+    <span class="tok-comment">// A single dot starts a fraction. Two dots start a range.</span>
+    <span class="tok-keyword">if</span> <a class="code-ref" href="../../module-core.html#byte_at" title="Read one octet at a zero-based index." tabindex="-1"><span class="tok-method">byte_at</span></a>(source, end) == <span class="tok-number">46</span> &amp;&amp; <a class="code-ref" href="../../module-core.html#byte_at" title="Read one octet at a zero-based index." tabindex="-1"><span class="tok-method">byte_at</span></a>(source, end + <span class="tok-number">1</span>) != <span class="tok-number">46</span> {
+        <span class="tok-keyword">if</span> !<span class="tok-method">digit</span>(<a class="code-ref" href="../../module-core.html#byte_at" title="Read one octet at a zero-based index." tabindex="-1"><span class="tok-method">byte_at</span></a>(source, end + <span class="tok-number">1</span>)) { <span class="tok-keyword">return</span> <span class="tok-type">Span</span>(<span class="tok-number">3</span>, end); }
+        end = <span class="tok-method">digits_end</span>(source, end + <span class="tok-number">1</span>);
+    }
+    <span class="tok-comment">// e or E, optional sign and decimal exponent digits.</span>
+    <span class="tok-keyword">let</span> marker = <a class="code-ref" href="../../module-core.html#byte_at" title="Read one octet at a zero-based index." tabindex="-1"><span class="tok-method">byte_at</span></a>(source, end);
+    <span class="tok-keyword">if</span> marker == <span class="tok-number">101</span> || marker == <span class="tok-number">69</span> {
+        end += <span class="tok-number">1</span>;
+        <span class="tok-keyword">let</span> sign = <a class="code-ref" href="../../module-core.html#byte_at" title="Read one octet at a zero-based index." tabindex="-1"><span class="tok-method">byte_at</span></a>(source, end);
+        <span class="tok-keyword">if</span> sign == <span class="tok-number">43</span> || sign == <span class="tok-number">45</span> { end += <span class="tok-number">1</span>; }
+        end = <span class="tok-method">digits_end</span>(source, end);
+    }
+    <span class="tok-keyword">if</span> <a class="code-ref" href="../../module-core.html#byte_at" title="Read one octet at a zero-based index." tabindex="-1"><span class="tok-method">byte_at</span></a>(source, end) == <span class="tok-number">102</span> {
+        <span class="tok-keyword">let</span> tens = <a class="code-ref" href="../../module-core.html#byte_at" title="Read one octet at a zero-based index." tabindex="-1"><span class="tok-method">byte_at</span></a>(source, end + <span class="tok-number">1</span>);
+        <span class="tok-keyword">let</span> ones = <a class="code-ref" href="../../module-core.html#byte_at" title="Read one octet at a zero-based index." tabindex="-1"><span class="tok-method">byte_at</span></a>(source, end + <span class="tok-number">2</span>);
+        <span class="tok-keyword">if</span> tens == <span class="tok-number">51</span> &amp;&amp; ones == <span class="tok-number">50</span> || tens == <span class="tok-number">54</span> &amp;&amp; ones == <span class="tok-number">52</span> {
+            end += <span class="tok-number">3</span>;
+        }
+    }
+    <span class="tok-keyword">return</span> <span class="tok-type">Span</span>(<span class="tok-number">2</span>, end);
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">comment_span</span>(<span class="tok-type">bytes</span> source, <span class="tok-type">int</span> start) -&gt; <span class="tok-type">Span</span> {
+    <span class="tok-keyword">if</span> <a class="code-ref" href="../../module-core.html#byte_at" title="Read one octet at a zero-based index." tabindex="-1"><span class="tok-method">byte_at</span></a>(source, start) == <span class="tok-number">256</span> || <a class="code-ref" href="../../module-core.html#byte_at" title="Read one octet at a zero-based index." tabindex="-1"><span class="tok-method">byte_at</span></a>(source, start + <span class="tok-number">1</span>) == <span class="tok-number">256</span> { <span class="tok-keyword">return</span> <span class="tok-type">Span</span>(<span class="tok-number">3</span>, start); }
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> pos = start + <span class="tok-number">2</span>;
+    <span class="tok-keyword">loop</span> {
+        <span class="tok-keyword">let</span> c = <a class="code-ref" href="../../module-core.html#byte_at" title="Read one octet at a zero-based index." tabindex="-1"><span class="tok-method">byte_at</span></a>(source, pos);
+        <span class="tok-keyword">if</span> c == <span class="tok-number">10</span> || c == <span class="tok-number">256</span> { <span class="tok-keyword">return</span> <span class="tok-type">Span</span>(<span class="tok-number">1</span>, pos); }
+        pos += <span class="tok-number">1</span>;
+    }
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">operator_end</span>(<span class="tok-type">int</span> c, <span class="tok-type">int</span> next, <span class="tok-type">int</span> start) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-comment">// In an annotation like list&lt;int&gt;=items the &gt; closes a type. The</span>
+    <span class="tok-comment">// expression parser combines it with = when comparing two operands.</span>
+    <span class="tok-keyword">let</span> comparison = c == <span class="tok-number">60</span> || c == <span class="tok-number">61</span> || c == <span class="tok-number">33</span>;
+    <span class="tok-keyword">let</span> arithmetic = c == <span class="tok-number">43</span> || c == <span class="tok-number">45</span> || c == <span class="tok-number">42</span> || c == <span class="tok-number">47</span> || c == <span class="tok-number">37</span>;
+    <span class="tok-keyword">let</span> width = <span class="tok-keyword">if</span> (comparison || arithmetic) &amp;&amp; next == <span class="tok-number">61</span> || (c == <span class="tok-number">38</span> || c == <span class="tok-number">124</span>) &amp;&amp; next == c { <span class="tok-number">2</span> } <span class="tok-keyword">else</span> { <span class="tok-number">1</span> };
+    <span class="tok-keyword">return</span> <span class="tok-keyword">if</span> start &gt; ~width { start } <span class="tok-keyword">else</span> { start + width };
+}
+
+<span class="tok-comment">// All tokens are nonempty. A zero-width span marks the first invalid</span>
+<span class="tok-comment">// token so the driver can report its start without a flag per span.</span>
+<span class="tok-keyword">struct</span> <span class="tok-type">TokenSpan</span>(<span class="tok-type">int</span> start, <span class="tok-type">int</span> end);
+
+<span class="tok-keyword">fn</span> <span class="tok-method">scan_tokens</span>(<span class="tok-type">bytes</span> source) -&gt; <span class="tok-type">list</span>&lt;<span class="tok-type">TokenSpan</span>&gt; {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> spans = <a class="code-ref" href="../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()."><span class="tok-type">list</span></a>&lt;<span class="tok-type">TokenSpan</span>&gt;();
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> pos = <span class="tok-number">0</span>;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> after_dot = <span class="tok-number">false</span>;
+    <span class="tok-keyword">loop</span> {
+        <span class="tok-keyword">let</span> c = <a class="code-ref" href="../../module-core.html#byte_at" title="Read one octet at a zero-based index." tabindex="-1"><span class="tok-method">byte_at</span></a>(source, pos);
+        <span class="tok-keyword">if</span> c == <span class="tok-number">256</span> { <span class="tok-keyword">break</span>; }
+        <span class="tok-keyword">if</span> c == <span class="tok-number">32</span> || (c &gt;= <span class="tok-number">9</span> &amp;&amp; c &lt;= <span class="tok-number">13</span>) {
+            <span class="tok-comment">// Skip an indentation run without revisiting token dispatch.</span>
+            pos += <span class="tok-number">1</span>;
+            <span class="tok-keyword">while</span> <a class="code-ref" href="../../module-core.html#byte_at" title="Read one octet at a zero-based index." tabindex="-1"><span class="tok-method">byte_at</span></a>(source, pos) == <span class="tok-number">32</span> { pos += <span class="tok-number">1</span>; }
+            <span class="tok-keyword">continue</span>;
+        }
+        <span class="tok-keyword">if</span> c &gt; <span class="tok-number">127</span> {
+            <span class="tok-keyword">let</span> space = <a class="code-ref" href="../../module-core.html#whitespace_width" title="Count bytes in the Unicode whitespace scalar beginning at index."><span class="tok-method">whitespace_width</span></a>(source, pos);
+            <span class="tok-keyword">if</span> space &gt; <span class="tok-number">0</span> {
+                pos += space;
+                <span class="tok-keyword">continue</span>;
+            }
+            <span class="tok-comment">// Invalid non-ASCII punctuation spans a whole scalar. Stop</span>
+            <span class="tok-comment">// before splitting it and let the driver report the character.</span>
+            <a class="code-ref" href="../../module-core.html#push" title="Add one element at the end of a mutable list."><span class="tok-method">push</span></a>(spans, <span class="tok-type">TokenSpan</span>(pos, pos));
+            <span class="tok-keyword">break</span>;
+        }
+        <span class="tok-comment">// Dispatch while the source is already in scope. Most punctuation</span>
+        <span class="tok-comment">// needs at most one lookahead and no extra reference to the input.</span>
+        <span class="tok-keyword">let</span> span = <span class="tok-keyword">if</span> <span class="tok-method">letter</span>(c) {
+            <span class="tok-comment">// The first byte is known. Scan the hottest token in place so</span>
+            <span class="tok-comment">// each identifier keeps borrowing the existing source buffer.</span>
+            <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> end = pos + <span class="tok-number">1</span>;
+            <span class="tok-keyword">while</span> <span class="tok-method">word_byte</span>(<a class="code-ref" href="../../module-core.html#byte_at" title="Read one octet at a zero-based index." tabindex="-1"><span class="tok-method">byte_at</span></a>(source, end)) { end += <span class="tok-number">1</span>; }
+            <span class="tok-type">Span</span>(<span class="tok-number">2</span>, end)
+        } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> <span class="tok-method">digit</span>(c) {
+            <span class="tok-comment">// A tuple index ends at the next dot, even in value.0.1.</span>
+            <span class="tok-keyword">if</span> after_dot { <span class="tok-type">Span</span>(<span class="tok-number">2</span>, <span class="tok-method">digits_end</span>(source, pos + <span class="tok-number">1</span>)) }
+            <span class="tok-keyword">else</span> { <span class="tok-method">number_span</span>(source, pos, c) }
+        } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> c == <span class="tok-number">34</span> {
+            <span class="tok-method">string_span</span>(source, pos)
+        } <span class="tok-keyword">else</span> {
+            <span class="tok-keyword">let</span> next = <a class="code-ref" href="../../module-core.html#byte_at" title="Read one octet at a zero-based index." tabindex="-1"><span class="tok-method">byte_at</span></a>(source, pos + <span class="tok-number">1</span>);
+            <span class="tok-keyword">if</span> c == <span class="tok-number">47</span> &amp;&amp; next == <span class="tok-number">47</span> {
+                <span class="tok-method">comment_span</span>(source, pos)
+            } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> c == <span class="tok-number">46</span> &amp;&amp; next == <span class="tok-number">46</span> {
+                <span class="tok-type">Span</span>(<span class="tok-number">2</span>, <span class="tok-keyword">if</span> <a class="code-ref" href="../../module-core.html#byte_at" title="Read one octet at a zero-based index." tabindex="-1"><span class="tok-method">byte_at</span></a>(source, pos + <span class="tok-number">2</span>) == <span class="tok-number">61</span> { pos + <span class="tok-number">3</span> } <span class="tok-keyword">else</span> { pos + <span class="tok-number">2</span> })
+            } <span class="tok-keyword">else</span> {
+                <span class="tok-type">Span</span>(<span class="tok-number">2</span>, <span class="tok-method">operator_end</span>(c, next, pos))
+            }
+        };
+        <span class="tok-keyword">if</span> span.kind == <span class="tok-number">3</span> {
+            <a class="code-ref" href="../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(spans, <span class="tok-type">TokenSpan</span>(pos, pos));
+            <span class="tok-keyword">break</span>;
+        }
+        <span class="tok-keyword">if</span> span.kind == <span class="tok-number">2</span> {
+            <a class="code-ref" href="../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(spans, <span class="tok-type">TokenSpan</span>(pos, span.end));
+            after_dot = c == <span class="tok-number">46</span> &amp;&amp; span.end == pos + <span class="tok-number">1</span>;
+        }
+        pos = span.end;
+    }
+    spans
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../index.html">Contents</a>
+<a href="../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

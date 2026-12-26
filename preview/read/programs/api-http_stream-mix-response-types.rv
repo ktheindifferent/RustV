@@ -1,0 +1,25 @@
+use std http_stream as wire;
+use std bytes as buf;
+
+fn main() -> result<unit> {
+    let app = wire.Handler(|req| {
+        if req.path == "/ping" { return wire.fixed(wire.reply(200,"text/plain",b"OK")?); }
+        let produce = wire.Producer(|i| {
+            if i == 0 { return ok(some(b"first")); }
+            if i == 1 { return ok(some(b"last")); }
+            ok(none())
+        });
+        wire.chunks(wire.stream(200,"text/plain")?,produce)
+    });
+    for line in [b"GET /ping HTTP/1.1\r\nHost: radio\r\n\r\n",b"GET /live HTTP/1.1\r\nHost: radio\r\n\r\n"] {
+        let req = wire.parse(line,0)?;
+        let mut frame = wire.begin(app.respond(req)?,false,0)?;
+        let mut count = 1;
+        while let some(part) = wire.next(frame)? {
+            if buf.len(part.data) > 0 { count += 1; }
+            frame = part;
+        }
+        print(f"{req.path} {count}");
+    }
+    ok(())
+}

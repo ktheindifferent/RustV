@@ -1,0 +1,317 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>stdlib/sdl/src/blit_float.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../../site.css">
+<link rel="stylesheet" href="../../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../../index.html">Contents</a><a href="../../../../reference.html">API</a>
+<a href="../../../../../index.html#source/stdlib/sdl/src/blit_float.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../../sdl.html#follow-a-pointer-through-the-renderer">← RustV-SDL</a></div><h1 class="read-file">stdlib/sdl/src/blit_float.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// RustV-SDL, an independent port based on SDL 3.4.14.</span>
+<span class="tok-comment">// Original SDL copyright (C) 1997-2026 Sam Lantinga &lt;slouken@libsdl.org&gt;.</span>
+<span class="tok-comment">// SPDX-License-Identifier: Zlib</span>
+<span class="tok-comment">// See ../LICENSE.txt.</span>
+
+
+<span class="tok-keyword">use</span> native;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> math;
+
+<span class="tok-comment">// The two orientations of binary16 conversion are kept here so the SDK</span>
+<span class="tok-comment">// and the native renderer agree on subnormals, signed zero and NaNs.</span>
+export <span class="tok-keyword">fn</span> <span class="tok-method">sdl_from_half</span>(<span class="tok-type">int</span> value) -&gt; <span class="tok-type">f32</span> {
+    <span class="tok-keyword">let</span> sign = (value &amp; <span class="tok-number">0x8000</span>) &lt;&lt; <span class="tok-number">16</span>;
+    <span class="tok-keyword">let</span> exponent = (value &gt;&gt; <span class="tok-number">10</span>) &amp; <span class="tok-number">31</span>;
+    <span class="tok-keyword">let</span> fraction = value &amp; <span class="tok-number">1023</span>;
+    <span class="tok-keyword">if</span> exponent == <span class="tok-number">0</span> {
+        <span class="tok-keyword">let</span> small = math.<a class="code-ref" href="../../../../module-math.html#math.from_int" title="Convert an unsigned integer to f32."><span class="tok-method">from_int</span></a>(fraction) * math.<a class="code-ref" href="../../../../module-math.html#math.from_bits" title="Interpret the low 32 bits of an integer as an f32."><span class="tok-method">from_bits</span></a>(<span class="tok-number">0x33800000</span>);
+        <span class="tok-keyword">return</span> math.<a class="code-ref" href="../../../../module-math.html#math.from_bits" title="Interpret the low 32 bits of an integer as an f32." tabindex="-1"><span class="tok-method">from_bits</span></a>(sign | math.<a class="code-ref" href="../../../../module-math.html#math.bits" title="Read the IEEE 754 bit pattern of a single-precision value as an unsigned integer."><span class="tok-method">bits</span></a>(small));
+    }
+    <span class="tok-keyword">let</span> biased = <span class="tok-keyword">if</span> exponent == <span class="tok-number">31</span> { <span class="tok-number">255</span> } <span class="tok-keyword">else</span> { exponent + <span class="tok-number">112</span> };
+    <span class="tok-keyword">return</span> math.<a class="code-ref" href="../../../../module-math.html#math.from_bits" title="Interpret the low 32 bits of an integer as an f32." tabindex="-1"><span class="tok-method">from_bits</span></a>(sign | (biased &lt;&lt; <span class="tok-number">23</span>) | (fraction &lt;&lt; <span class="tok-number">13</span>));
+}
+
+<span class="tok-comment">// Convert a single-precision sample to its binary16 representation.</span>
+export <span class="tok-keyword">fn</span> <span class="tok-method">sdl_to_half</span>(<span class="tok-type">f32</span> value) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">let</span> bits = math.<a class="code-ref" href="../../../../module-math.html#math.bits" title="Read the IEEE 754 bit pattern of a single-precision value as an unsigned integer." tabindex="-1"><span class="tok-method">bits</span></a>(value);
+    <span class="tok-keyword">let</span> sign = (bits &gt;&gt; <span class="tok-number">16</span>) &amp; <span class="tok-number">0x8000</span>;
+    <span class="tok-keyword">let</span> exponent = (bits &gt;&gt; <span class="tok-number">23</span>) &amp; <span class="tok-number">255</span>;
+    <span class="tok-keyword">let</span> fraction = bits &amp; <span class="tok-number">0x7fffff</span>;
+    <span class="tok-keyword">if</span> exponent == <span class="tok-number">255</span> &amp;&amp; fraction != <span class="tok-number">0</span> { <span class="tok-keyword">return</span> sign | <span class="tok-number">0x7e00</span> | (fraction &gt;&gt; <span class="tok-number">13</span>); }
+    <span class="tok-keyword">if</span> exponent &gt; <span class="tok-number">142</span> { <span class="tok-keyword">return</span> sign | <span class="tok-number">0x7c00</span>; }
+    <span class="tok-keyword">if</span> exponent &lt; <span class="tok-number">102</span> { <span class="tok-keyword">return</span> sign; }
+    <span class="tok-comment">// Shift the implicit leading bit into the result for small numbers.</span>
+    <span class="tok-comment">// The bit just below the retained part is the halfway marker.</span>
+    <span class="tok-keyword">let</span> small = exponent &lt; <span class="tok-number">113</span>;
+    <span class="tok-keyword">let</span> significand = <span class="tok-keyword">if</span> small { fraction | <span class="tok-number">0x800000</span> } <span class="tok-keyword">else</span> { fraction };
+    <span class="tok-keyword">let</span> shift = <span class="tok-keyword">if</span> small { <span class="tok-number">126</span> - exponent } <span class="tok-keyword">else</span> { <span class="tok-number">13</span> };
+    <span class="tok-keyword">let</span> bias = <span class="tok-keyword">if</span> small { <span class="tok-number">0</span> } <span class="tok-keyword">else</span> { (exponent - <span class="tok-number">112</span>) &lt;&lt; <span class="tok-number">10</span> };
+    <span class="tok-keyword">let</span> whole = bias | (significand &gt;&gt; shift);
+    <span class="tok-keyword">let</span> half = <span class="tok-number">1</span> &lt;&lt; (shift - <span class="tok-number">1</span>);
+    <span class="tok-keyword">let</span> tail = significand &amp; (<span class="tok-number">2</span> * half - <span class="tok-number">1</span>);
+    <span class="tok-keyword">let</span> up = tail &gt; half || (tail == half &amp;&amp; whole &amp; <span class="tok-number">1</span> == <span class="tok-number">1</span>);
+    <span class="tok-keyword">return</span> sign | (<span class="tok-keyword">if</span> up { whole + <span class="tok-number">1</span> } <span class="tok-keyword">else</span> { whole });
+}
+
+<span class="tok-keyword">copy</span> <span class="tok-keyword">struct</span> <span class="tok-type">SdlLight</span>(<span class="tok-type">int</span> transfer, <span class="tok-type">f32</span> white);
+<span class="tok-keyword">copy</span> <span class="tok-keyword">struct</span> <span class="tok-type">SdlTone</span>(<span class="tok-type">int</span> method, <span class="tok-type">f32</span> scale, <span class="tok-type">f32</span> source, <span class="tok-type">f32</span> target);
+<span class="tok-keyword">copy</span> <span class="tok-keyword">struct</span> <span class="tok-type">BlitColor</span>(<span class="tok-type">f32</span> r, <span class="tok-type">f32</span> g, <span class="tok-type">f32</span> b, <span class="tok-type">f32</span> a);
+
+<span class="tok-comment">// Apply the source transfer function to obtain linear light.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">blit_to_linear</span>(<span class="tok-type">f32</span> v, <span class="tok-type">SdlLight</span> light) -&gt; <span class="tok-type">f32</span> {
+    <span class="tok-keyword">return</span> <span class="tok-keyword">match</span> light.transfer {
+        <span class="tok-number">8</span> { v / light.white }
+        <span class="tok-number">13</span> { <span class="tok-method">sdl_srgb_to_linear</span>(v) }
+        <span class="tok-number">16</span> { <span class="tok-method">sdl_pq_to_nits</span>(v) / light.white }
+        _ { v }
+    };
+}
+
+<span class="tok-comment">// Encode a linear component in the destination transfer function.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">blit_from_linear</span>(<span class="tok-type">f32</span> v, <span class="tok-type">SdlLight</span> light) -&gt; <span class="tok-type">f32</span> {
+    <span class="tok-keyword">return</span> <span class="tok-keyword">match</span> light.transfer {
+        <span class="tok-number">8</span> { v * light.white }
+        <span class="tok-number">13</span> { <span class="tok-method">sdl_srgb_from_linear</span>(v) }
+        <span class="tok-number">16</span> { <span class="tok-method">sdl_pq_from_nits</span>(v * light.white) }
+        _ { v }
+    };
+}
+
+<span class="tok-comment">// Read a channel from the selected wide pixel representation.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">blit_channel</span>(native.<span class="tok-type">View</span> pixels, <span class="tok-type">int</span> pos, <span class="tok-type">int</span> kind) -&gt; <span class="tok-type">f32</span> {
+    <span class="tok-keyword">return</span> <span class="tok-keyword">match</span> kind {
+        <span class="tok-number">8</span> { math.<a class="code-ref" href="../../../../module-math.html#math.from_int" title="Convert an unsigned integer to f32." tabindex="-1"><span class="tok-method">from_int</span></a>(native.<a class="code-ref" href="../../../../module-native.html#native.u16" title="Read an unsigned 16-bit value in host order and widen it to int."><span class="tok-method">u16</span></a>(pixels, pos)) / <span class="tok-number">65535.0</span> }
+        <span class="tok-number">10</span> { <span class="tok-method">sdl_from_half</span>(native.<a class="code-ref" href="../../../../module-native.html#native.u16" title="Read an unsigned 16-bit value in host order and widen it to int." tabindex="-1"><span class="tok-method">u16</span></a>(pixels, pos)) }
+        <span class="tok-number">11</span> { native.<a class="code-ref" href="../../../../module-native.html#native.f32" title="Interpret four bytes as a single-precision floating-point value using host byte order."><span class="tok-type">f32</span></a>(pixels, pos) }
+        _ { <span class="tok-number">0.0</span> }
+    };
+}
+
+<span class="tok-comment">// Round a normalized sample to its bounded integer scale.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">blit_round</span>(<span class="tok-type">f32</span> <span class="tok-type">unit</span>, <span class="tok-type">f32</span> peak) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">return</span> math.<a class="code-ref" href="../../../../module-math.html#math.saturating_int" title="Convert f32 to unsigned int by truncating toward zero and clamping to the range."><span class="tok-method">saturating_int</span></a>(math.<a class="code-ref" href="../../../../module-math.html#math.round" title="Return the nearest integer as an f32, breaking exact ties away from zero."><span class="tok-method">round</span></a>(<a class="code-ref" href="../../../../module-core.html#clamp" title="Restrict a single-precision number to the inclusive interval between lower and upper."><span class="tok-method">clamp</span></a>(<span class="tok-type">unit</span>, <span class="tok-number">0.0</span>, <span class="tok-number">1.0</span>) * peak));
+}
+
+<span class="tok-comment">// Write a channel in the target wide pixel representation.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">blit_set_channel</span>(native.<span class="tok-type">Buffer</span> pixels, <span class="tok-type">int</span> pos, <span class="tok-type">int</span> kind, <span class="tok-type">f32</span> value) {
+    <span class="tok-keyword">if</span> kind == <span class="tok-number">8</span> { native.<a class="code-ref" href="../../../../module-native.html#native.put_u16" title="Store the low 16 bits of an integer in two bytes in host order."><span class="tok-method">put_u16</span></a>(pixels, pos, <span class="tok-method">blit_round</span>(value, <span class="tok-number">65535.0</span>)); }
+    <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> kind == <span class="tok-number">10</span> { native.<a class="code-ref" href="../../../../module-native.html#native.put_u16" title="Store the low 16 bits of an integer in two bytes in host order." tabindex="-1"><span class="tok-method">put_u16</span></a>(pixels, pos, <span class="tok-method">sdl_to_half</span>(value)); }
+    <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> kind == <span class="tok-number">11</span> { native.<a class="code-ref" href="../../../../module-native.html#native.put_f32" title="Write one single-precision value into four host-order bytes."><span class="tok-method">put_f32</span></a>(pixels, pos, value); }
+}
+
+<span class="tok-comment">// Load a multi-component pixel using its array element type and order.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">blit_array</span>(native.<span class="tok-type">View</span> data, <span class="tok-type">int</span> pos, <span class="tok-type">BlitFormat</span> f) -&gt; <span class="tok-type">BlitColor</span> {
+    <span class="tok-keyword">let</span> kind = (f.id &gt;&gt; <span class="tok-number">24</span>) &amp; <span class="tok-number">15</span>;
+    <span class="tok-keyword">let</span> order = (f.id &gt;&gt; <span class="tok-number">20</span>) &amp; <span class="tok-number">15</span>;
+    <span class="tok-keyword">let</span> step = <span class="tok-keyword">if</span> kind == <span class="tok-number">11</span> { <span class="tok-number">4</span> } <span class="tok-keyword">else</span> { <span class="tok-number">2</span> };
+    <span class="tok-keyword">let</span> u = <span class="tok-method">blit_channel</span>(data, pos, kind);
+    <span class="tok-keyword">let</span> v = <span class="tok-method">blit_channel</span>(data, pos + step, kind);
+    <span class="tok-keyword">let</span> w = <span class="tok-method">blit_channel</span>(data, pos + <span class="tok-number">2</span> * step, kind);
+    <span class="tok-keyword">let</span> a = <span class="tok-keyword">if</span> f.<span class="tok-type">bytes</span> == <span class="tok-number">4</span> * step { <span class="tok-method">blit_channel</span>(data, pos + <span class="tok-number">3</span> * step, kind) } <span class="tok-keyword">else</span> { <span class="tok-number">1.0</span> };
+    <span class="tok-keyword">return</span> <span class="tok-keyword">match</span> order {
+        <span class="tok-number">1</span> | <span class="tok-number">2</span> { <span class="tok-type">BlitColor</span>(u, v, w, a) }
+        <span class="tok-number">3</span> { <span class="tok-type">BlitColor</span>(v, w, a, u) }
+        <span class="tok-number">4</span> | <span class="tok-number">5</span> { <span class="tok-type">BlitColor</span>(w, v, u, a) }
+        <span class="tok-number">6</span> { <span class="tok-type">BlitColor</span>(a, w, v, u) }
+        _ { <span class="tok-type">BlitColor</span>(<span class="tok-number">0.0</span>, <span class="tok-number">0.0</span>, <span class="tok-number">0.0</span>, <span class="tok-number">0.0</span>) }
+    };
+}
+
+<span class="tok-comment">// Store a floating color in a channel array with the requested ordering.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">blit_set_array</span>(native.<span class="tok-type">Buffer</span> data, <span class="tok-type">int</span> pos, <span class="tok-type">BlitFormat</span> f, <span class="tok-type">BlitColor</span> color) {
+    <span class="tok-keyword">let</span> kind = (f.id &gt;&gt; <span class="tok-number">24</span>) &amp; <span class="tok-number">15</span>;
+    <span class="tok-keyword">let</span> order = (f.id &gt;&gt; <span class="tok-number">20</span>) &amp; <span class="tok-number">15</span>;
+    <span class="tok-keyword">let</span> step = <span class="tok-keyword">if</span> kind == <span class="tok-number">11</span> { <span class="tok-number">4</span> } <span class="tok-keyword">else</span> { <span class="tok-number">2</span> };
+    <span class="tok-keyword">let</span> v = <span class="tok-keyword">match</span> order {
+        <span class="tok-number">3</span> { <span class="tok-type">BlitColor</span>(color.a, color.r, color.g, color.b) }
+        <span class="tok-number">4</span> | <span class="tok-number">5</span> { <span class="tok-type">BlitColor</span>(color.b, color.g, color.r, color.a) }
+        <span class="tok-number">6</span> { <span class="tok-type">BlitColor</span>(color.a, color.b, color.g, color.r) }
+        _ { color }
+    };
+    <span class="tok-method">blit_set_channel</span>(data, pos, kind, v.r);
+    <span class="tok-method">blit_set_channel</span>(data, pos + step, kind, v.g);
+    <span class="tok-method">blit_set_channel</span>(data, pos + <span class="tok-number">2</span> * step, kind, v.b);
+    <span class="tok-keyword">if</span> f.<span class="tok-type">bytes</span> == step * <span class="tok-number">4</span> { <span class="tok-method">blit_set_channel</span>(data, pos + <span class="tok-number">3</span> * step, kind, v.a); }
+}
+
+<span class="tok-comment">// Normalize a masked integer channel by its maximum.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">blit_ratio</span>(<span class="tok-type">int</span> channel, <span class="tok-type">int</span> mask) -&gt; <span class="tok-type">f32</span> {
+    <span class="tok-keyword">return</span> math.<a class="code-ref" href="../../../../module-math.html#math.from_int" title="Convert an unsigned integer to f32." tabindex="-1"><span class="tok-method">from_int</span></a>(channel &amp; mask) / math.<a class="code-ref" href="../../../../module-math.html#math.from_int" title="Convert an unsigned integer to f32." tabindex="-1"><span class="tok-method">from_int</span></a>(mask);
+}
+
+<span class="tok-comment">// Read a pixel into floating-point RGBA components.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">blit_sample</span>(native.<span class="tok-type">View</span> data, <span class="tok-type">int</span> pos, native.<span class="tok-type">View</span> fmt, <span class="tok-type">BlitFormat</span> f,
+               native.<span class="tok-type">View</span> palette) -&gt; <span class="tok-type">BlitColor</span> {
+    <span class="tok-keyword">if</span> f.<span class="tok-type">bytes</span> &gt; <span class="tok-number">4</span> { <span class="tok-keyword">return</span> <span class="tok-method">blit_array</span>(data, pos, f); }
+    <span class="tok-keyword">let</span> pixel = <span class="tok-method">blit_get</span>(data, pos, f.<span class="tok-type">bytes</span>);
+    <span class="tok-keyword">if</span> f.ten {
+        <span class="tok-keyword">let</span> x = <span class="tok-method">blit_ratio</span>(pixel &gt;&gt; <span class="tok-number">20</span>, <span class="tok-number">1023</span>);
+        <span class="tok-keyword">let</span> y = <span class="tok-method">blit_ratio</span>(pixel &gt;&gt; <span class="tok-number">10</span>, <span class="tok-number">1023</span>);
+        <span class="tok-keyword">let</span> z = <span class="tok-method">blit_ratio</span>(pixel, <span class="tok-number">1023</span>);
+        <span class="tok-keyword">let</span> a = <span class="tok-keyword">if</span> f.opaque { <span class="tok-number">1.0</span> } <span class="tok-keyword">else</span> { <span class="tok-method">blit_ratio</span>(pixel &gt;&gt; <span class="tok-number">30</span>, <span class="tok-number">3</span>) };
+        <span class="tok-keyword">return</span> <span class="tok-keyword">if</span> f.bgr { <span class="tok-type">BlitColor</span>(z, y, x, a) } <span class="tok-keyword">else</span> { <span class="tok-type">BlitColor</span>(x, y, z, a) };
+    }
+    <span class="tok-keyword">let</span> rgba = <span class="tok-method">blit_read</span>(fmt, f, palette, pixel);
+    <span class="tok-keyword">return</span> <span class="tok-type">BlitColor</span>(<span class="tok-method">blit_ratio</span>(rgba &gt;&gt; <span class="tok-number">24</span>, <span class="tok-number">255</span>), <span class="tok-method">blit_ratio</span>(rgba &gt;&gt; <span class="tok-number">16</span>, <span class="tok-number">255</span>),
+                     <span class="tok-method">blit_ratio</span>(rgba &gt;&gt; <span class="tok-number">8</span>, <span class="tok-number">255</span>), <span class="tok-method">blit_ratio</span>(rgba, <span class="tok-number">255</span>));
+}
+
+<span class="tok-comment">// Read a linear-light sample with an optional transfer lookup table.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">blit_linear</span>(native.<span class="tok-type">View</span> data, <span class="tok-type">int</span> pos, native.<span class="tok-type">View</span> fmt, <span class="tok-type">BlitFormat</span> f, native.<span class="tok-type">View</span> palette,
+               <span class="tok-type">SdlLight</span> light, native.<span class="tok-type">View</span> curve) -&gt; <span class="tok-type">BlitColor</span> {
+    <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../../module-native.html#native.length" title="Return the readable byte count of a view."><span class="tok-method">length</span></a>(curve) == <span class="tok-number">1024</span> &amp;&amp; f.<span class="tok-type">bytes</span> &lt;= <span class="tok-number">4</span> &amp;&amp; !f.ten &amp;&amp; light.transfer == <span class="tok-number">13</span> {
+        <span class="tok-keyword">let</span> rgba = <span class="tok-method">blit_read</span>(fmt, f, palette, <span class="tok-method">blit_get</span>(data, pos, f.<span class="tok-type">bytes</span>));
+        <span class="tok-keyword">return</span> <span class="tok-type">BlitColor</span>(native.<a class="code-ref" href="../../../../module-native.html#native.f32" title="Interpret four bytes as a single-precision floating-point value using host byte order." tabindex="-1"><span class="tok-type">f32</span></a>(curve, (rgba &gt;&gt; <span class="tok-number">24</span>) * <span class="tok-number">4</span>), native.<a class="code-ref" href="../../../../module-native.html#native.f32" title="Interpret four bytes as a single-precision floating-point value using host byte order." tabindex="-1"><span class="tok-type">f32</span></a>(curve, (rgba &gt;&gt; <span class="tok-number">16</span> &amp; <span class="tok-number">255</span>) * <span class="tok-number">4</span>),
+                         native.<a class="code-ref" href="../../../../module-native.html#native.f32" title="Interpret four bytes as a single-precision floating-point value using host byte order." tabindex="-1"><span class="tok-type">f32</span></a>(curve, (rgba &gt;&gt; <span class="tok-number">8</span> &amp; <span class="tok-number">255</span>) * <span class="tok-number">4</span>), <span class="tok-method">blit_ratio</span>(rgba, <span class="tok-number">255</span>));
+    }
+    <span class="tok-keyword">let</span> c = <span class="tok-method">blit_sample</span>(data, pos, fmt, f, palette);
+    <span class="tok-keyword">return</span> <span class="tok-type">BlitColor</span>(<span class="tok-method">blit_to_linear</span>(c.r, light), <span class="tok-method">blit_to_linear</span>(c.g, light),
+                     <span class="tok-method">blit_to_linear</span>(c.b, light), c.a);
+}
+
+<span class="tok-comment">// Convert a working color to the destination space and store the pixel.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">blit_save</span>(native.<span class="tok-type">Buffer</span> data, <span class="tok-type">int</span> pos, native.<span class="tok-type">View</span> fmt, <span class="tok-type">BlitFormat</span> f, native.<span class="tok-type">View</span> palette,
+             <span class="tok-type">SdlLight</span> light, <span class="tok-type">BlitColor</span> color, native.<span class="tok-type">Buffer</span> cache) {
+    <span class="tok-comment">// SDL always compares palette entries in sRGB.</span>
+    <span class="tok-keyword">let</span> space = <span class="tok-keyword">if</span> f.indexed { <span class="tok-type">SdlLight</span>(<span class="tok-number">13</span>, <span class="tok-number">1.0</span>) } <span class="tok-keyword">else</span> { light };
+    <span class="tok-keyword">let</span> r = <span class="tok-method">blit_from_linear</span>(color.r, space);
+    <span class="tok-keyword">let</span> g = <span class="tok-method">blit_from_linear</span>(color.g, space);
+    <span class="tok-keyword">let</span> b = <span class="tok-method">blit_from_linear</span>(color.b, space);
+    <span class="tok-keyword">if</span> f.<span class="tok-type">bytes</span> &gt; <span class="tok-number">4</span> {
+        <span class="tok-method">blit_set_array</span>(data, pos, f, <span class="tok-type">BlitColor</span>(r, g, b, color.a));
+    } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> f.ten {
+        <span class="tok-keyword">let</span> x = <span class="tok-keyword">if</span> f.bgr { b } <span class="tok-keyword">else</span> { r };
+        <span class="tok-keyword">let</span> z = <span class="tok-keyword">if</span> f.bgr { r } <span class="tok-keyword">else</span> { b };
+        <span class="tok-keyword">let</span> alpha = <span class="tok-keyword">if</span> f.opaque { <span class="tok-number">3</span> } <span class="tok-keyword">else</span> { <span class="tok-method">blit_round</span>(color.a, <span class="tok-number">3.0</span>) };
+        <span class="tok-keyword">let</span> word = (alpha &lt;&lt; <span class="tok-number">30</span>) | (<span class="tok-method">blit_round</span>(x, <span class="tok-number">1023.0</span>) &lt;&lt; <span class="tok-number">20</span>) |
+                   (<span class="tok-method">blit_round</span>(g, <span class="tok-number">1023.0</span>) &lt;&lt; <span class="tok-number">10</span>) | <span class="tok-method">blit_round</span>(z, <span class="tok-number">1023.0</span>);
+        native.<a class="code-ref" href="../../../../module-native.html#native.put_u32" title="Store the low 32 bits in four bytes using host order."><span class="tok-method">put_u32</span></a>(data, pos, word);
+    } <span class="tok-keyword">else</span> {
+        <span class="tok-keyword">let</span> rgba = (<span class="tok-method">blit_round</span>(r, <span class="tok-number">255.0</span>) &lt;&lt; <span class="tok-number">24</span>) | (<span class="tok-method">blit_round</span>(g, <span class="tok-number">255.0</span>) &lt;&lt; <span class="tok-number">16</span>) |
+                   (<span class="tok-method">blit_round</span>(b, <span class="tok-number">255.0</span>) &lt;&lt; <span class="tok-number">8</span>) | <span class="tok-method">blit_round</span>(color.a, <span class="tok-number">255.0</span>);
+        <span class="tok-keyword">let</span> pixel = <span class="tok-keyword">if</span> f.indexed { <span class="tok-method">blit_index</span>(palette, cache, rgba) } <span class="tok-keyword">else</span> { <span class="tok-method">blit_word</span>(fmt, f, rgba) };
+        <span class="tok-method">blit_put</span>(data, pos, f.<span class="tok-type">bytes</span>, pixel);
+    }
+}
+
+<span class="tok-comment">// Tone mapping takes place between decoding the source transfer curve</span>
+<span class="tok-comment">// and conversion to the destination primaries. Chrome uses BT.2020 for</span>
+<span class="tok-comment">// the peak measurement when a matrix is available.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">blit_tone</span>(<span class="tok-type">BlitColor</span> src, <span class="tok-type">SdlTone</span> tone, native.<span class="tok-type">View</span> to_wide, native.<span class="tok-type">View</span> to_dst) -&gt; <span class="tok-type">BlitColor</span> {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> rgb = <span class="tok-type">SdlTriple</span>(src.r, src.g, src.b);
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> gain = <span class="tok-number">1.0</span>;
+    <span class="tok-keyword">if</span> tone.method == <span class="tok-number">1</span> { gain = tone.scale; }
+    <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> tone.method == <span class="tok-number">2</span> {
+        rgb = <span class="tok-method">sdl_primaries</span>(rgb, to_wide);
+        <span class="tok-keyword">let</span> peak = math.<a class="code-ref" href="../../../../module-math.html#math.max" title="Select the larger of two f32 values."><span class="tok-method">max</span></a>(rgb.red, math.<a class="code-ref" href="../../../../module-math.html#math.max" title="Select the larger of two f32 values." tabindex="-1"><span class="tok-method">max</span></a>(rgb.green, rgb.blue));
+        <span class="tok-keyword">if</span> peak &gt; <span class="tok-number">0.0</span> { gain = (<span class="tok-number">1.0</span> + tone.source * peak) / (<span class="tok-number">1.0</span> + tone.target * peak); }
+    }
+    <span class="tok-keyword">if</span> gain != <span class="tok-number">1.0</span> {
+        rgb = <span class="tok-type">SdlTriple</span>(gain * rgb.red, gain * rgb.green, gain * rgb.blue);
+    }
+    <span class="tok-keyword">let</span> out = <span class="tok-method">sdl_primaries</span>(rgb, to_dst);
+    <span class="tok-keyword">return</span> <span class="tok-type">BlitColor</span>(out.red, out.green, out.blue, src.a);
+}
+
+<span class="tok-comment">// Precompute the factors needed by the selected tone mapping method.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">blit_prepare_tone</span>(<span class="tok-type">SdlTone</span> tone) -&gt; <span class="tok-type">SdlTone</span> {
+    <span class="tok-keyword">if</span> tone.method != <span class="tok-number">2</span> { <span class="tok-keyword">return</span> tone; }
+    <span class="tok-keyword">return</span> <span class="tok-type">SdlTone</span>(<span class="tok-number">2</span>, <span class="tok-number">1.0</span>, tone.target / (tone.source * tone.source), <span class="tok-number">1.0</span> / tone.target);
+}
+
+<span class="tok-comment">// Preserve the single-precision operation order, including the separate</span>
+<span class="tok-comment">// modulation and opacity steps. Float surfaces can hold values above 1.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">blit_light_channel</span>(<span class="tok-type">f32</span> input, <span class="tok-type">f32</span> dst, <span class="tok-type">f32</span> a, <span class="tok-type">int</span> modulate, <span class="tok-type">bool</span> tint, <span class="tok-type">int</span> mode) -&gt; <span class="tok-type">f32</span> {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> src = input;
+    <span class="tok-keyword">if</span> tint { src = src * math.<a class="code-ref" href="../../../../module-math.html#math.from_int" title="Convert an unsigned integer to f32." tabindex="-1"><span class="tok-method">from_int</span></a>(modulate &amp; <span class="tok-number">255</span>) / <span class="tok-number">255.0</span>; }
+    <span class="tok-keyword">if</span> (mode == <span class="tok-number">16</span> || mode == <span class="tok-number">64</span>) &amp;&amp; a &lt; <span class="tok-number">1.0</span> { src = src * a; }
+    <span class="tok-keyword">return</span> <span class="tok-keyword">match</span> mode {
+        <span class="tok-number">16</span> { src + (<span class="tok-number">1.0</span> - a) * dst }
+        <span class="tok-number">64</span> { src + dst }
+        <span class="tok-number">256</span> { src * dst }
+        <span class="tok-number">512</span> { src * dst + dst * (<span class="tok-number">1.0</span> - a) }
+        _ { src }
+    };
+}
+
+<span class="tok-comment">// Apply tint and blend options to working color components.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">blit_light_blend</span>(<span class="tok-type">BlitColor</span> src, <span class="tok-type">BlitColor</span> dst, <span class="tok-type">SdlCopy</span> op, <span class="tok-type">int</span> mode) -&gt; <span class="tok-type">BlitColor</span> {
+    <span class="tok-keyword">let</span> tint = op.flags &amp; <span class="tok-number">1</span> != <span class="tok-number">0</span>;
+    <span class="tok-keyword">let</span> a = <span class="tok-keyword">if</span> op.flags &amp; <span class="tok-number">2</span> == <span class="tok-number">0</span> { src.a } <span class="tok-keyword">else</span> { src.a * math.<a class="code-ref" href="../../../../module-math.html#math.from_int" title="Convert an unsigned integer to f32." tabindex="-1"><span class="tok-method">from_int</span></a>(op.tint &amp; <span class="tok-number">255</span>) / <span class="tok-number">255.0</span> };
+    <span class="tok-keyword">let</span> alpha = <span class="tok-keyword">if</span> mode == <span class="tok-number">16</span> { a + (<span class="tok-number">1.0</span> - a) * dst.a } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> mode == <span class="tok-number">0</span> { a } <span class="tok-keyword">else</span> { dst.a };
+    <span class="tok-keyword">let</span> r = <span class="tok-method">blit_light_channel</span>(src.r, dst.r, a, op.tint &gt;&gt; <span class="tok-number">24</span>, tint, mode);
+    <span class="tok-keyword">let</span> g = <span class="tok-method">blit_light_channel</span>(src.g, dst.g, a, op.tint &gt;&gt; <span class="tok-number">16</span>, tint, mode);
+    <span class="tok-keyword">let</span> b = <span class="tok-method">blit_light_channel</span>(src.b, dst.b, a, op.tint &gt;&gt; <span class="tok-number">8</span>, tint, mode);
+    <span class="tok-keyword">return</span> <span class="tok-type">BlitColor</span>(r, g, b, alpha);
+}
+
+<span class="tok-comment">// Check component width and storage for supported blit formats.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">blit_valid_format</span>(<span class="tok-type">BlitFormat</span> f) -&gt; <span class="tok-type">bool</span> {
+    <span class="tok-keyword">if</span> f.<span class="tok-type">bytes</span> &lt;= <span class="tok-number">4</span> { <span class="tok-keyword">return</span> f.<span class="tok-type">bytes</span> &gt; <span class="tok-number">0</span>; }
+    <span class="tok-keyword">let</span> kind = (f.id &gt;&gt; <span class="tok-number">24</span>) &amp; <span class="tok-number">15</span>;
+    <span class="tok-keyword">let</span> order = (f.id &gt;&gt; <span class="tok-number">20</span>) &amp; <span class="tok-number">15</span>;
+    <span class="tok-keyword">if</span> order &lt; <span class="tok-number">1</span> || order &gt; <span class="tok-number">6</span> || (kind != <span class="tok-number">8</span> &amp;&amp; kind != <span class="tok-number">10</span> &amp;&amp; kind != <span class="tok-number">11</span>) { <span class="tok-keyword">return</span> <span class="tok-number">false</span>; }
+    <span class="tok-keyword">let</span> count = <span class="tok-keyword">if</span> order == <span class="tok-number">1</span> || order == <span class="tok-number">4</span> { <span class="tok-number">3</span> } <span class="tok-keyword">else</span> { <span class="tok-number">4</span> };
+    <span class="tok-keyword">return</span> f.<span class="tok-type">bytes</span> == count * (<span class="tok-keyword">if</span> kind == <span class="tok-number">11</span> { <span class="tok-number">4</span> } <span class="tok-keyword">else</span> { <span class="tok-number">2</span> });
+}
+
+<span class="tok-comment">// Convert and blend surfaces through floating-point color samples.</span>
+export <span class="tok-keyword">fn</span> <span class="tok-method">sdl_blit_float</span>(native.<span class="tok-type">View</span> src, <span class="tok-type">SdlRows</span> from, native.<span class="tok-type">View</span> sf, native.<span class="tok-type">View</span> palette,
+                         native.<span class="tok-type">Buffer</span> dst, <span class="tok-type">SdlRows</span> to, native.<span class="tok-type">View</span> df, native.<span class="tok-type">View</span> colors,
+                         <span class="tok-type">SdlCopy</span> op, native.<span class="tok-type">Buffer</span> cache, <span class="tok-type">SdlLight</span> input, <span class="tok-type">SdlLight</span> output,
+                         <span class="tok-type">SdlTone</span> tone, native.<span class="tok-type">View</span> to_wide, native.<span class="tok-type">View</span> to_dst) -&gt; <span class="tok-type">bool</span> {
+    <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../../module-native.html#native.length" title="Return the readable byte count of a view." tabindex="-1"><span class="tok-method">length</span></a>(sf) &lt; <span class="tok-number">32</span> || native.<a class="code-ref" href="../../../../module-native.html#native.length" title="Return the readable byte count of a view." tabindex="-1"><span class="tok-method">length</span></a>(df) &lt; <span class="tok-number">32</span> { <span class="tok-keyword">return</span> <span class="tok-number">false</span>; }
+    <span class="tok-keyword">let</span> s = <span class="tok-method">blit_format</span>(sf);
+    <span class="tok-keyword">let</span> d = <span class="tok-method">blit_format</span>(df);
+    <span class="tok-keyword">if</span> !<span class="tok-method">blit_valid_format</span>(s) || !<span class="tok-method">blit_valid_format</span>(d) ||
+       !<span class="tok-method">blit_valid</span>(from.plane, s.<span class="tok-type">bytes</span>, native.<a class="code-ref" href="../../../../module-native.html#native.length" title="Return the readable byte count of a view." tabindex="-1"><span class="tok-method">length</span></a>(src)) ||
+       !<span class="tok-method">blit_valid</span>(to.plane, d.<span class="tok-type">bytes</span>, native.<a class="code-ref" href="../../../../module-native.html#native.capacity" title="Return the writable byte count of a buffer."><span class="tok-method">capacity</span></a>(dst)) { <span class="tok-keyword">return</span> <span class="tok-number">false</span>; }
+    <span class="tok-keyword">if</span> d.indexed &amp;&amp; native.<a class="code-ref" href="../../../../module-native.html#native.capacity" title="Return the writable byte count of a buffer." tabindex="-1"><span class="tok-method">capacity</span></a>(cache) &gt;= <span class="tok-number">2048</span> { native.<a class="code-ref" href="../../../../module-native.html#native.fill_u32" title="Write count consecutive four-byte values in host order using the low 32 bits."><span class="tok-method">fill_u32</span></a>(cache, <span class="tok-number">0</span>, <span class="tok-number">512</span>, <span class="tok-number">0</span>); }
+    <span class="tok-keyword">let</span> dx = (from.plane.width &lt;&lt; <span class="tok-number">16</span>) / to.plane.width;
+    <span class="tok-keyword">let</span> dy = (from.plane.height &lt;&lt; <span class="tok-number">16</span>) / to.plane.height;
+    <span class="tok-comment">// SDL 3.4.14&#39;s float path ignores color keys and recognizes only the</span>
+    <span class="tok-comment">// original four blend flags. Premultiplied flags select replacement.</span>
+    <span class="tok-keyword">let</span> mode = op.flags &amp; <span class="tok-number">0x350</span>;
+    <span class="tok-keyword">let</span> <span class="tok-type">map</span> = <span class="tok-method">blit_prepare_tone</span>(tone);
+    <span class="tok-keyword">let</span> before = native.<a class="code-ref" href="../../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer."><span class="tok-method">view</span></a>(dst);
+    <span class="tok-comment">// For larger 8-bit sRGB sources evaluate the same 256 inputs once.</span>
+    <span class="tok-comment">// Reuse the palette scratch only when the destination is not indexed.</span>
+    <span class="tok-keyword">let</span> table = !d.indexed &amp;&amp; s.<span class="tok-type">bytes</span> &lt;= <span class="tok-number">4</span> &amp;&amp; !s.ten &amp;&amp; input.transfer == <span class="tok-number">13</span> &amp;&amp;
+                to.plane.width * to.plane.height &gt;= <span class="tok-number">256</span> &amp;&amp; native.<a class="code-ref" href="../../../../module-native.html#native.capacity" title="Return the writable byte count of a buffer." tabindex="-1"><span class="tok-method">capacity</span></a>(cache) &gt;= <span class="tok-number">1024</span>;
+    <span class="tok-keyword">if</span> table {
+        <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">256</span> {
+            native.<a class="code-ref" href="../../../../module-native.html#native.put_f32" title="Write one single-precision value into four host-order bytes." tabindex="-1"><span class="tok-method">put_f32</span></a>(cache, i * <span class="tok-number">4</span>, <span class="tok-method">sdl_srgb_to_linear</span>(math.<a class="code-ref" href="../../../../module-math.html#math.from_int" title="Convert an unsigned integer to f32." tabindex="-1"><span class="tok-method">from_int</span></a>(i) / <span class="tok-number">255.0</span>));
+        }
+    }
+    <span class="tok-keyword">let</span> curve = native.<a class="code-ref" href="../../../../module-native.html#native.slice" title="Borrow a read-only window at a byte offset and size."><span class="tok-method">slice</span></a>(native.<a class="code-ref" href="../../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer." tabindex="-1"><span class="tok-method">view</span></a>(cache), <span class="tok-number">0</span>, <span class="tok-keyword">if</span> table { <span class="tok-number">1024</span> } <span class="tok-keyword">else</span> { <span class="tok-number">0</span> });
+    <span class="tok-keyword">for</span> y <span class="tok-keyword">in</span> <span class="tok-number">0</span>..to.plane.height {
+        <span class="tok-keyword">let</span> row = <span class="tok-method">blit_row</span>(from, (dy / <span class="tok-number">2</span> + y * dy) &gt;&gt; <span class="tok-number">16</span>);
+        <span class="tok-keyword">let</span> target = <span class="tok-method">blit_row</span>(to, y);
+        <span class="tok-keyword">for</span> x <span class="tok-keyword">in</span> <span class="tok-number">0</span>..to.plane.width {
+            <span class="tok-keyword">let</span> sx = (dx / <span class="tok-number">2</span> + x * dx) &gt;&gt; <span class="tok-number">16</span>;
+            <span class="tok-keyword">let</span> pos = target + x * d.<span class="tok-type">bytes</span>;
+            <span class="tok-keyword">let</span> texel = <span class="tok-method">blit_linear</span>(src, row + sx * s.<span class="tok-type">bytes</span>, sf, s, palette, input, curve);
+            <span class="tok-keyword">let</span> color = <span class="tok-method">blit_tone</span>(texel, <span class="tok-type">map</span>, to_wide, to_dst);
+            <span class="tok-keyword">let</span> old = <span class="tok-keyword">if</span> mode != <span class="tok-number">0</span> { <span class="tok-method">blit_linear</span>(before, pos, df, d, colors, output, curve) }
+                      <span class="tok-keyword">else</span> { <span class="tok-type">BlitColor</span>(<span class="tok-number">0.0</span>, <span class="tok-number">0.0</span>, <span class="tok-number">0.0</span>, <span class="tok-number">0.0</span>) };
+            <span class="tok-method">blit_save</span>(dst, pos, df, d, colors, output, <span class="tok-method">blit_light_blend</span>(color, old, op, mode), cache);
+        }
+    }
+    <span class="tok-keyword">return</span> <span class="tok-number">true</span>;
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../../index.html">Contents</a>
+<a href="../../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

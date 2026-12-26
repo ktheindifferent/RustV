@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>stdlib/sdl/src/swizzle.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../../site.css">
+<link rel="stylesheet" href="../../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../../index.html">Contents</a><a href="../../../../reference.html">API</a>
+<a href="../../../../../index.html#source/stdlib/sdl/src/swizzle.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../../sdl.html#follow-a-pointer-through-the-renderer">← RustV-SDL</a></div><h1 class="read-file">stdlib/sdl/src/swizzle.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// RustV-SDL, an independent port based on SDL 3.4.14.</span>
+<span class="tok-comment">// Original SDL copyright (C) 1997-2026 Sam Lantinga &lt;slouken@libsdl.org&gt;.</span>
+<span class="tok-comment">// SPDX-License-Identifier: Zlib</span>
+<span class="tok-comment">// See ../LICENSE.txt.</span>
+
+
+<span class="tok-keyword">use</span> native;
+
+<span class="tok-comment">// Direct permutations for eight-bit channels and expansion from RGB565.</span>
+<span class="tok-comment">// Integer copies, including the optional X byte, follow SDL&#39;s chosen</span>
+<span class="tok-comment">// 8888 swizzle path. 24-to-XRGB copies can leave the high byte intact.</span>
+<span class="tok-keyword">copy</span> <span class="tok-keyword">struct</span> <span class="tok-type">ColorShifts</span>(<span class="tok-type">int</span> r, <span class="tok-type">int</span> g, <span class="tok-type">int</span> b, <span class="tok-type">int</span> a, <span class="tok-type">bool</span> alpha);
+
+<span class="tok-comment">// Read the color lane shifts and alpha mask from a format descriptor.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">color_shifts</span>(native.<span class="tok-type">View</span> details) -&gt; <span class="tok-type">ColorShifts</span> {
+    <span class="tok-keyword">let</span> alpha = native.<a class="code-ref" href="../../../../module-native.html#native.u32" title="Load four bytes in host order and widen the unsigned value to int."><span class="tok-method">u32</span></a>(details, <span class="tok-number">20</span>) != <span class="tok-number">0</span>;
+    <span class="tok-keyword">let</span> g = native.<a class="code-ref" href="../../../../module-native.html#native.u8" title="Read a single unsigned byte as an int from 0 through 255."><span class="tok-method">u8</span></a>(details, <span class="tok-number">29</span>);
+    <span class="tok-keyword">let</span> slot = <span class="tok-keyword">if</span> alpha { native.<a class="code-ref" href="../../../../module-native.html#native.u8" title="Read a single unsigned byte as an int from 0 through 255." tabindex="-1"><span class="tok-method">u8</span></a>(details, <span class="tok-number">31</span>) } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> g == <span class="tok-number">8</span> { <span class="tok-number">24</span> } <span class="tok-keyword">else</span> { <span class="tok-number">0</span> };
+    <span class="tok-keyword">return</span> <span class="tok-type">ColorShifts</span>(native.<a class="code-ref" href="../../../../module-native.html#native.u8" title="Read a single unsigned byte as an int from 0 through 255." tabindex="-1"><span class="tok-method">u8</span></a>(details, <span class="tok-number">28</span>), g, native.<a class="code-ref" href="../../../../module-native.html#native.u8" title="Read a single unsigned byte as an int from 0 through 255." tabindex="-1"><span class="tok-method">u8</span></a>(details, <span class="tok-number">30</span>), slot, alpha);
+}
+
+<span class="tok-comment">// Move packed color bytes from source to destination channel positions.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">swizzle_pixel</span>(<span class="tok-type">int</span> word, <span class="tok-type">ColorShifts</span> s, <span class="tok-type">ColorShifts</span> d) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">return</span> (((word &gt;&gt; s.r) &amp; <span class="tok-number">255</span>) &lt;&lt; d.r) |
+           (((word &gt;&gt; s.g) &amp; <span class="tok-number">255</span>) &lt;&lt; d.g) |
+           (((word &gt;&gt; s.b) &amp; <span class="tok-number">255</span>) &lt;&lt; d.b);
+}
+
+
+<span class="tok-comment">// Exchange red and blue by applying the same difference to both lanes.</span>
+<span class="tok-comment">// A zero difference mask leaves RGB in place. The compiler can vectorize</span>
+<span class="tok-comment">// this operation because the complete row spans are checked together.</span>
+<span class="tok-keyword">copy</span> <span class="tok-keyword">struct</span> <span class="tok-type">Exchange</span>(<span class="tok-type">int</span> lanes, <span class="tok-type">int</span> keep, <span class="tok-type">int</span> fill);
+<span class="tok-keyword">copy</span> <span class="tok-keyword">struct</span> <span class="tok-type">Repack</span>(<span class="tok-type">ColorShifts</span> src, <span class="tok-type">ColorShifts</span> dst, <span class="tok-type">int</span> fill);
+
+<span class="tok-comment">// Exchange red and blue fields and set the destination fill bits.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">exchange_rgb</span>(<span class="tok-type">int</span> word, <span class="tok-type">Exchange</span> c) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">let</span> change = ((word &gt;&gt; <span class="tok-number">16</span>) ^ word) &amp; c.lanes;
+    <span class="tok-keyword">let</span> pixel = word ^ change ^ (change &lt;&lt; <span class="tok-number">16</span>);
+    <span class="tok-keyword">return</span> (pixel &amp; c.keep) | c.fill;
+}
+
+<span class="tok-comment">// Expand RGB565 into the requested destination channels.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">expand_rgb</span>(<span class="tok-type">int</span> word, <span class="tok-type">Repack</span> c) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">let</span> r = <span class="tok-method">wide_byte</span>(word &gt;&gt; <span class="tok-number">11</span>, <span class="tok-number">5</span>);
+    <span class="tok-keyword">let</span> g = <span class="tok-method">wide_byte</span>((word &gt;&gt; <span class="tok-number">5</span>) &amp; <span class="tok-number">63</span>, <span class="tok-number">6</span>);
+    <span class="tok-keyword">let</span> b = <span class="tok-method">wide_byte</span>(word &amp; <span class="tok-number">31</span>, <span class="tok-number">5</span>);
+    <span class="tok-keyword">return</span> c.fill | (r &lt;&lt; c.dst.r) | (g &lt;&lt; c.dst.g) | (b &lt;&lt; c.dst.b);
+}
+
+<span class="tok-comment">// Reorder and extend a packed RGB pixel with fill bits.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">extend_rgb</span>(<span class="tok-type">int</span> word, <span class="tok-type">Repack</span> c) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">return</span> <span class="tok-method">swizzle_pixel</span>(word, c.src, c.dst) | c.fill;
+}
+
+<span class="tok-comment">// Reduce selected source channels to a packed RGB565 word.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">reduce_rgb</span>(<span class="tok-type">int</span> word, <span class="tok-type">ColorShifts</span> s) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">let</span> r = (word &gt;&gt; s.r) &amp; <span class="tok-number">248</span>;
+    <span class="tok-keyword">let</span> g = (word &gt;&gt; s.g) &amp; <span class="tok-number">252</span>;
+    <span class="tok-keyword">let</span> b = (word &gt;&gt; s.b) &amp; <span class="tok-number">248</span>;
+    <span class="tok-keyword">return</span> (r &lt;&lt; <span class="tok-number">8</span>) | (g &lt;&lt; <span class="tok-number">3</span>) | (b &gt;&gt; <span class="tok-number">3</span>);
+}
+
+<span class="tok-comment">// Call after checking both row spans and the size of each format record.</span>
+<span class="tok-comment">// A false result leaves the destination untouched.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">blit_swizzle</span>(native.<span class="tok-type">View</span> src, <span class="tok-type">SdlRows</span> from, native.<span class="tok-type">View</span> sf, native.<span class="tok-type">Buffer</span> dst, <span class="tok-type">SdlRows</span> to,
+                native.<span class="tok-type">View</span> df, <span class="tok-type">bool</span> simd) -&gt; <span class="tok-type">bool</span> {
+    <span class="tok-keyword">let</span> id = native.<a class="code-ref" href="../../../../module-native.html#native.u32" title="Load four bytes in host order and widen the unsigned value to int." tabindex="-1"><span class="tok-method">u32</span></a>(sf, <span class="tok-number">0</span>);
+    <span class="tok-keyword">let</span> bpp = native.<a class="code-ref" href="../../../../module-native.html#native.u8" title="Read a single unsigned byte as an int from 0 through 255." tabindex="-1"><span class="tok-method">u8</span></a>(sf, <span class="tok-number">5</span>);
+    <span class="tok-keyword">let</span> expand = id == <span class="tok-number">0x15151002</span>;
+    <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../../module-native.html#native.u32" title="Load four bytes in host order and widen the unsigned value to int." tabindex="-1"><span class="tok-method">u32</span></a>(df, <span class="tok-number">0</span>) &amp; <span class="tok-number">0xff0f00ff</span> != <span class="tok-number">0x16060004</span> ||
+       (!expand &amp;&amp; bpp != <span class="tok-number">3</span> &amp;&amp; id &amp; <span class="tok-number">0xff0f00ff</span> != <span class="tok-number">0x16060004</span>) { <span class="tok-keyword">return</span> <span class="tok-number">false</span>; }
+    <span class="tok-keyword">let</span> s = <span class="tok-method">color_shifts</span>(sf);
+    <span class="tok-keyword">let</span> d = <span class="tok-method">color_shifts</span>(df);
+    <span class="tok-keyword">let</span> copy_alpha = d.alpha &amp;&amp; s.alpha;
+    <span class="tok-keyword">let</span> fill = d.alpha || expand || (bpp == <span class="tok-number">4</span> &amp;&amp; simd);
+    <span class="tok-keyword">let</span> preserve = !fill &amp;&amp; s.g == <span class="tok-number">8</span> &amp;&amp; d.g == <span class="tok-number">8</span> &amp;&amp; (bpp == <span class="tok-number">3</span> || s.r != d.r);
+    <span class="tok-keyword">if</span> s.r &gt; <span class="tok-number">24</span> || s.g &gt; <span class="tok-number">24</span> || s.b &gt; <span class="tok-number">24</span> || s.a &gt; <span class="tok-number">24</span> ||
+       d.r &gt; <span class="tok-number">24</span> || d.g &gt; <span class="tok-number">24</span> || d.b &gt; <span class="tok-number">24</span> || d.a &gt; <span class="tok-number">24</span> { <span class="tok-keyword">return</span> <span class="tok-number">false</span>; }
+    <span class="tok-keyword">let</span> mask = <span class="tok-number">255</span> &lt;&lt; d.a;
+    <span class="tok-keyword">let</span> fixed = <span class="tok-keyword">if</span> fill { mask } <span class="tok-keyword">else</span> { <span class="tok-number">0</span> };
+    <span class="tok-keyword">let</span> before = native.<a class="code-ref" href="../../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer."><span class="tok-method">view</span></a>(dst);
+    <span class="tok-keyword">let</span> w = to.plane.width;
+    <span class="tok-keyword">let</span> swap = <span class="tok-keyword">if</span> s.r == d.r { <span class="tok-number">0</span> } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> d.g == <span class="tok-number">8</span> { <span class="tok-number">255</span> } <span class="tok-keyword">else</span> { <span class="tok-number">65280</span> };
+    <span class="tok-keyword">let</span> keep = <span class="tok-keyword">if</span> copy_alpha { <span class="tok-number">0xffffffff</span> } <span class="tok-keyword">else</span> { mask ^ <span class="tok-number">0xffffffff</span> };
+    <span class="tok-keyword">let</span> c = <span class="tok-type">Repack</span>(s, d, fixed);
+    <span class="tok-keyword">let</span> <span class="tok-type">set</span> = <span class="tok-keyword">if</span> copy_alpha { <span class="tok-number">0</span> } <span class="tok-keyword">else</span> { fixed };
+    <span class="tok-comment">// Replicate the masks for an even row of two-pixel words. A single</span>
+    <span class="tok-comment">// four-byte pass handles odd widths without reading any padding.</span>
+    <span class="tok-keyword">let</span> colors = <span class="tok-type">Exchange</span>(swap, keep, <span class="tok-type">set</span>);
+    <span class="tok-keyword">let</span> pairs = <span class="tok-type">Exchange</span>(swap | (swap &lt;&lt; <span class="tok-number">32</span>), keep | (keep &lt;&lt; <span class="tok-number">32</span>), <span class="tok-type">set</span> | (<span class="tok-type">set</span> &lt;&lt; <span class="tok-number">32</span>));
+    <span class="tok-keyword">for</span> y <span class="tok-keyword">in</span> <span class="tok-number">0</span>..to.plane.height {
+        <span class="tok-keyword">let</span> row = <span class="tok-method">blit_row</span>(from, y);
+        <span class="tok-keyword">let</span> target = <span class="tok-method">blit_row</span>(to, y);
+        <span class="tok-keyword">if</span> !preserve &amp;&amp; (expand || bpp == <span class="tok-number">3</span> || s.g == d.g) {
+            <span class="tok-keyword">let</span> input = native.<a class="code-ref" href="../../../../module-native.html#native.slice" title="Borrow a read-only window at a byte offset and size."><span class="tok-method">slice</span></a>(src, row, w * bpp);
+            <span class="tok-keyword">let</span> out = native.<a class="code-ref" href="../../../../module-native.html#native.region" title="Borrow a writable window inside a buffer."><span class="tok-method">region</span></a>(dst, target, w * <span class="tok-number">4</span>);
+            <span class="tok-keyword">if</span> expand { native.<a class="code-ref" href="../../../../module-native.html#native.map_words" title="Read read bytes per input word, call convert(word, state) and store the low write bytes of the result in host byte order."><span class="tok-method">map_words</span></a>(input, <span class="tok-number">2</span>, out, <span class="tok-number">4</span>, c, expand_rgb); }
+            <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> bpp == <span class="tok-number">3</span> { native.<a class="code-ref" href="../../../../module-native.html#native.map_words" title="Read read bytes per input word, call convert(word, state) and store the low write bytes of the result in host byte order." tabindex="-1"><span class="tok-method">map_words</span></a>(input, <span class="tok-number">3</span>, out, <span class="tok-number">4</span>, c, extend_rgb); }
+            <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> w % <span class="tok-number">2</span> == <span class="tok-number">0</span> { native.<a class="code-ref" href="../../../../module-native.html#native.map_words" title="Read read bytes per input word, call convert(word, state) and store the low write bytes of the result in host byte order." tabindex="-1"><span class="tok-method">map_words</span></a>(input, <span class="tok-number">8</span>, out, <span class="tok-number">8</span>, pairs, exchange_rgb); }
+            <span class="tok-keyword">else</span> { native.<a class="code-ref" href="../../../../module-native.html#native.map_words" title="Read read bytes per input word, call convert(word, state) and store the low write bytes of the result in host byte order." tabindex="-1"><span class="tok-method">map_words</span></a>(input, <span class="tok-number">4</span>, out, <span class="tok-number">4</span>, colors, exchange_rgb); }
+            <span class="tok-keyword">continue</span>;
+        }
+        <span class="tok-keyword">for</span> x <span class="tok-keyword">in</span> <span class="tok-number">0</span>..to.plane.width {
+            <span class="tok-keyword">let</span> word = <span class="tok-method">blit_get</span>(src, row + x * bpp, bpp);
+            <span class="tok-keyword">let</span> pos = target + x * <span class="tok-number">4</span>;
+            <span class="tok-keyword">let</span> rgb = <span class="tok-method">swizzle_pixel</span>(word, s, d);
+            <span class="tok-keyword">let</span> a = <span class="tok-keyword">if</span> copy_alpha { ((word &gt;&gt; s.a) &amp; <span class="tok-number">255</span>) &lt;&lt; d.a }
+                    <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> preserve { native.<a class="code-ref" href="../../../../module-native.html#native.u32" title="Load four bytes in host order and widen the unsigned value to int." tabindex="-1"><span class="tok-method">u32</span></a>(before, pos) &amp; mask }
+                    <span class="tok-keyword">else</span> { fixed };
+            native.<a class="code-ref" href="../../../../module-native.html#native.put_u32" title="Store the low 32 bits in four bytes using host order."><span class="tok-method">put_u32</span></a>(dst, pos, rgb | a);
+        }
+    }
+    <span class="tok-keyword">return</span> <span class="tok-number">true</span>;
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../../index.html">Contents</a>
+<a href="../../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

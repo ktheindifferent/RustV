@@ -1,0 +1,266 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>native/gamepad.rs · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../site.css">
+<link rel="stylesheet" href="../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../index.html">Contents</a><a href="../../reference.html">API</a>
+<a href="../../../index.html#source/native/gamepad.rs" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../lantern.html#steer-with-any-input">← LanternEngine</a></div><h1 class="read-file">native/gamepad.rs</h1><pre role="group" aria-label="Rust"><code tabindex="0" class="language-rust"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-comment">//! Snapshot per-tick state instead of lending an engine device to an async task.</span>
+<span class="tok-keyword">use</span> super::{key_is_set, rv_Input, rv_Vec2};
+<span class="tok-keyword">use</span> lantern_engine::<span class="tok-type">GamepadButton</span>;
+#[<span class="tok-method">cfg</span>(<span class="tok-method">not</span>(target_arch = <span class="tok-string">&quot;wasm32&quot;</span>))]
+<span class="tok-keyword">use</span> lantern_engine::{<span class="tok-type">GamepadAxis</span>, <span class="tok-type">Input</span>};
+
+<span class="tok-keyword">use</span> super::replay_format::<span class="tok-type">BUTTONS</span>;
+<span class="tok-keyword">const</span> <span class="tok-type">AXES</span>: [&amp;str; <span class="tok-number">6</span>] = [
+    <span class="tok-string">&quot;LeftX&quot;</span>,
+    <span class="tok-string">&quot;LeftY&quot;</span>,
+    <span class="tok-string">&quot;RightX&quot;</span>,
+    <span class="tok-string">&quot;RightY&quot;</span>,
+    <span class="tok-string">&quot;LeftTrigger&quot;</span>,
+    <span class="tok-string">&quot;RightTrigger&quot;</span>,
+];
+
+#[<span class="tok-method">derive</span>(<span class="tok-type">Clone</span>, <span class="tok-type">Copy</span>, <span class="tok-type">Default</span>)]
+<span class="tok-keyword">pub</span>(super) <span class="tok-keyword">struct</span> <span class="tok-type">Gamepad</span> {
+    <span class="tok-keyword">pub</span>(super) down: u32,
+    <span class="tok-keyword">pub</span>(super) pressed: u32,
+    <span class="tok-keyword">pub</span>(super) released: u32,
+    <span class="tok-keyword">pub</span>(super) axes: [<span class="tok-type">f32</span>; <span class="tok-number">6</span>],
+}
+
+<span class="tok-keyword">impl</span> <span class="tok-type">Gamepad</span> {
+    #[<span class="tok-method">cfg</span>(<span class="tok-method">not</span>(target_arch = <span class="tok-string">&quot;wasm32&quot;</span>))]
+    <span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">snapshot</span>(input: &amp;<span class="tok-type">Input</span>, previous: u32) -&gt; <span class="tok-keyword">Self</span> {
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> pad = <span class="tok-type">Gamepad</span>::<span class="tok-method">default</span>();
+        <span class="tok-keyword">for</span> axis <span class="tok-keyword">in</span> <span class="tok-type">GamepadAxis</span>::<span class="tok-type">ALL</span> {
+            <span class="tok-keyword">let</span> value = input.<span class="tok-method">gamepad_axis</span>(axis);
+            <span class="tok-keyword">if</span> input.<span class="tok-method">gamepad_connected</span>() &amp;&amp; value.<span class="tok-method">is_finite</span>() {
+                <span class="tok-keyword">let</span> min = <span class="tok-keyword">match</span> axis {
+                    <span class="tok-type">GamepadAxis</span>::<span class="tok-type">LeftTrigger</span> | <span class="tok-type">GamepadAxis</span>::<span class="tok-type">RightTrigger</span> =&gt; <span class="tok-number">0.0</span>,
+                    _ =&gt; -<span class="tok-number">1.0</span>,
+                };
+                pad.axes[axis <span class="tok-keyword">as</span> usize] = value.<span class="tok-method">clamp</span>(min, <span class="tok-number">1.0</span>);
+            }
+        }
+        <span class="tok-keyword">for</span> button <span class="tok-keyword">in</span> <span class="tok-type">GamepadButton</span>::<span class="tok-type">ALL</span> {
+            <span class="tok-keyword">let</span> mask = <span class="tok-number">1</span> &lt;&lt; button <span class="tok-keyword">as</span> usize;
+            <span class="tok-keyword">if</span> input.<span class="tok-method">gamepad_connected</span>() &amp;&amp; input.<span class="tok-method">gamepad_down</span>(button) {
+                pad.down |= mask;
+            }
+            <span class="tok-keyword">if</span> input.<span class="tok-method">gamepad_pressed</span>(button) {
+                pad.pressed |= mask;
+            }
+            <span class="tok-keyword">if</span> input.<span class="tok-method">gamepad_released</span>(button) {
+                pad.released |= mask;
+            }
+        }
+        pad.<span class="tok-method">finish</span>(previous)
+    }
+
+    #[<span class="tok-method">cfg</span>(<span class="tok-method">not</span>(target_arch = <span class="tok-string">&quot;wasm32&quot;</span>))]
+    <span class="tok-keyword">fn</span> <span class="tok-method">finish</span>(<span class="tok-keyword">mut</span> <span class="tok-keyword">self</span>, previous: u32) -&gt; <span class="tok-keyword">Self</span> {
+        <span class="tok-keyword">let</span> [x, y, _, _, left, right] = <span class="tok-keyword">self</span>.axes;
+        <span class="tok-keyword">let</span> edges = super::replay_format::input::<span class="tok-method">pad_edges</span>(
+            previous.<span class="tok-method">into</span>(), <span class="tok-keyword">self</span>.down.<span class="tok-method">into</span>(), <span class="tok-keyword">self</span>.pressed.<span class="tok-method">into</span>(), <span class="tok-keyword">self</span>.released.<span class="tok-method">into</span>(),
+            x, y, left, right,
+        );
+        <span class="tok-keyword">self</span>.down = edges.p_down <span class="tok-keyword">as</span> u32;
+        <span class="tok-keyword">self</span>.pressed = edges.p_pressed <span class="tok-keyword">as</span> u32;
+        <span class="tok-keyword">self</span>.released = edges.p_released <span class="tok-keyword">as</span> u32;
+        <span class="tok-keyword">self</span>
+    }
+
+    <span class="tok-keyword">fn</span> <span class="tok-method">button</span>(bits: u32, name: &amp;str) -&gt; <span class="tok-type">bool</span> {
+        <span class="tok-type">BUTTONS</span>
+            .<span class="tok-method">iter</span>()
+            .<span class="tok-method">position</span>(|&amp;button| button == name)
+            .<span class="tok-method">is_some_and</span>(|bit| bits &amp; (<span class="tok-number">1</span> &lt;&lt; bit) != <span class="tok-number">0</span>)
+    }
+
+    <span class="tok-keyword">fn</span> <span class="tok-method">stick</span>(&amp;<span class="tok-keyword">self</span>, index: usize) -&gt; rv_Vec2 {
+        rv_Vec2 {
+            p_x: <span class="tok-keyword">self</span>.axes[index],
+            p_y: <span class="tok-keyword">self</span>.axes[index + <span class="tok-number">1</span>],
+        }
+    }
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_gamepad_down</span>(input: rv_Input, name: <span class="tok-type">String</span>) -&gt; <span class="tok-type">bool</span> {
+    <span class="tok-type">Gamepad</span>::<span class="tok-method">button</span>(input.pad.down, &amp;name)
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_gamepad_pressed</span>(input: rv_Input, name: <span class="tok-type">String</span>) -&gt; <span class="tok-type">bool</span> {
+    <span class="tok-type">Gamepad</span>::<span class="tok-method">button</span>(input.pad.pressed, &amp;name)
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_gamepad_released</span>(input: rv_Input, name: <span class="tok-type">String</span>) -&gt; <span class="tok-type">bool</span> {
+    <span class="tok-type">Gamepad</span>::<span class="tok-method">button</span>(input.pad.released, &amp;name)
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_gamepad_axis</span>(input: rv_Input, name: <span class="tok-type">String</span>) -&gt; <span class="tok-type">f32</span> {
+    <span class="tok-type">AXES</span>.<span class="tok-method">iter</span>()
+        .<span class="tok-method">position</span>(|&amp;axis| axis == name)
+        .<span class="tok-method">map_or</span>(<span class="tok-number">0.0</span>, |i| input.pad.axes[i])
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_left_stick</span>(input: rv_Input, dead_zone: <span class="tok-type">f32</span>) -&gt; rv_Vec2 {
+    super::<span class="tok-method">rv_dead_zone</span>(input.pad.<span class="tok-method">stick</span>(<span class="tok-number">0</span>), dead_zone).<span class="tok-keyword">await</span>
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_right_stick</span>(input: rv_Input, dead_zone: <span class="tok-type">f32</span>) -&gt; rv_Vec2 {
+    super::<span class="tok-method">rv_dead_zone</span>(input.pad.<span class="tok-method">stick</span>(<span class="tok-number">2</span>), dead_zone).<span class="tok-keyword">await</span>
+}
+
+<span class="tok-comment">/// Give digital input priority and normalize diagonals. A centered stick</span>
+<span class="tok-comment">/// must not move the character when a player releases the keyboard.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_movement</span>(input: rv_Input) -&gt; rv_Vec2 {
+    <span class="tok-keyword">let</span> held = |arrow: &amp;str, letter: &amp;str, button: <span class="tok-type">GamepadButton</span>| {
+        (<span class="tok-method">key_is_set</span>(input.down, arrow)
+            || <span class="tok-method">key_is_set</span>(input.down, letter)
+            || (input.pad.down &amp; (<span class="tok-number">1</span> &lt;&lt; button <span class="tok-keyword">as</span> usize)) != <span class="tok-number">0</span>) <span class="tok-keyword">as</span> u8
+    };
+    <span class="tok-keyword">let</span> left = <span class="tok-method">held</span>(<span class="tok-string">&quot;Left&quot;</span>, <span class="tok-string">&quot;A&quot;</span>, <span class="tok-type">GamepadButton</span>::<span class="tok-type">DpadLeft</span>);
+    <span class="tok-keyword">let</span> right = <span class="tok-method">held</span>(<span class="tok-string">&quot;Right&quot;</span>, <span class="tok-string">&quot;D&quot;</span>, <span class="tok-type">GamepadButton</span>::<span class="tok-type">DpadRight</span>);
+    <span class="tok-keyword">let</span> up = <span class="tok-method">held</span>(<span class="tok-string">&quot;Up&quot;</span>, <span class="tok-string">&quot;W&quot;</span>, <span class="tok-type">GamepadButton</span>::<span class="tok-type">DpadUp</span>);
+    <span class="tok-keyword">let</span> down = <span class="tok-method">held</span>(<span class="tok-string">&quot;Down&quot;</span>, <span class="tok-string">&quot;S&quot;</span>, <span class="tok-type">GamepadButton</span>::<span class="tok-type">DpadDown</span>);
+    <span class="tok-keyword">if</span> (left | right | up | down) != <span class="tok-number">0</span> {
+        super::<span class="tok-method">rv_normalize</span>(rv_Vec2 {
+            p_x: right <span class="tok-keyword">as</span> <span class="tok-type">f32</span> - left <span class="tok-keyword">as</span> <span class="tok-type">f32</span>,
+            p_y: down <span class="tok-keyword">as</span> <span class="tok-type">f32</span> - up <span class="tok-keyword">as</span> <span class="tok-type">f32</span>,
+        })
+        .<span class="tok-keyword">await</span>
+    } <span class="tok-keyword">else</span> {
+        <span class="tok-method">rv_left_stick</span>(input, <span class="tok-number">0.18</span>).<span class="tok-keyword">await</span>
+    }
+}
+
+#[<span class="tok-method">cfg</span>(test)]
+mod tests {
+    <span class="tok-keyword">use</span> super::*;
+    <span class="tok-keyword">use</span> crate::{rv_Frame, rv_frame, rv_released, <span class="tok-type">App</span>};
+    <span class="tok-keyword">use</span> lantern_engine::{<span class="tok-type">Audio</span>, <span class="tok-type">EngineControl</span>, <span class="tok-type">Game</span>, <span class="tok-type">Key</span>};
+
+    <span class="tok-keyword">fn</span> <span class="tok-method">device</span>() -&gt; <span class="tok-type">Input</span> {
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> input = <span class="tok-type">Input</span>::<span class="tok-method">default</span>();
+        #[<span class="tok-method">cfg</span>(lantern_gamepad_edges)]
+        input.<span class="tok-method">set_gamepad_connected</span>(<span class="tok-number">true</span>, <span class="tok-type">Some</span>(<span class="tok-string">&quot;test pad&quot;</span>));
+        #[<span class="tok-method">cfg</span>(<span class="tok-method">not</span>(lantern_gamepad_edges))]
+        input.<span class="tok-method">set_gamepad_connected</span>(<span class="tok-number">true</span>);
+        input
+    }
+
+    <span class="tok-keyword">fn</span> <span class="tok-method">hold</span>(input: &amp;<span class="tok-keyword">mut</span> <span class="tok-type">Input</span>, button: <span class="tok-type">GamepadButton</span>) {
+        #[<span class="tok-method">cfg</span>(lantern_gamepad_edges)]
+        input.<span class="tok-method">set_gamepad_button_down</span>(button, <span class="tok-number">true</span>);
+        #[<span class="tok-method">cfg</span>(<span class="tok-method">not</span>(lantern_gamepad_edges))]
+        input.<span class="tok-method">set_gamepad_button</span>(button, <span class="tok-number">true</span>);
+    }
+
+    #[test]
+    <span class="tok-keyword">fn</span> <span class="tok-method">maps_all_buttons_and_axis_names</span>() {
+        <span class="tok-keyword">for</span> button <span class="tok-keyword">in</span> <span class="tok-type">GamepadButton</span>::<span class="tok-type">ALL</span>.<span class="tok-method">into_iter</span>().<span class="tok-method">take</span>(<span class="tok-number">26</span>) {
+            <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> input = <span class="tok-method">device</span>();
+            <span class="tok-method">hold</span>(&amp;<span class="tok-keyword">mut</span> input, button);
+            <span class="tok-keyword">let</span> pad = <span class="tok-type">Gamepad</span>::<span class="tok-method">snapshot</span>(&amp;input, <span class="tok-number">0</span>);
+            <span class="tok-keyword">let</span> name = format!(<span class="tok-string">&quot;{button:?}&quot;</span>);
+            assert!(<span class="tok-type">Gamepad</span>::<span class="tok-method">button</span>(pad.down, &amp;name));
+            assert!(<span class="tok-type">Gamepad</span>::<span class="tok-method">button</span>(pad.pressed, &amp;name));
+            assert!(!<span class="tok-type">Gamepad</span>::<span class="tok-method">button</span>(pad.released, &amp;name));
+            assert_eq!(pad.down.<span class="tok-method">count_ones</span>(), <span class="tok-number">1</span>);
+            <span class="tok-keyword">let</span> gone = <span class="tok-type">Gamepad</span>::<span class="tok-method">snapshot</span>(&amp;<span class="tok-type">Input</span>::<span class="tok-method">default</span>(), pad.down);
+            assert_eq!(gone.down, <span class="tok-number">0</span>);
+            assert_eq!(gone.released, pad.down);
+        }
+        <span class="tok-keyword">for</span> axis <span class="tok-keyword">in</span> <span class="tok-type">GamepadAxis</span>::<span class="tok-type">ALL</span> {
+            assert_eq!(<span class="tok-type">AXES</span>[axis <span class="tok-keyword">as</span> usize], format!(<span class="tok-string">&quot;{axis:?}&quot;</span>));
+        }
+    }
+
+    #[test]
+    <span class="tok-keyword">fn</span> <span class="tok-method">preserves_edges_and_scales_sticks_in_the_callback</span>() {
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> controls = <span class="tok-type">EngineControl</span>::<span class="tok-method">default</span>();
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> audio = <span class="tok-type">Audio</span>::<span class="tok-method">new</span>(<span class="tok-number">44100</span>, <span class="tok-number">1.0</span>);
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> app = <span class="tok-type">App</span> {
+            adaptive: <span class="tok-number">false</span>,
+            input: crate::replay::<span class="tok-type">Stream</span>::<span class="tok-type">Live</span>,
+            elapsed: <span class="tok-number">0.0</span>,
+            state: <span class="tok-type">Some</span>(0u64),
+            callback: |_: rv_Frame, event: rv_Input, step: u64| <span class="tok-keyword">async</span> move {
+                assert_eq!(step, event.p_frame);
+                <span class="tok-keyword">let</span> motion = <span class="tok-method">rv_movement</span>(event.<span class="tok-method">clone</span>()).<span class="tok-keyword">await</span>;
+                <span class="tok-keyword">let</span> held = |name: &amp;str| <span class="tok-type">Gamepad</span>::<span class="tok-method">button</span>(event.pad.down, name);
+                <span class="tok-keyword">match</span> step {
+                    <span class="tok-number">0</span> =&gt; {
+                        <span class="tok-keyword">let</span> diagonal = <span class="tok-number">1.0</span> / <span class="tok-number">2.0_f32</span>.<span class="tok-method">sqrt</span>();
+                        assert_eq!(motion.p_x, -diagonal);
+                        assert_eq!(motion.p_y, -diagonal);
+                        assert!(event.p_gamepad &amp;&amp; <span class="tok-method">held</span>(<span class="tok-string">&quot;South&quot;</span>) &amp;&amp; <span class="tok-method">held</span>(<span class="tok-string">&quot;DpadUp&quot;</span>));
+                        assert!(<span class="tok-method">rv_gamepad_pressed</span>(event.<span class="tok-method">clone</span>(), <span class="tok-string">&quot;South&quot;</span>.<span class="tok-method">into</span>()).<span class="tok-keyword">await</span>);
+                        assert!(<span class="tok-method">rv_gamepad_pressed</span>(event.<span class="tok-method">clone</span>(), <span class="tok-string">&quot;RightTrigger&quot;</span>.<span class="tok-method">into</span>()).<span class="tok-keyword">await</span>);
+                        assert!(<span class="tok-method">held</span>(<span class="tok-string">&quot;LeftStickRight&quot;</span>));
+                        assert_eq!(<span class="tok-method">rv_gamepad_axis</span>(event.<span class="tok-method">clone</span>(), <span class="tok-string">&quot;LeftX&quot;</span>.<span class="tok-method">into</span>()).<span class="tok-keyword">await</span>, <span class="tok-number">0.75</span>);
+                        assert_eq!(<span class="tok-method">rv_left_stick</span>(event.<span class="tok-method">clone</span>(), <span class="tok-number">0.5</span>).<span class="tok-keyword">await</span>.p_x, <span class="tok-number">0.5</span>);
+                    }
+                    <span class="tok-number">1</span> =&gt; {
+                        assert!(<span class="tok-method">rv_released</span>(event.<span class="tok-method">clone</span>(), <span class="tok-string">&quot;A&quot;</span>.<span class="tok-method">into</span>()).<span class="tok-keyword">await</span>);
+                        assert!(<span class="tok-method">rv_gamepad_released</span>(event.<span class="tok-method">clone</span>(), <span class="tok-string">&quot;South&quot;</span>.<span class="tok-method">into</span>()).<span class="tok-keyword">await</span>);
+                        assert!(<span class="tok-method">rv_gamepad_released</span>(event.<span class="tok-method">clone</span>(), <span class="tok-string">&quot;RightTrigger&quot;</span>.<span class="tok-method">into</span>()).<span class="tok-keyword">await</span>);
+                        assert_eq!(motion.p_x, (<span class="tok-number">0.75</span> - <span class="tok-number">0.18</span>) / (<span class="tok-number">1.0</span> - <span class="tok-number">0.18</span>));
+                        assert_eq!(motion.p_y, <span class="tok-number">0.0</span>);
+                        assert_eq!(<span class="tok-method">rv_right_stick</span>(event.<span class="tok-method">clone</span>(), <span class="tok-number">0.18</span>).<span class="tok-keyword">await</span>.p_x, <span class="tok-number">0.0</span>);
+                    }
+                    <span class="tok-number">2</span> =&gt; {
+                        assert!(!event.p_gamepad);
+                        assert!(<span class="tok-method">rv_gamepad_released</span>(event.<span class="tok-method">clone</span>(), <span class="tok-string">&quot;LeftStickRight&quot;</span>.<span class="tok-method">into</span>()).<span class="tok-keyword">await</span>);
+                        assert_eq!((motion.p_x, motion.p_y), (<span class="tok-number">0.0</span>, <span class="tok-number">0.0</span>));
+                    }
+                    _ =&gt; unreachable!(),
+                }
+                <span class="tok-type">Ok</span>(<span class="tok-type">Some</span>(step + <span class="tok-number">1</span>))
+            },
+            frame: rustv_std::<span class="tok-method">block_on</span>(<span class="tok-method">rv_frame</span>(<span class="tok-number">32</span>, <span class="tok-number">32</span>)).<span class="tok-method">unwrap</span>(),
+            number: <span class="tok-number">0</span>,
+            text_input: <span class="tok-number">false</span>,
+            audio: <span class="tok-number">false</span>,
+            keys: <span class="tok-number">0</span>,
+            buttons: <span class="tok-number">0</span>,
+            voices: <span class="tok-type">Vec</span>::<span class="tok-method">new</span>(),
+            failure: <span class="tok-type">None</span>,
+        };
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> first = <span class="tok-method">device</span>();
+        <span class="tok-method">hold</span>(&amp;<span class="tok-keyword">mut</span> first, <span class="tok-type">GamepadButton</span>::<span class="tok-type">South</span>);
+        <span class="tok-method">hold</span>(&amp;<span class="tok-keyword">mut</span> first, <span class="tok-type">GamepadButton</span>::<span class="tok-type">DpadUp</span>);
+        first.<span class="tok-method">set_key_down</span>(<span class="tok-type">Key</span>::<span class="tok-type">A</span>, <span class="tok-number">true</span>);
+        first.<span class="tok-method">set_gamepad_axis</span>(<span class="tok-type">GamepadAxis</span>::<span class="tok-type">LeftX</span>, <span class="tok-number">0.75</span>);
+        first.<span class="tok-method">set_gamepad_axis</span>(<span class="tok-type">GamepadAxis</span>::<span class="tok-type">RightTrigger</span>, <span class="tok-number">0.5</span>);
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> second = <span class="tok-method">device</span>();
+        second.<span class="tok-method">set_gamepad_axis</span>(<span class="tok-type">GamepadAxis</span>::<span class="tok-type">LeftX</span>, <span class="tok-number">0.75</span>);
+        second.<span class="tok-method">set_gamepad_axis</span>(<span class="tok-type">GamepadAxis</span>::<span class="tok-type">RightX</span>, <span class="tok-number">0.13</span>);
+        <span class="tok-keyword">for</span> input <span class="tok-keyword">in</span> [first, second, <span class="tok-type">Input</span>::<span class="tok-method">default</span>()] {
+            app.<span class="tok-method">update</span>(&amp;input, &amp;<span class="tok-keyword">mut</span> audio, &amp;<span class="tok-keyword">mut</span> controls, <span class="tok-number">0.016</span>);
+        }
+        assert_eq!(app.state, <span class="tok-type">Some</span>(<span class="tok-number">3</span>));
+        assert_eq!(app.failure, <span class="tok-type">None</span>);
+    }
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../index.html">Contents</a>
+<a href="../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

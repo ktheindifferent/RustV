@@ -1,0 +1,366 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>core/dsp/dsp.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../site.css">
+<link rel="stylesheet" href="../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../index.html">Contents</a><a href="../../../reference.html">API</a>
+<a href="../../../../index.html#source/core/dsp/dsp.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow">Source file</div><h1 class="read-file">core/dsp/dsp.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-comment">// Digital filters for interleaved signals. Denominators use the</span>
+<span class="tok-comment">// convention 1 + a1 z^-1 + a2 z^-2. Only normalized stable sections</span>
+<span class="tok-comment">// enter a cascade. See docs/api/dsp.md for the coefficient conventions.</span>
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> math;
+
+<span class="tok-keyword">copy</span> <span class="tok-keyword">struct</span> <span class="tok-type">Section</span>(private <span class="tok-type">f64</span> b0, private <span class="tok-type">f64</span> b1, private <span class="tok-type">f64</span> b2, private <span class="tok-type">f64</span> a1, private <span class="tok-type">f64</span> a2);
+<span class="tok-keyword">copy</span> <span class="tok-keyword">struct</span> <span class="tok-type">Response</span>(<span class="tok-type">f64</span> real, <span class="tok-type">f64</span> imaginary, <span class="tok-type">f64</span> magnitude, <span class="tok-type">f64</span> phase);
+<span class="tok-keyword">copy</span> <span class="tok-keyword">struct</span> <span class="tok-method">_Delay</span>(<span class="tok-type">f64</span> first, <span class="tok-type">f64</span> second);
+<span class="tok-keyword">eq</span> <span class="tok-keyword">struct</span> <span class="tok-type">Filter</span>(private <span class="tok-type">list</span>&lt;<span class="tok-type">Section</span>&gt; sections, private <span class="tok-type">int</span> width, private <span class="tok-type">list</span>&lt;_Delay&gt; memory);
+<span class="tok-keyword">eq</span> <span class="tok-keyword">struct</span> <span class="tok-type">Block</span>(<span class="tok-type">Filter</span> next, <span class="tok-type">list</span>&lt;<span class="tok-type">f64</span>&gt; samples);
+<span class="tok-keyword">eq</span> <span class="tok-keyword">struct</span> <span class="tok-type">AudioBlock</span>(<span class="tok-type">Filter</span> next, <span class="tok-type">list</span>&lt;<span class="tok-type">f32</span>&gt; samples);
+
+<span class="tok-comment">// Normalize coefficients by the leading denominator and reject invalid or unstable sections.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">_normalized</span>(<span class="tok-type">f64</span> b0, <span class="tok-type">f64</span> b1, <span class="tok-type">f64</span> b2, <span class="tok-type">f64</span> a0, <span class="tok-type">f64</span> a1, <span class="tok-type">f64</span> a2) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">Section</span>&gt; {
+    <span class="tok-keyword">if</span> !math.<a class="code-ref" href="../../../module-math.html#math.finite64" title="Test whether a double-precision number is finite."><span class="tok-method">finite64</span></a>(a0) || a0 == <span class="tok-number">0f64</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type."><span class="tok-method">err</span></a>(<span class="tok-string">&quot;expected a finite nonzero leading denominator&quot;</span>); }
+    <span class="tok-keyword">let</span> s = <span class="tok-type">Section</span>(b0/a0,b1/a0,b2/a0,a1/a0,a2/a0);
+    <span class="tok-keyword">if</span> !math.<a class="code-ref" href="../../../module-math.html#math.finite64" title="Test whether a double-precision number is finite." tabindex="-1"><span class="tok-method">finite64</span></a>(s.b0) || !math.<a class="code-ref" href="../../../module-math.html#math.finite64" title="Test whether a double-precision number is finite." tabindex="-1"><span class="tok-method">finite64</span></a>(s.b1) || !math.<a class="code-ref" href="../../../module-math.html#math.finite64" title="Test whether a double-precision number is finite." tabindex="-1"><span class="tok-method">finite64</span></a>(s.b2) ||
+        !math.<a class="code-ref" href="../../../module-math.html#math.finite64" title="Test whether a double-precision number is finite." tabindex="-1"><span class="tok-method">finite64</span></a>(s.a1) || !math.<a class="code-ref" href="../../../module-math.html#math.finite64" title="Test whether a double-precision number is finite." tabindex="-1"><span class="tok-method">finite64</span></a>(s.a2) { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;nonfinite section coefficient&quot;</span>); }
+    <span class="tok-comment">// For real coefficients these strict inequalities put both poles</span>
+    <span class="tok-comment">// inside the unit circle, including a first order section with a2=0.</span>
+    <span class="tok-keyword">if</span> math.<a class="code-ref" href="../../../module-math.html#math.abs64" title="Return the absolute value of a double."><span class="tok-method">abs64</span></a>(s.a2) &gt;= <span class="tok-number">1f64</span> || math.<a class="code-ref" href="../../../module-math.html#math.abs64" title="Return the absolute value of a double." tabindex="-1"><span class="tok-method">abs64</span></a>(s.a1) &gt;= <span class="tok-number">1f64</span> + s.a2 {
+        <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;filter poles must lie inside the unit circle&quot;</span>);
+    }
+    <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>(s)
+}
+
+<span class="tok-comment">// Pass three numerator coefficients `[b0, b1, b2]` and three denominator coefficients `[a0, a1,</span>
+<span class="tok-comment">// a2]` in increasing delay order.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">biquad</span>(<span class="tok-type">list</span>&lt;<span class="tok-type">f64</span>&gt; numerator, <span class="tok-type">list</span>&lt;<span class="tok-type">f64</span>&gt; denominator) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">Section</span>&gt; {
+    <span class="tok-keyword">if</span> <a class="code-ref" href="../../../module-core.html#list_len" title="Count the elements of a list in constant time."><span class="tok-method">list_len</span></a>(numerator) != <span class="tok-number">3</span> || <a class="code-ref" href="../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(denominator) != <span class="tok-number">3</span> {
+        <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;a biquad needs three numerator and three denominator coefficients&quot;</span>);
+    }
+    <span class="tok-method">_normalized</span>(numerator[<span class="tok-number">0</span>],numerator[<span class="tok-number">1</span>],numerator[<span class="tok-number">2</span>],denominator[<span class="tok-number">0</span>],denominator[<span class="tok-number">1</span>],denominator[<span class="tok-number">2</span>])
+}
+
+<span class="tok-comment">// Return `[b0, b1, b2, 1, a1, a2]` for inspection or export as one row in a second-order</span>
+<span class="tok-comment">// sections table.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">coefficients</span>(<span class="tok-type">Section</span> s) -&gt; <span class="tok-type">list</span>&lt;<span class="tok-type">f64</span>&gt; { [s.b0,s.b1,s.b2,<span class="tok-number">1f64</span>,s.a1,s.a2] }
+
+<span class="tok-comment">// Validate the sample rate and frequency and return the normalized angular frequency.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">_angle</span>(<span class="tok-type">f64</span> rate, <span class="tok-type">f64</span> hz, <span class="tok-type">bool</span> edges) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">f64</span>&gt; {
+    <span class="tok-keyword">if</span> !math.<a class="code-ref" href="../../../module-math.html#math.finite64" title="Test whether a double-precision number is finite." tabindex="-1"><span class="tok-method">finite64</span></a>(rate) || rate &lt;= <span class="tok-number">0f64</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;expected a positive finite sample rate&quot;</span>); }
+    <span class="tok-keyword">if</span> !math.<a class="code-ref" href="../../../module-math.html#math.finite64" title="Test whether a double-precision number is finite." tabindex="-1"><span class="tok-method">finite64</span></a>(hz) || hz &lt; <span class="tok-number">0f64</span> || hz &gt; rate/<span class="tok-number">2f64</span> ||
+        (!edges &amp;&amp; (hz == <span class="tok-number">0f64</span> || hz == rate/<span class="tok-number">2f64</span>)) {
+        <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;frequency outside the supported range&quot;</span>);
+    }
+    <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(<span class="tok-number">2f64</span> * math.<a class="code-ref" href="../../../module-math.html#math.pi64" title="Return the closest f64 to π."><span class="tok-method">pi64</span></a>() * (hz/rate))
+}
+
+<span class="tok-comment">// Compute the biquad angle and damping term for a finite positive quality factor.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">_shape</span>(<span class="tok-type">f64</span> rate, <span class="tok-type">f64</span> hz, <span class="tok-type">f64</span> q) -&gt; <span class="tok-type">result</span>&lt;(<span class="tok-type">f64</span>,<span class="tok-type">f64</span>)&gt; {
+    <span class="tok-keyword">let</span> angle = <span class="tok-method">_angle</span>(rate,hz,<span class="tok-number">false</span>)?;
+    <span class="tok-keyword">if</span> !math.<a class="code-ref" href="../../../module-math.html#math.finite64" title="Test whether a double-precision number is finite." tabindex="-1"><span class="tok-method">finite64</span></a>(q) || q &lt;= <span class="tok-number">0f64</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;expected a positive finite Q&quot;</span>); }
+    <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>((angle,<span class="tok-number">0.5f64</span> * math.<a class="code-ref" href="../../../module-math.html#math.sin64" title="Compute the sine of an angle in radians."><span class="tok-method">sin64</span></a>(angle) / q))
+}
+
+<span class="tok-comment">// Keep low frequencies and attenuate high frequencies.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">low_pass</span>(<span class="tok-type">f64</span> rate, <span class="tok-type">f64</span> hz, <span class="tok-type">f64</span> q) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">Section</span>&gt; {
+    <span class="tok-keyword">let</span> (angle,alpha) = <span class="tok-method">_shape</span>(rate,hz,q)?;
+    <span class="tok-keyword">let</span> half = math.<a class="code-ref" href="../../../module-math.html#math.sin64" title="Compute the sine of an angle in radians." tabindex="-1"><span class="tok-method">sin64</span></a>(angle*<span class="tok-number">0.5f64</span>);
+    <span class="tok-keyword">let</span> b = half*half;
+    <span class="tok-method">_normalized</span>(b,<span class="tok-number">2f64</span>*b,b,<span class="tok-number">1f64</span>+alpha,-<span class="tok-number">2f64</span>*math.<a class="code-ref" href="../../../module-math.html#math.cos64" title="Compute the cosine of an angle in radians."><span class="tok-method">cos64</span></a>(angle),<span class="tok-number">1f64</span>-alpha)
+}
+
+<span class="tok-comment">// Suppress low frequencies, including a constant offset, and pass high frequencies.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">high_pass</span>(<span class="tok-type">f64</span> rate, <span class="tok-type">f64</span> hz, <span class="tok-type">f64</span> q) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">Section</span>&gt; {
+    <span class="tok-keyword">let</span> (angle,alpha) = <span class="tok-method">_shape</span>(rate,hz,q)?;
+    <span class="tok-keyword">let</span> half = math.<a class="code-ref" href="../../../module-math.html#math.cos64" title="Compute the cosine of an angle in radians." tabindex="-1"><span class="tok-method">cos64</span></a>(angle*<span class="tok-number">0.5f64</span>);
+    <span class="tok-keyword">let</span> b = half*half;
+    <span class="tok-method">_normalized</span>(b,-<span class="tok-number">2f64</span>*b,b,<span class="tok-number">1f64</span>+alpha,-<span class="tok-number">2f64</span>*math.<a class="code-ref" href="../../../module-math.html#math.cos64" title="Compute the cosine of an angle in radians." tabindex="-1"><span class="tok-method">cos64</span></a>(angle),<span class="tok-number">1f64</span>-alpha)
+}
+
+<span class="tok-comment">// Pass a band with unit gain at the center and zeros at both ends of the frequency range.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">band_pass</span>(<span class="tok-type">f64</span> rate, <span class="tok-type">f64</span> hz, <span class="tok-type">f64</span> q) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">Section</span>&gt; {
+    <span class="tok-keyword">let</span> (angle,alpha) = <span class="tok-method">_shape</span>(rate,hz,q)?;
+    <span class="tok-method">_normalized</span>(alpha,<span class="tok-number">0f64</span>,-alpha,<span class="tok-number">1f64</span>+alpha,-<span class="tok-number">2f64</span>*math.<a class="code-ref" href="../../../module-math.html#math.cos64" title="Compute the cosine of an angle in radians." tabindex="-1"><span class="tok-method">cos64</span></a>(angle),<span class="tok-number">1f64</span>-alpha)
+}
+
+<span class="tok-comment">// Reject a frequency such as mains hum.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">notch</span>(<span class="tok-type">f64</span> rate, <span class="tok-type">f64</span> hz, <span class="tok-type">f64</span> q) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">Section</span>&gt; {
+    <span class="tok-keyword">let</span> (angle,alpha) = <span class="tok-method">_shape</span>(rate,hz,q)?;
+    <span class="tok-keyword">let</span> mid = -<span class="tok-number">2f64</span>*math.<a class="code-ref" href="../../../module-math.html#math.cos64" title="Compute the cosine of an angle in radians." tabindex="-1"><span class="tok-method">cos64</span></a>(angle);
+    <span class="tok-method">_normalized</span>(<span class="tok-number">1f64</span>,mid,<span class="tok-number">1f64</span>,<span class="tok-number">1f64</span>+alpha,mid,<span class="tok-number">1f64</span>-alpha)
+}
+
+<span class="tok-comment">// Change phase while keeping the magnitude at one.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">all_pass</span>(<span class="tok-type">f64</span> rate, <span class="tok-type">f64</span> hz, <span class="tok-type">f64</span> q) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">Section</span>&gt; {
+    <span class="tok-keyword">let</span> (angle,alpha) = <span class="tok-method">_shape</span>(rate,hz,q)?;
+    <span class="tok-keyword">let</span> mid = -<span class="tok-number">2f64</span>*math.<a class="code-ref" href="../../../module-math.html#math.cos64" title="Compute the cosine of an angle in radians." tabindex="-1"><span class="tok-method">cos64</span></a>(angle);
+    <span class="tok-method">_normalized</span>(<span class="tok-number">1f64</span>-alpha,mid,<span class="tok-number">1f64</span>+alpha,<span class="tok-number">1f64</span>+alpha,mid,<span class="tok-number">1f64</span>-alpha)
+}
+
+<span class="tok-comment">// Convert a finite decibel gain to the amplitude factor used in the filter coefficients.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">_amplitude</span>(<span class="tok-type">f64</span> decibels) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">f64</span>&gt; {
+    <span class="tok-keyword">if</span> !math.<a class="code-ref" href="../../../module-math.html#math.finite64" title="Test whether a double-precision number is finite." tabindex="-1"><span class="tok-method">finite64</span></a>(decibels) { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;expected a finite gain in decibels&quot;</span>); }
+    <span class="tok-keyword">let</span> a = math.<a class="code-ref" href="../../../module-math.html#math.pow64" title="Raise a double-precision base to a double-precision exponent."><span class="tok-method">pow64</span></a>(<span class="tok-number">10f64</span>,decibels/<span class="tok-number">40f64</span>);
+    <span class="tok-keyword">if</span> a &lt;= <span class="tok-number">0f64</span> || !math.<a class="code-ref" href="../../../module-math.html#math.finite64" title="Test whether a double-precision number is finite." tabindex="-1"><span class="tok-method">finite64</span></a>(a) { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;gain outside filter range&quot;</span>); }
+    <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(a)
+}
+
+<span class="tok-comment">// Apply a finite gain in decibels at the center.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">peaking</span>(<span class="tok-type">f64</span> rate, <span class="tok-type">f64</span> hz, <span class="tok-type">f64</span> q, <span class="tok-type">f64</span> decibels) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">Section</span>&gt; {
+    <span class="tok-keyword">let</span> (angle,alpha) = <span class="tok-method">_shape</span>(rate,hz,q)?;
+    <span class="tok-keyword">let</span> mid = -<span class="tok-number">2f64</span>*math.<a class="code-ref" href="../../../module-math.html#math.cos64" title="Compute the cosine of an angle in radians." tabindex="-1"><span class="tok-method">cos64</span></a>(angle);
+    <span class="tok-keyword">let</span> a = <span class="tok-method">_amplitude</span>(decibels)?;
+    <span class="tok-method">_normalized</span>(<span class="tok-number">1f64</span>+alpha*a,mid,<span class="tok-number">1f64</span>-alpha*a,<span class="tok-number">1f64</span>+alpha/a,mid,<span class="tok-number">1f64</span>-alpha/a)
+}
+
+<span class="tok-comment">// Design the requested low or high shelf section from gain, frequency and slope.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">_shelf</span>(<span class="tok-type">f64</span> rate, <span class="tok-type">f64</span> hz, <span class="tok-type">f64</span> slope, <span class="tok-type">f64</span> db, <span class="tok-type">bool</span> high) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">Section</span>&gt; {
+    <span class="tok-keyword">let</span> angle = <span class="tok-method">_angle</span>(rate,hz,<span class="tok-number">false</span>)?;
+    <span class="tok-keyword">if</span> !math.<a class="code-ref" href="../../../module-math.html#math.finite64" title="Test whether a double-precision number is finite." tabindex="-1"><span class="tok-method">finite64</span></a>(slope) || slope &lt;= <span class="tok-number">0f64</span> || slope &gt; <span class="tok-number">1f64</span> {
+        <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;expected a shelf slope above zero and at most one&quot;</span>);
+    }
+    <span class="tok-keyword">let</span> a = <span class="tok-method">_amplitude</span>(db)?;
+    <span class="tok-keyword">let</span> c = math.<a class="code-ref" href="../../../module-math.html#math.cos64" title="Compute the cosine of an angle in radians." tabindex="-1"><span class="tok-method">cos64</span></a>(angle);
+    <span class="tok-keyword">let</span> span = math.<a class="code-ref" href="../../../module-math.html#math.sqrt64" title="Compute the principal square root of an f64."><span class="tok-method">sqrt64</span></a>(a)*math.<a class="code-ref" href="../../../module-math.html#math.sin64" title="Compute the sine of an angle in radians." tabindex="-1"><span class="tok-method">sin64</span></a>(angle)*
+        math.<a class="code-ref" href="../../../module-math.html#math.sqrt64" title="Compute the principal square root of an f64." tabindex="-1"><span class="tok-method">sqrt64</span></a>((a+<span class="tok-number">1f64</span>/a)*(<span class="tok-number">1f64</span>/slope-<span class="tok-number">1f64</span>)+<span class="tok-number">2f64</span>);
+    <span class="tok-keyword">let</span> p = a+<span class="tok-number">1f64</span>;
+    <span class="tok-keyword">let</span> m = a-<span class="tok-number">1f64</span>;
+    <span class="tok-keyword">if</span> high {
+        <span class="tok-keyword">let</span> b = p+m*c;
+        <span class="tok-keyword">let</span> d = p-m*c;
+        <span class="tok-keyword">return</span> <span class="tok-method">_normalized</span>(a*(b+span),-<span class="tok-number">2f64</span>*a*(m+p*c),a*(b-span),
+            d+span,<span class="tok-number">2f64</span>*(m-p*c),d-span);
+    }
+    <span class="tok-keyword">let</span> b = p-m*c;
+    <span class="tok-keyword">let</span> d = p+m*c;
+    <span class="tok-method">_normalized</span>(a*(b+span),<span class="tok-number">2f64</span>*a*(m-p*c),a*(b-span),
+        d+span,-<span class="tok-number">2f64</span>*(m+p*c),d-span)
+}
+
+<span class="tok-comment">// Apply the given decibel gain at the low end, approaching unity at the high end.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">low_shelf</span>(<span class="tok-type">f64</span> rate, <span class="tok-type">f64</span> hz, <span class="tok-type">f64</span> slope, <span class="tok-type">f64</span> decibels) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">Section</span>&gt; {
+    <span class="tok-method">_shelf</span>(rate,hz,slope,decibels,<span class="tok-number">false</span>)
+}
+
+<span class="tok-comment">// Apply the gain at the high end, keeping unity at the low end.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">high_shelf</span>(<span class="tok-type">f64</span> rate, <span class="tok-type">f64</span> hz, <span class="tok-type">f64</span> slope, <span class="tok-type">f64</span> decibels) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">Section</span>&gt; {
+    <span class="tok-method">_shelf</span>(rate,hz,slope,decibels,<span class="tok-number">true</span>)
+}
+
+<span class="tok-comment">// Build the requested Butterworth cascade and handle an odd leading order.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">_butter</span>(<span class="tok-type">f64</span> rate, <span class="tok-type">f64</span> hz, <span class="tok-type">int</span> order, <span class="tok-type">bool</span> high) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">list</span>&lt;<span class="tok-type">Section</span>&gt;&gt; {
+    <span class="tok-keyword">let</span> angle = <span class="tok-method">_angle</span>(rate,hz,<span class="tok-number">false</span>)?;
+    <span class="tok-keyword">if</span> order == <span class="tok-number">0</span> || order &gt; <span class="tok-number">32</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;expected a Butterworth order from 1 to 32&quot;</span>); }
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> stages = <a class="code-ref" href="../../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()."><span class="tok-type">list</span></a>&lt;<span class="tok-type">Section</span>&gt;();
+    <span class="tok-keyword">if</span> order % <span class="tok-number">2</span> == <span class="tok-number">1</span> {
+        <span class="tok-keyword">let</span> k = math.<a class="code-ref" href="../../../module-math.html#math.tan64" title="Compute the tangent of an angle in radians with binary64 precision."><span class="tok-method">tan64</span></a>(angle/<span class="tok-number">2f64</span>);
+        <span class="tok-keyword">let</span> b = <span class="tok-keyword">if</span> high { <span class="tok-number">1f64</span> } <span class="tok-keyword">else</span> { k };
+        <a class="code-ref" href="../../../module-core.html#push" title="Add one element at the end of a mutable list."><span class="tok-method">push</span></a>(stages,<span class="tok-method">_normalized</span>(b,<span class="tok-keyword">if</span> high { -b } <span class="tok-keyword">else</span> { b },<span class="tok-number">0f64</span>,k+<span class="tok-number">1f64</span>,k-<span class="tok-number">1f64</span>,<span class="tok-number">0f64</span>)?);
+    }
+    <span class="tok-comment">// Pair the conjugate poles, applying the lowest-Q pairs first.</span>
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..order/<span class="tok-number">2</span> {
+        <span class="tok-keyword">let</span> k = <span class="tok-number">2</span> * (order/<span class="tok-number">2</span>-i) - <span class="tok-number">1</span>;
+        <span class="tok-keyword">let</span> q = <span class="tok-number">0.5f64</span> / math.<a class="code-ref" href="../../../module-math.html#math.sin64" title="Compute the sine of an angle in radians." tabindex="-1"><span class="tok-method">sin64</span></a>(math.<a class="code-ref" href="../../../module-math.html#math.pi64" title="Return the closest f64 to π." tabindex="-1"><span class="tok-method">pi64</span></a>()*math.<a class="code-ref" href="../../../module-math.html#math.real" title="Convert an unsigned integer to f64."><span class="tok-method">real</span></a>(k)/math.<a class="code-ref" href="../../../module-math.html#math.real" title="Convert an unsigned integer to f64." tabindex="-1"><span class="tok-method">real</span></a>(<span class="tok-number">2</span>*order));
+        <span class="tok-keyword">if</span> high { <a class="code-ref" href="../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(stages,<span class="tok-method">high_pass</span>(rate,hz,q)?); }
+        <span class="tok-keyword">else</span> { <a class="code-ref" href="../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(stages,<span class="tok-method">low_pass</span>(rate,hz,q)?); }
+    }
+    <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(stages)
+}
+
+<span class="tok-comment">// Design a low-pass cascade with order 1 through 32.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">butterworth_low_pass</span>(<span class="tok-type">f64</span> rate, <span class="tok-type">f64</span> hz, <span class="tok-type">int</span> order) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">list</span>&lt;<span class="tok-type">Section</span>&gt;&gt; {
+    <span class="tok-method">_butter</span>(rate,hz,order,<span class="tok-number">false</span>)
+}
+
+<span class="tok-comment">// Design a Butterworth high-pass filter as a cascade of sections at the requested cutoff.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">butterworth_high_pass</span>(<span class="tok-type">f64</span> rate, <span class="tok-type">f64</span> hz, <span class="tok-type">int</span> order) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">list</span>&lt;<span class="tok-type">Section</span>&gt;&gt; {
+    <span class="tok-method">_butter</span>(rate,hz,order,<span class="tok-number">true</span>)
+}
+
+<span class="tok-comment">// Require between one and 64 filter sections.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">_stages</span>(<span class="tok-type">list</span>&lt;<span class="tok-type">Section</span>&gt; sections) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">if</span> <a class="code-ref" href="../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(sections) == <span class="tok-number">0</span> || <a class="code-ref" href="../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(sections) &gt; <span class="tok-number">64</span> {
+        <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;expected one through 64 filter sections&quot;</span>);
+    }
+    <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+}
+
+<span class="tok-comment">// Evaluate the complex transfer function of 1 to 64 sections at one frequency.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">response</span>(<span class="tok-type">list</span>&lt;<span class="tok-type">Section</span>&gt; sections, <span class="tok-type">f64</span> rate, <span class="tok-type">f64</span> hz) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">Response</span>&gt; {
+    <span class="tok-method">_stages</span>(sections)?;
+    <span class="tok-keyword">let</span> w = <span class="tok-method">_angle</span>(rate,hz,<span class="tok-number">true</span>)?;
+    <span class="tok-keyword">let</span> edge = hz == <span class="tok-number">0f64</span> || hz == rate/<span class="tok-number">2f64</span>;
+    <span class="tok-keyword">let</span> c = <span class="tok-keyword">if</span> edge { <span class="tok-keyword">if</span> hz == <span class="tok-number">0f64</span> { <span class="tok-number">1f64</span> } <span class="tok-keyword">else</span> { -<span class="tok-number">1f64</span> } } <span class="tok-keyword">else</span> { math.<a class="code-ref" href="../../../module-math.html#math.cos64" title="Compute the cosine of an angle in radians." tabindex="-1"><span class="tok-method">cos64</span></a>(w) };
+    <span class="tok-keyword">let</span> s = <span class="tok-keyword">if</span> edge { <span class="tok-number">0f64</span> } <span class="tok-keyword">else</span> { -math.<a class="code-ref" href="../../../module-math.html#math.sin64" title="Compute the sine of an angle in radians." tabindex="-1"><span class="tok-method">sin64</span></a>(w) };
+    <span class="tok-keyword">let</span> c2 = c*c-s*s;
+    <span class="tok-keyword">let</span> s2 = <span class="tok-number">2f64</span>*c*s;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> re = <span class="tok-number">1f64</span>;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> im = <span class="tok-number">0f64</span>;
+    <span class="tok-keyword">for</span> part <span class="tok-keyword">in</span> sections {
+        <span class="tok-keyword">let</span> nr = part.b0 + part.b1*c + part.b2*c2;
+        <span class="tok-keyword">let</span> ni = part.b1*s + part.b2*s2;
+        <span class="tok-keyword">let</span> dr = <span class="tok-number">1f64</span> + part.a1*c + part.a2*c2;
+        <span class="tok-keyword">let</span> di = part.a1*s + part.a2*s2;
+        <span class="tok-keyword">let</span> scale = math.<a class="code-ref" href="../../../module-math.html#math.hypot64" title="Compute the length of a two-dimensional vector while avoiding needless overflow or underflow in the sum of squares."><span class="tok-method">hypot64</span></a>(dr,di);
+        <span class="tok-keyword">if</span> scale == <span class="tok-number">0f64</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;singular frequency response&quot;</span>); }
+        <span class="tok-keyword">let</span> x = (nr*(dr/scale) + ni*(di/scale))/scale;
+        <span class="tok-keyword">let</span> y = (ni*(dr/scale) - nr*(di/scale))/scale;
+        <span class="tok-keyword">let</span> next = re*x - im*y;
+        im = re*y + im*x;
+        re = next;
+    }
+    <span class="tok-keyword">let</span> gain = math.<a class="code-ref" href="../../../module-math.html#math.hypot64" title="Compute the length of a two-dimensional vector while avoiding needless overflow or underflow in the sum of squares." tabindex="-1"><span class="tok-method">hypot64</span></a>(re,im);
+    <span class="tok-keyword">if</span> !math.<a class="code-ref" href="../../../module-math.html#math.finite64" title="Test whether a double-precision number is finite." tabindex="-1"><span class="tok-method">finite64</span></a>(gain) { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;nonfinite frequency response&quot;</span>); }
+    <span class="tok-keyword">let</span> phase = <span class="tok-keyword">if</span> gain == <span class="tok-number">0f64</span> { <span class="tok-number">0f64</span> } <span class="tok-keyword">else</span> { math.<a class="code-ref" href="../../../module-math.html#math.atan2_64" title="Find the signed angle from the positive x axis in radians."><span class="tok-method">atan2_64</span></a>(im,re) };
+    <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(<span class="tok-type">Response</span>(re,im,gain,phase))
+}
+
+<span class="tok-comment">// Initialize each section&#39;s delay pair to zero.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">_clear</span>(<span class="tok-type">int</span> count) -&gt; <span class="tok-type">list</span>&lt;_Delay&gt; {
+    [<span class="tok-keyword">for</span> _ <span class="tok-keyword">in</span> <span class="tok-number">0</span>..count { <span class="tok-method">_Delay</span>(<span class="tok-number">0f64</span>,<span class="tok-number">0f64</span>) }]
+}
+
+<span class="tok-comment">// Combine 1 to 64 sections in signal order.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">cascade</span>(<span class="tok-type">list</span>&lt;<span class="tok-type">Section</span>&gt; sections, <span class="tok-type">int</span> channels) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">Filter</span>&gt; {
+    <span class="tok-method">_stages</span>(sections)?;
+    <span class="tok-keyword">if</span> channels == <span class="tok-number">0</span> || channels &gt; <span class="tok-number">64</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;expected one through 64 channels&quot;</span>); }
+    <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(<span class="tok-type">Filter</span>(sections,channels,<span class="tok-method">_clear</span>(channels*<a class="code-ref" href="../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(sections))))
+}
+
+<span class="tok-comment">// Return the number of samples per frame.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">channels</span>(<span class="tok-type">Filter</span> state) -&gt; <span class="tok-type">int</span> { state.width }
+<span class="tok-comment">// Return the stages in processing order.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">sections</span>(<span class="tok-type">Filter</span> state) -&gt; <span class="tok-type">list</span>&lt;<span class="tok-type">Section</span>&gt; { state.sections }
+
+<span class="tok-comment">// Return a filter with zero delays, keeping the channel count and coefficients.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">reset</span>(<span class="tok-type">Filter</span> state) -&gt; <span class="tok-type">Filter</span> {
+    <span class="tok-type">Filter</span>(state.sections,state.width,<span class="tok-method">_clear</span>(<a class="code-ref" href="../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(state.memory)))
+}
+
+<span class="tok-comment">// Initialize each stage to the equilibrium for a constant input.</span>
+<span class="tok-comment">// The next section receives the previous section&#39;s equilibrium output.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">prime</span>(<span class="tok-type">Filter</span> state, <span class="tok-type">list</span>&lt;<span class="tok-type">f64</span>&gt; frame) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">Filter</span>&gt; {
+    <span class="tok-keyword">if</span> <a class="code-ref" href="../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(frame) != state.width { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;expected one sample per channel&quot;</span>); }
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> memory = <span class="tok-method">_clear</span>(<a class="code-ref" href="../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(state.memory));
+    <span class="tok-keyword">for</span> ch, initial <span class="tok-keyword">in</span> frame {
+        <span class="tok-keyword">if</span> !math.<a class="code-ref" href="../../../module-math.html#math.finite64" title="Test whether a double-precision number is finite." tabindex="-1"><span class="tok-method">finite64</span></a>(initial) { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;nonfinite initial sample&quot;</span>); }
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> x = initial;
+        <span class="tok-keyword">for</span> k, b <span class="tok-keyword">in</span> state.sections {
+            <span class="tok-keyword">let</span> y = x*((b.b0+b.b1+b.b2)/(<span class="tok-number">1f64</span>+b.a1+b.a2));
+            <span class="tok-keyword">let</span> first = y-b.b0*x;
+            <span class="tok-keyword">let</span> second = b.b2*x-b.a2*y;
+            <span class="tok-keyword">if</span> !math.<a class="code-ref" href="../../../module-math.html#math.finite64" title="Test whether a double-precision number is finite." tabindex="-1"><span class="tok-method">finite64</span></a>(first) || !math.<a class="code-ref" href="../../../module-math.html#math.finite64" title="Test whether a double-precision number is finite." tabindex="-1"><span class="tok-method">finite64</span></a>(second) || !math.<a class="code-ref" href="../../../module-math.html#math.finite64" title="Test whether a double-precision number is finite." tabindex="-1"><span class="tok-method">finite64</span></a>(y) {
+                <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;nonfinite initial filter state&quot;</span>);
+            }
+            memory[k*state.width+ch] = <span class="tok-method">_Delay</span>(first,second);
+            x = y;
+        }
+    }
+    <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(<span class="tok-type">Filter</span>(state.sections,state.width,memory))
+}
+
+<span class="tok-comment">// Count complete interleaved frames and reject a partial final sample group.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">_frames</span>(<span class="tok-type">int</span> length, <span class="tok-type">int</span> channels) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">int</span>&gt; {
+    <span class="tok-keyword">if</span> length % channels != <span class="tok-number">0</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;incomplete interleaved frame&quot;</span>); }
+    <span class="tok-keyword">if</span> length &gt; <span class="tok-number">16777216</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;filter block exceeds 16777216 samples&quot;</span>); }
+    <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(length/channels)
+}
+
+<span class="tok-comment">// Transposed direct form II. Keep delays local to each channel and</span>
+<span class="tok-comment">// section. Chunk boundaries never change the arithmetic order.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">process</span>(<span class="tok-type">Filter</span> state, <span class="tok-keyword">mut</span> <span class="tok-type">list</span>&lt;<span class="tok-type">f64</span>&gt; samples) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">Block</span>&gt; {
+    <span class="tok-keyword">let</span> n = <span class="tok-method">_frames</span>(<a class="code-ref" href="../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(samples),state.width)?;
+    <span class="tok-keyword">if</span> n == <span class="tok-number">0</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(<span class="tok-type">Block</span>(state,samples)); }
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> memory = state.memory;
+    <span class="tok-keyword">for</span> k, b <span class="tok-keyword">in</span> state.sections {
+        <span class="tok-keyword">for</span> ch <span class="tok-keyword">in</span> <span class="tok-number">0</span>..state.width {
+            <span class="tok-keyword">let</span> slot = k*state.width+ch;
+            <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> d = memory[slot];
+            <span class="tok-keyword">for</span> frame <span class="tok-keyword">in</span> <span class="tok-number">0</span>..n {
+                <span class="tok-keyword">let</span> i = frame*state.width+ch;
+                <span class="tok-keyword">let</span> x = samples[i];
+                <span class="tok-keyword">let</span> y = b.b0*x + d.first;
+                d.first = (b.b1*x - b.a1*y) + d.second;
+                d.second = b.b2*x - b.a2*y;
+                <span class="tok-keyword">if</span> !math.<a class="code-ref" href="../../../module-math.html#math.finite64" title="Test whether a double-precision number is finite." tabindex="-1"><span class="tok-method">finite64</span></a>(y) { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;nonfinite sample during filtering&quot;</span>); }
+                samples[i] = y;
+            }
+            <span class="tok-keyword">if</span> !math.<a class="code-ref" href="../../../module-math.html#math.finite64" title="Test whether a double-precision number is finite." tabindex="-1"><span class="tok-method">finite64</span></a>(d.first) || !math.<a class="code-ref" href="../../../module-math.html#math.finite64" title="Test whether a double-precision number is finite." tabindex="-1"><span class="tok-method">finite64</span></a>(d.second) {
+                <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;nonfinite filter state&quot;</span>);
+            }
+            memory[slot] = d;
+        }
+    }
+    <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(<span class="tok-type">Block</span>(<span class="tok-type">Filter</span>(state.sections,state.width,memory),samples))
+}
+
+<span class="tok-comment">// Accept and return interleaved `f32` samples for audio processing.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">process_pcm</span>(<span class="tok-type">Filter</span> state, <span class="tok-type">list</span>&lt;<span class="tok-type">f32</span>&gt; samples) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">AudioBlock</span>&gt; {
+    <span class="tok-keyword">let</span> _ = <span class="tok-method">_frames</span>(<a class="code-ref" href="../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(samples),state.width)?;
+    <span class="tok-keyword">let</span> block = <span class="tok-method">process</span>(state,[<span class="tok-keyword">for</span> x <span class="tok-keyword">in</span> samples { math.<a class="code-ref" href="../../../module-math.html#math.widen" title="Convert an f32 to f64."><span class="tok-method">widen</span></a>(x) }])?;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> out = <a class="code-ref" href="../../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()." tabindex="-1"><span class="tok-type">list</span></a>&lt;<span class="tok-type">f32</span>&gt;();
+    <span class="tok-keyword">for</span> x <span class="tok-keyword">in</span> block.samples {
+        <span class="tok-keyword">let</span> sample = math.<a class="code-ref" href="../../../module-math.html#math.narrow" title="Convert a double to single precision."><span class="tok-method">narrow</span></a>(x);
+        <span class="tok-keyword">if</span> !math.<a class="code-ref" href="../../../module-math.html#math.finite" title="Test whether an f32 is a finite number."><span class="tok-method">finite</span></a>(sample) { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;sample exceeds the PCM float range&quot;</span>); }
+        <a class="code-ref" href="../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(out,sample);
+    }
+    <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(<span class="tok-type">AudioBlock</span>(block.next,out))
+}
+
+<span class="tok-comment">// Reverse frame order without changing the channel order within a frame.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">_reverse</span>(<span class="tok-type">list</span>&lt;<span class="tok-type">f64</span>&gt; values, <span class="tok-type">int</span> width, <span class="tok-type">int</span> start, <span class="tok-type">int</span> count) -&gt; <span class="tok-type">list</span>&lt;<span class="tok-type">f64</span>&gt; {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> out = <a class="code-ref" href="../../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()." tabindex="-1"><span class="tok-type">list</span></a>&lt;<span class="tok-type">f64</span>&gt;();
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..count {
+        <span class="tok-keyword">let</span> at = (start+count-<span class="tok-number">1</span>-i)*width;
+        <span class="tok-keyword">for</span> ch <span class="tok-keyword">in</span> <span class="tok-number">0</span>..width { <a class="code-ref" href="../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(out,values[at+ch]); }
+    }
+    out
+}
+
+<span class="tok-comment">// Odd reflection about each endpoint, then one pass in each direction.</span>
+<span class="tok-comment">// Reverse whole frames, preserving the channel order within each frame.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">zero_phase</span>(<span class="tok-type">list</span>&lt;<span class="tok-type">Section</span>&gt; stages, <span class="tok-type">int</span> channels, <span class="tok-type">list</span>&lt;<span class="tok-type">f64</span>&gt; samples, <span class="tok-type">int</span> padding) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">list</span>&lt;<span class="tok-type">f64</span>&gt;&gt; {
+    <span class="tok-keyword">let</span> state = <span class="tok-method">cascade</span>(stages,channels)?;
+    <span class="tok-keyword">let</span> n = <span class="tok-method">_frames</span>(<a class="code-ref" href="../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(samples),channels)?;
+    <span class="tok-keyword">if</span> n == <span class="tok-number">0</span> || padding &gt;= n { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;padding must be shorter than a nonempty signal&quot;</span>); }
+    <span class="tok-keyword">let</span> full = n+<span class="tok-number">2</span>*padding;
+    <span class="tok-keyword">let</span> _ = <span class="tok-method">_frames</span>(full*channels,channels)?;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> block = <a class="code-ref" href="../../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()." tabindex="-1"><span class="tok-type">list</span></a>&lt;<span class="tok-type">f64</span>&gt;();
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..padding {
+        <span class="tok-keyword">for</span> ch <span class="tok-keyword">in</span> <span class="tok-number">0</span>..channels {
+            <span class="tok-keyword">let</span> edge = samples[ch];
+            <a class="code-ref" href="../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(block,edge+(edge-samples[(padding-i)*channels+ch]));
+        }
+    }
+    <span class="tok-keyword">for</span> x <span class="tok-keyword">in</span> samples { <a class="code-ref" href="../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(block,x); }
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..padding {
+        <span class="tok-keyword">for</span> ch <span class="tok-keyword">in</span> <span class="tok-number">0</span>..channels {
+            <span class="tok-keyword">let</span> edge = samples[(n-<span class="tok-number">1</span>)*channels+ch];
+            <a class="code-ref" href="../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(block,edge+(edge-samples[(n-<span class="tok-number">2</span>-i)*channels+ch]));
+        }
+    }
+    <span class="tok-keyword">let</span> forward = <span class="tok-method">process</span>(<span class="tok-method">prime</span>(state,block[..channels])?,block)?;
+    <span class="tok-keyword">let</span> back = <span class="tok-method">_reverse</span>(forward.samples,channels,<span class="tok-number">0</span>,full);
+    <span class="tok-keyword">let</span> reverse = <span class="tok-method">process</span>(<span class="tok-method">prime</span>(state,back[..channels])?,back)?;
+    <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(<span class="tok-method">_reverse</span>(reverse.samples,channels,padding,n))
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../index.html">Contents</a>
+<a href="../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

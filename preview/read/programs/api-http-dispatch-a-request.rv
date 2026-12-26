@@ -1,0 +1,56 @@
+use std http;
+use std webapp as w;
+use std html;
+use std forms;
+
+fn detail(http.Request request) -> result<http.Reply> {
+    let table = w.router([
+        w.Route("item","GET","/items/:name"),
+        w.Route("save","POST","/save"),
+        w.Route("echo","POST","/echo"),
+        w.Route("logo","GET","/logo.txt")
+    ])?;
+    let ok(hit) = http.dispatch(request,table) else {
+        return http.plain(400,"Bad path");
+    };
+    if hit.status != w.Status::Found { return http.route_reply(hit); }
+    if hit.name == "logo" {
+        return http.asset(request,"text/plain",b"Sunrise","\"sunrise-1\"");
+    }
+    if hit.name == "save" {
+        let model = forms.create([forms.required(forms.input("title","Title","",40))])?;
+        let ok(data) = http.form(request,model) else {
+            return http.plain(400,"Bad form");
+        };
+        if !forms.valid(data) {
+            return http.html_reply(422,html.form(data,"editor","/save","Save")?);
+        }
+        return http.plain(200,forms.value(data,"title")?);
+    }
+    if hit.name == "echo" {
+        let ok(value) = http.request_json(request) else {
+            return http.plain(400,"Expected JSON");
+        };
+        return http.json_reply(200,value);
+    }
+    let ok(pairs) = http.query_pairs(request) else {
+        return http.plain(400,"Invalid query");
+    };
+    let name = w.parameter(hit,"name")? + text_join(w.values(pairs,"suffix"),"");
+    let ok(choice) = http.accepts(request,["text/html","text/plain"]) else {
+        return http.plain(400,"Invalid Accept");
+    };
+    let some(kind) = choice else { return http.plain(406,"Unavailable"); };
+    let response = if kind == "text/html" {
+        http.html_reply(200,html.block("h1",name)?)?
+    } else {
+        http.plain(200,name)?
+    };
+    http.with_header(response,"Vary","Accept")
+}
+
+fn main() -> result<unit> {
+    let server = http.listen("127.0.0.1:0",4096)?;
+    print("http://" + server.address + "/items/sunrise");
+    http.serve(server,1,detail)
+}

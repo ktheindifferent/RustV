@@ -1,0 +1,472 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>Arduino and firmware · RustV 0.1.0-dev</title>
+<link rel="icon" href="../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../site.css">
+<link rel="stylesheet" href="../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="index.html" class="brand" aria-label="RustV reading view home"><img src="../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="index.html">Contents</a><a href="reference.html">API</a>
+<a href="../index.html#guide/boards" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow">Build / Arduino and firmware</div><h1 id="arduino-and-firmware">Arduino and firmware</h1><details class="chapter-menu"><summary>On this page</summary><nav><a href="#build-and-check-a-board-file" class="depth-2">Build and check a board file</a><a href="#keep-settings-across-restarts" class="depth-2">Keep settings across restarts</a><a href="#compile-an-eeprom-sketch-from-rustv" class="depth-3">Compile an EEPROM sketch from RustV</a><a href="#share-a-board-helper" class="depth-2">Share a board helper</a><a href="#language-subset" class="depth-2">Language subset</a><a href="#keep-samples-in-a-fixed-array" class="depth-2">Keep samples in a fixed array</a><a href="#carry-state-between-readings" class="depth-2">Carry state between readings</a><a href="#run-the-rolling-meter" class="depth-3">Run the rolling meter</a><a href="#branch-on-a-reading" class="depth-2">Branch on a reading</a><a href="#read-temperature-and-humidity" class="depth-2">Read temperature and humidity</a><a href="#schedule-a-reading-without-blocking" class="depth-2">Schedule a reading without blocking</a><a href="#choose-the-arithmetic-for-a-board-value" class="depth-3">Choose the arithmetic for a board value</a><a href="#read-a-register-station" class="depth-2">Read a register station</a><a href="#follow-the-station-on-a-desktop" class="depth-3">Follow the station on a desktop</a><a href="#capture-two-channels" class="depth-2">Capture two channels</a><a href="#inspect-a-recording" class="depth-2">Inspect a recording</a><a href="#board-operations" class="depth-2">Board operations</a><a href="#send-a-probe-capture-to-a-broker" class="depth-2">Send a probe capture to a broker</a><a href="#graph-a-climate-capture" class="depth-2">Graph a climate capture</a></nav></details>
+<p>Compile a RustV program to a raw flash image or Intel HEX for the <a href="module-arduino.html#topic-choose-a-board-and-pin">supported AVR boards</a>. Start with the LED example, then use the light probe to send a serial capture to a broker.</p>
+<h2 id="build-and-check-a-board-file">Build and check a board file</h2>
+<p>The <a href="sources/examples/arduino/blink.rv.html">blink example</a> toggles the onboard LED every half second. From a source checkout, build the tool and check the board declarations with the ordinary RustV checker.</p>
+<pre><code tabindex="0" class="language-sh">make compiler-arduino
+build/rustv1 check --fast --lib examples/arduino/blink.rv
+build/rustv-arduino uno examples/arduino/blink.rv build/blink.hex
+</code></pre>
+<p>In an installed SDK, use the included <a href="sources/examples/arduino/compile.rv.html">command source</a> with <code>rustv run examples/arduino/compile.rv -- uno examples/arduino/blink.rv blink.hex</code>. A <code>.hex</code> destination receives Intel HEX. A <code>.bin</code> destination receives raw flash bytes starting at address zero. The compiler reports the required memory and publishes the output only after successful compilation. No AVR C compiler or assembler is needed.</p>
+<h2 id="keep-settings-across-restarts">Keep settings across restarts</h2>
+<p>The <a href="sources/examples/arduino/preferences.rv.html">preferences example</a> uses a saved
+threshold for its LED. On startup D2 selects whether to save A0 as the new
+threshold. The default is 512 when the record is missing, incompatible or
+out of range. To build the image without writing a device, run</p>
+<pre><code tabindex="0" class="language-sh">build/rustv-arduino uno --settings examples/arduino/preferences.rv build/preferences.hex
+</code></pre>
+<p>Reserve an exclusive region of EEPROM. The example uses 16 slots starting
+at byte zero, so the next available address is 384. Call
+<code>settings_fit(base,slots)</code> before choosing a layout. You need at least two
+slots of 24 bytes each. Keep the base and slot count fixed across restarts.</p>
+<ul>
+<li><code>settings_load(base,slots)</code> returns a <code>Settings</code> record. Check <code>valid</code>
+and <code>schema</code> before reading the eight <code>u16</code> words in <code>values</code>.
+<code>slot</code> is zero-based. <code>generation</code> starts at zero and wraps after 65,535.
+<code>settings_read(base,slot)</code> inspects an individual slot.</li>
+<li><code>settings_save(base,slots,schema,values)</code> verifies writes and returns
+<code>false</code> on a bad region or failed read-back. Saving the same schema and
+values succeeds without changing EEPROM. Saving different data writes
+the next slot. Call it only when needed. Byte writes block the sketch.</li>
+<li>A schema change is an application decision. Read and migrate the last
+record before saving new values. The loader always selects the newest
+complete record regardless of schema.</li>
+</ul>
+<p>Byte 0 is the commit marker <code>0xa5</code>. Byte 1 is format 1. The schema,
+generation and values occupy bytes 2 through 21 as little-endian words.
+The last word is the <a href="module-modbus.html">Modbus CRC</a> of bytes 1 through 21.
+The writer clears the destination marker, checks the body and checksum,
+then sets the marker last. The previous slot survives an interrupted update.
+A checksum detects many accidental changes. It cannot authenticate data.</p>
+<p>This assumes a single writer and interruptions confined to the byte being
+programmed. Enable suitable reset and brown-out protection for the device.
+See Microchip's <a href="https://onlinedocs.microchip.com/oxy/GUID-74F8229E-4C43-4FA0-BE7D-1AA303C6F8A4-en-US-6/GUID-33B45CA0-6DBF-4BC2-A53A-0177831FA698.html" rel="noreferrer">EEPROM guidance</a>
+and <a href="https://www.microchip.com/en-us/application-notes/an2526" rel="noreferrer">wear distribution note</a>.</p>
+<h3 id="compile-an-eeprom-sketch-from-rustv">Compile an EEPROM sketch from RustV</h3>
+<p>Use the desktop SDK for a complete EEPROM program. This example reads
+the first saved value only when its schema is current. The board compiler
+includes the settings routines in the program's memory estimate.</p>
+<pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-keyword">use</span> <span class="tok-keyword">std</span> arduino;
+
+<span class="tok-keyword">fn</span> <span class="tok-method">main</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> board = arduino.<span class="tok-type">Board</span>::<span class="tok-type">Uno</span>;
+    <span class="tok-keyword">let</span> setup = <span class="tok-string">&quot;fn setup() -&gt; u16 { let saved = settings_load(0,4); &quot;</span> +
+        <span class="tok-string">&quot;if saved.valid &amp;&amp; saved.schema == 1u16 { return saved.values[0]; } 42u16 }&quot;</span>;
+    <span class="tok-keyword">let</span> cycle = <span class="tok-string">&quot;fn cycle(u16 current) -&gt; u16 { current }&quot;</span>;
+    <span class="tok-keyword">let</span> app = arduino.<a class="code-ref" href="module-arduino.html#arduino.compile_sources" title="Pass the board and one to 32 source strings in declaration order."><span class="tok-method">compile_sources</span></a>(board,[arduino.<a class="code-ref" href="module-arduino.html#arduino.settings_source" title="Return RustV source for an EEPROM ring."><span class="tok-method">settings_source</span></a>(),setup,cycle])?;
+    <span class="tok-keyword">let</span> ram = app.static_ram + app.stack;
+    <a class="code-ref" href="module-core.html#print" title="Write a line of text to standard output, adding a newline."><span class="tok-method">print</span></a>(<span class="tok-keyword">if</span> ram &lt;= arduino.<a class="code-ref" href="module-arduino.html#arduino.profile" title="Select a classic 16 MHz AVR model."><span class="tok-method">profile</span></a>(board).ram { <span class="tok-string">&quot;fits&quot;</span> } <span class="tok-keyword">else</span> { <span class="tok-string">&quot;too large&quot;</span> });
+    <a class="code-ref" href="module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>(())
+}
+</code></pre>
+<pre><code tabindex="0" class="language-text">fits
+</code></pre>
+<h2 id="share-a-board-helper">Share a board helper</h2>
+<p>Put reusable declarations in a separate <code>.rv</code> file and pass <code>--lib FILE.rv</code>
+before the sketch. Repeat this option to link multiple files. In a checkout
+these two programs use the same source.</p>
+<pre><code tabindex="0" class="language-sh">build/rustv-arduino uno --lib core/arduino/avr_settings.rv examples/arduino/preferences.rv build/linked.hex
+cmp build/preferences.hex build/linked.hex
+</code></pre>
+<p>The <a href="module-arduino.html#topic-link-board-libraries">library API</a> takes strings in the
+same order. Each file brings complete declarations. One namespace and
+memory budget cover all files, including the built-in <code>--settings</code> input.</p>
+<h2 id="language-subset">Language subset</h2>
+<ul>
+<li>Supply <code>fn setup()</code> and <code>fn cycle()</code> for a program with no persistent state. To <a href="boards.html#carry-state-between-readings">carry state between readings</a>, return a value from <code>setup</code> and accept and return the same type in <code>cycle</code>. Define helpers before calling them. A helper takes up to eight scalars, fixed arrays or records and returns <code>unit</code>, a scalar or a record. Recursive calls are unsupported.</li>
+<li>Use <code>const LED = 13</code> for an integer pin or <code>const MAX: u16 = 1023u16</code> for a runtime value. Board operations require literal or named constants for pins, channels, rates, modes and I²C device addresses. EEPROM byte addresses may also be computed. Pass a quoted literal to <code>serial_text</code>.</li>
+<li>Use <code>let</code>, <code>let mut</code>, assignments and arithmetic compound assignments. Names cannot shadow a local or constant. Use <a href="boards.html#branch-on-a-reading">branches and patterns</a>, <code>for</code>, <code>while</code>, <code>loop</code>, <code>break</code>, <code>continue</code>, <code>return</code> and a final value expression. A value-returning helper must cover all paths.</li>
+<li>Use <code>+</code>, <code>-</code>, <code>*</code>, <code>/</code>, <code>%</code>, <code>&amp;</code>, <code>|</code>, <code>^</code>, <code>~</code>, <code>&lt;&lt;</code> and <code>&gt;&gt;</code> on <code>u16</code>. Arithmetic wraps at sixteen bits. Shift counts are constants from 0 through 15. Division or remainder by zero halts execution. Comparisons are unsigned. Booleans support equality, <code>!</code>, <code>&amp;&amp;</code> and <code>||</code> with short-circuit evaluation.</li>
+<li>Declare a runtime index with <code>let mut cursor: int = 0;</code>. On AVR a runtime <code>int</code> ranges from 0 through 65,535. It supports arithmetic, <code>&amp;</code>, <code>|</code>, <code>^</code> and comparisons. Overflow and underflow halt execution. Keep larger constant arguments such as baud rates in their board calls.</li>
+<li>The limits are 128 KiB of source, 32,768 tokens, 128 functions, 24 nested blocks and 40 nested expression levels. The browser has smaller <a href="playground.html">playground limits</a>. The board compiler accepts the <a href="boards.html#choose-the-arithmetic-for-a-board-value">math subset</a> below and <a href="boards.html#read-a-register-station"><code>modbus.update_crc</code></a>. Other imports, dynamic collections, heap allocation, user-defined interrupts and general host calls are outside this target.</li>
+</ul>
+<h2 id="keep-samples-in-a-fixed-array">Keep samples in a fixed array</h2>
+<p>Use an array of <code>u16</code>, <code>bool</code> or bounded <code>int</code> values. Supply individual elements, repeat a value with <code>array[0u16; COUNT]</code> or use <code>array&lt;bool, 0&gt;[]</code> for an explicitly empty array. A length is an integer literal or a named constant defined before use. A repeated initializer runs once, even for zero elements.</p>
+<pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv">host <span class="tok-keyword">fn</span> <span class="tok-method">analog_read</span>(<span class="tok-type">int</span> channel) -&gt; u16;
+host <span class="tok-keyword">fn</span> <span class="tok-method">serial_begin</span>(<span class="tok-type">int</span> baud);
+host <span class="tok-keyword">fn</span> <span class="tok-method">serial_u16</span>(u16 n);
+
+<span class="tok-keyword">const</span> <span class="tok-type">COUNT</span> = <span class="tok-number">8</span>;
+
+<span class="tok-keyword">fn</span> <span class="tok-method">mean</span>(array&lt;u16, <span class="tok-type">COUNT</span>&gt; samples) -&gt; u16 {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> sum = 0u16;
+    <span class="tok-keyword">for</span> value <span class="tok-keyword">in</span> samples { sum += value; }
+    sum / 8u16
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">setup</span>() { <span class="tok-method">serial_begin</span>(<span class="tok-number">115200</span>); }
+
+<span class="tok-keyword">fn</span> <span class="tok-method">cycle</span>() {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> samples = array[0u16; <span class="tok-type">COUNT</span>];
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-method">array_len</span>(samples) { samples[i] = <span class="tok-method">analog_read</span>(<span class="tok-number">0</span>); }
+    <span class="tok-method">serial_u16</span>(<span class="tok-method">mean</span>(samples));
+}
+</code></pre>
+<p>A range evaluates its bounds once and excludes the upper bound. Use <code>for i, value in samples</code> to get the index and the original value. A loop reading a mutable array takes a snapshot, so updates during the loop do not change later values. An immutable array needs no snapshot. Use a range to read changes as you go.</p>
+<p>A constant index outside the array is a compile error. A bad computed index stops the board before the memory access. For a recoverable read, use <code>let reading = array_get(samples, cursor);</code> and <a href="module-core.html#option_unwrap_or"><code>option_unwrap_or(reading, 0u16)</code></a>. The fallback expression always runs. The same option operations, including <a href="module-core.html#is_some"><code>is_some</code></a> and <a href="module-core.html#is_none"><code>is_none</code></a>, work with <a href="module-core.html#to_int"><code>to_int</code></a> and <a href="module-core.html#to_u16"><code>to_u16</code></a>.</p>
+<p>Parameters and locals use static slots initialized on entry. Each scalar and array element takes two bytes, each optional scalar three. Binding an array to another name and passing it to a helper both copy the array. A range reserves four bytes. An array loop reserves another two bytes for a named value. A mutable array snapshot costs the size of the array, unless the value is discarded with <code>_</code>. To keep samples between readings, declare the array outside a <code>loop</code> inside an entry function or include it in a state record. Check the compiler report for the total including the stack.</p>
+<h2 id="carry-state-between-readings">Carry state between readings</h2>
+<p>Return an initial value from <code>setup</code>. The first <code>cycle</code> receives that value. Each subsequent call receives the previous return value. For example, this program sends successive sixteen-bit counts at 115200 baud.</p>
+<pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv">host <span class="tok-keyword">fn</span> <span class="tok-method">serial_begin</span>(<span class="tok-type">int</span> baud);
+host <span class="tok-keyword">fn</span> <span class="tok-method">serial_u16</span>(u16 n);
+host <span class="tok-keyword">fn</span> <span class="tok-method">serial_text</span>(<span class="tok-type">text</span> message);
+
+<span class="tok-keyword">fn</span> <span class="tok-method">setup</span>() -&gt; u16 {
+    <span class="tok-method">serial_begin</span>(<span class="tok-number">115200</span>);
+    0u16
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">cycle</span>(u16 count) -&gt; u16 {
+    <span class="tok-method">serial_u16</span>(count);
+    <span class="tok-method">serial_text</span>(<span class="tok-string">&quot;\n&quot;</span>);
+    count + 1u16
+}
+</code></pre>
+<p>Choose <code>bool</code>, <code>u16</code>, bounded <code>int</code> or a flat <code>copy struct</code>. Define the record before the functions that use it. A record has up to 64 named fields of those scalar types or fixed arrays of scalars. It needs at least one scalar or array element for storage. This state remembers the last four samples.</p>
+<pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv">host <span class="tok-keyword">fn</span> <span class="tok-method">analog_read</span>(<span class="tok-type">int</span> channel) -&gt; u16;
+
+<span class="tok-keyword">const</span> <span class="tok-type">N</span> = <span class="tok-number">4</span>;
+<span class="tok-keyword">copy</span> <span class="tok-keyword">struct</span> <span class="tok-type">History</span>(array&lt;u16,<span class="tok-type">N</span>&gt; values, <span class="tok-type">int</span> next);
+
+<span class="tok-keyword">fn</span> <span class="tok-method">setup</span>() -&gt; <span class="tok-type">History</span> {
+    <span class="tok-type">History</span>(array[0u16; <span class="tok-type">N</span>],<span class="tok-number">0</span>)
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">cycle</span>(<span class="tok-keyword">mut</span> <span class="tok-type">History</span> history) -&gt; <span class="tok-type">History</span> {
+    <span class="tok-keyword">let</span> sample = <span class="tok-method">analog_read</span>(<span class="tok-number">0</span>);
+    <span class="tok-keyword">if</span> sample &lt;= 1023u16 {
+        history.values[history.next] = sample;
+        history.next = (history.next+<span class="tok-number">1</span>)%<span class="tok-type">N</span>;
+    }
+    history
+}
+</code></pre>
+<ul>
+<li>Use positional constructors, named fields and array indices. To replace a whole record, assign a constructor, another variable or a helper result. A constructor can read the old fields in any order. For example, <code>p = Pair(p.right,p.left);</code> exchanges two values.</li>
+<li>Pass a named record to a helper and bind its return value before selecting fields. Use <code>mut</code> to modify the local copy. Return the updated record to keep the changes. Each helper has its own parameter slots and, for a record return, a result slot.</li>
+<li>The two entry functions share one persistent record. <code>History</code> above uses ten bytes for its fields. Returning the parameter reuses that storage. Reconstructing a live record from a constructor reserves another record for the intermediate result. Check the reported static and stack totals before increasing a window size.</li>
+</ul>
+<h3 id="run-the-rolling-meter">Run the rolling meter</h3>
+<p><a href="sources/examples/arduino/meter.rv.html">Meter</a> reads A0 every 125 ms. It keeps the eight most recent valid readings and sends CSV over the serial port at 115200 baud. The mean uses the number of available samples while the window fills. The output on D13 switches on at a mean of 640 and off at 384, keeping its previous state in between. A timed-out ADC read leaves the history unchanged. If a cycle runs late, it skips missed slots.</p>
+<pre><code tabindex="0" class="language-sh">make compiler-arduino
+build/rustv-arduino uno examples/arduino/meter.rv build/meter.hex
+</code></pre>
+<p>Hold D2 low during reset to send 64 deterministic samples and then idle. The first four lines are</p>
+<pre><code tabindex="0" class="language-csv">sample,raw,mean,low,high,led
+1,0,0,0,0,0
+2,64,32,0,64,0
+3,128,64,0,128,0
+</code></pre>
+<p>On Linux, <code>make check-arduino</code> compares this output byte for byte to the desktop program. The <a href="sources/tests/programs/arduino/arduino_meter.rv.html">desktop test</a> also checks the window, skipped deadlines and timer and sample counter rollover.</p>
+<h2 id="branch-on-a-reading">Branch on a reading</h2>
+<p>Try this sketch in a serial terminal at 115200 baud. Press a digit to look up a level. The output for <code>012345</code> is <code>1</code>, <code>2</code>, <code>2</code>, <code>3</code>, <code>3</code> and <code>0</code> on separate lines. Each iteration polls once. Empty polls, UART errors and other keys leave the loop free for the next event.</p>
+<pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv">host <span class="tok-keyword">fn</span> <span class="tok-method">serial_begin</span>(<span class="tok-type">int</span> baud);
+host <span class="tok-keyword">fn</span> <span class="tok-method">serial_poll</span>() -&gt; u16;
+host <span class="tok-keyword">fn</span> <span class="tok-method">serial_u16</span>(u16 n);
+host <span class="tok-keyword">fn</span> <span class="tok-method">serial_text</span>(<span class="tok-type">text</span> message);
+
+<span class="tok-keyword">fn</span> <span class="tok-method">setup</span>() { <span class="tok-method">serial_begin</span>(<span class="tok-number">115200</span>); }
+
+<span class="tok-keyword">fn</span> <span class="tok-method">cycle</span>() {
+    <span class="tok-keyword">let</span> levels = array[100u16,250u16,500u16,750u16,1000u16];
+    <span class="tok-keyword">let</span> key = <span class="tok-method">serial_poll</span>();
+    <span class="tok-keyword">let</span> 48u16..=57u16 = key <span class="tok-keyword">else</span> { <span class="tok-keyword">return</span>; };
+    <span class="tok-keyword">let</span> <a class="code-ref" href="module-core.html#some" title="Wrap a value as the present case of an option."><span class="tok-method">some</span></a>(index) = <a class="code-ref" href="module-core.html#to_int" title="Convert any integer to an unsigned int."><span class="tok-method">to_int</span></a>(key-48u16) <span class="tok-keyword">else</span> { <span class="tok-keyword">return</span>; };
+    <span class="tok-keyword">let</span> label = <span class="tok-keyword">match</span> <a class="code-ref" href="module-core.html#array_get" title="Returns some(value) for an index below the length and none() otherwise."><span class="tok-method">array_get</span></a>(levels,index) {
+        <a class="code-ref" href="module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(n) <span class="tok-keyword">if</span> n &gt;= 750u16 { 3u16 }
+        <a class="code-ref" href="module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(n) <span class="tok-keyword">if</span> n &gt;= 250u16 { 2u16 }
+        <a class="code-ref" href="module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(_) { 1u16 }
+        <a class="code-ref" href="module-core.html#none" title="Construct an empty option."><span class="tok-method">none</span></a>() { 0u16 }
+    };
+    <span class="tok-method">serial_u16</span>(label);
+    <span class="tok-method">serial_text</span>(<span class="tok-string">&quot;\n&quot;</span>);
+}
+</code></pre>
+<p>Use <code>let … else</code> to exit early with <code>return</code>, <code>break</code> or <code>continue</code>. Each path in the <code>else</code> block must exit. A payload in <a href="module-core.html#some"><code>some(name)</code></a> is immutable and costs two bytes of static memory. Use <a href="module-core.html#some"><code>some(_)</code></a> when only presence matters.</p>
+<ul>
+<li><code>if</code>, <code>else if</code> and <code>match</code> work as statements or values. Give each branch of a value expression one expression of the same type. Only the selected branch runs.</li>
+<li>Match a <code>bool</code>, <code>u16</code>, bounded <code>int</code> or optional scalar. Use <a href="module-core.html#some"><code>some(name)</code></a> and <a href="module-core.html#none"><code>none()</code></a> in separate option arms. For integers, use literals and named constants of the selector's type, <code>..</code> and <code>..=</code> ranges, or <code>|</code> alternatives. Use a final <code>_</code> for <code>int</code> and whenever unconditional arms leave a gap.</li>
+<li>A guard such as <code>if n &gt;= 750u16</code> runs only after the pattern matches. A false guard tries the next alternative, then the next arm. A guard may run more than once. The selector runs once. Budget two stack bytes for the saved selector or three for an option, plus the guard's own work.</li>
+<li>Combine tests in <code>if let</code> and <code>while let</code> with <code>&amp;&amp;</code>. Later tests see earlier bindings. Failed tests skip the rest of the chain. Parenthesize <code>||</code> expressions in a chain.</li>
+</ul>
+<p>For example, <code>while let some(x) = array_get(levels,i) &amp;&amp; x &lt; 500u16 { i += 1; }</code> advances a mutable <code>int</code> index to the first level at least 500 or the end of the array.</p>
+<h2 id="read-temperature-and-humidity">Read temperature and humidity</h2>
+<p>The <a href="sources/examples/arduino/climate.rv.html">climate example</a> uses the <a href="https://sensirion.com/media/documents/213E6A3B/63A5A569/Datasheet_SHT3x_DIS.pdf" rel="noreferrer">SHT3x-DIS protocol</a>. It starts a high-repeatability measurement at address <code>0x44</code>, waits 20 ms, then reads six octets. It checks the CRC-8 of each two-byte word before sending one SLIP frame at 115200 baud. The payload carries the original temperature word, checksum, humidity word and checksum. Both words are big-endian. Use <a href="module-wire.html#wire.decoder"><code>wire.decoder(wire.Format::Slip, 6, false)</code></a> because the sensor supplies its own checksums.</p>
+<pre><code tabindex="0" class="language-sh">build/rustv-arduino uno examples/arduino/climate.rv build/climate.bin
+</code></pre>
+<p>Holding D2 low at reset replays three valid readings and two damaged packets, then idles. Only three frames should arrive. The first contains <code>66 66 93 80 00 A2</code>, corresponding to 25 °C and about 50% relative humidity. With D2 high, use a sensor at the configured address. A missing acknowledgement, failed read or bad checksum drops that measurement. The next sampling cycle tries again.</p>
+<h2 id="schedule-a-reading-without-blocking">Schedule a reading without blocking</h2>
+<p>Declare <code>millis</code> or <code>micros</code> to start a Timer1 clock before <code>setup</code>. The first counts milliseconds and wraps every 65.536 seconds. The second counts microseconds and wraps every 65.536 milliseconds. Read often enough that the elapsed time, including any delay between polls, stays below a full counter period. Subtract timestamps with <a href="module-math.html#math.wrapping_sub"><code>math.wrapping_sub</code></a>. A deadline comparison like <code>now &gt;= last + 20u16</code> can fire early at rollover.</p>
+<pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-keyword">use</span> <span class="tok-keyword">std</span> math;
+
+host <span class="tok-keyword">fn</span> <span class="tok-method">millis</span>() -&gt; u16;
+host <span class="tok-keyword">fn</span> <span class="tok-method">serial_begin</span>(<span class="tok-type">int</span> rate);
+host <span class="tok-keyword">fn</span> <span class="tok-method">serial_writable</span>() -&gt; <span class="tok-type">bool</span>;
+host <span class="tok-keyword">fn</span> <span class="tok-method">serial_put</span>(u16 octet);
+
+<span class="tok-keyword">fn</span> <span class="tok-method">setup</span>() { <span class="tok-method">serial_begin</span>(<span class="tok-number">115200</span>); }
+
+<span class="tok-keyword">fn</span> <span class="tok-method">cycle</span>() {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> last = <span class="tok-method">millis</span>();
+    <span class="tok-keyword">loop</span> {
+        <span class="tok-keyword">let</span> now = <span class="tok-method">millis</span>();
+        <span class="tok-keyword">let</span> age = math.<a class="code-ref" href="module-math.html#math.wrapping_sub" title="Subtract at the operand width, discarding any borrow."><span class="tok-method">wrapping_sub</span></a>(now, last);
+        <span class="tok-keyword">if</span> age &gt;= 20u16 &amp;&amp; <span class="tok-method">serial_writable</span>() {
+            last = math.<a class="code-ref" href="module-math.html#math.wrapping_sub" title="Subtract at the operand width, discarding any borrow." tabindex="-1"><span class="tok-method">wrapping_sub</span></a>(now, age % 20u16);
+            <span class="tok-method">serial_put</span>(46u16);
+        }
+    }
+}
+</code></pre>
+<p>This sends one dot every 20 ms. If a full transmit buffer delays a dot, the next deadline stays on the original schedule. Each call to <code>cycle</code> starts with fresh locals. To keep the deadline, put it outside the inner loop as shown here or return it from a <a href="boards.html#carry-state-between-readings">stateful cycle</a>.</p>
+<p>The compiler reserves two bytes of SRAM and accounts for the interrupt handler on the stack. Timer1 is then unavailable to <code>analog_write</code> on D9 and D10 of Uno, Nano and Duemilanove 168, or D11 and D12 of Mega 2560. Digital I/O still works on those pins. A declaration reserves the timer even if the function is unused. Programs with neither clock declaration keep their original startup code.</p>
+<h3 id="choose-the-arithmetic-for-a-board-value">Choose the arithmetic for a board value</h3>
+<p>Begin a file with <code>use std math;</code> or <code>use std math as m;</code> to use these <a href="module-math.html#topic-choose-an-overflow-policy">integer operations</a> with two <code>u16</code> arguments. Each call compiles to AVR instructions.</p>
+<div class="table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Functions</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>wrapping_add</code>, <code>wrapping_sub</code>, <code>wrapping_mul</code></td>
+<td>Keep the low 16 bits. These match ordinary <code>u16</code> operators on the board and make wraparound explicit when testing on a desktop.</td>
+</tr>
+<tr>
+<td><code>saturating_add</code>, <code>saturating_sub</code>, <code>saturating_mul</code></td>
+<td>Limit the result to 0 through 65,535.</td>
+</tr>
+<tr>
+<td><code>checked_add</code>, <code>checked_sub</code>, <code>checked_mul</code></td>
+<td>Return <a href="module-core.html#none"><code>none()</code></a> on overflow or underflow.</td>
+</tr>
+<tr>
+<td><code>checked_div</code>, <code>checked_rem</code>, <code>checked_div_euclid</code>, <code>checked_rem_euclid</code></td>
+<td>Return <a href="module-core.html#none"><code>none()</code></a> on a zero divisor.</td>
+</tr>
+<tr>
+<td><code>checked_shl</code>, <code>checked_shr</code></td>
+<td>Take a <code>u16</code> value and a runtime <code>int</code> count. Return <a href="module-core.html#none"><code>none()</code></a> for a count of 16 or more.</td>
+</tr>
+</tbody>
+</table></div>
+<p>For example, <a href="module-core.html#option_unwrap_or"><code>option_unwrap_or(math.checked_div(total, count), 0u16)</code></a> handles an empty sample window. The board subset supports <a href="module-core.html#is_some"><code>is_some</code></a>, <a href="module-core.html#is_none"><code>is_none</code></a> and <a href="module-core.html#option_unwrap_or"><code>option_unwrap_or</code></a> on the checked results.</p>
+<h2 id="read-a-register-station">Read a register station</h2>
+<p><a href="sources/examples/arduino/register_bank.rv.html">Register bank</a> responds to eight-byte Modbus RTU queries addressed to unit 17. Its four read-only input registers are A0, A1, the successful read count modulo 65,536 and the highest A0 so far. The two channels are sampled in order for every successful function 4 query. This example uses UART0 directly. It has no RS-485 driver enable control.</p>
+<pre><code tabindex="0" class="language-sh">make compiler-arduino
+build/rustv-arduino uno examples/arduino/register_bank.rv build/registers.hex
+make check-arduino
+</code></pre>
+<p>Use 9,600 baud, eight data bits, even parity and one stop bit. Select inputs, starting at zero, with quantity four. The <a href="module-modbus.html#topic-separate-frames-using-silence">RTU decoder</a> and <a href="module-modbus.html#topic-read-a-tcp-stream">TCP stream decoder</a> also run in the playground.</p>
+<p>Hold D2 low at reset to use repeatable samples. The first successful reply contains <code>113 910 1 113</code> and the next contains <code>114 909 2 114</code>. With the internal pull-up holding D2 high, the program uses the ADC. The demo ignores bad checksums, wrong units, broadcasts and damaged frames. An unsupported function in an eight-byte request returns exception 1. An out-of-range span returns 2 and an invalid count returns 3.</p>
+<p><code>make check-arduino</code> boots the firmware in QEMU, supplies queries on the emulated serial port and compares replies with the desktop <a href="module-modbus.html">Modbus codec</a>. Allow the board to finish starting before sending a frame. The test checks serial data and firmware behavior. Timing tolerance, parity on the wire and the analog inputs still need measurement on a physical board.</p>
+<p>The board subset accepts <code>use std modbus as bus;</code> alongside <code>use std math;</code>. Only <code>bus.update_crc(previous,octet)</code> from this module runs on AVR. Both arguments and its result are <code>u16</code>. Start at <code>65535u16</code>. After folding a complete frame including the two checksum bytes, the result must be zero.</p>
+<h3 id="follow-the-station-on-a-desktop">Follow the station on a desktop</h3>
+<p>Run <a href="sources/examples/iot/panel_meter.rv.html">Panel Meter</a> with no arguments to simulate three reads of the same station on a temporary loopback port. The reader sends transaction numbers 65,535, 0 and 1. The simulated station completes the last one first. The reader handles five-byte chunks and restores request order before printing.</p>
+<pre><code tabindex="0" class="language-sh">build/rustv1 run examples/iot/panel_meter.rv
+build/rustv1 run examples/iot/panel_meter.rv -- build/avr-registers-uno.out
+</code></pre>
+<p>The second command decodes a raw serial reply captured by <code>make check-arduino</code>. Pass a file containing exactly one reply to unit 17's four-register request. The input must be binary, with the CRC present. The first reading looks like this.</p>
+<pre><code tabindex="0" class="language-text">RTU read request  110400000004f359
+A0,A1,count,peak
+113,910,1,113
+</code></pre>
+<p>The request line shows the eight bytes to send in hexadecimal. Panel Meter does not open a serial port. It rejects replies with invalid checksums, the wrong address or values outside this station’s ten-bit sample range.</p>
+<h2 id="capture-two-channels">Capture two channels</h2>
+<p><a href="sources/examples/arduino/trace.rv.html">Trace</a> reads ADC channels A0 and A1 in sequence. It starts at one pair every 4 ms. At 115200 baud, send <code>p</code> to pause after the current packet, <code>r</code> to resume, <code>-</code> to double the interval or <code>+</code> to halve it. The interval stays between 4 and 128 ms. The loop checks for input between outgoing bytes and never overwrites a frame in progress.</p>
+<p>For a reproducible capture, hold D2 low at reset. The board sends 256 pairs of triangle waves with a 12-sample offset, then stops transmitting. The Linux emulator test uses this mode. Run <code>make check-arduino</code> to write <code>build/avr-trace-uno.out</code>, <code>build/avr-trace-2009.out</code> and <code>build/avr-trace-mega2560.out</code>. QEMU uses an instruction clock for repeatable interrupts. Measured durations in the emulator do not predict physical ADC timing.</p>
+<p>Use <a href="module-sensors.html#topic-read-two-adc-channels"><code>sensors.trace_decode</code></a> to decode a complete recording of up to 1 MiB. For a live connection, use <a href="module-sensors.html#topic-process-a-serial-stream"><code>sensors.trace_read</code></a> and carry its reader between chunks. The decoder tracks both counter wraps and marks gaps where lines on a chart should stop.</p>
+<p>To inspect the individual words, read the capture with <a href="module-wire.html"><code>wire.decoder(wire.Format::Slip, 12, true)</code></a>. Validate each packet length before reading six little-endian 16-bit fields. The wire decoder removes the trailing big-endian CRC-16.</p>
+<div class="table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Byte</th>
+<th>Field</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>0</td>
+<td>Sequence number starting at zero, wrapping after 65,535</td>
+</tr>
+<tr>
+<td>2</td>
+<td>Millisecond timestamp at the start of the reading</td>
+</tr>
+<tr>
+<td>4, 6</td>
+<td>Channel A and B readings from 0 to 1,023</td>
+</tr>
+<tr>
+<td>8</td>
+<td>Microseconds spent acquiring both readings</td>
+</tr>
+<tr>
+<td>10</td>
+<td>Low byte for the interval in milliseconds. Flags <code>0x1000</code> for a missed period, <code>0x2000</code> for resuming, <code>0x4000</code> for demo data and <code>0x8000</code> for an input error.</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="inspect-a-recording">Inspect a recording</h2>
+<p><a href="sources/examples/iot/trace_report.rv.html">Trace Report</a> reads a complete capture up to 1 MiB. It prints the number of sample pairs, continuous runs and known losses. It also shows the range, first peak index and rising edge count on each input. To try it from the source checkout, run <code>make check-arduino</code> and use the Uno recording.</p>
+<pre><code tabindex="0" class="language-sh">build/rustv1 build examples/iot/trace_report.rv -o build/trace-report
+build/trace-report build/avr-trace-uno.out
+build/trace-report build/avr-trace-uno.out --csv &gt; build/readings.csv
+build/trace-report build/avr-trace-uno.out --scope &gt; build/recording.txt
+</code></pre>
+<p>The CSV includes the raw counter, milliseconds since the start of each run, both ADC values and timing flags. A blank loss count means the number of missing pairs is unknown. Use <code>--scope</code> for recordings up to 49,152 bytes. It writes an <a href="module-sensors.html#topic-read-two-adc-channels">RVADC1 transfer</a> in lines of at most 960 characters.</p>
+<p>With a Lantern SDK, open <a href="lantern.html#inspect-two-sensor-channels">Trace Scope</a> and pass the text as one argument. In a browser, send one line at a time in the game's text box. Keep the final period. The scope checks the entire transfer before replacing the current plot.</p>
+<pre><code tabindex="0" class="language-sh">rustv run examples/lantern/trace_scope.rv -- --capture &quot;$(cat build/recording.txt)&quot;
+</code></pre>
+<h2 id="board-operations">Board operations</h2>
+<p>Declare only the functions you need. For example, <code>host fn digital_write(int pin, bool high);</code> and <code>host fn analog_read(int channel) -&gt; u16;</code>. Parameter names can differ. Types and arity must match this table.</p>
+<div class="table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Declaration after <code>host fn</code></th>
+<th>Behavior</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>pin_output(int pin)</code></td>
+<td>Select output mode and disconnect PWM for this pin.</td>
+</tr>
+<tr>
+<td><code>pin_input(int pin, bool pullup)</code></td>
+<td>Select input mode with optional internal pull-up.</td>
+</tr>
+<tr>
+<td><code>digital_write(int pin, bool high)</code></td>
+<td>Set a digital level and disconnect PWM. Configure the direction first.</td>
+</tr>
+<tr>
+<td><code>digital_read(int pin) -&gt; bool</code></td>
+<td>Sample the pin's input register.</td>
+</tr>
+<tr>
+<td><code>analog_read(int channel) -&gt; u16</code></td>
+<td>Read ten bits using AVCC as the reference.</td>
+</tr>
+<tr>
+<td><code>analog_write(int pin, u16 duty)</code></td>
+<td>Drive fast PWM at a clock divisor of 64. Zero is continuously low and 255 or more is continuously high.</td>
+</tr>
+<tr>
+<td><code>millis() -&gt; u16</code> and <code>micros() -&gt; u16</code></td>
+<td>Read a <a href="boards.html#schedule-a-reading-without-blocking">wrapping Timer1 clock</a>.</td>
+</tr>
+<tr>
+<td><code>serial_writable() -&gt; bool</code></td>
+<td>Report whether UART0 can accept another byte.</td>
+</tr>
+<tr>
+<td><code>serial_poll() -&gt; u16</code></td>
+<td>Return 65535 immediately when empty. Otherwise consume one byte. Values 0 through 255 are clean. Higher values carry the byte in the low eight bits and <a href="https://onlinedocs.microchip.com/oxy/GUID-EC8D3BAB-0B5E-454F-AB6E-6A7C91C6F103-en-US-3/GUID-292AFB57-4F86-4BAB-A5D3-FA137047A790.html" rel="noreferrer">status flags</a> for parity (<code>0x100</code>), overrun (<code>0x200</code>) and framing (<code>0x400</code>).</td>
+</tr>
+<tr>
+<td><code>delay_ms(u16 duration)</code> and <code>delay_us(u16 duration)</code></td>
+<td>Busy-wait for approximately the requested duration at 16 MHz. Instruction overhead matters for short delays.</td>
+</tr>
+<tr>
+<td><code>serial_config(int baud, text format)</code></td>
+<td>Set UART0 data bits from 5 to 8, parity <code>N</code>, <code>E</code> or <code>O</code>, and 1 or 2 stop bits. Use a three-character literal such as <code>&quot;8E1&quot;</code> or <code>&quot;8N2&quot;</code>.</td>
+</tr>
+<tr>
+<td><code>serial_begin(int baud)</code></td>
+<td>Configure UART0 for eight data bits, no parity and one stop bit.</td>
+</tr>
+<tr>
+<td><code>serial_ready() -&gt; bool</code> and <code>serial_get() -&gt; u16</code></td>
+<td>Check for a byte or block for one. Call <code>serial_begin</code> or <code>serial_config</code> before using UART0.</td>
+</tr>
+<tr>
+<td><code>serial_put(u16 value)</code>, <code>serial_u16(u16 value)</code> and <code>serial_text(text literal)</code></td>
+<td>Send the low byte, decimal digits or the literal's UTF-8 bytes. Output can block. Each literal byte costs six bytes of flash.</td>
+</tr>
+<tr>
+<td><code>spi_begin(int hz, int mode)</code></td>
+<td>Configure MSB-first SPI controller mode 0 through 3 at 125,000 Hz or a power-of-two multiple through 8 MHz. Hardware SS starts high. The application controls chip select.</td>
+</tr>
+<tr>
+<td><code>spi_transfer(u16 value) -&gt; u16</code></td>
+<td>Exchange the low byte. Returns 65535 on timeout.</td>
+</tr>
+<tr>
+<td><code>i2c_begin(int hz)</code></td>
+<td>Initialize the two-wire controller at 10, 50, 100 or 400 kHz. Supply Hz.</td>
+</tr>
+<tr>
+<td><code>i2c_start(int address, bool reading) -&gt; bool</code></td>
+<td>Start or repeat a transaction at an unshifted 7-bit address from 8 through 119. Return whether the device acknowledged.</td>
+</tr>
+<tr>
+<td><code>i2c_write(u16 value) -&gt; bool</code></td>
+<td>Send the low byte and check the acknowledgement.</td>
+</tr>
+<tr>
+<td><code>i2c_read(bool acknowledge) -&gt; u16</code></td>
+<td>Request a byte. Pass <code>false</code> for the last one. Returns 65535 on failure.</td>
+</tr>
+<tr>
+<td><code>i2c_stop() -&gt; bool</code></td>
+<td>Request STOP and report completion. I²C operations use bounded polling.</td>
+</tr>
+<tr>
+<td><code>eeprom_size() -&gt; int</code></td>
+<td>Return the selected board’s EEPROM capacity in bytes.</td>
+</tr>
+<tr>
+<td><code>eeprom_read(int address) -&gt; u16</code></td>
+<td>Read one persistent byte. A computed address is checked before access.</td>
+</tr>
+<tr>
+<td><code>eeprom_update(int address, u16 value)</code></td>
+<td>Check the byte address, write the low byte only if it differs and wait for completion. An invalid computed address halts the board.</td>
+</tr>
+</tbody>
+</table></div>
+<p>SPI, I²C, ADC, PWM and UART use the board's hardware pins and registers. Avoid assigning the same pin to conflicting functions. Check the <a href="https://ww1.microchip.com/downloads/en/DeviceDoc/Atmel-7810-Automotive-Microcontrollers-ATmega328P_Datasheet.pdf" rel="noreferrer">ATmega328P datasheet</a> or <a href="https://www.microchip.com/en-us/product/atmega2560" rel="noreferrer">ATmega2560 documentation</a> for the selected package. The <a href="sources/examples/arduino/register_reader.rv.html">register reader</a> checks acknowledgement, uses a repeated START and recovers after an absent device.</p>
+<h2 id="send-a-probe-capture-to-a-broker">Send a probe capture to a broker</h2>
+<p>The <a href="sources/examples/arduino/light_probe.rv.html">light probe</a> samples A0 and drives D5. D2 is an input with a pull-up. A low D2 at startup selects fifteen known readings, including bytes that require SLIP escaping. The board adds CRC-16 to each reading. Its normal sampling loop sends a reading approximately every 100 ms at 115200 baud.</p>
+<p><a href="https://www.qemu.org/docs/master/system/target-avr.html" rel="noreferrer">QEMU's Uno model</a> supports serial output and has limited peripheral emulation. Its unused D2 input reads low in this demo. On Linux, create the sample capture and pass it to the <a href="module-mqtt.html">MQTT node</a> with a test broker listening on loopback port 1883.</p>
+<pre><code tabindex="0" class="language-sh">build/rustv-arduino uno examples/arduino/light_probe.rv build/probe.bin
+timeout 2s qemu-system-avr -machine uno -bios build/probe.bin \
+    -nographic -monitor none -serial stdio &gt; build/probe.slip
+build/rustv1 run examples/iot/sensor_node.rv -- 1883 build/probe.slip
+</code></pre>
+<p>The firmware continues to run after sending the trace. The timeout stops the emulator and normally returns 124. The node recovers complete, valid frames from the capture, computes medians of 113, 510 and 913 and checks broker delivery at QoS 0, 1 and 2. Use <code>-</code> as the second argument for a binary stream on standard input.</p>
+<h2 id="graph-a-climate-capture">Graph a climate capture</h2>
+<p>Run <code>make check-arduino</code> on Linux with <code>qemu-system-avr</code> and GNU timeout to create <code>build/avr-climate.out</code>. To use a real board, capture the <a href="sources/examples/arduino/climate.rv.html">climate example</a> as binary serial data at 115200 baud. Stop at a SLIP frame boundary. The <a href="sources/examples/iot/climate_log.rv.html">logger</a> reads up to 65,536 bytes, checks each packet with <a href="module-sensors.html"><code>std sensors</code></a> and writes a CSV series for one channel. A bad measurement leaves any previous CSV intact.</p>
+<pre><code tabindex="0" class="language-sh">build/rustv1 run examples/iot/climate_log.rv -- sht3x temperature build/avr-climate.out build/temperature.csv
+build/rustv1 run examples/iot/climate_log.rv -- sht3x humidity build/avr-climate.out build/humidity.csv
+build/rustv1 run examples/web/fieldbook.rv
+</code></pre>
+<p>Open the printed loopback URL and upload each CSV to <a href="sources/examples/web/fieldbook.rv.html">Fieldbook</a>. The first replayed sample is 25 °C and about 50% relative humidity. For a pipe, use <code>-</code> in place of either path. Set the family to <code>sht4x</code> only for captures from that family. The two payload formats look alike and their humidity conversions differ.</p>
+<nav class="pager" aria-label="Chapters"><a rel="prev" href="embedded.html">← Embedding RustV</a><a rel="next" href="kernels.html">Boot a RustV kernel →</a></nav></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="index.html">Contents</a>
+<a href="../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

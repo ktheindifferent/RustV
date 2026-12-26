@@ -1,0 +1,438 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>core/pcm/pcm.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../site.css">
+<link rel="stylesheet" href="../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../index.html">Contents</a><a href="../../../reference.html">API</a>
+<a href="../../../../index.html#source/core/pcm/pcm.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow">Source file</div><h1 class="read-file">core/pcm/pcm.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-comment">// Interleaved, floating point PCM. All durations are in complete frames.</span>
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> math;
+
+<span class="tok-comment">// Return the number of complete frames. Zero channels or an incomplete frame returns an error.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">frames</span>(<span class="tok-type">list</span>&lt;<span class="tok-type">f32</span>&gt; samples, <span class="tok-type">int</span> channels) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">int</span>&gt; {
+    <span class="tok-keyword">if</span> channels == <span class="tok-number">0</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type."><span class="tok-method">err</span></a>(<span class="tok-string">&quot;PCM needs at least one channel&quot;</span>); }
+    <span class="tok-keyword">let</span> count = <a class="code-ref" href="../../../module-core.html#list_len" title="Count the elements of a list in constant time."><span class="tok-method">list_len</span></a>(samples);
+    <span class="tok-keyword">if</span> count % channels != <span class="tok-number">0</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;incomplete interleaved PCM frame&quot;</span>); }
+    <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>(count / channels);
+}
+
+<span class="tok-comment">// Keep nonzero rounding errors in increasing order of magnitude. A</span>
+<span class="tok-comment">// single correction can itself lose a small value between larger pairs</span>
+<span class="tok-comment">// that cancel. A finite sum of f32 samples fits in the f64 range.</span>
+<span class="tok-keyword">struct</span> <span class="tok-method">_SampleSum</span>(<span class="tok-type">f64</span> high, <span class="tok-type">list</span>&lt;<span class="tok-type">f64</span>&gt; parts, <span class="tok-type">int</span> used);
+
+<span class="tok-comment">// Add a sample with TwoSum, retaining rounding tails for later additions.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">_sample_add</span>(_SampleSum sum, <span class="tok-keyword">mut</span> <span class="tok-type">f64</span> x) -&gt; _SampleSum {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> parts = sum.parts;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> kept = <span class="tok-number">0</span>;
+    <span class="tok-keyword">for</span> j <span class="tok-keyword">in</span> <span class="tok-number">0</span>..(sum.used + <span class="tok-number">1</span>) {
+        <span class="tok-keyword">let</span> prior = <span class="tok-keyword">if</span> j == sum.used { sum.high } <span class="tok-keyword">else</span> { parts[j] };
+        <span class="tok-comment">// TwoSum splits the exact addition into next and tail.</span>
+        <span class="tok-keyword">let</span> next = prior + x;
+        <span class="tok-keyword">let</span> delta = next - prior;
+        <span class="tok-keyword">let</span> tail = (prior - (next - delta)) + (x - delta);
+        <span class="tok-keyword">if</span> tail != <span class="tok-number">0f64</span> &amp;&amp; math.<a class="code-ref" href="../../../module-math.html#math.finite64" title="Test whether a double-precision number is finite."><span class="tok-method">finite64</span></a>(tail) {
+            <span class="tok-keyword">if</span> kept == <a class="code-ref" href="../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(parts) { <a class="code-ref" href="../../../module-core.html#push" title="Add one element at the end of a mutable list."><span class="tok-method">push</span></a>(parts, tail); }
+            <span class="tok-keyword">else</span> { parts[kept] = tail; }
+            kept += <span class="tok-number">1</span>;
+        }
+        x = next;
+    }
+    <span class="tok-keyword">if</span> x == <span class="tok-number">0f64</span> &amp;&amp; kept &gt; <span class="tok-number">0</span> {
+        kept -= <span class="tok-number">1</span>;
+        x = parts[kept];
+    }
+    <span class="tok-method">_SampleSum</span>(x, parts, kept)
+}
+
+<span class="tok-comment">// After cancellation the leading value may have only a few significant</span>
+<span class="tok-comment">// bits. Fold the remaining pieces into it before dividing.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">_sample_total</span>(_SampleSum sum) -&gt; <span class="tok-type">f64</span> {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> lower = <span class="tok-number">0f64</span>;
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..sum.used { lower += sum.parts[i]; }
+    lower + sum.high
+}
+
+<span class="tok-comment">// Each endpoint or midpoint between adjacent f32 values has at most</span>
+<span class="tok-comment">// 25 significant bits. Up to 28 count bits fit in each exact product.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">_sample_subtract</span>(<span class="tok-keyword">mut</span> _SampleSum sum, <span class="tok-type">f64</span> value, <span class="tok-keyword">mut</span> <span class="tok-type">int</span> count) -&gt; _SampleSum {
+    <span class="tok-keyword">if</span> value == <span class="tok-number">0f64</span> { <span class="tok-keyword">return</span> sum; }
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> scale = value;
+    <span class="tok-keyword">while</span> count != <span class="tok-number">0</span> {
+        sum = <span class="tok-method">_sample_add</span>(sum, -scale * math.<a class="code-ref" href="../../../module-math.html#math.real" title="Convert an unsigned integer to f64."><span class="tok-method">real</span></a>(count &amp; <span class="tok-number">0xfffffff</span>));
+        count = count &gt;&gt; <span class="tok-number">28</span>;
+        scale *= <span class="tok-number">268435456f64</span>;
+    }
+    sum
+}
+
+<span class="tok-comment">// A small term can tip an apparent halfway case in either direction.</span>
+<span class="tok-comment">// Compare the original sum with the exact midpoint times the count.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">_sample_round</span>(_SampleSum sum, <span class="tok-type">int</span> count, <span class="tok-type">f64</span> sample, <span class="tok-type">f64</span> value, <span class="tok-type">bool</span> dc) -&gt; <span class="tok-type">f32</span> {
+    <span class="tok-keyword">let</span> rounded = math.<a class="code-ref" href="../../../module-math.html#math.narrow" title="Convert a double to single precision."><span class="tok-method">narrow</span></a>(value);
+    <span class="tok-keyword">let</span> mag = math.<a class="code-ref" href="../../../module-math.html#math.abs64" title="Return the absolute value of a double."><span class="tok-method">abs64</span></a>(value);
+    <span class="tok-keyword">let</span> code = math.<a class="code-ref" href="../../../module-math.html#math.bits" title="Read the IEEE 754 bit pattern of a single-precision value as an unsigned integer."><span class="tok-method">bits</span></a>(math.<a class="code-ref" href="../../../module-math.html#math.abs" title="Return the magnitude of a single-precision number, clearing the sign bit."><span class="tok-method">abs</span></a>(rounded));
+    <span class="tok-keyword">let</span> lo = <span class="tok-keyword">if</span> math.<a class="code-ref" href="../../../module-math.html#math.widen" title="Convert an f32 to f64."><span class="tok-method">widen</span></a>(math.<a class="code-ref" href="../../../module-math.html#math.abs" title="Return the magnitude of a single-precision number, clearing the sign bit." tabindex="-1"><span class="tok-method">abs</span></a>(rounded)) &gt; mag { code - <span class="tok-number">1</span> } <span class="tok-keyword">else</span> { code };
+    <span class="tok-comment">// 2^128 is the next step past the largest finite magnitude.</span>
+    <span class="tok-keyword">let</span> right = <span class="tok-keyword">if</span> lo == <span class="tok-number">0x7f7fffff</span> { <span class="tok-number">2f64</span> * math.<a class="code-ref" href="../../../module-math.html#math.widen" title="Convert an f32 to f64." tabindex="-1"><span class="tok-method">widen</span></a>(math.<a class="code-ref" href="../../../module-math.html#math.from_bits" title="Interpret the low 32 bits of an integer as an f32."><span class="tok-method">from_bits</span></a>(<span class="tok-number">0x7f000000</span>)) }
+                <span class="tok-keyword">else</span> { math.<a class="code-ref" href="../../../module-math.html#math.widen" title="Convert an f32 to f64." tabindex="-1"><span class="tok-method">widen</span></a>(math.<a class="code-ref" href="../../../module-math.html#math.from_bits" title="Interpret the low 32 bits of an integer as an f32." tabindex="-1"><span class="tok-method">from_bits</span></a>(lo + <span class="tok-number">1</span>)) };
+    <span class="tok-keyword">let</span> half = (math.<a class="code-ref" href="../../../module-math.html#math.widen" title="Convert an f32 to f64." tabindex="-1"><span class="tok-method">widen</span></a>(math.<a class="code-ref" href="../../../module-math.html#math.from_bits" title="Interpret the low 32 bits of an integer as an f32." tabindex="-1"><span class="tok-method">from_bits</span></a>(lo)) + right) * <span class="tok-number">0.5f64</span>;
+    <span class="tok-comment">// Allow a few f64 steps for summing the parts, division and subtraction.</span>
+    <span class="tok-keyword">if</span> math.<a class="code-ref" href="../../../module-math.html#math.bits64" title="Read all 64 bits of a double as an unsigned integer, preserving sign and exponent bits."><span class="tok-method">bits64</span></a>(mag) + <span class="tok-number">4</span> &lt; math.<a class="code-ref" href="../../../module-math.html#math.bits64" title="Read all 64 bits of a double as an unsigned integer, preserving sign and exponent bits." tabindex="-1"><span class="tok-method">bits64</span></a>(half) || math.<a class="code-ref" href="../../../module-math.html#math.bits64" title="Read all 64 bits of a double as an unsigned integer, preserving sign and exponent bits." tabindex="-1"><span class="tok-method">bits64</span></a>(half) + <span class="tok-number">4</span> &lt; math.<a class="code-ref" href="../../../module-math.html#math.bits64" title="Read all 64 bits of a double as an unsigned integer, preserving sign and exponent bits." tabindex="-1"><span class="tok-method">bits64</span></a>(mag) {
+        <span class="tok-keyword">return</span> rounded;
+    }
+    <span class="tok-keyword">let</span> midpoint = <span class="tok-keyword">if</span> value &lt; <span class="tok-number">0f64</span> { -half } <span class="tok-keyword">else</span> { half };
+    <span class="tok-keyword">let</span> diff = <span class="tok-keyword">if</span> dc {
+        <span class="tok-method">_sample_subtract</span>(<span class="tok-method">_sample_subtract</span>(sum, sample, count), -midpoint, count)
+    } <span class="tok-keyword">else</span> { <span class="tok-method">_sample_subtract</span>(sum, midpoint, count) };
+    <span class="tok-keyword">let</span> exact = <span class="tok-method">_sample_total</span>(diff);
+    <span class="tok-keyword">let</span> sign = <span class="tok-keyword">if</span> dc { -exact } <span class="tok-keyword">else</span> { exact };
+    <span class="tok-keyword">let</span> higher = <span class="tok-keyword">if</span> sign == <span class="tok-number">0f64</span> { (lo &amp; <span class="tok-number">1</span>) == <span class="tok-number">1</span> } <span class="tok-keyword">else</span> { (sign &lt; <span class="tok-number">0f64</span>) == (value &lt; <span class="tok-number">0f64</span>) };
+    <span class="tok-keyword">let</span> <span class="tok-type">result</span> = math.<a class="code-ref" href="../../../module-math.html#math.from_bits" title="Interpret the low 32 bits of an integer as an f32." tabindex="-1"><span class="tok-method">from_bits</span></a>(<span class="tok-keyword">if</span> higher { lo + <span class="tok-number">1</span> } <span class="tok-keyword">else</span> { lo });
+    <span class="tok-keyword">if</span> value &lt; <span class="tok-number">0f64</span> { -<span class="tok-type">result</span> } <span class="tok-keyword">else</span> { <span class="tok-type">result</span> }
+}
+
+<span class="tok-comment">// Both reductions use the same strided mean. Downmixing produces one</span>
+<span class="tok-comment">// sample per frame. DC removal subtracts one mean per channel.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">_sample_means</span>(<span class="tok-type">list</span>&lt;<span class="tok-type">f32</span>&gt; samples, <span class="tok-type">int</span> channels, <span class="tok-type">int</span> frames, <span class="tok-type">bool</span> dc) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">list</span>&lt;<span class="tok-type">f32</span>&gt;&gt; {
+    <span class="tok-keyword">let</span> groups = <span class="tok-keyword">if</span> dc { channels } <span class="tok-keyword">else</span> { frames };
+    <span class="tok-keyword">let</span> count = <span class="tok-keyword">if</span> dc { frames } <span class="tok-keyword">else</span> { channels };
+    <span class="tok-keyword">let</span> step = <span class="tok-keyword">if</span> dc { channels } <span class="tok-keyword">else</span> { <span class="tok-number">1</span> };
+    <span class="tok-keyword">let</span> n = math.<a class="code-ref" href="../../../module-math.html#math.real" title="Convert an unsigned integer to f64." tabindex="-1"><span class="tok-method">real</span></a>(count);
+    <span class="tok-keyword">let</span> empty = <span class="tok-method">_SampleSum</span>(<span class="tok-number">0f64</span>, <a class="code-ref" href="../../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()."><span class="tok-type">list</span></a>&lt;<span class="tok-type">f64</span>&gt;(), <span class="tok-number">0</span>);
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> output = [<span class="tok-number">0.0</span>; <span class="tok-keyword">if</span> dc { <a class="code-ref" href="../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(samples) } <span class="tok-keyword">else</span> { frames }];
+    <span class="tok-keyword">for</span> group <span class="tok-keyword">in</span> <span class="tok-number">0</span>..groups {
+        <span class="tok-keyword">let</span> first = <span class="tok-keyword">if</span> dc { group } <span class="tok-keyword">else</span> { group * channels };
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> high = math.<a class="code-ref" href="../../../module-math.html#math.widen" title="Convert an f32 to f64." tabindex="-1"><span class="tok-method">widen</span></a>(samples[first]);
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> errors = empty;
+        <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">1</span>..count {
+            <span class="tok-keyword">let</span> x = math.<a class="code-ref" href="../../../module-math.html#math.widen" title="Convert an f32 to f64." tabindex="-1"><span class="tok-method">widen</span></a>(samples[first + i * step]);
+            <span class="tok-keyword">let</span> next = high + x;
+            <span class="tok-comment">// Most f32 inputs add exactly in f64. Only extend the</span>
+            <span class="tok-comment">// correction if the running sum actually rounded.</span>
+            <span class="tok-keyword">let</span> delta = next - high;
+            <span class="tok-keyword">let</span> tail = (high - (next - delta)) + (x - delta);
+            <span class="tok-keyword">if</span> tail != <span class="tok-number">0f64</span> &amp;&amp; math.<a class="code-ref" href="../../../module-math.html#math.finite64" title="Test whether a double-precision number is finite." tabindex="-1"><span class="tok-method">finite64</span></a>(tail) { errors = <span class="tok-method">_sample_add</span>(errors, tail); }
+            high = next;
+        }
+        <span class="tok-comment">// An exact sum divided by a power of two needs only a final</span>
+        <span class="tok-comment">// rounding. This includes ordinary stereo and four-channel mixes.</span>
+        <span class="tok-keyword">if</span> !dc &amp;&amp; errors.high == <span class="tok-number">0f64</span> &amp;&amp; (count &amp; (count - <span class="tok-number">1</span>)) == <span class="tok-number">0</span> {
+            output[group] = math.<a class="code-ref" href="../../../module-math.html#math.narrow" title="Convert a double to single precision." tabindex="-1"><span class="tok-method">narrow</span></a>(high / n);
+            <span class="tok-keyword">continue</span>;
+        }
+        <span class="tok-keyword">let</span> sum = <span class="tok-keyword">if</span> errors.high == <span class="tok-number">0f64</span> { <span class="tok-method">_SampleSum</span>(high, empty.parts, <span class="tok-number">0</span>) }
+                  <span class="tok-keyword">else</span> { <span class="tok-method">_sample_add</span>(errors, high) };
+        <span class="tok-keyword">let</span> total = <span class="tok-keyword">if</span> sum.used == <span class="tok-number">0</span> { sum.high } <span class="tok-keyword">else</span> { <span class="tok-method">_sample_total</span>(sum) };
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> center = total / n;
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> rest = <span class="tok-number">0f64</span>;
+        <span class="tok-keyword">if</span> dc &amp;&amp; count &gt; <span class="tok-number">2</span> &amp;&amp; math.<a class="code-ref" href="../../../module-math.html#math.finite64" title="Test whether a double-precision number is finite." tabindex="-1"><span class="tok-method">finite64</span></a>(center) {
+            <span class="tok-comment">// Subtract a nearby f32 before dividing so a mean that rounds</span>
+            <span class="tok-comment">// to a sample still leaves its small difference available.</span>
+            center = math.<a class="code-ref" href="../../../module-math.html#math.widen" title="Convert an f32 to f64." tabindex="-1"><span class="tok-method">widen</span></a>(math.<a class="code-ref" href="../../../module-math.html#math.narrow" title="Convert a double to single precision." tabindex="-1"><span class="tok-method">narrow</span></a>(center));
+            <span class="tok-keyword">if</span> sum.used == <span class="tok-number">0</span> &amp;&amp; count &lt; (<span class="tok-number">1</span> &lt;&lt; <span class="tok-number">29</span>) {
+                rest = (sum.high - center * n) / n;
+            } <span class="tok-keyword">else</span> {
+                rest = <span class="tok-method">_sample_total</span>(<span class="tok-method">_sample_subtract</span>(sum, center, count)) / n;
+            }
+        }
+        <span class="tok-keyword">let</span> outputs = <span class="tok-keyword">if</span> dc { count } <span class="tok-keyword">else</span> { <span class="tok-number">1</span> };
+        <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..outputs {
+            <span class="tok-keyword">let</span> at = <span class="tok-keyword">if</span> dc { first + i * step } <span class="tok-keyword">else</span> { group };
+            <span class="tok-keyword">let</span> source = <span class="tok-keyword">if</span> dc { math.<a class="code-ref" href="../../../module-math.html#math.widen" title="Convert an f32 to f64." tabindex="-1"><span class="tok-method">widen</span></a>(samples[at]) } <span class="tok-keyword">else</span> { <span class="tok-number">0f64</span> };
+            <span class="tok-keyword">let</span> value = <span class="tok-keyword">if</span> dc { (source - center) - rest } <span class="tok-keyword">else</span> { center };
+            <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> sample = math.<a class="code-ref" href="../../../module-math.html#math.narrow" title="Convert a double to single precision." tabindex="-1"><span class="tok-method">narrow</span></a>(value);
+            <span class="tok-comment">// A midpoint has at most 25 bits of precision. The low</span>
+            <span class="tok-comment">// 28 of the 53 f64 bits must be zero or nearly zero.</span>
+            <span class="tok-keyword">let</span> low = math.<a class="code-ref" href="../../../module-math.html#math.bits64" title="Read all 64 bits of a double as an unsigned integer, preserving sign and exponent bits." tabindex="-1"><span class="tok-method">bits64</span></a>(value) &amp; <span class="tok-number">0xfffffff</span>;
+            <span class="tok-keyword">if</span> count &gt; <span class="tok-number">2</span> &amp;&amp; (low &lt;= <span class="tok-number">4</span> || low &gt;= <span class="tok-number">0xffffffc</span>) &amp;&amp;
+               math.<a class="code-ref" href="../../../module-math.html#math.widen" title="Convert an f32 to f64." tabindex="-1"><span class="tok-method">widen</span></a>(sample) != value &amp;&amp; math.<a class="code-ref" href="../../../module-math.html#math.finite64" title="Test whether a double-precision number is finite." tabindex="-1"><span class="tok-method">finite64</span></a>(value) {
+                sample = <span class="tok-method">_sample_round</span>(sum, count, source, value, dc);
+            }
+            <span class="tok-keyword">if</span> !math.<a class="code-ref" href="../../../module-math.html#math.finite" title="Test whether an f32 is a finite number."><span class="tok-method">finite</span></a>(sample) &amp;&amp; math.<a class="code-ref" href="../../../module-math.html#math.finite64" title="Test whether a double-precision number is finite." tabindex="-1"><span class="tok-method">finite64</span></a>(value) {
+                <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;DC removal exceeds sample range&quot;</span>);
+            }
+            output[at] = sample;
+        }
+    }
+    <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(output)
+}
+
+<span class="tok-comment">// Take the arithmetic mean of the channels in each frame.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">mono</span>(<span class="tok-type">list</span>&lt;<span class="tok-type">f32</span>&gt; samples, <span class="tok-type">int</span> channels) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">list</span>&lt;<span class="tok-type">f32</span>&gt;&gt; {
+    <span class="tok-keyword">let</span> count = <span class="tok-method">frames</span>(samples, channels)?;
+    <span class="tok-keyword">if</span> channels == <span class="tok-number">1</span> || count == <span class="tok-number">0</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(samples); }
+    <span class="tok-method">_sample_means</span>(samples, channels, count, <span class="tok-number">false</span>)
+}
+
+<span class="tok-comment">// Return the largest absolute sample magnitude.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">peak</span>(<span class="tok-type">list</span>&lt;<span class="tok-type">f32</span>&gt; samples) -&gt; <span class="tok-type">f32</span> {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> level = <span class="tok-number">0.0</span>;
+    <span class="tok-keyword">for</span> sample <span class="tok-keyword">in</span> samples {
+        <span class="tok-keyword">let</span> magnitude = math.<a class="code-ref" href="../../../module-math.html#math.abs" title="Return the magnitude of a single-precision number, clearing the sign bit." tabindex="-1"><span class="tok-method">abs</span></a>(sample);
+        <span class="tok-keyword">if</span> magnitude &gt; level { level = magnitude; }
+    }
+    <span class="tok-keyword">return</span> level;
+}
+
+<span class="tok-comment">// Use one peak for all channels so stereo balance stays unchanged. Direct</span>
+<span class="tok-comment">// division avoids overflowing a reciprocal on subnormal inputs.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">normalize</span>(<span class="tok-type">list</span>&lt;<span class="tok-type">f32</span>&gt; samples) -&gt; <span class="tok-type">list</span>&lt;<span class="tok-type">f32</span>&gt; {
+    <span class="tok-keyword">let</span> level = <span class="tok-method">peak</span>(samples);
+    <span class="tok-keyword">if</span> level == <span class="tok-number">0.0</span> || level == <span class="tok-number">1.0</span> || !math.<a class="code-ref" href="../../../module-math.html#math.finite" title="Test whether an f32 is a finite number." tabindex="-1"><span class="tok-method">finite</span></a>(level) { <span class="tok-keyword">return</span> samples; }
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> output = <a class="code-ref" href="../../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()." tabindex="-1"><span class="tok-type">list</span></a>&lt;<span class="tok-type">f32</span>&gt;();
+    <span class="tok-keyword">for</span> sample <span class="tok-keyword">in</span> samples { <a class="code-ref" href="../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(output, sample / level); }
+    <span class="tok-keyword">return</span> output;
+}
+
+<span class="tok-comment">// Subtract each channel&#39;s own mean across the whole clip.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">remove_dc</span>(<span class="tok-type">list</span>&lt;<span class="tok-type">f32</span>&gt; samples, <span class="tok-type">int</span> channels) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">list</span>&lt;<span class="tok-type">f32</span>&gt;&gt; {
+    <span class="tok-keyword">let</span> count = <span class="tok-method">frames</span>(samples, channels)?;
+    <span class="tok-keyword">if</span> count == <span class="tok-number">0</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(samples); }
+    <span class="tok-method">_sample_means</span>(samples, channels, count, <span class="tok-number">true</span>)
+}
+
+<span class="tok-comment">// Apply a linear fade-in and fade-out. Zero disables the corresponding fade.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">fade</span>(<span class="tok-type">list</span>&lt;<span class="tok-type">f32</span>&gt; samples, <span class="tok-type">int</span> channels, <span class="tok-type">int</span> attack, <span class="tok-type">int</span> release) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">list</span>&lt;<span class="tok-type">f32</span>&gt;&gt; {
+    <span class="tok-keyword">let</span> count = <span class="tok-method">frames</span>(samples, channels)?;
+    <span class="tok-keyword">if</span> count == <span class="tok-number">0</span> || (attack == <span class="tok-number">0</span> &amp;&amp; release == <span class="tok-number">0</span>) { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(samples); }
+    <span class="tok-keyword">let</span> start = <span class="tok-keyword">if</span> attack &gt; count { count } <span class="tok-keyword">else</span> { attack };
+    <span class="tok-keyword">let</span> end = <span class="tok-keyword">if</span> release &gt; count { count } <span class="tok-keyword">else</span> { release };
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> output = samples;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> i = <span class="tok-number">0</span>;
+    <span class="tok-comment">// The first and last frames reach silence when their fade is enabled.</span>
+    <span class="tok-comment">// Overlapping envelopes multiply, including for clips shorter than either fade.</span>
+    <span class="tok-keyword">while</span> i &lt; start || i &lt; end {
+        <span class="tok-keyword">if</span> i &lt; start {
+            <span class="tok-keyword">let</span> gain = math.<a class="code-ref" href="../../../module-math.html#math.from_int" title="Convert an unsigned integer to f32."><span class="tok-method">from_int</span></a>(i) / math.<a class="code-ref" href="../../../module-math.html#math.from_int" title="Convert an unsigned integer to f32." tabindex="-1"><span class="tok-method">from_int</span></a>(start);
+            <span class="tok-keyword">for</span> c <span class="tok-keyword">in</span> <span class="tok-number">0</span>..channels { output[i * channels + c] *= gain; }
+        }
+        <span class="tok-keyword">if</span> i &lt; end {
+            <span class="tok-keyword">let</span> gain = math.<a class="code-ref" href="../../../module-math.html#math.from_int" title="Convert an unsigned integer to f32." tabindex="-1"><span class="tok-method">from_int</span></a>(i) / math.<a class="code-ref" href="../../../module-math.html#math.from_int" title="Convert an unsigned integer to f32." tabindex="-1"><span class="tok-method">from_int</span></a>(end);
+            <span class="tok-keyword">let</span> last = (count - i - <span class="tok-number">1</span>) * channels;
+            <span class="tok-keyword">for</span> c <span class="tok-keyword">in</span> <span class="tok-number">0</span>..channels { output[last + c] *= gain; }
+        }
+        i += <span class="tok-number">1</span>;
+    }
+    <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(output);
+}
+
+<span class="tok-comment">// Generate one bounded mono sine wave starting at phase zero.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">tone</span>(<span class="tok-type">f32</span> hz, <span class="tok-type">int</span> sample_rate, <span class="tok-type">int</span> count) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">list</span>&lt;<span class="tok-type">f32</span>&gt;&gt; {
+    <span class="tok-keyword">if</span> sample_rate == <span class="tok-number">0</span> || !math.<a class="code-ref" href="../../../module-math.html#math.finite" title="Test whether an f32 is a finite number." tabindex="-1"><span class="tok-method">finite</span></a>(hz) || hz &lt; <span class="tok-number">0.0</span> ||
+       math.<a class="code-ref" href="../../../module-math.html#math.widen" title="Convert an f32 to f64." tabindex="-1"><span class="tok-method">widen</span></a>(hz) &gt; math.<a class="code-ref" href="../../../module-math.html#math.real" title="Convert an unsigned integer to f64." tabindex="-1"><span class="tok-method">real</span></a>(sample_rate) * <span class="tok-number">0.5f64</span> {
+        <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;expected a frequency from zero to half the positive sample rate&quot;</span>);
+    }
+    <span class="tok-keyword">if</span> count &gt; <span class="tok-number">16777216</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;tone exceeds 16777216 samples&quot;</span>); }
+    <span class="tok-keyword">if</span> hz == <span class="tok-number">0.0</span> || math.<a class="code-ref" href="../../../module-math.html#math.widen" title="Convert an f32 to f64." tabindex="-1"><span class="tok-method">widen</span></a>(hz) * <span class="tok-number">2f64</span> == math.<a class="code-ref" href="../../../module-math.html#math.real" title="Convert an unsigned integer to f64." tabindex="-1"><span class="tok-method">real</span></a>(sample_rate) { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>([<span class="tok-number">0.0</span>; count]); }
+    <span class="tok-keyword">let</span> step = <span class="tok-number">2f64</span> * math.<a class="code-ref" href="../../../module-math.html#math.pi64" title="Return the closest f64 to π."><span class="tok-method">pi64</span></a>() * math.<a class="code-ref" href="../../../module-math.html#math.widen" title="Convert an f32 to f64." tabindex="-1"><span class="tok-method">widen</span></a>(hz) / math.<a class="code-ref" href="../../../module-math.html#math.real" title="Convert an unsigned integer to f64." tabindex="-1"><span class="tok-method">real</span></a>(sample_rate);
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> samples = <a class="code-ref" href="../../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()." tabindex="-1"><span class="tok-type">list</span></a>&lt;<span class="tok-type">f32</span>&gt;();
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..count { <a class="code-ref" href="../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(samples, math.<a class="code-ref" href="../../../module-math.html#math.narrow" title="Convert a double to single precision." tabindex="-1"><span class="tok-method">narrow</span></a>(math.<a class="code-ref" href="../../../module-math.html#math.sin64" title="Compute the sine of an angle in radians."><span class="tok-method">sin64</span></a>(step * math.<a class="code-ref" href="../../../module-math.html#math.real" title="Convert an unsigned integer to f64." tabindex="-1"><span class="tok-method">real</span></a>(i)))); }
+    <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(samples);
+}
+
+<span class="tok-comment">// Periodic Hann window. Adjacent frames with half overlap add to unity.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">hann</span>(<span class="tok-type">list</span>&lt;<span class="tok-type">f32</span>&gt; samples) -&gt; <span class="tok-type">list</span>&lt;<span class="tok-type">f32</span>&gt; {
+    <span class="tok-keyword">let</span> n = <a class="code-ref" href="../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(samples);
+    <span class="tok-keyword">if</span> n &lt; <span class="tok-number">2</span> { <span class="tok-keyword">return</span> samples; }
+    <span class="tok-keyword">let</span> step = <span class="tok-number">2f64</span> * math.<a class="code-ref" href="../../../module-math.html#math.pi64" title="Return the closest f64 to π." tabindex="-1"><span class="tok-method">pi64</span></a>() / math.<a class="code-ref" href="../../../module-math.html#math.real" title="Convert an unsigned integer to f64." tabindex="-1"><span class="tok-method">real</span></a>(n);
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> windowed = <a class="code-ref" href="../../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()." tabindex="-1"><span class="tok-type">list</span></a>&lt;<span class="tok-type">f32</span>&gt;();
+    <span class="tok-keyword">for</span> i, sample <span class="tok-keyword">in</span> samples {
+        <span class="tok-keyword">let</span> w = <span class="tok-number">0.5f64</span> - <span class="tok-number">0.5f64</span> * math.<a class="code-ref" href="../../../module-math.html#math.cos64" title="Compute the cosine of an angle in radians."><span class="tok-method">cos64</span></a>(step * math.<a class="code-ref" href="../../../module-math.html#math.real" title="Convert an unsigned integer to f64." tabindex="-1"><span class="tok-method">real</span></a>(i));
+        <a class="code-ref" href="../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(windowed, math.<a class="code-ref" href="../../../module-math.html#math.narrow" title="Convert a double to single precision." tabindex="-1"><span class="tok-method">narrow</span></a>(math.<a class="code-ref" href="../../../module-math.html#math.widen" title="Convert an f32 to f64." tabindex="-1"><span class="tok-method">widen</span></a>(sample) * w));
+    }
+    <span class="tok-keyword">return</span> windowed;
+}
+
+<span class="tok-keyword">copy</span> <span class="tok-keyword">struct</span> <span class="tok-type">Bin</span>(<span class="tok-type">f64</span> real, <span class="tok-type">f64</span> imaginary);
+
+<span class="tok-comment">// Iterative radix-2 Cooley-Tukey. Reorder once, then resolve each stage</span>
+<span class="tok-comment">// in place. Each offset uses a single unit root across all blocks.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">transform</span>(<span class="tok-type">list</span>&lt;<span class="tok-type">Bin</span>&gt; values, <span class="tok-type">bool</span> inverse) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">list</span>&lt;<span class="tok-type">Bin</span>&gt;&gt; {
+    <span class="tok-keyword">let</span> n = <a class="code-ref" href="../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(values);
+    <span class="tok-keyword">if</span> n == <span class="tok-number">0</span> || n &gt; <span class="tok-number">1048576</span> || (n &amp; (n - <span class="tok-number">1</span>)) != <span class="tok-number">0</span> {
+        <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;FFT length must be a power of two from 1 to 1048576&quot;</span>);
+    }
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> bins = values;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> reversed = <span class="tok-number">0</span>;
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..n {
+        <span class="tok-keyword">if</span> reversed &gt; i {
+            <span class="tok-keyword">let</span> tmp = bins[i];
+            bins[i] = bins[reversed];
+            bins[reversed] = tmp;
+        }
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> bit = n / <span class="tok-number">2</span>;
+        <span class="tok-keyword">while</span> (reversed &amp; bit) != <span class="tok-number">0</span> {
+            reversed = reversed ^ bit;
+            bit /= <span class="tok-number">2</span>;
+        }
+        reversed = reversed ^ bit;
+    }
+    <span class="tok-keyword">let</span> scale = <span class="tok-keyword">if</span> inverse { <span class="tok-number">0.5f64</span> } <span class="tok-keyword">else</span> { <span class="tok-number">1f64</span> };
+    <span class="tok-keyword">let</span> direction = <span class="tok-keyword">if</span> inverse { <span class="tok-number">1f64</span> } <span class="tok-keyword">else</span> { -<span class="tok-number">1f64</span> };
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> half = <span class="tok-number">1</span>;
+    <span class="tok-keyword">while</span> half &lt; n {
+        <span class="tok-keyword">let</span> step = direction * math.<a class="code-ref" href="../../../module-math.html#math.pi64" title="Return the closest f64 to π." tabindex="-1"><span class="tok-method">pi64</span></a>() / math.<a class="code-ref" href="../../../module-math.html#math.real" title="Convert an unsigned integer to f64." tabindex="-1"><span class="tok-method">real</span></a>(half);
+        <span class="tok-keyword">for</span> j <span class="tok-keyword">in</span> <span class="tok-number">0</span>..half {
+            <span class="tok-keyword">let</span> angle = step * math.<a class="code-ref" href="../../../module-math.html#math.real" title="Convert an unsigned integer to f64." tabindex="-1"><span class="tok-method">real</span></a>(j);
+            <span class="tok-keyword">let</span> cosine = math.<a class="code-ref" href="../../../module-math.html#math.cos64" title="Compute the cosine of an angle in radians." tabindex="-1"><span class="tok-method">cos64</span></a>(angle);
+            <span class="tok-keyword">let</span> sine = math.<a class="code-ref" href="../../../module-math.html#math.sin64" title="Compute the sine of an angle in radians." tabindex="-1"><span class="tok-method">sin64</span></a>(angle);
+            <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> i = j;
+            <span class="tok-keyword">while</span> i &lt; n {
+                <span class="tok-keyword">let</span> a = bins[i];
+                <span class="tok-keyword">let</span> b = bins[i + half];
+                <span class="tok-keyword">let</span> x = b.real * cosine - b.imaginary * sine;
+                <span class="tok-keyword">let</span> y = b.real * sine + b.imaginary * cosine;
+                bins[i] = <span class="tok-type">Bin</span>((a.real + x) * scale, (a.imaginary + y) * scale);
+                bins[i + half] = <span class="tok-type">Bin</span>((a.real - x) * scale, (a.imaginary - y) * scale);
+                i += half * <span class="tok-number">2</span>;
+            }
+        }
+        half *= <span class="tok-number">2</span>;
+    }
+    <span class="tok-keyword">for</span> b <span class="tok-keyword">in</span> bins {
+        <span class="tok-keyword">if</span> !math.<a class="code-ref" href="../../../module-math.html#math.finite64" title="Test whether a double-precision number is finite." tabindex="-1"><span class="tok-method">finite64</span></a>(b.real) || !math.<a class="code-ref" href="../../../module-math.html#math.finite64" title="Test whether a double-precision number is finite." tabindex="-1"><span class="tok-method">finite64</span></a>(b.imaginary) {
+            <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;FFT input and result must be finite&quot;</span>);
+        }
+    }
+    <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(bins);
+}
+
+<span class="tok-comment">// Transform a real mono clip into a full list of complex bins.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">fft</span>(<span class="tok-type">list</span>&lt;<span class="tok-type">f32</span>&gt; samples) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">list</span>&lt;<span class="tok-type">Bin</span>&gt;&gt; {
+    <span class="tok-keyword">if</span> <a class="code-ref" href="../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(samples) &gt; <span class="tok-number">1048576</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;FFT exceeds 1048576 samples&quot;</span>); }
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> values = <a class="code-ref" href="../../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()." tabindex="-1"><span class="tok-type">list</span></a>&lt;<span class="tok-type">Bin</span>&gt;();
+    <span class="tok-keyword">for</span> sample <span class="tok-keyword">in</span> samples { <a class="code-ref" href="../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(values, <span class="tok-type">Bin</span>(math.<a class="code-ref" href="../../../module-math.html#math.widen" title="Convert an f32 to f64." tabindex="-1"><span class="tok-method">widen</span></a>(sample), <span class="tok-number">0f64</span>)); }
+    <span class="tok-keyword">return</span> <span class="tok-method">transform</span>(values, <span class="tok-number">false</span>);
+}
+
+<span class="tok-comment">// Apply the inverse transform and return its real components as `f32` samples.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">ifft</span>(<span class="tok-type">list</span>&lt;<span class="tok-type">Bin</span>&gt; bins) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">list</span>&lt;<span class="tok-type">f32</span>&gt;&gt; {
+    <span class="tok-keyword">let</span> values = <span class="tok-method">transform</span>(bins, <span class="tok-number">true</span>)?;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> samples = <a class="code-ref" href="../../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()." tabindex="-1"><span class="tok-type">list</span></a>&lt;<span class="tok-type">f32</span>&gt;();
+    <span class="tok-keyword">for</span> value <span class="tok-keyword">in</span> values {
+        <span class="tok-keyword">let</span> sample = math.<a class="code-ref" href="../../../module-math.html#math.narrow" title="Convert a double to single precision." tabindex="-1"><span class="tok-method">narrow</span></a>(value.real);
+        <span class="tok-keyword">if</span> !math.<a class="code-ref" href="../../../module-math.html#math.finite" title="Test whether an f32 is a finite number." tabindex="-1"><span class="tok-method">finite</span></a>(sample) { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;inverse FFT exceeds sample range&quot;</span>); }
+        <a class="code-ref" href="../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(samples, sample);
+    }
+    <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(samples);
+}
+
+<span class="tok-comment">// The DC bin and Nyquist bin have no partner on the negative side.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">spectrum</span>(<span class="tok-type">list</span>&lt;<span class="tok-type">f32</span>&gt; samples) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">list</span>&lt;<span class="tok-type">f64</span>&gt;&gt; {
+    <span class="tok-keyword">let</span> bins = <span class="tok-method">fft</span>(samples)?;
+    <span class="tok-keyword">let</span> n = <a class="code-ref" href="../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(bins);
+    <span class="tok-keyword">let</span> divisor = math.<a class="code-ref" href="../../../module-math.html#math.real" title="Convert an unsigned integer to f64." tabindex="-1"><span class="tok-method">real</span></a>(n);
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> levels = <a class="code-ref" href="../../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()." tabindex="-1"><span class="tok-type">list</span></a>&lt;<span class="tok-type">f64</span>&gt;();
+    <span class="tok-keyword">for</span> k <span class="tok-keyword">in</span> <span class="tok-number">0</span>..(n / <span class="tok-number">2</span> + <span class="tok-number">1</span>) {
+        <span class="tok-keyword">let</span> scale = <span class="tok-keyword">if</span> k == <span class="tok-number">0</span> || k * <span class="tok-number">2</span> == n { <span class="tok-number">1f64</span> } <span class="tok-keyword">else</span> { <span class="tok-number">2f64</span> };
+        <span class="tok-keyword">let</span> b = bins[k];
+        <a class="code-ref" href="../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(levels, math.<a class="code-ref" href="../../../module-math.html#math.hypot64" title="Compute the length of a two-dimensional vector while avoiding needless overflow or underflow in the sum of squares."><span class="tok-method">hypot64</span></a>(b.real, b.imaginary) * scale / divisor);
+    }
+    <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(levels);
+}
+
+<span class="tok-comment">// Find the frequency of the strongest nonzero bin, ignoring the average.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">dominant_frequency</span>(<span class="tok-type">list</span>&lt;<span class="tok-type">f32</span>&gt; samples, <span class="tok-type">int</span> sample_rate) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">option</span>&lt;<span class="tok-type">f64</span>&gt;&gt; {
+    <span class="tok-keyword">if</span> sample_rate == <span class="tok-number">0</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;expected a positive sample rate&quot;</span>); }
+    <span class="tok-keyword">let</span> levels = <span class="tok-method">spectrum</span>(samples)?;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> best = <span class="tok-number">0</span>;
+    <span class="tok-keyword">for</span> k <span class="tok-keyword">in</span> <span class="tok-number">1</span>..<span class="tok-method">list_len</span>(levels) {
+        <span class="tok-keyword">if</span> levels[k] &gt; <span class="tok-number">0f64</span> &amp;&amp; (best == <span class="tok-number">0</span> || levels[k] &gt; levels[best]) { best = k; }
+    }
+    <span class="tok-keyword">if</span> best == <span class="tok-number">0</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(<a class="code-ref" href="../../../module-core.html#none" title="Construct an empty option."><span class="tok-method">none</span></a>()); }
+    <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(<a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option."><span class="tok-method">some</span></a>(math.<a class="code-ref" href="../../../module-math.html#math.real" title="Convert an unsigned integer to f64." tabindex="-1"><span class="tok-method">real</span></a>(best) * math.<a class="code-ref" href="../../../module-math.html#math.real" title="Convert an unsigned integer to f64." tabindex="-1"><span class="tok-method">real</span></a>(sample_rate) / math.<a class="code-ref" href="../../../module-math.html#math.real" title="Convert an unsigned integer to f64." tabindex="-1"><span class="tok-method">real</span></a>(<a class="code-ref" href="../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(samples))));
+}
+
+<span class="tok-comment">// Analyze complete windows of mono samples with a periodic Hann window and compensate for its</span>
+<span class="tok-comment">// mean gain.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">spectrogram</span>(<span class="tok-type">list</span>&lt;<span class="tok-type">f32</span>&gt; samples, <span class="tok-type">int</span> window, <span class="tok-type">int</span> hop) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">list</span>&lt;<span class="tok-type">list</span>&lt;<span class="tok-type">f64</span>&gt;&gt;&gt; {
+    <span class="tok-keyword">if</span> window &lt; <span class="tok-number">2</span> || window &gt; <span class="tok-number">1048576</span> || (window &amp; (window - <span class="tok-number">1</span>)) != <span class="tok-number">0</span> || hop == <span class="tok-number">0</span> {
+        <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;expected a power-of-two window from 2 to 1048576 and a positive hop&quot;</span>);
+    }
+    <span class="tok-keyword">let</span> n = <a class="code-ref" href="../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(samples);
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> frames = <a class="code-ref" href="../../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()." tabindex="-1"><span class="tok-type">list</span></a>&lt;<span class="tok-type">list</span>&lt;<span class="tok-type">f64</span>&gt;&gt;();
+    <span class="tok-keyword">if</span> n &lt; window { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(frames); }
+    <span class="tok-keyword">let</span> count = (n - window) / hop + <span class="tok-number">1</span>;
+    <span class="tok-keyword">if</span> count &gt; <span class="tok-number">1048576</span> / (window / <span class="tok-number">2</span> + <span class="tok-number">1</span>) {
+        <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;spectrogram exceeds 1048576 bins, use a larger hop or shorter clip&quot;</span>);
+    }
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..count {
+        <span class="tok-keyword">let</span> start = i * hop;
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> levels = <span class="tok-method">spectrum</span>(<span class="tok-method">hann</span>(samples[start..(start + window)]))?;
+        <span class="tok-comment">// The periodic window has a mean gain of one half.</span>
+        <span class="tok-keyword">for</span> k <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-method">list_len</span>(levels) { levels[k] *= <span class="tok-number">2f64</span>; }
+        <a class="code-ref" href="../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(frames, levels);
+    }
+    <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(frames);
+}
+
+<span class="tok-keyword">copy</span> <span class="tok-keyword">struct</span> <span class="tok-type">Level</span>(<span class="tok-type">int</span> first, <span class="tok-type">int</span> end, <span class="tok-type">f32</span> low, <span class="tok-type">f32</span> high, <span class="tok-type">f64</span> rms);
+
+<span class="tok-comment">// Divide at floor(i * frames / columns) without multiplying the frame</span>
+<span class="tok-comment">// count. Measure every sample before mixing so opposite channels cannot</span>
+<span class="tok-comment">// cancel a transient. The square of any finite f32 fits in f64.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">levels</span>(<span class="tok-type">list</span>&lt;<span class="tok-type">f32</span>&gt; samples, <span class="tok-type">int</span> channels, <span class="tok-type">int</span> columns) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">list</span>&lt;<span class="tok-type">Level</span>&gt;&gt; {
+    <span class="tok-keyword">let</span> n = <span class="tok-method">frames</span>(samples,channels)?;
+    <span class="tok-keyword">if</span> columns == <span class="tok-number">0</span> || columns &gt; <span class="tok-number">65536</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;expected 1 to 65536 level columns&quot;</span>); }
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> out = <a class="code-ref" href="../../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()." tabindex="-1"><span class="tok-type">list</span></a>&lt;<span class="tok-type">Level</span>&gt;();
+    <span class="tok-keyword">if</span> n == <span class="tok-number">0</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(out); }
+    <span class="tok-keyword">let</span> size = <span class="tok-keyword">if</span> columns &lt; n { columns } <span class="tok-keyword">else</span> { n };
+    <span class="tok-keyword">let</span> width = n/size;
+    <span class="tok-keyword">let</span> extra = n%size;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> carry = <span class="tok-number">0</span>;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> first = <span class="tok-number">0</span>;
+    <span class="tok-keyword">for</span> _ <span class="tok-keyword">in</span> <span class="tok-number">0</span>..size {
+        carry += extra;
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> end = first+width;
+        <span class="tok-keyword">if</span> carry &gt;= size { end += <span class="tok-number">1</span>; carry -= size; }
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> low = samples[first*channels];
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> high = low;
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> power = <span class="tok-number">0f64</span>;
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> tail = <span class="tok-number">0f64</span>;
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> least = math.<a class="code-ref" href="../../../module-math.html#math.widen" title="Convert an f32 to f64." tabindex="-1"><span class="tok-method">widen</span></a>(low)*math.<a class="code-ref" href="../../../module-math.html#math.widen" title="Convert an f32 to f64." tabindex="-1"><span class="tok-method">widen</span></a>(low);
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> greatest = least;
+        <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> first*channels..end*channels {
+            <span class="tok-keyword">let</span> sample = samples[i];
+            <span class="tok-keyword">if</span> !math.<a class="code-ref" href="../../../module-math.html#math.finite" title="Test whether an f32 is a finite number." tabindex="-1"><span class="tok-method">finite</span></a>(sample) { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;nonfinite level sample&quot;</span>); }
+            <span class="tok-keyword">if</span> sample &lt; low { low = sample; }
+            <span class="tok-keyword">if</span> sample &gt; high { high = sample; }
+            <span class="tok-keyword">let</span> value = math.<a class="code-ref" href="../../../module-math.html#math.widen" title="Convert an f32 to f64." tabindex="-1"><span class="tok-method">widen</span></a>(sample);
+            <span class="tok-keyword">let</span> square = value*value;
+            <span class="tok-keyword">if</span> square &lt; least { least = square; }
+            <span class="tok-keyword">if</span> square &gt; greatest { greatest = square; }
+            <span class="tok-comment">// TwoSum retains low bits even when a quiet sample follows</span>
+            <span class="tok-comment">// a peak. The division can still round just outside the bin.</span>
+            <span class="tok-keyword">let</span> next = power+square;
+            <span class="tok-keyword">let</span> part = next-power;
+            tail += (power-(next-part))+(square-part);
+            power = next;
+        }
+        <span class="tok-keyword">let</span> count = (end-first)*channels;
+        <span class="tok-keyword">let</span> mean = (power+tail)/math.<a class="code-ref" href="../../../module-math.html#math.real" title="Convert an unsigned integer to f64." tabindex="-1"><span class="tok-method">real</span></a>(count);
+        <span class="tok-keyword">let</span> rms = math.<a class="code-ref" href="../../../module-math.html#math.sqrt64" title="Compute the principal square root of an f64."><span class="tok-method">sqrt64</span></a>(math.<a class="code-ref" href="../../../module-math.html#math.min64" title="Return the smaller double."><span class="tok-method">min64</span></a>(greatest,math.<a class="code-ref" href="../../../module-math.html#math.max64" title="Return the larger double."><span class="tok-method">max64</span></a>(least,mean)));
+        <a class="code-ref" href="../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(out,<span class="tok-type">Level</span>(first,end,low,high,rms));
+        first = end;
+    }
+    <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(out)
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../index.html">Contents</a>
+<a href="../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

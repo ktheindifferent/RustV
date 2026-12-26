@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>stdlib/sdl/src/checksum.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../../site.css">
+<link rel="stylesheet" href="../../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../../index.html">Contents</a><a href="../../../../reference.html">API</a>
+<a href="../../../../../index.html#source/stdlib/sdl/src/checksum.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../../sdl.html#follow-a-pointer-through-the-renderer">← RustV-SDL</a></div><h1 class="read-file">stdlib/sdl/src/checksum.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// RustV-SDL, an independent port based on SDL 3.4.14.</span>
+<span class="tok-comment">// Original SDL copyright (C) 1997-2026 Sam Lantinga &lt;slouken@libsdl.org&gt;.</span>
+<span class="tok-comment">// SPDX-License-Identifier: Zlib</span>
+<span class="tok-comment">// See ../LICENSE.txt.</span>
+
+<span class="tok-keyword">use</span> native;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> math;
+
+<span class="tok-comment">// Reflected CRC-16/ARC and CRC-32/ISO-HDLC. The initial value accepts a</span>
+<span class="tok-comment">// previous result, so a caller can hash a stream chunk by chunk.</span>
+export <span class="tok-keyword">fn</span> <span class="tok-method">sdl_crc16</span>(<span class="tok-type">int</span> seed, native.<span class="tok-type">View</span> <span class="tok-type">bytes</span>) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> crc = seed &amp; <span class="tok-number">0xffff</span>;
+    <span class="tok-keyword">for</span> offset <span class="tok-keyword">in</span> <span class="tok-number">0</span>..native.<span class="tok-method">length</span>(<span class="tok-type">bytes</span>) {
+        crc = crc ^ native.<a class="code-ref" href="../../../../module-native.html#native.u8" title="Read a single unsigned byte as an int from 0 through 255."><span class="tok-method">u8</span></a>(<span class="tok-type">bytes</span>, offset);
+        <span class="tok-keyword">for</span> bit <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">8</span> {
+            crc = (crc &gt;&gt; <span class="tok-number">1</span>) ^ (<span class="tok-keyword">if</span> (crc &amp; <span class="tok-number">1</span>) != <span class="tok-number">0</span> { <span class="tok-number">0xa001</span> } <span class="tok-keyword">else</span> { <span class="tok-number">0</span> });
+        }
+    }
+    <span class="tok-keyword">return</span> crc;
+}
+
+<span class="tok-comment">// Update a CRC32 checksum from its initial seed and input bytes.</span>
+export <span class="tok-keyword">fn</span> <span class="tok-method">sdl_crc32</span>(<span class="tok-type">int</span> seed, native.<span class="tok-type">View</span> <span class="tok-type">bytes</span>) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> crc = (seed &amp; <span class="tok-number">0xffffffff</span>) ^ <span class="tok-number">0xffffffff</span>;
+    <span class="tok-keyword">for</span> offset <span class="tok-keyword">in</span> <span class="tok-number">0</span>..native.<span class="tok-method">length</span>(<span class="tok-type">bytes</span>) {
+        crc = crc ^ native.<a class="code-ref" href="../../../../module-native.html#native.u8" title="Read a single unsigned byte as an int from 0 through 255." tabindex="-1"><span class="tok-method">u8</span></a>(<span class="tok-type">bytes</span>, offset);
+        <span class="tok-keyword">for</span> bit <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">8</span> {
+            crc = (crc &gt;&gt; <span class="tok-number">1</span>) ^ (<span class="tok-keyword">if</span> (crc &amp; <span class="tok-number">1</span>) != <span class="tok-number">0</span> { <span class="tok-number">0xedb88320</span> } <span class="tok-keyword">else</span> { <span class="tok-number">0</span> });
+        }
+    }
+    <span class="tok-keyword">return</span> crc ^ <span class="tok-number">0xffffffff</span>;
+}
+
+<span class="tok-comment">// Mix one 32-bit input block for the noncryptographic checksum.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">scramble</span>(<span class="tok-type">int</span> block) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">let</span> a = (block * <span class="tok-number">0xcc9e2d51</span>) &amp; <span class="tok-number">0xffffffff</span>;
+    <span class="tok-keyword">let</span> b = ((a &lt;&lt; <span class="tok-number">15</span>) | (a &gt;&gt; <span class="tok-number">17</span>)) &amp; <span class="tok-number">0xffffffff</span>;
+    <span class="tok-keyword">return</span> (b * <span class="tok-number">0x1b873593</span>) &amp; <span class="tok-number">0xffffffff</span>;
+}
+
+<span class="tok-comment">// Native views support unaligned loads. Interpret complete and partial</span>
+<span class="tok-comment">// words little-endian, even on hosts with the opposite byte order.</span>
+export <span class="tok-keyword">fn</span> <span class="tok-method">sdl_murmur3</span>(native.<span class="tok-type">View</span> <span class="tok-type">bytes</span>, <span class="tok-type">int</span> seed) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">let</span> size = native.<a class="code-ref" href="../../../../module-native.html#native.length" title="Return the readable byte count of a view."><span class="tok-method">length</span></a>(<span class="tok-type">bytes</span>);
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> hash = seed &amp; <span class="tok-number">0xffffffff</span>;
+    <span class="tok-keyword">let</span> full = size &gt;&gt; <span class="tok-number">2</span>;
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..full {
+        <span class="tok-keyword">let</span> word = native.<a class="code-ref" href="../../../../module-native.html#native.u32" title="Load four bytes in host order and widen the unsigned value to int."><span class="tok-method">u32</span></a>(<span class="tok-type">bytes</span>, i * <span class="tok-number">4</span>);
+        <span class="tok-keyword">let</span> block = <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../../module-native.html#native.little_endian" title="Test whether the target stores the least significant byte first."><span class="tok-method">little_endian</span></a>() { word } <span class="tok-keyword">else</span> { math.<a class="code-ref" href="../../../../module-math.html#math.swap_bytes32" title="Reverse the four bytes of the low 32 bits."><span class="tok-method">swap_bytes32</span></a>(word) };
+        hash = hash ^ <span class="tok-method">scramble</span>(block);
+        hash = ((hash &lt;&lt; <span class="tok-number">13</span>) | (hash &gt;&gt; <span class="tok-number">19</span>)) &amp; <span class="tok-number">0xffffffff</span>;
+        hash = (hash * <span class="tok-number">5</span> + <span class="tok-number">0xe6546b64</span>) &amp; <span class="tok-number">0xffffffff</span>;
+    }
+    <span class="tok-keyword">let</span> tail = size &amp; <span class="tok-number">3</span>;
+    <span class="tok-keyword">if</span> tail != <span class="tok-number">0</span> {
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> block = <span class="tok-number">0</span>;
+        <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..tail {
+            block = block | (native.<a class="code-ref" href="../../../../module-native.html#native.u8" title="Read a single unsigned byte as an int from 0 through 255." tabindex="-1"><span class="tok-method">u8</span></a>(<span class="tok-type">bytes</span>, full * <span class="tok-number">4</span> + i) &lt;&lt; (<span class="tok-number">8</span> * i));
+        }
+        hash = hash ^ <span class="tok-method">scramble</span>(block);
+    }
+    hash = hash ^ (size &amp; <span class="tok-number">0xffffffff</span>);
+    hash = ((hash ^ (hash &gt;&gt; <span class="tok-number">16</span>)) * <span class="tok-number">0x85ebca6b</span>) &amp; <span class="tok-number">0xffffffff</span>;
+    hash = ((hash ^ (hash &gt;&gt; <span class="tok-number">13</span>)) * <span class="tok-number">0xc2b2ae35</span>) &amp; <span class="tok-number">0xffffffff</span>;
+    <span class="tok-keyword">return</span> hash ^ (hash &gt;&gt; <span class="tok-number">16</span>);
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../../index.html">Contents</a>
+<a href="../../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

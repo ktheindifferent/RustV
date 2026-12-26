@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>stdlib/sdl/src/keymap.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../../site.css">
+<link rel="stylesheet" href="../../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../../index.html">Contents</a><a href="../../../../reference.html">API</a>
+<a href="../../../../../index.html#source/stdlib/sdl/src/keymap.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../../sdl.html#follow-a-pointer-through-the-renderer">← RustV-SDL</a></div><h1 class="read-file">stdlib/sdl/src/keymap.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// RustV-SDL, an independent port based on SDL 3.4.14.</span>
+<span class="tok-comment">// Original SDL copyright (C) 1997-2026 Sam Lantinga &lt;slouken@libsdl.org&gt;.</span>
+<span class="tok-comment">// SPDX-License-Identifier: Zlib</span>
+<span class="tok-comment">// See ../LICENSE.txt.</span>
+
+<span class="tok-keyword">use</span> native;
+
+<span class="tok-comment">// SDL3 uses the low 16 bits for a physical scancode. Modifier masks are</span>
+<span class="tok-comment">// Uint16. The portable fallback is an ANSI keyboard. Custom layouts keep</span>
+<span class="tok-comment">// their scancode tables and Unicode strings in the platform layer.</span>
+<span class="tok-keyword">copy</span> <span class="tok-keyword">struct</span> <span class="tok-type">SdlKeyStroke</span>(<span class="tok-type">int</span> code, <span class="tok-type">int</span> modifiers);
+
+<span class="tok-comment">// Only Shift, Alt, Level 5, Caps and Mode take part in a keymap lookup.</span>
+<span class="tok-comment">// Treat the two sides of Shift or Alt identically for the lookup only.</span>
+export <span class="tok-keyword">fn</span> <span class="tok-method">sdl_key_normalize</span>(<span class="tok-type">int</span> modifiers) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> mask = modifiers &amp; <span class="tok-number">0x6307</span>;
+    <span class="tok-keyword">if</span> (mask &amp; <span class="tok-number">0x0003</span>) != <span class="tok-number">0</span> { mask = mask | <span class="tok-number">0x0003</span>; }
+    <span class="tok-keyword">if</span> (mask &amp; <span class="tok-number">0x0300</span>) != <span class="tok-number">0</span> { mask = mask | <span class="tok-number">0x0300</span>; }
+    <span class="tok-keyword">return</span> mask;
+}
+
+<span class="tok-comment">// Put the exact match first. Level 5, Mode + Shift, Mode, Shift and the</span>
+<span class="tok-comment">// plain key follow, trying Caps first when it was held. At most 11 masks.</span>
+export <span class="tok-keyword">fn</span> <span class="tok-method">sdl_key_candidates</span>(native.<span class="tok-type">Buffer</span> out, <span class="tok-type">int</span> modifiers) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../../module-native.html#native.capacity" title="Return the writable byte count of a buffer."><span class="tok-method">capacity</span></a>(out) &lt; <span class="tok-number">22</span> { <span class="tok-keyword">return</span> <span class="tok-number">0</span>; }
+    <span class="tok-keyword">let</span> mask = <span class="tok-method">sdl_key_normalize</span>(modifiers);
+    native.<a class="code-ref" href="../../../../module-native.html#native.put_u16" title="Store the low 16 bits of an integer in two bytes in host order."><span class="tok-method">put_u16</span></a>(out, <span class="tok-number">0</span>, mask);
+    <span class="tok-keyword">if</span> mask == <span class="tok-number">0</span> { <span class="tok-keyword">return</span> <span class="tok-number">1</span>; }
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> caps = mask &amp; <span class="tok-number">0x2000</span>;
+    <span class="tok-keyword">let</span> levels = <span class="tok-keyword">if</span> caps == <span class="tok-number">0</span> { <span class="tok-number">1</span> } <span class="tok-keyword">else</span> { <span class="tok-number">2</span> };
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> count = <span class="tok-number">1</span>;
+    <span class="tok-keyword">for</span> pass <span class="tok-keyword">in</span> <span class="tok-number">0</span>..levels {
+        <span class="tok-keyword">for</span> slot <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">5</span> {
+            <span class="tok-keyword">let</span> layer = <span class="tok-keyword">if</span> slot == <span class="tok-number">0</span> { <span class="tok-number">4</span> } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> slot == <span class="tok-number">1</span> { <span class="tok-number">0x4003</span> }
+                <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> slot == <span class="tok-number">2</span> { <span class="tok-number">0x4000</span> } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> slot == <span class="tok-number">3</span> { <span class="tok-number">3</span> } <span class="tok-keyword">else</span> { <span class="tok-number">0</span> };
+            <span class="tok-keyword">let</span> test = layer | caps;
+            <span class="tok-keyword">if</span> (mask &amp; layer) == layer &amp;&amp; (layer == <span class="tok-number">0</span> || test != mask) {
+                native.<a class="code-ref" href="../../../../module-native.html#native.put_u16" title="Store the low 16 bits of an integer in two bytes in host order." tabindex="-1"><span class="tok-method">put_u16</span></a>(out, count * <span class="tok-number">2</span>, test);
+                count += <span class="tok-number">1</span>;
+            }
+        }
+        caps = <span class="tok-number">0</span>;
+    }
+    <span class="tok-keyword">return</span> count;
+}
+
+<span class="tok-comment">// The USB positions from 1 through slash include Return, Escape, Backspace,</span>
+<span class="tok-comment">// Tab, Space and the non-US hash. Hash has two possible positions.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">key_symbols</span>(<span class="tok-type">bool</span> shifted) -&gt; native.<span class="tok-type">View</span> {
+    <span class="tok-keyword">if</span> shifted { <span class="tok-keyword">return</span> hex<span class="tok-string">&quot;21402324255e262a28290d1b0809205f2b7b7d7c233a227e3c3e3f&quot;</span>; }
+    <span class="tok-keyword">return</span> hex<span class="tok-string">&quot;313233343536373839300d1b0809202d3d5b5d5c233b27602c2e2f&quot;</span>;
+}
+
+<span class="tok-comment">// Identify scan codes represented by encoded key values.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">key_encoded</span>(<span class="tok-type">int</span> code) -&gt; <span class="tok-type">bool</span> {
+    <span class="tok-keyword">return</span> (code &gt;= <span class="tok-number">57</span> &amp;&amp; code &lt;= <span class="tok-number">99</span>) || (code &gt;= <span class="tok-number">101</span> &amp;&amp; code &lt;= <span class="tok-number">129</span>) ||
+        (code &gt;= <span class="tok-number">133</span> &amp;&amp; code &lt;= <span class="tok-number">134</span>) || (code &gt;= <span class="tok-number">153</span> &amp;&amp; code &lt;= <span class="tok-number">164</span>) ||
+        (code &gt;= <span class="tok-number">176</span> &amp;&amp; code &lt;= <span class="tok-number">221</span>) || (code &gt;= <span class="tok-number">224</span> &amp;&amp; code &lt;= <span class="tok-number">231</span>) ||
+        (code &gt;= <span class="tok-number">257</span> &amp;&amp; code &lt;= <span class="tok-number">290</span>);
+}
+
+<span class="tok-comment">// Map a scan code to its default key value.</span>
+export <span class="tok-keyword">fn</span> <span class="tok-method">sdl_key_default</span>(<span class="tok-type">int</span> code, <span class="tok-type">int</span> modifiers, <span class="tok-type">bool</span> apple) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">if</span> code &lt; <span class="tok-number">4</span> { <span class="tok-keyword">return</span> <span class="tok-number">0</span>; }
+    <span class="tok-keyword">if</span> code &lt; <span class="tok-number">57</span> {
+        <span class="tok-keyword">if</span> (modifiers &amp; <span class="tok-number">0x4000</span>) != <span class="tok-number">0</span> { <span class="tok-keyword">return</span> <span class="tok-number">0</span>; }
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> shift = (modifiers &amp; <span class="tok-number">3</span>) != <span class="tok-number">0</span>;
+        <span class="tok-keyword">if</span> code &lt; <span class="tok-number">30</span> {
+            <span class="tok-keyword">if</span> (modifiers &amp; <span class="tok-number">0x2000</span>) != <span class="tok-number">0</span> { shift = apple || !shift; }
+            <span class="tok-keyword">return</span> (<span class="tok-keyword">if</span> shift { <span class="tok-number">65</span> } <span class="tok-keyword">else</span> { <span class="tok-number">97</span> }) + (code - <span class="tok-number">4</span>);
+        }
+        <span class="tok-keyword">return</span> native.<a class="code-ref" href="../../../../module-native.html#native.u8" title="Read a single unsigned byte as an int from 0 through 255."><span class="tok-method">u8</span></a>(<span class="tok-method">key_symbols</span>(shift), code - <span class="tok-number">30</span>);
+    }
+    <span class="tok-keyword">if</span> code == <span class="tok-number">76</span> { <span class="tok-keyword">return</span> <span class="tok-number">127</span>; }
+    <span class="tok-keyword">return</span> <span class="tok-keyword">if</span> <span class="tok-method">key_encoded</span>(code) { <span class="tok-number">0x40000000</span> | code } <span class="tok-keyword">else</span> { <span class="tok-number">0</span> };
+}
+
+<span class="tok-comment">// Resolve a key value to its default scan code and modifier stroke.</span>
+export <span class="tok-keyword">fn</span> <span class="tok-method">sdl_key_reverse</span>(<span class="tok-type">int</span> key) -&gt; <span class="tok-type">SdlKeyStroke</span> {
+    <span class="tok-keyword">if</span> (key &amp; <span class="tok-number">0x20000000</span>) != <span class="tok-number">0</span> {
+        <span class="tok-keyword">if</span> key == <span class="tok-number">0x20000001</span> { <span class="tok-keyword">return</span> <span class="tok-type">SdlKeyStroke</span>(<span class="tok-number">43</span>, <span class="tok-number">0</span>); }
+        <span class="tok-keyword">if</span> key == <span class="tok-number">0x20000003</span> || key == <span class="tok-number">0x20000007</span> { <span class="tok-keyword">return</span> <span class="tok-type">SdlKeyStroke</span>(<span class="tok-number">101</span>, <span class="tok-number">0</span>); }
+        <span class="tok-keyword">if</span> key == <span class="tok-number">0x20000004</span> { <span class="tok-keyword">return</span> <span class="tok-type">SdlKeyStroke</span>(<span class="tok-number">227</span>, <span class="tok-number">0</span>); }
+        <span class="tok-keyword">if</span> key == <span class="tok-number">0x20000005</span> { <span class="tok-keyword">return</span> <span class="tok-type">SdlKeyStroke</span>(<span class="tok-number">231</span>, <span class="tok-number">0</span>); }
+        <span class="tok-keyword">return</span> <span class="tok-type">SdlKeyStroke</span>(<span class="tok-number">0</span>, <span class="tok-number">0</span>);
+    }
+    <span class="tok-keyword">if</span> (key &amp; <span class="tok-number">0x40000000</span>) != <span class="tok-number">0</span> { <span class="tok-keyword">return</span> <span class="tok-type">SdlKeyStroke</span>(key &amp; <span class="tok-number">0xbfffffff</span>, <span class="tok-number">0</span>); }
+    <span class="tok-keyword">if</span> key &gt;= <span class="tok-number">97</span> &amp;&amp; key &lt;= <span class="tok-number">122</span> { <span class="tok-keyword">return</span> <span class="tok-type">SdlKeyStroke</span>(key - <span class="tok-number">93</span>, <span class="tok-number">0</span>); }
+    <span class="tok-keyword">if</span> key &gt;= <span class="tok-number">65</span> &amp;&amp; key &lt;= <span class="tok-number">90</span> { <span class="tok-keyword">return</span> <span class="tok-type">SdlKeyStroke</span>(key - <span class="tok-number">61</span>, <span class="tok-number">3</span>); }
+    <span class="tok-keyword">if</span> key == <span class="tok-number">127</span> { <span class="tok-keyword">return</span> <span class="tok-type">SdlKeyStroke</span>(<span class="tok-number">76</span>, <span class="tok-number">0</span>); }
+    <span class="tok-keyword">if</span> key != <span class="tok-number">0</span> &amp;&amp; key &lt; <span class="tok-number">127</span> {
+        <span class="tok-keyword">for</span> pass <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">2</span> {
+            <span class="tok-keyword">let</span> symbols = <span class="tok-method">key_symbols</span>(pass != <span class="tok-number">0</span>);
+            <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..native.<span class="tok-method">length</span>(symbols) {
+                <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../../module-native.html#native.u8" title="Read a single unsigned byte as an int from 0 through 255." tabindex="-1"><span class="tok-method">u8</span></a>(symbols, i) == key { <span class="tok-keyword">return</span> <span class="tok-type">SdlKeyStroke</span>(<span class="tok-number">30</span> + i, pass * <span class="tok-number">3</span>); }
+            }
+        }
+    }
+    <span class="tok-keyword">return</span> <span class="tok-type">SdlKeyStroke</span>(<span class="tok-number">0</span>, <span class="tok-number">0</span>);
+}
+
+<span class="tok-comment">// SDL_GetKeyFromName accepts one UTF-8 character or a named key. Retain</span>
+<span class="tok-comment">// SDL&#39;s length-based behavior for legacy byte strings. A zero result asks</span>
+<span class="tok-comment">// the host to search the extended and mutable platform name tables.</span>
+export <span class="tok-keyword">fn</span> <span class="tok-method">sdl_key_character</span>(native.<span class="tok-type">View</span> name) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">let</span> head = native.<a class="code-ref" href="../../../../module-native.html#native.u8" title="Read a single unsigned byte as an int from 0 through 255." tabindex="-1"><span class="tok-method">u8</span></a>(name, <span class="tok-number">0</span>);
+    <span class="tok-keyword">let</span> n = native.<a class="code-ref" href="../../../../module-native.html#native.length" title="Return the readable byte count of a view."><span class="tok-method">length</span></a>(name);
+    <span class="tok-keyword">if</span> head &lt; <span class="tok-number">0xc0</span> { <span class="tok-keyword">return</span> <span class="tok-keyword">if</span> n == <span class="tok-number">1</span> { head } <span class="tok-keyword">else</span> { <span class="tok-number">0</span> }; }
+    <span class="tok-keyword">let</span> width = <span class="tok-keyword">if</span> head &gt;= <span class="tok-number">0xf0</span> { <span class="tok-number">4</span> } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> head &gt;= <span class="tok-number">0xe0</span> { <span class="tok-number">3</span> } <span class="tok-keyword">else</span> { <span class="tok-number">2</span> };
+    <span class="tok-keyword">if</span> n != width { <span class="tok-keyword">return</span> <span class="tok-number">0</span>; }
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> key = head &amp; (<span class="tok-number">0x7f</span> &gt;&gt; width);
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">1</span>..width {
+        key = (key &lt;&lt; <span class="tok-number">6</span>) | (native.<a class="code-ref" href="../../../../module-native.html#native.u8" title="Read a single unsigned byte as an int from 0 through 255." tabindex="-1"><span class="tok-method">u8</span></a>(name, i) &amp; <span class="tok-number">63</span>);
+    }
+    <span class="tok-keyword">return</span> key;
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../../index.html">Contents</a>
+<a href="../../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

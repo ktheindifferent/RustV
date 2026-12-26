@@ -1,0 +1,21 @@
+use std json;
+use std mssql;
+
+fn browse(mssql.Client service) -> result<mssql.Page> {
+    let first = mssql.select_rows(service, "Books", ["id", "title"], 20, none())?;
+    if let some(cursor) = first.after {
+        return mssql.select_rows(service, "Books", ["id", "title"], 20, some(cursor));
+    }
+    mssql.get_row(service, "Books", "id", "7")
+}
+
+fn main() -> result<unit> {
+    let service = mssql.client("http://127.0.0.1:5000/api", none(), 5000)?;
+    let empty = mssql.Page([], none());
+    let body = json.parse("{\"value\":[{\"id\":7}],\"nextLink\":\"?$after=more\"}")?;
+    let page = mssql.page(body)?;
+    if list_len(page.items) > list_len(empty.items) {
+        print(option_unwrap_or(page.after, "last page"));
+    }
+    ok(())
+}

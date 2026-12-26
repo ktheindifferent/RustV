@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>examples/stations/publish/main.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../../site.css">
+<link rel="stylesheet" href="../../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../../index.html">Contents</a><a href="../../../../reference.html">API</a>
+<a href="../../../../../index.html#source/examples/stations/publish/main.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../../station-project.html#catch-the-writer-waiting">← Build and upgrade a station report</a></div><h1 class="read-file">examples/stations/publish/main.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-keyword">use</span> <span class="tok-keyword">local</span> sensors.station;
+<span class="tok-keyword">use</span> <span class="tok-keyword">local</span> network.station <span class="tok-keyword">as</span> network;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> csv;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> fs;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> io;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> iter;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> parallel;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> task;
+
+<span class="tok-comment">// Read at most one row per worker before waiting for the writer.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">feed</span>(<span class="tok-type">path</span> file, task.<span class="tok-type">Pool</span> pool, task.<span class="tok-type">Sender</span>&lt;<span class="tok-type">text</span>&gt; out, task.<span class="tok-type">Cancellation</span> stop) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> input = csv.<a class="code-ref" href="../../../../module-csv.html#csv.reader" title="Open a shared byte cursor with the supplied dialect."><span class="tok-method">reader</span></a>(<a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option."><span class="tok-method">some</span></a>(file), csv.<a class="code-ref" href="../../../../module-csv.html#csv.dialect" title="Return a default CSV configuration with comma delimiters, double quotes, a header on input, fixed record width and LF output."><span class="tok-method">dialect</span></a>())?;
+    <span class="tok-keyword">let</span> size = task.<a class="code-ref" href="../../../../module-task.html#task.pool_size" title="Return the configured worker count."><span class="tok-method">pool_size</span></a>(pool);
+    <span class="tok-keyword">while</span> !task.<a class="code-ref" href="../../../../module-task.html#task.is_cancelled" title="Check whether the token has been cancelled without waiting."><span class="tok-method">is_cancelled</span></a>(stop) {
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> batch = <a class="code-ref" href="../../../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()."><span class="tok-type">list</span></a>&lt;station.<span class="tok-type">Reading</span>&gt;();
+        <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..size {
+            <span class="tok-keyword">let</span> <a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(row) = csv.<a class="code-ref" href="../../../../module-csv.html#csv.read_record" title="A generic stream helper uses T: csv + send for both read_record and write_record.">read_record</a>::&lt;station.<span class="tok-type">Reading</span>&gt;(input)? <span class="tok-keyword">else</span> { <span class="tok-keyword">break</span>; };
+            <a class="code-ref" href="../../../../module-core.html#push" title="Add one element at the end of a mutable list."><span class="tok-method">push</span></a>(batch, row);
+        }
+        <span class="tok-keyword">if</span> <a class="code-ref" href="../../../../module-core.html#list_len" title="Count the elements of a list in constant time."><span class="tok-method">list_len</span></a>(batch) == <span class="tok-number">0</span> { <span class="tok-keyword">break</span>; }
+        <span class="tok-keyword">let</span> results = parallel.<a class="code-ref" href="../../../../module-parallel.html#parallel.filter_map" title="Apply a function returning option&lt;U&gt; and yield only the values wrapped in some."><span class="tok-method">filter_map</span></a>(pool, iter.<a class="code-ref" href="../../../../module-iter.html#iter.from_list" title="Walk a saved list from the start in its original order."><span class="tok-method">from_list</span></a>(batch), station.accepted);
+        <span class="tok-keyword">for</span> name <span class="tok-keyword">in</span> iter.<a class="code-ref" href="../../../../module-iter.html#iter.try_collect" title="Collect a stream of results into a successful list, or return the first error without requesting another item."><span class="tok-method">try_collect</span></a>(results)? {
+            <span class="tok-keyword">if</span> !task.<a class="code-ref" href="../../../../module-task.html#task.send_until" title="Wait for room to send a value or for cancellation."><span class="tok-method">send_until</span></a>(out, name, stop)? { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>(()); }
+        }
+    }
+    <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+}
+
+<span class="tok-comment">// Only the producer keeps a sender. The last send releases the reader</span>
+<span class="tok-comment">// even when the input was empty or a parse error stopped the worker.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">start</span>(<span class="tok-type">path</span> input, task.<span class="tok-type">Pool</span> pool, task.<span class="tok-type">Group</span>&lt;<span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt;&gt; jobs,
+         task.<span class="tok-type">Cancellation</span> stop) -&gt; <span class="tok-type">result</span>&lt;task.<span class="tok-type">Receiver</span>&lt;<span class="tok-type">text</span>&gt;&gt; {
+    <span class="tok-keyword">let</span> queue = task.<a class="code-ref" href="../../../../module-task.html#task.channel" title="Create a bounded text queue and return its sender and receiver handles."><span class="tok-method">channel</span></a>(<span class="tok-number">1</span>)?;
+    task.<a class="code-ref" href="../../../../module-task.html#task.submit" title="Start a named function, a stored function or a read-only closure on the supplied value."><span class="tok-method">submit</span></a>(jobs, queue.sender, |out| <span class="tok-method">feed</span>(input, pool, out, stop));
+    <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(queue.receiver)
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">publish</span>(<span class="tok-type">path</span> input, <span class="tok-type">path</span> target, <span class="tok-type">int</span> writer_ms,
+           <span class="tok-keyword">fn</span>(task.<span class="tok-type">Cancellation</span>) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; pause) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">bool</span>&gt; {
+    <span class="tok-keyword">let</span> stage = io.<a class="code-ref" href="../../../../module-io.html#io.stage" title="Create a temporary output file in the destination’s existing parent directory."><span class="tok-method">stage</span></a>(target)?;
+    <span class="tok-keyword">let</span> pool = task.<a class="code-ref" href="../../../../module-task.html#task.pool" title="Create 1 through 4,096 persistent workers on the native scheduler."><span class="tok-method">pool</span></a>(<span class="tok-number">2</span>)?;
+    <span class="tok-keyword">let</span> jobs: task.<span class="tok-type">Group</span>&lt;<span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt;&gt; = task.<a class="code-ref" href="../../../../module-task.html#task.group" title="Create an empty group for jobs returning a common type."><span class="tok-method">group</span></a>();
+    <span class="tok-keyword">let</span> stop = task.<a class="code-ref" href="../../../../module-task.html#task.cancellation" title="Create a fresh task.Cancellation token."><span class="tok-method">cancellation</span></a>();
+    <span class="tok-keyword">let</span> queue = <span class="tok-method">start</span>(input, pool, jobs, stop)?;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> counts = <a class="code-ref" href="../../../../module-core.html#map" title="Create an empty ordered map with map&lt;K,V&gt;()."><span class="tok-type">map</span></a>&lt;<span class="tok-type">text</span>, <span class="tok-type">int</span>&gt;();
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> item = task.<a class="code-ref" href="../../../../module-task.html#task.receive" title="Wait for the next queued message."><span class="tok-method">receive</span></a>(queue);
+    <span class="tok-keyword">let</span> budget = <span class="tok-keyword">if</span> writer_ms == <span class="tok-number">0</span> { stop } <span class="tok-keyword">else</span> { task.<a class="code-ref" href="../../../../module-task.html#task.deadline" title="Create a child cancellation token with a budget in milliseconds starting now."><span class="tok-method">deadline</span></a>(stop, writer_ms) };
+    <span class="tok-keyword">let</span> ready = <span class="tok-method">pause</span>(budget);
+    <span class="tok-keyword">if</span> <a class="code-ref" href="../../../../module-core.html#is_err" title="Test whether a result contains an error."><span class="tok-method">is_err</span></a>(ready) { task.<a class="code-ref" href="../../../../module-task.html#task.cancel" title="Signal every waiter."><span class="tok-method">cancel</span></a>(stop); }
+    <span class="tok-keyword">while</span> <span class="tok-keyword">let</span> <a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(name) = item {
+        <span class="tok-keyword">if</span> task.<a class="code-ref" href="../../../../module-task.html#task.is_cancelled" title="Check whether the token has been cancelled without waiting." tabindex="-1"><span class="tok-method">is_cancelled</span></a>(budget) { <span class="tok-keyword">break</span>; }
+        <span class="tok-keyword">let</span> count = <a class="code-ref" href="../../../../module-core.html#option_unwrap_or" title="Return the value inside a present option, falling back to the supplied default on absence."><span class="tok-method">option_unwrap_or</span></a>(<a class="code-ref" href="../../../../module-core.html#map_get" title="Return a copy of the value for an exact key as an option."><span class="tok-method">map_get</span></a>(counts, name), <span class="tok-number">0</span>);
+        <a class="code-ref" href="../../../../module-core.html#put" title="Insert a key and value or replace the value already stored there."><span class="tok-method">put</span></a>(counts, name, count + <span class="tok-number">1</span>);
+        item = task.<a class="code-ref" href="../../../../module-task.html#task.receive_until" title="Wait for a message or for cancellation."><span class="tok-method">receive_until</span></a>(queue, budget);
+    }
+    <span class="tok-keyword">if</span> task.<a class="code-ref" href="../../../../module-task.html#task.is_cancelled" title="Check whether the token has been cancelled without waiting." tabindex="-1"><span class="tok-method">is_cancelled</span></a>(budget) { task.<a class="code-ref" href="../../../../module-task.html#task.cancel" title="Signal every waiter." tabindex="-1"><span class="tok-method">cancel</span></a>(stop); }
+    <span class="tok-keyword">let</span> finished = task.<a class="code-ref" href="../../../../module-task.html#task.gather" title="Drain the group until it is empty, skipping cancelled jobs."><span class="tok-method">gather</span></a>(jobs);
+    task.<a class="code-ref" href="../../../../module-task.html#task.close_pool" title="Stop accepting jobs through all copies, drain accepted work and wait for worker exit."><span class="tok-method">close_pool</span></a>(pool)?;
+    ready?;
+    <span class="tok-keyword">for</span> <span class="tok-type">result</span> <span class="tok-keyword">in</span> finished? { <span class="tok-type">result</span>?; }
+    <span class="tok-keyword">if</span> task.<a class="code-ref" href="../../../../module-task.html#task.is_cancelled" title="Check whether the token has been cancelled without waiting." tabindex="-1"><span class="tok-method">is_cancelled</span></a>(budget) { io.<a class="code-ref" href="../../../../module-io.html#io.discard" title="Close a staged writer without publishing."><span class="tok-method">discard</span></a>(stage)?; <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(<span class="tok-number">false</span>); }
+    io.<a class="code-ref" href="../../../../module-io.html#io.write_text_to" title="Write a UTF-8 string without a terminator to an open writer."><span class="tok-method">write_text_to</span></a>(stage, station.<span class="tok-method">render</span>(counts, network.<span class="tok-method">expected</span>()))?;
+    io.<a class="code-ref" href="../../../../module-io.html#io.commit_until" title="Close all copies of a staged file and return ok(true) after successful publication."><span class="tok-method">commit_until</span></a>(stage, budget)
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">main</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> paths = <a class="code-ref" href="../../../../module-core.html#args" title="Collect the program arguments after the executable name as a list of native paths."><span class="tok-method">args</span></a>();
+    <span class="tok-keyword">if</span> <a class="code-ref" href="../../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(paths) != <span class="tok-number">2</span> &amp;&amp; <a class="code-ref" href="../../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(paths) != <span class="tok-number">3</span> {
+        <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type."><span class="tok-method">err</span></a>(<span class="tok-string">&quot;usage: publish INPUT.csv OUTPUT.csv [RESUME_FILE]&quot;</span>);
+    }
+    <span class="tok-keyword">let</span> done = <span class="tok-method">publish</span>(paths[<span class="tok-number">0</span>], paths[<span class="tok-number">1</span>], <span class="tok-number">60000</span>, |stop| -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+        <span class="tok-keyword">if</span> <a class="code-ref" href="../../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(paths) == <span class="tok-number">3</span> {
+            <span class="tok-keyword">while</span> !fs.<a class="code-ref" href="../../../../module-fs.html#fs.exists" title="Test whether the path resolves to an existing target."><span class="tok-method">exists</span></a>(paths[<span class="tok-number">2</span>])? {
+                <span class="tok-keyword">if</span> task.<a class="code-ref" href="../../../../module-task.html#task.wait_cancelled_timeout" title="Return true if the token was already cancelled or if cancellation arrives before the timeout in milliseconds."><span class="tok-method">wait_cancelled_timeout</span></a>(stop, <span class="tok-number">25</span>) { <span class="tok-keyword">break</span>; }
+            }
+        }
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+    })?;
+    <span class="tok-keyword">if</span> !done { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;writer deadline expired&quot;</span>); }
+    <a class="code-ref" href="../../../../module-core.html#print" title="Write a line of text to standard output, adding a newline."><span class="tok-method">print</span></a>(<span class="tok-string">&quot;published&quot;</span>);
+    <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../../index.html">Contents</a>
+<a href="../../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

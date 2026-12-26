@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>tests/contracts/kernel/records.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../../site.css">
+<link rel="stylesheet" href="../../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../../index.html">Contents</a><a href="../../../../reference.html">API</a>
+<a href="../../../../../index.html#source/tests/contracts/kernel/records.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../../contract-tests.html#check-native-and-sdl-kernels">← Run contract tests</a></div><h1 class="read-file">tests/contracts/kernel/records.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-keyword">use</span> native;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> math;
+
+export <span class="tok-keyword">fn</span> <span class="tok-method">test_kernel_packed_records</span>(<span class="tok-type">int</span> n, native.<span class="tok-type">View</span> data, native.<span class="tok-type">Buffer</span> out,
+    native.<span class="tok-type">Buffer</span> work, native.<span class="tok-type">Buffer</span> report) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">let</span> offset = n % <span class="tok-number">5</span>;
+    <span class="tok-keyword">let</span> middle = math.<a class="code-ref" href="../../../../module-math.html#math.i64_from_bits" title="Reinterpret an unsigned integer as a signed i64."><span class="tok-method">i64_from_bits</span></a>((n &gt;&gt; <span class="tok-number">7</span>) &amp; <span class="tok-number">511</span>) - <span class="tok-number">256i64</span>;
+    <span class="tok-keyword">let</span> value = <span class="tok-type">Sample</span>(n &amp; <span class="tok-number">65535</span>, (n &gt;&gt; <span class="tok-number">16</span>) &amp; <span class="tok-number">7</span>, (n &gt;&gt; <span class="tok-number">19</span>) &amp; <span class="tok-number">15</span>,
+                       array[-<span class="tok-number">256i64</span>, middle, <span class="tok-number">255i64</span>], math.<a class="code-ref" href="../../../../module-math.html#math.i64_from_bits" title="Reinterpret an unsigned integer as a signed i64." tabindex="-1"><span class="tok-method">i64_from_bits</span></a>(n));
+    <span class="tok-keyword">let</span> row = native.<a class="code-ref" href="../../../../module-native.html#native.region" title="Borrow a writable window inside a buffer."><span class="tok-method">region</span></a>(work, <span class="tok-number">0</span>, <span class="tok-number">20</span>);
+    <span class="tok-keyword">let</span> short = native.<a class="code-ref" href="../../../../module-native.html#native.region" title="Borrow a writable window inside a buffer." tabindex="-1"><span class="tok-method">region</span></a>(work, <span class="tok-number">0</span>, offset + <span class="tok-number">15</span>);
+    <span class="tok-comment">// Even the last element must fit before the writer makes its first store.</span>
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> bad = value;
+    bad.readings[<span class="tok-number">2</span>] = <span class="tok-keyword">if</span> n % <span class="tok-number">2</span> == <span class="tok-number">0</span> { <span class="tok-number">256i64</span> } <span class="tok-keyword">else</span> { -<span class="tok-number">257i64</span> };
+    <span class="tok-keyword">if</span> <span class="tok-method">write_Sample</span>(row, offset, bad) || !<span class="tok-method">guard</span>(work, <span class="tok-number">0</span>) {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report, b<span class="tok-string">&quot;signed overflow changed destination&quot;</span>);
+    }
+    bad = value;
+    bad.high = <span class="tok-number">16</span>;
+    <span class="tok-keyword">if</span> <span class="tok-method">write_Sample</span>(row, offset, bad) || !<span class="tok-method">guard</span>(work, <span class="tok-number">0</span>) {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report, b<span class="tok-string">&quot;unsigned overflow changed destination&quot;</span>);
+    }
+    <span class="tok-keyword">if</span> <span class="tok-method">size_Sample</span>() != <span class="tok-number">16</span> || <span class="tok-method">write_Sample</span>(short, offset, value) ||
+        <span class="tok-method">write_Sample</span>(row, <span class="tok-number">5</span>, value) || <span class="tok-method">write_Sample</span>(row, ~<span class="tok-number">0</span>, value) ||
+        <a class="code-ref" href="../../../../module-core.html#is_some" title="Test whether an option contains a value."><span class="tok-method">is_some</span></a>(<span class="tok-method">read_Sample</span>(native.<a class="code-ref" href="../../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer."><span class="tok-method">view</span></a>(short), offset)) ||
+        <a class="code-ref" href="../../../../module-core.html#is_some" title="Test whether an option contains a value." tabindex="-1"><span class="tok-method">is_some</span></a>(<span class="tok-method">read_Sample</span>(native.<a class="code-ref" href="../../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer." tabindex="-1"><span class="tok-method">view</span></a>(row), ~<span class="tok-number">0</span>)) || !<span class="tok-method">guard</span>(work, <span class="tok-number">0</span>) {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report, b<span class="tok-string">&quot;record bounds or partial store&quot;</span>);
+    }
+    native.<a class="code-ref" href="../../../../module-native.html#native.fill_u8" title="Repeat the low byte of value for count bytes starting at offset."><span class="tok-method">fill_u8</span></a>(row, <span class="tok-number">0</span>, <span class="tok-number">20</span>, <span class="tok-number">0xad</span>);
+    <span class="tok-keyword">if</span> !<span class="tok-method">write_Sample</span>(row, offset, value) || !<span class="tok-method">guard</span>(work, <span class="tok-number">20</span>) ||
+        <span class="tok-method">read_Sample</span>(native.<a class="code-ref" href="../../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer." tabindex="-1"><span class="tok-method">view</span></a>(row), offset) != <a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option."><span class="tok-method">some</span></a>(value) {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report, b<span class="tok-string">&quot;record round trip or guard&quot;</span>);
+    }
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">20</span> {
+        <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../../module-native.html#native.u8" title="Read a single unsigned byte as an int from 0 through 255."><span class="tok-method">u8</span></a>(native.<a class="code-ref" href="../../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer." tabindex="-1"><span class="tok-method">view</span></a>(row), i) != <span class="tok-method">sample_octet</span>(n, offset, i) {
+            <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report, b<span class="tok-string">&quot;wrong wire image or padding&quot;</span>);
+        }
+    }
+    <span class="tok-keyword">return</span> <span class="tok-number">0</span>;
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../../index.html">Contents</a>
+<a href="../../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

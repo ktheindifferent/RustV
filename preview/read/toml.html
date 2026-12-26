@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>TOML configuration · RustV 0.1.0-dev</title>
+<link rel="icon" href="../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../site.css">
+<link rel="stylesheet" href="../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="index.html" class="brand" aria-label="RustV reading view home"><img src="../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="index.html">Contents</a><a href="reference.html">API</a>
+<a href="../index.html#guide/toml" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow">Build / TOML configuration</div><h1 id="query-and-edit-toml">Query and edit TOML</h1><details class="chapter-menu"><summary>On this page</summary><nav><a href="#change-a-setting" class="depth-2">Change a setting</a><a href="#build-a-query" class="depth-2">Build a query</a><a href="#inspect-a-document" class="depth-2">Inspect a document</a><a href="#edit-a-document" class="depth-2">Edit a document</a><a href="#save-an-edited-file" class="depth-2">Save an edited file</a></nav></details>
+<p>Use <code>use std toml;</code> for configuration files and Cargo manifests. Pick a representation to suit your work.</p>
+<div class="table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Goal</th>
+<th>Calls</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Read named fields into a record</td>
+<td>Import <code>use std json;</code> alongside <code>use std toml;</code>, declare a <code>json struct</code> and give <a href="module-toml.html#toml.decode"><code>toml.decode(raw)?</code></a> a result type. See the <a href="module-toml.html">typed settings example</a>.</td>
+</tr>
+<tr>
+<td>Create a new file from a record</td>
+<td><a href="module-toml.html#toml.encode"><code>toml.encode(settings)?</code></a> or <a href="module-toml.html#toml.encode_pretty"><code>toml.encode_pretty(settings)?</code></a> returns text.</td>
+</tr>
+<tr>
+<td>Read data through the JSON API</td>
+<td><a href="module-toml.html#toml.parse"><code>toml.parse(raw)?</code></a> returns a <a href="api-types.html#jsonvalue"><code>json.Value</code></a>.</td>
+</tr>
+<tr>
+<td>Preserve comments, key order and layout</td>
+<td><a href="module-toml.html#toml.document"><code>toml.document(raw)?</code></a> returns a <a href="api-types.html#tomldocument"><code>toml.Document</code></a>. Use the query and editing operations below.</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="change-a-setting">Change a setting</h2>
+<p>Run the <a href="sources/examples/toml_query.rv.html">configuration example</a>.</p>
+<pre><code tabindex="0" class="language-sh">build/rustv1 build examples/toml_query.rv -o build/toml-query
+build/toml-query
+</code></pre>
+<p>The first line gives the original application name. The rest of the output shows the edited document. The line comment stays with its setting.</p>
+<pre><code tabindex="0" class="language-text">demo
+# settings
+[app]
+name = &quot;Lantern&quot; # shown in the window
+</code></pre>
+<p>The example edits a snapshot. Changes do not reach disk until the caller explicitly writes the result. A failed edit leaves the original document available.</p>
+<h2 id="build-a-query">Build a query</h2>
+<p><a href="module-toml.html#toml.query"><code>toml.query(path)?</code></a> parses a reusable <a href="api-types.html#tomlquery"><code>toml.Query</code></a>. A query starts at the document root. Use a bare key, a quoted TOML key, or <code>.</code> for the whole document. Add named fields with dots and index arrays with zero-based brackets. A path may contain up to 128 steps.</p>
+<div class="table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Input path</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>package.name</code></td>
+<td>The <code>name</code> key inside <code>package</code></td>
+</tr>
+<tr>
+<td><code>dependencies.&quot;a.b&quot;</code></td>
+<td>A literal key containing a dot</td>
+</tr>
+<tr>
+<td><code>'project name'</code></td>
+<td>A key containing a space</td>
+</tr>
+<tr>
+<td><code>bin[0].path</code></td>
+<td>The first binary's source path</td>
+</tr>
+<tr>
+<td><code>matrix[1][3]</code></td>
+<td>Column four of row two</td>
+</tr>
+<tr>
+<td><code>.</code></td>
+<td>The complete document</td>
+</tr>
+</tbody>
+</table></div>
+<p>Use <a href="module-toml.html#toml.key"><code>toml.key(query, name)?</code></a> and <a href="module-toml.html#toml.index"><code>toml.index(query, i)?</code></a> to append steps without interpolating input into a query string. A dot or bracket in the key stays part of its name. Each call returns a new query.</p>
+<pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-keyword">let</span> packages = toml.<a class="code-ref" href="module-toml.html#toml.query" title="Parse a reusable path with dotted keys and bracketed indices."><span class="tok-method">query</span></a>(<span class="tok-string">&quot;workspace.dependencies&quot;</span>)?;
+<span class="tok-keyword">let</span> target = toml.<a class="code-ref" href="module-toml.html#toml.key" title="Return a new query with a literal table key appended."><span class="tok-method">key</span></a>(packages, <span class="tok-string">&quot;plugin.name&quot;</span>)?;
+<span class="tok-keyword">let</span> source = toml.<a class="code-ref" href="module-toml.html#toml.key" title="Return a new query with a literal table key appended." tabindex="-1"><span class="tok-method">key</span></a>(target, <span class="tok-string">&quot;path&quot;</span>)?;
+</code></pre>
+<h2 id="inspect-a-document">Inspect a document</h2>
+<ul>
+<li><a href="module-toml.html#toml.get_text"><code>toml.get_text(doc, query)</code></a> returns <a href="module-core.html#some"><code>some(text)</code></a> for a string and <a href="module-core.html#none"><code>none()</code></a> for a missing path or a different type.</li>
+<li><a href="module-toml.html#toml.get_json"><code>toml.get_json(doc, query)?</code></a> returns optional JSON text. It preserves table order, encodes dates and times as strings, and represents non-finite floats as JSON null. Use <a href="module-json.html#json.parse"><code>json.parse</code></a> to inspect it.</li>
+<li><a href="module-toml.html#toml.fragment"><code>toml.fragment(doc, query)</code></a> returns an optional TOML document with the selected value and its ancestors. An indexed array keeps only the selected element, now at index zero. This also works for arrays of tables and inline tables.</li>
+<li><a href="module-toml.html#toml.render"><code>toml.render(doc)</code></a> serializes the whole document as TOML.</li>
+</ul>
+<p>The query parser reports invalid syntax separately from a missing key. Use <code>let some(value) = toml.get_text(doc, query) else { return err(&quot;expected a name&quot;); };</code> to require a string.</p>
+<h2 id="edit-a-document">Edit a document</h2>
+<p><a href="module-toml.html#toml.set_text"><code>toml.set_text(doc, query, text)?</code></a> stores a string, including a string such as <code>&quot;123&quot;</code> that could resemble a number. <a href="module-toml.html#toml.set_json"><code>toml.set_json(doc, query, value)?</code></a> stores a scalar, array or inline table from a <a href="api-types.html#jsonvalue"><code>json.Value</code></a>. For example, <a href="module-json.html#json.parse"><code>json.parse(&quot;12&quot;)?</code></a> supplies an integer. TOML integers are signed 64-bit values. Edits reject JSON null and out-of-range integers.</p>
+<p>A path through a missing field creates a table. A path through an existing scalar replaces that scalar with a table. Inline collections stay inline. Numeric indices must exist. A scalar cannot replace an individual element of an array of tables. Both edit functions retain spacing and comments attached to a replaced scalar. Changing the structure of a table may change formatting. Use <a href="module-toml.html#toml.remove"><code>toml.remove(doc, query)?</code></a> to remove a field or array entry. Removing a missing path leaves the document unchanged. All three operations reject the root path.</p>
+<p>For named table operations, <a href="module-toml.html#toml.is_table_at"><code>toml.is_table_at(raw, keys)?</code></a> recognizes regular tables. <a href="module-toml.html#toml.edit_table"><code>toml.edit_table(raw, parent, key, keys, values, replace)?</code></a> replaces a child table or patches selected fields. In patch mode a null value removes its field. <a href="module-toml.html#toml.restore_entry"><code>toml.restore_entry(raw, snapshot, parent, key)?</code></a> restores one child from a snapshot, preserving unrelated edits. These three functions work with source text.</p>
+<h2 id="save-an-edited-file">Save an edited file</h2>
+<p>For a regular file, use the <a href="cli.html#publish-a-completed-file">staged writer</a> for a same-directory replacement.</p>
+<pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-keyword">let</span> output = io.<a class="code-ref" href="module-io.html#io.stage" title="Create a temporary output file in the destination’s existing parent directory."><span class="tok-method">stage</span></a>(filename)?;
+io.<a class="code-ref" href="module-io.html#io.write" title="Write the complete buffer to a writer."><span class="tok-method">write</span></a>(output, encoding.<a class="code-ref" href="module-encoding.html#encoding.bytes" title="Encode a text value as a UTF-8 byte buffer."><span class="tok-type">bytes</span></a>(toml.<a class="code-ref" href="module-toml.html#toml.render" title="Return the whole document as TOML text."><span class="tok-method">render</span></a>(edited)))?;
+io.<a class="code-ref" href="module-io.html#io.commit" title="Flush and sync a staged file, replace its destination and close every copy of the writer."><span class="tok-method">commit</span></a>(output)?;
+</code></pre>
+<p>Use <a href="module-io.html#io.discard"><code>io.discard(output)?</code></a> to abandon the stage explicitly. Staging the file does not coordinate concurrent editors. Check your source snapshot or hold an application lock if multiple processes can change the configuration.</p>
+<nav class="pager" aria-label="Chapters"><a rel="prev" href="web-forms.html">← Build a local CSV dashboard</a><a rel="next" href="identifiers.html">Identifiers →</a></nav></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="index.html">Contents</a>
+<a href="../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

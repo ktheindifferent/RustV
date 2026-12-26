@@ -1,0 +1,35 @@
+use std autodiff as ad;
+use std tensor as t;
+
+fn main() -> result<unit> {
+    let base = ad.graph(["x","h","c","w","b","lengths"])?;
+    let gates = ad.Gates("w","w","b","b");
+    let gru = ad.gru(base,"meter","x","h",gates,some("lengths"),false)?;
+    let mut feed = map[
+        "x" => t.filled([2,3,1],0f64)?,
+        "h" => t.filled([2,1],8f64)?,
+        "c" => t.filled([2,1],4f64)?,
+        "w" => t.filled([3,1],0f64)?,
+        "b" => t.filled([3],0f64)?,
+        "lengths" => t.create([2],[3f64,1f64])?
+    ];
+    let pass = ad.run(gru,feed,"meter")?;
+    let next = ad.carry(pass,"meter")?;
+    let hidden = t.data(next.hidden);
+    let sequence = t.data(ad.output(pass));
+    print(f"Hidden {hidden[0]:.1} and {hidden[1]:.1}");
+    print(f"Padded output {sequence[5]:.1}");
+
+    put(feed,"h",next.hidden);
+    let more = ad.run(gru,feed,"meter.hidden")?;
+    let resumed = t.data(ad.output(more));
+    print(f"Continued {resumed[0]:.3} and {resumed[1]:.3}");
+
+    let lstm = ad.lstm(base,"store","x","h","c",gates,some("lengths"),true)?;
+    put(feed,"w",t.filled([4,1],0f64)?);
+    put(feed,"b",t.filled([4],0f64)?);
+    let memory = ad.run(lstm,feed,"store.cell")?;
+    let cells = t.data(ad.output(memory));
+    print(f"Cell {cells[0]:.1} and {cells[1]:.1}");
+    ok(())
+}

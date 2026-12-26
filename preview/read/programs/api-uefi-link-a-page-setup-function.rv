@@ -1,0 +1,18 @@
+use std elf;
+use std pe;
+use std uefi;
+
+fn main() -> result<unit> {
+    let code = elf.Part(".text", 6, 16, hex"31c0c331c0c3", 0);
+    let start = elf.Symbol("start", 1, 2, 0, 1, 0, 3);
+    let setup = elf.Symbol("setup", 1, 2, 0, 1, 3, 3);
+    let object = elf.relocatable64(62, true, [code], [start, setup], list<elf.Relocation>())?;
+    let program = uefi.link_paged(object, "start", "setup")?;
+    let plain = uefi.link(object, "start")?;
+    let options = uefi.defaults();
+    let app = pe.parse(uefi.application(program, options, b"")?)?;
+    let reference = pe.parse(uefi.application(plain, options, b"")?)?;
+    let extra = pe.header(app).image_size - pe.header(reference).image_size;
+    print(f"{extra / 4096} additional pages");
+    ok(())
+}

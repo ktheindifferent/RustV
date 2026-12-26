@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>examples/ai/learn_flags.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../site.css">
+<link rel="stylesheet" href="../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../index.html">Contents</a><a href="../../../reference.html">API</a>
+<a href="../../../../index.html#source/examples/ai/learn_flags.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../text-models.html#train-and-check-flagwatch">← Build text models</a></div><h1 class="read-file">examples/ai/learn_flags.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-keyword">use</span> <span class="tok-keyword">local</span> flag_samples;
+<span class="tok-keyword">use</span> <span class="tok-keyword">local</span> flags;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> transformer <span class="tok-keyword">as</span> tf;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> tensor <span class="tok-keyword">as</span> t;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> autodiff <span class="tok-keyword">as</span> ad;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> random;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> safetensors <span class="tok-keyword">as</span> st;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> io;
+
+<span class="tok-keyword">fn</span> <span class="tok-method">hits</span>(tf.<span class="tok-type">Plan</span> plan, tf.<span class="tok-type">Model</span> model, <span class="tok-type">list</span>&lt;flag_samples.<span class="tok-type">Case</span>&gt; cases) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">int</span>&gt; {
+    <span class="tok-keyword">let</span> (ids,_) = flag_samples.<span class="tok-method">batch</span>(cases)?;
+    <span class="tok-keyword">let</span> scores = tf.<a class="code-ref" href="../../../module-transformer.html#transformer.predict" title="Supply a plan, matching model and [batch, steps] tensor of integer IDs in the vocabulary."><span class="tok-method">predict</span></a>(plan,model,ids)?;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> right = <span class="tok-number">0</span>;
+    <span class="tok-keyword">for</span> i, id <span class="tok-keyword">in</span> t.<a class="code-ref" href="../../../module-tensor.html#tensor.argmax" title="Return the first index of the largest value along the chosen axis."><span class="tok-method">argmax</span></a>(scores,<span class="tok-number">2</span>)? {
+        <span class="tok-keyword">if</span> id == cases[i].answer { right += <span class="tok-number">1</span>; }
+    }
+    <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>(right)
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">main</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">if</span> <a class="code-ref" href="../../../module-core.html#list_len" title="Count the elements of a list in constant time."><span class="tok-method">list_len</span></a>(<a class="code-ref" href="../../../module-core.html#args" title="Collect the program arguments after the executable name as a list of native paths."><span class="tok-method">args</span></a>()) &gt; <span class="tok-number">1</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type."><span class="tok-method">err</span></a>(<span class="tok-string">&quot;usage: learn_flags [OUTPUT.safetensors]&quot;</span>); }
+    <span class="tok-keyword">let</span> c = flags.<span class="tok-method">config</span>();
+    <span class="tok-keyword">let</span> plan = tf.<a class="code-ref" href="../../../module-transformer.html#transformer.plan" title="Build a reusable graph for a configuration, a positive step count within the context and a nonempty list of strictly increasing zero-based positions inside that sequence."><span class="tok-method">plan</span></a>(c,<span class="tok-number">6</span>,[<span class="tok-number">5</span>])?;
+    <span class="tok-keyword">let</span> train = flag_samples.<span class="tok-method">rows</span>(<span class="tok-number">0</span>);
+    <span class="tok-keyword">let</span> validation = flag_samples.<span class="tok-method">rows</span>(<span class="tok-number">1</span>);
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> state = ad.<a class="code-ref" href="../../../module-autodiff.html#autodiff.adam" title="Start an optimizer with 1 to 4,096 named parameters and up to 16,777,216 parameter elements in total."><span class="tok-method">adam</span></a>(tf.<a class="code-ref" href="../../../module-transformer.html#transformer.weights" title="Get the parameter map, suitable for Adam or direct inspection."><span class="tok-method">weights</span></a>(tf.<a class="code-ref" href="../../../module-transformer.html#transformer.create" title="Initialize from a configuration and seed."><span class="tok-method">create</span></a>(c,<span class="tok-number">404</span>)?))?;
+    <span class="tok-keyword">for</span> step <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">300</span> {
+        <span class="tok-keyword">let</span> (ids,labels) = flag_samples.<span class="tok-method">batch</span>(random.<a class="code-ref" href="../../../module-random.html#random.sample" title="Take the first count items of a shuffle without drawing the same position twice."><span class="tok-method">sample</span></a>(train,<span class="tok-number">32</span>,<span class="tok-number">321</span>+step))?;
+        <span class="tok-keyword">let</span> (next,loss) = tf.<a class="code-ref" href="../../../module-transformer.html#transformer.train" title="Use an Adam state initialized with all the weights."><span class="tok-method">train</span></a>(plan,state,ids,labels,step,<span class="tok-number">0.004f64</span>,<span class="tok-number">1f64</span>)?;
+        state = next;
+        <span class="tok-keyword">if</span> (step+<span class="tok-number">1</span>)%<span class="tok-number">50</span> == <span class="tok-number">0</span> {
+            <span class="tok-keyword">let</span> m = tf.<a class="code-ref" href="../../../module-transformer.html#transformer.from_weights" title="Make a model from a configuration and parameter map."><span class="tok-method">from_weights</span></a>(c,ad.<a class="code-ref" href="../../../module-autodiff.html#autodiff.parameters" title="Read the current map of weights."><span class="tok-method">parameters</span></a>(state))?;
+            <span class="tok-keyword">let</span> correct = <span class="tok-method">hits</span>(plan,m,validation)?;
+            io.<a class="code-ref" href="../../../module-io.html#io.write_line" title="Write text followed by LF and flush standard output."><span class="tok-method">write_line</span></a>(<span class="tok-keyword">f</span><span class="tok-string">&quot;Step </span><span class="tok-keyword">{</span>step+<span class="tok-number">1</span><span class="tok-keyword">}</span><span class="tok-string">   loss </span><span class="tok-keyword">{</span>loss<span class="tok-number">:.5</span><span class="tok-keyword">}</span><span class="tok-string">   validation </span><span class="tok-keyword">{</span>correct<span class="tok-keyword">}</span><span class="tok-string">/</span><span class="tok-keyword">{</span><a class="code-ref" href="../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(validation)<span class="tok-keyword">}</span><span class="tok-string">&quot;</span>)?;
+        }
+        <span class="tok-keyword">if</span> step == <span class="tok-number">149</span> {
+            <span class="tok-keyword">let</span> checkpoint = st.<a class="code-ref" href="../../../module-safetensors.html#safetensors.encode" title="Write a map of named tensors in one floating-point type with optional text metadata."><span class="tok-method">encode</span></a>(ad.<a class="code-ref" href="../../../module-autodiff.html#autodiff.checkpoint" title="Export the scalar adam/step and each value/, first/ and second/ tensor keyed by parameter name."><span class="tok-method">checkpoint</span></a>(state)?,<span class="tok-string">&quot;F64&quot;</span>,<span class="tok-type">map</span>[<span class="tok-string">&quot;model&quot;</span> =&gt; <span class="tok-string">&quot;flags-adam-v1&quot;</span>])?;
+            <span class="tok-keyword">let</span> restored = ad.<a class="code-ref" href="../../../module-autodiff.html#autodiff.resume" title="Restore the weights, moments and step counter together."><span class="tok-method">resume</span></a>(st.<a class="code-ref" href="../../../module-safetensors.html#safetensors.tensors" title="Read every entry into one map."><span class="tok-method">tensors</span></a>(st.<a class="code-ref" href="../../../module-safetensors.html#safetensors.parse" title="Check a complete file and return a directory over its bytes."><span class="tok-method">parse</span></a>(checkpoint)?)?)?;
+            <span class="tok-keyword">if</span> restored != state { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;changed optimizer checkpoint&quot;</span>); }
+            state = restored;
+        }
+    }
+    <span class="tok-keyword">let</span> model = tf.<a class="code-ref" href="../../../module-transformer.html#transformer.from_weights" title="Make a model from a configuration and parameter map." tabindex="-1"><span class="tok-method">from_weights</span></a>(c,ad.<a class="code-ref" href="../../../module-autodiff.html#autodiff.parameters" title="Read the current map of weights." tabindex="-1"><span class="tok-method">parameters</span></a>(state))?;
+    <span class="tok-keyword">let</span> raw = tf.<a class="code-ref" href="../../../module-transformer.html#transformer.encode" title="Write a SafeTensors file with rustv-decoder-v1 metadata and floating weights in F64, F32, F16 or BF16."><span class="tok-method">encode</span></a>(model,<span class="tok-string">&quot;F32&quot;</span>)?;
+    <span class="tok-keyword">let</span> tested = flags.<span class="tok-method">load</span>(raw)?;
+    <span class="tok-keyword">let</span> held = flag_samples.<span class="tok-method">rows</span>(<span class="tok-number">2</span>);
+    <span class="tok-keyword">let</span> correct = <span class="tok-method">hits</span>(plan,tested,held)?;
+    io.<a class="code-ref" href="../../../module-io.html#io.write_line" title="Write text followed by LF and flush standard output." tabindex="-1"><span class="tok-method">write_line</span></a>(<span class="tok-keyword">f</span><span class="tok-string">&quot;Held-out prompts after reload   </span><span class="tok-keyword">{</span>correct<span class="tok-keyword">}</span><span class="tok-string">/</span><span class="tok-keyword">{</span><a class="code-ref" href="../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(held)<span class="tok-keyword">}</span><span class="tok-string">&quot;</span>)?;
+    <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option."><span class="tok-method">some</span></a>(file) = <a class="code-ref" href="../../../module-core.html#list_first" title="Return the first element inside some or none() for an empty list."><span class="tok-method">list_first</span></a>(<a class="code-ref" href="../../../module-core.html#args" title="Collect the program arguments after the executable name as a list of native paths." tabindex="-1"><span class="tok-method">args</span></a>()) {
+        <span class="tok-keyword">let</span> writer = io.<a class="code-ref" href="../../../module-io.html#io.stage" title="Create a temporary output file in the destination’s existing parent directory."><span class="tok-method">stage</span></a>(file)?;
+        io.<a class="code-ref" href="../../../module-io.html#io.write" title="Write the complete buffer to a writer."><span class="tok-method">write</span></a>(writer,raw)?;
+        io.<a class="code-ref" href="../../../module-io.html#io.commit" title="Flush and sync a staged file, replace its destination and close every copy of the writer."><span class="tok-method">commit</span></a>(writer)?;
+    }
+    <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../index.html">Contents</a>
+<a href="../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

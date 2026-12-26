@@ -1,0 +1,18 @@
+use std http_stream as wire;
+use std bytes as buf;
+
+fn main() -> result<unit> {
+    let req = wire.parse(b"GET /song HTTP/1.1\r\nHost: radio\r\nRange: bytes=4-\r\nIf-Range: \"v3\"\r\n\r\n",0)?;
+    let track = b"beatwave";
+    let info = wire.Resource("application/octet-stream",8,"\"v3\"",some(15),true);
+    let source = wire.Reader(|offset,n| ok(track[offset..offset+n]));
+    let selection = wire.download(req,info,20,source)?;
+    let reply = wire.field(selection,"Cache-Control","max-age=60")?;
+    let mut frame = wire.begin(reply,false,20)?;
+    print(buf.utf8_lossy(frame.data[..12]));
+    while let some(block) = wire.next(frame)? {
+        print(buf.utf8_lossy(block.data));
+        frame = block;
+    }
+    ok(())
+}

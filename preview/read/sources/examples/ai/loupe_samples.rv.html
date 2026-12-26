@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>examples/ai/loupe_samples.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../site.css">
+<link rel="stylesheet" href="../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../index.html">Contents</a><a href="../../../reference.html">API</a>
+<a href="../../../../index.html#source/examples/ai/loupe_samples.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../learning.html#train-on-masks">← Train an image classifier</a></div><h1 class="read-file">examples/ai/loupe_samples.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-comment">// A deterministic collection of masks with varied offsets and contrast.</span>
+<span class="tok-comment">// Each seed chooses new geometry, with no stored training images.</span>
+<span class="tok-keyword">module</span> loupe_samples;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> random;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> tensor <span class="tok-keyword">as</span> t;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> math;
+
+<span class="tok-keyword">fn</span> <span class="tok-method">pick</span>(<span class="tok-type">int</span> seed, <span class="tok-type">int</span> index) -&gt; <span class="tok-type">f64</span> { math.<a class="code-ref" href="../../../module-math.html#math.widen" title="Convert an f32 to f64."><span class="tok-method">widen</span></a>(random.<a class="code-ref" href="../../../module-random.html#random.unit_at" title="Return an f32 from zero up to but excluding one."><span class="tok-method">unit_at</span></a>(seed,index)) }
+
+<span class="tok-keyword">fn</span> <span class="tok-method">shape</span>(<span class="tok-type">int</span> seed) -&gt; <span class="tok-type">list</span>&lt;<span class="tok-type">f64</span>&gt; {
+    <span class="tok-keyword">let</span> kind = seed%<span class="tok-number">8</span>;
+    <span class="tok-keyword">let</span> x = <span class="tok-number">3f64</span>+<span class="tok-number">10f64</span>*<span class="tok-method">pick</span>(seed,<span class="tok-number">1</span>);
+    <span class="tok-keyword">let</span> y = <span class="tok-number">3f64</span>+<span class="tok-number">10f64</span>*<span class="tok-method">pick</span>(seed,<span class="tok-number">2</span>);
+    <span class="tok-keyword">let</span> a = <span class="tok-number">1.2f64</span>+<span class="tok-number">6.2f64</span>*<span class="tok-method">pick</span>(seed,<span class="tok-number">3</span>);
+    <span class="tok-keyword">let</span> b = <span class="tok-number">1.2f64</span>+<span class="tok-number">6.2f64</span>*<span class="tok-method">pick</span>(seed,<span class="tok-number">4</span>);
+    <span class="tok-keyword">let</span> slope = <span class="tok-number">2f64</span>*<span class="tok-method">pick</span>(seed,<span class="tok-number">5</span>)-<span class="tok-number">1f64</span>;
+    <span class="tok-keyword">let</span> wide = <span class="tok-number">0.45f64</span>+<span class="tok-number">1.75f64</span>*<span class="tok-method">pick</span>(seed,<span class="tok-number">6</span>);
+    <span class="tok-keyword">let</span> dark = <span class="tok-keyword">if</span> seed%<span class="tok-number">3</span> == <span class="tok-number">0</span> { <span class="tok-number">0.6f64</span>*<span class="tok-method">pick</span>(seed,<span class="tok-number">7</span>) } <span class="tok-keyword">else</span> { <span class="tok-number">0f64</span> };
+    <span class="tok-keyword">let</span> light = <span class="tok-keyword">if</span> seed%<span class="tok-number">5</span> == <span class="tok-number">0</span> { dark+(<span class="tok-number">1f64</span>-dark)*<span class="tok-method">pick</span>(seed,<span class="tok-number">8</span>) } <span class="tok-keyword">else</span> { <span class="tok-number">1f64</span> };
+    <span class="tok-keyword">let</span> invert = <span class="tok-method">pick</span>(seed,<span class="tok-number">9</span>) &lt; <span class="tok-number">0.35f64</span>;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> pixels = <a class="code-ref" href="../../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()."><span class="tok-type">list</span></a>&lt;<span class="tok-type">f64</span>&gt;();
+    <span class="tok-keyword">for</span> row <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">16</span> {
+        <span class="tok-keyword">let</span> v = math.<a class="code-ref" href="../../../module-math.html#math.real" title="Convert an unsigned integer to f64."><span class="tok-method">real</span></a>(row)+<span class="tok-number">0.5f64</span>-y;
+        <span class="tok-keyword">for</span> col <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">16</span> {
+            <span class="tok-keyword">let</span> u = math.<a class="code-ref" href="../../../module-math.html#math.real" title="Convert an unsigned integer to f64." tabindex="-1"><span class="tok-method">real</span></a>(col)+<span class="tok-number">0.5f64</span>-x;
+            <span class="tok-keyword">let</span> dx = math.<a class="code-ref" href="../../../module-math.html#math.abs64" title="Return the absolute value of a double."><span class="tok-method">abs64</span></a>(u-v*slope);
+            <span class="tok-keyword">let</span> dy = math.<a class="code-ref" href="../../../module-math.html#math.abs64" title="Return the absolute value of a double." tabindex="-1"><span class="tok-method">abs64</span></a>(v+u*slope);
+            <span class="tok-keyword">let</span> inside = <span class="tok-keyword">match</span> kind {
+                <span class="tok-number">0</span> { u*u/(a*a)+v*v/(b*b) &lt;= <span class="tok-number">1f64</span> }
+                <span class="tok-number">1</span> { math.<a class="code-ref" href="../../../module-math.html#math.abs64" title="Return the absolute value of a double." tabindex="-1"><span class="tok-method">abs64</span></a>(u) &lt;= a &amp;&amp; math.<a class="code-ref" href="../../../module-math.html#math.abs64" title="Return the absolute value of a double." tabindex="-1"><span class="tok-method">abs64</span></a>(v) &lt;= b }
+                <span class="tok-number">2</span> { dx &lt;= wide &amp;&amp; dy &lt; b+<span class="tok-number">2f64</span> }
+                <span class="tok-number">3</span> { dx/a+dy/b &lt;= <span class="tok-number">1f64</span> }
+                <span class="tok-number">4</span> { dx &lt;= a &amp;&amp; dy &lt;= b }
+                <span class="tok-number">5</span> { (dx &lt;= wide &amp;&amp; dy &lt; a) || (dy &lt;= wide &amp;&amp; dx &lt; b) }
+                <span class="tok-number">6</span> { math.<a class="code-ref" href="../../../module-math.html#math.abs64" title="Return the absolute value of a double." tabindex="-1"><span class="tok-method">abs64</span></a>(u*u+v*v-a*a) &lt; a*wide }
+                _ { math.<a class="code-ref" href="../../../module-math.html#math.abs64" title="Return the absolute value of a double." tabindex="-1"><span class="tok-method">abs64</span></a>(v-slope*u) &lt; wide || math.<a class="code-ref" href="../../../module-math.html#math.abs64" title="Return the absolute value of a double." tabindex="-1"><span class="tok-method">abs64</span></a>(u+slope*v) &lt; wide }
+            };
+            <a class="code-ref" href="../../../module-core.html#push" title="Add one element at the end of a mutable list."><span class="tok-method">push</span></a>(pixels,<span class="tok-keyword">if</span> inside != invert { light } <span class="tok-keyword">else</span> { dark });
+        }
+    }
+    pixels
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">fn</span> <span class="tok-method">batch</span>(<span class="tok-type">int</span> first, <span class="tok-type">int</span> n) -&gt; <span class="tok-type">result</span>&lt;t.<span class="tok-type">Tensor</span>&gt; {
+    <span class="tok-keyword">if</span> n == <span class="tok-number">0</span> || n &gt; <span class="tok-number">256</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type."><span class="tok-method">err</span></a>(<span class="tok-string">&quot;use 1 to 256 masks&quot;</span>); }
+    <span class="tok-keyword">if</span> first &gt; ~<span class="tok-number">0</span>-(n-<span class="tok-number">1</span>) { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;mask seed overflow&quot;</span>); }
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> data = <a class="code-ref" href="../../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()." tabindex="-1"><span class="tok-type">list</span></a>&lt;<span class="tok-type">f64</span>&gt;();
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..n { <a class="code-ref" href="../../../module-core.html#list_extend" title="Append every item of a second list in order."><span class="tok-method">list_extend</span></a>(data,<span class="tok-method">shape</span>(first+i)); }
+    t.<a class="code-ref" href="../../../module-tensor.html#tensor.create" title="Build from a shape and an exact number of flat values."><span class="tok-method">create</span></a>([n,<span class="tok-number">16</span>,<span class="tok-number">16</span>,<span class="tok-number">1</span>],data)
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../index.html">Contents</a>
+<a href="../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

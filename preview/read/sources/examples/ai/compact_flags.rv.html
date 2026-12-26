@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>examples/ai/compact_flags.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../site.css">
+<link rel="stylesheet" href="../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../index.html">Contents</a><a href="../../../reference.html">API</a>
+<a href="../../../../index.html#source/examples/ai/compact_flags.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../text-models.html#compare-weight-formats">← Build text models</a></div><h1 class="read-file">examples/ai/compact_flags.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-comment">// Compare storage and predictions on the held-out questions. Optionally</span>
+<span class="tok-comment">// write one verified SafeTensors checkpoint for an inference-only app.</span>
+<span class="tok-keyword">use</span> <span class="tok-keyword">local</span> flags;
+<span class="tok-keyword">use</span> <span class="tok-keyword">local</span> flag_samples;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> transformer <span class="tok-keyword">as</span> tf;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> tensor <span class="tok-keyword">as</span> t;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> math;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> <span class="tok-type">bytes</span> <span class="tok-keyword">as</span> buf;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> io;
+
+<span class="tok-keyword">fn</span> <span class="tok-method">compare</span>(tf.<span class="tok-type">Model</span> original, <span class="tok-type">bytes</span> file, <span class="tok-type">int</span> bits, <span class="tok-type">int</span> group) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">bytes</span>&gt; {
+    <span class="tok-keyword">let</span> packed = tf.<a class="code-ref" href="../../../module-transformer.html#transformer.quantize" title="Convert a dense model to a transformer.QuantizedModel."><span class="tok-method">quantize</span></a>(original,bits,group)?;
+    <span class="tok-keyword">let</span> body = tf.<a class="code-ref" href="../../../module-transformer.html#transformer.encode_quantized" title="Write a SafeTensors archive with format set to rustv-decoder-quantized-v1."><span class="tok-method">encode_quantized</span></a>(packed)?;
+    <span class="tok-keyword">let</span> loaded = tf.<a class="code-ref" href="../../../module-transformer.html#transformer.decode_quantized" title="Read an archive, validate the directory, then check all scales, codes and row padding."><span class="tok-method">decode_quantized</span></a>(body)?;
+    <span class="tok-keyword">if</span> loaded != packed { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type."><span class="tok-method">err</span></a>(<span class="tok-string">&quot;packed checkpoint changed on reload&quot;</span>); }
+    <span class="tok-keyword">let</span> cases = flag_samples.<span class="tok-method">rows</span>(<span class="tok-number">2</span>);
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> exact = <span class="tok-number">0</span>;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> hits = <span class="tok-number">0</span>;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> baseline = <span class="tok-number">0</span>;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> worst = <span class="tok-number">0f64</span>;
+    <span class="tok-keyword">for</span> row <span class="tok-keyword">in</span> cases {
+        <span class="tok-keyword">let</span> base = tf.<a class="code-ref" href="../../../module-transformer.html#transformer.cache" title="Read a prompt of zero or more token IDs into a fresh cache for the model."><span class="tok-method">cache</span></a>(original,row.tokens)?;
+        <span class="tok-keyword">let</span> state = tf.<a class="code-ref" href="../../../module-transformer.html#transformer.quantized_cache" title="Begin a cache using the compressed parameters and a list of prompt IDs."><span class="tok-method">quantized_cache</span></a>(loaded,row.tokens)?;
+        <span class="tok-keyword">let</span> a = <a class="code-ref" href="../../../module-core.html#option_ok_or" title="Turn a present option into a successful result, or use the given error for a missing value."><span class="tok-method">option_ok_or</span></a>(tf.<a class="code-ref" href="../../../module-transformer.html#transformer.logits" title="Return the latest rank-one vector of scores for the next token, or none() for an empty cache."><span class="tok-method">logits</span></a>(base),<span class="tok-string">&quot;missing baseline scores&quot;</span>)?;
+        <span class="tok-keyword">let</span> b = <a class="code-ref" href="../../../module-core.html#option_ok_or" title="Turn a present option into a successful result, or use the given error for a missing value." tabindex="-1"><span class="tok-method">option_ok_or</span></a>(tf.<a class="code-ref" href="../../../module-transformer.html#transformer.logits" title="Return the latest rank-one vector of scores for the next token, or none() for an empty cache." tabindex="-1"><span class="tok-method">logits</span></a>(state),<span class="tok-string">&quot;missing quantized scores&quot;</span>)?;
+        <span class="tok-keyword">let</span> old = t.<a class="code-ref" href="../../../module-tensor.html#tensor.top_k" title="Return the top k class indices of each final-axis row in descending score order."><span class="tok-method">top_k</span></a>(a,<span class="tok-number">1</span>)?[<span class="tok-number">0</span>];
+        <span class="tok-keyword">let</span> next = t.<a class="code-ref" href="../../../module-tensor.html#tensor.top_k" title="Return the top k class indices of each final-axis row in descending score order." tabindex="-1"><span class="tok-method">top_k</span></a>(b,<span class="tok-number">1</span>)?[<span class="tok-number">0</span>];
+        <span class="tok-keyword">if</span> old == row.answer { baseline += <span class="tok-number">1</span>; }
+        <span class="tok-keyword">if</span> next == row.answer { hits += <span class="tok-number">1</span>; }
+        <span class="tok-keyword">if</span> old == next { exact += <span class="tok-number">1</span>; }
+        <span class="tok-keyword">let</span> diff = t.<a class="code-ref" href="../../../module-tensor.html#tensor.data" title="Return a flat snapshot for a file, a chart or a matrix."><span class="tok-method">data</span></a>(t.<a class="code-ref" href="../../../module-tensor.html#tensor.subtract" title="Subtract the second tensor from the first after broadcasting."><span class="tok-method">subtract</span></a>(a,b)?);
+        <span class="tok-keyword">for</span> value <span class="tok-keyword">in</span> diff { worst = math.<a class="code-ref" href="../../../module-math.html#math.max64" title="Return the larger double."><span class="tok-method">max64</span></a>(worst,math.<a class="code-ref" href="../../../module-math.html#math.abs64" title="Return the absolute value of a double."><span class="tok-method">abs64</span></a>(value)); }
+    }
+    <span class="tok-keyword">let</span> count = <a class="code-ref" href="../../../module-core.html#list_len" title="Count the elements of a list in constant time."><span class="tok-method">list_len</span></a>(cases);
+    io.<a class="code-ref" href="../../../module-io.html#io.write_line" title="Write text followed by LF and flush standard output."><span class="tok-method">write_line</span></a>(<span class="tok-keyword">f</span><span class="tok-string">&quot;</span><span class="tok-keyword">{</span>bits<span class="tok-keyword">}</span><span class="tok-string"> bits   group </span><span class="tok-keyword">{</span>group<span class="tok-keyword">}</span><span class="tok-string">   </span><span class="tok-keyword">{</span>buf.<a class="code-ref" href="../../../module-bytes.html#bytes.len" title="Return the number of octets in the buffer."><span class="tok-method">len</span></a>(body)<span class="tok-keyword">}</span><span class="tok-string"> bytes   </span><span class="tok-keyword">{</span>hits<span class="tok-keyword">}</span><span class="tok-string">/</span><span class="tok-keyword">{</span>count<span class="tok-keyword">}</span><span class="tok-string"> correct&quot;</span>)?;
+    io.<a class="code-ref" href="../../../module-io.html#io.write_line" title="Write text followed by LF and flush standard output." tabindex="-1"><span class="tok-method">write_line</span></a>(<span class="tok-keyword">f</span><span class="tok-string">&quot;  F32   </span><span class="tok-keyword">{</span>buf.<a class="code-ref" href="../../../module-bytes.html#bytes.len" title="Return the number of octets in the buffer." tabindex="-1"><span class="tok-method">len</span></a>(file)<span class="tok-keyword">}</span><span class="tok-string"> bytes   </span><span class="tok-keyword">{</span>baseline<span class="tok-keyword">}</span><span class="tok-string">/</span><span class="tok-keyword">{</span>count<span class="tok-keyword">}</span><span class="tok-string"> correct&quot;</span>)?;
+    io.<a class="code-ref" href="../../../module-io.html#io.write_line" title="Write text followed by LF and flush standard output." tabindex="-1"><span class="tok-method">write_line</span></a>(<span class="tok-keyword">f</span><span class="tok-string">&quot;  Same prediction </span><span class="tok-keyword">{</span>exact<span class="tok-keyword">}</span><span class="tok-string">/</span><span class="tok-keyword">{</span>count<span class="tok-keyword">}</span><span class="tok-string">   largest logit difference </span><span class="tok-keyword">{</span>worst<span class="tok-number">:.5</span><span class="tok-keyword">}</span><span class="tok-string">&quot;</span>)?;
+    <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>(body)
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">main</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> file = <a class="code-ref" href="../../../module-core.html#embed_bytes" title="Include a file as immutable bytes."><span class="tok-method">embed_bytes</span></a>(<span class="tok-string">&quot;flags.safetensors&quot;</span>);
+    <span class="tok-keyword">let</span> model = flags.<span class="tok-method">load</span>(file)?;
+    <span class="tok-keyword">let</span> arguments = <a class="code-ref" href="../../../module-core.html#args" title="Collect the program arguments after the executable name as a list of native paths."><span class="tok-method">args</span></a>();
+    <span class="tok-keyword">if</span> <a class="code-ref" href="../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(arguments) == <span class="tok-number">0</span> {
+        <span class="tok-keyword">for</span> bits <span class="tok-keyword">in</span> [<span class="tok-number">4</span>,<span class="tok-number">8</span>] { <span class="tok-keyword">let</span> _ = <span class="tok-method">compare</span>(model,file,bits,<span class="tok-number">16</span>)?; }
+        <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(());
+    }
+    <span class="tok-keyword">if</span> <a class="code-ref" href="../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(arguments) != <span class="tok-number">3</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;compact_flags [BITS GROUP OUTPUT.safetensors]&quot;</span>); }
+    <span class="tok-keyword">let</span> bits = <a class="code-ref" href="../../../module-core.html#parse_int" title="Parse a decimal unsigned 64-bit integer from text."><span class="tok-method">parse_int</span></a>(<a class="code-ref" href="../../../module-core.html#path_text" title="Convert a native path to UTF-8 text."><span class="tok-method">path_text</span></a>(arguments[<span class="tok-number">0</span>])?)?;
+    <span class="tok-keyword">let</span> group = <a class="code-ref" href="../../../module-core.html#parse_int" title="Parse a decimal unsigned 64-bit integer from text." tabindex="-1"><span class="tok-method">parse_int</span></a>(<a class="code-ref" href="../../../module-core.html#path_text" title="Convert a native path to UTF-8 text." tabindex="-1"><span class="tok-method">path_text</span></a>(arguments[<span class="tok-number">1</span>])?)?;
+    <span class="tok-keyword">let</span> body = <span class="tok-method">compare</span>(model,file,bits,group)?;
+    <span class="tok-keyword">let</span> writer = io.<a class="code-ref" href="../../../module-io.html#io.stage" title="Create a temporary output file in the destination’s existing parent directory."><span class="tok-method">stage</span></a>(arguments[<span class="tok-number">2</span>])?;
+    io.<a class="code-ref" href="../../../module-io.html#io.write" title="Write the complete buffer to a writer."><span class="tok-method">write</span></a>(writer,body)?;
+    io.<a class="code-ref" href="../../../module-io.html#io.commit" title="Flush and sync a staged file, replace its destination and close every copy of the writer."><span class="tok-method">commit</span></a>(writer)
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../index.html">Contents</a>
+<a href="../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

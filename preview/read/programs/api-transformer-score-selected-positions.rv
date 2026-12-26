@@ -1,0 +1,21 @@
+use std transformer as tf;
+use std tensor as t;
+use std autodiff as ad;
+
+fn main() -> result<unit> {
+    let c = tf.Config(6, 8, 4, 2, 1, 8, 0.1f64);
+    let m = tf.create(c, 4)?;
+    let plan = tf.plan(c, 3, [0, 2])?;
+    let ids = t.indices([2, 3], [0, 1, 2, 2, 3, 4])?;
+    let labels = t.indices([2, 2], [1, 3, 3, 5])?;
+    let logits = tf.predict(plan, m, ids)?;
+    let shape = t.shape(logits);
+    print(f"{shape[0]} prompts, {shape[1]} positions, {shape[2]} scores");
+    let trace = tf.objective(plan, m, ids, labels, none())?;
+    let loss = t.data(ad.output(trace))[0];
+    if loss < 0f64 { return err("negative loss"); }
+    let state = ad.adam(tf.weights(m))?;
+    let (next, _) = tf.train(plan, state, ids, labels, 7, 0.001f64, 1f64)?;
+    print(f"{ad.updates(next)} update");
+    ok(())
+}

@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>examples/ai/ink.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../site.css">
+<link rel="stylesheet" href="../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../index.html">Contents</a><a href="../../../reference.html">API</a>
+<a href="../../../../index.html#source/examples/ai/ink.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../learning.html#train-from-scratch">← Train an image classifier</a></div><h1 class="read-file">examples/ai/ink.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-comment">// Common graph and mark generator for the trainer and the Lantern pad.</span>
+<span class="tok-keyword">module</span> ink;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> autodiff <span class="tok-keyword">as</span> ad;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> safetensors <span class="tok-keyword">as</span> st;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> tensor <span class="tok-keyword">as</span> t;
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">fn</span> <span class="tok-method">labels</span>() -&gt; <span class="tok-type">list</span>&lt;<span class="tok-type">text</span>&gt; { [<span class="tok-string">&quot;Plus&quot;</span>, <span class="tok-string">&quot;Cross&quot;</span>, <span class="tok-string">&quot;Box&quot;</span>, <span class="tok-string">&quot;Diamond&quot;</span>] }
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">fn</span> <span class="tok-method">mark</span>(<span class="tok-type">int</span> label, <span class="tok-type">int</span> cx, <span class="tok-type">int</span> cy) -&gt; <span class="tok-type">list</span>&lt;<span class="tok-type">f64</span>&gt; {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> cells = <a class="code-ref" href="../../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()."><span class="tok-type">list</span></a>&lt;<span class="tok-type">f64</span>&gt;();
+    <span class="tok-keyword">for</span> row <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">8</span> {
+        <span class="tok-keyword">let</span> y = <span class="tok-keyword">if</span> cy &gt; row { cy - row } <span class="tok-keyword">else</span> { row - cy };
+        <span class="tok-keyword">for</span> col <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">8</span> {
+            <span class="tok-keyword">let</span> x = <span class="tok-keyword">if</span> cx &gt; col { cx - col } <span class="tok-keyword">else</span> { col - cx };
+            <span class="tok-keyword">let</span> on = <span class="tok-keyword">if</span> label == <span class="tok-number">0</span> { x == <span class="tok-number">0</span> || y == <span class="tok-number">0</span> }
+                <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> label == <span class="tok-number">1</span> { x == y }
+                <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> label == <span class="tok-number">2</span> { x == <span class="tok-number">2</span> || y == <span class="tok-number">2</span> }
+                <span class="tok-keyword">else</span> { x + y == <span class="tok-number">2</span> };
+            <a class="code-ref" href="../../../module-core.html#push" title="Add one element at the end of a mutable list."><span class="tok-method">push</span></a>(cells, <span class="tok-keyword">if</span> on &amp;&amp; x &lt;= <span class="tok-number">2</span> &amp;&amp; y &lt;= <span class="tok-number">2</span> { <span class="tok-number">1f64</span> } <span class="tok-keyword">else</span> { <span class="tok-number">0f64</span> });
+        }
+    }
+    cells
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">fn</span> <span class="tok-method">network</span>() -&gt; <span class="tok-type">result</span>&lt;ad.<span class="tok-type">Graph</span>&gt; {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> g = ad.<a class="code-ref" href="../../../module-autodiff.html#autodiff.graph" title="Start with at least one input."><span class="tok-method">graph</span></a>([<span class="tok-string">&quot;pixels&quot;</span>, <span class="tok-string">&quot;filters&quot;</span>, <span class="tok-string">&quot;offset&quot;</span>, <span class="tok-string">&quot;weights&quot;</span>, <span class="tok-string">&quot;bias&quot;</span>, <span class="tok-string">&quot;targets&quot;</span>])?;
+    g = ad.<a class="code-ref" href="../../../module-autodiff.html#autodiff.conv2d" title="Cross-correlate channels-last images [batch, height, width, channels] with filters [height, width, input channels, output channels]."><span class="tok-method">conv2d</span></a>(g, <span class="tok-string">&quot;maps&quot;</span>, <span class="tok-string">&quot;pixels&quot;</span>, <span class="tok-string">&quot;filters&quot;</span>, <span class="tok-number">1</span>, <span class="tok-number">0</span>)?;
+    g = ad.<a class="code-ref" href="../../../module-autodiff.html#autodiff.add" title="Add tensors with broadcasting."><span class="tok-method">add</span></a>(g, <span class="tok-string">&quot;shift&quot;</span>, <span class="tok-string">&quot;maps&quot;</span>, <span class="tok-string">&quot;offset&quot;</span>)?;
+    g = ad.<a class="code-ref" href="../../../module-autodiff.html#autodiff.relu" title="Return the positive part."><span class="tok-method">relu</span></a>(g, <span class="tok-string">&quot;light&quot;</span>, <span class="tok-string">&quot;shift&quot;</span>)?;
+    g = ad.<a class="code-ref" href="../../../module-autodiff.html#autodiff.max_pool2d" title="Slide a square window with a positive stride."><span class="tok-method">max_pool2d</span></a>(g, <span class="tok-string">&quot;pooled&quot;</span>, <span class="tok-string">&quot;light&quot;</span>, <span class="tok-number">6</span>, <span class="tok-number">6</span>)?;
+    g = ad.<a class="code-ref" href="../../../module-autodiff.html#autodiff.reshape" title="Keep the element count."><span class="tok-method">reshape</span></a>(g, <span class="tok-string">&quot;flat&quot;</span>, <span class="tok-string">&quot;pooled&quot;</span>, [<span class="tok-number">0</span>, <span class="tok-number">8</span>])?;
+    g = ad.<a class="code-ref" href="../../../module-autodiff.html#autodiff.mean" title="Average over an axis, removing it."><span class="tok-method">mean</span></a>(g, <span class="tok-string">&quot;row&quot;</span>, <span class="tok-string">&quot;light&quot;</span>, <span class="tok-number">1</span>)?;
+    g = ad.<a class="code-ref" href="../../../module-autodiff.html#autodiff.mean" title="Average over an axis, removing it." tabindex="-1"><span class="tok-method">mean</span></a>(g, <span class="tok-string">&quot;average&quot;</span>, <span class="tok-string">&quot;row&quot;</span>, <span class="tok-number">1</span>)?;
+    g = ad.<a class="code-ref" href="../../../module-autodiff.html#autodiff.concat" title="Join one through 256 sources along one axis."><span class="tok-method">concat</span></a>(g, <span class="tok-string">&quot;features&quot;</span>, [<span class="tok-string">&quot;flat&quot;</span>, <span class="tok-string">&quot;average&quot;</span>], <span class="tok-number">1</span>)?;
+    g = ad.<a class="code-ref" href="../../../module-autodiff.html#autodiff.matmul" title="Multiply the final two axes as matrices and broadcast leading dimensions."><span class="tok-method">matmul</span></a>(g, <span class="tok-string">&quot;mix&quot;</span>, <span class="tok-string">&quot;features&quot;</span>, <span class="tok-string">&quot;weights&quot;</span>)?;
+    g = ad.<a class="code-ref" href="../../../module-autodiff.html#autodiff.add" title="Add tensors with broadcasting." tabindex="-1"><span class="tok-method">add</span></a>(g, <span class="tok-string">&quot;scores&quot;</span>, <span class="tok-string">&quot;mix&quot;</span>, <span class="tok-string">&quot;bias&quot;</span>)?;
+    g = ad.<a class="code-ref" href="../../../module-autodiff.html#autodiff.softmax" title="Convert scores to probabilities on one axis."><span class="tok-method">softmax</span></a>(g, <span class="tok-string">&quot;probability&quot;</span>, <span class="tok-string">&quot;scores&quot;</span>, <span class="tok-number">1</span>)?;
+    ad.<a class="code-ref" href="../../../module-autodiff.html#autodiff.cross_entropy" title="Take raw scores and target probabilities of the same shape with at least two classes on the last axis."><span class="tok-method">cross_entropy</span></a>(g, <span class="tok-string">&quot;loss&quot;</span>, <span class="tok-string">&quot;scores&quot;</span>, <span class="tok-string">&quot;targets&quot;</span>)
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">fn</span> <span class="tok-method">load</span>(<span class="tok-type">bytes</span> data) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">map</span>&lt;<span class="tok-type">text</span>, t.<span class="tok-type">Tensor</span>&gt;&gt; {
+    <span class="tok-keyword">let</span> model = st.<a class="code-ref" href="../../../module-safetensors.html#safetensors.parse" title="Check a complete file and return a directory over its bytes."><span class="tok-method">parse</span></a>(data)?;
+    <span class="tok-keyword">if</span> <a class="code-ref" href="../../../module-core.html#map_get" title="Return a copy of the value for an exact key as an option."><span class="tok-method">map_get</span></a>(st.<a class="code-ref" href="../../../module-safetensors.html#safetensors.metadata" title="Read the optional text dictionary."><span class="tok-method">metadata</span></a>(model), <span class="tok-string">&quot;model&quot;</span>) != <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option."><span class="tok-method">some</span></a>(<span class="tok-string">&quot;ink-8x8-v1&quot;</span>) || <a class="code-ref" href="../../../module-core.html#list_len" title="Count the elements of a list in constant time."><span class="tok-method">list_len</span></a>(st.<a class="code-ref" href="../../../module-safetensors.html#safetensors.entries" title="Return entries in payload order."><span class="tok-method">entries</span></a>(model)) != <span class="tok-number">4</span> {
+        <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type."><span class="tok-method">err</span></a>(<span class="tok-string">&quot;expected the ink-8x8-v1 model&quot;</span>);
+    }
+    <span class="tok-keyword">let</span> shapes = <span class="tok-type">map</span>[<span class="tok-string">&quot;filters&quot;</span> =&gt; [<span class="tok-number">3</span>,<span class="tok-number">3</span>,<span class="tok-number">1</span>,<span class="tok-number">8</span>], <span class="tok-string">&quot;offset&quot;</span> =&gt; [<span class="tok-number">8</span>], <span class="tok-string">&quot;weights&quot;</span> =&gt; [<span class="tok-number">16</span>,<span class="tok-number">4</span>], <span class="tok-string">&quot;bias&quot;</span> =&gt; [<span class="tok-number">4</span>]];
+    <span class="tok-keyword">for</span> item <span class="tok-keyword">in</span> st.<a class="code-ref" href="../../../module-safetensors.html#safetensors.entries" title="Return entries in payload order." tabindex="-1"><span class="tok-method">entries</span></a>(model) {
+        <span class="tok-keyword">if</span> <a class="code-ref" href="../../../module-core.html#map_get" title="Return a copy of the value for an exact key as an option." tabindex="-1"><span class="tok-method">map_get</span></a>(shapes, item.name) != <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(item.shape) || item.dtype != <span class="tok-string">&quot;F32&quot;</span> {
+            <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;unexpected model weights&quot;</span>);
+        }
+    }
+    st.<a class="code-ref" href="../../../module-safetensors.html#safetensors.tensors" title="Read every entry into one map."><span class="tok-method">tensors</span></a>(model)
+}
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">fn</span> <span class="tok-method">predict</span>(ad.<span class="tok-type">Graph</span> graph, <span class="tok-keyword">mut</span> <span class="tok-type">map</span>&lt;<span class="tok-type">text</span>, t.<span class="tok-type">Tensor</span>&gt; weights, t.<span class="tok-type">Tensor</span> pixels) -&gt; <span class="tok-type">result</span>&lt;t.<span class="tok-type">Tensor</span>&gt; {
+    <a class="code-ref" href="../../../module-core.html#put" title="Insert a key and value or replace the value already stored there."><span class="tok-method">put</span></a>(weights, <span class="tok-string">&quot;pixels&quot;</span>, pixels);
+    <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>(ad.<a class="code-ref" href="../../../module-autodiff.html#autodiff.output" title="Read the requested result from a trace."><span class="tok-method">output</span></a>(ad.<a class="code-ref" href="../../../module-autodiff.html#autodiff.run" title="Evaluate only the dependencies of the requested target."><span class="tok-method">run</span></a>(graph, weights, <span class="tok-string">&quot;probability&quot;</span>)?))
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../index.html">Contents</a>
+<a href="../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

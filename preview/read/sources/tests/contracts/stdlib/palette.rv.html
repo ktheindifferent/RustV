@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>tests/contracts/stdlib/palette.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../../site.css">
+<link rel="stylesheet" href="../../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../../index.html">Contents</a><a href="../../../../reference.html">API</a>
+<a href="../../../../../index.html#source/tests/contracts/stdlib/palette.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../../contract-tests.html#interpret-function-entries">← Run contract tests</a></div><h1 class="read-file">tests/contracts/stdlib/palette.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> test;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> math;
+
+<span class="tok-keyword">fn</span> <span class="tok-method">expected_channel</span>(<span class="tok-type">int</span> old, <span class="tok-type">int</span> bits) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">let</span> step = (bits % <span class="tok-number">256</span>) % <span class="tok-number">10</span>;
+    <span class="tok-keyword">if</span> (bits &amp; <span class="tok-number">256</span>) == <span class="tok-number">0</span> { <span class="tok-keyword">return</span> math.<a class="code-ref" href="../../../../module-math.html#math.saturating_sub" title="Subtract b from a and clamp the difference."><span class="tok-method">saturating_sub</span></a>(old, step); }
+    <span class="tok-keyword">if</span> step &gt; <span class="tok-number">255</span> - old { <span class="tok-number">255</span> } <span class="tok-keyword">else</span> { old + step }
+}
+
+<span class="tok-comment">// Exercise individual proposals without asking the host for entropy or</span>
+<span class="tok-comment">// running 300,000 annealing steps on every test input.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">test_palette_incremental_distance</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-method">trials</span>(|n| {
+        <span class="tok-keyword">let</span> count = <span class="tok-number">2</span> + n % <span class="tok-number">8</span>;
+        <span class="tok-keyword">let</span> fixed = <span class="tok-method">draw</span>(n, <span class="tok-number">10</span>) % count;
+        <span class="tok-keyword">let</span> weighted = (n &amp; <span class="tok-number">8</span>) != <span class="tok-number">0</span>;
+        <span class="tok-keyword">let</span> metric = <span class="tok-keyword">if</span> weighted { <span class="tok-string">&quot;ciede2000&quot;</span> } <span class="tok-keyword">else</span> { <span class="tok-string">&quot;cie76&quot;</span> };
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> colors = <a class="code-ref" href="../../../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()."><span class="tok-type">list</span></a>&lt;<span class="tok-type">Value</span>&gt;();
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> labs = <a class="code-ref" href="../../../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()." tabindex="-1"><span class="tok-type">list</span></a>&lt;<span class="tok-type">Components</span>&gt;();
+        <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..count {
+            <span class="tok-keyword">let</span> value = <span class="tok-method">from_rgb</span>(<span class="tok-method">draw</span>(n, i) &amp; <span class="tok-number">0xffffff</span>);
+            <a class="code-ref" href="../../../../module-core.html#push" title="Add one element at the end of a mutable list."><span class="tok-method">push</span></a>(colors, value);
+            <a class="code-ref" href="../../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(labs, <span class="tok-method">_lab</span>(value));
+        }
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> nearest = <span class="tok-method">_neighbors</span>(labs, weighted);
+        <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">4</span> {
+            <span class="tok-keyword">let</span> score = <span class="tok-method">_score</span>(nearest, fixed);
+            <span class="tok-keyword">let</span> bits = <span class="tok-method">draw</span>(n, <span class="tok-number">11</span> + i);
+            <span class="tok-keyword">let</span> moved = <span class="tok-method">_movable</span>(score, fixed, bits);
+            test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition."><span class="tok-method">expect</span></a>(moved &gt;= fixed &amp;&amp; moved &lt; count, <span class="tok-string">&quot;fixed color moved&quot;</span>);
+            test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(moved == score.first || moved == score.second, <span class="tok-string">&quot;move closest pair&quot;</span>);
+            <span class="tok-keyword">let</span> old = <span class="tok-method">packed</span>(colors[moved]);
+            <span class="tok-keyword">let</span> proposal = <span class="tok-method">_nearby</span>(colors[moved], bits);
+            <span class="tok-keyword">let</span> word = <span class="tok-method">packed</span>(proposal);
+            <span class="tok-keyword">for</span> channel <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">3</span> {
+                <span class="tok-keyword">let</span> before = (old &gt;&gt; (<span class="tok-number">16</span> - <span class="tok-number">8</span>*channel)) &amp; <span class="tok-number">255</span>;
+                <span class="tok-keyword">let</span> after = (word &gt;&gt; (<span class="tok-number">16</span> - <span class="tok-number">8</span>*channel)) &amp; <span class="tok-number">255</span>;
+                test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal."><span class="tok-method">equal</span></a>(after, <span class="tok-method">expected_channel</span>(before, bits &gt;&gt; (<span class="tok-number">9</span>*channel)));
+            }
+            colors[moved] = proposal;
+            labs[moved] = <span class="tok-method">_lab</span>(proposal);
+            nearest = <span class="tok-method">_trial</span>(labs, nearest, moved, weighted);
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<a class="code-ref" href="../../../../module-core.html#list_len" title="Count the elements of a list in constant time."><span class="tok-method">list_len</span></a>(nearest), count);
+
+            <span class="tok-comment">// Compare the incremental update with a full pairwise scan.</span>
+            <span class="tok-comment">// Ties may choose either index with that distance.</span>
+            <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> minimum = <span class="tok-number">1e30f64</span>;
+            <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> total = <span class="tok-number">0f64</span>;
+            <span class="tok-keyword">for</span> j <span class="tok-keyword">in</span> <span class="tok-number">0</span>..count {
+                <span class="tok-keyword">let</span> found = nearest[j];
+                test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(found.index &lt; count &amp;&amp; found.index != j, <span class="tok-string">&quot;neighbor index&quot;</span>);
+                <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> best = <span class="tok-number">1e30f64</span>;
+                <span class="tok-keyword">for</span> k <span class="tok-keyword">in</span> <span class="tok-number">0</span>..count {
+                    <span class="tok-keyword">if</span> k != j { best = math.<a class="code-ref" href="../../../../module-math.html#math.min64" title="Return the smaller double."><span class="tok-method">min64</span></a>(best, <span class="tok-method">distance</span>(colors[j], colors[k], metric)?); }
+                }
+                test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(math.<a class="code-ref" href="../../../../module-math.html#math.abs64" title="Return the absolute value of a double."><span class="tok-method">abs64</span></a>(found.distance - best) &lt; <span class="tok-number">1e-9f64</span>, <span class="tok-string">&quot;stale distance&quot;</span>);
+                <span class="tok-keyword">let</span> actual = <span class="tok-method">distance</span>(colors[j], colors[found.index], metric)?;
+                test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(math.<a class="code-ref" href="../../../../module-math.html#math.abs64" title="Return the absolute value of a double." tabindex="-1"><span class="tok-method">abs64</span></a>(actual - best) &lt; <span class="tok-number">1e-9f64</span>, <span class="tok-string">&quot;wrong neighbor&quot;</span>);
+                <span class="tok-keyword">if</span> j &gt;= fixed || found.index &gt;= fixed {
+                    minimum = math.<a class="code-ref" href="../../../../module-math.html#math.min64" title="Return the smaller double." tabindex="-1"><span class="tok-method">min64</span></a>(minimum, best);
+                    total += best;
+                }
+            }
+            <span class="tok-keyword">let</span> next = <span class="tok-method">_score</span>(nearest, fixed);
+            test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(math.<a class="code-ref" href="../../../../module-math.html#math.abs64" title="Return the absolute value of a double." tabindex="-1"><span class="tok-method">abs64</span></a>(next.minimum - minimum) &lt; <span class="tok-number">1e-9f64</span>, <span class="tok-string">&quot;wrong minimum&quot;</span>);
+            test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(math.<a class="code-ref" href="../../../../module-math.html#math.abs64" title="Return the absolute value of a double." tabindex="-1"><span class="tok-method">abs64</span></a>(next.mean * math.<a class="code-ref" href="../../../../module-math.html#math.real" title="Convert an unsigned integer to f64."><span class="tok-method">real</span></a>(count - fixed) - total) &lt; <span class="tok-number">1e-8f64</span>, <span class="tok-string">&quot;wrong mean&quot;</span>);
+        }
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>(())
+    })
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../../index.html">Contents</a>
+<a href="../../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

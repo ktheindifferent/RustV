@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>examples/web/download.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../site.css">
+<link rel="stylesheet" href="../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../index.html">Contents</a><a href="../../../reference.html">API</a>
+<a href="../../../../index.html#source/examples/web/download.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow">Source file</div><h1 class="read-file">examples/web/download.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-comment">// Serve just the file selected on the command line to local clients.</span>
+<span class="tok-comment">// A later replacement requires a new stamp and validator.</span>
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> fs;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> http;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> http_stream <span class="tok-keyword">as</span> wire;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> io;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> net;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> task;
+
+<span class="tok-keyword">fn</span> <span class="tok-method">main</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> files = <a class="code-ref" href="../../../module-core.html#args" title="Collect the program arguments after the executable name as a list of native paths."><span class="tok-method">args</span></a>();
+    <span class="tok-keyword">if</span> <a class="code-ref" href="../../../module-core.html#list_len" title="Count the elements of a list in constant time."><span class="tok-method">list_len</span></a>(files) != <span class="tok-number">1</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type."><span class="tok-method">err</span></a>(<span class="tok-string">&quot;usage: download FILE&quot;</span>); }
+    <span class="tok-keyword">let</span> file = files[<span class="tok-number">0</span>];
+    <span class="tok-keyword">let</span> stamp = fs.<a class="code-ref" href="../../../module-fs.html#fs.file_stamp" title="Capture a regular file’s size and identity or modification metadata for later comparisons."><span class="tok-method">file_stamp</span></a>(file)?;
+    <span class="tok-keyword">let</span> tag = <span class="tok-string">&quot;\&quot;&quot;</span> + fs.<a class="code-ref" href="../../../module-fs.html#fs.sha256_stamped" title="Stream a stamped regular file through SHA-256 on a blocking worker."><span class="tok-method">sha256_stamped</span></a>(file,stamp)? + <span class="tok-string">&quot;\&quot;&quot;</span>;
+    <span class="tok-keyword">let</span> info = wire.<a class="code-ref" href="../../../module-http_stream.html#http_stream.Resource" title="Describe one representation."><span class="tok-type">Resource</span></a>(<span class="tok-string">&quot;application/octet-stream&quot;</span>,stamp.size,tag,<a class="code-ref" href="../../../module-core.html#none" title="Construct an empty option."><span class="tok-method">none</span></a>(),<span class="tok-number">false</span>);
+    <span class="tok-keyword">let</span> handler = wire.<a class="code-ref" href="../../../module-http_stream.html#http_stream.Handler" title="Supply a function from a request to result&lt;http_stream.Content&gt;."><span class="tok-type">Handler</span></a>(|req| {
+        <span class="tok-keyword">if</span> req.<span class="tok-type">path</span> != <span class="tok-string">&quot;/download&quot;</span> { <span class="tok-keyword">return</span> wire.<a class="code-ref" href="../../../module-http_stream.html#http_stream.fixed" title="Prepare a nonstreaming reply."><span class="tok-method">fixed</span></a>(wire.<a class="code-ref" href="../../../module-http_stream.html#http_stream.reply" title="Build a final response with a status from 200 through 599, a media type and up to 16 MiB of bytes."><span class="tok-method">reply</span></a>(<span class="tok-number">404</span>,<span class="tok-string">&quot;text/plain&quot;</span>,b<span class="tok-string">&quot;Not found&quot;</span>)?); }
+        <span class="tok-keyword">let</span> selected = http.<a class="code-ref" href="../../../module-http.html#http.file_content" title="Prepare a download from a regular file."><span class="tok-method">file_content</span></a>(req,info,file,stamp)?;
+        <span class="tok-keyword">let</span> content = wire.<a class="code-ref" href="../../../module-http_stream.html#http_stream.field" title="Add an application header to prepared content."><span class="tok-method">field</span></a>(selected,<span class="tok-string">&quot;Content-Disposition&quot;</span>,<span class="tok-string">&quot;attachment; filename=\&quot;recording.bin\&quot;&quot;</span>)?;
+        wire.<a class="code-ref" href="../../../module-http_stream.html#http_stream.field" title="Add an application header to prepared content." tabindex="-1"><span class="tok-method">field</span></a>(content,<span class="tok-string">&quot;Cache-Control&quot;</span>,<span class="tok-string">&quot;private, no-cache&quot;</span>)
+    });
+    <span class="tok-keyword">let</span> listener = net.<a class="code-ref" href="../../../module-net.html#net.tcp_listen" title="Bind a numeric address such as 127.0.0.1:0 or [::1]:0."><span class="tok-method">tcp_listen</span></a>(<span class="tok-string">&quot;127.0.0.1:0&quot;</span>)?;
+    io.<a class="code-ref" href="../../../module-io.html#io.write_line" title="Write text followed by LF and flush standard output."><span class="tok-method">write_line</span></a>(<span class="tok-string">&quot;http://&quot;</span> + listener.address + <span class="tok-string">&quot;/download&quot;</span>)?;
+    <span class="tok-keyword">let</span> limits = wire.<a class="code-ref" href="../../../module-http_stream.html#http_stream.Limits" title="Supply a worker count from 1 to 128, the request body budget in bytes, then milliseconds for the whole request read, each write and the entire exchange."><span class="tok-type">Limits</span></a>(<span class="tok-number">4</span>,<span class="tok-number">0</span>,<span class="tok-number">5000</span>,<span class="tok-number">10000</span>,<span class="tok-number">300000</span>);
+    <span class="tok-keyword">let</span> _ = http.<a class="code-ref" href="../../../module-http.html#http.serve_content" title="Run a handler under the same connection limits, deadlines and cancellation rules as http.serve_streams."><span class="tok-method">serve_content</span></a>(listener,<span class="tok-number">0</span>,limits,task.<a class="code-ref" href="../../../module-task.html#task.cancellation" title="Create a fresh task.Cancellation token."><span class="tok-method">cancellation</span></a>(),handler)?;
+    net.<a class="code-ref" href="../../../module-net.html#net.listener_close" title="Stop accepting connections on all copies of a listener."><span class="tok-method">listener_close</span></a>(listener);
+    <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>(())
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../index.html">Contents</a>
+<a href="../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

@@ -1,0 +1,20 @@
+use std vision as v;
+use std tensor as t;
+
+fn main() -> result<unit> {
+    let p = v.plan(4,2,8,8,v.Fit::Contain)?;
+    let source = v.Bounds(1f64,0f64,3f64,2f64);
+    let some(model) = v.project(p,source)? else { return err("cropped"); };
+    if v.unproject(p,model)? != some(source) { return err("placement"); }
+    let boxes = t.from_rows([[2f64,2f64,6f64,6f64],[2f64,2f64,5f64,6f64]])?;
+    let scores = t.from_rows([[0.1f64,0.9f64],[0.2f64,0.8f64]])?;
+    let candidates = v.detections(p,boxes,scores,0.5f64)?;
+    let kept = v.nms(candidates,0.5f64,100,true)?;
+    let expected = v.Detection(source,1,0.9f64);
+    if kept != [expected] { return err("unexpected detection"); }
+    let pairs = v.assign(kept,[v.Target(source,1)],0.5f64)?;
+    if v.iou(kept[0].region,source)? != 1f64 { return err("wrong box"); }
+    print(f"{list_len(candidates)} candidates, {list_len(kept)} kept");
+    print(f"detection {pairs[0].detection} matches target {pairs[0].target}");
+    ok(())
+}

@@ -1,0 +1,16 @@
+use native;
+
+export fn cpu_count(native.View boot) -> int {
+    let some(tables) = native.boot_tables(boot) else { return 0; };
+    let some(pointer) = native.acpi_root(native.boot_table(boot, b"RSD PTR ", 0)) else { return 0; };
+    let name = if pointer.extended { b"XSDT" } else { b"RSDT" };
+    let dir = native.boot_table(boot, name, 0);
+    if native.acpi_count(dir) != some(tables.entries) { return 0; }
+    let some(first) = native.acpi_address(dir, 0) else { return 0; };
+    if first == 0 { return 0; }
+    let madt = native.boot_table(boot, b"APIC", 0);
+    let some(header) = native.acpi_header(madt) else { return 0; };
+    if header.length != native.length(madt) { return 0; }
+    let some(summary) = native.apic_info(madt) else { return 0; };
+    return summary.enabled;
+}

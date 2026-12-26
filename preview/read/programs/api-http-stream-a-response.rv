@@ -1,0 +1,26 @@
+use std http;
+use std http_stream as wire;
+use std net;
+use std task;
+
+fn main() -> result<unit> {
+    let listener = net.tcp_listen("127.0.0.1:0")?;
+    let limits = wire.Limits(2,0,5000,5000,15000);
+    let stop = task.cancellation();
+    let service = wire.Service(|req| wire.stream(200,"text/plain"),|req,index| {
+        if index == 0 { return ok(some(b"first\n")); }
+        if index == 1 { return ok(some(b"last\n")); }
+        ok(none())
+    });
+    let jobs: task.Group<result<wire.Summary>> = task.group();
+    task.submit(jobs,listener,|room| http.serve_streams(room,1,limits,stop,service));
+    let get = http.request("GET","http://"+listener.address+"/")?;
+    let response = http.send(http.client(1,10000)?,get,128)?;
+    print(response.body);
+    if let some(done) = task.next(jobs)? {
+        let stats = done?;
+        print(int_text(stats.completed));
+    }
+    net.listener_close(listener);
+    ok(())
+}

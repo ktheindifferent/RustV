@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>Data processing · RustV 0.1.0-dev</title>
+<link rel="icon" href="../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../site.css">
+<link rel="stylesheet" href="../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="index.html" class="brand" aria-label="RustV reading view home"><img src="../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="index.html">Contents</a><a href="reference.html">API</a>
+<a href="../index.html#guide/data" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow">Build / Data processing</div><h1 id="data-processing">Data processing</h1><details class="chapter-menu"><summary>On this page</summary><nav><a href="#read-fields-as-bytes" class="depth-2">Read fields as bytes</a><a href="#stream-a-file" class="depth-2">Stream a file</a><a href="#seek-by-record-number" class="depth-2">Seek by record number</a><a href="#summarize-observations" class="depth-2">Summarize observations</a><a href="#parse-a-usage-string" class="depth-2">Parse a usage string</a></nav></details>
+<p>Use <code>std csv</code> to read tables, <code>std stats</code> to summarize measurements and <code>std docopt</code> to express a command line as a usage string. The playground runs the in-memory examples. Open files, shared cursors and parallel tables use the native SDK.</p>
+<h2 id="read-fields-as-bytes">Read fields as bytes</h2>
+<p>For fixed columns, <a href="module-csv.html#topic-decode-named-columns">declare a CSV record</a> and let the reader match fields by name. Use byte rows when the shape varies or cells contain binary data.</p>
+<p>A single CSV record can span several lines. Decode records before converting individual fields to text. Try <a href="lessons/csv-columns.html">reading a quoted city name</a>.</p>
+<pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-keyword">use</span> <span class="tok-keyword">std</span> csv;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> encoding;
+
+<span class="tok-keyword">fn</span> <span class="tok-method">main</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> rows = csv.<a class="code-ref" href="module-csv.html#csv.decode_rows" title="Parse all records as byte fields and skip the first row when headers is true."><span class="tok-method">decode_rows</span></a>(b<span class="tok-string">&quot;id,place\n1,\&quot;Lima, PE\&quot;\n&quot;</span>, csv.<a class="code-ref" href="module-csv.html#csv.dialect" title="Return a default CSV configuration with comma delimiters, double quotes, a header on input, fixed record width and LF output."><span class="tok-method">dialect</span></a>())?;
+    <a class="code-ref" href="module-core.html#print" title="Write a line of text to standard output, adding a newline."><span class="tok-method">print</span></a>(encoding.<a class="code-ref" href="module-encoding.html#encoding.text" title="Decode a buffer as UTF-8."><span class="tok-type">text</span></a>(rows[<span class="tok-number">0</span>][<span class="tok-number">1</span>])?);
+    <span class="tok-keyword">return</span> <a class="code-ref" href="module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>(());
+}
+</code></pre>
+<p class="read-run"><a href="programs/guide-read-csv.rv" download="main.rv">Download source (.rv)</a><span><a href="../index.html#play/guide-read-csv">Try in the playground ↗</a> (requires JavaScript)</span></p><figure class="api-output"><figcaption>Playground output</figcaption><samp>Lima, PE
+</samp></figure><p><a href="module-csv.html#csv.dialect"><code>csv.dialect()</code></a> returns a mutable configuration when bound with <code>let mut</code>. The default reads a header and checks every record against the initial width. <a href="module-csv.html#csv.decode_rows"><code>csv.decode_rows(bytes, format)</code></a> returns a list of rows. Each row is a <code>list&lt;bytes&gt;</code>. <a href="module-csv.html#csv.encode_rows"><code>csv.encode_rows(rows, format)</code></a> writes all supplied rows including any header you supply. Set <code>format.headers = false;</code> for a round trip that treats every row as data.</p>
+<div class="table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>delimiter</code></td>
+<td>Field separator byte, normally 44. Use 9 for TSV.</td>
+</tr>
+<tr>
+<td><code>headers</code></td>
+<td>Exclude the first record on read. Native readers expose it through <a href="module-csv.html#csv.headers"><code>csv.headers</code></a>.</td>
+</tr>
+<tr>
+<td><code>flexible</code></td>
+<td>Allow different record widths. Check each selected index before access.</td>
+</tr>
+<tr>
+<td><code>quote</code>, <code>quoting</code></td>
+<td>Use a quote byte, normally 34, or disable quoting.</td>
+</tr>
+<tr>
+<td><code>double_quote</code>, <code>escape</code></td>
+<td>Double each embedded quote by default. Use an optional escape byte for backslash-style input.</td>
+</tr>
+<tr>
+<td><code>quote_style</code></td>
+<td>Choose <code>&quot;necessary&quot;</code>, <code>&quot;always&quot;</code>, <code>&quot;never&quot;</code> or <code>&quot;non_numeric&quot;</code> on output.</td>
+</tr>
+<tr>
+<td><code>record_end</code>, <code>crlf</code></td>
+<td>Read standard line endings and write LF by default. Enable CRLF output or supply a custom record terminator byte.</td>
+</tr>
+</tbody>
+</table></div>
+<p>Control bytes range from 0 to 255. <a href="module-encoding.html#encoding.text"><code>encoding.text</code></a> reports invalid UTF-8. <a href="module-bytes.html#bytes.utf8_lossy"><code>bytes.utf8_lossy</code></a> substitutes replacement characters. <a href="module-regex.html#regex.matches_bytes"><code>regex.matches_bytes</code></a> lets a byte pattern inspect a field directly. <a href="module-csv.html#csv.align_tabs"><code>csv.align_tabs</code></a> formats a tab-separated display and limits the result to 64 MiB. Keep the CSV writer for machine-readable output.</p>
+<h2 id="stream-a-file">Stream a file</h2>
+<pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-keyword">use</span> <span class="tok-keyword">std</span> csv;
+
+<span class="tok-keyword">fn</span> <span class="tok-method">main</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> format = csv.<a class="code-ref" href="module-csv.html#csv.dialect" title="Return a default CSV configuration with comma delimiters, double quotes, a header on input, fixed record width and LF output."><span class="tok-method">dialect</span></a>();
+    <span class="tok-keyword">let</span> source = csv.<a class="code-ref" href="module-csv.html#csv.reader" title="Open a shared byte cursor with the supplied dialect."><span class="tok-method">reader</span></a>(<a class="code-ref" href="module-core.html#some" title="Wrap a value as the present case of an option."><span class="tok-method">some</span></a>(<a class="code-ref" href="module-core.html#path" title="Convert text to a native path without accessing the filesystem."><span class="tok-type">path</span></a>(<span class="tok-string">&quot;in.csv&quot;</span>)), format)?;
+    <span class="tok-keyword">let</span> output = csv.<a class="code-ref" href="module-csv.html#csv.writer" title="Start a dialect-aware byte writer for a staged file, or pass none() for standard output."><span class="tok-method">writer</span></a>(<a class="code-ref" href="module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(<a class="code-ref" href="module-core.html#path" title="Convert text to a native path without accessing the filesystem." tabindex="-1"><span class="tok-type">path</span></a>(<span class="tok-string">&quot;out.csv&quot;</span>)), format)?;
+    <span class="tok-keyword">let</span> header = csv.<a class="code-ref" href="module-csv.html#csv.headers" title="Read the first record as a list of byte fields."><span class="tok-method">headers</span></a>(source)?;
+    <span class="tok-keyword">if</span> <a class="code-ref" href="module-core.html#list_len" title="Count the elements of a list in constant time."><span class="tok-method">list_len</span></a>(header) &gt; <span class="tok-number">0</span> { csv.<a class="code-ref" href="module-csv.html#csv.write" title="Encode a single list of byte fields."><span class="tok-method">write</span></a>(output, header)?; }
+    <span class="tok-keyword">while</span> <span class="tok-number">true</span> {
+        <span class="tok-keyword">let</span> rows = csv.<a class="code-ref" href="module-csv.html#csv.read_many" title="Read up to the requested row count, which must be between 1 and 65,536."><span class="tok-method">read_many</span></a>(source, <span class="tok-number">512</span>)?;
+        <span class="tok-keyword">if</span> <a class="code-ref" href="module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(rows) == <span class="tok-number">0</span> { <span class="tok-keyword">break</span>; }
+        csv.<a class="code-ref" href="module-csv.html#csv.write_many" title="Write a batch of byte records in order."><span class="tok-method">write_many</span></a>(output, rows)?;
+    }
+    <span class="tok-keyword">return</span> csv.<a class="code-ref" href="module-csv.html#csv.finish" title="Flush and close the CSV writer, publishing its staged file or flushing standard output."><span class="tok-method">finish</span></a>(output);
+}
+</code></pre>
+<p>Pass <a href="module-core.html#none"><code>none()</code></a> for stdin or stdout. Copies of a reader share a cursor. <a href="module-csv.html#csv.read"><code>csv.read</code></a> returns an optional row and <a href="module-csv.html#csv.skip"><code>csv.skip</code></a> returns the number of rows consumed. Request between 1 and 65,536 rows per batch. A batch can end early when its data reaches about 4 MiB or an input error follows valid rows. In the latter case the next read reports the error. An empty successful batch means end of input.</p>
+<p>File writers stage their content beside the destination. Finish exactly once to publish a complete file. A failed write closes all aliases. A failed conversion before finishing leaves an existing file in place. Bytes sent to stdout cannot be recalled.</p>
+<h2 id="seek-by-record-number">Seek by record number</h2>
+<p>Call <a href="module-csv.html#csv.create_index"><code>csv.create_index(data, index, format)?;</code></a> to write a csv-index compatible file. Open both paths with <a href="module-csv.html#csv.indexed"><code>csv.indexed(data, index, format)?</code></a> or use <a href="module-csv.html#csv.index_memory"><code>csv.index_memory(data, format)?</code></a> for a temporary offset table. Read <a href="module-csv.html#csv.index_count"><code>csv.index_count(source)?</code></a> to get an optional number of data rows. Seek to the first data row with <a href="module-csv.html#csv.seek"><code>csv.seek(source, 0)?;</code></a>. <a href="module-csv.html#csv.lookup"><code>csv.lookup(source, [2, 0, 2])?</code></a> returns rows in the requested order and leaves the cursor after the last requested row.</p>
+<p>Build the index with the same delimiter and quoting settings. Recreate it after changing the source. The reader checks timestamps, index lengths and accessed offsets. Those checks cannot identify every mismatch, such as two different files with the same size and timestamp. A lookup accepts up to 4,096 rows and estimates a limit of 64 MiB. Use independent readers for concurrent ranges.</p>
+<h2 id="summarize-observations">Summarize observations</h2>
+<p><a href="lessons/measurements.html">Compare mean and median</a> with an outlier. <a href="module-stats.html#stats.summarize"><code>stats.summarize</code></a> takes a nonempty list of finite <code>f64</code> values and returns a report with count, minimum, maximum, mean, population variance and standard deviation. <a href="module-stats.html#stats.median"><code>stats.median</code></a> uses the average of the two middle observations for an even count. Inputs that would produce nonfinite statistics return errors.</p>
+<p>For a stream, start with <a href="module-stats.html#stats.series"><code>stats.series()</code></a> and assign the result of <a href="module-stats.html#stats.add"><code>stats.add(series, sample)?</code></a> to a new or mutable variable. <a href="module-stats.html#stats.combine"><code>stats.combine</code></a> merges two independent series. Copies retain their original values. <a href="module-stats.html#stats.summary"><code>stats.summary</code></a> returns <a href="module-core.html#none"><code>none()</code></a> until the first observation.</p>
+<p>Native column tables share state across handles. <a href="module-stats.html#stats.table"><code>stats.table([2, 0], false, true, true)?</code></a> tracks the third column followed by the first. The three flags control counting missing fields as zero in the running moments, retaining numeric values for a median and retaining value frequencies. Add batches of byte rows with <a href="module-stats.html#stats.accumulate"><code>stats.accumulate</code></a>. A short row fails the entire batch. <a href="module-stats.html#stats.merge"><code>stats.merge</code></a> combines tables with matching selections and options into a fresh table. <a href="module-stats.html#stats.describe"><code>stats.describe(table, 0)?</code></a> lets the SDK select the worker count. It returns columns in selection order, including repeated selections.</p>
+<p>Column kinds are <code>empty</code>, <code>integer</code>, <code>float</code>, <code>text</code> and <code>bytes</code>. Integer sums use a signed 128-bit accumulator and return decimal text. Means, medians and standard deviations use double precision. For frequency counts alone, use <a href="module-stats.html#stats.histograms"><code>stats.histograms(columns, trim, skip_empty)</code></a>. <a href="module-stats.html#stats.ranked"><code>stats.ranked(table, slot, ascending, limit)</code></a> orders equal counts by bytes. Slot zero means the first selected column. A zero limit returns all values.</p>
+<h2 id="parse-a-usage-string">Parse a usage string</h2>
+<p><a href="lessons/docopt.html">Try a repeatable flag</a>. Call <a href="module-docopt.html#docopt.parse"><code>docopt.parse(usage, arguments, options_first, version)</code></a> with a list of text arguments that excludes the program name. Options-first mode stops parsing options at the first positional argument. Set the version with <a href="module-core.html#some"><code>some(&quot;1.0&quot;)</code></a> to support a declared version option.</p>
+<p>Inspect a successful parse with <code>flag</code>, <code>count</code>, <code>value</code>, <code>values</code> or <code>number</code>. A missing scalar gives <a href="module-core.html#none"><code>none()</code></a>. An invalid unsigned integer gives an error. Help, version and usage failures arrive as diagnostics carrying <code>status</code>, <code>stderr</code> and <code>message</code>. The program chooses where to write them and when to exit. For a typed declaration with native path values, see <a href="cli.html">command-line tools</a>.</p>
+<nav class="pager" aria-label="Chapters"><a rel="prev" href="cli.html">← Command-line tools</a><a rel="next" href="learning.html">Train an image classifier →</a></nav></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="index.html">Contents</a>
+<a href="../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

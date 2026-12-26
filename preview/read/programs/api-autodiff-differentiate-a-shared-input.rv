@@ -1,0 +1,23 @@
+use std autodiff as ad;
+use std tensor as t;
+
+fn main() -> result<unit> {
+    let mut g = ad.graph(["x"])?;
+    g = ad.multiply(g, "square", "x", "x")?;
+    g = ad.detach(g, "fixed", "square")?;
+    g = ad.add(g, "twice", "square", "fixed")?;
+    g = ad.sum(g, "total", "twice", 0)?;
+    let input = map["x" => t.create([2], [2f64, -3f64])?];
+    let pass = ad.run(g, input, "total")?;
+    let y = t.data(ad.output(pass))[0];
+    let square = ad.value(pass, "square")?;
+    let grad = t.data(ad.gradient(ad.gradients(pass)?, "x")?);
+    print(f"sum {y:.1} from {t.size(square)} squares");
+    print(f"gradient {grad[0]:.1} {grad[1]:.1}");
+
+    let vector = ad.run(g, input, "square")?;
+    let weighted = ad.backward(vector, t.create([2], [0.5f64, 0f64])?)?;
+    let dx = t.data(ad.gradient(weighted, "x")?);
+    print(f"weighted {dx[0]:.1} {dx[1]:.1}");
+    ok(())
+}

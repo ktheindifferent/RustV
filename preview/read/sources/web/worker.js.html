@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>web/worker.js · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../site.css">
+<link rel="stylesheet" href="../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../index.html">Contents</a><a href="../../reference.html">API</a>
+<a href="../../../index.html#source/web/worker.js" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../cli.html#export-a-console-program">← Command-line tools</a></div><h1 class="read-file">web/worker.js</h1><pre><code tabindex="0">// SPDX-License-Identifier: GPL-3.0-only
+// This worker hosts the compiled application. There is no RustV source
+// parser or interpreter in a WebAssembly export.
+&quot;use strict&quot;;
+
+function compiledGame(binary) {
+    const module = new WebAssembly.Module(binary);
+    if (WebAssembly.Module.imports(module).length) throw new Error(&quot;A web program cannot require host imports.&quot;);
+    const wasm = new WebAssembly.Instance(module, {}).exports;
+    const encode = new TextEncoder(), decode = new TextDecoder(&quot;utf-8&quot;, {fatal: true});
+    let buttons, stdout = &quot;&quot;, stderr = &quot;&quot;;
+    return input =&gt; {
+        const first = input.type !== &quot;step&quot;;
+        const event = first ? {args: input.args, stdin: input.stdin, replay: input.replay, record: !!input.record,
+            saves: input.saves} : {...input.devices};
+        if (first) stdout = stderr = &quot;&quot;;
+        if (event.pad) {
+            const pad = event.pad;
+            // A quick tap can have a pressed edge and no held buttons.
+            event.pad = {...pad, buttons: buttons.filter((_, i) =&gt; pad.buttons?.[i])};
+        }
+        if (!first) {
+            if (Number.isFinite(event.dt)) event.dt = Math.max(0, Math.min(60, event.dt));
+            else delete event.dt;
+        }
+        const data = encode.encode(JSON.stringify(event));
+        const slot = wasm.reserve(data.length);
+        if (!slot) throw new Error(&quot;The program input is too large.&quot;);
+        // Reserving a slot and running a callback can each grow linear
+        // memory. Acquire a new view after each operation.
+        new Uint8Array(wasm.memory.buffer, slot, data.length).set(data);
+        const length = first ? wasm.start() : wasm.step();
+        const header = wasm.message();
+        const result = JSON.parse(decode.decode(new Uint8Array(wasm.memory.buffer, header, length)));
+        if (result.error) return result;
+        if (first) buttons = result.buttons;
+        stdout += result.stdout || &quot;&quot;;
+        stderr += result.stderr || &quot;&quot;;
+        const {width, height, samples, game, status} = result;
+        let frame;
+        if (!result.console) {
+            if (!width || !height) throw new Error(&quot;The program ended before drawing a frame.&quot;);
+            const pixels = wasm.pixels();
+            frame = {width, height,
+                data: new Uint8ClampedArray(wasm.memory.buffer, pixels, width * height * 4).slice()};
+        }
+        const effects = [];
+        if (samples) {
+            const slot = wasm.samples();
+            effects.push({kind: &quot;stereo&quot;, segment: result.segment,
+                data: new Float32Array(wasm.memory.buffer, slot, samples).slice()});
+        }
+        let file;
+        if (result.file) {
+            const [name, length] = result.file;
+            const ptr = wasm.file_bytes();
+            file = {name, data: new Uint8Array(wasm.memory.buffer, ptr, length).slice()};
+        }
+        if (game) game.mixed = true;
+        return {frame, game, effects, stdout, stderr, status, recorded: result.recorded,
+            ...(result.saves &amp;&amp; {saves: result.saves}), ...(result.invalid_saves &amp;&amp; {invalidSaves: true}),
+            ...(result.still &amp;&amp; {still: true}), ...(file &amp;&amp; {file})};
+    };
+}
+
+if (typeof module !== &quot;undefined&quot; &amp;&amp; module.exports) {
+    module.exports = {compiledGame, compiledProgram: compiledGame};
+} else {
+    let game;
+    self.onmessage = ({data}) =&gt; {
+        try {
+            if (data.binary) game = compiledGame(data.binary);
+            const result = game(data);
+            const transfer = result.frame ? [result.frame.data.buffer, ...result.effects.map(e =&gt; e.data.buffer)] : [];
+            if (result.file) transfer.push(result.file.data.buffer);
+            self.postMessage(result, transfer);
+        } catch (error) {
+            const message = error instanceof WebAssembly.RuntimeError ?
+                &quot;The program stopped. Check arithmetic, indexes and memory use.&quot; :
+                error.message || &quot;The browser could not start the program.&quot;;
+            self.postMessage({error: message});
+        }
+    };
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../index.html">Contents</a>
+<a href="../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

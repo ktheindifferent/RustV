@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>tests/sdk/kernel_byte_order.py · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../site.css">
+<link rel="stylesheet" href="../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../index.html">Contents</a><a href="../../../reference.html">API</a>
+<a href="../../../../index.html#source/tests/sdk/kernel_byte_order.py" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../contract-tests.html#check-byte-order-on-powerpc64">← Run contract tests</a></div><h1 class="read-file">tests/sdk/kernel_byte_order.py</h1><pre><code tabindex="0"># SPDX-License-Identifier: GPL-3.0-only
+&quot;&quot;&quot;Run the RustV kernel contracts on big-endian PowerPC64 through QEMU.&quot;&quot;&quot;
+import argparse
+from pathlib import Path
+import shutil
+import sys
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / &quot;tools&quot;))
+import contract_kernels
+import contracts
+
+TARGET = &quot;powerpc64-unknown-linux-musl&quot;
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(&quot;suites&quot;, nargs=&quot;*&quot;, help=&quot;kernel suites, defaults to all kernels&quot;)
+    parser.add_argument(&quot;--stage&quot;, type=int, choices=(0, 1, 2), default=2)
+    parser.add_argument(&quot;--cases&quot;, type=int, default=64)
+    parser.add_argument(&quot;--seed&quot;, type=int, default=42)
+    parser.add_argument(&quot;--replay&quot;, type=int)
+    parser.add_argument(&quot;--timeout&quot;, type=int, default=1200, help=&quot;seconds per compile or case&quot;)
+    parser.add_argument(&quot;--emulator&quot;, default=&quot;qemu-ppc64&quot;)
+    parser.add_argument(&quot;--sysroot&quot;, type=Path, help=&quot;optional rustc sysroot containing the target libraries&quot;)
+    args = parser.parse_args()
+    if not 0 &lt;= args.seed &lt;= contracts.MAX_INT or args.replay is not None and not 0 &lt;= args.replay &lt;= contracts.MAX_INT:
+        parser.error(&quot;seed and replay input must fit unsigned 64-bit integers&quot;)
+    if not 1 &lt;= args.cases &lt;= 100000 or not 1 &lt;= args.timeout &lt;= 3600:
+        parser.error(&quot;choose 1..100000 cases and 1..3600 seconds&quot;)
+    if any(name != &quot;kernel&quot; and not name.startswith(&quot;kernel.&quot;) for name in args.suites):
+        parser.error(&quot;only kernel suites use the checked slice adapter&quot;)
+    emulator = shutil.which(args.emulator)
+    if not emulator:
+        parser.error(f&quot;missing PowerPC64 emulator: {args.emulator}&quot;)
+    flags = [f&quot;--target={TARGET}&quot;, &quot;-C&quot;, &quot;linker=rust-lld&quot;,
+             &quot;-C&quot;, &quot;target-feature=+crt-static&quot;, &quot;-C&quot;, &quot;link-self-contained=yes&quot;]
+    if args.sysroot:
+        if not (args.sysroot / &quot;lib/rustlib&quot; / TARGET / &quot;lib&quot;).is_dir():
+            parser.error(f&quot;missing {TARGET} libraries under {args.sysroot}&quot;)
+        flags.extend([&quot;--sysroot&quot;, args.sysroot.resolve()])
+    args.sdk_coverage = True
+    contracts.BUILD.mkdir(exist_ok=True, parents=True)
+    with contracts.run_directory() as tmp:
+        root = Path(tmp)
+        contracts.snapshot(root)
+        try:
+            suites = contracts.select(contracts.catalog(root)[&quot;suites&quot;], args.suites or [&quot;kernel&quot;])
+        except ValueError as exc:
+            parser.error(str(exc))
+        if not suites:
+            parser.error(&quot;no kernel suites selected&quot;)
+        print(f&quot;Checking {len(suites)} suites on {TARGET} with stage {args.stage}&quot;, flush=True)
+        result = contract_kernels.run(suites, args, contracts.invoke, root,
+                                      rustc_flags=flags, runner=(Path(emulator).resolve(),))
+    expected = len(contracts.trial_sequence(args.seed, args.cases, args.replay))
+    passed = total = inputs = 0
+    for suite in suites:
+        if suite[&quot;error&quot;]:
+            sys.exit(suite[&quot;error&quot;])
+        for case in suite[&quot;cases&quot;]:
+            total += 1
+            row = suite[&quot;results&quot;][case]
+            if row[&quot;passed&quot;] and row.get(&quot;inputs&quot;) == expected:
+                passed += 1
+                inputs += expected
+            else:
+                print(suite[&quot;name&quot;], case, &quot;input&quot;, row.get(&quot;trial&quot;), row.get(&quot;detail&quot;) or &quot;incomplete trials&quot;)
+    print(f&quot;{passed}/{total} tests passed, {inputs} inputs in passing tests&quot;)
+    print(&quot;Kernel lines {trial_lines}/{lines}, outcomes {trial_taken}/{branches}&quot;.format(**result[&quot;coverage&quot;]))
+    return int(passed != total or total == 0)
+
+
+if __name__ == &quot;__main__&quot;:
+    sys.exit(main())
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../index.html">Contents</a>
+<a href="../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

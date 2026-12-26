@@ -1,0 +1,15 @@
+use native;
+
+export fn read_prefix(native.View image, native.Buffer names, native.Buffer output) -> bool {
+    if native.capacity(names) < native.fat_name_bytes() { return false; }
+    let some(info) = native.fat_mount(image) else { return false; };
+    let some(folder) = native.fat_open(image,b"/",names) else { return false; };
+    let some(first) = native.fat_next(image,folder,0,names) else { return false; };
+    if first.done || native.length(native.fat_name(native.view(names),first)) == 0 ||
+        native.length(native.fat_alias(native.view(names),first)) == 0 { return false; }
+    let some(item) = native.fat_open(image,b"Read me.txt",names) else { return false; };
+    if item.directory || item.size == 0 || info.clusters == 0 { return false; }
+    let head = native.fat_span(image,item,0);
+    if native.length(head) == 0 || native.capacity(output) > item.size { return false; }
+    return native.fat_read(image,item,0,output);
+}

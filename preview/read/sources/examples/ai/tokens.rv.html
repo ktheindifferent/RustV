@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>examples/ai/tokens.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../site.css">
+<link rel="stylesheet" href="../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../index.html">Contents</a><a href="../../../reference.html">API</a>
+<a href="../../../../index.html#source/examples/ai/tokens.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../text-models.html#convert-a-file-to-token-ids">← Build text models</a></div><h1 class="read-file">examples/ai/tokens.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-comment">// Build a reusable byte-pair vocabulary and write a flat sequence of</span>
+<span class="tok-comment">// little-endian 16-bit token IDs. Keep the vocabulary with each dataset.</span>
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> tokenizer <span class="tok-keyword">as</span> tok;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> <span class="tok-type">bytes</span> <span class="tok-keyword">as</span> buf;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> fs;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> io;
+
+<span class="tok-keyword">fn</span> <span class="tok-method">separate</span>(<span class="tok-type">path</span> file, <span class="tok-type">path</span> output) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">if</span> fs.<a class="code-ref" href="../../../module-fs.html#fs.exists" title="Test whether the path resolves to an existing target."><span class="tok-method">exists</span></a>(output)? &amp;&amp; fs.<a class="code-ref" href="../../../module-fs.html#fs.os_equal" title="Compare the underlying native strings exactly."><span class="tok-method">os_equal</span></a>(fs.<a class="code-ref" href="../../../module-fs.html#fs.canonical" title="Resolve an existing path to an absolute path, following symbolic links."><span class="tok-method">canonical</span></a>(file)?,fs.<a class="code-ref" href="../../../module-fs.html#fs.canonical" title="Resolve an existing path to an absolute path, following symbolic links." tabindex="-1"><span class="tok-method">canonical</span></a>(output)?) {
+        <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type."><span class="tok-method">err</span></a>(<span class="tok-string">&quot;input and output must be different files&quot;</span>);
+    }
+    <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>(())
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">save</span>(<span class="tok-type">path</span> output, <span class="tok-type">bytes</span> data) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> writer = io.<a class="code-ref" href="../../../module-io.html#io.stage" title="Create a temporary output file in the destination’s existing parent directory."><span class="tok-method">stage</span></a>(output)?;
+    io.<a class="code-ref" href="../../../module-io.html#io.write" title="Write the complete buffer to a writer."><span class="tok-method">write</span></a>(writer,data)?;
+    io.<a class="code-ref" href="../../../module-io.html#io.commit" title="Flush and sync a staged file, replace its destination and close every copy of the writer."><span class="tok-method">commit</span></a>(writer)
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">pack</span>(tok.<span class="tok-type">Vocabulary</span> vocab, <span class="tok-type">bytes</span> raw) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">bytes</span>&gt; {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> octets = <a class="code-ref" href="../../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()."><span class="tok-type">list</span></a>&lt;<span class="tok-type">int</span>&gt;();
+    <span class="tok-keyword">for</span> id <span class="tok-keyword">in</span> tok.<a class="code-ref" href="../../../module-tokenizer.html#tokenizer.encode" title="Return IDs for at most 1 MiB of input bytes."><span class="tok-method">encode</span></a>(vocab,raw)? {
+        <a class="code-ref" href="../../../module-core.html#push" title="Add one element at the end of a mutable list."><span class="tok-method">push</span></a>(octets,id &amp; <span class="tok-number">255</span>);
+        <a class="code-ref" href="../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(octets,id &gt;&gt; <span class="tok-number">8</span>);
+    }
+    <a class="code-ref" href="../../../module-core.html#option_ok_or" title="Turn a present option into a successful result, or use the given error for a missing value."><span class="tok-method">option_ok_or</span></a>(buf.<a class="code-ref" href="../../../module-bytes.html#bytes.from_octets" title="Convert a list of unsigned integers into a contiguous buffer."><span class="tok-method">from_octets</span></a>(octets),<span class="tok-string">&quot;invalid byte sequence&quot;</span>)
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">unpack</span>(tok.<span class="tok-type">Vocabulary</span> vocab, <span class="tok-type">bytes</span> raw) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">bytes</span>&gt; {
+    <span class="tok-keyword">if</span> buf.<a class="code-ref" href="../../../module-bytes.html#bytes.len" title="Return the number of octets in the buffer."><span class="tok-method">len</span></a>(raw)%<span class="tok-number">2</span> != <span class="tok-number">0</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;incomplete 16-bit token ID&quot;</span>); }
+    <span class="tok-keyword">let</span> ids = [<span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..buf.<span class="tok-method">len</span>(raw)/<span class="tok-number">2</span> { raw[i*<span class="tok-number">2</span>] | (raw[i*<span class="tok-number">2</span>+<span class="tok-number">1</span>] &lt;&lt; <span class="tok-number">8</span>) }];
+    tok.<a class="code-ref" href="../../../module-tokenizer.html#tokenizer.decode" title="Return the original bytes or an error for an unknown ID."><span class="tok-method">decode</span></a>(vocab,ids)
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">main</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> argv = <a class="code-ref" href="../../../module-core.html#args" title="Collect the program arguments after the executable name as a list of native paths."><span class="tok-method">args</span></a>();
+    <span class="tok-keyword">let</span> usage = <span class="tok-string">&quot;tokens train LIMIT INPUT VOCAB | tokens encode VOCAB INPUT IDS | tokens decode VOCAB IDS OUTPUT&quot;</span>;
+    <span class="tok-keyword">if</span> <a class="code-ref" href="../../../module-core.html#list_len" title="Count the elements of a list in constant time."><span class="tok-method">list_len</span></a>(argv) != <span class="tok-number">4</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(usage); }
+    <span class="tok-keyword">let</span> action = <a class="code-ref" href="../../../module-core.html#path_text" title="Convert a native path to UTF-8 text."><span class="tok-method">path_text</span></a>(argv[<span class="tok-number">0</span>])?;
+    <span class="tok-keyword">let</span> input = argv[<span class="tok-number">2</span>];
+    <span class="tok-keyword">let</span> output = argv[<span class="tok-number">3</span>];
+    <span class="tok-keyword">if</span> action == <span class="tok-string">&quot;train&quot;</span> {
+        <span class="tok-keyword">let</span> limit = <a class="code-ref" href="../../../module-core.html#parse_int" title="Parse a decimal unsigned 64-bit integer from text."><span class="tok-method">parse_int</span></a>(<a class="code-ref" href="../../../module-core.html#path_text" title="Convert a native path to UTF-8 text." tabindex="-1"><span class="tok-method">path_text</span></a>(argv[<span class="tok-number">1</span>])?)?;
+        <span class="tok-keyword">let</span> source = fs.<a class="code-ref" href="../../../module-fs.html#fs.read_regular_bounded" title="Read at most maximum bytes from a regular file and reject larger input."><span class="tok-method">read_regular_bounded</span></a>(input,<span class="tok-number">1048576</span>)?;
+        <span class="tok-method">separate</span>(input,output)?;
+        <span class="tok-keyword">let</span> vocab = tok.<a class="code-ref" href="../../../module-tokenizer.html#tokenizer.train" title="Pass byte samples, the maximum vocabulary size including byte IDs (256 through 65,536) and a positive minimum pair count."><span class="tok-method">train</span></a>([source],limit,<span class="tok-number">2</span>)?;
+        <span class="tok-method">save</span>(output,tok.<a class="code-ref" href="../../../module-tokenizer.html#tokenizer.write" title="Return the RustV vocabulary file."><span class="tok-method">write</span></a>(vocab))?;
+        <span class="tok-keyword">return</span> io.<a class="code-ref" href="../../../module-io.html#io.write_line" title="Write text followed by LF and flush standard output."><span class="tok-method">write_line</span></a>(<span class="tok-keyword">f</span><span class="tok-string">&quot;</span><span class="tok-keyword">{</span>tok.<a class="code-ref" href="../../../module-tokenizer.html#tokenizer.size" title="Return one past the last valid ID."><span class="tok-method">size</span></a>(vocab)<span class="tok-keyword">}</span><span class="tok-string"> tokens&quot;</span>);
+    }
+    <span class="tok-keyword">if</span> action != <span class="tok-string">&quot;encode&quot;</span> &amp;&amp; action != <span class="tok-string">&quot;decode&quot;</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(usage); }
+    <span class="tok-keyword">let</span> vocab = tok.<a class="code-ref" href="../../../module-tokenizer.html#tokenizer.read" title="Check the header, exact file length and all rules before returning a vocabulary."><span class="tok-method">read</span></a>(fs.<a class="code-ref" href="../../../module-fs.html#fs.read_regular_bounded" title="Read at most maximum bytes from a regular file and reject larger input." tabindex="-1"><span class="tok-method">read_regular_bounded</span></a>(argv[<span class="tok-number">1</span>],<span class="tok-number">262144</span>)?)?;
+    <span class="tok-keyword">let</span> raw = fs.<a class="code-ref" href="../../../module-fs.html#fs.read_regular_bounded" title="Read at most maximum bytes from a regular file and reject larger input." tabindex="-1"><span class="tok-method">read_regular_bounded</span></a>(input,<span class="tok-keyword">if</span> action == <span class="tok-string">&quot;encode&quot;</span> { <span class="tok-number">1048576</span> } <span class="tok-keyword">else</span> { <span class="tok-number">2097152</span> })?;
+    <span class="tok-method">separate</span>(argv[<span class="tok-number">1</span>],output)?;
+    <span class="tok-method">separate</span>(input,output)?;
+    <span class="tok-keyword">let</span> data = <span class="tok-keyword">if</span> action == <span class="tok-string">&quot;encode&quot;</span> { <span class="tok-method">pack</span>(vocab,raw)? } <span class="tok-keyword">else</span> { <span class="tok-method">unpack</span>(vocab,raw)? };
+    <span class="tok-method">save</span>(output,data)
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">test_token_files</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> v = tok.<a class="code-ref" href="../../../module-tokenizer.html#tokenizer.vocabulary" title="Build from ordered pairs of earlier IDs."><span class="tok-method">vocabulary</span></a>([(<span class="tok-number">255</span>,<span class="tok-number">0</span>),(<span class="tok-number">256</span>,<span class="tok-number">3</span>)])?;
+    <span class="tok-keyword">let</span> raw = <a class="code-ref" href="../../../module-core.html#option_ok_or" title="Turn a present option into a successful result, or use the given error for a missing value." tabindex="-1"><span class="tok-method">option_ok_or</span></a>(buf.<a class="code-ref" href="../../../module-bytes.html#bytes.from_octets" title="Convert a list of unsigned integers into a contiguous buffer." tabindex="-1"><span class="tok-method">from_octets</span></a>([<span class="tok-number">255</span>,<span class="tok-number">0</span>,<span class="tok-number">3</span>,<span class="tok-number">255</span>,<span class="tok-number">0</span>,<span class="tok-number">255</span>]),<span class="tok-string">&quot;raw&quot;</span>)?;
+    <span class="tok-keyword">let</span> encoded = <span class="tok-method">pack</span>(v,raw)?;
+    <span class="tok-keyword">let</span> expected = <a class="code-ref" href="../../../module-core.html#option_ok_or" title="Turn a present option into a successful result, or use the given error for a missing value." tabindex="-1"><span class="tok-method">option_ok_or</span></a>(buf.<a class="code-ref" href="../../../module-bytes.html#bytes.from_octets" title="Convert a list of unsigned integers into a contiguous buffer." tabindex="-1"><span class="tok-method">from_octets</span></a>([<span class="tok-number">1</span>,<span class="tok-number">1</span>,<span class="tok-number">0</span>,<span class="tok-number">1</span>,<span class="tok-number">255</span>,<span class="tok-number">0</span>]),<span class="tok-string">&quot;ids&quot;</span>)?;
+    <span class="tok-keyword">if</span> encoded != expected || <span class="tok-method">unpack</span>(v,encoded)? != raw || <span class="tok-method">unpack</span>(v,b<span class="tok-string">&quot;&quot;</span>)? != b<span class="tok-string">&quot;&quot;</span> {
+        <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;token file round trip&quot;</span>);
+    }
+    <span class="tok-keyword">if</span> <a class="code-ref" href="../../../module-core.html#is_ok" title="Test whether a result succeeded."><span class="tok-method">is_ok</span></a>(<span class="tok-method">unpack</span>(v,b<span class="tok-string">&quot;x&quot;</span>)) || <a class="code-ref" href="../../../module-core.html#is_ok" title="Test whether a result succeeded." tabindex="-1"><span class="tok-method">is_ok</span></a>(<span class="tok-method">unpack</span>(v,b<span class="tok-string">&quot;xx&quot;</span>)) { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;invalid token file&quot;</span>); }
+    <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../index.html">Contents</a>
+<a href="../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

@@ -1,0 +1,1511 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>playground/bridge.rs · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../site.css">
+<link rel="stylesheet" href="../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../index.html">Contents</a><a href="../../reference.html">API</a>
+<a href="../../../index.html#source/playground/bridge.rs" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../README.html#maintain-the-guides">← Documentation build</a></div><h1 class="read-file">playground/bridge.rs</h1><pre role="group" aria-label="Rust"><code tabindex="0" class="language-rust"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-comment">//! Typed in-memory calls from the playground worker. Object IDs are local to</span>
+<span class="tok-comment">//! one program. They never refer to paths, files, sockets or OS resources.</span>
+#[<span class="tok-type">path</span> = <span class="tok-string">&quot;json_input.rs&quot;</span>]
+mod json_input;
+#[<span class="tok-type">path</span> = <span class="tok-string">&quot;replay.rs&quot;</span>]
+mod replay;
+#[<span class="tok-type">path</span> = <span class="tok-string">&quot;math_calls.rs&quot;</span>]
+mod math_calls;
+<span class="tok-keyword">use</span> crate::identifiers <span class="tok-keyword">as</span> uuid;
+<span class="tok-keyword">use</span> crate::regex_text::engine <span class="tok-keyword">as</span> regex;
+<span class="tok-keyword">use</span> crate::{cli, color, hash, qr, raster, seeded, settings, <span class="tok-type">Image</span>, <span class="tok-type">RvList</span>};
+#[<span class="tok-type">path</span> = <span class="tok-string">&quot;wire.rs&quot;</span>]
+mod wire;
+<span class="tok-keyword">use</span> wire::<span class="tok-type">Value</span>;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span>::{
+    cell::<span class="tok-type">RefCell</span>,
+    future::<span class="tok-type">Future</span>,
+    <span class="tok-type">path</span>::<span class="tok-type">PathBuf</span>,
+    sync::<span class="tok-type">Arc</span>,
+    task::{<span class="tok-type">Context</span>, <span class="tok-type">Poll</span>, <span class="tok-type">Waker</span>},
+};
+
+<span class="tok-comment">// Only a completed top-level response can produce a frame length.</span>
+<span class="tok-comment">// Handles, offsets and audio sizes are still ordinary integers.</span>
+<span class="tok-keyword">struct</span> <span class="tok-type">Frame</span>(usize);
+<span class="tok-keyword">type</span> <span class="tok-type">Reply</span> = <span class="tok-type">Result</span>&lt;<span class="tok-type">Frame</span>, <span class="tok-type">String</span>&gt;;
+
+<span class="tok-keyword">fn</span> reply&lt;<span class="tok-type">T</span>: wire::<span class="tok-type">Wire</span>&gt;(data: <span class="tok-type">T</span>) -&gt; <span class="tok-type">Reply</span> {
+    <span class="tok-type">Ok</span>(<span class="tok-type">Frame</span>(<span class="tok-method">write_response</span>(&amp;<span class="tok-type">Ok</span>::&lt;_, ()&gt;(data))))
+}
+
+<span class="tok-keyword">impl</span> wire::<span class="tok-type">Wire</span> <span class="tok-keyword">for</span> cli::<span class="tok-type">Diagnostic</span> {
+    <span class="tok-keyword">fn</span> <span class="tok-method">send</span>(&amp;<span class="tok-keyword">self</span>, out: &amp;<span class="tok-keyword">mut</span> wire::<span class="tok-type">Output</span>&lt;&#39;_&gt;) -&gt; <span class="tok-type">Result</span>&lt;(), ()&gt; {
+        out.<span class="tok-method">object</span>(|row| {
+            row.<span class="tok-method">field</span>(<span class="tok-string">&quot;message&quot;</span>, &amp;<span class="tok-keyword">self</span>.p_message)?;
+            row.<span class="tok-method">field</span>(<span class="tok-string">&quot;status&quot;</span>, &amp;<span class="tok-keyword">self</span>.p_status)?;
+            row.<span class="tok-method">field</span>(<span class="tok-string">&quot;stderr&quot;</span>, &amp;<span class="tok-keyword">self</span>.p_stderr)
+        })
+    }
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">diagnostic</span>(error: cli::<span class="tok-type">Diagnostic</span>) -&gt; <span class="tok-type">Reply</span> {
+    <span class="tok-method">reply</span>(error)
+}
+
+<span class="tok-keyword">const</span> <span class="tok-type">MAX_WIRE</span>: usize = <span class="tok-number">3</span> * <span class="tok-number">1024</span> * <span class="tok-number">1024</span>;
+<span class="tok-keyword">const</span> <span class="tok-type">MAX_HANDLES</span>: usize = <span class="tok-number">4096</span>;
+<span class="tok-keyword">const</span> <span class="tok-type">MAX_ITEMS</span>: usize = <span class="tok-number">16_384</span>;
+<span class="tok-keyword">const</span> <span class="tok-type">MAX_TEXT</span>: usize = <span class="tok-number">131_072</span>;
+
+#[<span class="tok-method">derive</span>(<span class="tok-type">Clone</span>)]
+<span class="tok-keyword">enum</span> <span class="tok-type">Object</span> {
+    <span class="tok-type">Hasher</span>(hash::<span class="tok-type">Blake3</span>),
+    <span class="tok-type">Document</span>(settings::<span class="tok-type">Document</span>),
+    <span class="tok-type">Query</span>(settings::<span class="tok-type">Query</span>),
+    <span class="tok-type">Pattern</span>(regex::rv_Pattern),
+    <span class="tok-type">Json</span>(<span class="tok-type">Arc</span>&lt;crate::json::<span class="tok-type">Value</span>&gt;),
+    <span class="tok-type">Code</span>(qr::<span class="tok-type">Code</span>),
+    <span class="tok-type">Picture</span>(<span class="tok-type">Image</span>),
+    <span class="tok-type">Identifier</span>(uuid::<span class="tok-type">Value</span>),
+    <span class="tok-type">Address</span>(crate::url::<span class="tok-type">Value</span>),
+    <span class="tok-type">Color</span>(color::<span class="tok-type">Value</span>),
+    <span class="tok-type">Gradient</span>(color::<span class="tok-type">Gradient</span>),
+    <span class="tok-type">Arg</span>(cli::<span class="tok-type">Argument</span>),
+    <span class="tok-type">Command</span>(cli::<span class="tok-type">Command</span>),
+    <span class="tok-type">Matches</span>(cli::<span class="tok-type">Matches</span>),
+    <span class="tok-type">Options</span>(crate::docopt::<span class="tok-type">Matches</span>),
+    <span class="tok-type">Series</span>(crate::stats::<span class="tok-type">Series</span>),
+    <span class="tok-type">BytePattern</span>(regex::rv_BytePattern),
+    <span class="tok-type">Sound</span>(<span class="tok-type">Arc</span>&lt;crate::clips::<span class="tok-type">Clip</span>&gt;),
+    <span class="tok-type">Stream</span>(crate::sdl::<span class="tok-type">Stream</span>),
+    <span class="tok-type">AudioStream</span>(crate::sdl::<span class="tok-type">AudioStream</span>),
+}
+
+thread_local! {
+    static <span class="tok-type">OCTETS</span>: <span class="tok-type">RefCell</span>&lt;<span class="tok-type">Vec</span>&lt;u8&gt;&gt; = <span class="tok-keyword">const</span> { <span class="tok-type">RefCell</span>::<span class="tok-method">new</span>(<span class="tok-type">Vec</span>::<span class="tok-method">new</span>()) };
+    static <span class="tok-type">REQUEST</span>: <span class="tok-type">RefCell</span>&lt;<span class="tok-type">Vec</span>&lt;u8&gt;&gt; = <span class="tok-keyword">const</span> { <span class="tok-type">RefCell</span>::<span class="tok-method">new</span>(<span class="tok-type">Vec</span>::<span class="tok-method">new</span>()) };
+    static <span class="tok-type">RESPONSE</span>: <span class="tok-type">RefCell</span>&lt;<span class="tok-type">Vec</span>&lt;u8&gt;&gt; = <span class="tok-keyword">const</span> { <span class="tok-type">RefCell</span>::<span class="tok-method">new</span>(<span class="tok-type">Vec</span>::<span class="tok-method">new</span>()) };
+    static <span class="tok-type">OBJECTS</span>: <span class="tok-type">RefCell</span>&lt;<span class="tok-type">Vec</span>&lt;<span class="tok-type">Object</span>&gt;&gt; = <span class="tok-keyword">const</span> { <span class="tok-type">RefCell</span>::<span class="tok-method">new</span>(<span class="tok-type">Vec</span>::<span class="tok-method">new</span>()) };
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">save</span>(object: <span class="tok-type">Object</span>) -&gt; <span class="tok-type">Reply</span> {
+    <span class="tok-method">reply</span>(<span class="tok-method">save_index</span>(object)?)
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">save_index</span>(object: <span class="tok-type">Object</span>) -&gt; <span class="tok-type">Result</span>&lt;usize, <span class="tok-type">String</span>&gt; {
+    <span class="tok-type">OBJECTS</span>.<span class="tok-method">with_borrow_mut</span>(|items| {
+        <span class="tok-keyword">if</span> items.<span class="tok-method">len</span>() &gt;= <span class="tok-type">MAX_HANDLES</span> {
+            <span class="tok-keyword">return</span> <span class="tok-type">Err</span>(<span class="tok-string">&quot;playground SDK object limit reached&quot;</span>.<span class="tok-method">into</span>());
+        }
+        <span class="tok-keyword">let</span> id = items.<span class="tok-method">len</span>();
+        items.<span class="tok-method">push</span>(object);
+        <span class="tok-type">Ok</span>(id)
+    })
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">get</span>(value: &amp;<span class="tok-type">Value</span>) -&gt; <span class="tok-type">Result</span>&lt;<span class="tok-type">Object</span>, <span class="tok-type">String</span>&gt; {
+    <span class="tok-keyword">let</span> index = value
+        .<span class="tok-method">as_u64</span>()
+        .<span class="tok-method">and_then</span>(|n| usize::<span class="tok-method">try_from</span>(n).<span class="tok-method">ok</span>())
+        .<span class="tok-method">ok_or</span>(<span class="tok-string">&quot;expected SDK handle&quot;</span>)?;
+    <span class="tok-method">lookup</span>(index)
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">lookup</span>(index: usize) -&gt; <span class="tok-type">Result</span>&lt;<span class="tok-type">Object</span>, <span class="tok-type">String</span>&gt; {
+    <span class="tok-type">OBJECTS</span>
+        .<span class="tok-method">with_borrow</span>(|items| items.<span class="tok-method">get</span>(index).<span class="tok-method">cloned</span>())
+        .<span class="tok-method">ok_or</span>(<span class="tok-string">&quot;unknown SDK handle&quot;</span>.<span class="tok-method">into</span>())
+}
+
+macro_rules! handle {
+    ($arg:expr, $kind:ident) =&gt; {
+        <span class="tok-keyword">match</span> <span class="tok-method">get</span>($arg)? {
+            <span class="tok-type">Object</span>::$<span class="tok-method">kind</span>(item) =&gt; item,
+            _ =&gt; <span class="tok-keyword">return</span> <span class="tok-type">Err</span>(concat!(<span class="tok-string">&quot;expected SDK &quot;</span>, stringify!($kind)).<span class="tok-method">into</span>()),
+        }
+    };
+}
+
+#[<span class="tok-type">path</span> = <span class="tok-string">&quot;data.rs&quot;</span>]
+mod extended;
+#[<span class="tok-type">path</span> = <span class="tok-string">&quot;sdl.rs&quot;</span>]
+mod sdl_calls;
+#[<span class="tok-type">path</span> = <span class="tok-string">&quot;sounds.rs&quot;</span>]
+mod sounds;
+#[<span class="tok-type">path</span> = <span class="tok-string">&quot;buffers.rs&quot;</span>]
+mod buffers;
+#[<span class="tok-type">path</span> = <span class="tok-string">&quot;strings.rs&quot;</span>]
+mod text_calls;
+
+<span class="tok-keyword">fn</span> <span class="tok-method">string</span>(value: &amp;<span class="tok-type">Value</span>) -&gt; <span class="tok-type">Result</span>&lt;&amp;str, <span class="tok-type">String</span>&gt; {
+    value.<span class="tok-method">as_str</span>().<span class="tok-method">ok_or</span>(<span class="tok-string">&quot;expected text&quot;</span>.<span class="tok-method">into</span>())
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-type">text</span>(value: &amp;<span class="tok-type">Value</span>) -&gt; <span class="tok-type">Result</span>&lt;<span class="tok-type">String</span>, <span class="tok-type">String</span>&gt; {
+    <span class="tok-method">string</span>(value).<span class="tok-type">map</span>(str::to_owned)
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">number</span>(value: &amp;<span class="tok-type">Value</span>) -&gt; <span class="tok-type">Result</span>&lt;u64, <span class="tok-type">String</span>&gt; {
+    <span class="tok-method">string</span>(value)?
+        .<span class="tok-method">parse</span>()
+        .<span class="tok-method">map_err</span>(|_| <span class="tok-string">&quot;expected an unsigned integer&quot;</span>.<span class="tok-method">into</span>())
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">signed</span>(value: &amp;<span class="tok-type">Value</span>) -&gt; <span class="tok-type">Result</span>&lt;<span class="tok-type">i64</span>, <span class="tok-type">String</span>&gt; {
+    <span class="tok-method">string</span>(value)?.<span class="tok-method">parse</span>().<span class="tok-method">map_err</span>(|_| <span class="tok-string">&quot;expected an i64&quot;</span>.<span class="tok-method">into</span>())
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">flag</span>(value: &amp;<span class="tok-type">Value</span>) -&gt; <span class="tok-type">Result</span>&lt;<span class="tok-type">bool</span>, <span class="tok-type">String</span>&gt; {
+    value.<span class="tok-method">as_bool</span>().<span class="tok-method">ok_or</span>(<span class="tok-string">&quot;expected a boolean&quot;</span>.<span class="tok-method">into</span>())
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">real</span>(value: &amp;<span class="tok-type">Value</span>) -&gt; <span class="tok-type">Result</span>&lt;<span class="tok-type">f64</span>, <span class="tok-type">String</span>&gt; {
+    <span class="tok-method">string</span>(value)?
+        .<span class="tok-method">parse</span>()
+        .<span class="tok-method">map_err</span>(|_| <span class="tok-string">&quot;expected a double&quot;</span>.<span class="tok-method">into</span>())
+}
+
+<span class="tok-comment">// Byte arguments share a bounded payload beside the JSON header. Its</span>
+<span class="tok-comment">// offsets describe this call only. The RustV value gets its own snapshot.</span>
+<span class="tok-keyword">fn</span> <span class="tok-type">bytes</span>(value: &amp;<span class="tok-type">Value</span>) -&gt; <span class="tok-type">Result</span>&lt;<span class="tok-type">Arc</span>&lt;[u8]&gt;, <span class="tok-type">String</span>&gt; {
+    <span class="tok-comment">// Nested CSV fields are still represented as strings.</span>
+    <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <span class="tok-type">Some</span>(encoded) = value.<span class="tok-method">as_str</span>() {
+        <span class="tok-keyword">return</span> <span class="tok-method">ready</span>(crate::encoding::<span class="tok-method">rv_unhex</span>(encoded.<span class="tok-method">to_owned</span>()));
+    }
+    <span class="tok-keyword">let</span> [begin, end] = value.<span class="tok-method">as_array</span>().<span class="tok-method">unwrap_or_default</span>() <span class="tok-keyword">else</span> {
+        <span class="tok-keyword">return</span> <span class="tok-type">Err</span>(<span class="tok-string">&quot;expected a byte range&quot;</span>.<span class="tok-method">into</span>());
+    };
+    <span class="tok-keyword">let</span> offset = |n: &amp;<span class="tok-type">Value</span>| n.<span class="tok-method">as_u64</span>().<span class="tok-method">and_then</span>(|v| usize::<span class="tok-method">try_from</span>(v).<span class="tok-method">ok</span>()).<span class="tok-method">ok_or</span>(<span class="tok-string">&quot;invalid SDK byte range&quot;</span>);
+    <span class="tok-keyword">let</span> (begin, end) = (<span class="tok-method">offset</span>(begin)?, <span class="tok-method">offset</span>(end)?);
+    <span class="tok-keyword">if</span> end.<span class="tok-method">saturating_sub</span>(begin) &gt; <span class="tok-type">MAX_TEXT</span> {
+        <span class="tok-keyword">return</span> <span class="tok-type">Err</span>(<span class="tok-string">&quot;byte buffer exceeds 128 KiB&quot;</span>.<span class="tok-method">into</span>());
+    }
+    <span class="tok-type">OCTETS</span>.<span class="tok-method">with_borrow</span>(|buf| {
+        buf.<span class="tok-method">get</span>(begin..end).<span class="tok-type">map</span>(<span class="tok-type">Arc</span>::from).<span class="tok-method">ok_or_else</span>(|| <span class="tok-string">&quot;invalid SDK byte range&quot;</span>.<span class="tok-method">into</span>())
+    })
+}
+
+<span class="tok-comment">// Write after consuming every argument. Only byte-returning bindings</span>
+<span class="tok-comment">// interpret the reply as a byte count, including a successful empty result.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">byte_reply</span>(value: <span class="tok-keyword">impl</span> <span class="tok-type">AsRef</span>&lt;[u8]&gt;) -&gt; <span class="tok-type">Reply</span> {
+    <span class="tok-method">reply</span>(<span class="tok-method">store_bytes</span>(value)?)
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">store_bytes</span>(value: <span class="tok-keyword">impl</span> <span class="tok-type">AsRef</span>&lt;[u8]&gt;) -&gt; <span class="tok-type">Result</span>&lt;usize, <span class="tok-type">String</span>&gt; {
+    <span class="tok-keyword">let</span> data = value.<span class="tok-method">as_ref</span>();
+    <span class="tok-keyword">if</span> data.<span class="tok-method">len</span>() &gt; <span class="tok-type">MAX_TEXT</span> {
+        <span class="tok-keyword">return</span> <span class="tok-type">Err</span>(<span class="tok-string">&quot;byte buffer exceeds 128 KiB&quot;</span>.<span class="tok-method">into</span>());
+    }
+    <span class="tok-type">OCTETS</span>.<span class="tok-method">with_borrow_mut</span>(|buf| {
+        buf.<span class="tok-method">clear</span>();
+        buf.<span class="tok-method">extend_from_slice</span>(data);
+    });
+    <span class="tok-type">Ok</span>(data.<span class="tok-method">len</span>())
+}
+
+#[no_mangle]
+<span class="tok-keyword">pub</span> extern <span class="tok-string">&quot;C&quot;</span> <span class="tok-keyword">fn</span> <span class="tok-method">sdk_octets</span>(size: usize) -&gt; *<span class="tok-keyword">mut</span> u8 {
+    <span class="tok-comment">// Two input buffers suffice for pixel patches and audio mixing.</span>
+    <span class="tok-keyword">if</span> size &gt; <span class="tok-type">MAX_TEXT</span> * <span class="tok-number">2</span> {
+        <span class="tok-keyword">return</span> <span class="tok-keyword">std</span>::ptr::<span class="tok-method">null_mut</span>();
+    }
+    <span class="tok-type">OCTETS</span>.<span class="tok-method">with_borrow_mut</span>(|buf| {
+        buf.<span class="tok-method">resize</span>(size, <span class="tok-number">0</span>);
+        buf.<span class="tok-method">as_mut_ptr</span>()
+    })
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">strings</span>(value: &amp;<span class="tok-type">Value</span>) -&gt; <span class="tok-type">Result</span>&lt;<span class="tok-type">Vec</span>&lt;<span class="tok-type">String</span>&gt;, <span class="tok-type">String</span>&gt; {
+    value
+        .<span class="tok-method">as_array</span>()
+        .<span class="tok-method">ok_or</span>(<span class="tok-string">&quot;expected a list&quot;</span>)?
+        .<span class="tok-method">iter</span>()
+        .<span class="tok-type">map</span>(<span class="tok-type">text</span>)
+        .<span class="tok-method">collect</span>()
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">integers</span>(value: &amp;<span class="tok-type">Value</span>) -&gt; <span class="tok-type">Result</span>&lt;<span class="tok-type">RvList</span>&lt;u64&gt;, <span class="tok-type">String</span>&gt; {
+    <span class="tok-keyword">let</span> items = value.<span class="tok-method">as_array</span>().<span class="tok-method">ok_or</span>(<span class="tok-string">&quot;expected integer list&quot;</span>)?;
+    <span class="tok-type">Ok</span>(<span class="tok-type">RvList</span>::<span class="tok-method">from_vec</span>(
+        items.<span class="tok-method">iter</span>().<span class="tok-type">map</span>(number).collect::&lt;<span class="tok-type">Result</span>&lt;_, _&gt;&gt;()?,
+    ))
+}
+
+<span class="tok-comment">// The generated RustV encoder uses only value operations. Poll it here so</span>
+<span class="tok-comment">// nested CSV cells and optional binary fields can share the same conversion.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">wire_ip</span>(ip: crate::url::<span class="tok-type">Ip</span>) -&gt; (<span class="tok-type">String</span>, u64, <span class="tok-type">String</span>) {
+    (ip.p_text, ip.p_version, <span class="tok-method">wire_hex</span>(ip.p_octets))
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">ip_input</span>(value: &amp;<span class="tok-type">Value</span>) -&gt; <span class="tok-type">Result</span>&lt;crate::url::<span class="tok-type">Ip</span>, <span class="tok-type">String</span>&gt; {
+    <span class="tok-keyword">let</span> <span class="tok-type">Some</span>([name, version, octets]) = value.<span class="tok-method">as_array</span>() <span class="tok-keyword">else</span> {
+        <span class="tok-keyword">return</span> <span class="tok-type">Err</span>(<span class="tok-string">&quot;expected an IP address&quot;</span>.<span class="tok-method">into</span>());
+    };
+    <span class="tok-type">Ok</span>(crate::url::<span class="tok-type">Ip</span> {
+        p_text: <span class="tok-type">text</span>(name)?,
+        p_version: <span class="tok-method">number</span>(version)?,
+        p_octets: <span class="tok-type">bytes</span>(octets)?,
+    })
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">network_input</span>(value: &amp;<span class="tok-type">Value</span>) -&gt; <span class="tok-type">Result</span>&lt;crate::url::<span class="tok-type">Network</span>, <span class="tok-type">String</span>&gt; {
+    <span class="tok-keyword">let</span> <span class="tok-type">Some</span>([name, address, prefix, first, last]) = value.<span class="tok-method">as_array</span>() <span class="tok-keyword">else</span> {
+        <span class="tok-keyword">return</span> <span class="tok-type">Err</span>(<span class="tok-string">&quot;expected an IP network&quot;</span>.<span class="tok-method">into</span>());
+    };
+    <span class="tok-type">Ok</span>(crate::url::<span class="tok-type">Network</span> {
+        p_text: <span class="tok-type">text</span>(name)?,
+        p_address: <span class="tok-method">ip_input</span>(address)?,
+        p_prefix: <span class="tok-method">number</span>(prefix)?,
+        p_first: <span class="tok-method">ip_input</span>(first)?,
+        p_last: <span class="tok-method">ip_input</span>(last)?,
+    })
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">wire_hex</span>(data: <span class="tok-keyword">impl</span> <span class="tok-type">Into</span>&lt;<span class="tok-type">Arc</span>&lt;[u8]&gt;&gt;) -&gt; <span class="tok-type">String</span> {
+    <span class="tok-method">ready</span>(<span class="tok-keyword">async</span> { <span class="tok-type">Ok</span>(crate::encoding::<span class="tok-method">rv_hex</span>(data.<span class="tok-method">into</span>()).<span class="tok-keyword">await</span>) })
+        .<span class="tok-method">expect</span>(<span class="tok-string">&quot;hex encoding has no suspension points&quot;</span>)
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">run</span>(request: &amp;[u8]) -&gt; <span class="tok-type">Reply</span> {
+    <span class="tok-keyword">let</span> message = crate::json_scan::rustv::<span class="tok-method">rv_parse_bytes</span>(<span class="tok-type">Arc</span>::<span class="tok-method">from</span>(request))?;
+    <span class="tok-keyword">let</span> op = <span class="tok-method">string</span>(&amp;message[<span class="tok-number">0</span>])?;
+    <span class="tok-method">ready</span>(<span class="tok-method">dispatch</span>(op, &amp;message))
+}
+
+<span class="tok-keyword">fn</span> ready&lt;<span class="tok-type">T</span>&gt;(work: <span class="tok-keyword">impl</span> <span class="tok-type">Future</span>&lt;<span class="tok-type">Output</span> = <span class="tok-type">Result</span>&lt;<span class="tok-type">T</span>, <span class="tok-type">String</span>&gt;&gt;) -&gt; <span class="tok-type">Result</span>&lt;<span class="tok-type">T</span>, <span class="tok-type">String</span>&gt; {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> context = <span class="tok-type">Context</span>::<span class="tok-method">from_waker</span>(<span class="tok-type">Waker</span>::<span class="tok-method">noop</span>());
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> response = <span class="tok-keyword">std</span>::pin::pin!(work);
+    <span class="tok-keyword">match</span> response.<span class="tok-method">as_mut</span>().<span class="tok-method">poll</span>(&amp;<span class="tok-keyword">mut</span> context) {
+        <span class="tok-type">Poll</span>::<span class="tok-type">Ready</span>(value) =&gt; value,
+        <span class="tok-type">Poll</span>::<span class="tok-type">Pending</span> =&gt; <span class="tok-type">Err</span>(<span class="tok-string">&quot;this SDK call requires a native scheduler&quot;</span>.<span class="tok-method">into</span>()),
+    }
+}
+
+#[no_mangle]
+<span class="tok-keyword">pub</span> extern <span class="tok-string">&quot;C&quot;</span> <span class="tok-keyword">fn</span> <span class="tok-method">sdk_request</span>(size: usize) -&gt; *<span class="tok-keyword">mut</span> u8 {
+    <span class="tok-keyword">if</span> size &gt; <span class="tok-type">MAX_WIRE</span> {
+        <span class="tok-keyword">return</span> <span class="tok-keyword">std</span>::ptr::<span class="tok-method">null_mut</span>();
+    }
+    <span class="tok-type">OCTETS</span>.<span class="tok-method">with_borrow_mut</span>(<span class="tok-type">Vec</span>::clear);
+    <span class="tok-method">request_buffer</span>(size)
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">request_buffer</span>(size: usize) -&gt; *<span class="tok-keyword">mut</span> u8 {
+    <span class="tok-type">REQUEST</span>.<span class="tok-method">with_borrow_mut</span>(|input| {
+        input.<span class="tok-method">resize</span>(size, <span class="tok-number">0</span>);
+        input.<span class="tok-method">as_mut_ptr</span>()
+    })
+}
+
+#[no_mangle]
+<span class="tok-keyword">pub</span> extern <span class="tok-string">&quot;C&quot;</span> <span class="tok-keyword">fn</span> <span class="tok-method">sdk_run</span>() -&gt; usize {
+    <span class="tok-keyword">match</span> <span class="tok-type">REQUEST</span>.<span class="tok-method">with_borrow</span>(|request| <span class="tok-method">run</span>(request)) {
+        <span class="tok-type">Ok</span>(<span class="tok-type">Frame</span>(size)) =&gt; size,
+        <span class="tok-type">Err</span>(reason) =&gt; <span class="tok-method">write_response</span>(&amp;<span class="tok-type">Err</span>::&lt;(), _&gt;(reason)),
+    }
+}
+
+<span class="tok-comment">// Frames arrive as RGBA bytes. Preserve the normal image limits and handle</span>
+<span class="tok-comment">// ownership, while avoiding a pair of hex strings for every snapshot.</span>
+<span class="tok-comment">// Negative results give the byte count of a JSON error in RESPONSE.</span>
+#[no_mangle]
+<span class="tok-keyword">pub</span> extern <span class="tok-string">&quot;C&quot;</span> <span class="tok-keyword">fn</span> <span class="tok-method">image_upload</span>(w: usize, h: usize) -&gt; i32 {
+    <span class="tok-keyword">let</span> <span class="tok-type">result</span> = <span class="tok-type">REQUEST</span>.<span class="tok-method">with_borrow</span>(|data| {
+        <span class="tok-keyword">let</span> (w, h) = raster::<span class="tok-method">size</span>(w <span class="tok-keyword">as</span> u64, h <span class="tok-keyword">as</span> u64)?;
+        <span class="tok-keyword">let</span> <span class="tok-type">image</span> = <span class="tok-type">Image</span>::<span class="tok-method">from_rgba</span>(w.<span class="tok-method">into</span>(), h.<span class="tok-method">into</span>(), data)?;
+        <span class="tok-method">save_index</span>(<span class="tok-type">Object</span>::<span class="tok-type">Picture</span>(<span class="tok-type">image</span>))
+    });
+    <span class="tok-keyword">match</span> <span class="tok-type">result</span> {
+        <span class="tok-type">Ok</span>(index) =&gt; index <span class="tok-keyword">as</span> i32,
+        <span class="tok-type">Err</span>(message) =&gt; -(<span class="tok-method">write_response</span>(&amp;message) <span class="tok-keyword">as</span> i32),
+    }
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">send_image</span>(<span class="tok-type">image</span>: <span class="tok-type">Image</span>) -&gt; i32 {
+    <span class="tok-keyword">let</span> (w, h, <span class="tok-type">bytes</span>) = <span class="tok-type">image</span>.<span class="tok-method">rgba_pixels</span>();
+    <span class="tok-type">RESPONSE</span>.<span class="tok-method">with_borrow_mut</span>(|out| *out = <span class="tok-type">bytes</span>);
+    ((w &lt;&lt; <span class="tok-number">16</span>) | h) <span class="tok-keyword">as</span> i32
+}
+
+<span class="tok-comment">// A decoded sprite lives in the interpreter. Keep intermediate images out</span>
+<span class="tok-comment">// of the SDK handle table, just as for indexed sprites.</span>
+#[no_mangle]
+<span class="tok-keyword">pub</span> extern <span class="tok-string">&quot;C&quot;</span> <span class="tok-keyword">fn</span> <span class="tok-method">sprite_decode</span>() -&gt; i32 {
+    <span class="tok-keyword">match</span> <span class="tok-type">REQUEST</span>.<span class="tok-method">with_borrow</span>(|data| crate::raster::<span class="tok-method">decode_bytes</span>(data)) {
+        <span class="tok-type">Ok</span>(<span class="tok-type">image</span>) =&gt; <span class="tok-method">send_image</span>(<span class="tok-type">image</span>),
+        <span class="tok-type">Err</span>(message) =&gt; -(<span class="tok-method">write_response</span>(&amp;message) <span class="tok-keyword">as</span> i32),
+    }
+}
+
+#[no_mangle]
+<span class="tok-keyword">pub</span> extern <span class="tok-string">&quot;C&quot;</span> <span class="tok-keyword">fn</span> <span class="tok-method">image_download</span>(index: usize) -&gt; i32 {
+    <span class="tok-keyword">match</span> <span class="tok-method">lookup</span>(index) {
+        <span class="tok-type">Ok</span>(<span class="tok-type">Object</span>::<span class="tok-type">Picture</span>(<span class="tok-type">image</span>)) =&gt; <span class="tok-method">send_image</span>(<span class="tok-type">image</span>),
+        <span class="tok-type">Ok</span>(_) =&gt; -(<span class="tok-method">write_response</span>(&amp;<span class="tok-string">&quot;expected SDK Picture&quot;</span>) <span class="tok-keyword">as</span> i32),
+        <span class="tok-type">Err</span>(message) =&gt; -(<span class="tok-method">write_response</span>(&amp;message) <span class="tok-keyword">as</span> i32),
+    }
+}
+
+<span class="tok-comment">// One RGBA palette followed by byte-aligned rows. The caller receives</span>
+<span class="tok-comment">// expanded sprite bytes without using a slot in the image handle table.</span>
+#[no_mangle]
+<span class="tok-keyword">pub</span> extern <span class="tok-string">&quot;C&quot;</span> <span class="tok-keyword">fn</span> <span class="tok-method">sprite_indexed</span>(w: u32, h: u32, bits: u32, low: u32, entries: u32) -&gt; i32 {
+    <span class="tok-keyword">let</span> <span class="tok-type">result</span> = <span class="tok-type">REQUEST</span>.<span class="tok-method">with_borrow</span>(|<span class="tok-type">bytes</span>| {
+        <span class="tok-keyword">if</span> !(<span class="tok-number">1</span>..=<span class="tok-number">256</span>).<span class="tok-method">contains</span>(&amp;entries) || <span class="tok-type">bytes</span>.<span class="tok-method">len</span>() &lt; entries <span class="tok-keyword">as</span> usize * <span class="tok-number">4</span> {
+            <span class="tok-keyword">return</span> <span class="tok-type">Err</span>(<span class="tok-string">&quot;expected a palette of 1 to 256 RGBA colors&quot;</span>.<span class="tok-method">into</span>());
+        }
+        <span class="tok-keyword">let</span> spec = crate::sdl::<span class="tok-type">IndexSpec</span> {
+            p_bits: bits.<span class="tok-method">into</span>(),
+            p_order: <span class="tok-keyword">match</span> low {
+                <span class="tok-number">0</span> =&gt; <span class="tok-string">&quot;msb&quot;</span>.<span class="tok-method">into</span>(),
+                <span class="tok-number">1</span> =&gt; <span class="tok-string">&quot;lsb&quot;</span>.<span class="tok-method">into</span>(),
+                _ =&gt; <span class="tok-keyword">return</span> <span class="tok-type">Err</span>(<span class="tok-string">&quot;invalid bit order&quot;</span>.<span class="tok-method">into</span>()),
+            },
+        };
+        <span class="tok-keyword">let</span> (colors, data) = <span class="tok-type">bytes</span>.<span class="tok-method">split_at</span>(entries <span class="tok-keyword">as</span> usize * <span class="tok-number">4</span>);
+        crate::sdl::index::<span class="tok-method">rgba</span>(data, w.<span class="tok-method">into</span>(), h.<span class="tok-method">into</span>(), &amp;spec, colors)
+    });
+    <span class="tok-keyword">match</span> <span class="tok-type">result</span> {
+        <span class="tok-type">Ok</span>(pixels) =&gt; {
+            <span class="tok-keyword">let</span> count = pixels.<span class="tok-method">len</span>() <span class="tok-keyword">as</span> i32;
+            <span class="tok-type">RESPONSE</span>.<span class="tok-method">with_borrow_mut</span>(|out| *out = pixels);
+            count
+        }
+        <span class="tok-type">Err</span>(message) =&gt; -(<span class="tok-method">write_response</span>(&amp;message) <span class="tok-keyword">as</span> i32),
+    }
+}
+
+<span class="tok-comment">// Sprites made with lantern.freeze can be as large as the canvas.</span>
+<span class="tok-keyword">const</span> <span class="tok-type">CANVAS_PIXELS</span>: usize = <span class="tok-number">524288</span>;
+
+<span class="tok-keyword">fn</span> <span class="tok-method">canvas_size</span>(w: u64, h: u64) -&gt; <span class="tok-type">bool</span> {
+    (<span class="tok-number">1</span>..=<span class="tok-number">1024</span>).<span class="tok-method">contains</span>(&amp;w) &amp;&amp; (<span class="tok-number">1</span>..=<span class="tok-number">1024</span>).<span class="tok-method">contains</span>(&amp;h) &amp;&amp; w * h &lt;= <span class="tok-type">CANVAS_PIXELS</span> <span class="tok-keyword">as</span> u64
+}
+
+<span class="tok-comment">// A compact light table followed by the worker&#39;s RGBA bytes. Keep the</span>
+<span class="tok-comment">// browser&#39;s original surface unchanged unless the entire pass succeeds.</span>
+#[no_mangle]
+<span class="tok-keyword">pub</span> extern <span class="tok-string">&quot;C&quot;</span> <span class="tok-keyword">fn</span> <span class="tok-method">frame_pass</span>(
+    w: usize, h: usize, mode: u32, ambient: u32,
+    saturation: <span class="tok-type">f32</span>, vignette: <span class="tok-type">f32</span>, scanlines: <span class="tok-type">f32</span>,
+) -&gt; i32 {
+    <span class="tok-keyword">use</span> crate::light_pass::<span class="tok-type">Pass</span>;
+    <span class="tok-keyword">let</span> <span class="tok-type">result</span> = <span class="tok-type">REQUEST</span>.<span class="tok-method">with_borrow_mut</span>(|wire| -&gt; <span class="tok-type">Result</span>&lt;u64, <span class="tok-type">String</span>&gt; {
+        <span class="tok-keyword">if</span> !<span class="tok-method">canvas_size</span>(w <span class="tok-keyword">as</span> u64, h <span class="tok-keyword">as</span> u64) || wire.<span class="tok-method">len</span>() &lt; w * h * <span class="tok-number">4</span> {
+            <span class="tok-keyword">return</span> <span class="tok-type">Err</span>(<span class="tok-string">&quot;invalid lighting dimensions&quot;</span>.<span class="tok-method">into</span>());
+        }
+        <span class="tok-keyword">let</span> offset = wire.<span class="tok-method">len</span>() - w * h * <span class="tok-number">4</span>;
+        <span class="tok-keyword">let</span> (lamps, rgba) = wire.<span class="tok-method">split_at_mut</span>(offset);
+        <span class="tok-keyword">let</span> pass = <span class="tok-keyword">match</span> mode {
+            <span class="tok-number">0</span> =&gt; <span class="tok-type">Pass</span>::<span class="tok-type">Lighting</span> { lamps, ambient: u64::<span class="tok-method">from</span>(ambient), glow: <span class="tok-number">false</span> },
+            <span class="tok-number">1</span> =&gt; <span class="tok-type">Pass</span>::<span class="tok-type">Lighting</span> { lamps, ambient: <span class="tok-number">0</span>, glow: <span class="tok-number">true</span> },
+            <span class="tok-number">2</span> <span class="tok-keyword">if</span> lamps.<span class="tok-method">is_empty</span>() =&gt; <span class="tok-type">Pass</span>::<span class="tok-type">Grade</span> { saturation, vignette, scanlines },
+            _ =&gt; <span class="tok-keyword">return</span> <span class="tok-type">Err</span>(<span class="tok-string">&quot;invalid lighting pass&quot;</span>.<span class="tok-method">into</span>()),
+        };
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> pixels: <span class="tok-type">Vec</span>&lt;_&gt; = rgba.<span class="tok-method">chunks_exact</span>(<span class="tok-number">4</span>)
+            .<span class="tok-type">map</span>(|p| u32::<span class="tok-method">from_be_bytes</span>([p[<span class="tok-number">3</span>], p[<span class="tok-number">0</span>], p[<span class="tok-number">1</span>], p[<span class="tok-number">2</span>]]))
+            .<span class="tok-method">collect</span>();
+        <span class="tok-keyword">let</span> work = pass.<span class="tok-method">apply</span>(&amp;<span class="tok-keyword">mut</span> pixels, (w, h), (w, h))?;
+        <span class="tok-keyword">for</span> (dest, pixel) <span class="tok-keyword">in</span> rgba.<span class="tok-method">chunks_exact_mut</span>(<span class="tok-number">4</span>).<span class="tok-method">zip</span>(pixels) {
+            dest.<span class="tok-method">copy_from_slice</span>(&amp;pixel.<span class="tok-method">rotate_left</span>(<span class="tok-number">8</span>).<span class="tok-method">to_be_bytes</span>());
+        }
+        <span class="tok-type">Ok</span>(work)
+    });
+    <span class="tok-keyword">match</span> <span class="tok-type">result</span> {
+        <span class="tok-type">Ok</span>(work) =&gt; work <span class="tok-keyword">as</span> i32,
+        <span class="tok-type">Err</span>(message) =&gt; -(<span class="tok-method">write_response</span>(&amp;message) <span class="tok-keyword">as</span> i32),
+    }
+}
+
+#[no_mangle]
+<span class="tok-keyword">pub</span> extern <span class="tok-string">&quot;C&quot;</span> <span class="tok-keyword">fn</span> <span class="tok-method">mesh_request</span>(size: usize) -&gt; *<span class="tok-keyword">mut</span> u8 {
+    <span class="tok-comment">// Largest canvas, texture, vertex stream and index stream together.</span>
+    <span class="tok-keyword">if</span> size &gt; <span class="tok-number">8</span> * <span class="tok-type">CANVAS_PIXELS</span> + <span class="tok-number">4096</span> * <span class="tok-number">24</span> + <span class="tok-number">12288</span> * <span class="tok-number">8</span> {
+        <span class="tok-keyword">return</span> <span class="tok-keyword">std</span>::ptr::<span class="tok-method">null_mut</span>();
+    }
+    <span class="tok-type">OCTETS</span>.<span class="tok-method">with_borrow_mut</span>(<span class="tok-type">Vec</span>::clear);
+    <span class="tok-method">request_buffer</span>(size)
+}
+
+#[no_mangle]
+<span class="tok-keyword">pub</span> extern <span class="tok-string">&quot;C&quot;</span> <span class="tok-keyword">fn</span> <span class="tok-method">sprite_mesh</span>(
+    w: usize, h: usize, sw: usize, sh: usize, vertices: usize, indices: usize,
+) -&gt; i32 {
+    <span class="tok-keyword">let</span> <span class="tok-type">result</span> = <span class="tok-type">REQUEST</span>.<span class="tok-method">with_borrow_mut</span>(|wire| -&gt; <span class="tok-type">Result</span>&lt;usize, <span class="tok-type">String</span>&gt; {
+        <span class="tok-keyword">if</span> !<span class="tok-method">canvas_size</span>(w <span class="tok-keyword">as</span> u64, h <span class="tok-keyword">as</span> u64) || !<span class="tok-method">canvas_size</span>(sw <span class="tok-keyword">as</span> u64, sh <span class="tok-keyword">as</span> u64)
+            || vertices &gt; <span class="tok-number">4096</span> || indices &gt; <span class="tok-number">12288</span>
+            || wire.<span class="tok-method">len</span>() != vertices * <span class="tok-number">24</span> + indices * <span class="tok-number">8</span> + <span class="tok-number">4</span> * (w * h + sw * sh) {
+            <span class="tok-keyword">return</span> <span class="tok-type">Err</span>(<span class="tok-string">&quot;invalid mesh dimensions&quot;</span>.<span class="tok-method">into</span>());
+        }
+        <span class="tok-keyword">let</span> (v, rest) = wire.<span class="tok-method">split_at_mut</span>(vertices * <span class="tok-number">24</span>);
+        <span class="tok-keyword">let</span> (i, rest) = rest.<span class="tok-method">split_at_mut</span>(indices * <span class="tok-number">8</span>);
+        <span class="tok-keyword">let</span> (sprite, frame) = rest.<span class="tok-method">split_at_mut</span>(sw * sh * <span class="tok-number">4</span>);
+        crate::sdl::mesh::<span class="tok-method">rgba</span>(v, i, (sprite, sw, sh), (frame, w, h))
+    });
+    <span class="tok-keyword">match</span> <span class="tok-type">result</span> {
+        <span class="tok-type">Ok</span>(work) =&gt; work <span class="tok-keyword">as</span> i32,
+        <span class="tok-type">Err</span>(message) =&gt; -(<span class="tok-method">write_response</span>(&amp;message) <span class="tok-keyword">as</span> i32),
+    }
+}
+
+#[no_mangle]
+<span class="tok-keyword">pub</span> extern <span class="tok-string">&quot;C&quot;</span> <span class="tok-keyword">fn</span> <span class="tok-method">sprite_rotate</span>(w: usize, h: usize, degrees: <span class="tok-type">f32</span>, smooth: u32) -&gt; usize {
+    <span class="tok-comment">// Sprites live in the interpreter. Reuse the wire buffers for their</span>
+    <span class="tok-comment">// pixels so a rotating sprite consumes no persistent image handles.</span>
+    <span class="tok-keyword">let</span> filter = <span class="tok-keyword">if</span> smooth == <span class="tok-number">0</span> { <span class="tok-string">&quot;nearest&quot;</span> } <span class="tok-keyword">else</span> { <span class="tok-string">&quot;linear&quot;</span> };
+    <span class="tok-keyword">let</span> <span class="tok-type">result</span> = <span class="tok-type">REQUEST</span>.<span class="tok-method">with_borrow</span>(|input| {
+        crate::sdl::<span class="tok-method">rotate_checked</span>(input, w, h, degrees, filter, canvas_size)
+    });
+    <span class="tok-keyword">match</span> <span class="tok-type">result</span> {
+        <span class="tok-type">Ok</span>((width, height, pixels)) =&gt; {
+            <span class="tok-type">RESPONSE</span>.<span class="tok-method">with_borrow_mut</span>(|out| *out = pixels);
+            (width &lt;&lt; <span class="tok-number">16</span>) | height
+        }
+        <span class="tok-type">Err</span>(_) =&gt; <span class="tok-number">0</span>,
+    }
+}
+
+#[no_mangle]
+<span class="tok-keyword">pub</span> extern <span class="tok-string">&quot;C&quot;</span> <span class="tok-keyword">fn</span> <span class="tok-method">replay_decode</span>(width: u32, height: u32) -&gt; usize {
+    <span class="tok-keyword">let</span> tape = <span class="tok-type">REQUEST</span>.<span class="tok-method">with_borrow</span>(|input| replay::<span class="tok-method">read</span>(input, width, height));
+    <span class="tok-method">write_response</span>(&amp;tape)
+}
+
+<span class="tok-keyword">fn</span> write_response&lt;<span class="tok-type">T</span>: wire::<span class="tok-type">Wire</span>&gt;(answer: &amp;<span class="tok-type">T</span>) -&gt; usize {
+    <span class="tok-type">RESPONSE</span>.<span class="tok-method">with_borrow_mut</span>(|out| {
+        wire::<span class="tok-method">encode</span>(out, answer);
+        out.<span class="tok-method">len</span>()
+    })
+}
+
+#[no_mangle]
+<span class="tok-keyword">pub</span> extern <span class="tok-string">&quot;C&quot;</span> <span class="tok-keyword">fn</span> <span class="tok-method">sdk_response</span>() -&gt; *<span class="tok-keyword">const</span> u8 {
+    <span class="tok-type">RESPONSE</span>.<span class="tok-method">with_borrow</span>(|out| out.<span class="tok-method">as_ptr</span>())
+}
+
+<span class="tok-comment">// A span is three little-endian u16 values (x, row, length). The largest</span>
+<span class="tok-comment">// permitted canvas needs at most 1024 rows × 64 spans × 6 bytes. Reuse the</span>
+<span class="tok-comment">// response buffer and send JSON only for error messages.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">polygon_spans</span>(width: u32, height: u32, points: &amp;[crate::polygons::<span class="tok-type">Point</span>]) -&gt; i32 {
+    <span class="tok-keyword">let</span> <span class="tok-type">result</span> = <span class="tok-type">RESPONSE</span>.<span class="tok-method">with_borrow_mut</span>(|<span class="tok-type">bytes</span>| -&gt; <span class="tok-type">Result</span>&lt;i32, <span class="tok-type">String</span>&gt; {
+        <span class="tok-keyword">if</span> !(<span class="tok-number">1</span>..=<span class="tok-number">1024</span>).<span class="tok-method">contains</span>(&amp;width) || !(<span class="tok-number">1</span>..=<span class="tok-number">1024</span>).<span class="tok-method">contains</span>(&amp;height) || width * height &gt; <span class="tok-number">524288</span> {
+            <span class="tok-keyword">return</span> <span class="tok-type">Err</span>(<span class="tok-string">&quot;invalid playground canvas&quot;</span>.<span class="tok-method">into</span>());
+        }
+        <span class="tok-type">bytes</span>.<span class="tok-method">clear</span>();
+        crate::polygons::<span class="tok-method">fill</span>(points, width <span class="tok-keyword">as</span> i32, height <span class="tok-keyword">as</span> i32, |x, y, length| {
+            <span class="tok-keyword">for</span> value <span class="tok-keyword">in</span> [x, y, length] {
+                <span class="tok-type">bytes</span>.<span class="tok-method">extend_from_slice</span>(&amp;(value <span class="tok-keyword">as</span> u16).<span class="tok-method">to_le_bytes</span>());
+            }
+        })?;
+        <span class="tok-type">Ok</span>(<span class="tok-type">bytes</span>.<span class="tok-method">len</span>() <span class="tok-keyword">as</span> i32)
+    });
+    <span class="tok-type">result</span>.<span class="tok-method">unwrap_or_else</span>(|message| -(<span class="tok-method">write_response</span>(&amp;message) <span class="tok-keyword">as</span> i32))
+}
+
+#[no_mangle]
+<span class="tok-keyword">pub</span> extern <span class="tok-string">&quot;C&quot;</span> <span class="tok-keyword">fn</span> <span class="tok-method">radial_spans</span>(
+    width: u32, height: u32, x: <span class="tok-type">f32</span>, y: <span class="tok-type">f32</span>, count: u32, radius: <span class="tok-type">f32</span>, angle: <span class="tok-type">f32</span>, star: u32,
+) -&gt; i32 {
+    <span class="tok-keyword">match</span> crate::polygons::<span class="tok-method">radial</span>([x, y], count.<span class="tok-method">into</span>(), radius, angle, star != <span class="tok-number">0</span>) {
+        <span class="tok-type">Ok</span>(points) =&gt; <span class="tok-method">polygon_spans</span>(width, height, &amp;points),
+        <span class="tok-type">Err</span>(message) =&gt; -(<span class="tok-method">write_response</span>(&amp;message) <span class="tok-keyword">as</span> i32),
+    }
+}
+
+#[no_mangle]
+<span class="tok-keyword">pub</span> extern <span class="tok-string">&quot;C&quot;</span> <span class="tok-keyword">fn</span> <span class="tok-method">outline_spans</span>(width: u32, height: u32) -&gt; i32 {
+    <span class="tok-type">REQUEST</span>.<span class="tok-method">with_borrow</span>(|wire| {
+        <span class="tok-keyword">if</span> wire.<span class="tok-method">len</span>() % <span class="tok-number">8</span> != <span class="tok-number">0</span> || wire.<span class="tok-method">len</span>() &gt; <span class="tok-number">128</span> * <span class="tok-number">8</span> {
+            <span class="tok-keyword">return</span> -(<span class="tok-method">write_response</span>(&amp;<span class="tok-string">&quot;a filled outline needs 3 to 128 vertices&quot;</span>) <span class="tok-keyword">as</span> i32);
+        }
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> points = [[<span class="tok-number">0.0</span>; <span class="tok-number">2</span>]; <span class="tok-number">128</span>];
+        <span class="tok-keyword">for</span> (point, pair) <span class="tok-keyword">in</span> points.<span class="tok-method">iter_mut</span>().<span class="tok-method">zip</span>(wire.<span class="tok-method">chunks_exact</span>(<span class="tok-number">8</span>)) {
+            point[<span class="tok-number">0</span>] = <span class="tok-type">f32</span>::<span class="tok-method">from_le_bytes</span>(pair[..<span class="tok-number">4</span>].<span class="tok-method">try_into</span>().<span class="tok-method">unwrap</span>());
+            point[<span class="tok-number">1</span>] = <span class="tok-type">f32</span>::<span class="tok-method">from_le_bytes</span>(pair[<span class="tok-number">4</span>..].<span class="tok-method">try_into</span>().<span class="tok-method">unwrap</span>());
+        }
+        <span class="tok-method">polygon_spans</span>(width, height, &amp;points[..wire.<span class="tok-method">len</span>() / <span class="tok-number">8</span>])
+    })
+}
+
+<span class="tok-comment">// Both samplers return five little-endian floats per path. Continuous</span>
+<span class="tok-comment">// emitters append an RGB word and the time within the particle&#39;s life.</span>
+<span class="tok-comment">// The wire format is independent of Rust record layout or alignment.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">write_path</span>(out: &amp;<span class="tok-keyword">mut</span> <span class="tok-type">Vec</span>&lt;u8&gt;, pos: crate::art::rv_Vec2, tail: crate::art::rv_Vec2, radius: <span class="tok-type">f32</span>) {
+    <span class="tok-keyword">for</span> value <span class="tok-keyword">in</span> [pos.p_x, pos.p_y, tail.p_x, tail.p_y, radius] {
+        out.<span class="tok-method">extend_from_slice</span>(&amp;value.<span class="tok-method">to_le_bytes</span>());
+    }
+}
+
+#[no_mangle]
+<span class="tok-keyword">pub</span> extern <span class="tok-string">&quot;C&quot;</span> <span class="tok-keyword">fn</span> <span class="tok-method">spark_points</span>(
+    x: <span class="tok-type">f32</span>,
+    y: <span class="tok-type">f32</span>,
+    seed: u64,
+    count: u64,
+    duration: <span class="tok-type">f32</span>,
+    speed: <span class="tok-type">f32</span>,
+    gravity: <span class="tok-type">f32</span>,
+    direction: <span class="tok-type">f32</span>,
+    spread: <span class="tok-type">f32</span>,
+    radius: <span class="tok-type">f32</span>,
+    age: <span class="tok-type">f32</span>,
+) -&gt; i32 {
+    <span class="tok-keyword">let</span> effect = crate::art::rv_Burst {
+        p_origin: crate::art::rv_Vec2 { p_x: x, p_y: y },
+        p_color: <span class="tok-number">0</span>, <span class="tok-comment">// The caller chooses the paint when it draws each point.</span>
+        p_seed: seed,
+        p_count: count,
+        p_duration: duration,
+        p_speed: speed,
+        p_gravity: gravity,
+        p_direction: direction,
+        p_spread: spread,
+        p_radius: radius,
+    };
+    <span class="tok-keyword">let</span> points = <span class="tok-keyword">match</span> <span class="tok-method">ready</span>(crate::art::<span class="tok-method">rv_sparks</span>(effect, age)) {
+        <span class="tok-type">Ok</span>(points) =&gt; points,
+        <span class="tok-type">Err</span>(reason) =&gt; <span class="tok-keyword">return</span> -(<span class="tok-method">write_response</span>(&amp;reason) <span class="tok-keyword">as</span> i32),
+    };
+    <span class="tok-type">RESPONSE</span>.<span class="tok-method">with_borrow_mut</span>(|out| {
+        out.<span class="tok-method">clear</span>();
+        out.<span class="tok-method">reserve</span>(points.<span class="tok-method">len</span>() * <span class="tok-number">20</span>);
+        <span class="tok-keyword">for</span> point <span class="tok-keyword">in</span> points.<span class="tok-method">as_slice</span>() {
+            <span class="tok-method">write_path</span>(out, point.p_position, point.p_tail, point.p_radius);
+        }
+        out.<span class="tok-method">len</span>() <span class="tok-keyword">as</span> i32
+    })
+}
+
+#[no_mangle]
+<span class="tok-keyword">pub</span> extern <span class="tok-string">&quot;C&quot;</span> <span class="tok-keyword">fn</span> <span class="tok-method">emitter_points</span>(
+    x: <span class="tok-type">f32</span>,
+    y: <span class="tok-type">f32</span>,
+    width: <span class="tok-type">f32</span>,
+    height: <span class="tok-type">f32</span>,
+    vx: <span class="tok-type">f32</span>,
+    vy: <span class="tok-type">f32</span>,
+    sx: <span class="tok-type">f32</span>,
+    sy: <span class="tok-type">f32</span>,
+    gravity: <span class="tok-type">f32</span>,
+    duration: <span class="tok-type">f32</span>,
+    radius: <span class="tok-type">f32</span>,
+    color: u64,
+    end_color: u64,
+    count: u64,
+    seed: u64,
+    seconds: <span class="tok-type">f32</span>,
+) -&gt; i32 {
+    <span class="tok-keyword">let</span> vector = |p_x, p_y| crate::art::rv_Vec2 { p_x, p_y };
+    <span class="tok-keyword">let</span> effect = crate::art::rv_Emitter {
+        p_origin: <span class="tok-method">vector</span>(x, y),
+        p_area: <span class="tok-method">vector</span>(width, height),
+        p_velocity: <span class="tok-method">vector</span>(vx, vy),
+        p_scatter: <span class="tok-method">vector</span>(sx, sy),
+        p_gravity: gravity,
+        p_duration: duration,
+        p_radius: radius,
+        p_color: color,
+        p_end_color: end_color,
+        p_count: count,
+        p_seed: seed,
+    };
+    <span class="tok-keyword">let</span> points = <span class="tok-keyword">match</span> <span class="tok-method">ready</span>(crate::art::<span class="tok-method">rv_particles</span>(effect, seconds)) {
+        <span class="tok-type">Ok</span>(points) =&gt; points,
+        <span class="tok-type">Err</span>(reason) =&gt; <span class="tok-keyword">return</span> -(<span class="tok-method">write_response</span>(&amp;reason) <span class="tok-keyword">as</span> i32),
+    };
+    <span class="tok-type">RESPONSE</span>.<span class="tok-method">with_borrow_mut</span>(|out| {
+        out.<span class="tok-method">clear</span>();
+        out.<span class="tok-method">reserve</span>(points.<span class="tok-method">len</span>() * <span class="tok-number">28</span>);
+        <span class="tok-keyword">for</span> point <span class="tok-keyword">in</span> points.<span class="tok-method">as_slice</span>() {
+            <span class="tok-method">write_path</span>(out, point.p_position, point.p_tail, point.p_radius);
+            out.<span class="tok-method">extend_from_slice</span>(&amp;(point.p_color <span class="tok-keyword">as</span> u32).<span class="tok-method">to_le_bytes</span>());
+            out.<span class="tok-method">extend_from_slice</span>(&amp;point.p_phase.<span class="tok-method">to_le_bytes</span>());
+        }
+        out.<span class="tok-method">len</span>() <span class="tok-keyword">as</span> i32
+    })
+}
+
+<span class="tok-comment">// The worker evaluates arbitrary RustV keys and assigns ordered ranks.</span>
+<span class="tok-comment">// Keep user records in the worker. Pass indices through the compiled seq</span>
+<span class="tok-comment">// library and return group sizes and positions in little-endian u16s.</span>
+#[no_mangle]
+<span class="tok-keyword">pub</span> extern <span class="tok-string">&quot;C&quot;</span> <span class="tok-keyword">fn</span> <span class="tok-method">sequence_groups</span>(mode: u32) -&gt; i32 {
+    <span class="tok-keyword">let</span> <span class="tok-type">Some</span>(ranks) = <span class="tok-type">REQUEST</span>.<span class="tok-method">with_borrow</span>(|input| {
+        <span class="tok-keyword">if</span> input.<span class="tok-method">len</span>() &gt; <span class="tok-number">2</span> * <span class="tok-type">MAX_ITEMS</span> || input.<span class="tok-method">len</span>() % <span class="tok-number">2</span> != <span class="tok-number">0</span> {
+            <span class="tok-keyword">return</span> <span class="tok-type">None</span>;
+        }
+        <span class="tok-type">Some</span>(input.<span class="tok-method">chunks_exact</span>(<span class="tok-number">2</span>).<span class="tok-type">map</span>(|b| u16::<span class="tok-method">from_le_bytes</span>([b[<span class="tok-number">0</span>], b[<span class="tok-number">1</span>]])).collect::&lt;<span class="tok-type">Vec</span>&lt;_&gt;&gt;())
+    }) <span class="tok-keyword">else</span> { <span class="tok-keyword">return</span> -<span class="tok-number">1</span> };
+    <span class="tok-keyword">let</span> positions = <span class="tok-type">RvList</span>::<span class="tok-method">from_vec</span>((<span class="tok-number">0</span>..ranks.<span class="tok-method">len</span>() <span class="tok-keyword">as</span> u16).<span class="tok-method">collect</span>());
+    <span class="tok-keyword">let</span> key = <span class="tok-keyword">async</span> |i: u16| ranks[i <span class="tok-keyword">as</span> usize];
+    <span class="tok-keyword">let</span> <span class="tok-type">Ok</span>(<span class="tok-type">bytes</span>) = <span class="tok-method">ready</span>(<span class="tok-keyword">async</span> {
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> out = <span class="tok-type">Vec</span>::<span class="tok-method">new</span>();
+        <span class="tok-keyword">match</span> mode {
+            <span class="tok-number">0</span> =&gt; {
+                <span class="tok-keyword">let</span> first = crate::seq::<span class="tok-method">rv_unique_by</span>(positions, key).<span class="tok-keyword">await</span>;
+                <span class="tok-keyword">for</span> &amp;i <span class="tok-keyword">in</span> first.<span class="tok-method">as_slice</span>() { out.<span class="tok-method">extend_from_slice</span>(&amp;i.<span class="tok-method">to_le_bytes</span>()); }
+            }
+            <span class="tok-number">1</span> =&gt; {
+                <span class="tok-keyword">let</span> counts = crate::seq::<span class="tok-method">rv_count_by</span>(positions, key).<span class="tok-keyword">await</span>;
+                <span class="tok-keyword">for</span> &amp;n <span class="tok-keyword">in</span> counts.<span class="tok-method">as_map</span>().<span class="tok-method">values</span>() { out.<span class="tok-method">extend_from_slice</span>(&amp;(n <span class="tok-keyword">as</span> u16).<span class="tok-method">to_le_bytes</span>()); }
+            }
+            <span class="tok-number">2</span> =&gt; {
+                <span class="tok-keyword">let</span> groups = crate::seq::<span class="tok-method">rv_group_by</span>(positions, key).<span class="tok-keyword">await</span>;
+                <span class="tok-keyword">for</span> group <span class="tok-keyword">in</span> groups.<span class="tok-method">as_map</span>().<span class="tok-method">values</span>() {
+                    out.<span class="tok-method">extend_from_slice</span>(&amp;(group.<span class="tok-method">len</span>() <span class="tok-keyword">as</span> u16).<span class="tok-method">to_le_bytes</span>());
+                    <span class="tok-keyword">for</span> &amp;i <span class="tok-keyword">in</span> group.<span class="tok-method">as_slice</span>() { out.<span class="tok-method">extend_from_slice</span>(&amp;i.<span class="tok-method">to_le_bytes</span>()); }
+                }
+            }
+            _ =&gt; <span class="tok-keyword">return</span> <span class="tok-type">Err</span>(<span class="tok-string">&quot;unknown sequence operation&quot;</span>.<span class="tok-method">into</span>()),
+        }
+        <span class="tok-type">Ok</span>(out)
+    }) <span class="tok-keyword">else</span> { <span class="tok-keyword">return</span> -<span class="tok-number">1</span> };
+    <span class="tok-keyword">let</span> size = <span class="tok-type">bytes</span>.<span class="tok-method">len</span>();
+    <span class="tok-type">RESPONSE</span>.<span class="tok-method">with_borrow_mut</span>(|out| *out = <span class="tok-type">bytes</span>);
+    size <span class="tok-keyword">as</span> i32
+}
+
+<span class="tok-comment">// Both the neighbor count and the route search consume a row-major mask.</span>
+<span class="tok-comment">// Any user callback has finished before we borrow the shared request.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">grid_mask</span>(width: u32) -&gt; <span class="tok-type">Option</span>&lt;crate::grid::rv_Grid&lt;<span class="tok-type">bool</span>&gt;&gt; {
+    <span class="tok-keyword">let</span> w = width <span class="tok-keyword">as</span> usize;
+    <span class="tok-type">REQUEST</span>.<span class="tok-method">with_borrow</span>(|mask| {
+        <span class="tok-keyword">if</span> w == <span class="tok-number">0</span> || mask.<span class="tok-method">is_empty</span>() || mask.<span class="tok-method">len</span>() &gt; <span class="tok-type">MAX_ITEMS</span> || mask.<span class="tok-method">len</span>() % w != <span class="tok-number">0</span> {
+            <span class="tok-keyword">return</span> <span class="tok-type">None</span>;
+        }
+        <span class="tok-type">Some</span>(crate::grid::rv_Grid {
+            p_width: w <span class="tok-keyword">as</span> u64,
+            p_height: (mask.<span class="tok-method">len</span>() / w) <span class="tok-keyword">as</span> u64,
+            p_cells: <span class="tok-type">RvList</span>::<span class="tok-method">from_vec</span>(mask.<span class="tok-method">iter</span>().<span class="tok-type">map</span>(|&amp;b| b != <span class="tok-number">0</span>).<span class="tok-method">collect</span>()),
+        })
+    })
+}
+
+#[no_mangle]
+<span class="tok-keyword">pub</span> extern <span class="tok-string">&quot;C&quot;</span> <span class="tok-keyword">fn</span> <span class="tok-method">grid_neighbor_counts</span>(width: u32) -&gt; i32 {
+    <span class="tok-keyword">let</span> <span class="tok-type">Some</span>(board) = <span class="tok-method">grid_mask</span>(width) <span class="tok-keyword">else</span> {
+        <span class="tok-keyword">return</span> -<span class="tok-number">1</span>;
+    };
+    <span class="tok-keyword">let</span> <span class="tok-type">Ok</span>(counts) = <span class="tok-method">ready</span>(crate::grid::<span class="tok-method">rv_neighbor_counts</span>(board, <span class="tok-number">true</span>)) <span class="tok-keyword">else</span> {
+        <span class="tok-keyword">return</span> -<span class="tok-number">1</span>;
+    };
+    <span class="tok-type">RESPONSE</span>.<span class="tok-method">with_borrow_mut</span>(|out| {
+        out.<span class="tok-method">clear</span>();
+        out.<span class="tok-method">extend</span>(counts.p_cells.<span class="tok-method">as_slice</span>().<span class="tok-method">iter</span>().<span class="tok-type">map</span>(|&amp;n| n <span class="tok-keyword">as</span> u8));
+        out.<span class="tok-method">len</span>() <span class="tok-keyword">as</span> i32
+    })
+}
+
+<span class="tok-comment">// Under MAX_ITEMS all reachable distances fit below u16::MAX. Reserve</span>
+<span class="tok-comment">// that value for cells that have no route and return 0 for a blocked goal.</span>
+#[no_mangle]
+<span class="tok-keyword">pub</span> extern <span class="tok-string">&quot;C&quot;</span> <span class="tok-keyword">fn</span> <span class="tok-method">grid_routes_to</span>(width: u32, x: u32, y: u32) -&gt; i32 {
+    <span class="tok-keyword">let</span> <span class="tok-type">Some</span>(board) = <span class="tok-method">grid_mask</span>(width) <span class="tok-keyword">else</span> { <span class="tok-keyword">return</span> -<span class="tok-number">1</span>; };
+    <span class="tok-keyword">let</span> goal = crate::grid::rv_Cell { p_x: x <span class="tok-keyword">as</span> u64, p_y: y <span class="tok-keyword">as</span> u64 };
+    <span class="tok-keyword">let</span> <span class="tok-type">Ok</span>(field) = <span class="tok-method">ready</span>(<span class="tok-keyword">async</span> { <span class="tok-type">Ok</span>(crate::grid::<span class="tok-method">rv_routes_to</span>(board, goal).<span class="tok-keyword">await</span>) }) <span class="tok-keyword">else</span> {
+        <span class="tok-keyword">return</span> -<span class="tok-number">1</span>;
+    };
+    <span class="tok-keyword">let</span> <span class="tok-type">Some</span>(routes) = field <span class="tok-keyword">else</span> { <span class="tok-keyword">return</span> <span class="tok-number">0</span>; };
+    <span class="tok-type">RESPONSE</span>.<span class="tok-method">with_borrow_mut</span>(|out| {
+        out.<span class="tok-method">clear</span>();
+        <span class="tok-keyword">for</span> &amp;cost <span class="tok-keyword">in</span> routes.p_distances.p_cells.<span class="tok-method">as_slice</span>() {
+            out.<span class="tok-method">extend_from_slice</span>(&amp;(cost <span class="tok-keyword">as</span> u16).<span class="tok-method">to_le_bytes</span>());
+        }
+        out.<span class="tok-method">len</span>() <span class="tok-keyword">as</span> i32
+    })
+}
+
+<span class="tok-comment">// Each cell carries a local equality class. Run the same RustV breadth-first</span>
+<span class="tok-comment">// search as native games. A seed of -1 requests the whole partition. Both</span>
+<span class="tok-comment">// class IDs and returned row-major indices fit in u16 under MAX_ITEMS.</span>
+#[no_mangle]
+<span class="tok-keyword">pub</span> extern <span class="tok-string">&quot;C&quot;</span> <span class="tok-keyword">fn</span> <span class="tok-method">grid_regions</span>(width: u32, seed: i32) -&gt; i32 {
+    <span class="tok-keyword">let</span> width = width <span class="tok-keyword">as</span> usize;
+    <span class="tok-keyword">let</span> <span class="tok-type">Some</span>(board) = <span class="tok-type">REQUEST</span>.<span class="tok-method">with_borrow</span>(|input| {
+        <span class="tok-keyword">let</span> count = input.<span class="tok-method">len</span>() / <span class="tok-number">2</span>;
+        <span class="tok-keyword">if</span> width == <span class="tok-number">0</span> || count == <span class="tok-number">0</span> || count &gt; <span class="tok-type">MAX_ITEMS</span> || input.<span class="tok-method">len</span>() % <span class="tok-number">2</span> != <span class="tok-number">0</span>
+            || count % width != <span class="tok-number">0</span> || seed &lt; -<span class="tok-number">1</span> || seed &gt;= count <span class="tok-keyword">as</span> i32
+        {
+            <span class="tok-keyword">return</span> <span class="tok-type">None</span>;
+        }
+        <span class="tok-keyword">let</span> cells = input.<span class="tok-method">chunks_exact</span>(<span class="tok-number">2</span>).<span class="tok-type">map</span>(|b| u16::<span class="tok-method">from_le_bytes</span>([b[<span class="tok-number">0</span>], b[<span class="tok-number">1</span>]])).<span class="tok-method">collect</span>();
+        <span class="tok-type">Some</span>(crate::grid::rv_Grid {
+            p_width: width <span class="tok-keyword">as</span> u64,
+            p_height: (count / width) <span class="tok-keyword">as</span> u64,
+            p_cells: <span class="tok-type">RvList</span>::<span class="tok-method">from_vec</span>(cells),
+        })
+    }) <span class="tok-keyword">else</span> {
+        <span class="tok-keyword">return</span> -<span class="tok-number">1</span>;
+    };
+    <span class="tok-keyword">let</span> w = board.p_width;
+    <span class="tok-keyword">let</span> <span class="tok-type">Ok</span>(groups) = <span class="tok-method">ready</span>(<span class="tok-keyword">async</span> {
+        <span class="tok-keyword">if</span> seed == -<span class="tok-number">1</span> {
+            <span class="tok-type">Ok</span>(crate::grid::<span class="tok-method">rv_regions</span>(board).<span class="tok-keyword">await</span>)
+        } <span class="tok-keyword">else</span> {
+            <span class="tok-keyword">let</span> i = seed <span class="tok-keyword">as</span> u64;
+            <span class="tok-keyword">let</span> group = crate::grid::<span class="tok-method">rv_region</span>(board, i % w, i / w).<span class="tok-keyword">await</span>;
+            <span class="tok-type">Ok</span>(<span class="tok-type">RvList</span>::<span class="tok-method">from_vec</span>(vec![group]))
+        }
+    }) <span class="tok-keyword">else</span> {
+        <span class="tok-keyword">return</span> -<span class="tok-number">1</span>;
+    };
+    <span class="tok-type">RESPONSE</span>.<span class="tok-method">with_borrow_mut</span>(|out| {
+        out.<span class="tok-method">clear</span>();
+        <span class="tok-keyword">for</span> group <span class="tok-keyword">in</span> groups.<span class="tok-method">as_slice</span>() {
+            out.<span class="tok-method">extend_from_slice</span>(&amp;(group.<span class="tok-method">len</span>() <span class="tok-keyword">as</span> u16).<span class="tok-method">to_le_bytes</span>());
+            <span class="tok-keyword">for</span> cell <span class="tok-keyword">in</span> group.<span class="tok-method">as_slice</span>() {
+                out.<span class="tok-method">extend_from_slice</span>(&amp;((cell.p_y * w + cell.p_x) <span class="tok-keyword">as</span> u16).<span class="tok-method">to_le_bytes</span>());
+            }
+        }
+        out.<span class="tok-method">len</span>() <span class="tok-keyword">as</span> i32
+    })
+}
+
+<span class="tok-comment">// Keep high-frequency scalar sampling off the JSON path. The WebAssembly</span>
+<span class="tok-comment">// i64 boundary carries all seed and index bits without conversion to Number.</span>
+#[no_mangle]
+<span class="tok-keyword">pub</span> extern <span class="tok-string">&quot;C&quot;</span> <span class="tok-keyword">fn</span> <span class="tok-method">random_bits</span>(seed: u64, index: u64) -&gt; u64 {
+    seeded::draws::<span class="tok-method">rv_int_at</span>(seed, index)
+}
+
+#[no_mangle]
+<span class="tok-keyword">pub</span> extern <span class="tok-string">&quot;C&quot;</span> <span class="tok-keyword">fn</span> <span class="tok-method">random_unit</span>(seed: u64, index: u64) -&gt; <span class="tok-type">f32</span> {
+    seeded::draws::<span class="tok-method">rv_unit_at</span>(seed, index)
+}
+
+#[no_mangle]
+<span class="tok-keyword">pub</span> extern <span class="tok-string">&quot;C&quot;</span> <span class="tok-keyword">fn</span> <span class="tok-method">random_below</span>(seed: u64, index: u64, limit: u64) -&gt; u64 {
+    seeded::draws::<span class="tok-method">rv_below_at</span>(seed, index, limit).<span class="tok-method">unwrap_or</span>(<span class="tok-number">0</span>)
+}
+
+#[no_mangle]
+<span class="tok-keyword">pub</span> extern <span class="tok-string">&quot;C&quot;</span> <span class="tok-keyword">fn</span> <span class="tok-method">random_noise</span>(seed: u64, x: <span class="tok-type">f32</span>, y: <span class="tok-type">f32</span>) -&gt; <span class="tok-type">f32</span> {
+    seeded::draws::<span class="tok-method">rv_noise</span>(seed, x, y)
+}
+
+<span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">dispatch</span>(op: &amp;str, v: &amp;<span class="tok-type">Value</span>) -&gt; <span class="tok-type">Reply</span> {
+    <span class="tok-keyword">let</span> a = &amp;v[<span class="tok-number">1</span>];
+    <span class="tok-keyword">let</span> b = &amp;v[<span class="tok-number">2</span>];
+    <span class="tok-keyword">let</span> c = &amp;v[<span class="tok-number">3</span>];
+    <span class="tok-keyword">match</span> op {
+        _ <span class="tok-keyword">if</span> op.<span class="tok-method">starts_with</span>(<span class="tok-string">&quot;bytes.&quot;</span>) =&gt; buffers::<span class="tok-method">dispatch</span>(op, v).<span class="tok-keyword">await</span>,
+        <span class="tok-string">&quot;restore-saves&quot;</span> =&gt; <span class="tok-method">reply</span>(crate::storage::<span class="tok-method">restore</span>(<span class="tok-type">Some</span>(<span class="tok-method">string</span>(a)?))),
+        <span class="tok-string">&quot;take-saves&quot;</span> =&gt; <span class="tok-method">reply</span>(crate::storage::<span class="tok-method">take_changes</span>()),
+        <span class="tok-string">&quot;storage.persistent&quot;</span> =&gt; <span class="tok-method">reply</span>(crate::storage::<span class="tok-method">rv_persistent</span>().<span class="tok-keyword">await</span>),
+        <span class="tok-string">&quot;storage.load&quot;</span> =&gt; <span class="tok-method">reply</span>(crate::storage::<span class="tok-method">rv_load</span>(<span class="tok-type">text</span>(a)?, <span class="tok-type">text</span>(b)?).<span class="tok-keyword">await</span>?),
+        <span class="tok-string">&quot;storage.load_versioned&quot;</span> =&gt; <span class="tok-method">reply</span>(
+            crate::storage::<span class="tok-method">rv_load_versioned</span>(<span class="tok-type">text</span>(a)?, <span class="tok-type">text</span>(b)?, <span class="tok-method">number</span>(c)?)
+                .<span class="tok-keyword">await</span>?
+                .<span class="tok-type">map</span>(|save| (save.p_version.<span class="tok-method">to_string</span>(), save.p_data))
+        ),
+        <span class="tok-string">&quot;storage.save_versioned&quot;</span> =&gt; {
+            crate::storage::<span class="tok-method">rv_save_versioned</span>(<span class="tok-type">text</span>(a)?, <span class="tok-type">text</span>(b)?, <span class="tok-method">number</span>(c)?, <span class="tok-type">text</span>(&amp;v[<span class="tok-number">4</span>])?).<span class="tok-keyword">await</span>?;
+            <span class="tok-method">reply</span>(())
+        }
+        <span class="tok-string">&quot;storage.keys&quot;</span> =&gt; <span class="tok-method">reply</span>(crate::storage::<span class="tok-method">rv_keys</span>(<span class="tok-type">text</span>(a)?)
+            .<span class="tok-keyword">await</span>?
+            .<span class="tok-method">elements</span>()
+            .collect::&lt;<span class="tok-type">Vec</span>&lt;_&gt;&gt;()),
+        <span class="tok-string">&quot;storage.save&quot;</span> =&gt; {
+            crate::storage::<span class="tok-method">rv_save</span>(<span class="tok-type">text</span>(a)?, <span class="tok-type">text</span>(b)?, <span class="tok-type">text</span>(c)?).<span class="tok-keyword">await</span>?;
+            <span class="tok-method">reply</span>(())
+        }
+        <span class="tok-string">&quot;storage.best&quot;</span> =&gt; <span class="tok-method">reply</span>(crate::storage::<span class="tok-method">rv_best</span>(<span class="tok-type">text</span>(a)?, <span class="tok-type">text</span>(b)?, <span class="tok-method">number</span>(c)?)
+            .<span class="tok-keyword">await</span>?
+            .<span class="tok-method">to_string</span>()),
+        <span class="tok-string">&quot;storage.remove&quot;</span> =&gt; <span class="tok-method">reply</span>(crate::storage::<span class="tok-method">rv_remove</span>(<span class="tok-type">text</span>(a)?, <span class="tok-type">text</span>(b)?).<span class="tok-keyword">await</span>?),
+        <span class="tok-string">&quot;random.order&quot;</span> =&gt; {
+            <span class="tok-keyword">let</span> size = <span class="tok-method">number</span>(a)?;
+            <span class="tok-keyword">if</span> size &gt; <span class="tok-number">16384</span> {
+                <span class="tok-keyword">return</span> <span class="tok-type">Err</span>(<span class="tok-string">&quot;the playground supports up to 16384 items&quot;</span>.<span class="tok-method">into</span>());
+            }
+            <span class="tok-method">reply</span>(seeded::draws::<span class="tok-method">rv__order</span>(size, <span class="tok-method">number</span>(b)?, <span class="tok-method">number</span>(c)?).<span class="tok-method">into_vec</span>())
+        }
+        <span class="tok-string">&quot;random.weighted_index&quot;</span> =&gt; <span class="tok-method">reply</span>(
+            seeded::<span class="tok-method">rv_weighted_index</span>(<span class="tok-method">integers</span>(a)?, <span class="tok-method">number</span>(b)?, <span class="tok-method">number</span>(c)?).<span class="tok-keyword">await</span>?
+        ),
+        <span class="tok-string">&quot;random.tile_noise&quot;</span> =&gt; <span class="tok-method">reply</span>(seeded::<span class="tok-method">rv_tile_noise</span>(
+            <span class="tok-method">number</span>(a)?, <span class="tok-method">real</span>(b)? <span class="tok-keyword">as</span> <span class="tok-type">f32</span>, <span class="tok-method">real</span>(c)? <span class="tok-keyword">as</span> <span class="tok-type">f32</span>, <span class="tok-method">number</span>(&amp;v[<span class="tok-number">4</span>])?, <span class="tok-method">number</span>(&amp;v[<span class="tok-number">5</span>])?
+        ).<span class="tok-keyword">await</span>?),
+        <span class="tok-string">&quot;random.fractal_noise&quot;</span> =&gt; <span class="tok-method">reply</span>(seeded::<span class="tok-method">rv_fractal_noise</span>(
+            <span class="tok-method">number</span>(a)?, <span class="tok-method">real</span>(b)? <span class="tok-keyword">as</span> <span class="tok-type">f32</span>, <span class="tok-method">real</span>(c)? <span class="tok-keyword">as</span> <span class="tok-type">f32</span>, <span class="tok-method">number</span>(&amp;v[<span class="tok-number">4</span>])?
+        ).<span class="tok-keyword">await</span>?),
+        <span class="tok-string">&quot;encoding.sha1&quot;</span> =&gt; <span class="tok-method">reply</span>(crate::encoding::digests::rustv::<span class="tok-method">rv_sha1</span>(<span class="tok-type">bytes</span>(a)?)),
+        <span class="tok-string">&quot;encoding.sha256&quot;</span> =&gt; <span class="tok-method">reply</span>(crate::encoding::digests::rustv::<span class="tok-method">rv_sha256</span>(<span class="tok-type">bytes</span>(a)?)),
+        <span class="tok-string">&quot;encoding.hex&quot;</span> =&gt; <span class="tok-method">reply</span>(crate::encoding::<span class="tok-method">rv_hex</span>(<span class="tok-type">bytes</span>(a)?).<span class="tok-keyword">await</span>),
+        <span class="tok-string">&quot;encoding.hex_upper&quot;</span> =&gt; <span class="tok-method">reply</span>(crate::encoding::<span class="tok-method">rv_hex_upper</span>(<span class="tok-type">bytes</span>(a)?).<span class="tok-keyword">await</span>),
+        <span class="tok-string">&quot;encoding.decode_utf16&quot;</span> =&gt; <span class="tok-method">reply</span>(crate::encoding::<span class="tok-method">rv_decode_utf16</span>(
+            <span class="tok-type">bytes</span>(a)?, <span class="tok-method">flag</span>(b)?, <span class="tok-method">number</span>(c)?
+        ).<span class="tok-keyword">await</span>),
+        <span class="tok-string">&quot;encoding.u64_le&quot;</span> =&gt; <span class="tok-method">byte_reply</span>(crate::encoding::<span class="tok-method">rv_u64_le</span>(<span class="tok-method">number</span>(a)?).<span class="tok-keyword">await</span>),
+        <span class="tok-string">&quot;encoding.uint_le&quot;</span> =&gt; <span class="tok-method">byte_reply</span>(crate::encoding::<span class="tok-method">rv_uint_le</span>(<span class="tok-method">number</span>(a)?, <span class="tok-method">number</span>(b)?).<span class="tok-keyword">await</span>?),
+        <span class="tok-string">&quot;encoding.uint_be&quot;</span> =&gt; <span class="tok-method">byte_reply</span>(crate::encoding::<span class="tok-method">rv_uint_be</span>(<span class="tok-method">number</span>(a)?, <span class="tok-method">number</span>(b)?).<span class="tok-keyword">await</span>?),
+        <span class="tok-string">&quot;encoding.read_uint_le&quot;</span> =&gt; <span class="tok-method">reply</span>(crate::encoding::<span class="tok-method">rv_read_uint_le</span>(
+            <span class="tok-type">bytes</span>(a)?, <span class="tok-method">number</span>(b)?, <span class="tok-method">number</span>(c)?
+        ).<span class="tok-keyword">await</span>.<span class="tok-type">map</span>(|n| n.<span class="tok-method">to_string</span>())),
+        <span class="tok-string">&quot;encoding.read_uint_be&quot;</span> =&gt; <span class="tok-method">reply</span>(crate::encoding::<span class="tok-method">rv_read_uint_be</span>(
+            <span class="tok-type">bytes</span>(a)?, <span class="tok-method">number</span>(b)?, <span class="tok-method">number</span>(c)?
+        ).<span class="tok-keyword">await</span>.<span class="tok-type">map</span>(|n| n.<span class="tok-method">to_string</span>())),
+        <span class="tok-string">&quot;encoding.hex_int&quot;</span> =&gt; <span class="tok-method">reply</span>(crate::encoding::<span class="tok-method">rv_hex_int</span>(<span class="tok-method">number</span>(a)?).<span class="tok-keyword">await</span>),
+        <span class="tok-string">&quot;encoding.unhex&quot;</span> =&gt; <span class="tok-method">byte_reply</span>(crate::encoding::<span class="tok-method">rv_unhex</span>(<span class="tok-type">text</span>(a)?).<span class="tok-keyword">await</span>?),
+        <span class="tok-string">&quot;encoding.base64&quot;</span> =&gt; <span class="tok-method">reply</span>(crate::encoding::<span class="tok-method">rv_base64</span>(<span class="tok-type">bytes</span>(a)?).<span class="tok-keyword">await</span>),
+        <span class="tok-string">&quot;encoding.decode64&quot;</span> =&gt; <span class="tok-method">byte_reply</span>(crate::encoding::<span class="tok-method">rv_decode64</span>(<span class="tok-type">text</span>(a)?).<span class="tok-keyword">await</span>?),
+        <span class="tok-string">&quot;crypto.hmac_sha256&quot;</span> =&gt; <span class="tok-method">reply</span>(<span class="tok-method">wire_hex</span>(
+            crate::crypto::<span class="tok-method">rv_hmac_sha256</span>(<span class="tok-type">bytes</span>(a)?, <span class="tok-type">bytes</span>(b)?).<span class="tok-keyword">await</span>
+        )),
+        <span class="tok-string">&quot;crypto.verify_hmac_sha256&quot;</span> =&gt; <span class="tok-method">reply</span>(
+            crate::crypto::<span class="tok-method">rv_verify_hmac_sha256</span>(<span class="tok-type">bytes</span>(a)?, <span class="tok-type">bytes</span>(b)?, <span class="tok-type">bytes</span>(c)?).<span class="tok-keyword">await</span>
+        ),
+        <span class="tok-string">&quot;crypto.hkdf_sha256&quot;</span> =&gt; <span class="tok-method">reply</span>(<span class="tok-method">wire_hex</span>(
+            crate::crypto::<span class="tok-method">rv_hkdf_sha256</span>(<span class="tok-type">bytes</span>(a)?, <span class="tok-type">bytes</span>(b)?, <span class="tok-type">bytes</span>(c)?, <span class="tok-method">number</span>(&amp;v[<span class="tok-number">4</span>])?).<span class="tok-keyword">await</span>?
+        )),
+        <span class="tok-string">&quot;hash.adler32&quot;</span> =&gt; <span class="tok-method">reply</span>(hash::<span class="tok-method">rv_adler32</span>(<span class="tok-type">bytes</span>(a)?).<span class="tok-keyword">await</span>),
+        <span class="tok-string">&quot;hash.crc32&quot;</span> =&gt; <span class="tok-method">reply</span>(hash::<span class="tok-method">rv_crc32</span>(<span class="tok-type">bytes</span>(a)?).<span class="tok-keyword">await</span>),
+        <span class="tok-string">&quot;hash.adler32_append&quot;</span> =&gt; <span class="tok-method">reply</span>(hash::<span class="tok-method">rv_adler32_append</span>(<span class="tok-method">number</span>(a)?, <span class="tok-type">bytes</span>(b)?).<span class="tok-keyword">await</span>),
+        <span class="tok-string">&quot;hash.crc32_append&quot;</span> =&gt; <span class="tok-method">reply</span>(hash::<span class="tok-method">rv_crc32_append</span>(<span class="tok-method">number</span>(a)?, <span class="tok-type">bytes</span>(b)?).<span class="tok-keyword">await</span>),
+        <span class="tok-string">&quot;hash.blake3&quot;</span> =&gt; <span class="tok-method">save</span>(<span class="tok-type">Object</span>::<span class="tok-type">Hasher</span>(hash::<span class="tok-method">rv_blake3</span>().<span class="tok-keyword">await</span>)),
+        <span class="tok-string">&quot;hash.keyed&quot;</span> =&gt; <span class="tok-method">save</span>(<span class="tok-type">Object</span>::<span class="tok-type">Hasher</span>(hash::<span class="tok-method">rv_keyed</span>(<span class="tok-type">bytes</span>(a)?).<span class="tok-keyword">await</span>?)),
+        <span class="tok-string">&quot;hash.derive_key&quot;</span> =&gt; <span class="tok-method">save</span>(<span class="tok-type">Object</span>::<span class="tok-type">Hasher</span>(hash::<span class="tok-method">rv_derive_key</span>(<span class="tok-type">text</span>(a)?).<span class="tok-keyword">await</span>)),
+        <span class="tok-string">&quot;hash.update&quot;</span> =&gt; <span class="tok-method">save</span>(<span class="tok-type">Object</span>::<span class="tok-type">Hasher</span>(
+            hash::<span class="tok-method">rv_update</span>(handle!(a, <span class="tok-type">Hasher</span>), <span class="tok-type">bytes</span>(b)?).<span class="tok-keyword">await</span>,
+        )),
+        <span class="tok-string">&quot;hash.digest&quot;</span> =&gt; <span class="tok-method">reply</span>(<span class="tok-method">wire_hex</span>(
+            hash::<span class="tok-method">rv_digest</span>(handle!(a, <span class="tok-type">Hasher</span>)).<span class="tok-keyword">await</span>
+        )),
+        <span class="tok-string">&quot;hash.output&quot;</span> =&gt; {
+            <span class="tok-keyword">let</span> size = <span class="tok-method">number</span>(c)?;
+            <span class="tok-keyword">if</span> size &gt; <span class="tok-type">MAX_TEXT</span> <span class="tok-keyword">as</span> u64 {
+                <span class="tok-keyword">return</span> <span class="tok-type">Err</span>(<span class="tok-string">&quot;playground hash output exceeds 128 KiB&quot;</span>.<span class="tok-method">into</span>());
+            }
+            <span class="tok-method">reply</span>(<span class="tok-method">wire_hex</span>(
+                hash::<span class="tok-method">rv_output</span>(handle!(a, <span class="tok-type">Hasher</span>), <span class="tok-method">number</span>(b)?, size).<span class="tok-keyword">await</span>?
+            ))
+        }
+        <span class="tok-string">&quot;hash.equal&quot;</span> =&gt; <span class="tok-method">reply</span>(hash::<span class="tok-method">rv_equal</span>(<span class="tok-type">bytes</span>(a)?, <span class="tok-type">bytes</span>(b)?).<span class="tok-keyword">await</span>),
+        <span class="tok-string">&quot;json.f32&quot;</span> =&gt; {
+            <span class="tok-keyword">let</span> value = <span class="tok-method">string</span>(a)?.parse::&lt;<span class="tok-type">f32</span>&gt;().<span class="tok-method">map_err</span>(|e| e.<span class="tok-method">to_string</span>())?;
+            <span class="tok-method">reply</span>(crate::json_scan::rustv::<span class="tok-method">rv__number</span>(value.<span class="tok-method">to_bits</span>().<span class="tok-method">into</span>(), <span class="tok-number">true</span>))
+        }
+        <span class="tok-string">&quot;json.f64&quot;</span> =&gt; {
+            <span class="tok-keyword">let</span> value = <span class="tok-method">string</span>(a)?.parse::&lt;<span class="tok-type">f64</span>&gt;().<span class="tok-method">map_err</span>(|e| e.<span class="tok-method">to_string</span>())?;
+            <span class="tok-method">reply</span>(crate::json_scan::rustv::<span class="tok-method">rv__number</span>(value.<span class="tok-method">to_bits</span>(), <span class="tok-number">false</span>))
+        }
+        <span class="tok-string">&quot;toml.is_table_at&quot;</span> =&gt; <span class="tok-method">reply</span>(
+            settings::<span class="tok-method">rv_is_table_at</span>(<span class="tok-type">text</span>(a)?, <span class="tok-type">RvList</span>::<span class="tok-method">new</span>(<span class="tok-method">strings</span>(b)?)).<span class="tok-keyword">await</span>?
+        ),
+        <span class="tok-string">&quot;toml.edit_table&quot;</span> =&gt; {
+            <span class="tok-keyword">let</span> items = v[<span class="tok-number">5</span>].<span class="tok-method">as_array</span>().<span class="tok-method">ok_or</span>(<span class="tok-string">&quot;expected JSON values&quot;</span>)?;
+            <span class="tok-keyword">if</span> items.<span class="tok-method">len</span>() &gt; <span class="tok-type">MAX_ITEMS</span> {
+                <span class="tok-keyword">return</span> <span class="tok-type">Err</span>(<span class="tok-string">&quot;too many TOML fields&quot;</span>.<span class="tok-method">into</span>());
+            }
+            <span class="tok-comment">// Several handles may refer to the same large object. Bound the</span>
+            <span class="tok-comment">// expanded payload before copying each value into the SDK list.</span>
+            <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> remaining = <span class="tok-type">MAX_TEXT</span>;
+            <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> values = <span class="tok-type">Vec</span>::<span class="tok-method">with_capacity</span>(items.<span class="tok-method">len</span>());
+            <span class="tok-keyword">for</span> item <span class="tok-keyword">in</span> items {
+                <span class="tok-keyword">let</span> value = handle!(item, <span class="tok-type">Json</span>);
+                remaining = remaining
+                    .<span class="tok-method">checked_sub</span>(crate::json::<span class="tok-method">rv_encode</span>((*value).<span class="tok-method">clone</span>()).<span class="tok-keyword">await</span>.<span class="tok-method">len</span>())
+                    .<span class="tok-method">ok_or</span>(<span class="tok-string">&quot;TOML patch values exceed the playground limit&quot;</span>)?;
+                values.<span class="tok-method">push</span>((*value).<span class="tok-method">clone</span>());
+            }
+            <span class="tok-method">reply</span>(
+                settings::<span class="tok-method">rv_edit_table</span>(
+                    <span class="tok-type">text</span>(a)?,
+                    <span class="tok-type">RvList</span>::<span class="tok-method">new</span>(<span class="tok-method">strings</span>(b)?),
+                    <span class="tok-type">text</span>(c)?,
+                    <span class="tok-type">RvList</span>::<span class="tok-method">new</span>(<span class="tok-method">strings</span>(&amp;v[<span class="tok-number">4</span>])?),
+                    <span class="tok-type">RvList</span>::<span class="tok-method">new</span>(values),
+                    <span class="tok-method">flag</span>(&amp;v[<span class="tok-number">6</span>])?,
+                )
+                .<span class="tok-keyword">await</span>?
+            )
+        }
+        <span class="tok-string">&quot;toml.restore_entry&quot;</span> =&gt; <span class="tok-method">reply</span>(
+            settings::<span class="tok-method">rv_restore_entry</span>(<span class="tok-type">text</span>(a)?, <span class="tok-type">text</span>(b)?, <span class="tok-type">text</span>(c)?, <span class="tok-type">text</span>(&amp;v[<span class="tok-number">4</span>])?).<span class="tok-keyword">await</span>?
+        ),
+        <span class="tok-string">&quot;toml.document&quot;</span> =&gt; <span class="tok-method">save</span>(<span class="tok-type">Object</span>::<span class="tok-type">Document</span>(settings::<span class="tok-method">rv_document</span>(<span class="tok-type">text</span>(a)?).<span class="tok-keyword">await</span>?)),
+        <span class="tok-string">&quot;toml.query&quot;</span> =&gt; <span class="tok-method">save</span>(<span class="tok-type">Object</span>::<span class="tok-type">Query</span>(settings::<span class="tok-method">rv_query</span>(<span class="tok-type">text</span>(a)?).<span class="tok-keyword">await</span>?)),
+        <span class="tok-string">&quot;toml.key&quot;</span> =&gt; <span class="tok-method">save</span>(<span class="tok-type">Object</span>::<span class="tok-type">Query</span>(
+            settings::<span class="tok-method">rv_key</span>(handle!(a, <span class="tok-type">Query</span>), <span class="tok-type">text</span>(b)?).<span class="tok-keyword">await</span>?,
+        )),
+        <span class="tok-string">&quot;toml.index&quot;</span> =&gt; <span class="tok-method">save</span>(<span class="tok-type">Object</span>::<span class="tok-type">Query</span>(
+            settings::<span class="tok-method">rv_index</span>(handle!(a, <span class="tok-type">Query</span>), <span class="tok-method">number</span>(b)?).<span class="tok-keyword">await</span>?,
+        )),
+        <span class="tok-string">&quot;toml.render&quot;</span> =&gt; <span class="tok-method">reply</span>(settings::<span class="tok-method">rv_render</span>(handle!(a, <span class="tok-type">Document</span>)).<span class="tok-keyword">await</span>),
+        <span class="tok-string">&quot;toml.get_text&quot;</span> =&gt; <span class="tok-method">reply</span>(
+            settings::<span class="tok-method">rv_get_text</span>(handle!(a, <span class="tok-type">Document</span>), handle!(b, <span class="tok-type">Query</span>)).<span class="tok-keyword">await</span>
+        ),
+        <span class="tok-string">&quot;toml.get_json&quot;</span> =&gt; <span class="tok-method">reply</span>(
+            settings::<span class="tok-method">rv_get_json</span>(handle!(a, <span class="tok-type">Document</span>), handle!(b, <span class="tok-type">Query</span>)).<span class="tok-keyword">await</span>?
+        ),
+        <span class="tok-string">&quot;toml.fragment&quot;</span> =&gt; <span class="tok-method">reply</span>(
+            settings::<span class="tok-method">rv_fragment</span>(handle!(a, <span class="tok-type">Document</span>), handle!(b, <span class="tok-type">Query</span>)).<span class="tok-keyword">await</span>
+        ),
+        <span class="tok-string">&quot;toml.remove&quot;</span> =&gt; <span class="tok-method">save</span>(<span class="tok-type">Object</span>::<span class="tok-type">Document</span>(
+            settings::<span class="tok-method">rv_remove</span>(handle!(a, <span class="tok-type">Document</span>), handle!(b, <span class="tok-type">Query</span>)).<span class="tok-keyword">await</span>?,
+        )),
+        <span class="tok-string">&quot;toml.set_json&quot;</span> =&gt; <span class="tok-method">save</span>(<span class="tok-type">Object</span>::<span class="tok-type">Document</span>(
+            settings::<span class="tok-method">rv_set_json</span>(
+                handle!(a, <span class="tok-type">Document</span>),
+                handle!(b, <span class="tok-type">Query</span>),
+                (*handle!(c, <span class="tok-type">Json</span>)).<span class="tok-method">clone</span>(),
+            )
+            .<span class="tok-keyword">await</span>?,
+        )),
+        <span class="tok-string">&quot;toml.set_text&quot;</span> =&gt; <span class="tok-method">save</span>(<span class="tok-type">Object</span>::<span class="tok-type">Document</span>(
+            settings::<span class="tok-method">rv_set_text</span>(handle!(a, <span class="tok-type">Document</span>), handle!(b, <span class="tok-type">Query</span>), <span class="tok-type">text</span>(c)?).<span class="tok-keyword">await</span>?,
+        )),
+        <span class="tok-string">&quot;json.encode&quot;</span> =&gt; <span class="tok-method">reply</span>(crate::json::<span class="tok-method">rv_encode</span>((*handle!(a, <span class="tok-type">Json</span>)).<span class="tok-method">clone</span>()).<span class="tok-keyword">await</span>),
+        <span class="tok-string">&quot;json.encode_pretty&quot;</span> =&gt; {
+            <span class="tok-keyword">let</span> value = (*handle!(a, <span class="tok-type">Json</span>)).<span class="tok-method">clone</span>();
+            <span class="tok-keyword">let</span> (<span class="tok-type">text</span>, _) = crate::json_scan::rustv::<span class="tok-method">rv__json_text</span>(
+                value, <span class="tok-type">MAX_WIRE</span> <span class="tok-keyword">as</span> u64, <span class="tok-number">true</span>, <span class="tok-number">true</span>,
+            ).<span class="tok-method">ok_or</span>(<span class="tok-string">&quot;SDK result exceeds playground memory limit&quot;</span>)?;
+            <span class="tok-method">reply</span>(<span class="tok-type">text</span>)
+        }
+        <span class="tok-string">&quot;toml.parse&quot;</span> =&gt; <span class="tok-method">checked_json</span>(settings::<span class="tok-method">rv_parse</span>(<span class="tok-type">text</span>(a)?).<span class="tok-keyword">await</span>?),
+        <span class="tok-string">&quot;regex.escape&quot;</span> =&gt; <span class="tok-method">reply</span>(crate::regex_text::<span class="tok-method">rv_escape</span>(<span class="tok-type">text</span>(a)?).<span class="tok-keyword">await</span>),
+        <span class="tok-string">&quot;url.parse&quot;</span> =&gt; <span class="tok-method">save</span>(<span class="tok-type">Object</span>::<span class="tok-type">Address</span>(crate::url::<span class="tok-method">rv_parse</span>(<span class="tok-type">text</span>(a)?).<span class="tok-keyword">await</span>?)),
+        <span class="tok-string">&quot;url.resolve&quot;</span> =&gt; <span class="tok-method">save</span>(<span class="tok-type">Object</span>::<span class="tok-type">Address</span>(
+            crate::url::<span class="tok-method">rv_resolve</span>(handle!(a, <span class="tok-type">Address</span>), <span class="tok-type">text</span>(b)?).<span class="tok-keyword">await</span>?,
+        )),
+        <span class="tok-string">&quot;url.equal&quot;</span> =&gt; <span class="tok-method">reply</span>(handle!(a, <span class="tok-type">Address</span>) == handle!(b, <span class="tok-type">Address</span>)),
+        <span class="tok-string">&quot;url.text&quot;</span> =&gt; <span class="tok-method">reply</span>(crate::url::<span class="tok-method">rv_text</span>(handle!(a, <span class="tok-type">Address</span>)).<span class="tok-keyword">await</span>),
+        <span class="tok-string">&quot;url.host&quot;</span> =&gt; <span class="tok-method">reply</span>(crate::url::<span class="tok-method">rv_host</span>(handle!(a, <span class="tok-type">Address</span>)).<span class="tok-keyword">await</span>),
+        <span class="tok-string">&quot;url.scoped&quot;</span> =&gt; <span class="tok-method">reply</span>(
+            crate::url::<span class="tok-method">rv_scoped</span>(<span class="tok-type">text</span>(a)?, <span class="tok-type">text</span>(b)?, <span class="tok-type">text</span>(c)?).<span class="tok-keyword">await</span>?
+        ),
+        <span class="tok-string">&quot;url.segment&quot;</span> =&gt; <span class="tok-method">reply</span>(crate::url::<span class="tok-method">rv_segment</span>(<span class="tok-type">text</span>(a)?).<span class="tok-keyword">await</span>),
+        <span class="tok-string">&quot;url.decode_segment&quot;</span> =&gt; <span class="tok-method">reply</span>(crate::url::<span class="tok-method">rv_decode_segment</span>(<span class="tok-type">text</span>(a)?).<span class="tok-keyword">await</span>?),
+        <span class="tok-string">&quot;url.ip&quot;</span> =&gt; <span class="tok-method">reply</span>(crate::url::<span class="tok-method">rv_ip</span>(<span class="tok-type">text</span>(a)?).<span class="tok-keyword">await</span>.<span class="tok-type">map</span>(wire_ip)),
+        <span class="tok-string">&quot;url.network&quot;</span> =&gt; <span class="tok-method">reply</span>(crate::url::<span class="tok-method">rv_network</span>(<span class="tok-type">text</span>(a)?).<span class="tok-keyword">await</span>.<span class="tok-type">map</span>(|net| {
+            (net.p_text, <span class="tok-method">wire_ip</span>(net.p_address), net.p_prefix, <span class="tok-method">wire_ip</span>(net.p_first), <span class="tok-method">wire_ip</span>(net.p_last))
+        })),
+        <span class="tok-string">&quot;url.contains_ip&quot;</span> =&gt; <span class="tok-method">reply</span>(
+            crate::url::<span class="tok-method">rv_contains_ip</span>(<span class="tok-method">network_input</span>(a)?, <span class="tok-method">ip_input</span>(b)?).<span class="tok-keyword">await</span>
+        ),
+        <span class="tok-string">&quot;url.contains_network&quot;</span> =&gt; <span class="tok-method">reply</span>(
+            crate::url::<span class="tok-method">rv_contains_network</span>(<span class="tok-method">network_input</span>(a)?, <span class="tok-method">network_input</span>(b)?).<span class="tok-keyword">await</span>
+        ),
+        <span class="tok-string">&quot;math.fixed64&quot;</span> =&gt; <span class="tok-method">reply</span>(crate::math::<span class="tok-method">rv_fixed64</span>(<span class="tok-method">real</span>(a)?, <span class="tok-method">number</span>(b)?).<span class="tok-keyword">await</span>),
+        _ <span class="tok-keyword">if</span> op.<span class="tok-method">starts_with</span>(<span class="tok-string">&quot;text.&quot;</span>) =&gt; text_calls::<span class="tok-method">dispatch</span>(op, v).<span class="tok-keyword">await</span>,
+        _ <span class="tok-keyword">if</span> op.<span class="tok-method">starts_with</span>(<span class="tok-string">&quot;stats.&quot;</span>)
+            || op.<span class="tok-method">starts_with</span>(<span class="tok-string">&quot;docopt.&quot;</span>)
+            || op.<span class="tok-method">starts_with</span>(<span class="tok-string">&quot;csv.&quot;</span>)
+            || matches!(op, <span class="tok-string">&quot;regex.compile_bytes&quot;</span> | <span class="tok-string">&quot;regex.matches_bytes&quot;</span> | <span class="tok-string">&quot;regex.replace_bytes&quot;</span>) =&gt;
+        {
+            extended::<span class="tok-method">dispatch</span>(op, v).<span class="tok-keyword">await</span>
+        }
+        _ <span class="tok-keyword">if</span> op.<span class="tok-method">starts_with</span>(<span class="tok-string">&quot;cli.&quot;</span>) =&gt; <span class="tok-method">command</span>(op, v).<span class="tok-keyword">await</span>,
+        _ <span class="tok-keyword">if</span> op.<span class="tok-method">starts_with</span>(<span class="tok-string">&quot;sdl.&quot;</span>) =&gt; sdl_calls::<span class="tok-method">dispatch</span>(op, v).<span class="tok-keyword">await</span>,
+        <span class="tok-string">&quot;lantern.sound&quot;</span> | <span class="tok-string">&quot;lantern.pcm&quot;</span> | <span class="tok-string">&quot;lantern.pitch&quot;</span> | <span class="tok-string">&quot;lantern.note&quot;</span> | <span class="tok-string">&quot;lantern.melody&quot;</span>
+        | <span class="tok-string">&quot;lantern.sound_info&quot;</span> | <span class="tok-string">&quot;lantern.waveform&quot;</span> | <span class="tok-string">&quot;lantern.sound_slice&quot;</span> | <span class="tok-string">&quot;lantern.sound_wav&quot;</span>
+        | <span class="tok-string">&quot;mix-voices&quot;</span> | <span class="tok-string">&quot;preview-melody&quot;</span> =&gt; sounds::<span class="tok-method">dispatch</span>(op, v).<span class="tok-keyword">await</span>,
+        _ <span class="tok-keyword">if</span> op.<span class="tok-method">starts_with</span>(<span class="tok-string">&quot;color.&quot;</span>) =&gt; <span class="tok-method">colors</span>(op, v).<span class="tok-keyword">await</span>,
+        _ <span class="tok-keyword">if</span> op.<span class="tok-method">starts_with</span>(<span class="tok-string">&quot;uuid.&quot;</span>) =&gt; <span class="tok-method">identifiers</span>(op, v).<span class="tok-keyword">await</span>,
+        _ <span class="tok-keyword">if</span> op.<span class="tok-method">starts_with</span>(<span class="tok-string">&quot;qr.&quot;</span>)
+            || op.<span class="tok-method">starts_with</span>(<span class="tok-string">&quot;raster.&quot;</span>)
+            || op.<span class="tok-method">starts_with</span>(<span class="tok-string">&quot;image&quot;</span>)
+            || op == <span class="tok-string">&quot;lantern.pixel_art&quot;</span> =&gt;
+        {
+            <span class="tok-method">pictures</span>(op, v).<span class="tok-keyword">await</span>
+        }
+        _ =&gt; <span class="tok-method">data</span>(op, v),
+    }
+}
+
+<span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">identifiers</span>(op: &amp;str, v: &amp;<span class="tok-type">Value</span>) -&gt; <span class="tok-type">Reply</span> {
+    <span class="tok-keyword">let</span> a = &amp;v[<span class="tok-number">1</span>];
+    <span class="tok-keyword">let</span> save_id = |value| <span class="tok-method">save</span>(<span class="tok-type">Object</span>::<span class="tok-type">Identifier</span>(value));
+    <span class="tok-keyword">let</span> value = <span class="tok-keyword">match</span> op {
+        <span class="tok-string">&quot;uuid.parse&quot;</span> =&gt; <span class="tok-keyword">return</span> <span class="tok-method">save_id</span>(uuid::<span class="tok-method">rv_parse</span>(<span class="tok-type">text</span>(a)?).<span class="tok-keyword">await</span>?),
+        <span class="tok-string">&quot;uuid.namespace&quot;</span> =&gt; <span class="tok-keyword">return</span> <span class="tok-method">save_id</span>(uuid::<span class="tok-method">rv_namespace</span>(<span class="tok-type">text</span>(a)?).<span class="tok-keyword">await</span>?),
+        <span class="tok-string">&quot;uuid.from_bytes&quot;</span> =&gt; <span class="tok-keyword">return</span> <span class="tok-method">save_id</span>(uuid::<span class="tok-method">rv_from_bytes</span>(<span class="tok-type">bytes</span>(a)?).<span class="tok-keyword">await</span>?),
+        <span class="tok-string">&quot;uuid.nil&quot;</span> =&gt; <span class="tok-keyword">return</span> <span class="tok-method">save_id</span>(uuid::<span class="tok-method">rv_nil</span>().<span class="tok-keyword">await</span>),
+        <span class="tok-string">&quot;uuid.max&quot;</span> =&gt; <span class="tok-keyword">return</span> <span class="tok-method">save_id</span>(uuid::<span class="tok-method">rv_max</span>().<span class="tok-keyword">await</span>),
+        _ =&gt; handle!(a, <span class="tok-type">Identifier</span>),
+    };
+    <span class="tok-keyword">match</span> op {
+        <span class="tok-string">&quot;uuid.v3&quot;</span> =&gt; <span class="tok-method">save_id</span>(uuid::<span class="tok-method">rv_v3</span>(value, <span class="tok-type">bytes</span>(&amp;v[<span class="tok-number">2</span>])?).<span class="tok-keyword">await</span>),
+        <span class="tok-string">&quot;uuid.v5&quot;</span> =&gt; <span class="tok-method">save_id</span>(uuid::<span class="tok-method">rv_v5</span>(value, <span class="tok-type">bytes</span>(&amp;v[<span class="tok-number">2</span>])?).<span class="tok-keyword">await</span>),
+        <span class="tok-string">&quot;uuid.bytes&quot;</span> =&gt; <span class="tok-method">reply</span>(<span class="tok-method">wire_hex</span>(uuid::<span class="tok-method">rv_bytes</span>(value).<span class="tok-keyword">await</span>)),
+        <span class="tok-string">&quot;uuid.hyphenated&quot;</span> =&gt; <span class="tok-method">reply</span>(uuid::<span class="tok-method">rv_hyphenated</span>(value).<span class="tok-keyword">await</span>),
+        <span class="tok-string">&quot;uuid.simple&quot;</span> =&gt; <span class="tok-method">reply</span>(uuid::<span class="tok-method">rv_simple</span>(value).<span class="tok-keyword">await</span>),
+        <span class="tok-string">&quot;uuid.urn&quot;</span> =&gt; <span class="tok-method">reply</span>(uuid::<span class="tok-method">rv_urn</span>(value).<span class="tok-keyword">await</span>),
+        <span class="tok-string">&quot;uuid.braced&quot;</span> =&gt; <span class="tok-method">reply</span>(uuid::<span class="tok-method">rv_braced</span>(value).<span class="tok-keyword">await</span>),
+        <span class="tok-string">&quot;uuid.version&quot;</span> =&gt; <span class="tok-method">reply</span>(uuid::<span class="tok-method">rv_version</span>(value).<span class="tok-keyword">await</span>),
+        <span class="tok-string">&quot;uuid.version_name&quot;</span> =&gt; <span class="tok-method">reply</span>(uuid::<span class="tok-method">rv_version_name</span>(value).<span class="tok-keyword">await</span>),
+        <span class="tok-string">&quot;uuid.variant&quot;</span> =&gt; <span class="tok-method">reply</span>(uuid::<span class="tok-method">rv_variant</span>(value).<span class="tok-keyword">await</span>),
+        <span class="tok-string">&quot;uuid.node&quot;</span> =&gt; <span class="tok-method">reply</span>(uuid::<span class="tok-method">rv_node</span>(value).<span class="tok-keyword">await</span>.<span class="tok-type">map</span>(wire_hex)),
+        <span class="tok-string">&quot;uuid.unix_ms&quot;</span> =&gt; <span class="tok-method">reply</span>(uuid::<span class="tok-method">rv_unix_ms</span>(value).<span class="tok-keyword">await</span>.<span class="tok-type">map</span>(|n| n.<span class="tok-method">to_string</span>())),
+        <span class="tok-string">&quot;uuid.timestamp&quot;</span> =&gt; <span class="tok-method">reply</span>(uuid::<span class="tok-method">rv_timestamp</span>(value)
+            .<span class="tok-keyword">await</span>
+            .<span class="tok-type">map</span>(|ts| [ts.p_seconds, ts.p_nanos])),
+        <span class="tok-string">&quot;uuid.equal&quot;</span> =&gt; <span class="tok-method">reply</span>(value == handle!(&amp;v[<span class="tok-number">2</span>], <span class="tok-type">Identifier</span>)),
+        _ =&gt; <span class="tok-type">Err</span>(<span class="tok-string">&quot;unknown UUID call&quot;</span>.<span class="tok-method">into</span>()),
+    }
+}
+
+<span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">command</span>(op: &amp;str, v: &amp;<span class="tok-type">Value</span>) -&gt; <span class="tok-type">Reply</span> {
+    <span class="tok-keyword">let</span> a = &amp;v[<span class="tok-number">1</span>];
+    <span class="tok-keyword">let</span> b = &amp;v[<span class="tok-number">2</span>];
+    <span class="tok-keyword">let</span> c = &amp;v[<span class="tok-number">3</span>];
+    <span class="tok-keyword">let</span> d = &amp;v[<span class="tok-number">4</span>];
+    macro_rules! arg {
+        () =&gt; {
+            handle!(a, <span class="tok-type">Arg</span>)
+        };
+    }
+    macro_rules! spec {
+        () =&gt; {
+            handle!(a, <span class="tok-type">Command</span>)
+        };
+    }
+    macro_rules! found {
+        () =&gt; {
+            handle!(a, <span class="tok-type">Matches</span>)
+        };
+    }
+    macro_rules! <span class="tok-type">list</span> {
+        () =&gt; {
+            <span class="tok-type">RvList</span>::<span class="tok-method">from_vec</span>(<span class="tok-method">strings</span>(b)?)
+        };
+    }
+    <span class="tok-keyword">match</span> op {
+        <span class="tok-string">&quot;cli.command&quot;</span> =&gt; {
+            <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> args = <span class="tok-type">Vec</span>::<span class="tok-method">new</span>();
+            <span class="tok-keyword">for</span> item <span class="tok-keyword">in</span> d.<span class="tok-method">as_array</span>().<span class="tok-method">ok_or</span>(<span class="tok-string">&quot;expected CLI argument list&quot;</span>)? {
+                args.<span class="tok-method">push</span>(handle!(item, <span class="tok-type">Arg</span>));
+            }
+            <span class="tok-method">save</span>(<span class="tok-type">Object</span>::<span class="tok-type">Command</span>(
+                cli::<span class="tok-method">rv_command</span>(<span class="tok-type">text</span>(a)?, <span class="tok-type">text</span>(b)?, <span class="tok-type">text</span>(c)?, <span class="tok-type">RvList</span>::<span class="tok-method">from_vec</span>(args)).<span class="tok-keyword">await</span>,
+            ))
+        }
+        <span class="tok-string">&quot;cli.subcommand&quot;</span> =&gt; <span class="tok-method">save</span>(<span class="tok-type">Object</span>::<span class="tok-type">Command</span>(
+            cli::<span class="tok-method">rv_subcommand</span>(spec!(), handle!(b, <span class="tok-type">Command</span>)).<span class="tok-keyword">await</span>,
+        )),
+        <span class="tok-string">&quot;cli.require_command&quot;</span> =&gt; <span class="tok-method">save</span>(<span class="tok-type">Object</span>::<span class="tok-type">Command</span>(cli::<span class="tok-method">rv_require_command</span>(spec!()).<span class="tok-keyword">await</span>)),
+        <span class="tok-string">&quot;cli.hidden_command&quot;</span> =&gt; <span class="tok-method">save</span>(<span class="tok-type">Object</span>::<span class="tok-type">Command</span>(cli::<span class="tok-method">rv_hidden_command</span>(spec!()).<span class="tok-keyword">await</span>)),
+        <span class="tok-string">&quot;cli.alphabetical&quot;</span> =&gt; <span class="tok-method">save</span>(<span class="tok-type">Object</span>::<span class="tok-type">Command</span>(cli::<span class="tok-method">rv_alphabetical</span>(spec!()).<span class="tok-keyword">await</span>)),
+        <span class="tok-string">&quot;cli.command_alias&quot;</span> =&gt; <span class="tok-method">save</span>(<span class="tok-type">Object</span>::<span class="tok-type">Command</span>(
+            cli::<span class="tok-method">rv_command_alias</span>(spec!(), <span class="tok-type">text</span>(b)?).<span class="tok-keyword">await</span>,
+        )),
+        <span class="tok-string">&quot;cli.long_about&quot;</span> =&gt; <span class="tok-method">save</span>(<span class="tok-type">Object</span>::<span class="tok-type">Command</span>(cli::<span class="tok-method">rv_long_about</span>(spec!(), <span class="tok-type">text</span>(b)?).<span class="tok-keyword">await</span>)),
+        <span class="tok-string">&quot;cli.author&quot;</span> =&gt; <span class="tok-method">save</span>(<span class="tok-type">Object</span>::<span class="tok-type">Command</span>(cli::<span class="tok-method">rv_author</span>(spec!(), <span class="tok-type">text</span>(b)?).<span class="tok-keyword">await</span>)),
+        <span class="tok-string">&quot;cli.after_help&quot;</span> =&gt; <span class="tok-method">save</span>(<span class="tok-type">Object</span>::<span class="tok-type">Command</span>(cli::<span class="tok-method">rv_after_help</span>(spec!(), <span class="tok-type">text</span>(b)?).<span class="tok-keyword">await</span>)),
+        <span class="tok-string">&quot;cli.display_name&quot;</span> =&gt; <span class="tok-method">save</span>(<span class="tok-type">Object</span>::<span class="tok-type">Command</span>(
+            cli::<span class="tok-method">rv_display_name</span>(spec!(), <span class="tok-type">text</span>(b)?).<span class="tok-keyword">await</span>,
+        )),
+        <span class="tok-string">&quot;cli.help_template&quot;</span> =&gt; <span class="tok-method">save</span>(<span class="tok-type">Object</span>::<span class="tok-type">Command</span>(
+            cli::<span class="tok-method">rv_help_template</span>(spec!(), <span class="tok-type">text</span>(b)?).<span class="tok-keyword">await</span>,
+        )),
+        <span class="tok-string">&quot;cli.help_width&quot;</span> =&gt; <span class="tok-method">save</span>(<span class="tok-type">Object</span>::<span class="tok-type">Command</span>(
+            cli::<span class="tok-method">rv_help_width</span>(spec!(), <span class="tok-method">number</span>(b)?).<span class="tok-keyword">await</span>,
+        )),
+        <span class="tok-string">&quot;cli.fixed_width&quot;</span> =&gt; <span class="tok-method">save</span>(<span class="tok-type">Object</span>::<span class="tok-type">Command</span>(
+            cli::<span class="tok-method">rv_fixed_width</span>(spec!(), <span class="tok-method">number</span>(b)?).<span class="tok-keyword">await</span>,
+        )),
+        <span class="tok-string">&quot;cli.manpage&quot;</span> =&gt; <span class="tok-method">reply</span>(cli::<span class="tok-method">rv_manpage</span>(spec!()).<span class="tok-keyword">await</span>?),
+        <span class="tok-string">&quot;cli.completion&quot;</span> =&gt; <span class="tok-method">reply</span>(cli::<span class="tok-method">rv_completion</span>(spec!(), <span class="tok-type">text</span>(b)?).<span class="tok-keyword">await</span>?),
+        <span class="tok-string">&quot;cli.parse&quot;</span> =&gt; {
+            <span class="tok-keyword">let</span> argv = <span class="tok-type">RvList</span>::<span class="tok-method">from_vec</span>(<span class="tok-method">strings</span>(b)?.<span class="tok-method">into_iter</span>().<span class="tok-type">map</span>(<span class="tok-type">PathBuf</span>::from).<span class="tok-method">collect</span>());
+            <span class="tok-keyword">match</span> cli::<span class="tok-method">rv_parse</span>(spec!(), argv).<span class="tok-keyword">await</span> {
+                <span class="tok-type">Ok</span>(matches) =&gt; <span class="tok-method">save</span>(<span class="tok-type">Object</span>::<span class="tok-type">Matches</span>(matches)),
+                <span class="tok-type">Err</span>(err) =&gt; <span class="tok-method">diagnostic</span>(err),
+            }
+        }
+        <span class="tok-string">&quot;cli.has&quot;</span> =&gt; <span class="tok-method">reply</span>(cli::<span class="tok-method">rv_has</span>(found!(), <span class="tok-type">text</span>(b)?).<span class="tok-keyword">await</span>),
+        <span class="tok-string">&quot;cli.get&quot;</span> =&gt; <span class="tok-method">reply</span>(cli::<span class="tok-method">rv_get</span>(found!(), <span class="tok-type">text</span>(b)?).<span class="tok-keyword">await</span>),
+        <span class="tok-string">&quot;cli.get_path&quot;</span> =&gt; <span class="tok-method">reply</span>(cli::<span class="tok-method">rv_get_path</span>(found!(), <span class="tok-type">text</span>(b)?).<span class="tok-keyword">await</span>),
+        <span class="tok-string">&quot;cli.get_int&quot;</span> =&gt; <span class="tok-method">reply</span>(cli::<span class="tok-method">rv_get_int</span>(found!(), <span class="tok-type">text</span>(b)?)
+            .<span class="tok-keyword">await</span>
+            .<span class="tok-type">map</span>(|n| n.<span class="tok-method">to_string</span>())),
+        <span class="tok-string">&quot;cli.occurrences&quot;</span> =&gt; <span class="tok-method">reply</span>(cli::<span class="tok-method">rv_occurrences</span>(found!(), <span class="tok-type">text</span>(b)?).<span class="tok-keyword">await</span>),
+        <span class="tok-string">&quot;cli.values&quot;</span> =&gt; <span class="tok-method">reply</span>(cli::<span class="tok-method">rv_values</span>(found!(), <span class="tok-type">text</span>(b)?)
+            .<span class="tok-keyword">await</span>
+            .<span class="tok-method">elements</span>()
+            .collect::&lt;<span class="tok-type">Vec</span>&lt;_&gt;&gt;()),
+        <span class="tok-string">&quot;cli.numbers&quot;</span> =&gt; <span class="tok-method">reply</span>(cli::<span class="tok-method">rv_numbers</span>(found!(), <span class="tok-type">text</span>(b)?)
+            .<span class="tok-keyword">await</span>
+            .<span class="tok-method">elements</span>()
+            .<span class="tok-type">map</span>(|n| n.<span class="tok-method">to_string</span>())
+            .collect::&lt;<span class="tok-type">Vec</span>&lt;_&gt;&gt;()),
+        <span class="tok-string">&quot;cli.paths&quot;</span> =&gt; <span class="tok-method">reply</span>(cli::<span class="tok-method">rv_paths</span>(found!(), <span class="tok-type">text</span>(b)?)
+            .<span class="tok-keyword">await</span>
+            .<span class="tok-method">elements</span>()
+            .collect::&lt;<span class="tok-type">Vec</span>&lt;_&gt;&gt;()),
+        <span class="tok-string">&quot;cli.selected&quot;</span> =&gt; <span class="tok-method">reply</span>(cli::<span class="tok-method">rv_selected</span>(found!()).<span class="tok-keyword">await</span>),
+        <span class="tok-string">&quot;cli.child&quot;</span> =&gt; <span class="tok-keyword">match</span> cli::<span class="tok-method">rv_child</span>(found!(), <span class="tok-type">text</span>(b)?).<span class="tok-keyword">await</span> {
+            <span class="tok-type">Some</span>(child) =&gt; <span class="tok-method">save</span>(<span class="tok-type">Object</span>::<span class="tok-type">Matches</span>(child)),
+            <span class="tok-type">None</span> =&gt; <span class="tok-method">reply</span>(()),
+        },
+        _ =&gt; <span class="tok-method">save</span>(<span class="tok-type">Object</span>::<span class="tok-type">Arg</span>(<span class="tok-keyword">match</span> op {
+            <span class="tok-string">&quot;cli.positional&quot;</span> =&gt; cli::<span class="tok-method">rv_positional</span>(<span class="tok-type">text</span>(a)?, <span class="tok-type">text</span>(b)?, <span class="tok-type">text</span>(c)?).<span class="tok-keyword">await</span>,
+            <span class="tok-string">&quot;cli.operand&quot;</span> =&gt; cli::<span class="tok-method">rv_operand</span>(<span class="tok-type">text</span>(a)?, <span class="tok-type">text</span>(b)?, <span class="tok-type">text</span>(c)?).<span class="tok-keyword">await</span>,
+            <span class="tok-string">&quot;cli.flag&quot;</span> =&gt; cli::<span class="tok-method">rv_flag</span>(<span class="tok-type">text</span>(a)?, <span class="tok-type">text</span>(b)?, <span class="tok-type">text</span>(c)?).<span class="tok-keyword">await</span>,
+            <span class="tok-string">&quot;cli.count&quot;</span> =&gt; cli::<span class="tok-method">rv_count</span>(<span class="tok-type">text</span>(a)?, <span class="tok-type">text</span>(b)?, <span class="tok-type">text</span>(c)?).<span class="tok-keyword">await</span>,
+            <span class="tok-string">&quot;cli.value&quot;</span> =&gt; cli::<span class="tok-method">rv_value</span>(<span class="tok-type">text</span>(a)?, <span class="tok-type">text</span>(b)?, <span class="tok-type">text</span>(c)?, <span class="tok-type">text</span>(d)?).<span class="tok-keyword">await</span>,
+            <span class="tok-string">&quot;cli.number&quot;</span> =&gt; cli::<span class="tok-method">rv_number</span>(<span class="tok-type">text</span>(a)?, <span class="tok-type">text</span>(b)?, <span class="tok-type">text</span>(c)?, <span class="tok-type">text</span>(d)?).<span class="tok-keyword">await</span>,
+            <span class="tok-string">&quot;cli.file&quot;</span> =&gt; cli::<span class="tok-method">rv_file</span>(<span class="tok-type">text</span>(a)?, <span class="tok-type">text</span>(b)?, <span class="tok-type">text</span>(c)?, <span class="tok-type">text</span>(d)?).<span class="tok-keyword">await</span>,
+            <span class="tok-string">&quot;cli.required&quot;</span> =&gt; cli::<span class="tok-method">rv_required</span>(arg!()).<span class="tok-keyword">await</span>,
+            <span class="tok-string">&quot;cli.nonzero&quot;</span> =&gt; cli::<span class="tok-method">rv_nonzero</span>(arg!()).<span class="tok-keyword">await</span>,
+            <span class="tok-string">&quot;cli.range&quot;</span> =&gt; cli::<span class="tok-method">rv_range</span>(arg!(), <span class="tok-method">number</span>(b)?, <span class="tok-method">number</span>(c)?).<span class="tok-keyword">await</span>,
+            <span class="tok-string">&quot;cli.repeat&quot;</span> =&gt; cli::<span class="tok-method">rv_repeat</span>(arg!()).<span class="tok-keyword">await</span>,
+            <span class="tok-string">&quot;cli.allow_hyphen&quot;</span> =&gt; cli::<span class="tok-method">rv_allow_hyphen</span>(arg!()).<span class="tok-keyword">await</span>,
+            <span class="tok-string">&quot;cli.hidden&quot;</span> =&gt; cli::<span class="tok-method">rv_hidden</span>(arg!()).<span class="tok-keyword">await</span>,
+            <span class="tok-string">&quot;cli.hide_choices&quot;</span> =&gt; cli::<span class="tok-method">rv_hide_choices</span>(arg!()).<span class="tok-keyword">await</span>,
+            <span class="tok-string">&quot;cli.hide_default&quot;</span> =&gt; cli::<span class="tok-method">rv_hide_default</span>(arg!()).<span class="tok-keyword">await</span>,
+            <span class="tok-string">&quot;cli.short_only&quot;</span> =&gt; cli::<span class="tok-method">rv_short_only</span>(arg!()).<span class="tok-keyword">await</span>,
+            <span class="tok-string">&quot;cli.path_hint&quot;</span> =&gt; cli::<span class="tok-method">rv_path_hint</span>(arg!()).<span class="tok-keyword">await</span>,
+            <span class="tok-string">&quot;cli.ignore_case&quot;</span> =&gt; cli::<span class="tok-method">rv_ignore_case</span>(arg!()).<span class="tok-keyword">await</span>,
+            <span class="tok-string">&quot;cli.default_value&quot;</span> =&gt; cli::<span class="tok-method">rv_default_value</span>(arg!(), <span class="tok-type">text</span>(b)?).<span class="tok-keyword">await</span>,
+            <span class="tok-string">&quot;cli.summary&quot;</span> =&gt; cli::<span class="tok-method">rv_summary</span>(arg!(), <span class="tok-type">text</span>(b)?).<span class="tok-keyword">await</span>,
+            <span class="tok-string">&quot;cli.overrides&quot;</span> =&gt; cli::<span class="tok-method">rv_overrides</span>(arg!(), <span class="tok-type">text</span>(b)?).<span class="tok-keyword">await</span>,
+            <span class="tok-string">&quot;cli.requires&quot;</span> =&gt; cli::<span class="tok-method">rv_requires</span>(arg!(), <span class="tok-type">text</span>(b)?).<span class="tok-keyword">await</span>,
+            <span class="tok-string">&quot;cli.choices&quot;</span> =&gt; cli::<span class="tok-method">rv_choices</span>(arg!(), <span class="tok-type">list</span>!()).<span class="tok-keyword">await</span>,
+            <span class="tok-string">&quot;cli.describe_choices&quot;</span> =&gt; cli::<span class="tok-method">rv_describe_choices</span>(arg!(), <span class="tok-type">list</span>!()).<span class="tok-keyword">await</span>,
+            <span class="tok-string">&quot;cli.required_unless&quot;</span> =&gt; cli::<span class="tok-method">rv_required_unless</span>(arg!(), <span class="tok-type">list</span>!()).<span class="tok-keyword">await</span>,
+            <span class="tok-string">&quot;cli.conflicts&quot;</span> =&gt; cli::<span class="tok-method">rv_conflicts</span>(arg!(), <span class="tok-type">list</span>!()).<span class="tok-keyword">await</span>,
+            <span class="tok-string">&quot;cli.alias&quot;</span> =&gt; cli::<span class="tok-method">rv_alias</span>(arg!(), <span class="tok-type">text</span>(b)?, <span class="tok-type">text</span>(c)?).<span class="tok-keyword">await</span>,
+            <span class="tok-string">&quot;cli.choice_alias&quot;</span> =&gt; cli::<span class="tok-method">rv_choice_alias</span>(arg!(), <span class="tok-type">text</span>(b)?, <span class="tok-type">text</span>(c)?).<span class="tok-keyword">await</span>,
+            <span class="tok-string">&quot;cli.visible_alias&quot;</span> =&gt; cli::<span class="tok-method">rv_visible_alias</span>(arg!(), <span class="tok-type">text</span>(b)?, <span class="tok-type">text</span>(c)?).<span class="tok-keyword">await</span>,
+            _ =&gt; <span class="tok-keyword">return</span> <span class="tok-type">Err</span>(<span class="tok-string">&quot;unknown command declaration&quot;</span>.<span class="tok-method">into</span>()),
+        })),
+    }
+}
+
+<span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">pictures</span>(op: &amp;str, v: &amp;<span class="tok-type">Value</span>) -&gt; <span class="tok-type">Reply</span> {
+    <span class="tok-keyword">let</span> a = &amp;v[<span class="tok-number">1</span>];
+    <span class="tok-keyword">let</span> b = &amp;v[<span class="tok-number">2</span>];
+    <span class="tok-keyword">let</span> c = &amp;v[<span class="tok-number">3</span>];
+    <span class="tok-keyword">let</span> d = &amp;v[<span class="tok-number">4</span>];
+    macro_rules! code {
+        () =&gt; {
+            handle!(a, <span class="tok-type">Code</span>)
+        };
+    }
+    macro_rules! <span class="tok-type">image</span> {
+        () =&gt; {
+            handle!(a, <span class="tok-type">Picture</span>)
+        };
+    }
+    <span class="tok-keyword">match</span> op {
+        <span class="tok-string">&quot;qr.encode&quot;</span> =&gt; <span class="tok-method">save</span>(<span class="tok-type">Object</span>::<span class="tok-type">Code</span>(qr::<span class="tok-method">rv_encode</span>(<span class="tok-type">bytes</span>(a)?, <span class="tok-type">text</span>(b)?).<span class="tok-keyword">await</span>?)),
+        <span class="tok-string">&quot;qr.size&quot;</span> =&gt; <span class="tok-method">reply</span>(qr::<span class="tok-method">rv_size</span>(code!()).<span class="tok-keyword">await</span>),
+        <span class="tok-string">&quot;qr.version&quot;</span> =&gt; <span class="tok-method">reply</span>(qr::<span class="tok-method">rv_version</span>(code!()).<span class="tok-keyword">await</span>),
+        <span class="tok-string">&quot;qr.level&quot;</span> =&gt; <span class="tok-method">reply</span>(qr::<span class="tok-method">rv_level</span>(code!()).<span class="tok-keyword">await</span>),
+        <span class="tok-string">&quot;qr.dark&quot;</span> =&gt; <span class="tok-method">reply</span>(qr::<span class="tok-method">rv_dark</span>(code!(), <span class="tok-method">number</span>(b)?, <span class="tok-method">number</span>(c)?).<span class="tok-keyword">await</span>),
+        <span class="tok-string">&quot;qr.image&quot;</span> =&gt; <span class="tok-method">save</span>(<span class="tok-type">Object</span>::<span class="tok-type">Picture</span>(
+            qr::<span class="tok-method">rv_image</span>(code!(), <span class="tok-method">number</span>(b)?, <span class="tok-method">number</span>(c)?, <span class="tok-method">flag</span>(d)?).<span class="tok-keyword">await</span>?,
+        )),
+        <span class="tok-string">&quot;qr.svg&quot;</span> =&gt; <span class="tok-method">reply</span>(qr::<span class="tok-method">rv_svg</span>(code!(), <span class="tok-method">number</span>(b)?, <span class="tok-method">flag</span>(c)?).<span class="tok-keyword">await</span>?),
+        <span class="tok-string">&quot;qr.unicode&quot;</span> =&gt; <span class="tok-method">reply</span>(qr::<span class="tok-method">rv_unicode</span>(code!(), <span class="tok-method">number</span>(b)?, <span class="tok-method">flag</span>(c)?).<span class="tok-keyword">await</span>?),
+        <span class="tok-string">&quot;qr.read&quot;</span> =&gt; <span class="tok-method">reply</span>(qr::<span class="tok-method">rv_read</span>(<span class="tok-type">image</span>!())
+            .<span class="tok-keyword">await</span>?
+            .<span class="tok-method">elements</span>()
+            .collect::&lt;<span class="tok-type">Vec</span>&lt;_&gt;&gt;()),
+        <span class="tok-string">&quot;qr.read_bytes&quot;</span> =&gt; <span class="tok-method">reply</span>(qr::<span class="tok-method">rv_read_bytes</span>(<span class="tok-type">image</span>!())
+            .<span class="tok-keyword">await</span>?
+            .<span class="tok-method">elements</span>()
+            .<span class="tok-type">map</span>(wire_hex)
+            .collect::&lt;<span class="tok-type">Vec</span>&lt;_&gt;&gt;()),
+        <span class="tok-string">&quot;image_from_pixels&quot;</span> =&gt; {
+            <span class="tok-keyword">let</span> (w, h) = raster::<span class="tok-method">size</span>(<span class="tok-method">number</span>(a)?, <span class="tok-method">number</span>(b)?)?;
+            <span class="tok-method">save</span>(<span class="tok-type">Object</span>::<span class="tok-type">Picture</span>(
+                crate::<span class="tok-method">rv_image_from_pixels</span>(w.<span class="tok-method">into</span>(), h.<span class="tok-method">into</span>(), <span class="tok-method">integers</span>(c)?).<span class="tok-keyword">await</span>?,
+            ))
+        }
+        <span class="tok-string">&quot;lantern.pixel_art&quot;</span> =&gt; <span class="tok-method">save</span>(<span class="tok-type">Object</span>::<span class="tok-type">Picture</span>(
+            crate::art::<span class="tok-method">rv_pixel_art</span>(<span class="tok-type">RvList</span>::<span class="tok-method">from_vec</span>(<span class="tok-method">strings</span>(a)?), <span class="tok-method">integers</span>(b)?).<span class="tok-keyword">await</span>?,
+        )),
+        <span class="tok-string">&quot;image_width&quot;</span> =&gt; <span class="tok-method">reply</span>(crate::<span class="tok-method">rv_image_width</span>(<span class="tok-type">image</span>!()).<span class="tok-keyword">await</span>),
+        <span class="tok-string">&quot;image_height&quot;</span> =&gt; <span class="tok-method">reply</span>(crate::<span class="tok-method">rv_image_height</span>(<span class="tok-type">image</span>!()).<span class="tok-keyword">await</span>),
+        <span class="tok-string">&quot;image_pixel&quot;</span> =&gt; {
+            <span class="tok-keyword">let</span> source = <span class="tok-type">image</span>!();
+            <span class="tok-keyword">let</span> (x, y) = (<span class="tok-method">number</span>(b)?, <span class="tok-method">number</span>(c)?);
+            <span class="tok-keyword">if</span> x &gt;= crate::<span class="tok-method">rv_image_width</span>(source.<span class="tok-method">clone</span>()).<span class="tok-keyword">await</span>
+                || y &gt;= crate::<span class="tok-method">rv_image_height</span>(source.<span class="tok-method">clone</span>()).<span class="tok-keyword">await</span>
+            {
+                <span class="tok-keyword">return</span> <span class="tok-type">Err</span>(<span class="tok-string">&quot;pixel outside image&quot;</span>.<span class="tok-method">into</span>());
+            }
+            <span class="tok-method">reply</span>(crate::<span class="tok-method">rv_image_pixel</span>(source, x, y).<span class="tok-keyword">await</span>)
+        }
+        <span class="tok-string">&quot;raster.decode&quot;</span> =&gt; <span class="tok-method">save</span>(<span class="tok-type">Object</span>::<span class="tok-type">Picture</span>(raster::<span class="tok-method">rv_decode</span>(<span class="tok-type">bytes</span>(a)?).<span class="tok-keyword">await</span>?)),
+        <span class="tok-string">&quot;raster.decode_svg&quot;</span> =&gt; <span class="tok-method">save</span>(<span class="tok-type">Object</span>::<span class="tok-type">Picture</span>(raster::<span class="tok-method">rv_decode_svg</span>(<span class="tok-type">bytes</span>(a)?).<span class="tok-keyword">await</span>?)),
+        <span class="tok-string">&quot;raster.decode_as&quot;</span> =&gt; <span class="tok-method">save</span>(<span class="tok-type">Object</span>::<span class="tok-type">Picture</span>(
+            raster::<span class="tok-method">rv_decode_as</span>(<span class="tok-type">bytes</span>(a)?, <span class="tok-type">text</span>(b)?).<span class="tok-keyword">await</span>?,
+        )),
+        <span class="tok-string">&quot;raster.encode&quot;</span> =&gt; <span class="tok-method">byte_reply</span>(raster::<span class="tok-method">rv_encode</span>(<span class="tok-type">image</span>!(), <span class="tok-type">text</span>(b)?).<span class="tok-keyword">await</span>?),
+        <span class="tok-string">&quot;raster.invert&quot;</span> =&gt; <span class="tok-method">save</span>(<span class="tok-type">Object</span>::<span class="tok-type">Picture</span>(raster::<span class="tok-method">rv_invert</span>(<span class="tok-type">image</span>!()).<span class="tok-keyword">await</span>?)),
+        <span class="tok-string">&quot;raster.grayscale&quot;</span> =&gt; <span class="tok-method">save</span>(<span class="tok-type">Object</span>::<span class="tok-type">Picture</span>(raster::<span class="tok-method">rv_grayscale</span>(<span class="tok-type">image</span>!()).<span class="tok-keyword">await</span>?)),
+        <span class="tok-string">&quot;raster.threshold&quot;</span> =&gt; <span class="tok-method">save</span>(<span class="tok-type">Object</span>::<span class="tok-type">Picture</span>(
+            raster::<span class="tok-method">rv_threshold</span>(<span class="tok-type">image</span>!(), <span class="tok-method">number</span>(b)?).<span class="tok-keyword">await</span>?,
+        )),
+        <span class="tok-string">&quot;raster.tint&quot;</span> =&gt; <span class="tok-method">save</span>(<span class="tok-type">Object</span>::<span class="tok-type">Picture</span>(raster::<span class="tok-method">rv_tint</span>(<span class="tok-type">image</span>!(), <span class="tok-method">number</span>(b)?).<span class="tok-keyword">await</span>?)),
+        <span class="tok-string">&quot;raster.pixelate&quot;</span> =&gt; <span class="tok-method">save</span>(<span class="tok-type">Object</span>::<span class="tok-type">Picture</span>(
+            raster::<span class="tok-method">rv_pixelate</span>(<span class="tok-type">image</span>!(), <span class="tok-method">number</span>(b)?).<span class="tok-keyword">await</span>?,
+        )),
+        <span class="tok-string">&quot;raster.blur&quot;</span> =&gt; <span class="tok-method">save</span>(<span class="tok-type">Object</span>::<span class="tok-type">Picture</span>(raster::<span class="tok-method">rv_blur</span>(<span class="tok-type">image</span>!(), <span class="tok-method">number</span>(b)?).<span class="tok-keyword">await</span>?)),
+        <span class="tok-string">&quot;raster.overlay&quot;</span> =&gt; <span class="tok-method">save</span>(<span class="tok-type">Object</span>::<span class="tok-type">Picture</span>(
+            raster::<span class="tok-method">rv_overlay</span>(<span class="tok-type">image</span>!(), handle!(b, <span class="tok-type">Picture</span>), <span class="tok-method">signed</span>(c)?, <span class="tok-method">signed</span>(d)?).<span class="tok-keyword">await</span>?,
+        )),
+        <span class="tok-string">&quot;raster.flip&quot;</span> =&gt; <span class="tok-method">save</span>(<span class="tok-type">Object</span>::<span class="tok-type">Picture</span>(raster::<span class="tok-method">rv_flip</span>(<span class="tok-type">image</span>!(), <span class="tok-method">flag</span>(b)?).<span class="tok-keyword">await</span>?)),
+        <span class="tok-string">&quot;raster.rotate&quot;</span> =&gt; <span class="tok-method">save</span>(<span class="tok-type">Object</span>::<span class="tok-type">Picture</span>(
+            raster::<span class="tok-method">rv_rotate</span>(<span class="tok-type">image</span>!(), <span class="tok-method">number</span>(b)?).<span class="tok-keyword">await</span>?,
+        )),
+        <span class="tok-string">&quot;raster.thumbnail&quot;</span> =&gt; <span class="tok-method">save</span>(<span class="tok-type">Object</span>::<span class="tok-type">Picture</span>(
+            raster::<span class="tok-method">rv_thumbnail</span>(<span class="tok-type">image</span>!(), <span class="tok-method">number</span>(b)?, <span class="tok-method">number</span>(c)?).<span class="tok-keyword">await</span>?,
+        )),
+        <span class="tok-string">&quot;raster.resize&quot;</span> =&gt; <span class="tok-method">save</span>(<span class="tok-type">Object</span>::<span class="tok-type">Picture</span>(
+            raster::<span class="tok-method">rv_resize</span>(<span class="tok-type">image</span>!(), <span class="tok-method">number</span>(b)?, <span class="tok-method">number</span>(c)?, <span class="tok-type">text</span>(d)?).<span class="tok-keyword">await</span>?,
+        )),
+        <span class="tok-string">&quot;raster.crop&quot;</span> =&gt; <span class="tok-method">save</span>(<span class="tok-type">Object</span>::<span class="tok-type">Picture</span>(
+            raster::<span class="tok-method">rv_crop</span>(<span class="tok-type">image</span>!(), <span class="tok-method">number</span>(b)?, <span class="tok-method">number</span>(c)?, <span class="tok-method">number</span>(d)?, <span class="tok-method">number</span>(&amp;v[<span class="tok-number">5</span>])?).<span class="tok-keyword">await</span>?,
+        )),
+        _ =&gt; <span class="tok-type">Err</span>(<span class="tok-string">&quot;unknown image operation&quot;</span>.<span class="tok-method">into</span>()),
+    }
+}
+
+<span class="tok-comment">// A field edit can refer to the same persistent subtree more than once.</span>
+<span class="tok-comment">// Charge each occurrence before a later conversion expands shared values.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">checked_json</span>(value: crate::json::<span class="tok-type">Value</span>) -&gt; <span class="tok-type">Reply</span> {
+    <span class="tok-keyword">use</span> crate::json_scan::rustv::rv__Node <span class="tok-keyword">as</span> <span class="tok-type">Node</span>;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> stack = vec![(&amp;value, <span class="tok-number">0</span>)];
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> items = <span class="tok-type">MAX_ITEMS</span>;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> <span class="tok-type">bytes</span> = <span class="tok-type">MAX_TEXT</span>;
+    <span class="tok-keyword">let</span> size = <span class="tok-string">&quot;JSON exceeds the playground text limit&quot;</span>;
+    <span class="tok-keyword">let</span> count = <span class="tok-string">&quot;too many JSON elements for the playground&quot;</span>;
+    <span class="tok-keyword">while</span> <span class="tok-keyword">let</span> <span class="tok-type">Some</span>((item, depth)) = stack.<span class="tok-method">pop</span>() {
+        <span class="tok-keyword">match</span> &amp;item.p_node {
+            <span class="tok-type">Node</span>::<span class="tok-method">v_String</span>(s) =&gt; <span class="tok-type">bytes</span> = <span class="tok-type">bytes</span>.<span class="tok-method">checked_sub</span>(s.<span class="tok-method">len</span>()).<span class="tok-method">ok_or</span>(size)?,
+            <span class="tok-type">Node</span>::<span class="tok-method">v_Array</span>(array) =&gt; {
+                <span class="tok-keyword">if</span> depth &gt;= <span class="tok-number">127</span> {
+                    <span class="tok-keyword">return</span> <span class="tok-type">Err</span>(<span class="tok-string">&quot;JSON nesting limit exceeded&quot;</span>.<span class="tok-method">into</span>());
+                }
+                <span class="tok-keyword">let</span> entries = array.<span class="tok-method">as_slice</span>();
+                items = items.<span class="tok-method">checked_sub</span>(entries.<span class="tok-method">len</span>()).<span class="tok-method">ok_or</span>(count)?;
+                stack.<span class="tok-method">extend</span>(entries.<span class="tok-method">iter</span>().<span class="tok-type">map</span>(|v| (v, depth + <span class="tok-number">1</span>)));
+            }
+            <span class="tok-type">Node</span>::<span class="tok-method">v_Object</span>(<span class="tok-type">map</span>) =&gt; {
+                <span class="tok-keyword">if</span> depth &gt;= <span class="tok-number">127</span> {
+                    <span class="tok-keyword">return</span> <span class="tok-type">Err</span>(<span class="tok-string">&quot;JSON nesting limit exceeded&quot;</span>.<span class="tok-method">into</span>());
+                }
+                <span class="tok-keyword">let</span> fields = <span class="tok-type">map</span>.<span class="tok-method">as_map</span>();
+                items = items.<span class="tok-method">checked_sub</span>(fields.<span class="tok-method">len</span>()).<span class="tok-method">ok_or</span>(count)?;
+                <span class="tok-keyword">for</span> (key, v) <span class="tok-keyword">in</span> fields {
+                    <span class="tok-type">bytes</span> = <span class="tok-type">bytes</span>.<span class="tok-method">checked_sub</span>(key.<span class="tok-method">len</span>()).<span class="tok-method">ok_or</span>(size)?;
+                    stack.<span class="tok-method">push</span>((v, depth + <span class="tok-number">1</span>));
+                }
+            }
+            _ =&gt; {}
+        }
+    }
+    <span class="tok-method">json_item</span>(<span class="tok-type">Some</span>(value))
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">json_item</span>(item: <span class="tok-type">Option</span>&lt;crate::json::<span class="tok-type">Value</span>&gt;) -&gt; <span class="tok-type">Reply</span> {
+    <span class="tok-keyword">match</span> item {
+        <span class="tok-type">Some</span>(value) =&gt; <span class="tok-method">save</span>(<span class="tok-type">Object</span>::<span class="tok-type">Json</span>(<span class="tok-type">Arc</span>::<span class="tok-method">new</span>(value))),
+        <span class="tok-type">None</span> =&gt; <span class="tok-method">reply</span>(()),
+    }
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">data</span>(op: &amp;str, v: &amp;<span class="tok-type">Value</span>) -&gt; <span class="tok-type">Reply</span> {
+    <span class="tok-keyword">use</span> crate::json_scan::rustv <span class="tok-keyword">as</span> model;
+    <span class="tok-keyword">let</span> a = &amp;v[<span class="tok-number">1</span>];
+    <span class="tok-keyword">let</span> b = &amp;v[<span class="tok-number">2</span>];
+    <span class="tok-keyword">let</span> c = &amp;v[<span class="tok-number">3</span>];
+    macro_rules! value {
+        () =&gt; {
+            handle!(a, <span class="tok-type">Json</span>)
+        };
+    }
+    macro_rules! pattern {
+        () =&gt; {
+            handle!(a, <span class="tok-type">Pattern</span>)
+        };
+    }
+    <span class="tok-keyword">match</span> op {
+        <span class="tok-string">&quot;json.decode&quot;</span> =&gt; <span class="tok-method">reply</span>(json_input::<span class="tok-method">decode</span>(<span class="tok-method">string</span>(a)?)?),
+        <span class="tok-string">&quot;json.from_value&quot;</span> =&gt; <span class="tok-method">reply</span>(json_input::<span class="tok-method">tree</span>(value!().<span class="tok-method">as_ref</span>())),
+        <span class="tok-string">&quot;json.raw_field&quot;</span> | <span class="tok-string">&quot;json.raw_array&quot;</span> =&gt; {
+            <span class="tok-keyword">use</span> crate::json_scan::rustv <span class="tok-keyword">as</span> scan;
+            <span class="tok-keyword">if</span> <span class="tok-method">string</span>(a)?.<span class="tok-method">len</span>() &gt; <span class="tok-type">MAX_TEXT</span> {
+                <span class="tok-keyword">return</span> <span class="tok-type">Err</span>(<span class="tok-string">&quot;raw JSON exceeds the playground text limit&quot;</span>.<span class="tok-method">into</span>());
+            }
+            <span class="tok-keyword">if</span> op == <span class="tok-string">&quot;json.raw_field&quot;</span> {
+                <span class="tok-keyword">return</span> <span class="tok-method">reply</span>(scan::<span class="tok-method">rv_raw_field</span>(<span class="tok-type">text</span>(a)?, <span class="tok-type">text</span>(b)?)?);
+            }
+            <span class="tok-keyword">let</span> elements = scan::<span class="tok-method">rv_raw_array</span>(<span class="tok-type">text</span>(a)?)?;
+            <span class="tok-keyword">if</span> elements.<span class="tok-method">as_slice</span>().<span class="tok-method">len</span>() &gt; <span class="tok-type">MAX_ITEMS</span> {
+                <span class="tok-keyword">return</span> <span class="tok-type">Err</span>(<span class="tok-string">&quot;too many raw JSON elements for the playground&quot;</span>.<span class="tok-method">into</span>());
+            }
+            <span class="tok-method">reply</span>(elements.<span class="tok-method">as_slice</span>())
+        }
+        <span class="tok-string">&quot;json.parse&quot;</span> =&gt; <span class="tok-method">checked_json</span>(model::<span class="tok-method">rv_parse</span>(<span class="tok-type">text</span>(a)?)?),
+        <span class="tok-string">&quot;json.parse_bytes&quot;</span> =&gt; <span class="tok-method">checked_json</span>(model::<span class="tok-method">rv_parse_bytes</span>(<span class="tok-type">bytes</span>(a)?)?),
+        <span class="tok-string">&quot;json.get&quot;</span> =&gt; <span class="tok-method">json_item</span>(model::<span class="tok-method">rv_get</span>((*value!()).<span class="tok-method">clone</span>(), <span class="tok-type">text</span>(b)?)),
+        <span class="tok-string">&quot;json.at&quot;</span> =&gt; <span class="tok-method">json_item</span>(model::<span class="tok-method">rv_at</span>((*value!()).<span class="tok-method">clone</span>(), <span class="tok-method">number</span>(b)?)),
+        <span class="tok-string">&quot;json.pointer&quot;</span> =&gt; <span class="tok-method">json_item</span>(model::<span class="tok-method">rv_pointer</span>((*value!()).<span class="tok-method">clone</span>(), <span class="tok-type">text</span>(b)?)),
+        <span class="tok-string">&quot;json.text&quot;</span> =&gt; <span class="tok-method">reply</span>(value!().<span class="tok-method">as_str</span>()),
+        <span class="tok-string">&quot;json.bool&quot;</span> =&gt; <span class="tok-method">reply</span>(value!().<span class="tok-method">as_bool</span>()),
+        <span class="tok-string">&quot;json.int&quot;</span> =&gt; <span class="tok-method">reply</span>(value!().<span class="tok-method">as_u64</span>().<span class="tok-type">map</span>(|n| n.<span class="tok-method">to_string</span>())),
+        <span class="tok-string">&quot;json.is_null&quot;</span> =&gt; <span class="tok-method">reply</span>(value!().<span class="tok-method">is_null</span>()),
+        <span class="tok-string">&quot;json.keys&quot;</span> =&gt; <span class="tok-method">reply</span>(model::<span class="tok-method">rv_keys</span>((*value!()).<span class="tok-method">clone</span>()).<span class="tok-type">map</span>(|keys| keys.<span class="tok-method">into_vec</span>())),
+        <span class="tok-string">&quot;json.with_field&quot;</span> =&gt; <span class="tok-method">checked_json</span>(model::<span class="tok-method">rv_with_field</span>(
+            (*value!()).<span class="tok-method">clone</span>(), <span class="tok-type">text</span>(b)?, (*handle!(c, <span class="tok-type">Json</span>)).<span class="tok-method">clone</span>(),
+        )?),
+        <span class="tok-string">&quot;json.array&quot;</span> =&gt; <span class="tok-method">reply</span>(
+            model::<span class="tok-method">rv_array</span>((*value!()).<span class="tok-method">clone</span>())?
+                .<span class="tok-method">into_vec</span>().<span class="tok-method">into_iter</span>()
+                .<span class="tok-type">map</span>(|v| <span class="tok-method">save_index</span>(<span class="tok-type">Object</span>::<span class="tok-type">Json</span>(<span class="tok-type">Arc</span>::<span class="tok-method">new</span>(v))))
+                .collect::&lt;<span class="tok-type">Result</span>&lt;<span class="tok-type">Vec</span>&lt;_&gt;, _&gt;&gt;()?,
+        ),
+        <span class="tok-string">&quot;regex.compile&quot;</span> =&gt; <span class="tok-method">save</span>(<span class="tok-type">Object</span>::<span class="tok-type">Pattern</span>(regex::<span class="tok-method">rv__pattern</span>(<span class="tok-type">text</span>(a)?, <span class="tok-number">2</span> &lt;&lt; <span class="tok-number">20</span>)?)),
+        <span class="tok-string">&quot;regex.is_match&quot;</span> =&gt; <span class="tok-method">reply</span>(regex::<span class="tok-method">rv_is_match</span>(pattern!(), <span class="tok-type">text</span>(b)?)),
+        <span class="tok-string">&quot;regex.find&quot;</span> =&gt; <span class="tok-method">reply</span>(regex::<span class="tok-method">rv_find</span>(pattern!(), <span class="tok-type">text</span>(b)?)),
+        <span class="tok-string">&quot;regex.find_all&quot;</span> =&gt; {
+            <span class="tok-keyword">let</span> matches = regex::<span class="tok-method">rv__collect</span>(pattern!(), <span class="tok-type">text</span>(b)?, <span class="tok-type">MAX_ITEMS</span> <span class="tok-keyword">as</span> u64 + <span class="tok-number">1</span>);
+            <span class="tok-keyword">if</span> matches.<span class="tok-method">len</span>() &gt; <span class="tok-type">MAX_ITEMS</span> {
+                <span class="tok-keyword">return</span> <span class="tok-type">Err</span>(<span class="tok-string">&quot;too many regex matches for the playground&quot;</span>.<span class="tok-method">into</span>());
+            }
+            <span class="tok-method">reply</span>(matches.<span class="tok-method">into_vec</span>().<span class="tok-method">into_iter</span>()
+                .<span class="tok-type">map</span>(|m| (m.p_text, m.p_start, m.p_end))
+                .collect::&lt;<span class="tok-type">Vec</span>&lt;_&gt;&gt;())
+        }
+        <span class="tok-string">&quot;regex.captures&quot;</span> =&gt; <span class="tok-method">reply</span>(
+            regex::<span class="tok-method">rv_captures</span>(pattern!(), <span class="tok-type">text</span>(b)?).<span class="tok-type">map</span>(|groups| groups.<span class="tok-method">into_vec</span>())
+        ),
+        <span class="tok-string">&quot;regex.replace&quot;</span> =&gt; <span class="tok-method">reply</span>(regex::<span class="tok-method">rv__replace_text</span>(
+            pattern!(),
+            <span class="tok-type">text</span>(b)?,
+            <span class="tok-type">text</span>(c)?,
+            <span class="tok-method">number</span>(&amp;v[<span class="tok-number">4</span>])?,
+            <span class="tok-method">flag</span>(&amp;v[<span class="tok-number">5</span>])?,
+            <span class="tok-type">MAX_TEXT</span> <span class="tok-keyword">as</span> u64,
+        )
+        .<span class="tok-method">ok_or</span>(<span class="tok-string">&quot;regex output exceeds the playground limit&quot;</span>)?),
+        _ =&gt; <span class="tok-type">Err</span>(<span class="tok-string">&quot;unknown SDK call&quot;</span>.<span class="tok-method">into</span>()),
+    }
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">save_named</span>(items: <span class="tok-type">RvList</span>&lt;color::<span class="tok-type">Named</span>&gt;) -&gt; <span class="tok-type">Reply</span> {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> names = <span class="tok-type">Vec</span>::<span class="tok-method">with_capacity</span>(items.<span class="tok-method">len</span>());
+    <span class="tok-keyword">for</span> item <span class="tok-keyword">in</span> items.<span class="tok-method">elements</span>() {
+        <span class="tok-keyword">let</span> id = <span class="tok-method">save_index</span>(<span class="tok-type">Object</span>::<span class="tok-type">Color</span>(item.p_value))?;
+        names.<span class="tok-method">push</span>((item.p_name, id));
+    }
+    <span class="tok-method">reply</span>(names)
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">optional_color</span>(input: &amp;<span class="tok-type">Value</span>) -&gt; <span class="tok-type">Result</span>&lt;<span class="tok-type">Option</span>&lt;color::<span class="tok-type">Value</span>&gt;, <span class="tok-type">String</span>&gt; {
+    <span class="tok-keyword">if</span> input.<span class="tok-method">is_null</span>() {
+        <span class="tok-keyword">return</span> <span class="tok-type">Ok</span>(<span class="tok-type">None</span>);
+    }
+    <span class="tok-type">Ok</span>(<span class="tok-type">Some</span>(handle!(input, <span class="tok-type">Color</span>)))
+}
+
+<span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">colors</span>(op: &amp;str, v: &amp;<span class="tok-type">Value</span>) -&gt; <span class="tok-type">Reply</span> {
+    <span class="tok-keyword">let</span> a = &amp;v[<span class="tok-number">1</span>];
+    <span class="tok-keyword">let</span> b = &amp;v[<span class="tok-number">2</span>];
+    <span class="tok-keyword">let</span> c = &amp;v[<span class="tok-number">3</span>];
+    <span class="tok-keyword">let</span> save_color = |value| <span class="tok-method">save</span>(<span class="tok-type">Object</span>::<span class="tok-type">Color</span>(value));
+    <span class="tok-keyword">match</span> op {
+        <span class="tok-string">&quot;color.parse&quot;</span> =&gt; <span class="tok-keyword">return</span> <span class="tok-method">save_color</span>(color::<span class="tok-method">rv_parse</span>(<span class="tok-type">text</span>(a)?).<span class="tok-keyword">await</span>?),
+        <span class="tok-string">&quot;color.rgb&quot;</span> =&gt; <span class="tok-keyword">return</span> <span class="tok-method">save_color</span>(color::<span class="tok-method">rv_rgb</span>(<span class="tok-method">number</span>(a)?, <span class="tok-method">number</span>(b)?, <span class="tok-method">number</span>(c)?).<span class="tok-keyword">await</span>),
+        <span class="tok-string">&quot;color.gray&quot;</span> =&gt; <span class="tok-keyword">return</span> <span class="tok-method">save_color</span>(color::<span class="tok-method">rv_gray</span>(<span class="tok-method">real</span>(a)?).<span class="tok-keyword">await</span>),
+        <span class="tok-string">&quot;color.from_rgb&quot;</span> =&gt; <span class="tok-keyword">return</span> <span class="tok-method">save_color</span>(color::<span class="tok-method">rv_from_rgb</span>(<span class="tok-method">number</span>(a)?).<span class="tok-keyword">await</span>),
+        <span class="tok-string">&quot;color.from_rgba&quot;</span> =&gt; <span class="tok-keyword">return</span> <span class="tok-method">save_color</span>(color::<span class="tok-method">rv_from_rgba</span>(<span class="tok-method">number</span>(a)?).<span class="tok-keyword">await</span>),
+        <span class="tok-string">&quot;color.make&quot;</span> =&gt; {
+            <span class="tok-keyword">return</span> <span class="tok-method">save_color</span>(
+                color::<span class="tok-method">rv_make</span>(<span class="tok-type">text</span>(a)?, <span class="tok-method">real</span>(b)?, <span class="tok-method">real</span>(c)?, <span class="tok-method">real</span>(&amp;v[<span class="tok-number">4</span>])?, <span class="tok-method">real</span>(&amp;v[<span class="tok-number">5</span>])?).<span class="tok-keyword">await</span>?,
+            )
+        }
+        <span class="tok-string">&quot;color.named&quot;</span> =&gt; <span class="tok-keyword">return</span> <span class="tok-method">save_named</span>(color::<span class="tok-method">rv_named</span>().<span class="tok-keyword">await</span>),
+        <span class="tok-string">&quot;color.gradient&quot;</span> =&gt; {
+            <span class="tok-keyword">let</span> colors = a.<span class="tok-method">as_array</span>().<span class="tok-method">ok_or</span>(<span class="tok-string">&quot;expected color stops&quot;</span>)?;
+            <span class="tok-keyword">if</span> colors.<span class="tok-method">len</span>() &gt; <span class="tok-type">MAX_HANDLES</span> {
+                <span class="tok-keyword">return</span> <span class="tok-type">Err</span>(<span class="tok-string">&quot;too many gradient stops&quot;</span>.<span class="tok-method">into</span>());
+            }
+            <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> stops = <span class="tok-type">Vec</span>::<span class="tok-method">with_capacity</span>(colors.<span class="tok-method">len</span>());
+            <span class="tok-keyword">for</span> item <span class="tok-keyword">in</span> colors {
+                stops.<span class="tok-method">push</span>(handle!(item, <span class="tok-type">Color</span>));
+            }
+            <span class="tok-keyword">return</span> <span class="tok-method">save</span>(<span class="tok-type">Object</span>::<span class="tok-type">Gradient</span>(
+                color::<span class="tok-method">rv_gradient</span>(<span class="tok-type">RvList</span>::<span class="tok-method">new</span>(stops), <span class="tok-type">text</span>(b)?).<span class="tok-keyword">await</span>?,
+            ));
+        }
+        <span class="tok-string">&quot;color.sample&quot;</span> =&gt; {
+            <span class="tok-keyword">return</span> <span class="tok-method">save_color</span>(color::<span class="tok-method">rv_sample</span>(handle!(a, <span class="tok-type">Gradient</span>), <span class="tok-method">real</span>(b)?).<span class="tok-keyword">await</span>?)
+        }
+        <span class="tok-string">&quot;color.paint&quot;</span> =&gt; {
+            <span class="tok-keyword">return</span> <span class="tok-method">reply</span>(
+                color::<span class="tok-method">rv_paint</span>(
+                    <span class="tok-type">text</span>(a)?,
+                    <span class="tok-method">optional_color</span>(b)?,
+                    <span class="tok-method">optional_color</span>(c)?,
+                    <span class="tok-type">text</span>(&amp;v[<span class="tok-number">4</span>])?,
+                    <span class="tok-method">flag</span>(&amp;v[<span class="tok-number">5</span>])?,
+                    <span class="tok-method">flag</span>(&amp;v[<span class="tok-number">6</span>])?,
+                    <span class="tok-method">flag</span>(&amp;v[<span class="tok-number">7</span>])?
+                )
+                .<span class="tok-keyword">await</span>?
+            )
+        }
+        _ =&gt; {}
+    }
+    <span class="tok-keyword">let</span> value = handle!(a, <span class="tok-type">Color</span>);
+    <span class="tok-keyword">match</span> op {
+        <span class="tok-string">&quot;color.packed&quot;</span> =&gt; <span class="tok-method">reply</span>(color::<span class="tok-method">rv_packed</span>(value).<span class="tok-keyword">await</span>),
+        <span class="tok-string">&quot;color.packed_rgba&quot;</span> =&gt; <span class="tok-method">reply</span>(color::<span class="tok-method">rv_packed_rgba</span>(value).<span class="tok-keyword">await</span>),
+        <span class="tok-string">&quot;color.components&quot;</span> =&gt; {
+            <span class="tok-keyword">let</span> p = color::<span class="tok-method">rv_components</span>(value, <span class="tok-type">text</span>(b)?).<span class="tok-keyword">await</span>?;
+            <span class="tok-method">reply</span>((p.p_first, p.p_second, p.p_third, p.p_alpha))
+        }
+        <span class="tok-string">&quot;color.hex&quot;</span> =&gt; <span class="tok-method">reply</span>(color::<span class="tok-method">rv_hex</span>(value).<span class="tok-keyword">await</span>),
+        <span class="tok-string">&quot;color.format&quot;</span> =&gt; <span class="tok-method">reply</span>(color::<span class="tok-method">rv_format</span>(value, <span class="tok-type">text</span>(b)?, <span class="tok-method">flag</span>(c)?).<span class="tok-keyword">await</span>?),
+        <span class="tok-string">&quot;color.luminance&quot;</span> =&gt; <span class="tok-method">reply</span>(color::<span class="tok-method">rv_luminance</span>(value).<span class="tok-keyword">await</span>),
+        <span class="tok-string">&quot;color.brightness&quot;</span> =&gt; <span class="tok-method">reply</span>(color::<span class="tok-method">rv_brightness</span>(value).<span class="tok-keyword">await</span>),
+        <span class="tok-string">&quot;color.contrast&quot;</span> =&gt; <span class="tok-method">reply</span>(color::<span class="tok-method">rv_contrast</span>(value, handle!(b, <span class="tok-type">Color</span>)).<span class="tok-keyword">await</span>),
+        <span class="tok-string">&quot;color.distance&quot;</span> =&gt; <span class="tok-method">reply</span>(
+            color::<span class="tok-method">rv_distance</span>(value, handle!(b, <span class="tok-type">Color</span>), <span class="tok-type">text</span>(c)?).<span class="tok-keyword">await</span>?
+        ),
+        <span class="tok-string">&quot;color.text_color&quot;</span> =&gt; <span class="tok-method">save_color</span>(color::<span class="tok-method">rv_text_color</span>(value).<span class="tok-keyword">await</span>),
+        <span class="tok-string">&quot;color.complement&quot;</span> =&gt; <span class="tok-method">save_color</span>(color::<span class="tok-method">rv_complement</span>(value).<span class="tok-keyword">await</span>),
+        <span class="tok-string">&quot;color.grayscale&quot;</span> =&gt; <span class="tok-method">save_color</span>(color::<span class="tok-method">rv_grayscale</span>(value).<span class="tok-keyword">await</span>),
+        <span class="tok-string">&quot;color.composite&quot;</span> =&gt; <span class="tok-method">save_color</span>(color::<span class="tok-method">rv_composite</span>(value, handle!(b, <span class="tok-type">Color</span>)).<span class="tok-keyword">await</span>),
+        <span class="tok-string">&quot;color.rotate&quot;</span> =&gt; <span class="tok-method">save_color</span>(color::<span class="tok-method">rv_rotate</span>(value, <span class="tok-method">real</span>(b)?).<span class="tok-keyword">await</span>),
+        <span class="tok-string">&quot;color.lighten&quot;</span> =&gt; <span class="tok-method">save_color</span>(color::<span class="tok-method">rv_lighten</span>(value, <span class="tok-method">real</span>(b)?).<span class="tok-keyword">await</span>),
+        <span class="tok-string">&quot;color.darken&quot;</span> =&gt; <span class="tok-method">save_color</span>(color::<span class="tok-method">rv_darken</span>(value, <span class="tok-method">real</span>(b)?).<span class="tok-keyword">await</span>),
+        <span class="tok-string">&quot;color.saturate&quot;</span> =&gt; <span class="tok-method">save_color</span>(color::<span class="tok-method">rv_saturate</span>(value, <span class="tok-method">real</span>(b)?).<span class="tok-keyword">await</span>),
+        <span class="tok-string">&quot;color.desaturate&quot;</span> =&gt; <span class="tok-method">save_color</span>(color::<span class="tok-method">rv_desaturate</span>(value, <span class="tok-method">real</span>(b)?).<span class="tok-keyword">await</span>),
+        <span class="tok-string">&quot;color.simulate&quot;</span> =&gt; <span class="tok-method">save_color</span>(color::<span class="tok-method">rv_simulate</span>(value, <span class="tok-type">text</span>(b)?).<span class="tok-keyword">await</span>?),
+        <span class="tok-string">&quot;color.nearest&quot;</span> =&gt; <span class="tok-method">save_named</span>(color::<span class="tok-method">rv_nearest</span>(value, <span class="tok-method">number</span>(b)?).<span class="tok-keyword">await</span>),
+        <span class="tok-string">&quot;color.mix&quot;</span> =&gt; {
+            <span class="tok-method">save_color</span>(color::<span class="tok-method">rv_mix</span>(value, handle!(b, <span class="tok-type">Color</span>), <span class="tok-method">real</span>(c)?, <span class="tok-type">text</span>(&amp;v[<span class="tok-number">4</span>])?).<span class="tok-keyword">await</span>?)
+        }
+        <span class="tok-string">&quot;color.ansi_index&quot;</span> =&gt; <span class="tok-method">reply</span>(color::<span class="tok-method">rv_ansi_index</span>(value).<span class="tok-keyword">await</span>),
+        <span class="tok-string">&quot;color.ansi&quot;</span> =&gt; <span class="tok-method">reply</span>(color::<span class="tok-method">rv_ansi</span>(value, <span class="tok-method">flag</span>(b)?).<span class="tok-keyword">await</span>),
+        <span class="tok-string">&quot;color.equal&quot;</span> =&gt; <span class="tok-method">reply</span>(value == handle!(b, <span class="tok-type">Color</span>)),
+        _ =&gt; <span class="tok-type">Err</span>(<span class="tok-string">&quot;unsupported color function&quot;</span>.<span class="tok-method">into</span>()),
+    }
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../index.html">Contents</a>
+<a href="../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

@@ -1,0 +1,21 @@
+use native;
+
+export fn transfer(native.View pair, int task, int report,
+    native.Buffer out, native.Buffer slot) -> int {
+    let some(event) = native.io_event(pair,task,report) else { return (121+2) << 16; };
+    let mut w = native.writer();
+    let mut next = native.io_serial(native.serial_exit(w,0));
+    if let some(disk) = event.disk {
+        if disk.fault != 0 {
+            next = native.io_serial(native.serial_exit(w,1));
+        } else if disk.opened {
+            next = native.io_read(w,0);
+        } else {
+            let data = native.io_data(pair,event);
+            w = native.write_number(out,w,native.crc32(data),16,8);
+            next = native.io_serial(native.serial_wait(w));
+        }
+    }
+    let some(control) = native.io_control(slot,event,next) else { return (121+2) << 16; };
+    return control;
+}

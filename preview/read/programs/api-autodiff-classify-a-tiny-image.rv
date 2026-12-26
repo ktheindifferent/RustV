@@ -1,0 +1,26 @@
+use std autodiff as ad;
+use std tensor as t;
+
+fn main() -> result<unit> {
+    let mut g = ad.graph(["image", "kernel", "weights", "label"])?;
+    g = ad.conv2d(g, "response", "image", "kernel", 1, 0)?;
+    g = ad.max_pool2d(g, "peak", "response", 2, 2)?;
+    g = ad.reshape(g, "feature", "peak", [0, 1])?;
+    g = ad.matmul(g, "scores", "feature", "weights")?;
+    g = ad.softmax(g, "probability", "scores", 1)?;
+    g = ad.log_softmax(g, "logp", "scores", 1)?;
+    g = ad.cross_entropy(g, "loss", "scores", "label")?;
+    let mut inputs = map[
+        "image" => t.create([1, 2, 2, 1], [0f64, 1f64, 2f64, 0f64])?,
+        "kernel" => t.filled([1, 1, 1, 1], 1f64)?,
+        "weights" => t.from_rows([[1f64, 0f64]])?];
+    let p = t.data(ad.output(ad.run(g, inputs, "probability")?))[0];
+    let logp = t.data(ad.output(ad.run(g, inputs, "logp")?))[0];
+    put(inputs, "label", t.from_rows([[1f64, 0f64]])?);
+    let batch = ad.run(g, inputs, "loss")?;
+    let loss = t.data(ad.output(batch))[0];
+    let dw = t.data(ad.gradient(ad.gradients(batch)?, "kernel")?)[0];
+    print(f"p {p:.3} log p {logp:.3}");
+    print(f"loss {loss:.3} filter gradient {dw:.3}");
+    ok(())
+}

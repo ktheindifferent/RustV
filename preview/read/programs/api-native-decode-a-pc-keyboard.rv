@@ -1,0 +1,27 @@
+use native;
+
+export fn type_one(native.Buffer work, int scan, bool reset, bool lost) -> int {
+    if native.capacity(work)<296 { return 0; }
+    let keys = native.region(work,0,40);
+    let line = native.region(work,40,256);
+    if reset && (!native.keyboard_init(keys) || !native.line_init(line)) { return 0; }
+    if lost && !native.key_release_all(keys) { return 0; }
+    let some(event) = native.key_step(keys,scan) else { return 0; };
+    let state = native.view(keys);
+    let some(modifiers) = native.key_modifiers(state) else { return 0; };
+    if modifiers.meta || native.key_held(state,0x38) { return 0; }
+    let some(byte) = native.key_for_line(event) else { return 0; };
+    let some(next) = native.line_step(line,byte) else { return 0; };
+    if !next.complete || next.cancelled || next.rejected { return 0; }
+    next.size
+}
+
+// A second input source can inject a Delete press into the same editor.
+export fn delete_at_cursor(native.Buffer work) -> bool {
+    if native.capacity(work)<296 { return false; }
+    let flags = native.Modifiers(false,false,false,false,false,false,false);
+    let key = native.KeyEvent(0xd3,true,false,flags,none());
+    let some(byte) = native.key_for_line(key) else { return false; };
+    let some(next) = native.line_step(native.region(work,40,256),byte) else { return false; };
+    !next.rejected
+}

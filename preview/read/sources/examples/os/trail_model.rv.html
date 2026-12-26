@@ -1,0 +1,334 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>examples/os/trail_model.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../site.css">
+<link rel="stylesheet" href="../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../index.html">Contents</a><a href="../../../reference.html">API</a>
+<a href="../../../../index.html#source/examples/os/trail_model.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../kernels.html#boot-trailhead">← Boot a RustV kernel</a></div><h1 class="read-file">examples/os/trail_model.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-comment">// Trailhead&#39;s model. Pass it to rustv-os along with trailhead.rvp.</span>
+<span class="tok-keyword">use</span> native;
+
+<span class="tok-keyword">const</span> <span class="tok-type">ITEMS</span> = <span class="tok-number">256</span>;
+<span class="tok-keyword">const</span> <span class="tok-type">BACKUP</span> = <span class="tok-number">1280</span>;
+<span class="tok-keyword">const</span> <span class="tok-type">HISTORY</span> = <span class="tok-number">64</span>;
+<span class="tok-keyword">const</span> <span class="tok-type">CHANGE</span> = <span class="tok-number">36</span>;
+<span class="tok-keyword">const</span> <span class="tok-type">LIMIT</span> = <span class="tok-number">28</span>;
+<span class="tok-keyword">const</span> <span class="tok-type">SECOND</span> = <span class="tok-number">1000000000</span>;
+<span class="tok-keyword">const</span> <span class="tok-type">DAY</span> = <span class="tok-number">86400000000000</span>;
+
+<span class="tok-keyword">fn</span> <span class="tok-method">start</span>() -&gt; <span class="tok-type">Trip</span> { <span class="tok-type">Trip</span>(<span class="tok-number">0</span>,<span class="tok-number">0</span>,<span class="tok-number">0</span>,<span class="tok-number">0</span>,<span class="tok-number">0</span>,<span class="tok-number">0</span>,<span class="tok-number">0</span>,<span class="tok-number">0</span>,<span class="tok-number">0</span>,<span class="tok-number">1</span>,<span class="tok-number">0</span>,<span class="tok-number">0</span>,<span class="tok-number">0</span>,<span class="tok-number">0</span>,<span class="tok-type">SECOND</span>,array[<span class="tok-number">0</span>;<span class="tok-number">6</span>]) }
+
+<span class="tok-keyword">fn</span> <span class="tok-method">time_of</span>(<span class="tok-type">Trip</span> book, <span class="tok-type">int</span> now) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">if</span> book.active == <span class="tok-number">0</span> { <span class="tok-keyword">return</span> book.elapsed; }
+    <span class="tok-keyword">let</span> delta = now-book.started;
+    <span class="tok-keyword">if</span> delta &gt;= <span class="tok-type">DAY</span>-book.elapsed { <span class="tok-keyword">return</span> <span class="tok-type">DAY</span>; }
+    book.elapsed+delta
+}
+
+<span class="tok-comment">// Each item has a length, a check mark and up to 28 printable bytes.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">slot</span>(<span class="tok-type">int</span> index) -&gt; <span class="tok-type">int</span> { <span class="tok-type">ITEMS</span>+<span class="tok-number">32</span>*index }
+<span class="tok-keyword">fn</span> <span class="tok-method">line</span>(native.<span class="tok-type">Buffer</span> work) -&gt; native.<span class="tok-type">Buffer</span> { native.<a class="code-ref" href="../../../module-native.html#native.region" title="Borrow a writable window inside a buffer."><span class="tok-method">region</span></a>(work,<span class="tok-number">168</span>,<span class="tok-number">24</span>+<span class="tok-type">LIMIT</span>) }
+
+<span class="tok-keyword">fn</span> <span class="tok-method">item</span>(native.<span class="tok-type">View</span> state, <span class="tok-type">int</span> index) -&gt; native.<span class="tok-type">View</span> {
+    <span class="tok-keyword">let</span> a = <span class="tok-method">slot</span>(index);
+    native.<a class="code-ref" href="../../../module-native.html#native.slice" title="Borrow a read-only window at a byte offset and size."><span class="tok-method">slice</span></a>(state,a+<span class="tok-number">2</span>,native.<a class="code-ref" href="../../../module-native.html#native.u8" title="Read a single unsigned byte as an int from 0 through 255."><span class="tok-method">u8</span></a>(state,a))
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">put_item</span>(native.<span class="tok-type">Buffer</span> work, <span class="tok-type">int</span> index, <span class="tok-type">bool</span> checked, native.<span class="tok-type">View</span> label) {
+    <span class="tok-keyword">let</span> a = <span class="tok-method">slot</span>(index);
+    native.<a class="code-ref" href="../../../module-native.html#native.fill_u8" title="Repeat the low byte of value for count bytes starting at offset."><span class="tok-method">fill_u8</span></a>(work,a,<span class="tok-number">32</span>,<span class="tok-number">0</span>);
+    native.<a class="code-ref" href="../../../module-native.html#native.put_u8" title="Store the low eight bits of an unsigned integer in one byte."><span class="tok-method">put_u8</span></a>(work,a,native.<a class="code-ref" href="../../../module-native.html#native.length" title="Return the readable byte count of a view."><span class="tok-method">length</span></a>(label));
+    native.<a class="code-ref" href="../../../module-native.html#native.put_u8" title="Store the low eight bits of an unsigned integer in one byte." tabindex="-1"><span class="tok-method">put_u8</span></a>(work,a+<span class="tok-number">1</span>,<span class="tok-keyword">if</span> checked { <span class="tok-number">1</span> } <span class="tok-keyword">else</span> { <span class="tok-number">0</span> });
+    native.<a class="code-ref" href="../../../module-native.html#native.copy" title="Move size bytes from source offset from to destination offset to, including overlapping ranges."><span class="tok-keyword">copy</span></a>(work,a+<span class="tok-number">2</span>,label,<span class="tok-number">0</span>,native.<a class="code-ref" href="../../../module-native.html#native.length" title="Return the readable byte count of a view." tabindex="-1"><span class="tok-method">length</span></a>(label));
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">checked_at</span>(native.<span class="tok-type">View</span> state, <span class="tok-type">int</span> index) -&gt; <span class="tok-type">bool</span> { native.<a class="code-ref" href="../../../module-native.html#native.u8" title="Read a single unsigned byte as an int from 0 through 255." tabindex="-1"><span class="tok-method">u8</span></a>(state,<span class="tok-method">slot</span>(index)+<span class="tok-number">1</span>) == <span class="tok-number">1</span> }
+
+<span class="tok-keyword">fn</span> <span class="tok-method">packed_count</span>(<span class="tok-type">Trip</span> book, native.<span class="tok-type">View</span> state) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> count = <span class="tok-number">0</span>;
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..book.count {
+        <span class="tok-keyword">if</span> <span class="tok-method">checked_at</span>(state,i) { count += <span class="tok-number">1</span>; }
+    }
+    count
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">sample</span>(native.<span class="tok-type">Buffer</span> work) -&gt; <span class="tok-type">Trip</span> {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> book = <span class="tok-method">start</span>();
+    <span class="tok-method">put_item</span>(work,<span class="tok-number">0</span>,<span class="tok-number">true</span>,b<span class="tok-string">&quot;Topo map + compass&quot;</span>);
+    <span class="tok-method">put_item</span>(work,<span class="tok-number">1</span>,<span class="tok-number">true</span>,b<span class="tok-string">&quot;Headlamp&quot;</span>);
+    <span class="tok-method">put_item</span>(work,<span class="tok-number">2</span>,<span class="tok-number">false</span>,b<span class="tok-string">&quot;Water filter&quot;</span>);
+    <span class="tok-method">put_item</span>(work,<span class="tok-number">3</span>,<span class="tok-number">true</span>,b<span class="tok-string">&quot;First aid kit&quot;</span>);
+    <span class="tok-method">put_item</span>(work,<span class="tok-number">4</span>,<span class="tok-number">false</span>,b<span class="tok-string">&quot;Rain shell&quot;</span>);
+    <span class="tok-method">put_item</span>(work,<span class="tok-number">5</span>,<span class="tok-number">false</span>,b<span class="tok-string">&quot;Trail snacks&quot;</span>);
+    <span class="tok-method">put_item</span>(work,<span class="tok-number">6</span>,<span class="tok-number">false</span>,b<span class="tok-string">&quot;Sketchbook&quot;</span>);
+    book.count = <span class="tok-number">7</span>;
+    book.selected = <span class="tok-number">2</span>;
+    book
+}
+
+<span class="tok-comment">// Only accept whole files. The same representation can be written</span>
+<span class="tok-comment">// to COM1 with S and supplied as a later boot resource.</span>
+<span class="tok-comment">// A raw pack can also be embedded in a COM1 transcript. A second</span>
+<span class="tok-comment">// start abandons an unfinished frame. Never merge two exports.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">marker</span>(native.<span class="tok-type">View</span> data, <span class="tok-type">int</span> pos, native.<span class="tok-type">View</span> label) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">let</span> length = native.<a class="code-ref" href="../../../module-native.html#native.length" title="Return the readable byte count of a view." tabindex="-1"><span class="tok-method">length</span></a>(data);
+    <span class="tok-keyword">let</span> n = native.<a class="code-ref" href="../../../module-native.html#native.length" title="Return the readable byte count of a view." tabindex="-1"><span class="tok-method">length</span></a>(label);
+    <span class="tok-keyword">if</span> n &gt;= length-pos || !native.<a class="code-ref" href="../../../module-native.html#native.equal" title="Compare two views for the same length and identical byte contents."><span class="tok-method">equal</span></a>(native.<a class="code-ref" href="../../../module-native.html#native.slice" title="Borrow a read-only window at a byte offset and size." tabindex="-1"><span class="tok-method">slice</span></a>(data,pos,n),label) { <span class="tok-keyword">return</span> <span class="tok-number">0</span>; }
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> end = pos+n;
+    <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../module-native.html#native.u8" title="Read a single unsigned byte as an int from 0 through 255." tabindex="-1"><span class="tok-method">u8</span></a>(data,end) == <span class="tok-number">13</span> { end += <span class="tok-number">1</span>; }
+    <span class="tok-keyword">if</span> end &gt;= length || native.<a class="code-ref" href="../../../module-native.html#native.u8" title="Read a single unsigned byte as an int from 0 through 255." tabindex="-1"><span class="tok-method">u8</span></a>(data,end) != <span class="tok-number">10</span> { <span class="tok-keyword">return</span> <span class="tok-number">0</span>; }
+    end+<span class="tok-number">1</span>
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">restore</span>(native.<span class="tok-type">Buffer</span> work, native.<span class="tok-type">View</span> data) -&gt; <span class="tok-type">option</span>&lt;<span class="tok-type">Trip</span>&gt; {
+    <span class="tok-keyword">let</span> length = native.<a class="code-ref" href="../../../module-native.html#native.length" title="Return the readable byte count of a view." tabindex="-1"><span class="tok-method">length</span></a>(data);
+    <span class="tok-keyword">if</span> length == <span class="tok-number">0</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option."><span class="tok-method">some</span></a>(<span class="tok-method">sample</span>(work)); }
+    <span class="tok-keyword">if</span> length &gt; <span class="tok-number">1048576</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#none" title="Construct an empty option."><span class="tok-method">none</span></a>(); }
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> first = <span class="tok-number">0</span>;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> newest = data;
+    <span class="tok-keyword">for</span> pos <span class="tok-keyword">in</span> <span class="tok-number">0</span>..length {
+        <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../module-native.html#native.u8" title="Read a single unsigned byte as an int from 0 through 255." tabindex="-1"><span class="tok-method">u8</span></a>(data,pos) != <span class="tok-number">45</span> || (pos &gt; <span class="tok-number">0</span> &amp;&amp; native.<a class="code-ref" href="../../../module-native.html#native.u8" title="Read a single unsigned byte as an int from 0 through 255." tabindex="-1"><span class="tok-method">u8</span></a>(data,pos-<span class="tok-number">1</span>) != <span class="tok-number">10</span>) { <span class="tok-keyword">continue</span>; }
+        <span class="tok-keyword">let</span> start = <span class="tok-method">marker</span>(data,pos,b<span class="tok-string">&quot;-- Trailhead --&quot;</span>);
+        <span class="tok-keyword">if</span> start != <span class="tok-number">0</span> { first = start; }
+        <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> first != <span class="tok-number">0</span> &amp;&amp; pos &gt; first &amp;&amp; <span class="tok-method">marker</span>(data,pos,b<span class="tok-string">&quot;-- End --&quot;</span>) != <span class="tok-number">0</span> {
+            newest = native.<a class="code-ref" href="../../../module-native.html#native.slice" title="Borrow a read-only window at a byte offset and size." tabindex="-1"><span class="tok-method">slice</span></a>(data,first,pos-first);
+            first = <span class="tok-number">0</span>;
+        }
+    }
+    <span class="tok-method">rows</span>(work,newest)
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">rows</span>(native.<span class="tok-type">Buffer</span> work, native.<span class="tok-type">View</span> data) -&gt; <span class="tok-type">option</span>&lt;<span class="tok-type">Trip</span>&gt; {
+    <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../module-native.html#native.length" title="Return the readable byte count of a view." tabindex="-1"><span class="tok-method">length</span></a>(data) &gt; <span class="tok-number">1100</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#none" title="Construct an empty option." tabindex="-1"><span class="tok-method">none</span></a>(); }
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> book = <span class="tok-method">start</span>();
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> pos = <span class="tok-number">0</span>;
+    <span class="tok-keyword">while</span> pos &lt; native.<a class="code-ref" href="../../../module-native.html#native.length" title="Return the readable byte count of a view." tabindex="-1"><span class="tok-method">length</span></a>(data) {
+        <span class="tok-keyword">let</span> start = pos;
+        <span class="tok-keyword">while</span> pos &lt; native.<a class="code-ref" href="../../../module-native.html#native.length" title="Return the readable byte count of a view." tabindex="-1"><span class="tok-method">length</span></a>(data) &amp;&amp; native.<a class="code-ref" href="../../../module-native.html#native.u8" title="Read a single unsigned byte as an int from 0 through 255." tabindex="-1"><span class="tok-method">u8</span></a>(data,pos) != <span class="tok-number">10</span> { pos += <span class="tok-number">1</span>; }
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> end = pos;
+        <span class="tok-keyword">if</span> pos &lt; native.<a class="code-ref" href="../../../module-native.html#native.length" title="Return the readable byte count of a view." tabindex="-1"><span class="tok-method">length</span></a>(data) { pos += <span class="tok-number">1</span>; }
+        <span class="tok-keyword">if</span> end &gt; start &amp;&amp; native.<a class="code-ref" href="../../../module-native.html#native.u8" title="Read a single unsigned byte as an int from 0 through 255." tabindex="-1"><span class="tok-method">u8</span></a>(data,end-<span class="tok-number">1</span>) == <span class="tok-number">13</span> { end -= <span class="tok-number">1</span>; }
+        <span class="tok-keyword">if</span> end == start { <span class="tok-keyword">continue</span>; }
+        <span class="tok-keyword">if</span> book.count == <span class="tok-number">32</span> || end-start &lt; <span class="tok-number">5</span> || end-start &gt; <span class="tok-type">LIMIT</span>+<span class="tok-number">4</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#none" title="Construct an empty option." tabindex="-1"><span class="tok-method">none</span></a>(); }
+        <span class="tok-keyword">let</span> tag = native.<a class="code-ref" href="../../../module-native.html#native.slice" title="Borrow a read-only window at a byte offset and size." tabindex="-1"><span class="tok-method">slice</span></a>(data,start,<span class="tok-number">4</span>);
+        <span class="tok-keyword">let</span> on = native.<a class="code-ref" href="../../../module-native.html#native.equal" title="Compare two views for the same length and identical byte contents." tabindex="-1"><span class="tok-method">equal</span></a>(tag,b<span class="tok-string">&quot;[x] &quot;</span>);
+        <span class="tok-keyword">if</span> !on &amp;&amp; !native.<a class="code-ref" href="../../../module-native.html#native.equal" title="Compare two views for the same length and identical byte contents." tabindex="-1"><span class="tok-method">equal</span></a>(tag,b<span class="tok-string">&quot;[ ] &quot;</span>) { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#none" title="Construct an empty option." tabindex="-1"><span class="tok-method">none</span></a>(); }
+        <span class="tok-keyword">let</span> label = native.<a class="code-ref" href="../../../module-native.html#native.slice" title="Borrow a read-only window at a byte offset and size." tabindex="-1"><span class="tok-method">slice</span></a>(data,start+<span class="tok-number">4</span>,end-start-<span class="tok-number">4</span>);
+        <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../module-native.html#native.length" title="Return the readable byte count of a view." tabindex="-1"><span class="tok-method">length</span></a>(native.<a class="code-ref" href="../../../module-native.html#native.command_word" title="Borrow the first word after any leading spaces or tabs."><span class="tok-method">command_word</span></a>(label)) == <span class="tok-number">0</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#none" title="Construct an empty option." tabindex="-1"><span class="tok-method">none</span></a>(); }
+        <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..native.<span class="tok-method">length</span>(label) {
+            <span class="tok-keyword">let</span> b = native.<a class="code-ref" href="../../../module-native.html#native.u8" title="Read a single unsigned byte as an int from 0 through 255." tabindex="-1"><span class="tok-method">u8</span></a>(label,i);
+            <span class="tok-keyword">if</span> b &lt; <span class="tok-number">32</span> || b &gt; <span class="tok-number">126</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#none" title="Construct an empty option." tabindex="-1"><span class="tok-method">none</span></a>(); }
+        }
+        <span class="tok-method">put_item</span>(work,book.count,on,label);
+        book.count += <span class="tok-number">1</span>;
+    }
+    <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(book)
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">save_list</span>(native.<span class="tok-type">Buffer</span> dst, native.<span class="tok-type">View</span> state, <span class="tok-type">Trip</span> book) -&gt; native.<span class="tok-type">Writer</span> {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> w = native.<a class="code-ref" href="../../../module-native.html#native.write_bytes" title="Append a complete view."><span class="tok-method">write_bytes</span></a>(dst,native.<a class="code-ref" href="../../../module-native.html#native.writer" title="Create a cursor at offset zero."><span class="tok-method">writer</span></a>(),b<span class="tok-string">&quot;\r\n-- Trailhead --\r\n&quot;</span>);
+    <span class="tok-keyword">if</span> book.count == <span class="tok-number">0</span> { w = native.<a class="code-ref" href="../../../module-native.html#native.write_bytes" title="Append a complete view." tabindex="-1"><span class="tok-method">write_bytes</span></a>(dst,w,b<span class="tok-string">&quot;\r\n&quot;</span>); }
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..book.count {
+        <span class="tok-keyword">if</span> <span class="tok-method">checked_at</span>(state,i) { w = native.<a class="code-ref" href="../../../module-native.html#native.write_bytes" title="Append a complete view." tabindex="-1"><span class="tok-method">write_bytes</span></a>(dst,w,b<span class="tok-string">&quot;[x] &quot;</span>); }
+        <span class="tok-keyword">else</span> { w = native.<a class="code-ref" href="../../../module-native.html#native.write_bytes" title="Append a complete view." tabindex="-1"><span class="tok-method">write_bytes</span></a>(dst,w,b<span class="tok-string">&quot;[ ] &quot;</span>); }
+        w = native.<a class="code-ref" href="../../../module-native.html#native.write_bytes" title="Append a complete view." tabindex="-1"><span class="tok-method">write_bytes</span></a>(dst,w,<span class="tok-method">item</span>(state,i));
+        w = native.<a class="code-ref" href="../../../module-native.html#native.write_bytes" title="Append a complete view." tabindex="-1"><span class="tok-method">write_bytes</span></a>(dst,w,b<span class="tok-string">&quot;\r\n&quot;</span>);
+    }
+    native.<a class="code-ref" href="../../../module-native.html#native.write_bytes" title="Append a complete view." tabindex="-1"><span class="tok-method">write_bytes</span></a>(dst,w,b<span class="tok-string">&quot;-- End --\r\n&quot;</span>)
+}
+
+<span class="tok-comment">// One entry holds the row before an edit, its index, the selection and</span>
+<span class="tok-comment">// the previous row count. Swapping these with current state also creates</span>
+<span class="tok-comment">// the redo entry. Inserting or deleting shifts only the following rows.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">entry</span>(<span class="tok-type">Trip</span> book, <span class="tok-type">int</span> index) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-type">BACKUP</span>+<span class="tok-type">CHANGE</span>*((book.oldest+index)%<span class="tok-type">HISTORY</span>)
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">remember</span>(native.<span class="tok-type">Buffer</span> work, <span class="tok-keyword">mut</span> <span class="tok-type">Trip</span> book, <span class="tok-type">int</span> index) -&gt; <span class="tok-type">Trip</span> {
+    <span class="tok-keyword">if</span> book.past == <span class="tok-type">HISTORY</span> {
+        book.oldest = (book.oldest+<span class="tok-number">1</span>)%<span class="tok-type">HISTORY</span>;
+        book.past -= <span class="tok-number">1</span>;
+    }
+    <span class="tok-keyword">let</span> at = <span class="tok-method">entry</span>(book,book.past);
+    native.<a class="code-ref" href="../../../module-native.html#native.put_u8" title="Store the low eight bits of an unsigned integer in one byte." tabindex="-1"><span class="tok-method">put_u8</span></a>(work,at,index);
+    native.<a class="code-ref" href="../../../module-native.html#native.put_u8" title="Store the low eight bits of an unsigned integer in one byte." tabindex="-1"><span class="tok-method">put_u8</span></a>(work,at+<span class="tok-number">1</span>,book.selected);
+    native.<a class="code-ref" href="../../../module-native.html#native.put_u8" title="Store the low eight bits of an unsigned integer in one byte." tabindex="-1"><span class="tok-method">put_u8</span></a>(work,at+<span class="tok-number">2</span>,book.count);
+    <span class="tok-keyword">if</span> index &lt; book.count { native.<a class="code-ref" href="../../../module-native.html#native.copy" title="Move size bytes from source offset from to destination offset to, including overlapping ranges." tabindex="-1"><span class="tok-keyword">copy</span></a>(work,at+<span class="tok-number">4</span>,native.<a class="code-ref" href="../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer."><span class="tok-method">view</span></a>(work),<span class="tok-method">slot</span>(index),<span class="tok-number">32</span>); }
+    book.past += <span class="tok-number">1</span>;
+    book.changes = book.past;
+    book
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">replay</span>(native.<span class="tok-type">Buffer</span> work, <span class="tok-keyword">mut</span> <span class="tok-type">Trip</span> book, <span class="tok-type">bool</span> redo) -&gt; <span class="tok-type">Trip</span> {
+    <span class="tok-keyword">if</span> redo &amp;&amp; book.past == book.changes { book.notice = <span class="tok-number">9</span>; <span class="tok-keyword">return</span> book; }
+    <span class="tok-keyword">if</span> !redo {
+        <span class="tok-keyword">if</span> book.past == <span class="tok-number">0</span> { book.notice = <span class="tok-number">7</span>; <span class="tok-keyword">return</span> book; }
+        book.past -= <span class="tok-number">1</span>;
+    }
+    <span class="tok-keyword">let</span> at = <span class="tok-method">entry</span>(book,book.past);
+    <span class="tok-keyword">let</span> state = native.<a class="code-ref" href="../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer." tabindex="-1"><span class="tok-method">view</span></a>(work);
+    <span class="tok-keyword">let</span> index = native.<a class="code-ref" href="../../../module-native.html#native.u8" title="Read a single unsigned byte as an int from 0 through 255." tabindex="-1"><span class="tok-method">u8</span></a>(state,at);
+    <span class="tok-keyword">let</span> selected = native.<a class="code-ref" href="../../../module-native.html#native.u8" title="Read a single unsigned byte as an int from 0 through 255." tabindex="-1"><span class="tok-method">u8</span></a>(state,at+<span class="tok-number">1</span>);
+    <span class="tok-keyword">let</span> count = native.<a class="code-ref" href="../../../module-native.html#native.u8" title="Read a single unsigned byte as an int from 0 through 255." tabindex="-1"><span class="tok-method">u8</span></a>(state,at+<span class="tok-number">2</span>);
+    native.<a class="code-ref" href="../../../module-native.html#native.put_u8" title="Store the low eight bits of an unsigned integer in one byte." tabindex="-1"><span class="tok-method">put_u8</span></a>(work,at+<span class="tok-number">1</span>,book.selected);
+    native.<a class="code-ref" href="../../../module-native.html#native.put_u8" title="Store the low eight bits of an unsigned integer in one byte." tabindex="-1"><span class="tok-method">put_u8</span></a>(work,at+<span class="tok-number">2</span>,book.count);
+    <span class="tok-keyword">let</span> row = <span class="tok-method">slot</span>(index);
+    <span class="tok-keyword">if</span> count &gt; book.count {
+        native.<a class="code-ref" href="../../../module-native.html#native.copy" title="Move size bytes from source offset from to destination offset to, including overlapping ranges." tabindex="-1"><span class="tok-keyword">copy</span></a>(work,row+<span class="tok-number">32</span>,state,row,(book.count-index)*<span class="tok-number">32</span>);
+        native.<a class="code-ref" href="../../../module-native.html#native.copy" title="Move size bytes from source offset from to destination offset to, including overlapping ranges." tabindex="-1"><span class="tok-keyword">copy</span></a>(work,row,state,at+<span class="tok-number">4</span>,<span class="tok-number">32</span>);
+    } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> count &lt; book.count {
+        native.<a class="code-ref" href="../../../module-native.html#native.copy" title="Move size bytes from source offset from to destination offset to, including overlapping ranges." tabindex="-1"><span class="tok-keyword">copy</span></a>(work,at+<span class="tok-number">4</span>,state,row,<span class="tok-number">32</span>);
+        native.<a class="code-ref" href="../../../module-native.html#native.copy" title="Move size bytes from source offset from to destination offset to, including overlapping ranges." tabindex="-1"><span class="tok-keyword">copy</span></a>(work,row,state,row+<span class="tok-number">32</span>,(count-index)*<span class="tok-number">32</span>);
+    } <span class="tok-keyword">else</span> {
+        native.<a class="code-ref" href="../../../module-native.html#native.copy" title="Move size bytes from source offset from to destination offset to, including overlapping ranges." tabindex="-1"><span class="tok-keyword">copy</span></a>(work,<span class="tok-number">224</span>,state,row,<span class="tok-number">32</span>);
+        native.<a class="code-ref" href="../../../module-native.html#native.copy" title="Move size bytes from source offset from to destination offset to, including overlapping ranges." tabindex="-1"><span class="tok-keyword">copy</span></a>(work,row,state,at+<span class="tok-number">4</span>,<span class="tok-number">32</span>);
+        native.<a class="code-ref" href="../../../module-native.html#native.copy" title="Move size bytes from source offset from to destination offset to, including overlapping ranges." tabindex="-1"><span class="tok-keyword">copy</span></a>(work,at+<span class="tok-number">4</span>,state,<span class="tok-number">224</span>,<span class="tok-number">32</span>);
+    }
+    book.count = count;
+    book.selected = selected;
+    <span class="tok-keyword">if</span> redo { book.past += <span class="tok-number">1</span>; }
+    book.notice = <span class="tok-keyword">if</span> redo { <span class="tok-number">8</span> } <span class="tok-keyword">else</span> { <span class="tok-number">6</span> };
+    book
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">edit</span>(native.<span class="tok-type">Buffer</span> work, <span class="tok-keyword">mut</span> <span class="tok-type">Trip</span> book, <span class="tok-type">bool</span> adding) -&gt; <span class="tok-type">Trip</span> {
+    <span class="tok-keyword">if</span> adding &amp;&amp; book.count == <span class="tok-number">32</span> { book.notice = <span class="tok-number">3</span>; <span class="tok-keyword">return</span> book; }
+    <span class="tok-keyword">let</span> editor = <span class="tok-method">line</span>(work);
+    native.<a class="code-ref" href="../../../module-native.html#native.line_init" title="Initialize a 25 to 4,120 byte buffer."><span class="tok-method">line_init</span></a>(editor);
+    book.mode = <span class="tok-number">1</span>;
+    <span class="tok-keyword">if</span> !adding &amp;&amp; book.count &gt; <span class="tok-number">0</span> {
+        book.mode = <span class="tok-number">2</span>;
+        <span class="tok-keyword">let</span> label = <span class="tok-method">item</span>(native.<a class="code-ref" href="../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer." tabindex="-1"><span class="tok-method">view</span></a>(work),book.selected);
+        <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..native.<span class="tok-method">length</span>(label) { native.<a class="code-ref" href="../../../module-native.html#native.line_step" title="Feed one byte from 0 through 255."><span class="tok-method">line_step</span></a>(editor,native.<a class="code-ref" href="../../../module-native.html#native.u8" title="Read a single unsigned byte as an int from 0 through 255." tabindex="-1"><span class="tok-method">u8</span></a>(label,i)); }
+    }
+    book
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">input</span>(native.<span class="tok-type">Buffer</span> work, <span class="tok-keyword">mut</span> <span class="tok-type">Trip</span> book, native.<span class="tok-type">KeyEvent</span> key) -&gt; <span class="tok-type">Trip</span> {
+    <span class="tok-keyword">let</span> <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(c) = native.<a class="code-ref" href="../../../module-native.html#native.key_for_line" title="Map a pressed key to a single native.line_step byte."><span class="tok-method">key_for_line</span></a>(key) <span class="tok-keyword">else</span> { <span class="tok-keyword">return</span> book; };
+    <span class="tok-keyword">let</span> editor = <span class="tok-method">line</span>(work);
+    <span class="tok-keyword">let</span> <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(old) = native.<a class="code-ref" href="../../../module-native.html#native.line_state" title="Read the current size, byte cursor, capacity and completion flags."><span class="tok-method">line_state</span></a>(native.<a class="code-ref" href="../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer." tabindex="-1"><span class="tok-method">view</span></a>(editor)) <span class="tok-keyword">else</span> { <span class="tok-keyword">return</span> book; };
+    <span class="tok-keyword">if</span> c == <span class="tok-number">9</span> { <span class="tok-keyword">return</span> book; }
+    book.notice = <span class="tok-number">0</span>;
+    <span class="tok-keyword">if</span> c &gt;= <span class="tok-number">32</span> &amp;&amp; old.size &gt;= <span class="tok-type">LIMIT</span> { book.notice = <span class="tok-number">5</span>; <span class="tok-keyword">return</span> book; }
+    <span class="tok-keyword">let</span> <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(s) = native.<a class="code-ref" href="../../../module-native.html#native.line_step" title="Feed one byte from 0 through 255." tabindex="-1"><span class="tok-method">line_step</span></a>(editor,c) <span class="tok-keyword">else</span> { <span class="tok-keyword">return</span> book; };
+    <span class="tok-keyword">if</span> s.complete {
+        <span class="tok-keyword">let</span> label = native.<a class="code-ref" href="../../../module-native.html#native.line_text" title="Borrow the current UTF-8 bytes up to the committed size."><span class="tok-method">line_text</span></a>(native.<a class="code-ref" href="../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer." tabindex="-1"><span class="tok-method">view</span></a>(editor));
+        <span class="tok-keyword">if</span> !s.cancelled &amp;&amp; !s.rejected &amp;&amp; native.<a class="code-ref" href="../../../module-native.html#native.length" title="Return the readable byte count of a view." tabindex="-1"><span class="tok-method">length</span></a>(native.<a class="code-ref" href="../../../module-native.html#native.command_word" title="Borrow the first word after any leading spaces or tabs." tabindex="-1"><span class="tok-method">command_word</span></a>(label)) &gt; <span class="tok-number">0</span> {
+            <span class="tok-keyword">if</span> book.mode == <span class="tok-number">2</span> &amp;&amp; native.<a class="code-ref" href="../../../module-native.html#native.equal" title="Compare two views for the same length and identical byte contents." tabindex="-1"><span class="tok-method">equal</span></a>(label,<span class="tok-method">item</span>(native.<a class="code-ref" href="../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer." tabindex="-1"><span class="tok-method">view</span></a>(work),book.selected)) {
+                book.mode = <span class="tok-number">0</span>;
+                <span class="tok-keyword">return</span> book;
+            }
+            book = <span class="tok-method">remember</span>(work,book,<span class="tok-keyword">if</span> book.mode == <span class="tok-number">1</span> { book.count } <span class="tok-keyword">else</span> { book.selected });
+            <span class="tok-keyword">if</span> book.mode == <span class="tok-number">1</span> {
+                book.selected = book.count;
+                book.count += <span class="tok-number">1</span>;
+                <span class="tok-method">put_item</span>(work,book.selected,<span class="tok-number">false</span>,label);
+            } <span class="tok-keyword">else</span> {
+                <span class="tok-method">put_item</span>(work,book.selected,<span class="tok-method">checked_at</span>(native.<a class="code-ref" href="../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer." tabindex="-1"><span class="tok-method">view</span></a>(work),book.selected),label);
+            }
+        }
+        book.mode = <span class="tok-number">0</span>;
+    }
+    book
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">navigate</span>(<span class="tok-type">int</span> current, <span class="tok-type">int</span> count, <span class="tok-type">int</span> code) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">if</span> count == <span class="tok-number">0</span> { <span class="tok-keyword">return</span> <span class="tok-number">0</span>; }
+    <span class="tok-keyword">if</span> code == <span class="tok-number">0xc7</span> { <span class="tok-keyword">return</span> <span class="tok-number">0</span>; }
+    <span class="tok-keyword">if</span> code == <span class="tok-number">0xcf</span> { <span class="tok-keyword">return</span> count-<span class="tok-number">1</span>; }
+    <span class="tok-keyword">if</span> code == <span class="tok-number">0xc8</span> &amp;&amp; current &gt; <span class="tok-number">0</span> { <span class="tok-keyword">return</span> current-<span class="tok-number">1</span>; }
+    <span class="tok-keyword">if</span> code == <span class="tok-number">0xd0</span> &amp;&amp; current+<span class="tok-number">1</span> &lt; count { <span class="tok-keyword">return</span> current+<span class="tok-number">1</span>; }
+    current
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">pack_key</span>(native.<span class="tok-type">Buffer</span> work, <span class="tok-keyword">mut</span> <span class="tok-type">Trip</span> book, <span class="tok-type">int</span> code, <span class="tok-type">int</span> c) -&gt; <span class="tok-type">Trip</span> {
+    <span class="tok-keyword">if</span> c == <span class="tok-number">110</span> || c == <span class="tok-number">13</span> { <span class="tok-keyword">return</span> <span class="tok-method">edit</span>(work,book,c == <span class="tok-number">110</span>); }
+    <span class="tok-keyword">if</span> c == <span class="tok-number">117</span> || c == <span class="tok-number">26</span> { <span class="tok-keyword">return</span> <span class="tok-method">replay</span>(work,book,<span class="tok-number">false</span>); }
+    <span class="tok-keyword">if</span> c == <span class="tok-number">121</span> || c == <span class="tok-number">25</span> { <span class="tok-keyword">return</span> <span class="tok-method">replay</span>(work,book,<span class="tok-number">true</span>); }
+    <span class="tok-keyword">if</span> c == <span class="tok-number">115</span> {
+        book.notice = <span class="tok-keyword">if</span> book.serial == <span class="tok-number">1</span> { <span class="tok-number">1</span> } <span class="tok-keyword">else</span> { <span class="tok-number">2</span> };
+        <span class="tok-keyword">return</span> book;
+    }
+    <span class="tok-keyword">if</span> book.count == <span class="tok-number">0</span> { <span class="tok-keyword">return</span> book; }
+    <span class="tok-keyword">let</span> i = book.selected;
+    <span class="tok-keyword">if</span> c == <span class="tok-number">32</span> {
+        book = <span class="tok-method">remember</span>(work,book,i);
+        native.<a class="code-ref" href="../../../module-native.html#native.put_u8" title="Store the low eight bits of an unsigned integer in one byte." tabindex="-1"><span class="tok-method">put_u8</span></a>(work,<span class="tok-method">slot</span>(i)+<span class="tok-number">1</span>,<span class="tok-keyword">if</span> <span class="tok-method">checked_at</span>(native.<a class="code-ref" href="../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer." tabindex="-1"><span class="tok-method">view</span></a>(work),i) { <span class="tok-number">0</span> } <span class="tok-keyword">else</span> { <span class="tok-number">1</span> });
+    } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> code == <span class="tok-number">0xd3</span> {
+        book = <span class="tok-method">remember</span>(work,book,i);
+        book.count -= <span class="tok-number">1</span>;
+        native.<a class="code-ref" href="../../../module-native.html#native.copy" title="Move size bytes from source offset from to destination offset to, including overlapping ranges." tabindex="-1"><span class="tok-keyword">copy</span></a>(work,<span class="tok-method">slot</span>(i),native.<a class="code-ref" href="../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer." tabindex="-1"><span class="tok-method">view</span></a>(work),<span class="tok-method">slot</span>(i+<span class="tok-number">1</span>),(book.count-i)*<span class="tok-number">32</span>);
+        <span class="tok-keyword">if</span> i == book.count &amp;&amp; i &gt; <span class="tok-number">0</span> { book.selected -= <span class="tok-number">1</span>; }
+    } <span class="tok-keyword">else</span> { book.selected = <span class="tok-method">navigate</span>(i,book.count,code); }
+    book
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">clock_key</span>(<span class="tok-keyword">mut</span> <span class="tok-type">Trip</span> book, <span class="tok-type">int</span> c, <span class="tok-type">int</span> now) -&gt; <span class="tok-type">Trip</span> {
+    <span class="tok-keyword">if</span> c == <span class="tok-number">114</span> {
+        book.elapsed = <span class="tok-number">0</span>;
+        book.started = now;
+        book.active = <span class="tok-number">0</span>;
+        book.marks = <span class="tok-number">0</span>;
+    } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> c == <span class="tok-number">32</span> {
+        <span class="tok-keyword">if</span> book.active == <span class="tok-number">1</span> {
+            book.elapsed = <span class="tok-method">time_of</span>(book,now);
+            book.active = <span class="tok-number">0</span>;
+        } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> book.elapsed &lt; <span class="tok-type">DAY</span> {
+            book.active = <span class="tok-number">1</span>;
+            book.started = now;
+        }
+    } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> c == <span class="tok-number">108</span> {
+        <span class="tok-keyword">let</span> stamp = <span class="tok-method">time_of</span>(book,now);
+        <span class="tok-keyword">if</span> stamp == <span class="tok-number">0</span> || (book.marks &gt; <span class="tok-number">0</span> &amp;&amp; book.splits[book.marks-<span class="tok-number">1</span>] == stamp) { <span class="tok-keyword">return</span> book; }
+        <span class="tok-keyword">if</span> book.marks == <span class="tok-number">6</span> {
+            <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">5</span> { book.splits[i] = book.splits[i+<span class="tok-number">1</span>]; }
+            book.marks = <span class="tok-number">5</span>;
+        }
+        book.splits[book.marks] = stamp;
+        book.marks += <span class="tok-number">1</span>;
+    }
+    book
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">action</span>(native.<span class="tok-type">Buffer</span> work, <span class="tok-keyword">mut</span> <span class="tok-type">Trip</span> book, native.<span class="tok-type">KeyEvent</span> key, <span class="tok-type">int</span> now, <span class="tok-type">int</span> devices) -&gt; <span class="tok-type">Trip</span> {
+    <span class="tok-keyword">if</span> book.mode == <span class="tok-number">1</span> || book.mode == <span class="tok-number">2</span> { <span class="tok-keyword">return</span> <span class="tok-method">input</span>(work,book,key); }
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> c = <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(byte) = key.ascii { byte } <span class="tok-keyword">else</span> { <span class="tok-number">0</span> };
+    <span class="tok-keyword">if</span> key.repeat &amp;&amp; key.code != <span class="tok-number">0xc8</span> &amp;&amp; key.code != <span class="tok-number">0xd0</span> { <span class="tok-keyword">return</span> book; }
+    <span class="tok-keyword">if</span> c &gt;= <span class="tok-number">65</span> &amp;&amp; c &lt;= <span class="tok-number">90</span> { c += <span class="tok-number">32</span>; }
+    <span class="tok-keyword">if</span> book.mode == <span class="tok-number">3</span> {
+        <span class="tok-keyword">if</span> key.code == <span class="tok-number">1</span> { book.mode = <span class="tok-number">0</span>; }
+        <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> c == <span class="tok-number">13</span> { book.mode = <span class="tok-number">4</span>; }
+        <span class="tok-keyword">return</span> book;
+    }
+    book.notice = <span class="tok-number">0</span>;
+    <span class="tok-keyword">if</span> c == <span class="tok-number">113</span> { book.mode = <span class="tok-number">3</span>; }
+    <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> c &gt;= <span class="tok-number">49</span> &amp;&amp; c &lt;= <span class="tok-number">51</span> { book.page = c-<span class="tok-number">49</span>; }
+    <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> c == <span class="tok-number">9</span> || key.code == <span class="tok-number">0xcd</span> { book.page = (book.page+<span class="tok-number">1</span>)%<span class="tok-number">3</span>; }
+    <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> key.code == <span class="tok-number">0xcb</span> { book.page = (book.page+<span class="tok-number">2</span>)%<span class="tok-number">3</span>; }
+    <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> key.code == <span class="tok-number">1</span> { book.page = <span class="tok-number">0</span>; }
+    <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> book.page == <span class="tok-number">0</span> { book = <span class="tok-method">pack_key</span>(work,book,key.code,c); }
+    <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> book.page == <span class="tok-number">1</span> { book = <span class="tok-method">clock_key</span>(book,c,now); }
+    <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> book.page == <span class="tok-number">2</span> { book.device = <span class="tok-method">navigate</span>(book.device,devices,key.code); }
+    book
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../index.html">Contents</a>
+<a href="../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

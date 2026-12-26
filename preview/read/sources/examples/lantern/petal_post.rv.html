@@ -1,0 +1,698 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>examples/lantern/petal_post.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../site.css">
+<link rel="stylesheet" href="../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../index.html">Contents</a><a href="../../../reference.html">API</a>
+<a href="../../../../index.html#source/examples/lantern/petal_post.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../lantern.html#deliver-mail-in-petal-post">← LanternEngine</a></div><h1 class="read-file">examples/lantern/petal_post.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-comment">// Petal Post. Tap once to change loops at the next flower. Pick up</span>
+<span class="tok-comment">// every letter before sunset for gold, or take as many laps as you like.</span>
+<span class="tok-keyword">use</span> lantern;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> atlas;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> math;
+
+<span class="tok-keyword">const</span> <span class="tok-type">WIDTH</span> = <span class="tok-number">544</span>;
+<span class="tok-keyword">const</span> <span class="tok-type">HEIGHT</span> = <span class="tok-number">336</span>;
+<span class="tok-keyword">const</span> <span class="tok-type">INK</span> = <span class="tok-number">0x243252</span>;
+<span class="tok-keyword">const</span> <span class="tok-type">MILK</span> = <span class="tok-number">0xfffae6</span>;
+<span class="tok-keyword">const</span> <span class="tok-type">HONEY</span> = <span class="tok-number">0xffd455</span>;
+<span class="tok-keyword">const</span> <span class="tok-type">PINK</span> = <span class="tok-number">0xff7b78</span>;
+<span class="tok-keyword">const</span> <span class="tok-type">GREEN</span> = <span class="tok-number">0x76e5b7</span>;
+
+<span class="tok-keyword">copy</span> <span class="tok-keyword">struct</span> <span class="tok-type">Stop</span>(<span class="tok-type">int</span> lane, <span class="tok-type">f32</span> at, lantern.<span class="tok-type">Vec2</span> point);
+<span class="tok-keyword">copy</span> <span class="tok-keyword">struct</span> <span class="tok-type">Gate</span>(<span class="tok-type">Stop</span> a, <span class="tok-type">Stop</span> b);
+<span class="tok-keyword">copy</span> <span class="tok-keyword">struct</span> <span class="tok-type">Turn</span>(<span class="tok-type">int</span> gate, <span class="tok-type">f32</span> ahead, <span class="tok-type">Stop</span> target);
+<span class="tok-keyword">struct</span> <span class="tok-type">Garden</span>(<span class="tok-type">list</span>&lt;lantern.<span class="tok-type">Route</span>&gt; routes, <span class="tok-type">list</span>&lt;<span class="tok-type">Gate</span>&gt; gates, <span class="tok-type">list</span>&lt;<span class="tok-type">Stop</span>&gt; letters,
+    <span class="tok-type">text</span> name, <span class="tok-type">f32</span> speed, <span class="tok-type">f32</span> gold);
+<span class="tok-keyword">struct</span> <span class="tok-type">Flight</span>(<span class="tok-type">int</span> level, <span class="tok-type">int</span> lane, <span class="tok-type">f32</span> at, <span class="tok-type">int</span> bag, <span class="tok-type">int</span> count, <span class="tok-type">int</span> changes,
+    <span class="tok-type">bool</span> begun, <span class="tok-type">bool</span> armed, <span class="tok-type">bool</span> paused, <span class="tok-type">f32</span> elapsed, <span class="tok-type">f32</span> clock, <span class="tok-type">f32</span> flash,
+    lantern.<span class="tok-type">Vec2</span> sparkle, <span class="tok-type">f32</span> crossed, <span class="tok-type">int</span> medals, <span class="tok-type">int</span> from_lane, <span class="tok-type">f32</span> from_at, <span class="tok-type">f32</span> after_turn);
+
+<span class="tok-keyword">fn</span> <span class="tok-method">xy</span>(<span class="tok-type">f32</span> x, <span class="tok-type">f32</span> y) -&gt; lantern.<span class="tok-type">Vec2</span> { lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.Vec2" title="Construct a two-component vector or point from f32 coordinates."><span class="tok-type">Vec2</span></a>(x,y) }
+
+<span class="tok-keyword">fn</span> <span class="tok-method">mark</span>(<span class="tok-type">list</span>&lt;lantern.<span class="tok-type">Route</span>&gt; routes, <span class="tok-type">int</span> lane, lantern.<span class="tok-type">Vec2</span> p) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">Stop</span>&gt; {
+    <span class="tok-keyword">let</span> hit = lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.nearest_route" title="Find the closest point to a position within the same coordinate limits."><span class="tok-method">nearest_route</span></a>(routes[lane],p)?;
+    <span class="tok-keyword">if</span> lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.distance" title="Return the straight-line distance between two points, equal to the length of their difference."><span class="tok-method">distance</span></a>(hit.point,p) &gt; <span class="tok-number">0.01</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type."><span class="tok-method">err</span></a>(<span class="tok-string">&quot;unreachable station&quot;</span>); }
+    <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>(<span class="tok-type">Stop</span>(lane,hit.distance,hit.point))
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">junction</span>(<span class="tok-type">list</span>&lt;lantern.<span class="tok-type">Route</span>&gt; routes, <span class="tok-type">int</span> a, <span class="tok-type">int</span> b, lantern.<span class="tok-type">Vec2</span> at) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">Gate</span>&gt; {
+    <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(<span class="tok-type">Gate</span>(<span class="tok-method">mark</span>(routes,a,at)?,<span class="tok-method">mark</span>(routes,b,at)?))
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">loop_path</span>(<span class="tok-type">list</span>&lt;lantern.<span class="tok-type">Vec2</span>&gt; keys) -&gt; <span class="tok-type">result</span>&lt;lantern.<span class="tok-type">Route</span>&gt; {
+    lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.catmull_rom" title="Build an open or closed centripetal spline."><span class="tok-method">catmull_rom</span></a>(keys,<span class="tok-number">9</span>,<span class="tok-number">true</span>)
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">garden</span>(<span class="tok-type">int</span> level) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">Garden</span>&gt; {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> routes = <a class="code-ref" href="../../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()."><span class="tok-type">list</span></a>&lt;lantern.<span class="tok-type">Route</span>&gt;();
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> gates = <a class="code-ref" href="../../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()." tabindex="-1"><span class="tok-type">list</span></a>&lt;<span class="tok-type">Gate</span>&gt;();
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> letters = <a class="code-ref" href="../../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()." tabindex="-1"><span class="tok-type">list</span></a>&lt;<span class="tok-type">Stop</span>&gt;();
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> name = <span class="tok-string">&quot;HONEY HILL&quot;</span>;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> gold = <span class="tok-number">13.0</span>;
+    <span class="tok-keyword">if</span> level == <span class="tok-number">0</span> {
+        <span class="tok-keyword">let</span> rose = <span class="tok-method">xy</span>(<span class="tok-number">272.0</span>,<span class="tok-number">166.0</span>);
+        <a class="code-ref" href="../../../module-core.html#push" title="Add one element at the end of a mutable list."><span class="tok-method">push</span></a>(routes,<span class="tok-method">loop_path</span>([<span class="tok-method">xy</span>(<span class="tok-number">50.0</span>,<span class="tok-number">169.0</span>),<span class="tok-method">xy</span>(<span class="tok-number">82.0</span>,<span class="tok-number">103.0</span>),<span class="tok-method">xy</span>(<span class="tok-number">149.0</span>,<span class="tok-number">82.0</span>),<span class="tok-method">xy</span>(<span class="tok-number">218.0</span>,<span class="tok-number">103.0</span>),
+            rose,<span class="tok-method">xy</span>(<span class="tok-number">217.0</span>,<span class="tok-number">222.0</span>),<span class="tok-method">xy</span>(<span class="tok-number">146.0</span>,<span class="tok-number">249.0</span>),<span class="tok-method">xy</span>(<span class="tok-number">76.0</span>,<span class="tok-number">224.0</span>)])?);
+        <a class="code-ref" href="../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(routes,<span class="tok-method">loop_path</span>([rose,<span class="tok-method">xy</span>(<span class="tok-number">327.0</span>,<span class="tok-number">226.0</span>),<span class="tok-method">xy</span>(<span class="tok-number">396.0</span>,<span class="tok-number">248.0</span>),<span class="tok-method">xy</span>(<span class="tok-number">463.0</span>,<span class="tok-number">222.0</span>),
+            <span class="tok-method">xy</span>(<span class="tok-number">494.0</span>,<span class="tok-number">165.0</span>),<span class="tok-method">xy</span>(<span class="tok-number">464.0</span>,<span class="tok-number">104.0</span>),<span class="tok-method">xy</span>(<span class="tok-number">397.0</span>,<span class="tok-number">82.0</span>),<span class="tok-method">xy</span>(<span class="tok-number">330.0</span>,<span class="tok-number">105.0</span>)])?);
+        <a class="code-ref" href="../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(gates,<span class="tok-method">junction</span>(routes,<span class="tok-number">0</span>,<span class="tok-number">1</span>,rose)?);
+        <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> [<span class="tok-number">2</span>,<span class="tok-number">6</span>] { <a class="code-ref" href="../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(letters,<span class="tok-method">mark</span>(routes,<span class="tok-number">0</span>,routes[<span class="tok-number">0</span>].points[i*<span class="tok-number">9</span>])?); }
+        <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> [<span class="tok-number">2</span>,<span class="tok-number">4</span>,<span class="tok-number">6</span>] { <a class="code-ref" href="../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(letters,<span class="tok-method">mark</span>(routes,<span class="tok-number">1</span>,routes[<span class="tok-number">1</span>].points[i*<span class="tok-number">9</span>])?); }
+    } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> level == <span class="tok-number">1</span> {
+        name = <span class="tok-string">&quot;CORAL COAST&quot;</span>;
+        gold = <span class="tok-number">14.0</span>;
+        <span class="tok-keyword">let</span> a = <span class="tok-method">xy</span>(<span class="tok-number">193.0</span>,<span class="tok-number">184.0</span>);
+        <span class="tok-keyword">let</span> b = <span class="tok-method">xy</span>(<span class="tok-number">351.0</span>,<span class="tok-number">142.0</span>);
+        <a class="code-ref" href="../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(routes,<span class="tok-method">loop_path</span>([<span class="tok-method">xy</span>(<span class="tok-number">39.0</span>,<span class="tok-number">147.0</span>),<span class="tok-method">xy</span>(<span class="tok-number">79.0</span>,<span class="tok-number">83.0</span>),<span class="tok-method">xy</span>(<span class="tok-number">154.0</span>,<span class="tok-number">102.0</span>),a,
+            <span class="tok-method">xy</span>(<span class="tok-number">145.0</span>,<span class="tok-number">242.0</span>),<span class="tok-method">xy</span>(<span class="tok-number">76.0</span>,<span class="tok-number">228.0</span>)])?);
+        <a class="code-ref" href="../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(routes,<span class="tok-method">loop_path</span>([a,<span class="tok-method">xy</span>(<span class="tok-number">243.0</span>,<span class="tok-number">245.0</span>),<span class="tok-method">xy</span>(<span class="tok-number">324.0</span>,<span class="tok-number">220.0</span>),b,
+            <span class="tok-method">xy</span>(<span class="tok-number">290.0</span>,<span class="tok-number">81.0</span>),<span class="tok-method">xy</span>(<span class="tok-number">227.0</span>,<span class="tok-number">107.0</span>)])?);
+        <a class="code-ref" href="../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(routes,<span class="tok-method">loop_path</span>([b,<span class="tok-method">xy</span>(<span class="tok-number">417.0</span>,<span class="tok-number">87.0</span>),<span class="tok-method">xy</span>(<span class="tok-number">491.0</span>,<span class="tok-number">111.0</span>),<span class="tok-method">xy</span>(<span class="tok-number">491.0</span>,<span class="tok-number">211.0</span>),
+            <span class="tok-method">xy</span>(<span class="tok-number">434.0</span>,<span class="tok-number">248.0</span>),<span class="tok-method">xy</span>(<span class="tok-number">371.0</span>,<span class="tok-number">211.0</span>)])?);
+        <a class="code-ref" href="../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(gates,<span class="tok-method">junction</span>(routes,<span class="tok-number">0</span>,<span class="tok-number">1</span>,a)?);
+        <a class="code-ref" href="../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(gates,<span class="tok-method">junction</span>(routes,<span class="tok-number">1</span>,<span class="tok-number">2</span>,b)?);
+        <span class="tok-keyword">for</span> lane <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">3</span> {
+            <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> [<span class="tok-number">1</span>,<span class="tok-number">4</span>] { <a class="code-ref" href="../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(letters,<span class="tok-method">mark</span>(routes,lane,routes[lane].points[i*<span class="tok-number">9</span>])?); }
+        }
+    } <span class="tok-keyword">else</span> {
+        name = <span class="tok-string">&quot;MOON ORCHARD&quot;</span>;
+        gold = <span class="tok-number">15.0</span>;
+        <span class="tok-keyword">let</span> a = <span class="tok-method">xy</span>(<span class="tok-number">183.0</span>,<span class="tok-number">166.0</span>);
+        <span class="tok-keyword">let</span> b = <span class="tok-method">xy</span>(<span class="tok-number">361.0</span>,<span class="tok-number">166.0</span>);
+        <span class="tok-keyword">let</span> c = <span class="tok-method">xy</span>(<span class="tok-number">272.0</span>,<span class="tok-number">166.0</span>);
+        <a class="code-ref" href="../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(routes,<span class="tok-method">loop_path</span>([<span class="tok-method">xy</span>(<span class="tok-number">38.0</span>,<span class="tok-number">167.0</span>),<span class="tok-method">xy</span>(<span class="tok-number">68.0</span>,<span class="tok-number">104.0</span>),<span class="tok-method">xy</span>(<span class="tok-number">132.0</span>,<span class="tok-number">95.0</span>),a,
+            <span class="tok-method">xy</span>(<span class="tok-number">136.0</span>,<span class="tok-number">234.0</span>),<span class="tok-method">xy</span>(<span class="tok-number">66.0</span>,<span class="tok-number">231.0</span>)])?);
+        <a class="code-ref" href="../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(routes,<span class="tok-method">loop_path</span>([a,c,b,<span class="tok-method">xy</span>(<span class="tok-number">328.0</span>,<span class="tok-number">95.0</span>),<span class="tok-method">xy</span>(<span class="tok-number">263.0</span>,<span class="tok-number">73.0</span>),<span class="tok-method">xy</span>(<span class="tok-number">202.0</span>,<span class="tok-number">102.0</span>)])?);
+        <a class="code-ref" href="../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(routes,<span class="tok-method">loop_path</span>([b,<span class="tok-method">xy</span>(<span class="tok-number">401.0</span>,<span class="tok-number">98.0</span>),<span class="tok-method">xy</span>(<span class="tok-number">475.0</span>,<span class="tok-number">107.0</span>),<span class="tok-method">xy</span>(<span class="tok-number">504.0</span>,<span class="tok-number">168.0</span>),
+            <span class="tok-method">xy</span>(<span class="tok-number">469.0</span>,<span class="tok-number">234.0</span>),<span class="tok-method">xy</span>(<span class="tok-number">400.0</span>,<span class="tok-number">232.0</span>)])?);
+        <a class="code-ref" href="../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(routes,<span class="tok-method">loop_path</span>([c,<span class="tok-method">xy</span>(<span class="tok-number">219.0</span>,<span class="tok-number">210.0</span>),<span class="tok-method">xy</span>(<span class="tok-number">245.0</span>,<span class="tok-number">256.0</span>),
+            <span class="tok-method">xy</span>(<span class="tok-number">310.0</span>,<span class="tok-number">247.0</span>),<span class="tok-method">xy</span>(<span class="tok-number">321.0</span>,<span class="tok-number">202.0</span>)])?);
+        <a class="code-ref" href="../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(gates,<span class="tok-method">junction</span>(routes,<span class="tok-number">0</span>,<span class="tok-number">1</span>,a)?);
+        <a class="code-ref" href="../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(gates,<span class="tok-method">junction</span>(routes,<span class="tok-number">1</span>,<span class="tok-number">2</span>,b)?);
+        <a class="code-ref" href="../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(gates,<span class="tok-method">junction</span>(routes,<span class="tok-number">1</span>,<span class="tok-number">3</span>,c)?);
+        <span class="tok-keyword">for</span> (lane,i) <span class="tok-keyword">in</span> [(<span class="tok-number">0</span>,<span class="tok-number">1</span>),(<span class="tok-number">0</span>,<span class="tok-number">4</span>),(<span class="tok-number">1</span>,<span class="tok-number">4</span>),(<span class="tok-number">2</span>,<span class="tok-number">1</span>),(<span class="tok-number">2</span>,<span class="tok-number">3</span>),(<span class="tok-number">2</span>,<span class="tok-number">5</span>),(<span class="tok-number">3</span>,<span class="tok-number">2</span>),(<span class="tok-number">3</span>,<span class="tok-number">4</span>)] {
+            <a class="code-ref" href="../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(letters,<span class="tok-method">mark</span>(routes,lane,routes[lane].points[i*<span class="tok-number">9</span>])?);
+        }
+    }
+    <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(<span class="tok-type">Garden</span>(routes,gates,letters,name,<span class="tok-number">96.0</span>+math.<a class="code-ref" href="../../../module-math.html#math.from_int" title="Convert an unsigned integer to f32."><span class="tok-method">from_int</span></a>(level)*<span class="tok-number">15.0</span>,gold))
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">begin</span>(<span class="tok-type">int</span> level, <span class="tok-type">int</span> medals) -&gt; <span class="tok-type">Flight</span> {
+    <span class="tok-type">Flight</span>(level,<span class="tok-number">0</span>,<span class="tok-number">0.0</span>,<span class="tok-number">0</span>,<span class="tok-number">0</span>,<span class="tok-number">0</span>,<span class="tok-number">false</span>,<span class="tok-number">false</span>,<span class="tok-number">false</span>,<span class="tok-number">0.0</span>,<span class="tok-number">0.0</span>,<span class="tok-number">0.0</span>,<span class="tok-method">xy</span>(<span class="tok-number">0.0</span>,<span class="tok-number">0.0</span>),<span class="tok-number">0.0</span>,medals,<span class="tok-number">0</span>,<span class="tok-number">0.0</span>,<span class="tok-number">100.0</span>)
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">won</span>(<span class="tok-type">Garden</span> g, <span class="tok-type">Flight</span> s) -&gt; <span class="tok-type">bool</span> { s.count == <a class="code-ref" href="../../../module-core.html#list_len" title="Count the elements of a list in constant time."><span class="tok-method">list_len</span></a>(g.letters) }
+
+<span class="tok-keyword">fn</span> <span class="tok-method">forward</span>(<span class="tok-type">f32</span> at, <span class="tok-type">f32</span> goal, <span class="tok-type">f32</span> length) -&gt; <span class="tok-type">f32</span> {
+    <span class="tok-keyword">if</span> goal &gt; at { goal-at } <span class="tok-keyword">else</span> { (length-at)+goal }
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">next_turn</span>(<span class="tok-type">Garden</span> g, <span class="tok-type">Flight</span> s) -&gt; <span class="tok-type">Turn</span> {
+    <span class="tok-keyword">let</span> span = g.routes[s.lane].length;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> next = <span class="tok-type">Turn</span>(<span class="tok-number">0</span>,span+<span class="tok-number">1.0</span>,g.gates[<span class="tok-number">0</span>].a);
+    <span class="tok-keyword">for</span> i,pair <span class="tok-keyword">in</span> g.gates {
+        <span class="tok-keyword">if</span> pair.a.lane != s.lane &amp;&amp; pair.b.lane != s.lane { <span class="tok-keyword">continue</span>; }
+        <span class="tok-keyword">let</span> (here,other) = <span class="tok-keyword">if</span> pair.a.lane == s.lane { (pair.a,pair.b) } <span class="tok-keyword">else</span> { (pair.b,pair.a) };
+        <span class="tok-keyword">let</span> dist = <span class="tok-method">forward</span>(s.at,here.at,span);
+        <span class="tok-keyword">if</span> dist &lt; next.ahead { next = <span class="tok-type">Turn</span>(i,dist,other); }
+    }
+    next
+}
+
+<span class="tok-comment">// Advance exactly to each junction before changing lanes. Spend the</span>
+<span class="tok-comment">// remainder of the frame on the new path. Include each letter once,</span>
+<span class="tok-comment">// even if it falls between two samples or across the end of a loop.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">fly</span>(<span class="tok-type">Garden</span> g, <span class="tok-keyword">mut</span> <span class="tok-type">Flight</span> s, <span class="tok-type">f32</span> seconds) -&gt; <span class="tok-type">Flight</span> {
+    <span class="tok-keyword">if</span> s.paused || <span class="tok-method">won</span>(g,s) { <span class="tok-keyword">return</span> s; }
+    <span class="tok-keyword">let</span> dt = <a class="code-ref" href="../../../module-core.html#clamp" title="Restrict a single-precision number to the inclusive interval between lower and upper."><span class="tok-method">clamp</span></a>(seconds,<span class="tok-number">0.0</span>,<span class="tok-number">0.1</span>);
+    s.clock = math.<a class="code-ref" href="../../../module-math.html#math.rem_euclid" title="Compute a nonnegative floating-point remainder for finite inputs and a nonzero divisor."><span class="tok-method">rem_euclid</span></a>(s.clock+dt,<span class="tok-number">120.0</span>);
+    <span class="tok-keyword">if</span> !s.begun { <span class="tok-keyword">return</span> s; }
+    s.flash = math.<a class="code-ref" href="../../../module-math.html#math.max" title="Select the larger of two f32 values."><span class="tok-method">max</span></a>(<span class="tok-number">0.0</span>,s.flash-dt);
+    s.crossed = math.<a class="code-ref" href="../../../module-math.html#math.max" title="Select the larger of two f32 values." tabindex="-1"><span class="tok-method">max</span></a>(<span class="tok-number">0.0</span>,s.crossed-dt);
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> left = dt*g.speed;
+    <span class="tok-keyword">while</span> left &gt; <span class="tok-number">0.0</span> {
+        <span class="tok-keyword">let</span> span = g.routes[s.lane].length;
+        <span class="tok-keyword">let</span> turn = <span class="tok-method">next_turn</span>(g,s);
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> step = math.<a class="code-ref" href="../../../module-math.html#math.min" title="Select the smaller of two f32 values."><span class="tok-method">min</span></a>(left,turn.ahead);
+        <span class="tok-keyword">for</span> i,letter <span class="tok-keyword">in</span> g.letters {
+            <span class="tok-keyword">let</span> bit = <span class="tok-number">1</span> &lt;&lt; i;
+            <span class="tok-keyword">if</span> letter.lane != s.lane || (s.bag &amp; bit) != <span class="tok-number">0</span> { <span class="tok-keyword">continue</span>; }
+            <span class="tok-keyword">let</span> gap = <span class="tok-method">forward</span>(s.at,letter.at,span);
+            <span class="tok-keyword">if</span> gap &lt;= step {
+                s.bag |= bit;
+                s.count += <span class="tok-number">1</span>;
+                s.sparkle = letter.point;
+                s.flash = <span class="tok-number">0.52</span>;
+                <span class="tok-keyword">if</span> <span class="tok-method">won</span>(g,s) { step = gap; }
+            }
+        }
+        s.after_turn = math.<a class="code-ref" href="../../../module-math.html#math.min" title="Select the smaller of two f32 values." tabindex="-1"><span class="tok-method">min</span></a>(<span class="tok-number">100.0</span>,s.after_turn+step);
+        s.elapsed = math.<a class="code-ref" href="../../../module-math.html#math.min" title="Select the smaller of two f32 values." tabindex="-1"><span class="tok-method">min</span></a>(<span class="tok-number">999.9</span>,s.elapsed+step/g.speed);
+        s.at = math.<a class="code-ref" href="../../../module-math.html#math.rem_euclid" title="Compute a nonnegative floating-point remainder for finite inputs and a nonzero divisor." tabindex="-1"><span class="tok-method">rem_euclid</span></a>(s.at+step,span);
+        <span class="tok-keyword">if</span> <span class="tok-method">won</span>(g,s) {
+            s.armed = <span class="tok-number">false</span>;
+            <span class="tok-keyword">if</span> s.elapsed &lt;= g.gold { s.medals += <span class="tok-number">1</span>; }
+            <span class="tok-keyword">return</span> s;
+        }
+        <span class="tok-keyword">if</span> step == turn.ahead {
+            <span class="tok-keyword">let</span> pair = g.gates[turn.gate];
+            <span class="tok-keyword">let</span> here = <span class="tok-keyword">if</span> pair.a.lane == s.lane { pair.a } <span class="tok-keyword">else</span> { pair.b };
+            <span class="tok-keyword">let</span> to = <span class="tok-keyword">if</span> s.armed { turn.target } <span class="tok-keyword">else</span> { here };
+            <span class="tok-keyword">if</span> s.armed {
+                s.from_lane = here.lane;
+                s.from_at = here.at;
+                s.after_turn = <span class="tok-number">0.0</span>;
+                s.changes += <span class="tok-number">1</span>;
+                s.crossed = <span class="tok-number">0.45</span>;
+                s.armed = <span class="tok-number">false</span>;
+            }
+            s.lane = to.lane;
+            s.at = to.at;
+        }
+        left -= step;
+    }
+    s
+}
+
+
+<span class="tok-comment">// An action starts a map, arms or cancels the next turn, resumes a</span>
+<span class="tok-comment">// paused flight or advances to the next map after all deliveries.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">act</span>(<span class="tok-type">Garden</span> g, <span class="tok-keyword">mut</span> <span class="tok-type">Flight</span> s) -&gt; <span class="tok-type">Flight</span> {
+    <span class="tok-keyword">if</span> <span class="tok-method">won</span>(g,s) {
+        <span class="tok-keyword">if</span> s.level == <span class="tok-number">2</span> { <span class="tok-keyword">return</span> <span class="tok-method">begin</span>(<span class="tok-number">0</span>,<span class="tok-number">0</span>); }
+        <span class="tok-keyword">return</span> <span class="tok-method">begin</span>(s.level+<span class="tok-number">1</span>,s.medals);
+    }
+    <span class="tok-keyword">if</span> s.paused { s.paused = <span class="tok-number">false</span>; }
+    <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> !s.begun { s.begun = <span class="tok-number">true</span>; }
+    <span class="tok-keyword">else</span> { s.armed = !s.armed; }
+    s
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">retry</span>(<span class="tok-type">Garden</span> g, <span class="tok-type">Flight</span> s) -&gt; <span class="tok-type">Flight</span> {
+    <span class="tok-keyword">let</span> scored = <span class="tok-method">won</span>(g,s) &amp;&amp; s.elapsed &lt;= g.gold;
+    <span class="tok-method">begin</span>(s.level,<span class="tok-keyword">if</span> scored { s.medals-<span class="tok-number">1</span> } <span class="tok-keyword">else</span> { s.medals })
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">controls</span>(<span class="tok-type">Garden</span> g, <span class="tok-keyword">mut</span> <span class="tok-type">Flight</span> s, <span class="tok-type">bool</span> click, <span class="tok-type">f32</span> x, <span class="tok-type">f32</span> y,
+    <span class="tok-type">bool</span> run, <span class="tok-type">bool</span> pause, <span class="tok-type">bool</span> reset, <span class="tok-type">f32</span> dt) -&gt; <span class="tok-type">Flight</span> {
+    <span class="tok-keyword">let</span> bar = click &amp;&amp; y &gt;= <span class="tok-number">300.0</span> &amp;&amp; y &lt; <span class="tok-number">336.0</span>;
+    <span class="tok-keyword">if</span> reset || bar &amp;&amp; s.begun &amp;&amp; x &gt;= <span class="tok-number">469.0</span> { <span class="tok-keyword">return</span> <span class="tok-method">retry</span>(g,s); }
+    <span class="tok-keyword">if</span> (pause || bar &amp;&amp; x &gt;= <span class="tok-number">396.0</span>) &amp;&amp; s.begun &amp;&amp; !<span class="tok-method">won</span>(g,s) {
+        s.paused = !s.paused;
+        <span class="tok-keyword">return</span> s;
+    }
+    <span class="tok-keyword">if</span> click || run { s = <span class="tok-method">act</span>(g,s); }
+    <span class="tok-method">fly</span>(g,s,dt)
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">update</span>(<span class="tok-type">Garden</span> g, <span class="tok-type">Flight</span> s, lantern.<span class="tok-type">Input</span> e) -&gt; <span class="tok-type">Flight</span> {
+    <span class="tok-keyword">let</span> run = lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.pressed" title="Detect a key press on the current update."><span class="tok-method">pressed</span></a>(e,<span class="tok-string">&quot;Space&quot;</span>) || lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.pressed" title="Detect a key press on the current update." tabindex="-1"><span class="tok-method">pressed</span></a>(e,<span class="tok-string">&quot;Return&quot;</span>);
+    <span class="tok-method">controls</span>(g,s,e.clicked,e.click_x,e.click_y,run,
+        lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.pressed" title="Detect a key press on the current update." tabindex="-1"><span class="tok-method">pressed</span></a>(e,<span class="tok-string">&quot;P&quot;</span>),lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.pressed" title="Detect a key press on the current update." tabindex="-1"><span class="tok-method">pressed</span></a>(e,<span class="tok-string">&quot;R&quot;</span>),e.dt)
+}
+
+<span class="tok-keyword">copy</span> <span class="tok-keyword">struct</span> <span class="tok-type">Light</span>(<span class="tok-type">int</span> sky, <span class="tok-type">int</span> haze, <span class="tok-type">int</span> cloud, <span class="tok-type">int</span> shadow, <span class="tok-type">int</span> distant, <span class="tok-type">int</span> slope,
+    <span class="tok-type">int</span> soft, <span class="tok-type">int</span> field, <span class="tok-type">int</span> leaf, <span class="tok-type">int</span> dark, <span class="tok-type">int</span> bloom);
+
+<span class="tok-keyword">fn</span> <span class="tok-method">hour</span>(<span class="tok-type">int</span> level) -&gt; <span class="tok-type">Light</span> {
+    <span class="tok-keyword">if</span> level == <span class="tok-number">0</span> {
+        <span class="tok-keyword">return</span> <span class="tok-type">Light</span>(<span class="tok-number">0x5bc5da</span>,<span class="tok-number">0xfff0bf</span>,<span class="tok-number">0xfffbdf</span>,<span class="tok-number">0xbde6d7</span>,<span class="tok-number">0x99cdc2</span>,<span class="tok-number">0x75b69d</span>,
+            <span class="tok-number">0x9ccf85</span>,<span class="tok-number">0x57a876</span>,<span class="tok-number">0x177563</span>,<span class="tok-number">0x105056</span>,<span class="tok-number">0xff8969</span>);
+    }
+    <span class="tok-keyword">if</span> level == <span class="tok-number">1</span> {
+        <span class="tok-keyword">return</span> <span class="tok-type">Light</span>(<span class="tok-number">0xde8191</span>,<span class="tok-number">0xffefac</span>,<span class="tok-number">0xffdfa9</span>,<span class="tok-number">0xf8ae88</span>,<span class="tok-number">0xde9986</span>,<span class="tok-number">0xac6f83</span>,
+            <span class="tok-number">0xdb8781</span>,<span class="tok-number">0xa45875</span>,<span class="tok-number">0x753e6d</span>,<span class="tok-number">0x352f5a</span>,<span class="tok-number">0xffbe75</span>);
+    }
+    <span class="tok-type">Light</span>(<span class="tok-number">0x202d62</span>,<span class="tok-number">0x9978b6</span>,<span class="tok-number">0x8b7abb</span>,<span class="tok-number">0x695fa2</span>,<span class="tok-number">0x65559d</span>,<span class="tok-number">0x524791</span>,
+        <span class="tok-number">0x6274a3</span>,<span class="tok-number">0x394975</span>,<span class="tok-number">0x164267</span>,<span class="tok-number">0x182340</span>,<span class="tok-number">0x73efcf</span>)
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">wind</span>(lantern.<span class="tok-type">Frame</span> p, <span class="tok-type">Light</span> h, <span class="tok-type">f32</span> x, <span class="tok-type">f32</span> y, <span class="tok-type">f32</span> r) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.circle" title="Draw a filled circle around a floating-point center."><span class="tok-method">circle</span></a>(p,x-r,y+<span class="tok-number">3.0</span>,r*<span class="tok-number">0.64</span>,h.shadow)?;
+    lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.circle" title="Draw a filled circle around a floating-point center." tabindex="-1"><span class="tok-method">circle</span></a>(p,x,y,r,h.shadow)?;
+    lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.circle" title="Draw a filled circle around a floating-point center." tabindex="-1"><span class="tok-method">circle</span></a>(p,x+r,y+<span class="tok-number">4.0</span>,r*<span class="tok-number">0.56</span>,h.shadow)?;
+    lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.circle" title="Draw a filled circle around a floating-point center." tabindex="-1"><span class="tok-method">circle</span></a>(p,x-r-<span class="tok-number">2.0</span>,y,r*<span class="tok-number">0.64</span>,h.cloud)?;
+    lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.circle" title="Draw a filled circle around a floating-point center." tabindex="-1"><span class="tok-method">circle</span></a>(p,x-<span class="tok-number">2.0</span>,y-<span class="tok-number">3.0</span>,r,h.cloud)?;
+    lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.circle" title="Draw a filled circle around a floating-point center." tabindex="-1"><span class="tok-method">circle</span></a>(p,x+r-<span class="tok-number">2.0</span>,y+<span class="tok-number">1.0</span>,r*<span class="tok-number">0.56</span>,h.cloud)?;
+    <span class="tok-keyword">let</span> w = math.<a class="code-ref" href="../../../module-math.html#math.saturating_int" title="Convert f32 to unsigned int by truncating toward zero and clamping to the range."><span class="tok-method">saturating_int</span></a>(r*<span class="tok-number">2.0</span>);
+    lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.rounded_rect" title="Fill a rectangle with rounded corners."><span class="tok-method">rounded_rect</span></a>(p,x-r*<span class="tok-number">2.0</span>,y+<span class="tok-number">4.0</span>,w*<span class="tok-number">2</span>,<span class="tok-number">5</span>,<span class="tok-number">2</span>,h.cloud)?;
+    lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.rect" title="Fill an axis-aligned rectangle from its upper-left corner."><span class="tok-method">rect</span></a>(p,x-r*<span class="tok-number">1.2</span>,y+<span class="tok-number">12.0</span>,w,<span class="tok-number">2</span>,h.cloud)
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">hill</span>(lantern.<span class="tok-type">Frame</span> p, <span class="tok-type">f32</span> x, <span class="tok-type">f32</span> y, <span class="tok-type">f32</span> w, <span class="tok-type">int</span> shade, <span class="tok-type">int</span> light) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> top = <span class="tok-method">xy</span>(x,y);
+    lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.triangle" title="Fill the area between three lantern.Vec2 vertices."><span class="tok-method">triangle</span></a>(p,<span class="tok-method">xy</span>(x-w,<span class="tok-number">290.0</span>),top,<span class="tok-method">xy</span>(x+w,<span class="tok-number">290.0</span>),shade)?;
+    lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.triangle" title="Fill the area between three lantern.Vec2 vertices." tabindex="-1"><span class="tok-method">triangle</span></a>(p,<span class="tok-method">xy</span>(x-w,<span class="tok-number">290.0</span>),top,<span class="tok-method">xy</span>(x-w*<span class="tok-number">0.25</span>,<span class="tok-number">290.0</span>),light)
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">cottage</span>(lantern.<span class="tok-type">Frame</span> p, <span class="tok-type">f32</span> x, <span class="tok-type">f32</span> y, <span class="tok-type">int</span> roof, <span class="tok-type">int</span> shade) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.rect" title="Fill an axis-aligned rectangle from its upper-left corner." tabindex="-1"><span class="tok-method">rect</span></a>(p,x-<span class="tok-number">9.0</span>,y,<span class="tok-number">19</span>,<span class="tok-number">12</span>,<span class="tok-number">0xffe3ae</span>)?;
+    lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.rect" title="Fill an axis-aligned rectangle from its upper-left corner." tabindex="-1"><span class="tok-method">rect</span></a>(p,x+<span class="tok-number">1.0</span>,y,<span class="tok-number">9</span>,<span class="tok-number">12</span>,<span class="tok-number">0xdd9878</span>)?;
+    lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.rect" title="Fill an axis-aligned rectangle from its upper-left corner." tabindex="-1"><span class="tok-method">rect</span></a>(p,x+<span class="tok-number">4.0</span>,y-<span class="tok-number">8.0</span>,<span class="tok-number">3</span>,<span class="tok-number">10</span>,shade)?;
+    lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.triangle" title="Fill the area between three lantern.Vec2 vertices." tabindex="-1"><span class="tok-method">triangle</span></a>(p,<span class="tok-method">xy</span>(x-<span class="tok-number">13.0</span>,y),<span class="tok-method">xy</span>(x-<span class="tok-number">2.0</span>,y-<span class="tok-number">11.0</span>),<span class="tok-method">xy</span>(x+<span class="tok-number">12.0</span>,y),roof)?;
+    lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.rect" title="Fill an axis-aligned rectangle from its upper-left corner." tabindex="-1"><span class="tok-method">rect</span></a>(p,x-<span class="tok-number">12.0</span>,y,<span class="tok-number">25</span>,<span class="tok-number">2</span>,shade)?;
+    lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.rect" title="Fill an axis-aligned rectangle from its upper-left corner." tabindex="-1"><span class="tok-method">rect</span></a>(p,x-<span class="tok-number">6.0</span>,y+<span class="tok-number">5.0</span>,<span class="tok-number">4</span>,<span class="tok-number">7</span>,shade)?;
+    lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.rect" title="Fill an axis-aligned rectangle from its upper-left corner." tabindex="-1"><span class="tok-method">rect</span></a>(p,x+<span class="tok-number">3.0</span>,y+<span class="tok-number">4.0</span>,<span class="tok-number">4</span>,<span class="tok-number">4</span>,shade)?;
+    lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.rect" title="Fill an axis-aligned rectangle from its upper-left corner." tabindex="-1"><span class="tok-method">rect</span></a>(p,x+<span class="tok-number">4.0</span>,y+<span class="tok-number">5.0</span>,<span class="tok-number">2</span>,<span class="tok-number">2</span>,<span class="tok-type">HONEY</span>)
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">daisy</span>(lantern.<span class="tok-type">Frame</span> p, <span class="tok-type">f32</span> x, <span class="tok-type">f32</span> y, <span class="tok-type">f32</span> r, <span class="tok-type">int</span> petals, <span class="tok-type">int</span> center) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.circle" title="Draw a filled circle around a floating-point center." tabindex="-1"><span class="tok-method">circle</span></a>(p,x+r,y,r*<span class="tok-number">0.8</span>,petals)?;
+    lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.circle" title="Draw a filled circle around a floating-point center." tabindex="-1"><span class="tok-method">circle</span></a>(p,x-r,y,r*<span class="tok-number">0.8</span>,petals)?;
+    lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.circle" title="Draw a filled circle around a floating-point center." tabindex="-1"><span class="tok-method">circle</span></a>(p,x,y+r,r*<span class="tok-number">0.8</span>,petals)?;
+    lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.circle" title="Draw a filled circle around a floating-point center." tabindex="-1"><span class="tok-method">circle</span></a>(p,x,y-r,r*<span class="tok-number">0.8</span>,petals)?;
+    lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.circle" title="Draw a filled circle around a floating-point center." tabindex="-1"><span class="tok-method">circle</span></a>(p,x,y,r*<span class="tok-number">0.76</span>,center)
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">meadow</span>(lantern.<span class="tok-type">Frame</span> p, <span class="tok-type">int</span> level, <span class="tok-type">Light</span> h) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.gradient" title="Fill a rectangle with vertically interpolated RGB colors from top to bottom."><span class="tok-method">gradient</span></a>(p,<span class="tok-number">0.0</span>,<span class="tok-number">0.0</span>,<span class="tok-type">WIDTH</span>,<span class="tok-number">235</span>,h.sky,h.haze)?;
+    <span class="tok-keyword">let</span> sun = <span class="tok-keyword">if</span> level == <span class="tok-number">1</span> { <span class="tok-number">265.0</span> } <span class="tok-keyword">else</span> { <span class="tok-number">454.0</span> };
+    <span class="tok-keyword">let</span> high = <span class="tok-keyword">if</span> level == <span class="tok-number">1</span> { <span class="tok-number">169.0</span> } <span class="tok-keyword">else</span> { <span class="tok-number">78.0</span> };
+    <span class="tok-keyword">if</span> level == <span class="tok-number">2</span> {
+        <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">145</span> {
+            <span class="tok-keyword">let</span> x = math.<a class="code-ref" href="../../../module-math.html#math.from_int" title="Convert an unsigned integer to f32." tabindex="-1"><span class="tok-method">from_int</span></a>(i*<span class="tok-number">137</span>%<span class="tok-type">WIDTH</span>);
+            <span class="tok-keyword">let</span> y = math.<a class="code-ref" href="../../../module-math.html#math.from_int" title="Convert an unsigned integer to f32." tabindex="-1"><span class="tok-method">from_int</span></a>(<span class="tok-number">32</span>+i*<span class="tok-number">31</span>%<span class="tok-number">158</span>);
+            lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.circle" title="Draw a filled circle around a floating-point center." tabindex="-1"><span class="tok-method">circle</span></a>(p,x,y,<span class="tok-keyword">if</span> i%<span class="tok-number">6</span> == <span class="tok-number">0</span> { <span class="tok-number">1.0</span> } <span class="tok-keyword">else</span> { <span class="tok-number">0.6</span> },<span class="tok-keyword">if</span> i%<span class="tok-number">5</span> == <span class="tok-number">2</span> { <span class="tok-type">MILK</span> } <span class="tok-keyword">else</span> { h.cloud })?;
+        }
+    }
+    lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.circle" title="Draw a filled circle around a floating-point center." tabindex="-1"><span class="tok-method">circle</span></a>(p,sun,high,<span class="tok-number">32.0</span>,<span class="tok-keyword">if</span> level == <span class="tok-number">2</span> { <span class="tok-number">0x8992c5</span> } <span class="tok-keyword">else</span> { <span class="tok-number">0xffd784</span> })?;
+    lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.circle" title="Draw a filled circle around a floating-point center." tabindex="-1"><span class="tok-method">circle</span></a>(p,sun,high,<span class="tok-number">28.0</span>,<span class="tok-keyword">if</span> level == <span class="tok-number">2</span> { <span class="tok-number">0xc2f3fc</span> } <span class="tok-keyword">else</span> { <span class="tok-number">0xfff0af</span> })?;
+    lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.circle" title="Draw a filled circle around a floating-point center." tabindex="-1"><span class="tok-method">circle</span></a>(p,sun,high,<span class="tok-number">23.0</span>,<span class="tok-type">MILK</span>)?;
+    <span class="tok-keyword">if</span> level == <span class="tok-number">2</span> {
+        lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.circle" title="Draw a filled circle around a floating-point center." tabindex="-1"><span class="tok-method">circle</span></a>(p,sun+<span class="tok-number">9.0</span>,high-<span class="tok-number">12.0</span>,<span class="tok-number">24.0</span>,<span class="tok-number">0x52609a</span>)?;
+    }
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">6</span> {
+        <span class="tok-keyword">let</span> x = math.<a class="code-ref" href="../../../module-math.html#math.from_int" title="Convert an unsigned integer to f32." tabindex="-1"><span class="tok-method">from_int</span></a>((i*<span class="tok-number">109</span>+<span class="tok-number">17</span>)%<span class="tok-type">WIDTH</span>);
+        <span class="tok-keyword">let</span> y = math.<a class="code-ref" href="../../../module-math.html#math.from_int" title="Convert an unsigned integer to f32." tabindex="-1"><span class="tok-method">from_int</span></a>(<span class="tok-number">62</span>+(i*<span class="tok-number">53</span>+level*<span class="tok-number">19</span>)%<span class="tok-number">85</span>);
+        <span class="tok-method">wind</span>(p,h,x,y,math.<a class="code-ref" href="../../../module-math.html#math.from_int" title="Convert an unsigned integer to f32." tabindex="-1"><span class="tok-method">from_int</span></a>(<span class="tok-number">10</span>+(i*<span class="tok-number">7</span>)%<span class="tok-number">16</span>))?;
+    }
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">11</span> {
+        <span class="tok-keyword">let</span> y = math.<a class="code-ref" href="../../../module-math.html#math.from_int" title="Convert an unsigned integer to f32." tabindex="-1"><span class="tok-method">from_int</span></a>(<span class="tok-number">148</span>+(i*<span class="tok-number">53</span>+<span class="tok-number">29</span>)%<span class="tok-number">60</span>);
+        <span class="tok-keyword">let</span> x = math.<a class="code-ref" href="../../../module-math.html#math.from_int" title="Convert an unsigned integer to f32." tabindex="-1"><span class="tok-method">from_int</span></a>(i*<span class="tok-number">57</span>)-<span class="tok-number">12.0</span>;
+        <span class="tok-method">hill</span>(p,x,y,<span class="tok-number">131.0</span>,h.distant,h.shadow)?;
+    }
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">9</span> {
+        <span class="tok-keyword">let</span> x = math.<a class="code-ref" href="../../../module-math.html#math.from_int" title="Convert an unsigned integer to f32." tabindex="-1"><span class="tok-method">from_int</span></a>(i*<span class="tok-number">72</span>);
+        <span class="tok-keyword">let</span> r = math.<a class="code-ref" href="../../../module-math.html#math.from_int" title="Convert an unsigned integer to f32." tabindex="-1"><span class="tok-method">from_int</span></a>(<span class="tok-number">70</span>+i*<span class="tok-number">19</span>%<span class="tok-number">39</span>);
+        lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.circle" title="Draw a filled circle around a floating-point center." tabindex="-1"><span class="tok-method">circle</span></a>(p,x,<span class="tok-number">288.0</span>,r,h.slope)?;
+        lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.circle" title="Draw a filled circle around a floating-point center." tabindex="-1"><span class="tok-method">circle</span></a>(p,x+<span class="tok-number">39.0</span>,<span class="tok-number">307.0</span>,r,h.soft)?;
+    }
+    <span class="tok-keyword">if</span> level == <span class="tok-number">1</span> {
+        lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.gradient" title="Fill a rectangle with vertically interpolated RGB colors from top to bottom." tabindex="-1"><span class="tok-method">gradient</span></a>(p,<span class="tok-number">0.0</span>,<span class="tok-number">223.0</span>,<span class="tok-type">WIDTH</span>,<span class="tok-number">80</span>,<span class="tok-number">0xffb485</span>,<span class="tok-number">0xda7790</span>)?;
+        <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">80</span> {
+            <span class="tok-keyword">let</span> x = math.<a class="code-ref" href="../../../module-math.html#math.from_int" title="Convert an unsigned integer to f32." tabindex="-1"><span class="tok-method">from_int</span></a>((i*<span class="tok-number">173</span>+<span class="tok-number">2</span>)%<span class="tok-type">WIDTH</span>);
+            <span class="tok-keyword">let</span> y = math.<a class="code-ref" href="../../../module-math.html#math.from_int" title="Convert an unsigned integer to f32." tabindex="-1"><span class="tok-method">from_int</span></a>(<span class="tok-number">226</span>+(i*<span class="tok-number">7</span>)%<span class="tok-number">54</span>);
+            lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.rect" title="Fill an axis-aligned rectangle from its upper-left corner." tabindex="-1"><span class="tok-method">rect</span></a>(p,x,y,<span class="tok-number">3</span>+i%<span class="tok-number">21</span>,<span class="tok-number">1</span>,<span class="tok-keyword">if</span> i%<span class="tok-number">3</span> == <span class="tok-number">0</span> { h.cloud } <span class="tok-keyword">else</span> { h.field })?;
+        }
+    }
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">5</span> {
+        <span class="tok-keyword">let</span> x = math.<a class="code-ref" href="../../../module-math.html#math.from_int" title="Convert an unsigned integer to f32." tabindex="-1"><span class="tok-method">from_int</span></a>(<span class="tok-number">198</span>+(i*<span class="tok-number">37</span>));
+        <span class="tok-keyword">let</span> y = math.<a class="code-ref" href="../../../module-math.html#math.from_int" title="Convert an unsigned integer to f32." tabindex="-1"><span class="tok-method">from_int</span></a>(<span class="tok-number">247</span>+(i*<span class="tok-number">31</span>)%<span class="tok-number">13</span>);
+        <span class="tok-method">cottage</span>(p,x,y,h.bloom,h.dark)?;
+    }
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">16</span> {
+        <span class="tok-keyword">let</span> x = math.<a class="code-ref" href="../../../module-math.html#math.from_int" title="Convert an unsigned integer to f32." tabindex="-1"><span class="tok-method">from_int</span></a>(i*<span class="tok-number">38</span>);
+        <span class="tok-keyword">let</span> y = math.<a class="code-ref" href="../../../module-math.html#math.from_int" title="Convert an unsigned integer to f32." tabindex="-1"><span class="tok-method">from_int</span></a>(<span class="tok-number">298</span>+(i*<span class="tok-number">7</span>)%<span class="tok-number">17</span>);
+        lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.circle" title="Draw a filled circle around a floating-point center." tabindex="-1"><span class="tok-method">circle</span></a>(p,x,y,math.<a class="code-ref" href="../../../module-math.html#math.from_int" title="Convert an unsigned integer to f32." tabindex="-1"><span class="tok-method">from_int</span></a>(<span class="tok-number">40</span>+i*<span class="tok-number">11</span>%<span class="tok-number">17</span>),h.field)?;
+    }
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">41</span> {
+        <span class="tok-keyword">let</span> x = math.<a class="code-ref" href="../../../module-math.html#math.from_int" title="Convert an unsigned integer to f32." tabindex="-1"><span class="tok-method">from_int</span></a>(i*<span class="tok-number">14</span>);
+        <span class="tok-keyword">let</span> y = math.<a class="code-ref" href="../../../module-math.html#math.from_int" title="Convert an unsigned integer to f32." tabindex="-1"><span class="tok-method">from_int</span></a>(<span class="tok-number">285</span>+i*<span class="tok-number">17</span>%<span class="tok-number">11</span>);
+        lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.circle" title="Draw a filled circle around a floating-point center." tabindex="-1"><span class="tok-method">circle</span></a>(p,x,y,math.<a class="code-ref" href="../../../module-math.html#math.from_int" title="Convert an unsigned integer to f32." tabindex="-1"><span class="tok-method">from_int</span></a>(<span class="tok-number">13</span>+i*<span class="tok-number">7</span>%<span class="tok-number">10</span>),h.leaf)?;
+        lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.circle" title="Draw a filled circle around a floating-point center." tabindex="-1"><span class="tok-method">circle</span></a>(p,x+<span class="tok-number">6.0</span>,y+<span class="tok-number">11.0</span>,math.<a class="code-ref" href="../../../module-math.html#math.from_int" title="Convert an unsigned integer to f32." tabindex="-1"><span class="tok-method">from_int</span></a>(<span class="tok-number">12</span>+i*<span class="tok-number">7</span>%<span class="tok-number">13</span>),h.dark)?;
+    }
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">26</span> {
+        <span class="tok-keyword">let</span> x = math.<a class="code-ref" href="../../../module-math.html#math.from_int" title="Convert an unsigned integer to f32." tabindex="-1"><span class="tok-method">from_int</span></a>(i*<span class="tok-number">23</span>);
+        <span class="tok-keyword">let</span> y = math.<a class="code-ref" href="../../../module-math.html#math.from_int" title="Convert an unsigned integer to f32." tabindex="-1"><span class="tok-method">from_int</span></a>(<span class="tok-number">265</span>+i*<span class="tok-number">13</span>%<span class="tok-number">24</span>);
+        lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.line" title="Draw a one-pixel line between the rounded endpoints."><span class="tok-method">line</span></a>(p,x+<span class="tok-number">2.0</span>,y+<span class="tok-number">16.0</span>,x,y,h.leaf)?;
+        <span class="tok-method">daisy</span>(p,x,y,math.<a class="code-ref" href="../../../module-math.html#math.from_int" title="Convert an unsigned integer to f32." tabindex="-1"><span class="tok-method">from_int</span></a>(<span class="tok-number">2</span>+i%<span class="tok-number">3</span>),<span class="tok-keyword">if</span> i%<span class="tok-number">3</span> == <span class="tok-number">0</span> { <span class="tok-type">MILK</span> } <span class="tok-keyword">else</span> { h.bloom },<span class="tok-type">HONEY</span>)?;
+    }
+    <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">ribbon</span>(<span class="tok-type">int</span> lane) -&gt; <span class="tok-type">int</span> { [<span class="tok-number">0x28cfbf</span>,<span class="tok-number">0xff8b65</span>,<span class="tok-number">0x84bdff</span>,<span class="tok-number">0xc790ff</span>][lane] }
+
+<span class="tok-keyword">fn</span> <span class="tok-method">arrow</span>(lantern.<span class="tok-type">Frame</span> p, lantern.<span class="tok-type">RouteSample</span> pose, <span class="tok-type">f32</span> r, <span class="tok-type">int</span> color) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> tip = lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.add" title="Add corresponding components to return a new vector."><span class="tok-method">add</span></a>(pose.point,lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.scale" title="Multiply both coordinates by the same scalar."><span class="tok-method">scale</span></a>(pose.tangent,r));
+    <span class="tok-keyword">let</span> tail = lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.sub" title="Subtract the second vector from the first component by component."><span class="tok-method">sub</span></a>(pose.point,lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.scale" title="Multiply both coordinates by the same scalar." tabindex="-1"><span class="tok-method">scale</span></a>(pose.tangent,r*<span class="tok-number">0.68</span>));
+    <span class="tok-keyword">let</span> side = lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.scale" title="Multiply both coordinates by the same scalar." tabindex="-1"><span class="tok-method">scale</span></a>(<span class="tok-method">xy</span>(-pose.tangent.y,pose.tangent.x),r*<span class="tok-number">0.82</span>);
+    lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.triangle" title="Fill the area between three lantern.Vec2 vertices." tabindex="-1"><span class="tok-method">triangle</span></a>(p,tip,lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.add" title="Add corresponding components to return a new vector." tabindex="-1"><span class="tok-method">add</span></a>(tail,side),lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.sub" title="Subtract the second vector from the first component by component." tabindex="-1"><span class="tok-method">sub</span></a>(tail,side),color)
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">rails</span>(lantern.<span class="tok-type">Frame</span> p, <span class="tok-type">Garden</span> g) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">for</span> pass <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">2</span> {
+        <span class="tok-keyword">for</span> i,track <span class="tok-keyword">in</span> g.routes {
+            <span class="tok-keyword">let</span> width = <span class="tok-keyword">if</span> pass == <span class="tok-number">0</span> { <span class="tok-number">8.0</span> } <span class="tok-keyword">else</span> { <span class="tok-number">5.0</span> };
+            <span class="tok-keyword">let</span> color = <span class="tok-keyword">if</span> pass == <span class="tok-number">0</span> { <span class="tok-type">INK</span> } <span class="tok-keyword">else</span> { <span class="tok-method">ribbon</span>(i) };
+            <span class="tok-keyword">for</span> j <span class="tok-keyword">in</span> <span class="tok-number">1</span>..<span class="tok-method">list_len</span>(track.points) {
+                <span class="tok-keyword">let</span> a = track.points[j-<span class="tok-number">1</span>];
+                <span class="tok-keyword">let</span> b = track.points[j];
+                lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.line_thick" title="Draw an antialiased stroke with round caps."><span class="tok-method">line_thick</span></a>(p,a.x,a.y,b.x,b.y,width,color)?;
+            }
+        }
+    }
+    <span class="tok-keyword">for</span> i,route <span class="tok-keyword">in</span> g.routes {
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> d = <span class="tok-number">3.0</span>;
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> count = <span class="tok-number">0</span>;
+        <span class="tok-keyword">while</span> d &lt; route.length {
+            <span class="tok-keyword">let</span> pos = lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.sample_route" title="Sample a measured route at a finite distance."><span class="tok-method">sample_route</span></a>(route,d,<span class="tok-number">true</span>)?;
+            <span class="tok-keyword">if</span> count%<span class="tok-number">5</span> == <span class="tok-number">3</span> {
+                <span class="tok-method">arrow</span>(p,pos,<span class="tok-number">3.1</span>,<span class="tok-type">INK</span>)?;
+            } <span class="tok-keyword">else</span> {
+                <span class="tok-keyword">let</span> v = pos.point;
+                <span class="tok-keyword">let</span> u = lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.add" title="Add corresponding components to return a new vector." tabindex="-1"><span class="tok-method">add</span></a>(v,lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.scale" title="Multiply both coordinates by the same scalar." tabindex="-1"><span class="tok-method">scale</span></a>(pos.tangent,<span class="tok-number">3.0</span>));
+                lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.line" title="Draw a one-pixel line between the rounded endpoints." tabindex="-1"><span class="tok-method">line</span></a>(p,v.x,v.y,u.x,u.y,<span class="tok-type">MILK</span>)?;
+            }
+            d += <span class="tok-number">12.0</span>;
+            count += <span class="tok-number">1</span>;
+        }
+    }
+    <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">backdrop</span>(<span class="tok-type">int</span> level, <span class="tok-type">Garden</span> g) -&gt; <span class="tok-type">result</span>&lt;lantern.<span class="tok-type">Sprite</span>&gt; {
+    <span class="tok-keyword">let</span> p = lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.frame" title="Allocate an offscreen drawing surface."><span class="tok-method">frame</span></a>(<span class="tok-type">WIDTH</span>,<span class="tok-type">HEIGHT</span>)?;
+    <span class="tok-keyword">let</span> light = <span class="tok-method">hour</span>(level);
+    <span class="tok-method">meadow</span>(p,level,light)?;
+    <span class="tok-method">rails</span>(p,g)?;
+    lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.freeze" title="Copy the pixels of a frame into a reusable sprite."><span class="tok-method">freeze</span></a>(p)
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">postmark</span>(lantern.<span class="tok-type">Frame</span> p, <span class="tok-type">f32</span> x, <span class="tok-type">f32</span> y) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.rounded_rect" title="Fill a rectangle with rounded corners." tabindex="-1"><span class="tok-method">rounded_rect</span></a>(p,x-<span class="tok-number">13.0</span>,y-<span class="tok-number">8.0</span>,<span class="tok-number">27</span>,<span class="tok-number">21</span>,<span class="tok-number">4</span>,<span class="tok-type">INK</span>)?;
+    lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.rounded_rect" title="Fill a rectangle with rounded corners." tabindex="-1"><span class="tok-method">rounded_rect</span></a>(p,x-<span class="tok-number">13.0</span>,y-<span class="tok-number">10.0</span>,<span class="tok-number">27</span>,<span class="tok-number">20</span>,<span class="tok-number">4</span>,<span class="tok-type">INK</span>)?;
+    lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.rounded_rect" title="Fill a rectangle with rounded corners." tabindex="-1"><span class="tok-method">rounded_rect</span></a>(p,x-<span class="tok-number">11.0</span>,y-<span class="tok-number">8.0</span>,<span class="tok-number">23</span>,<span class="tok-number">16</span>,<span class="tok-number">2</span>,<span class="tok-type">MILK</span>)?;
+    lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.line" title="Draw a one-pixel line between the rounded endpoints." tabindex="-1"><span class="tok-method">line</span></a>(p,x-<span class="tok-number">11.0</span>,y+<span class="tok-number">6.0</span>,x-<span class="tok-number">4.0</span>,y,<span class="tok-number">0xebae7a</span>)?;
+    lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.line" title="Draw a one-pixel line between the rounded endpoints." tabindex="-1"><span class="tok-method">line</span></a>(p,x+<span class="tok-number">11.0</span>,y+<span class="tok-number">6.0</span>,x+<span class="tok-number">4.0</span>,y,<span class="tok-number">0xebae7a</span>)?;
+    lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.triangle" title="Fill the area between three lantern.Vec2 vertices." tabindex="-1"><span class="tok-method">triangle</span></a>(p,<span class="tok-method">xy</span>(x-<span class="tok-number">11.0</span>,y-<span class="tok-number">7.0</span>),<span class="tok-method">xy</span>(x+<span class="tok-number">11.0</span>,y-<span class="tok-number">7.0</span>),<span class="tok-method">xy</span>(x,y+<span class="tok-number">3.0</span>),<span class="tok-type">HONEY</span>)?;
+    lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.line" title="Draw a one-pixel line between the rounded endpoints." tabindex="-1"><span class="tok-method">line</span></a>(p,x-<span class="tok-number">11.0</span>,y-<span class="tok-number">7.0</span>,x,y+<span class="tok-number">3.0</span>,<span class="tok-type">INK</span>)?;
+    lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.line" title="Draw a one-pixel line between the rounded endpoints." tabindex="-1"><span class="tok-method">line</span></a>(p,x+<span class="tok-number">11.0</span>,y-<span class="tok-number">7.0</span>,x,y+<span class="tok-number">3.0</span>,<span class="tok-type">INK</span>)?;
+    lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.circle" title="Draw a filled circle around a floating-point center." tabindex="-1"><span class="tok-method">circle</span></a>(p,x,y+<span class="tok-number">1.0</span>,<span class="tok-number">3.0</span>,<span class="tok-number">0xcb4354</span>)?;
+    lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.circle" title="Draw a filled circle around a floating-point center." tabindex="-1"><span class="tok-method">circle</span></a>(p,x-<span class="tok-number">1.0</span>,y,<span class="tok-number">1.0</span>,<span class="tok-type">PINK</span>)
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">bloom</span>(lantern.<span class="tok-type">Frame</span> p, <span class="tok-type">f32</span> x, <span class="tok-type">f32</span> y, <span class="tok-type">bool</span> active, <span class="tok-type">bool</span> wait, <span class="tok-type">f32</span> t) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> radius = <span class="tok-keyword">if</span> active { <span class="tok-number">9.8</span>+math.<a class="code-ref" href="../../../module-math.html#math.sin" title="Return the sine of an angle in radians."><span class="tok-method">sin</span></a>(t*<span class="tok-number">5.0</span>)*<span class="tok-number">0.85</span> } <span class="tok-keyword">else</span> { <span class="tok-number">7.0</span> };
+    <span class="tok-keyword">let</span> edge = <span class="tok-keyword">if</span> wait { <span class="tok-type">GREEN</span> } <span class="tok-keyword">else</span> { <span class="tok-type">MILK</span> };
+    <span class="tok-keyword">let</span> tint = <span class="tok-keyword">if</span> wait { <span class="tok-number">0x21ba91</span> } <span class="tok-keyword">else</span> { <span class="tok-number">0xf35774</span> };
+    <span class="tok-keyword">for</span> pass <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">2</span> {
+        <span class="tok-keyword">for</span> j <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">6</span> {
+            <span class="tok-keyword">let</span> phase = math.<a class="code-ref" href="../../../module-math.html#math.from_int" title="Convert an unsigned integer to f32." tabindex="-1"><span class="tok-method">from_int</span></a>(j)*<span class="tok-number">1.0471976</span>+<span class="tok-number">0.26</span>;
+            <span class="tok-keyword">let</span> a = x+radius*math.<a class="code-ref" href="../../../module-math.html#math.cos" title="Return the cosine of an angle in radians."><span class="tok-method">cos</span></a>(phase);
+            <span class="tok-keyword">let</span> b = y+radius*math.<a class="code-ref" href="../../../module-math.html#math.sin" title="Return the sine of an angle in radians." tabindex="-1"><span class="tok-method">sin</span></a>(phase);
+            <span class="tok-keyword">let</span> size = radius*<span class="tok-number">0.81</span>;
+            <span class="tok-keyword">if</span> pass == <span class="tok-number">0</span> { lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.circle" title="Draw a filled circle around a floating-point center." tabindex="-1"><span class="tok-method">circle</span></a>(p,a,b,size+<span class="tok-number">2.0</span>,<span class="tok-type">INK</span>)?; }
+            <span class="tok-keyword">else</span> {
+                lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.circle" title="Draw a filled circle around a floating-point center." tabindex="-1"><span class="tok-method">circle</span></a>(p,a,b,size,<span class="tok-keyword">if</span> active { tint } <span class="tok-keyword">else</span> { <span class="tok-type">MILK</span> })?;
+                lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.circle" title="Draw a filled circle around a floating-point center." tabindex="-1"><span class="tok-method">circle</span></a>(p,a-<span class="tok-number">1.0</span>,b-<span class="tok-number">2.0</span>,<span class="tok-number">2.1</span>,<span class="tok-keyword">if</span> active { edge } <span class="tok-keyword">else</span> { <span class="tok-type">PINK</span> })?;
+            }
+        }
+    }
+    lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.circle" title="Draw a filled circle around a floating-point center." tabindex="-1"><span class="tok-method">circle</span></a>(p,x,y,radius*<span class="tok-number">0.95</span>,<span class="tok-type">INK</span>)?;
+    lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.circle" title="Draw a filled circle around a floating-point center." tabindex="-1"><span class="tok-method">circle</span></a>(p,x,y,radius*<span class="tok-number">0.75</span>,<span class="tok-keyword">if</span> wait { <span class="tok-type">GREEN</span> } <span class="tok-keyword">else</span> { <span class="tok-type">HONEY</span> })?;
+    <span class="tok-keyword">if</span> wait {
+        lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.line_thick" title="Draw an antialiased stroke with round caps." tabindex="-1"><span class="tok-method">line_thick</span></a>(p,x-<span class="tok-number">4.0</span>,y,x-<span class="tok-number">1.0</span>,y+<span class="tok-number">3.0</span>,<span class="tok-number">2.0</span>,<span class="tok-type">INK</span>)?;
+        lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.line_thick" title="Draw an antialiased stroke with round caps." tabindex="-1"><span class="tok-method">line_thick</span></a>(p,x-<span class="tok-number">1.0</span>,y+<span class="tok-number">3.0</span>,x+<span class="tok-number">5.0</span>,y-<span class="tok-number">3.0</span>,<span class="tok-number">2.0</span>,<span class="tok-type">INK</span>)?;
+    } <span class="tok-keyword">else</span> {
+        lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.circle" title="Draw a filled circle around a floating-point center." tabindex="-1"><span class="tok-method">circle</span></a>(p,x-<span class="tok-number">2.0</span>,y-<span class="tok-number">1.0</span>,<span class="tok-number">1.0</span>,<span class="tok-type">INK</span>)?;
+        lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.circle" title="Draw a filled circle around a floating-point center." tabindex="-1"><span class="tok-method">circle</span></a>(p,x+<span class="tok-number">2.0</span>,y-<span class="tok-number">1.0</span>,<span class="tok-number">1.0</span>,<span class="tok-type">INK</span>)?;
+    }
+    <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">sprites</span>(<span class="tok-type">bytes</span> data) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">list</span>&lt;lantern.<span class="tok-type">Sprite</span>&gt;&gt; {
+    <span class="tok-keyword">let</span> page = atlas.<a class="code-ref" href="../../../module-atlas.html#atlas.decode" title="Read a self-contained file and validate its directory and pixels."><span class="tok-method">decode</span></a>(data)?;
+    <span class="tok-keyword">let</span> entries = atlas.<a class="code-ref" href="../../../module-atlas.html#atlas.frames" title="List frame metadata in the original input order, regardless of placement."><span class="tok-method">frames</span></a>(page);
+    <span class="tok-keyword">if</span> <a class="code-ref" href="../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(entries) != <span class="tok-number">3</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;use three Finch frames&quot;</span>); }
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> sprites = <a class="code-ref" href="../../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()." tabindex="-1"><span class="tok-type">list</span></a>&lt;lantern.<span class="tok-type">Sprite</span>&gt;();
+    <span class="tok-keyword">for</span> e <span class="tok-keyword">in</span> entries {
+        <span class="tok-keyword">if</span> e.width != <span class="tok-number">16</span> || e.height != <span class="tok-number">16</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;use a 16 by 16 bird&quot;</span>); }
+        <span class="tok-keyword">let</span> frame = atlas.<a class="code-ref" href="../../../module-atlas.html#atlas.extract" title="Copy a named sprite back into its original dimensions."><span class="tok-method">extract</span></a>(page,e.name)?;
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> visible = <span class="tok-number">false</span>;
+        <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">256</span> { <span class="tok-keyword">if</span> frame.rgba[<span class="tok-number">4</span>*i+<span class="tok-number">3</span>] != <span class="tok-number">0</span> { visible = <span class="tok-number">true</span>; } }
+        <span class="tok-keyword">if</span> !visible { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;the courier needs a visible pixel in every frame&quot;</span>); }
+        <span class="tok-keyword">let</span> sprite = lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.rgba_sprite" title="Create a sprite from raw RGBA rows without keeping an image handle."><span class="tok-method">rgba_sprite</span></a>(<span class="tok-number">16</span>,<span class="tok-number">16</span>,frame.rgba)?;
+        <a class="code-ref" href="../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(sprites,sprite);
+        <a class="code-ref" href="../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(sprites,lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.flip_sprite" title="Return a reflected copy of a sprite."><span class="tok-method">flip_sprite</span></a>(sprite,<span class="tok-number">true</span>,<span class="tok-number">false</span>));
+    }
+    <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(sprites)
+}
+
+<span class="tok-comment">// A feather may still be on the previous loop after a transfer.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">trailing</span>(<span class="tok-type">Garden</span> g, <span class="tok-type">Flight</span> s, <span class="tok-type">f32</span> behind) -&gt; <span class="tok-type">result</span>&lt;lantern.<span class="tok-type">Vec2</span>&gt; {
+    <span class="tok-keyword">if</span> behind &gt; s.after_turn {
+        <span class="tok-keyword">let</span> before = s.from_at-(behind-s.after_turn);
+        <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.sample_route" title="Sample a measured route at a finite distance." tabindex="-1"><span class="tok-method">sample_route</span></a>(g.routes[s.from_lane],before,<span class="tok-number">true</span>)?.point);
+    }
+    <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.sample_route" title="Sample a measured route at a finite distance." tabindex="-1"><span class="tok-method">sample_route</span></a>(g.routes[s.lane],s.at-behind,<span class="tok-number">true</span>)?.point)
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">riders</span>(lantern.<span class="tok-type">Frame</span> p, <span class="tok-type">list</span>&lt;lantern.<span class="tok-type">Sprite</span>&gt; bird, <span class="tok-type">Garden</span> g, <span class="tok-type">Flight</span> s) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> turn = <span class="tok-method">next_turn</span>(g,s);
+    <span class="tok-keyword">let</span> track = g.routes[s.lane];
+    <span class="tok-keyword">let</span> t = s.clock;
+    <span class="tok-keyword">for</span> i,mail <span class="tok-keyword">in</span> g.letters {
+        <span class="tok-keyword">let</span> x = mail.point.x;
+        <span class="tok-keyword">let</span> y = mail.point.y;
+        <span class="tok-keyword">if</span> (s.bag &amp; (<span class="tok-number">1</span> &lt;&lt; i)) == <span class="tok-number">0</span> {
+            <span class="tok-keyword">let</span> h = <span class="tok-number">2.0</span>*math.<a class="code-ref" href="../../../module-math.html#math.sin" title="Return the sine of an angle in radians." tabindex="-1"><span class="tok-method">sin</span></a>(t*<span class="tok-number">3.0</span>+math.<a class="code-ref" href="../../../module-math.html#math.from_int" title="Convert an unsigned integer to f32." tabindex="-1"><span class="tok-method">from_int</span></a>(i));
+            <span class="tok-method">postmark</span>(p,x,y+h)?;
+        } <span class="tok-keyword">else</span> {
+            lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.circle" title="Draw a filled circle around a floating-point center." tabindex="-1"><span class="tok-method">circle</span></a>(p,x,y,<span class="tok-number">6.0</span>,<span class="tok-type">INK</span>)?;
+            lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.circle" title="Draw a filled circle around a floating-point center." tabindex="-1"><span class="tok-method">circle</span></a>(p,x,y,<span class="tok-number">4.5</span>,<span class="tok-type">GREEN</span>)?;
+            lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.line" title="Draw a one-pixel line between the rounded endpoints." tabindex="-1"><span class="tok-method">line</span></a>(p,x-<span class="tok-number">3.0</span>,y,x-<span class="tok-number">1.0</span>,y+<span class="tok-number">2.0</span>,<span class="tok-type">INK</span>)?;
+            lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.line" title="Draw a one-pixel line between the rounded endpoints." tabindex="-1"><span class="tok-method">line</span></a>(p,x-<span class="tok-number">1.0</span>,y+<span class="tok-number">2.0</span>,x+<span class="tok-number">3.0</span>,y-<span class="tok-number">2.0</span>,<span class="tok-type">INK</span>)?;
+        }
+    }
+    <span class="tok-keyword">for</span> i,gate <span class="tok-keyword">in</span> g.gates {
+        <span class="tok-keyword">let</span> v = gate.a.point;
+        <span class="tok-method">bloom</span>(p,v.x,v.y,i == turn.gate,i == turn.gate &amp;&amp; s.armed,t)?;
+    }
+    <span class="tok-keyword">let</span> branch = turn.target;
+    <span class="tok-keyword">let</span> guide = <span class="tok-keyword">if</span> s.armed { g.routes[branch.lane] } <span class="tok-keyword">else</span> { track };
+    <span class="tok-keyword">let</span> start = <span class="tok-keyword">if</span> s.armed { branch.at } <span class="tok-keyword">else</span> { s.at+turn.ahead };
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">2</span> {
+        <span class="tok-keyword">let</span> d = start+<span class="tok-number">30.0</span>+math.<a class="code-ref" href="../../../module-math.html#math.from_int" title="Convert an unsigned integer to f32." tabindex="-1"><span class="tok-method">from_int</span></a>(i)*<span class="tok-number">12.0</span>+<span class="tok-number">4.0</span>*math.<a class="code-ref" href="../../../module-math.html#math.sin" title="Return the sine of an angle in radians." tabindex="-1"><span class="tok-method">sin</span></a>(t*<span class="tok-number">5.0</span>);
+        <span class="tok-keyword">let</span> v = lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.sample_route" title="Sample a measured route at a finite distance." tabindex="-1"><span class="tok-method">sample_route</span></a>(guide,d,<span class="tok-number">true</span>)?;
+        <span class="tok-method">arrow</span>(p,v,<span class="tok-number">7.0</span>,<span class="tok-type">INK</span>)?;
+        <span class="tok-method">arrow</span>(p,v,<span class="tok-number">4.8</span>,<span class="tok-keyword">if</span> s.armed { <span class="tok-type">GREEN</span> } <span class="tok-keyword">else</span> { <span class="tok-type">HONEY</span> })?;
+    }
+    <span class="tok-keyword">if</span> s.flash &gt; <span class="tok-number">0.0</span> {
+        <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">10</span> {
+            <span class="tok-keyword">let</span> angle = math.<a class="code-ref" href="../../../module-math.html#math.from_int" title="Convert an unsigned integer to f32." tabindex="-1"><span class="tok-method">from_int</span></a>(i)*<span class="tok-number">0.6283185</span>;
+            <span class="tok-keyword">let</span> x = s.sparkle.x+(<span class="tok-number">1.0</span>-s.flash*<span class="tok-number">1.9</span>)*<span class="tok-number">42.0</span>*math.<a class="code-ref" href="../../../module-math.html#math.cos" title="Return the cosine of an angle in radians." tabindex="-1"><span class="tok-method">cos</span></a>(angle);
+            <span class="tok-keyword">let</span> y = s.sparkle.y+(<span class="tok-number">1.0</span>-s.flash*<span class="tok-number">1.9</span>)*<span class="tok-number">42.0</span>*math.<a class="code-ref" href="../../../module-math.html#math.sin" title="Return the sine of an angle in radians." tabindex="-1"><span class="tok-method">sin</span></a>(angle);
+            lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.circle" title="Draw a filled circle around a floating-point center." tabindex="-1"><span class="tok-method">circle</span></a>(p,x,y,<span class="tok-number">1.0</span>+s.flash*<span class="tok-number">5.0</span>,<span class="tok-keyword">if</span> i%<span class="tok-number">2</span> == <span class="tok-number">0</span> { <span class="tok-type">MILK</span> } <span class="tok-keyword">else</span> { <span class="tok-type">HONEY</span> })?;
+        }
+    }
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">1</span>..<span class="tok-number">5</span> {
+        <span class="tok-keyword">let</span> tr = <span class="tok-method">trailing</span>(g,s,<span class="tok-number">11.0</span>+math.<a class="code-ref" href="../../../module-math.html#math.from_int" title="Convert an unsigned integer to f32." tabindex="-1"><span class="tok-method">from_int</span></a>(i)*<span class="tok-number">9.0</span>)?;
+        <span class="tok-keyword">let</span> shade = <span class="tok-keyword">if</span> s.crossed &gt; <span class="tok-number">0.0</span> { <span class="tok-type">GREEN</span> } <span class="tok-keyword">else</span> { <span class="tok-type">MILK</span> };
+        lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.circle" title="Draw a filled circle around a floating-point center." tabindex="-1"><span class="tok-method">circle</span></a>(p,tr.x,tr.y,<span class="tok-number">5.0</span>-math.<a class="code-ref" href="../../../module-math.html#math.from_int" title="Convert an unsigned integer to f32." tabindex="-1"><span class="tok-method">from_int</span></a>(i),shade)?;
+    }
+    <span class="tok-keyword">let</span> pose = lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.sample_route" title="Sample a measured route at a finite distance." tabindex="-1"><span class="tok-method">sample_route</span></a>(track,s.at,<span class="tok-number">true</span>)?;
+    <span class="tok-keyword">let</span> index = [<span class="tok-number">0</span>,<span class="tok-number">1</span>,<span class="tok-number">2</span>,<span class="tok-number">1</span>][math.<a class="code-ref" href="../../../module-math.html#math.saturating_int" title="Convert f32 to unsigned int by truncating toward zero and clamping to the range." tabindex="-1"><span class="tok-method">saturating_int</span></a>(t*<span class="tok-number">9.0</span>)%<span class="tok-number">4</span>]*<span class="tok-number">2</span>;
+    <span class="tok-keyword">let</span> frame = <span class="tok-keyword">if</span> pose.tangent.x &lt; <span class="tok-number">0.0</span> { index+<span class="tok-number">1</span> } <span class="tok-keyword">else</span> { index };
+    <span class="tok-keyword">let</span> x = pose.point.x-<span class="tok-number">16.0</span>;
+    <span class="tok-keyword">let</span> y = pose.point.y-<span class="tok-number">16.0</span>+<span class="tok-number">1.5</span>*math.<a class="code-ref" href="../../../module-math.html#math.sin" title="Return the sine of an angle in radians." tabindex="-1"><span class="tok-method">sin</span></a>(t*<span class="tok-number">5.0</span>);
+    lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.stamp" title="Draw a sprite from the upper left at integer zoom."><span class="tok-method">stamp</span></a>(p,bird[frame],x,y,<span class="tok-number">2</span>)
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">label</span>(lantern.<span class="tok-type">Frame</span> p, <span class="tok-type">f32</span> x, <span class="tok-type">f32</span> y, <span class="tok-type">text</span> line, <span class="tok-type">int</span> tint) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.label" title="Paint a string with the specified style, position and RGB color."><span class="tok-method">label</span></a>(p,x,y,line,tint,lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.typeface" title="Create editable text settings for pixel, ui, readable or comfortable."><span class="tok-method">typeface</span></a>(<span class="tok-string">&quot;comfortable&quot;</span>,<span class="tok-number">1</span>))
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">banner</span>(lantern.<span class="tok-type">Frame</span> p, <span class="tok-type">Garden</span> g, <span class="tok-type">Flight</span> s) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.rect" title="Fill an axis-aligned rectangle from its upper-left corner." tabindex="-1"><span class="tok-method">rect</span></a>(p,<span class="tok-number">0.0</span>,<span class="tok-number">0.0</span>,<span class="tok-type">WIDTH</span>,<span class="tok-number">43</span>,<span class="tok-type">INK</span>)?;
+    lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.rect" title="Fill an axis-aligned rectangle from its upper-left corner." tabindex="-1"><span class="tok-method">rect</span></a>(p,<span class="tok-number">0.0</span>,<span class="tok-number">43.0</span>,<span class="tok-type">WIDTH</span>,<span class="tok-number">2</span>,<span class="tok-number">0x344868</span>)?;
+    <span class="tok-method">daisy</span>(p,<span class="tok-number">23.0</span>,<span class="tok-number">21.0</span>,<span class="tok-number">6.8</span>,<span class="tok-type">PINK</span>,<span class="tok-type">HONEY</span>)?;
+    lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.text" title="Draw a string with the built-in pixel font at an integer scale."><span class="tok-type">text</span></a>(p,<span class="tok-number">43.0</span>,<span class="tok-number">14.0</span>,<span class="tok-number">2</span>,<span class="tok-string">&quot;PETAL POST&quot;</span>,<span class="tok-type">MILK</span>)?;
+    lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.rect" title="Fill an axis-aligned rectangle from its upper-left corner." tabindex="-1"><span class="tok-method">rect</span></a>(p,<span class="tok-number">181.0</span>,<span class="tok-number">10.0</span>,<span class="tok-number">1</span>,<span class="tok-number">23</span>,<span class="tok-number">0x526381</span>)?;
+    lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.rounded_rect" title="Fill a rectangle with rounded corners." tabindex="-1"><span class="tok-method">rounded_rect</span></a>(p,<span class="tok-number">196.0</span>,<span class="tok-number">11.0</span>,<span class="tok-number">22</span>,<span class="tok-number">21</span>,<span class="tok-number">6</span>,<span class="tok-type">GREEN</span>)?;
+    <span class="tok-keyword">let</span> <span class="tok-type">map</span> = s.level+<span class="tok-number">1</span>;
+    lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.text" title="Draw a string with the built-in pixel font at an integer scale." tabindex="-1"><span class="tok-type">text</span></a>(p,<span class="tok-number">202.0</span>,<span class="tok-number">14.0</span>,<span class="tok-number">2</span>,<a class="code-ref" href="../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding."><span class="tok-method">int_text</span></a>(<span class="tok-type">map</span>),<span class="tok-type">INK</span>)?;
+    <span class="tok-method">label</span>(p,<span class="tok-number">226.0</span>,<span class="tok-number">13.0</span>,g.name,<span class="tok-type">MILK</span>)?;
+    <span class="tok-method">postmark</span>(p,<span class="tok-number">366.0</span>,<span class="tok-number">21.0</span>)?;
+    <span class="tok-keyword">let</span> total = <a class="code-ref" href="../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(g.letters);
+    <span class="tok-method">label</span>(p,<span class="tok-number">388.0</span>,<span class="tok-number">13.0</span>,<span class="tok-keyword">f</span><span class="tok-string">&quot;</span><span class="tok-keyword">{</span>s.count<span class="tok-keyword">}</span><span class="tok-string"> / </span><span class="tok-keyword">{</span>total<span class="tok-keyword">}</span><span class="tok-string">&quot;</span>,<span class="tok-type">MILK</span>)?;
+    lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.rect" title="Fill an axis-aligned rectangle from its upper-left corner." tabindex="-1"><span class="tok-method">rect</span></a>(p,<span class="tok-number">438.0</span>,<span class="tok-number">10.0</span>,<span class="tok-number">1</span>,<span class="tok-number">23</span>,<span class="tok-number">0x526381</span>)?;
+    <span class="tok-keyword">let</span> clock = <span class="tok-keyword">if</span> s.begun { s.elapsed } <span class="tok-keyword">else</span> { g.gold };
+    <span class="tok-keyword">let</span> ink = <span class="tok-keyword">if</span> clock &lt;= g.gold { <span class="tok-type">HONEY</span> } <span class="tok-keyword">else</span> { <span class="tok-type">MILK</span> };
+    <span class="tok-method">label</span>(p,<span class="tok-number">457.0</span>,<span class="tok-number">13.0</span>,<span class="tok-keyword">if</span> s.begun { <span class="tok-keyword">f</span><span class="tok-string">&quot;</span><span class="tok-keyword">{</span>clock<span class="tok-number">:.1</span><span class="tok-keyword">}</span><span class="tok-string"> s&quot;</span> } <span class="tok-keyword">else</span> { <span class="tok-keyword">f</span><span class="tok-string">&quot;GOLD </span><span class="tok-keyword">{</span>clock<span class="tok-number">:.0</span><span class="tok-keyword">}</span><span class="tok-string">s&quot;</span> },ink)?;
+    lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.rect" title="Fill an axis-aligned rectangle from its upper-left corner." tabindex="-1"><span class="tok-method">rect</span></a>(p,<span class="tok-number">0.0</span>,<span class="tok-number">294.0</span>,<span class="tok-type">WIDTH</span>,<span class="tok-number">42</span>,<span class="tok-type">INK</span>)?;
+    <span class="tok-keyword">let</span> remain = <a class="code-ref" href="../../../module-core.html#clamp" title="Restrict a single-precision number to the inclusive interval between lower and upper." tabindex="-1"><span class="tok-method">clamp</span></a>(<span class="tok-number">1.0</span>-s.elapsed/g.gold,<span class="tok-number">0.0</span>,<span class="tok-number">1.0</span>);
+    <span class="tok-keyword">let</span> line = math.<a class="code-ref" href="../../../module-math.html#math.saturating_int" title="Convert f32 to unsigned int by truncating toward zero and clamping to the range." tabindex="-1"><span class="tok-method">saturating_int</span></a>(<span class="tok-number">544.0</span>*remain);
+    <span class="tok-keyword">if</span> line &gt; <span class="tok-number">0</span> { lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.rect" title="Fill an axis-aligned rectangle from its upper-left corner." tabindex="-1"><span class="tok-method">rect</span></a>(p,<span class="tok-number">0.0</span>,<span class="tok-number">294.0</span>,line,<span class="tok-number">3</span>,<span class="tok-type">HONEY</span>)?; }
+    <span class="tok-keyword">let</span> done = <span class="tok-method">won</span>(g,s);
+    <span class="tok-keyword">let</span> queued = s.armed &amp;&amp; !s.paused;
+    <span class="tok-keyword">let</span> tint = <span class="tok-keyword">if</span> queued { <span class="tok-type">GREEN</span> } <span class="tok-keyword">else</span> { <span class="tok-type">HONEY</span> };
+    lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.rounded_rect" title="Fill a rectangle with rounded corners." tabindex="-1"><span class="tok-method">rounded_rect</span></a>(p,<span class="tok-number">12.0</span>,<span class="tok-number">304.0</span>,<span class="tok-number">112</span>,<span class="tok-number">25</span>,<span class="tok-number">8</span>,tint)?;
+    <span class="tok-keyword">let</span> key = <span class="tok-keyword">if</span> queued { <span class="tok-string">&quot;SWITCH ON&quot;</span> } <span class="tok-keyword">else</span> { <span class="tok-string">&quot;TAP OR SPACE&quot;</span> };
+    <span class="tok-method">label</span>(p,<span class="tok-keyword">if</span> queued { <span class="tok-number">36.0</span> } <span class="tok-keyword">else</span> { <span class="tok-number">26.0</span> },<span class="tok-number">308.0</span>,key,<span class="tok-type">INK</span>)?;
+    <span class="tok-keyword">let</span> task = <span class="tok-keyword">if</span> done &amp;&amp; s.level == <span class="tok-number">2</span> { <span class="tok-string">&quot;Play again&quot;</span> } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> done { <span class="tok-string">&quot;Next map&quot;</span> }
+        <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> s.paused { <span class="tok-string">&quot;Resume flight&quot;</span> }
+        <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> !s.begun { <span class="tok-string">&quot;Start  /  Collect all the letters&quot;</span> }
+        <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> s.armed { <span class="tok-string">&quot;Switch at flower  /  Tap to cancel&quot;</span> }
+        <span class="tok-keyword">else</span> { <span class="tok-string">&quot;Switch loops at the next flower&quot;</span> };
+    <span class="tok-method">label</span>(p,<span class="tok-number">136.0</span>,<span class="tok-number">308.0</span>,task,<span class="tok-type">MILK</span>)?;
+    <span class="tok-keyword">if</span> s.begun &amp;&amp; !done {
+        lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.rounded_rect" title="Fill a rectangle with rounded corners." tabindex="-1"><span class="tok-method">rounded_rect</span></a>(p,<span class="tok-number">398.0</span>,<span class="tok-number">304.0</span>,<span class="tok-number">64</span>,<span class="tok-number">25</span>,<span class="tok-number">7</span>,<span class="tok-number">0x354664</span>)?;
+        <span class="tok-method">label</span>(p,<span class="tok-number">405.0</span>,<span class="tok-number">308.0</span>,<span class="tok-keyword">if</span> s.paused { <span class="tok-string">&quot;P Fly&quot;</span> } <span class="tok-keyword">else</span> { <span class="tok-string">&quot;P Pause&quot;</span> },<span class="tok-type">MILK</span>)?;
+    }
+    <span class="tok-keyword">if</span> s.begun {
+        lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.rounded_rect" title="Fill a rectangle with rounded corners." tabindex="-1"><span class="tok-method">rounded_rect</span></a>(p,<span class="tok-number">470.0</span>,<span class="tok-number">304.0</span>,<span class="tok-number">64</span>,<span class="tok-number">25</span>,<span class="tok-number">7</span>,<span class="tok-number">0x354664</span>)?;
+        <span class="tok-method">label</span>(p,<span class="tok-number">477.0</span>,<span class="tok-number">308.0</span>,<span class="tok-string">&quot;R Retry&quot;</span>,<span class="tok-type">MILK</span>)?;
+    }
+    <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">panel</span>(lantern.<span class="tok-type">Frame</span> p, <span class="tok-type">Garden</span> g, <span class="tok-type">Flight</span> s) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.blend_rect" title="Composite an RGB rectangle over the frame with an alpha byte."><span class="tok-method">blend_rect</span></a>(p,<span class="tok-number">0.0</span>,<span class="tok-number">45.0</span>,<span class="tok-type">WIDTH</span>,<span class="tok-number">249</span>,<span class="tok-number">0x091538</span>,<span class="tok-number">130</span>)?;
+    lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.rounded_rect" title="Fill a rectangle with rounded corners." tabindex="-1"><span class="tok-method">rounded_rect</span></a>(p,<span class="tok-number">117.0</span>,<span class="tok-number">88.0</span>,<span class="tok-number">310</span>,<span class="tok-number">165</span>,<span class="tok-number">20</span>,<span class="tok-number">0x171e38</span>)?;
+    lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.rounded_rect" title="Fill a rectangle with rounded corners." tabindex="-1"><span class="tok-method">rounded_rect</span></a>(p,<span class="tok-number">117.0</span>,<span class="tok-number">83.0</span>,<span class="tok-number">310</span>,<span class="tok-number">165</span>,<span class="tok-number">20</span>,<span class="tok-type">MILK</span>)?;
+    lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.rounded_rect" title="Fill a rectangle with rounded corners." tabindex="-1"><span class="tok-method">rounded_rect</span></a>(p,<span class="tok-number">121.0</span>,<span class="tok-number">87.0</span>,<span class="tok-number">302</span>,<span class="tok-number">157</span>,<span class="tok-number">17</span>,<span class="tok-type">INK</span>)?;
+    <span class="tok-keyword">if</span> s.paused {
+        lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.caption" title="Center a line of pixel text across the frame with its top at the supplied y coordinate."><span class="tok-method">caption</span></a>(p,<span class="tok-number">112.0</span>,<span class="tok-number">2</span>,<span class="tok-string">&quot;TAKING A BREAK&quot;</span>,<span class="tok-type">HONEY</span>)?;
+        <span class="tok-keyword">let</span> n = s.count;
+        <span class="tok-keyword">let</span> total = <a class="code-ref" href="../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(g.letters);
+        lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.caption" title="Center a line of pixel text across the frame with its top at the supplied y coordinate." tabindex="-1"><span class="tok-method">caption</span></a>(p,<span class="tok-number">153.0</span>,<span class="tok-number">1</span>,<span class="tok-keyword">f</span><span class="tok-string">&quot;</span><span class="tok-keyword">{</span>n<span class="tok-keyword">}</span><span class="tok-string"> OF </span><span class="tok-keyword">{</span>total<span class="tok-keyword">}</span><span class="tok-string"> LETTERS COLLECTED&quot;</span>,<span class="tok-type">MILK</span>)?;
+        lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.caption" title="Center a line of pixel text across the frame with its top at the supplied y coordinate." tabindex="-1"><span class="tok-method">caption</span></a>(p,<span class="tok-number">201.0</span>,<span class="tok-number">1</span>,<span class="tok-string">&quot;TAP OR SPACE TO RESUME&quot;</span>,<span class="tok-type">GREEN</span>)?;
+    } <span class="tok-keyword">else</span> {
+        <span class="tok-keyword">let</span> gold = s.elapsed &lt;= g.gold;
+        <span class="tok-keyword">let</span> title = <span class="tok-keyword">if</span> gold { <span class="tok-string">&quot;GOLD DELIVERY&quot;</span> } <span class="tok-keyword">else</span> { <span class="tok-string">&quot;MAIL COLLECTED&quot;</span> };
+        lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.caption" title="Center a line of pixel text across the frame with its top at the supplied y coordinate." tabindex="-1"><span class="tok-method">caption</span></a>(p,<span class="tok-number">109.0</span>,<span class="tok-number">2</span>,title,<span class="tok-keyword">if</span> gold { <span class="tok-type">HONEY</span> } <span class="tok-keyword">else</span> { <span class="tok-type">MILK</span> })?;
+        <span class="tok-keyword">let</span> n = s.count;
+        <span class="tok-keyword">let</span> turns = s.changes;
+        <span class="tok-keyword">let</span> time = s.elapsed;
+        lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.caption" title="Center a line of pixel text across the frame with its top at the supplied y coordinate." tabindex="-1"><span class="tok-method">caption</span></a>(p,<span class="tok-number">141.0</span>,<span class="tok-number">1</span>,<span class="tok-keyword">f</span><span class="tok-string">&quot;</span><span class="tok-keyword">{</span>n<span class="tok-keyword">}</span><span class="tok-string"> LETTERS   </span><span class="tok-keyword">{</span>turns<span class="tok-keyword">}</span><span class="tok-string"> SWITCHES   </span><span class="tok-keyword">{</span>time<span class="tok-number">:.1</span><span class="tok-keyword">}</span><span class="tok-string"> S&quot;</span>,<span class="tok-type">MILK</span>)?;
+        <span class="tok-keyword">if</span> s.level == <span class="tok-number">2</span> {
+            <span class="tok-keyword">let</span> golds = s.medals;
+            lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.caption" title="Center a line of pixel text across the frame with its top at the supplied y coordinate." tabindex="-1"><span class="tok-method">caption</span></a>(p,<span class="tok-number">168.0</span>,<span class="tok-number">1</span>,<span class="tok-keyword">f</span><span class="tok-string">&quot;19 LETTERS HOME   </span><span class="tok-keyword">{</span>golds<span class="tok-keyword">}</span><span class="tok-string"> / 3 GOLD&quot;</span>,<span class="tok-type">HONEY</span>)?;
+            lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.caption" title="Center a line of pixel text across the frame with its top at the supplied y coordinate." tabindex="-1"><span class="tok-method">caption</span></a>(p,<span class="tok-number">209.0</span>,<span class="tok-number">1</span>,<span class="tok-string">&quot;TAP OR SPACE TO PLAY AGAIN&quot;</span>,<span class="tok-type">GREEN</span>)?;
+        } <span class="tok-keyword">else</span> {
+            <span class="tok-keyword">let</span> limit = g.gold;
+            lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.caption" title="Center a line of pixel text across the frame with its top at the supplied y coordinate." tabindex="-1"><span class="tok-method">caption</span></a>(p,<span class="tok-number">168.0</span>,<span class="tok-number">1</span>,<span class="tok-keyword">f</span><span class="tok-string">&quot;GOLD IN </span><span class="tok-keyword">{</span>limit<span class="tok-number">:.0</span><span class="tok-keyword">}</span><span class="tok-string"> S    R TO RETRY&quot;</span>,<span class="tok-type">HONEY</span>)?;
+            lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.caption" title="Center a line of pixel text across the frame with its top at the supplied y coordinate." tabindex="-1"><span class="tok-method">caption</span></a>(p,<span class="tok-number">209.0</span>,<span class="tok-number">1</span>,<span class="tok-string">&quot;TAP OR SPACE FOR THE NEXT MAP&quot;</span>,<span class="tok-type">GREEN</span>)?;
+        }
+    }
+    <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">main</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> bird = <span class="tok-method">sprites</span>(<a class="code-ref" href="../../../module-core.html#embed_bytes" title="Include a file as immutable bytes."><span class="tok-method">embed_bytes</span></a>(<span class="tok-string">&quot;petal_post.rvat&quot;</span>))?;
+    <span class="tok-keyword">let</span> maps = [<span class="tok-method">garden</span>(<span class="tok-number">0</span>)?,<span class="tok-method">garden</span>(<span class="tok-number">1</span>)?,<span class="tok-method">garden</span>(<span class="tok-number">2</span>)?];
+    <span class="tok-keyword">let</span> views = [<span class="tok-method">backdrop</span>(<span class="tok-number">0</span>,maps[<span class="tok-number">0</span>])?,<span class="tok-method">backdrop</span>(<span class="tok-number">1</span>,maps[<span class="tok-number">1</span>])?,<span class="tok-method">backdrop</span>(<span class="tok-number">2</span>,maps[<span class="tok-number">2</span>])?];
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> window = lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.window" title="Construct settings for a window with a logical width and height."><span class="tok-method">window</span></a>(<span class="tok-string">&quot;Petal Post&quot;</span>,<span class="tok-type">WIDTH</span>,<span class="tok-type">HEIGHT</span>);
+    window.scale = <span class="tok-number">2</span>;
+    window.fps = <span class="tok-number">60</span>;
+    window.audio = <span class="tok-number">false</span>;
+    lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.run" title="Start one main-thread window loop with an initial state and a named function or inline callback."><span class="tok-method">run</span></a>(window,<span class="tok-method">begin</span>(<span class="tok-number">0</span>,<span class="tok-number">0</span>),|page,e,s| {
+        <span class="tok-keyword">if</span> lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.pressed" title="Detect a key press on the current update." tabindex="-1"><span class="tok-method">pressed</span></a>(e,<span class="tok-string">&quot;Escape&quot;</span>) { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(<a class="code-ref" href="../../../module-core.html#none" title="Construct an empty option."><span class="tok-method">none</span></a>()); }
+        <span class="tok-keyword">let</span> next = <span class="tok-method">update</span>(maps[s.level],s,e);
+        <span class="tok-keyword">let</span> g = maps[next.level];
+        lantern.<a class="code-ref" href="../../../module-lantern.html#lantern.stamp" title="Draw a sprite from the upper left at integer zoom." tabindex="-1"><span class="tok-method">stamp</span></a>(page,views[next.level],<span class="tok-number">0.0</span>,<span class="tok-number">0.0</span>,<span class="tok-number">1</span>)?;
+        <span class="tok-method">riders</span>(page,bird,g,next)?;
+        <span class="tok-method">banner</span>(page,g,next)?;
+        <span class="tok-keyword">if</span> next.paused || <span class="tok-method">won</span>(g,next) { <span class="tok-method">panel</span>(page,g,next)?; }
+        <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(<a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option."><span class="tok-method">some</span></a>(next))
+    })
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">trip</span>(<span class="tok-type">int</span> stage, <span class="tok-type">f32</span> dt) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">Flight</span>&gt; {
+    <span class="tok-keyword">let</span> g = <span class="tok-method">garden</span>(stage)?;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> s = <span class="tok-method">act</span>(g,<span class="tok-method">begin</span>(stage,stage));
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> turns = <span class="tok-number">0</span>;
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">3000</span> {
+        <span class="tok-keyword">let</span> t = <span class="tok-method">next_turn</span>(g,s);
+        <span class="tok-keyword">if</span> !s.armed &amp;&amp; t.ahead &lt; <span class="tok-number">48.0</span> {
+            s = <span class="tok-method">act</span>(g,s);
+            turns += <span class="tok-number">1</span>;
+        }
+        s = <span class="tok-method">fly</span>(g,s,dt);
+        <span class="tok-keyword">if</span> <span class="tok-method">won</span>(g,s) {
+            <span class="tok-keyword">if</span> s.elapsed &gt; g.gold || turns != <span class="tok-number">2</span>*(stage+<span class="tok-number">1</span>) || s.changes != turns ||
+                s.medals != stage+<span class="tok-number">1</span> || s.bag != (<span class="tok-number">1</span> &lt;&lt; <a class="code-ref" href="../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(g.letters))-<span class="tok-number">1</span> {
+                <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;missing letter or medal&quot;</span>);
+            }
+            <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(s);
+        }
+    }
+    <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;never finished&quot;</span>)
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">test_delivery</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">for</span> level <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">3</span> {
+        <span class="tok-keyword">let</span> a = <span class="tok-method">trip</span>(level,<span class="tok-number">0.05</span>)?;
+        <span class="tok-keyword">let</span> b = <span class="tok-method">trip</span>(level,<span class="tok-number">0.1</span>)?;
+        <span class="tok-keyword">let</span> c = <span class="tok-method">trip</span>(level,<span class="tok-number">1.0</span>/<span class="tok-number">60.0</span>)?;
+        <span class="tok-keyword">if</span> math.<a class="code-ref" href="../../../module-math.html#math.abs" title="Return the magnitude of a single-precision number, clearing the sign bit."><span class="tok-method">abs</span></a>(a.elapsed-b.elapsed) &gt; <span class="tok-number">0.001</span> || math.<a class="code-ref" href="../../../module-math.html#math.abs" title="Return the magnitude of a single-precision number, clearing the sign bit." tabindex="-1"><span class="tok-method">abs</span></a>(a.elapsed-c.elapsed) &gt; <span class="tok-number">0.002</span> {
+            <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;delivery depends on frame rate&quot;</span>);
+        }
+        <span class="tok-keyword">let</span> g = <span class="tok-method">garden</span>(level)?;
+        <span class="tok-keyword">let</span> again = <span class="tok-method">retry</span>(g,c);
+        <span class="tok-keyword">let</span> next = <span class="tok-method">act</span>(g,c);
+        <span class="tok-keyword">if</span> again.level != level || again.medals != level || again.count != <span class="tok-number">0</span> ||
+            next.level != (level+<span class="tok-number">1</span>)%<span class="tok-number">3</span> || next.medals != (level+<span class="tok-number">1</span>)%<span class="tok-number">3</span> ||
+            next.begun || next.paused || next.armed { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;delivery reset&quot;</span>); }
+    }
+    <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">test_switch</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> g = <span class="tok-method">garden</span>(<span class="tok-number">0</span>)?;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> s = <span class="tok-method">controls</span>(g,<span class="tok-method">begin</span>(<span class="tok-number">0</span>,<span class="tok-number">0</span>),<span class="tok-number">true</span>,<span class="tok-number">83.0</span>,<span class="tok-number">91.0</span>,<span class="tok-number">false</span>,<span class="tok-number">false</span>,<span class="tok-number">false</span>,<span class="tok-number">0.1</span>);
+    <span class="tok-keyword">if</span> !s.begun || s.at &lt;= <span class="tok-number">0.0</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;launch&quot;</span>); }
+    s = <span class="tok-method">act</span>(g,s);
+    <span class="tok-keyword">if</span> !s.armed || <span class="tok-method">act</span>(g,s).armed { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;toggle&quot;</span>); }
+    s = <span class="tok-method">controls</span>(g,s,<span class="tok-number">true</span>,<span class="tok-number">416.0</span>,<span class="tok-number">316.0</span>,<span class="tok-number">false</span>,<span class="tok-number">false</span>,<span class="tok-number">false</span>,<span class="tok-number">0.1</span>);
+    <span class="tok-keyword">if</span> !s.paused || <span class="tok-method">fly</span>(g,s,<span class="tok-number">0.05</span>).at != s.at { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;pause&quot;</span>); }
+    s = <span class="tok-method">controls</span>(g,s,<span class="tok-number">false</span>,<span class="tok-number">0.0</span>,<span class="tok-number">0.0</span>,<span class="tok-number">false</span>,<span class="tok-number">true</span>,<span class="tok-number">false</span>,<span class="tok-number">0.1</span>);
+    <span class="tok-keyword">if</span> !s.armed || s.paused { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;resume&quot;</span>); }
+    <span class="tok-comment">// Exact arrival, then a split and an unsplit crossing of the same gate.</span>
+    s.at = g.gates[<span class="tok-number">0</span>].a.at - <span class="tok-number">3.0</span>;
+    <span class="tok-keyword">let</span> there = <span class="tok-method">fly</span>(g,s,<span class="tok-number">0.03125</span>);
+    <span class="tok-keyword">let</span> half = <span class="tok-method">fly</span>(g,there,<span class="tok-number">0.03125</span>);
+    <span class="tok-keyword">let</span> full = <span class="tok-method">fly</span>(g,s,<span class="tok-number">0.0625</span>);
+    <span class="tok-keyword">if</span> there.lane != <span class="tok-number">1</span> || there.at != g.gates[<span class="tok-number">0</span>].b.at || there.armed ||
+        full.lane != <span class="tok-number">1</span> || full.changes != <span class="tok-number">1</span> || full.at != half.at || half.at != <span class="tok-number">3.0</span> {
+        <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;remaining travel after switching&quot;</span>);
+    }
+    <span class="tok-keyword">let</span> back = <span class="tok-method">controls</span>(g,full,<span class="tok-number">true</span>,<span class="tok-number">510.0</span>,<span class="tok-number">316.0</span>,<span class="tok-number">false</span>,<span class="tok-number">false</span>,<span class="tok-number">false</span>,<span class="tok-number">0.1</span>);
+    <span class="tok-keyword">if</span> back.begun || back.at != <span class="tok-number">0.0</span> || back.changes != <span class="tok-number">0</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;retry button&quot;</span>); }
+    <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">test_envelopes</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> g = <span class="tok-method">garden</span>(<span class="tok-number">1</span>)?;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> s = <span class="tok-method">act</span>(g,<span class="tok-method">begin</span>(<span class="tok-number">1</span>,<span class="tok-number">1</span>));
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">250</span> { s = <span class="tok-method">fly</span>(g,s,<span class="tok-number">0.1</span>); }
+    <span class="tok-keyword">if</span> s.count != <span class="tok-number">2</span> || s.bag != <span class="tok-number">3</span> || s.medals != <span class="tok-number">1</span> || <span class="tok-method">won</span>(g,s) {
+        <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;duplicate letter on repeated lap&quot;</span>);
+    }
+    <span class="tok-keyword">if</span> <a class="code-ref" href="../../../module-core.html#is_ok" title="Test whether a result succeeded."><span class="tok-method">is_ok</span></a>(<span class="tok-method">sprites</span>(b<span class="tok-string">&quot;&quot;</span>)) || <a class="code-ref" href="../../../module-core.html#is_ok" title="Test whether a result succeeded." tabindex="-1"><span class="tok-method">is_ok</span></a>(<span class="tok-method">sprites</span>(b<span class="tok-string">&quot;RVAT&quot;</span>)) ||
+        <a class="code-ref" href="../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(<span class="tok-method">sprites</span>(<a class="code-ref" href="../../../module-core.html#embed_bytes" title="Include a file as immutable bytes." tabindex="-1"><span class="tok-method">embed_bytes</span></a>(<span class="tok-string">&quot;petal_post.rvat&quot;</span>))?) != <span class="tok-number">6</span> {
+        <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;bird frames&quot;</span>);
+    }
+    <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../index.html">Contents</a>
+<a href="../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

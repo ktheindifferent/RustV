@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>bootstrap/constraints.rs · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../site.css">
+<link rel="stylesheet" href="../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../index.html">Contents</a><a href="../../reference.html">API</a>
+<a href="../../../index.html#source/bootstrap/constraints.rs" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../toolchain.html#bootstrap">← Native toolchain</a></div><h1 class="read-file">bootstrap/constraints.rs</h1><pre role="group" aria-label="Rust"><code tabindex="0" class="language-rust"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-comment">//! Resolve nominal trait names before parsing generic declarations. RustV</span>
+<span class="tok-comment">//! checks method presence and argument labels before comparing the</span>
+<span class="tok-comment">//! substituted parameter and return types in semantic_types.rs.</span>
+<span class="tok-keyword">use</span> super::<span class="tok-type">Result</span>;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span>::collections::{<span class="tok-type">BTreeMap</span>, <span class="tok-type">BTreeSet</span>, <span class="tok-type">HashMap</span>};
+
+<span class="tok-comment">// Keep reservation, spelling hints and editor completions in one order.</span>
+<span class="tok-comment">// The seed and RustV parsers check the actual operations independently.</span>
+<span class="tok-keyword">pub</span>(super) <span class="tok-keyword">const</span> <span class="tok-type">BOUNDS</span>: &amp;[(&amp;str, &amp;str)] = &amp;[
+    (<span class="tok-string">&quot;eq&quot;</span>, <span class="tok-string">&quot;Equality comparisons&quot;</span>),
+    (<span class="tok-string">&quot;ord&quot;</span>, <span class="tok-string">&quot;Total order and equality&quot;</span>),
+    (<span class="tok-string">&quot;hash&quot;</span>, <span class="tok-string">&quot;Hashing and equality for hash table keys&quot;</span>),
+    (<span class="tok-string">&quot;add&quot;</span>, <span class="tok-string">&quot;Addition and text concatenation&quot;</span>),
+    (<span class="tok-string">&quot;number&quot;</span>, <span class="tok-string">&quot;Arithmetic on integer and floating-point types&quot;</span>),
+    (<span class="tok-string">&quot;integer&quot;</span>, <span class="tok-string">&quot;Bit operations, total order and ranges on all integer widths&quot;</span>),
+    (<span class="tok-string">&quot;signed&quot;</span>, <span class="tok-string">&quot;Negation and arithmetic on signed integers and floats&quot;</span>),
+    (<span class="tok-string">&quot;float&quot;</span>, <span class="tok-string">&quot;Decimal precision and arithmetic on f32 and f64&quot;</span>),
+    (<span class="tok-string">&quot;show&quot;</span>, <span class="tok-string">&quot;Text interpolation&quot;</span>),
+    (<span class="tok-string">&quot;csv&quot;</span>, <span class="tok-string">&quot;Read and write typed records with use std csv&quot;</span>),
+    (<span class="tok-string">&quot;json&quot;</span>, <span class="tok-string">&quot;Read and write typed JSON with use std json&quot;</span>),
+    (<span class="tok-string">&quot;send&quot;</span>, <span class="tok-string">&quot;Owned values that can be shared with a native task&quot;</span>),
+];
+
+#[<span class="tok-method">derive</span>(<span class="tok-type">Clone</span>)]
+<span class="tok-keyword">pub</span>(super) <span class="tok-keyword">struct</span> <span class="tok-type">Requirement</span> {
+    <span class="tok-keyword">pub</span> name: <span class="tok-type">String</span>,
+    <span class="tok-keyword">pub</span> labels: <span class="tok-type">Vec</span>&lt;<span class="tok-type">String</span>&gt;,
+    <span class="tok-keyword">pub</span> defaulted: <span class="tok-type">bool</span>,
+}
+
+#[<span class="tok-method">derive</span>(<span class="tok-type">Default</span>)]
+<span class="tok-keyword">pub</span>(super) <span class="tok-keyword">struct</span> <span class="tok-type">Contracts</span> {
+    <span class="tok-keyword">pub</span> exported: <span class="tok-type">BTreeSet</span>&lt;<span class="tok-type">String</span>&gt;,
+    <span class="tok-keyword">pub</span> arity: <span class="tok-type">HashMap</span>&lt;<span class="tok-type">String</span>, usize&gt;,
+    <span class="tok-keyword">pub</span> parents: super::supertraits::<span class="tok-type">Parents</span>,
+    <span class="tok-keyword">pub</span> members: <span class="tok-type">BTreeMap</span>&lt;<span class="tok-type">String</span>, <span class="tok-type">Vec</span>&lt;<span class="tok-type">Requirement</span>&gt;&gt;,
+    defined: <span class="tok-type">BTreeSet</span>&lt;<span class="tok-type">String</span>&gt;,
+    implementations: <span class="tok-type">BTreeSet</span>&lt;(<span class="tok-type">String</span>, <span class="tok-type">String</span>)&gt;,
+    bounds: <span class="tok-type">HashMap</span>&lt;<span class="tok-type">String</span>, <span class="tok-type">Vec</span>&lt;<span class="tok-type">String</span>&gt;&gt;,
+}
+
+<span class="tok-keyword">impl</span> <span class="tok-type">Contracts</span> {
+    <span class="tok-comment">// The parser stopped immediately after an unrecognized bound. Retain</span>
+    <span class="tok-comment">// its source position, and avoid suggesting impossible or repeated</span>
+    <span class="tok-comment">// constraints on either side of that name in the same parameter.</span>
+    <span class="tok-keyword">pub</span> <span class="tok-keyword">fn</span> <span class="tok-method">bound_hint</span>(
+        &amp;<span class="tok-keyword">self</span>,
+        message: &amp;<span class="tok-keyword">mut</span> <span class="tok-type">String</span>,
+        words: &amp;[<span class="tok-type">String</span>],
+        at: usize,
+        freestanding: <span class="tok-type">bool</span>,
+        has_json: <span class="tok-type">bool</span>,
+        has_csv: <span class="tok-type">bool</span>,
+    ) {
+        <span class="tok-keyword">let</span> <span class="tok-type">Some</span>(name) = words.<span class="tok-method">get</span>(at) <span class="tok-keyword">else</span> { <span class="tok-keyword">return</span> };
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> start = at;
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> end = at;
+        <span class="tok-keyword">while</span> start &gt;= <span class="tok-number">2</span> &amp;&amp; words[start - <span class="tok-number">1</span>] == <span class="tok-string">&quot;+&quot;</span> {
+            start -= <span class="tok-number">2</span>;
+        }
+        <span class="tok-keyword">while</span> end + <span class="tok-number">2</span> &lt; words.<span class="tok-method">len</span>() &amp;&amp; words[end + <span class="tok-number">1</span>] == <span class="tok-string">&quot;+&quot;</span> {
+            end += <span class="tok-number">2</span>;
+        }
+        <span class="tok-keyword">let</span> owner = (start &gt;= <span class="tok-number">3</span> &amp;&amp; words[start - <span class="tok-number">3</span>] == <span class="tok-string">&quot;trait&quot;</span> &amp;&amp; words[start - <span class="tok-number">1</span>] == <span class="tok-string">&quot;:&quot;</span>)
+            .<span class="tok-method">then</span>(|| words[start - <span class="tok-number">2</span>].<span class="tok-method">as_str</span>());
+        <span class="tok-keyword">let</span> direct = (start..=end)
+            .<span class="tok-method">step_by</span>(<span class="tok-number">2</span>)
+            .<span class="tok-method">filter</span>(|&amp;i| i != at)
+            .<span class="tok-type">map</span>(|i| words[i].<span class="tok-method">as_str</span>());
+        <span class="tok-keyword">let</span> others: <span class="tok-type">BTreeSet</span>&lt;_&gt; = <span class="tok-keyword">self</span>.parents.<span class="tok-method">walk</span>(direct).<span class="tok-method">collect</span>();
+        <span class="tok-keyword">let</span> builtins: <span class="tok-type">Vec</span>&lt;_&gt; = <span class="tok-type">BOUNDS</span>
+            .<span class="tok-method">iter</span>()
+            .<span class="tok-type">map</span>(|&amp;(name, _)| name)
+            .<span class="tok-method">filter</span>(|&amp;name| (name != <span class="tok-string">&quot;show&quot;</span> || !freestanding) &amp;&amp; (name != <span class="tok-string">&quot;json&quot;</span> || has_json))
+            .<span class="tok-method">filter</span>(|&amp;name| name != <span class="tok-string">&quot;csv&quot;</span> || has_csv)
+            .<span class="tok-method">filter</span>(|candidate| {
+                others
+                    .<span class="tok-method">iter</span>()
+                    .<span class="tok-method">all</span>(|bound| super::obligations::<span class="tok-method">adds_bound</span>(bound, candidate))
+            })
+            .<span class="tok-method">collect</span>();
+        <span class="tok-keyword">let</span> traits = <span class="tok-keyword">self</span>
+            .members
+            .<span class="tok-method">keys</span>()
+            .<span class="tok-type">map</span>(<span class="tok-type">String</span>::as_str)
+            .<span class="tok-method">filter</span>(|&amp;name| !others.<span class="tok-method">contains</span>(name))
+            .<span class="tok-method">filter</span>(|&amp;name| !<span class="tok-keyword">self</span>.parents.<span class="tok-method">guarantees</span>(name).<span class="tok-method">any</span>(|candidate| {
+                others.<span class="tok-method">iter</span>().<span class="tok-method">any</span>(|current| super::obligations::<span class="tok-method">conflicts_with</span>(current, candidate))
+            }))
+            .<span class="tok-method">filter</span>(|&amp;name| !owner.<span class="tok-method">is_some_and</span>(|ty| <span class="tok-keyword">self</span>.parents.<span class="tok-method">walk</span>([name]).<span class="tok-method">any</span>(|b| b == ty)));
+        <span class="tok-keyword">let</span> candidates = builtins.<span class="tok-method">iter</span>().<span class="tok-method">copied</span>().<span class="tok-method">chain</span>(traits);
+        <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <span class="tok-type">Some</span>(replacement) = super::spelling::<span class="tok-method">closest</span>(name, candidates) {
+            message.<span class="tok-method">push_str</span>(&amp;format!(<span class="tok-string">&quot;\n  = did you mean `{replacement}`?&quot;</span>));
+        } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> !builtins.<span class="tok-method">is_empty</span>() {
+            message.<span class="tok-method">push_str</span>(&amp;format!(
+                <span class="tok-string">&quot;, expected {} or a declared trait&quot;</span>,
+                builtins.<span class="tok-method">join</span>(<span class="tok-string">&quot;, &quot;</span>)
+            ));
+        }
+    }
+
+    <span class="tok-keyword">pub</span> <span class="tok-keyword">fn</span> <span class="tok-method">clear</span>(&amp;<span class="tok-keyword">mut</span> <span class="tok-keyword">self</span>) {
+        <span class="tok-keyword">self</span>.bounds.<span class="tok-method">clear</span>();
+    }
+
+    <span class="tok-keyword">pub</span> <span class="tok-keyword">fn</span> <span class="tok-method">bind</span>(&amp;<span class="tok-keyword">mut</span> <span class="tok-keyword">self</span>, names: &amp;[<span class="tok-type">String</span>], declarations: &amp;[<span class="tok-type">String</span>]) {
+        <span class="tok-keyword">if</span> <span class="tok-keyword">self</span>.members.<span class="tok-method">is_empty</span>() { <span class="tok-keyword">return</span>; }
+        <span class="tok-keyword">for</span> (name, requirements) <span class="tok-keyword">in</span> names.<span class="tok-method">iter</span>().<span class="tok-method">zip</span>(declarations) {
+            <span class="tok-keyword">let</span> traits: <span class="tok-type">Vec</span>&lt;_&gt; = requirements.<span class="tok-method">split</span>(<span class="tok-string">&quot; + &quot;</span>).<span class="tok-method">filter_map</span>(|bound| {
+                bound.<span class="tok-method">strip_prefix</span>(<span class="tok-string">&quot;rv_&quot;</span>).<span class="tok-type">map</span>(|n| n.<span class="tok-method">split</span>(&#39;&lt;&#39;).<span class="tok-method">next</span>().<span class="tok-method">unwrap</span>())
+                    .<span class="tok-method">filter</span>(|n| <span class="tok-keyword">self</span>.members.<span class="tok-method">contains_key</span>(*n)).<span class="tok-type">map</span>(str::to_owned)
+            }).<span class="tok-method">collect</span>();
+            <span class="tok-keyword">if</span> !traits.<span class="tok-method">is_empty</span>() {
+                <span class="tok-keyword">self</span>.bounds.<span class="tok-method">insert</span>(name.<span class="tok-method">trim_start_matches</span>(<span class="tok-string">&quot;rv_&quot;</span>).<span class="tok-method">to_owned</span>(), traits);
+            }
+        }
+    }
+
+    <span class="tok-keyword">pub</span> <span class="tok-keyword">fn</span> receiver&lt;&#39;a&gt;(&amp;&#39;a <span class="tok-keyword">self</span>, name: &amp;&#39;a str, method: &amp;str) -&gt; <span class="tok-type">Result</span>&lt;&amp;&#39;a str&gt; {
+        <span class="tok-keyword">self</span>.<span class="tok-method">receiver_from</span>(name, method, <span class="tok-keyword">self</span>.bounds.<span class="tok-method">get</span>(name).<span class="tok-type">map</span>(<span class="tok-type">Vec</span>::as_slice))
+    }
+
+    <span class="tok-keyword">pub</span> <span class="tok-keyword">fn</span> receiver_from&lt;&#39;a&gt;(
+        &amp;&#39;a <span class="tok-keyword">self</span>, name: &amp;&#39;a str, method: &amp;str, generic: <span class="tok-type">Option</span>&lt;&amp;&#39;a [<span class="tok-type">String</span>]&gt;,
+    ) -&gt; <span class="tok-type">Result</span>&lt;&amp;&#39;a str&gt; {
+        <span class="tok-keyword">if</span> generic.<span class="tok-method">is_none</span>() &amp;&amp; <span class="tok-keyword">self</span>.parents.<span class="tok-method">get</span>(name).<span class="tok-method">is_none</span>() { <span class="tok-keyword">return</span> <span class="tok-type">Ok</span>(name); }
+        <span class="tok-keyword">let</span> roots = generic.<span class="tok-method">into_iter</span>().<span class="tok-method">flatten</span>().<span class="tok-type">map</span>(<span class="tok-type">String</span>::as_str)
+            .<span class="tok-method">chain</span>(generic.<span class="tok-method">is_none</span>().<span class="tok-method">then_some</span>(name));
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> matches = <span class="tok-keyword">self</span>.parents.<span class="tok-method">walk</span>(roots).<span class="tok-method">filter</span>(|&amp;ty| {
+            <span class="tok-keyword">self</span>.members.<span class="tok-method">get</span>(ty).<span class="tok-method">is_some_and</span>(|items| items.<span class="tok-method">iter</span>().<span class="tok-method">any</span>(|m| m.name == method))
+        });
+        <span class="tok-keyword">let</span> <span class="tok-type">Some</span>(first) = matches.<span class="tok-method">next</span>() <span class="tok-keyword">else</span> {
+            <span class="tok-keyword">if</span> generic.<span class="tok-method">is_none</span>() { <span class="tok-keyword">return</span> <span class="tok-type">Ok</span>(name); }
+            <span class="tok-keyword">return</span> <span class="tok-type">Err</span>(format!(<span class="tok-string">&quot;no bound on {name} provides method {method}&quot;</span>));
+        };
+        <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <span class="tok-type">Some</span>(second) = matches.<span class="tok-method">next</span>() {
+            <span class="tok-keyword">return</span> <span class="tok-type">Err</span>(format!(<span class="tok-string">&quot;ambiguous method {method} on {name}, available from both {first} and {second}&quot;</span>));
+        }
+        <span class="tok-type">Ok</span>(first)
+    }
+
+    <span class="tok-keyword">pub</span> <span class="tok-keyword">fn</span> <span class="tok-method">define</span>(&amp;<span class="tok-keyword">mut</span> <span class="tok-keyword">self</span>, name: &amp;str) -&gt; <span class="tok-type">Result</span>&lt;()&gt; {
+        <span class="tok-keyword">if</span> !<span class="tok-keyword">self</span>.defined.<span class="tok-method">insert</span>(name.<span class="tok-method">to_owned</span>()) {
+            <span class="tok-keyword">return</span> <span class="tok-type">Err</span>(format!(<span class="tok-string">&quot;duplicate trait {name}&quot;</span>));
+        }
+        <span class="tok-keyword">if</span> name == <span class="tok-string">&quot;Self&quot;</span> || <span class="tok-type">BOUNDS</span>.<span class="tok-method">iter</span>().<span class="tok-method">any</span>(|&amp;(bound, _)| name == bound) {
+            <span class="tok-keyword">return</span> <span class="tok-type">Err</span>(format!(<span class="tok-string">&quot;reserved trait name {name}&quot;</span>));
+        }
+        <span class="tok-type">Ok</span>(())
+    }
+
+    <span class="tok-keyword">pub</span> <span class="tok-keyword">fn</span> <span class="tok-method">implement</span>(&amp;<span class="tok-keyword">mut</span> <span class="tok-keyword">self</span>, name: &amp;str, owner: &amp;str) -&gt; <span class="tok-type">Result</span>&lt;()&gt; {
+        <span class="tok-keyword">if</span> !<span class="tok-keyword">self</span>.members.<span class="tok-method">contains_key</span>(name) {
+            <span class="tok-keyword">return</span> <span class="tok-type">Err</span>(super::spelling::<span class="tok-method">unknown</span>(<span class="tok-string">&quot;trait&quot;</span>, name, <span class="tok-keyword">self</span>.members.<span class="tok-method">keys</span>().<span class="tok-type">map</span>(<span class="tok-type">String</span>::as_str)));
+        }
+        <span class="tok-keyword">if</span> !<span class="tok-keyword">self</span>.implementations.<span class="tok-method">insert</span>((name.<span class="tok-method">to_owned</span>(), owner.<span class="tok-method">to_owned</span>())) {
+            <span class="tok-keyword">return</span> <span class="tok-type">Err</span>(format!(<span class="tok-string">&quot;duplicate implementation of {name} for {owner}&quot;</span>));
+        }
+        <span class="tok-type">Ok</span>(())
+    }
+
+    <span class="tok-keyword">pub</span> <span class="tok-keyword">fn</span> <span class="tok-method">check</span>(&amp;<span class="tok-keyword">self</span>, name: &amp;str, provided: &amp;[<span class="tok-type">Requirement</span>]) -&gt; <span class="tok-type">Option</span>&lt;(usize, <span class="tok-type">String</span>)&gt; {
+        <span class="tok-keyword">let</span> required = &amp;<span class="tok-keyword">self</span>.members[name];
+        #[<span class="tok-method">cfg</span>(rv_scanner)]
+        { super::scanner::<span class="tok-method">check_contract</span>(name, required, provided) }
+        #[<span class="tok-method">cfg</span>(<span class="tok-method">not</span>(rv_scanner))]
+        {
+            <span class="tok-keyword">for</span> (i, member) <span class="tok-keyword">in</span> provided.<span class="tok-method">iter</span>().<span class="tok-method">enumerate</span>() {
+                <span class="tok-keyword">let</span> method = &amp;member.name;
+                <span class="tok-keyword">let</span> <span class="tok-type">Some</span>(want) = required.<span class="tok-method">iter</span>().<span class="tok-method">find</span>(|r| r.name == *method) <span class="tok-keyword">else</span> {
+                    <span class="tok-keyword">return</span> <span class="tok-type">Some</span>((i, format!(<span class="tok-string">&quot;method {method} is not part of trait {name}&quot;</span>)));
+                };
+                <span class="tok-keyword">if</span> want.labels.<span class="tok-method">len</span>() != member.labels.<span class="tok-method">len</span>() {
+                    <span class="tok-keyword">let</span> args = super::declarations::<span class="tok-method">arguments</span>(want.labels.<span class="tok-method">len</span>());
+                    <span class="tok-keyword">return</span> <span class="tok-type">Some</span>((i, format!(<span class="tok-string">&quot;method {name}.{method} expects {args}&quot;</span>)));
+                }
+                <span class="tok-keyword">for</span> (j, label) <span class="tok-keyword">in</span> want.labels.<span class="tok-method">iter</span>().<span class="tok-method">enumerate</span>() {
+                    <span class="tok-keyword">if</span> *label != member.labels[j] {
+                        <span class="tok-keyword">return</span> <span class="tok-type">Some</span>((i, format!(<span class="tok-string">&quot;method {name}.{method} needs parameter {label} at position {}&quot;</span>, j + <span class="tok-number">1</span>)));
+                    }
+                }
+            }
+            required.<span class="tok-method">iter</span>().<span class="tok-method">find</span>(|m| !m.defaulted &amp;&amp; !provided.<span class="tok-method">iter</span>().<span class="tok-method">any</span>(|p| p.name == m.name)).<span class="tok-type">map</span>(|r| {
+                (provided.<span class="tok-method">len</span>(), format!(<span class="tok-string">&quot;missing method {} for trait {name}&quot;</span>, r.name))
+            })
+        }
+    }
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../index.html">Contents</a>
+<a href="../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

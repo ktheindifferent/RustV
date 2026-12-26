@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>examples/shape_classifier.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../site.css">
+<link rel="stylesheet" href="../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../index.html">Contents</a><a href="../../reference.html">API</a>
+<a href="../../../index.html#source/examples/shape_classifier.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow">Source file</div><h1 class="read-file">examples/shape_classifier.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-comment">// Learn three kinds of five-by-five marks without a dataset download.</span>
+<span class="tok-comment">// Pass a destination to publish the trained model and verify it from disk.</span>
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> fs;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> io;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> math;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> neural;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> random;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> tensor;
+
+<span class="tok-keyword">fn</span> <span class="tok-method">marks</span>(<span class="tok-type">int</span> seed, <span class="tok-type">int</span> copies) -&gt; <span class="tok-type">result</span>&lt;(tensor.<span class="tok-type">Tensor</span>, <span class="tok-type">list</span>&lt;<span class="tok-type">int</span>&gt;)&gt; {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> pixels = <a class="code-ref" href="../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()."><span class="tok-type">list</span></a>&lt;<span class="tok-type">f64</span>&gt;();
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> labels = <a class="code-ref" href="../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()." tabindex="-1"><span class="tok-type">list</span></a>&lt;<span class="tok-type">int</span>&gt;();
+    <span class="tok-keyword">for</span> _ <span class="tok-keyword">in</span> <span class="tok-number">0</span>..copies {
+        <span class="tok-keyword">for</span> label <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">3</span> {
+            <span class="tok-keyword">for</span> y <span class="tok-keyword">in</span> <span class="tok-number">1</span>..<span class="tok-number">4</span> {
+                <span class="tok-keyword">for</span> x <span class="tok-keyword">in</span> <span class="tok-number">1</span>..<span class="tok-number">4</span> {
+                    <a class="code-ref" href="../../module-core.html#push" title="Add one element at the end of a mutable list."><span class="tok-method">push</span></a>(labels, label);
+                    <span class="tok-keyword">for</span> j <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">5</span> {
+                        <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">5</span> {
+                            <span class="tok-keyword">let</span> ink = (label != <span class="tok-number">0</span> &amp;&amp; j == y) || (label != <span class="tok-number">1</span> &amp;&amp; i == x);
+                            <span class="tok-keyword">let</span> noise = math.<a class="code-ref" href="../../module-math.html#math.widen" title="Convert an f32 to f64."><span class="tok-method">widen</span></a>(random.<a class="code-ref" href="../../module-random.html#random.unit_at" title="Return an f32 from zero up to but excluding one."><span class="tok-method">unit_at</span></a>(seed, <a class="code-ref" href="../../module-core.html#list_len" title="Count the elements of a list in constant time."><span class="tok-method">list_len</span></a>(pixels))) * <span class="tok-number">0.2f64</span>;
+                            <a class="code-ref" href="../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(pixels, <span class="tok-keyword">if</span> ink {
+                                <span class="tok-number">1f64</span> - noise
+                            } <span class="tok-keyword">else</span> {
+                                noise
+                            });
+                        }
+                    }
+                }
+            }
+        }
+    }
+    <a class="code-ref" href="../../module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>((tensor.<a class="code-ref" href="../../module-tensor.html#tensor.create" title="Build from a shape and an exact number of flat values."><span class="tok-method">create</span></a>([<a class="code-ref" href="../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(labels), <span class="tok-number">25</span>], pixels)?, labels))
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">train</span>() -&gt; <span class="tok-type">result</span>&lt;neural.<span class="tok-type">Network</span>&gt; {
+    <span class="tok-keyword">let</span> (images, labels) = <span class="tok-method">marks</span>(<span class="tok-number">11</span>, <span class="tok-number">3</span>)?;
+    <span class="tok-keyword">let</span> targets = neural.<a class="code-ref" href="../../module-neural.html#neural.one_hot" title="Turn a nonempty list of class indices into rows of zeros and ones."><span class="tok-method">one_hot</span></a>(labels, <span class="tok-number">3</span>)?;
+    <span class="tok-keyword">let</span> net = neural.<a class="code-ref" href="../../module-neural.html#neural.initialize" title="Initialize weights from a seed and set biases to zero."><span class="tok-method">initialize</span></a>([<span class="tok-number">25</span>, <span class="tok-number">12</span>, <span class="tok-number">3</span>], neural.<span class="tok-type">Activation</span>::<span class="tok-type">Tanh</span>, <span class="tok-number">42</span>)?;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> training = neural.<a class="code-ref" href="../../module-neural.html#neural.adam" title="Create a trainer with zero first and second moments."><span class="tok-method">adam</span></a>(net);
+    <span class="tok-keyword">for</span> epoch <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">24</span> {
+        training = neural.<a class="code-ref" href="../../module-neural.html#neural.epoch" title="Shuffle the row indices from the supplied seed, keep inputs and targets paired and apply step to each mini-batch."><span class="tok-method">epoch</span></a>(training, images, targets, neural.<span class="tok-type">Loss</span>::<span class="tok-type">CrossEntropy</span>,
+            <span class="tok-number">16</span>, <span class="tok-number">0.025f64</span>, <span class="tok-number">1f64</span>, epoch)?;
+    }
+    <a class="code-ref" href="../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(neural.<a class="code-ref" href="../../module-neural.html#neural.model" title="Take a snapshot of the trainer’s current network."><span class="tok-method">model</span></a>(training))
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">main</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> paths = <a class="code-ref" href="../../module-core.html#args" title="Collect the program arguments after the executable name as a list of native paths."><span class="tok-method">args</span></a>();
+    <span class="tok-keyword">if</span> <a class="code-ref" href="../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(paths) &gt; <span class="tok-number">1</span> {
+        <span class="tok-keyword">return</span> <a class="code-ref" href="../../module-core.html#err" title="Construct a failed result with an error of the declared type."><span class="tok-method">err</span></a>(<span class="tok-string">&quot;usage: shape_classifier [MODEL]&quot;</span>);
+    }
+    <span class="tok-keyword">let</span> net = <span class="tok-method">train</span>()?;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> data = neural.<a class="code-ref" href="../../module-neural.html#neural.encode" title="Write an inference model to bytes."><span class="tok-method">encode</span></a>(net);
+    <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <a class="code-ref" href="../../module-core.html#some" title="Wrap a value as the present case of an option."><span class="tok-method">some</span></a>(destination) = <a class="code-ref" href="../../module-core.html#list_first" title="Return the first element inside some or none() for an empty list."><span class="tok-method">list_first</span></a>(paths) {
+        <span class="tok-keyword">let</span> writer = io.<a class="code-ref" href="../../module-io.html#io.stage" title="Create a temporary output file in the destination’s existing parent directory."><span class="tok-method">stage</span></a>(destination)?;
+        io.<a class="code-ref" href="../../module-io.html#io.write" title="Write the complete buffer to a writer."><span class="tok-method">write</span></a>(writer, data)?;
+        io.<a class="code-ref" href="../../module-io.html#io.commit" title="Flush and sync a staged file, replace its destination and close every copy of the writer."><span class="tok-method">commit</span></a>(writer)?;
+        data = fs.<a class="code-ref" href="../../module-fs.html#fs.read_regular_bounded" title="Read at most maximum bytes from a regular file and reject larger input."><span class="tok-method">read_regular_bounded</span></a>(destination, <span class="tok-number">4096</span>)?;
+    }
+    <span class="tok-keyword">let</span> loaded = neural.<a class="code-ref" href="../../module-neural.html#neural.decode" title="Read an inference model."><span class="tok-method">decode</span></a>(data)?;
+    <span class="tok-keyword">if</span> loaded != net {
+        <span class="tok-keyword">return</span> <a class="code-ref" href="../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;the reloaded model changed&quot;</span>);
+    }
+    <span class="tok-keyword">let</span> (held_out, actual) = <span class="tok-method">marks</span>(<span class="tok-number">209</span>, <span class="tok-number">2</span>)?;
+    <span class="tok-keyword">let</span> predicted = neural.<a class="code-ref" href="../../module-neural.html#neural.classify" title="Return the column number with the highest score for each sample."><span class="tok-method">classify</span></a>(loaded, held_out)?;
+    <span class="tok-keyword">let</span> counts = tensor.<a class="code-ref" href="../../module-tensor.html#tensor.data" title="Return a flat snapshot for a file, a chart or a matrix."><span class="tok-method">data</span></a>(neural.<a class="code-ref" href="../../module-neural.html#neural.confusion" title="Count each pair of actual and predicted class numbers."><span class="tok-method">confusion</span></a>(actual, predicted, <span class="tok-number">3</span>)?);
+    <a class="code-ref" href="../../module-core.html#print" title="Write a line of text to standard output, adding a newline."><span class="tok-method">print</span></a>(<span class="tok-string">&quot;actual       vertical horizontal cross&quot;</span>);
+    <span class="tok-keyword">for</span> i, label <span class="tok-keyword">in</span> [<span class="tok-string">&quot;vertical  &quot;</span>, <span class="tok-string">&quot;horizontal&quot;</span>, <span class="tok-string">&quot;cross     &quot;</span>] {
+        <a class="code-ref" href="../../module-core.html#print" title="Write a line of text to standard output, adding a newline." tabindex="-1"><span class="tok-method">print</span></a>(<span class="tok-keyword">f</span><span class="tok-string">&quot;</span><span class="tok-keyword">{</span>label<span class="tok-keyword">}</span><span class="tok-string">      </span><span class="tok-keyword">{</span>counts[<span class="tok-number">3</span>*i]<span class="tok-number">:.0</span><span class="tok-keyword">}</span><span class="tok-string">        </span><span class="tok-keyword">{</span>counts[<span class="tok-number">3</span>*i+<span class="tok-number">1</span>]<span class="tok-number">:.0</span><span class="tok-keyword">}</span><span class="tok-string">       </span><span class="tok-keyword">{</span>counts[<span class="tok-number">3</span>*i+<span class="tok-number">2</span>]<span class="tok-number">:.0</span><span class="tok-keyword">}</span><span class="tok-string">&quot;</span>);
+    }
+    <span class="tok-keyword">let</span> accuracy = neural.<a class="code-ref" href="../../module-neural.html#neural.accuracy" title="Return the fraction of matching labels from two nonempty lists of equal length."><span class="tok-method">accuracy</span></a>(actual, predicted)?;
+    <a class="code-ref" href="../../module-core.html#print" title="Write a line of text to standard output, adding a newline." tabindex="-1"><span class="tok-method">print</span></a>(<span class="tok-keyword">f</span><span class="tok-string">&quot;held-out accuracy </span><span class="tok-keyword">{</span>accuracy * <span class="tok-number">100f64</span><span class="tok-number">:.1</span><span class="tok-keyword">}</span><span class="tok-string">%&quot;</span>);
+    <span class="tok-keyword">if</span> accuracy &lt; <span class="tok-number">0.95f64</span> {
+        <span class="tok-keyword">return</span> <a class="code-ref" href="../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;model missed too many marks&quot;</span>);
+    }
+    <a class="code-ref" href="../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../index.html">Contents</a>
+<a href="../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

@@ -1,0 +1,336 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>compiler/inference.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../site.css">
+<link rel="stylesheet" href="../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../index.html">Contents</a><a href="../../reference.html">API</a>
+<a href="../../../index.html#source/compiler/inference.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../toolchain.html#bootstrap">← Native toolchain</a></div><h1 class="read-file">compiler/inference.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-comment">// A term is an index into the shared type table. Zero is opaque to RustV.</span>
+<span class="tok-comment">// A variable represents a type parameter at a single call. Keep distinct</span>
+<span class="tok-comment">// names in a per-file table and use a small key when comparing terms.</span>
+<span class="tok-keyword">copy</span> <span class="tok-keyword">enum</span> <span class="tok-type">TypeKind</span> {
+    <span class="tok-type">Variable</span>, <span class="tok-type">Bytes</span>, <span class="tok-type">Text</span>, <span class="tok-type">List</span>, <span class="tok-type">Array</span>, <span class="tok-type">Set</span>, <span class="tok-type">Map</span>, <span class="tok-type">Keys</span>, <span class="tok-type">Values</span>, <span class="tok-type">Iterator</span>(<span class="tok-type">int</span>),
+    <span class="tok-type">Tuple</span>, <span class="tok-type">Option</span>, <span class="tok-type">Result</span>, <span class="tok-type">Function</span>, <span class="tok-type">Named</span>(<span class="tok-type">int</span>)
+}
+<span class="tok-comment">// Arguments occupy a contiguous range in one immutable table shared by</span>
+<span class="tok-comment">// every term. Empty terms can share a start position.</span>
+<span class="tok-keyword">copy</span> <span class="tok-keyword">struct</span> <span class="tok-type">TypeTerm</span>(<span class="tok-type">TypeKind</span> kind, <span class="tok-type">int</span> start, <span class="tok-type">int</span> arity);
+<span class="tok-keyword">struct</span> <span class="tok-type">TypePair</span>(<span class="tok-type">int</span> expected, <span class="tok-type">int</span> actual);
+<span class="tok-keyword">enum</span> <span class="tok-type">Projection</span> {
+    <span class="tok-type">Direct</span>, <span class="tok-type">Item</span>(<span class="tok-type">int</span>), <span class="tok-type">IterIndex</span>(<span class="tok-type">int</span>), <span class="tok-type">IterValue</span>(<span class="tok-type">int</span>, <span class="tok-type">int</span>),
+    <span class="tok-type">Tuple</span>(<span class="tok-type">int</span>), <span class="tok-type">Payload</span>, <span class="tok-type">Error</span>, <span class="tok-type">Input</span>(<span class="tok-type">int</span>), <span class="tok-type">Output</span>
+}
+<span class="tok-keyword">struct</span> <span class="tok-type">TypeEdge</span>(<span class="tok-type">int</span> expected, <span class="tok-type">int</span> actual, <span class="tok-type">Projection</span> access);
+<span class="tok-keyword">struct</span> <span class="tok-type">TypeConflict</span>(<span class="tok-type">int</span> edge, <span class="tok-type">int</span> expected, <span class="tok-type">int</span> actual);
+<span class="tok-keyword">struct</span> <span class="tok-type">InferredTypes</span>(<span class="tok-type">list</span>&lt;<span class="tok-type">int</span>&gt; links, <span class="tok-type">list</span>&lt;<span class="tok-type">TypeConflict</span>&gt; conflicts, <span class="tok-type">list</span>&lt;<span class="tok-type">int</span>&gt; waiting);
+
+<span class="tok-keyword">fn</span> <span class="tok-method">type_root</span>(<span class="tok-type">list</span>&lt;<span class="tok-type">int</span>&gt; links, <span class="tok-type">int</span> id) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> pos = id;
+    <span class="tok-keyword">for</span> _ <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-method">list_len</span>(links) {
+        <span class="tok-keyword">if</span> pos &gt;= <a class="code-ref" href="../../module-core.html#list_len" title="Count the elements of a list in constant time."><span class="tok-method">list_len</span></a>(links) { <span class="tok-keyword">return</span> <span class="tok-number">0</span>; }
+        <span class="tok-keyword">let</span> next = links[pos];
+        <span class="tok-keyword">if</span> next == pos { <span class="tok-keyword">return</span> pos; }
+        pos = next;
+    }
+    <span class="tok-number">0</span>
+}
+
+<span class="tok-comment">// A partial type table may end inside an argument list. Subtract only</span>
+<span class="tok-comment">// after checking the start so even stale full-width offsets are safe.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">type_parts_fit</span>(<span class="tok-type">TypeTerm</span> term, <span class="tok-type">int</span> size) -&gt; <span class="tok-type">bool</span> {
+    term.start &lt;= size &amp;&amp; term.arity &lt;= size - term.start
+}
+
+<span class="tok-comment">// A type argument can occur repeatedly inside an alias. Visit the</span>
+<span class="tok-comment">// underlying type graph, without expanding every path through it.</span>
+<span class="tok-keyword">copy</span> <span class="tok-keyword">enum</span> <span class="tok-type">BindingCheck</span> { <span class="tok-type">Valid</span>, <span class="tok-type">Opaque</span>, <span class="tok-type">Recursive</span> }
+
+<span class="tok-keyword">fn</span> <span class="tok-method">can_bind_type</span>(<span class="tok-type">list</span>&lt;<span class="tok-type">TypeTerm</span>&gt; terms, <span class="tok-type">list</span>&lt;<span class="tok-type">int</span>&gt; parts, <span class="tok-type">list</span>&lt;<span class="tok-type">int</span>&gt; links, <span class="tok-type">int</span> variable, <span class="tok-type">int</span> term) -&gt; <span class="tok-type">BindingCheck</span> {
+    <span class="tok-keyword">let</span> size = <a class="code-ref" href="../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(parts);
+    <span class="tok-keyword">if</span> variable == <span class="tok-number">0</span> || variable &gt;= <a class="code-ref" href="../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(terms) || <a class="code-ref" href="../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(terms) != <a class="code-ref" href="../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(links) {
+        <span class="tok-keyword">return</span> <span class="tok-type">BindingCheck</span>::<span class="tok-type">Opaque</span>;
+    }
+    <span class="tok-keyword">let</span> root = <span class="tok-method">type_root</span>(links, term);
+    <span class="tok-keyword">if</span> root == <span class="tok-number">0</span> || !<span class="tok-method">type_parts_fit</span>(terms[root], size) { <span class="tok-keyword">return</span> <span class="tok-type">BindingCheck</span>::<span class="tok-type">Opaque</span>; }
+    <span class="tok-keyword">if</span> root == variable { <span class="tok-keyword">return</span> <span class="tok-type">BindingCheck</span>::<span class="tok-type">Recursive</span>; }
+    <span class="tok-comment">// A tuple or container of leaves cannot contain a hidden cycle.</span>
+    <span class="tok-comment">// Check the same right-to-left order as the work stack below.</span>
+    <span class="tok-keyword">let</span> fields = terms[root];
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> index = fields.arity;
+    <span class="tok-keyword">while</span> index &gt; <span class="tok-number">0</span> {
+        index -= <span class="tok-number">1</span>;
+        <span class="tok-keyword">let</span> child = <span class="tok-method">type_root</span>(links, parts[fields.start + index]);
+        <span class="tok-keyword">if</span> child == variable { <span class="tok-keyword">return</span> <span class="tok-type">BindingCheck</span>::<span class="tok-type">Recursive</span>; }
+        <span class="tok-keyword">if</span> child == <span class="tok-number">0</span> || !<span class="tok-method">type_parts_fit</span>(terms[child], size) { <span class="tok-keyword">return</span> <span class="tok-type">BindingCheck</span>::<span class="tok-type">Opaque</span>; }
+        <span class="tok-keyword">if</span> terms[child].arity != <span class="tok-number">0</span> { <span class="tok-keyword">break</span>; }
+        <span class="tok-keyword">if</span> index == <span class="tok-number">0</span> { <span class="tok-keyword">return</span> <span class="tok-type">BindingCheck</span>::<span class="tok-type">Valid</span>; }
+    }
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> pending = [root];
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> seen = <a class="code-ref" href="../../module-core.html#set" title="Construct an empty ordered set with set&lt;T&gt;()."><span class="tok-type">set</span></a>&lt;<span class="tok-type">int</span>&gt;();
+    <span class="tok-keyword">while</span> <span class="tok-keyword">let</span> <a class="code-ref" href="../../module-core.html#some" title="Wrap a value as the present case of an option."><span class="tok-method">some</span></a>(next) = <a class="code-ref" href="../../module-core.html#list_pop" title="Remove and return the last element."><span class="tok-method">list_pop</span></a>(pending) {
+        <span class="tok-keyword">let</span> id = <span class="tok-method">type_root</span>(links, next);
+        <span class="tok-keyword">if</span> id == variable { <span class="tok-keyword">return</span> <span class="tok-type">BindingCheck</span>::<span class="tok-type">Recursive</span>; }
+        <span class="tok-keyword">if</span> id == <span class="tok-number">0</span> || !<span class="tok-method">type_parts_fit</span>(terms[id], size) { <span class="tok-keyword">return</span> <span class="tok-type">BindingCheck</span>::<span class="tok-type">Opaque</span>; }
+        <span class="tok-keyword">let</span> node = terms[id];
+        <span class="tok-keyword">if</span> node.arity == <span class="tok-number">0</span> || !<a class="code-ref" href="../../module-core.html#set_insert" title="Insert an element into a mutable set."><span class="tok-method">set_insert</span></a>(seen, id) { <span class="tok-keyword">continue</span>; }
+        <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..node.arity { <a class="code-ref" href="../../module-core.html#push" title="Add one element at the end of a mutable list."><span class="tok-method">push</span></a>(pending, parts[node.start + i]); }
+    }
+    <span class="tok-type">BindingCheck</span>::<span class="tok-type">Valid</span>
+}
+
+<span class="tok-comment">// A generic call or a list element can be a receiver. Resolve its type</span>
+<span class="tok-comment">// using earlier constraints before selecting the next part of the value.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">projected_type</span>(<span class="tok-type">TypeTerm</span> source, <span class="tok-type">list</span>&lt;<span class="tok-type">int</span>&gt; parts, <span class="tok-type">Projection</span> access) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">if</span> !<span class="tok-method">type_parts_fit</span>(source, <a class="code-ref" href="../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(parts)) { <span class="tok-keyword">return</span> <span class="tok-number">0</span>; }
+    <span class="tok-method">select_projection</span>(source.kind, source.arity, access, |index| parts[source.start + index])
+}
+
+<span class="tok-comment">// Both the in-progress graph and the completed table supply an argument</span>
+<span class="tok-comment">// by index. Check its position before asking either caller for a value.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">select_projection</span>(<span class="tok-type">TypeKind</span> kind, <span class="tok-type">int</span> arity, <span class="tok-type">Projection</span> access, <span class="tok-keyword">fn</span>(<span class="tok-type">int</span>) -&gt; <span class="tok-type">int</span> part) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">match</span> access {
+        <span class="tok-type">Projection</span>::<span class="tok-type">Item</span>(byte_type) {
+            <span class="tok-keyword">if</span> kind == <span class="tok-type">TypeKind</span>::<span class="tok-type">Bytes</span> { <span class="tok-keyword">return</span> byte_type; }
+            <span class="tok-keyword">if</span> kind == <span class="tok-type">TypeKind</span>::<span class="tok-type">Array</span> &amp;&amp; arity == <span class="tok-number">2</span> { <span class="tok-keyword">return</span> <span class="tok-method">part</span>(<span class="tok-number">0</span>); }
+            <span class="tok-keyword">if</span> kind == <span class="tok-type">TypeKind</span>::<span class="tok-type">List</span> &amp;&amp; arity == <span class="tok-number">1</span> { <span class="tok-keyword">return</span> <span class="tok-method">part</span>(<span class="tok-number">0</span>); }
+        }
+        <span class="tok-type">Projection</span>::<span class="tok-type">IterIndex</span>(index) {
+            <span class="tok-keyword">if</span> kind == <span class="tok-type">TypeKind</span>::<span class="tok-type">Map</span> &amp;&amp; arity == <span class="tok-number">2</span> { <span class="tok-keyword">return</span> <span class="tok-method">part</span>(<span class="tok-number">0</span>); }
+            <span class="tok-keyword">match</span> kind {
+                <span class="tok-type">TypeKind</span>::<span class="tok-type">Array</span> | <span class="tok-type">TypeKind</span>::<span class="tok-type">List</span> | <span class="tok-type">TypeKind</span>::<span class="tok-type">Bytes</span> | <span class="tok-type">TypeKind</span>::<span class="tok-type">Text</span> | <span class="tok-type">TypeKind</span>::<span class="tok-type">Set</span> |
+                <span class="tok-type">TypeKind</span>::<span class="tok-type">Keys</span> | <span class="tok-type">TypeKind</span>::<span class="tok-type">Values</span> | <span class="tok-type">TypeKind</span>::<span class="tok-type">Iterator</span>(_) { <span class="tok-keyword">return</span> index; }
+                _ {}
+            }
+        }
+        <span class="tok-type">Projection</span>::<span class="tok-type">IterValue</span>(byte_type, character) {
+            <span class="tok-keyword">match</span> kind {
+                <span class="tok-type">TypeKind</span>::<span class="tok-type">Bytes</span> { <span class="tok-keyword">return</span> byte_type; }
+                <span class="tok-type">TypeKind</span>::<span class="tok-type">Text</span> { <span class="tok-keyword">return</span> character; }
+                <span class="tok-type">TypeKind</span>::<span class="tok-type">List</span> | <span class="tok-type">TypeKind</span>::<span class="tok-type">Set</span> | <span class="tok-type">TypeKind</span>::<span class="tok-type">Iterator</span>(_) {
+                    <span class="tok-keyword">if</span> arity == <span class="tok-number">1</span> { <span class="tok-keyword">return</span> <span class="tok-method">part</span>(<span class="tok-number">0</span>); }
+                }
+                <span class="tok-type">TypeKind</span>::<span class="tok-type">Array</span> { <span class="tok-keyword">if</span> arity == <span class="tok-number">2</span> { <span class="tok-keyword">return</span> <span class="tok-method">part</span>(<span class="tok-number">0</span>); } }
+                <span class="tok-type">TypeKind</span>::<span class="tok-type">Keys</span> { <span class="tok-keyword">if</span> arity == <span class="tok-number">2</span> { <span class="tok-keyword">return</span> <span class="tok-method">part</span>(<span class="tok-number">0</span>); } }
+                <span class="tok-type">TypeKind</span>::<span class="tok-type">Map</span> | <span class="tok-type">TypeKind</span>::<span class="tok-type">Values</span> {
+                    <span class="tok-keyword">if</span> arity == <span class="tok-number">2</span> { <span class="tok-keyword">return</span> <span class="tok-method">part</span>(<span class="tok-number">1</span>); }
+                }
+                _ {}
+            }
+        }
+        <span class="tok-type">Projection</span>::<span class="tok-type">Tuple</span>(index) {
+            <span class="tok-keyword">if</span> kind == <span class="tok-type">TypeKind</span>::<span class="tok-type">Tuple</span> &amp;&amp; index &lt; arity { <span class="tok-keyword">return</span> <span class="tok-method">part</span>(index); }
+        }
+        <span class="tok-type">Projection</span>::<span class="tok-type">Payload</span> {
+            <span class="tok-keyword">if</span> (kind == <span class="tok-type">TypeKind</span>::<span class="tok-type">Option</span> || kind == <span class="tok-type">TypeKind</span>::<span class="tok-type">Result</span>) &amp;&amp; arity &gt; <span class="tok-number">0</span> {
+                <span class="tok-keyword">return</span> <span class="tok-method">part</span>(<span class="tok-number">0</span>);
+            }
+        }
+        <span class="tok-type">Projection</span>::<span class="tok-type">Error</span> {
+            <span class="tok-keyword">if</span> kind == <span class="tok-type">TypeKind</span>::<span class="tok-type">Result</span> &amp;&amp; arity == <span class="tok-number">2</span> { <span class="tok-keyword">return</span> <span class="tok-method">part</span>(<span class="tok-number">1</span>); }
+        }
+        <span class="tok-type">Projection</span>::<span class="tok-type">Input</span>(index) {
+            <span class="tok-comment">// The last slot is the result. Do not increment an unchecked index.</span>
+            <span class="tok-keyword">if</span> kind == <span class="tok-type">TypeKind</span>::<span class="tok-type">Function</span> &amp;&amp; arity &gt; <span class="tok-number">0</span> &amp;&amp; index &lt; arity - <span class="tok-number">1</span> {
+                <span class="tok-keyword">return</span> <span class="tok-method">part</span>(index);
+            }
+        }
+        <span class="tok-type">Projection</span>::<span class="tok-type">Output</span> {
+            <span class="tok-keyword">if</span> kind == <span class="tok-type">TypeKind</span>::<span class="tok-type">Function</span> &amp;&amp; arity &gt; <span class="tok-number">0</span> {
+                <span class="tok-keyword">return</span> <span class="tok-method">part</span>(arity - <span class="tok-number">1</span>);
+            }
+        }
+        <span class="tok-type">Projection</span>::<span class="tok-type">Direct</span> {}
+    }
+    <span class="tok-number">0</span>
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">infer_types</span>(<span class="tok-type">list</span>&lt;<span class="tok-type">TypeTerm</span>&gt; terms, <span class="tok-type">list</span>&lt;<span class="tok-type">int</span>&gt; parts, <span class="tok-type">list</span>&lt;<span class="tok-type">TypeEdge</span>&gt; edges) -&gt; <span class="tok-type">InferredTypes</span> {
+    <span class="tok-keyword">let</span> size = <a class="code-ref" href="../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(parts);
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> links = [<span class="tok-keyword">for</span> id <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-method">list_len</span>(terms) { id }];
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> ranks = [<span class="tok-keyword">for</span> id <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-method">list_len</span>(terms) { <span class="tok-number">0</span> }];
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> conflicts = <a class="code-ref" href="../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()."><span class="tok-type">list</span></a>&lt;<span class="tok-type">TypeConflict</span>&gt;();
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> pending = <a class="code-ref" href="../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()." tabindex="-1"><span class="tok-type">list</span></a>&lt;<span class="tok-type">TypePair</span>&gt;();
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> seen = <a class="code-ref" href="../../module-core.html#set" title="Construct an empty ordered set with set&lt;T&gt;()." tabindex="-1"><span class="tok-type">set</span></a>&lt;(<span class="tok-type">int</span>, <span class="tok-type">int</span>)&gt;();
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> waiting = <a class="code-ref" href="../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()." tabindex="-1"><span class="tok-type">list</span></a>&lt;<span class="tok-type">int</span>&gt;();
+    <span class="tok-keyword">for</span> edge, check <span class="tok-keyword">in</span> edges {
+        <span class="tok-keyword">let</span> input = <span class="tok-keyword">match</span> check.access {
+            <span class="tok-type">Projection</span>::<span class="tok-type">Direct</span> { check.actual }
+            _ {
+                <span class="tok-keyword">let</span> root = <span class="tok-method">type_root</span>(links, check.actual);
+                <span class="tok-keyword">if</span> root == <span class="tok-number">0</span> { <span class="tok-keyword">continue</span>; }
+                <span class="tok-keyword">let</span> source = terms[root];
+                <span class="tok-comment">// The call that supplies a callback&#39;s input type can follow</span>
+                <span class="tok-comment">// the callback. Retry only reads whose input was unresolved.</span>
+                <span class="tok-keyword">if</span> source.kind == <span class="tok-type">TypeKind</span>::<span class="tok-type">Variable</span> { <a class="code-ref" href="../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(waiting, edge); }
+                <span class="tok-method">projected_type</span>(source, parts, check.access)
+            }
+        };
+        <a class="code-ref" href="../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(pending, <span class="tok-type">TypePair</span>(check.expected, input));
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> pairs = <span class="tok-number">0</span>;
+        <span class="tok-keyword">while</span> <span class="tok-keyword">let</span> <a class="code-ref" href="../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(test) = <a class="code-ref" href="../../module-core.html#list_pop" title="Remove and return the last element." tabindex="-1"><span class="tok-method">list_pop</span></a>(pending) {
+            <span class="tok-keyword">let</span> a = <span class="tok-method">type_root</span>(links, test.expected);
+            <span class="tok-keyword">let</span> b = <span class="tok-method">type_root</span>(links, test.actual);
+            <span class="tok-keyword">if</span> a == b || a == <span class="tok-number">0</span> || b == <span class="tok-number">0</span> { <span class="tok-keyword">continue</span>; }
+            <span class="tok-keyword">let</span> expected = terms[a];
+            <span class="tok-keyword">let</span> actual = terms[b];
+            <span class="tok-keyword">if</span> !<span class="tok-method">type_parts_fit</span>(expected, size) || !<span class="tok-method">type_parts_fit</span>(actual, size) { <span class="tok-keyword">continue</span>; }
+            <span class="tok-keyword">if</span> expected.kind == <span class="tok-type">TypeKind</span>::<span class="tok-type">Variable</span> &amp;&amp; actual.kind == <span class="tok-type">TypeKind</span>::<span class="tok-type">Variable</span> {
+                <span class="tok-comment">// Link the shorter variable tree under the taller one.</span>
+                <span class="tok-comment">// A later concrete constraint still wins at the root.</span>
+                <span class="tok-keyword">let</span> left = ranks[a];
+                <span class="tok-keyword">let</span> right = ranks[b];
+                <span class="tok-keyword">if</span> left &lt; right { links[a] = b; }
+                <span class="tok-keyword">else</span> {
+                    links[b] = a;
+                    <span class="tok-keyword">if</span> left == right { ranks[a] = left + <span class="tok-number">1</span>; }
+                }
+            } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> expected.kind == <span class="tok-type">TypeKind</span>::<span class="tok-type">Variable</span> || actual.kind == <span class="tok-type">TypeKind</span>::<span class="tok-type">Variable</span> {
+                <span class="tok-keyword">let</span> (variable, term) = <span class="tok-keyword">if</span> expected.kind == <span class="tok-type">TypeKind</span>::<span class="tok-type">Variable</span> { (a, b) } <span class="tok-keyword">else</span> { (b, a) };
+                <span class="tok-keyword">if</span> terms[term].arity == <span class="tok-number">0</span> { links[variable] = term; <span class="tok-keyword">continue</span>; }
+                <span class="tok-keyword">let</span> decision = <span class="tok-method">can_bind_type</span>(terms, parts, links, variable, term);
+                <span class="tok-keyword">if</span> decision == <span class="tok-type">BindingCheck</span>::<span class="tok-type">Recursive</span> {
+                    <a class="code-ref" href="../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(conflicts, <span class="tok-type">TypeConflict</span>(edge, a, b));
+                    <span class="tok-keyword">break</span>;
+                }
+                <span class="tok-keyword">if</span> decision == <span class="tok-type">BindingCheck</span>::<span class="tok-type">Valid</span> { links[variable] = term; }
+            } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> expected.kind != actual.kind || expected.arity != actual.arity {
+                <a class="code-ref" href="../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(conflicts, <span class="tok-type">TypeConflict</span>(edge, a, b));
+                <span class="tok-keyword">break</span>;
+            } <span class="tok-keyword">else</span> {
+                <span class="tok-comment">// Small types need no set allocations. For larger ones</span>
+                <span class="tok-comment">// remember pairs so a shared subtree is checked only once.</span>
+                pairs += <span class="tok-number">1</span>;
+                <span class="tok-keyword">if</span> pairs &gt; <span class="tok-number">32</span> &amp;&amp; !<a class="code-ref" href="../../module-core.html#set_insert" title="Insert an element into a mutable set." tabindex="-1"><span class="tok-method">set_insert</span></a>(seen, (a, b)) { <span class="tok-keyword">continue</span>; }
+                <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> n = expected.arity;
+                <span class="tok-keyword">while</span> n &gt; <span class="tok-number">0</span> {
+                    n -= <span class="tok-number">1</span>;
+                    <a class="code-ref" href="../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(pending, <span class="tok-type">TypePair</span>(parts[expected.start + n], parts[actual.start + n]));
+                }
+            }
+        }
+        <span class="tok-keyword">if</span> pairs &gt; <span class="tok-number">32</span> { seen = <a class="code-ref" href="../../module-core.html#set" title="Construct an empty ordered set with set&lt;T&gt;()." tabindex="-1"><span class="tok-type">set</span></a>&lt;(<span class="tok-type">int</span>, <span class="tok-type">int</span>)&gt;(); }
+        <span class="tok-keyword">if</span> <a class="code-ref" href="../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(pending) != <span class="tok-number">0</span> { pending = []; }
+        <span class="tok-keyword">if</span> <a class="code-ref" href="../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(conflicts) == <span class="tok-number">64</span> { <span class="tok-keyword">break</span>; }
+    }
+    <span class="tok-type">InferredTypes</span>(links, conflicts, waiting)
+}
+
+<span class="tok-comment">// Only a value-producing expression needs to have all its variables</span>
+<span class="tok-comment">// resolved. An opaque host type or a diverging arm may stay unknown.</span>
+<span class="tok-comment">// Read arguments in place. Shared aliases can name the same term many</span>
+<span class="tok-comment">// times, so visiting every path could expand a short type exponentially.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">required_variables</span>(<span class="tok-type">int</span> value, <span class="tok-keyword">fn</span>(<span class="tok-type">int</span>) -&gt; (<span class="tok-type">bool</span>,<span class="tok-type">int</span>) inspect,
+                      <span class="tok-keyword">fn</span>(<span class="tok-type">int</span>,<span class="tok-type">int</span>) -&gt; <span class="tok-type">int</span> part, <span class="tok-keyword">mut</span> <span class="tok-keyword">fn</span>(<span class="tok-type">int</span>) -&gt; <span class="tok-type">unit</span> need) {
+    <span class="tok-keyword">if</span> value == <span class="tok-number">0</span> { <span class="tok-keyword">return</span>; }
+    <span class="tok-keyword">let</span> (open, arity) = <span class="tok-method">inspect</span>(value);
+    <span class="tok-keyword">if</span> open { <span class="tok-method">need</span>(value); <span class="tok-keyword">return</span>; }
+    <span class="tok-keyword">if</span> arity == <span class="tok-number">0</span> { <span class="tok-keyword">return</span>; }
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> seen = <a class="code-ref" href="../../module-core.html#set" title="Construct an empty ordered set with set&lt;T&gt;()." tabindex="-1"><span class="tok-type">set</span></a>&lt;<span class="tok-type">int</span>&gt;();
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> pending = [value];
+    <span class="tok-keyword">while</span> <span class="tok-keyword">let</span> <a class="code-ref" href="../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(id) = <a class="code-ref" href="../../module-core.html#list_pop" title="Remove and return the last element." tabindex="-1"><span class="tok-method">list_pop</span></a>(pending) {
+        <span class="tok-keyword">if</span> id == <span class="tok-number">0</span> || !<a class="code-ref" href="../../module-core.html#set_insert" title="Insert an element into a mutable set." tabindex="-1"><span class="tok-method">set_insert</span></a>(seen,id) { <span class="tok-keyword">continue</span>; }
+        <span class="tok-keyword">let</span> (variable,count) = <span class="tok-method">inspect</span>(id);
+        <span class="tok-keyword">if</span> variable { <span class="tok-method">need</span>(id); <span class="tok-keyword">continue</span>; }
+        <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..count { <a class="code-ref" href="../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(pending,<span class="tok-method">part</span>(id,i)); }
+    }
+}
+
+<span class="tok-comment">// Suggest an annotation only for a binding that contains this expression</span>
+<span class="tok-comment">// and whose solved output still contains this particular open variable.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">inference_binding</span>(<span class="tok-type">int</span> pos, <span class="tok-type">int</span> slot, <span class="tok-type">int</span> size, <span class="tok-keyword">fn</span>(<span class="tok-type">int</span>) -&gt; (<span class="tok-type">int</span>,<span class="tok-type">int</span>,<span class="tok-type">int</span>) binding,
+                     <span class="tok-keyword">fn</span>(<span class="tok-type">int</span>) -&gt; <span class="tok-type">int</span> resolve, <span class="tok-keyword">fn</span>(<span class="tok-type">int</span>) -&gt; <span class="tok-type">int</span> arity,
+                     <span class="tok-keyword">fn</span>(<span class="tok-type">int</span>,<span class="tok-type">int</span>) -&gt; <span class="tok-type">int</span> part) -&gt; <span class="tok-type">option</span>&lt;<span class="tok-type">int</span>&gt; {
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..size {
+        <span class="tok-keyword">let</span> (name,end,output) = <span class="tok-method">binding</span>(i);
+        <span class="tok-keyword">if</span> name &gt;= pos || pos &gt;= end { <span class="tok-keyword">continue</span>; }
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> pending = [output];
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> seen = <a class="code-ref" href="../../module-core.html#set" title="Construct an empty ordered set with set&lt;T&gt;()." tabindex="-1"><span class="tok-type">set</span></a>&lt;<span class="tok-type">int</span>&gt;();
+        <span class="tok-keyword">while</span> <span class="tok-keyword">let</span> <a class="code-ref" href="../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(next) = <a class="code-ref" href="../../module-core.html#list_pop" title="Remove and return the last element." tabindex="-1"><span class="tok-method">list_pop</span></a>(pending) {
+            <span class="tok-keyword">let</span> id = <span class="tok-method">resolve</span>(next);
+            <span class="tok-keyword">if</span> id == slot { <span class="tok-keyword">return</span> <a class="code-ref" href="../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(name); }
+            <span class="tok-keyword">if</span> id == <span class="tok-number">0</span> || !<a class="code-ref" href="../../module-core.html#set_insert" title="Insert an element into a mutable set." tabindex="-1"><span class="tok-method">set_insert</span></a>(seen,id) { <span class="tok-keyword">continue</span>; }
+            <span class="tok-keyword">for</span> j <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-method">arity</span>(id) { <a class="code-ref" href="../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(pending,<span class="tok-method">part</span>(id,j)); }
+        }
+    }
+    <a class="code-ref" href="../../module-core.html#none" title="Construct an empty option."><span class="tok-method">none</span></a>()
+}
+
+<span class="tok-keyword">enum</span> <span class="tok-type">TypeOrigin</span> { <span class="tok-type">Value</span>(<span class="tok-type">int</span>), <span class="tok-type">Argument</span>(<span class="tok-type">int</span>,<span class="tok-type">bool</span>) }
+<span class="tok-keyword">struct</span> <span class="tok-type">TypeRequest</span>(<span class="tok-type">int</span> pos, <span class="tok-type">int</span> slot, <span class="tok-type">TypeOrigin</span> origin);
+
+<span class="tok-keyword">fn</span> <span class="tok-method">inference_message</span>(<span class="tok-type">TypeOrigin</span> origin, <span class="tok-type">option</span>&lt;<span class="tok-type">text</span>&gt; binding, <span class="tok-keyword">fn</span>(<span class="tok-type">int</span>) -&gt; <span class="tok-type">text</span> describe) -&gt; <span class="tok-type">text</span> {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> give = <span class="tok-string">&quot;&quot;</span>;
+    <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <a class="code-ref" href="../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(name) = binding { give = <span class="tok-string">&quot;give `&quot;</span> + name + <span class="tok-string">&quot;` a concrete type&quot;</span>; }
+    <span class="tok-keyword">match</span> origin {
+        <span class="tok-type">TypeOrigin</span>::<span class="tok-type">Value</span>(id) {
+            <span class="tok-keyword">let</span> hint = <span class="tok-keyword">if</span> give == <span class="tok-string">&quot;&quot;</span> { <span class="tok-string">&quot;add a type annotation or explicit type arguments&quot;</span> }
+                       <span class="tok-keyword">else</span> { give + <span class="tok-string">&quot; or supply explicit type arguments&quot;</span> };
+            <span class="tok-string">&quot;cannot infer a complete type for `&quot;</span> + <span class="tok-method">describe</span>(id) + <span class="tok-string">&quot;`\n  = &quot;</span> + hint
+        }
+        <span class="tok-type">TypeOrigin</span>::<span class="tok-type">Argument</span>(index,reference) {
+            <span class="tok-comment">// The largest zero-based slot has a one-based spelling</span>
+            <span class="tok-comment">// that fits in text but is one past the range of int.</span>
+            <span class="tok-keyword">let</span> number = <span class="tok-keyword">if</span> index == <span class="tok-number">0xffff_ffff_ffff_ffff</span> { <span class="tok-string">&quot;18446744073709551616&quot;</span> }
+                         <span class="tok-keyword">else</span> { <a class="code-ref" href="../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding."><span class="tok-method">int_text</span></a>(index + <span class="tok-number">1</span>) };
+            <span class="tok-keyword">let</span> start = <span class="tok-string">&quot;cannot infer type argument &quot;</span> + number;
+            <span class="tok-keyword">if</span> reference {
+                <span class="tok-keyword">let</span> hint = <span class="tok-keyword">if</span> give == <span class="tok-string">&quot;&quot;</span> { <span class="tok-string">&quot;supply a concrete function type&quot;</span> } <span class="tok-keyword">else</span> { give };
+                <span class="tok-keyword">return</span> start + <span class="tok-string">&quot; for this function value\n  = &quot;</span> + hint;
+            }
+            <span class="tok-keyword">let</span> hint = <span class="tok-keyword">if</span> give == <span class="tok-string">&quot;&quot;</span> { <span class="tok-string">&quot;&quot;</span> } <span class="tok-keyword">else</span> { <span class="tok-string">&quot; or &quot;</span> + give };
+            start + <span class="tok-string">&quot; at this call\n  = supply explicit type arguments with ::&lt;...&gt;&quot;</span> + hint
+        }
+    }
+}
+
+<span class="tok-comment">// A literal is a more precise location than its enclosing call. Keep</span>
+<span class="tok-comment">// the original request order for ties and report each root only once.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">inference_holes</span>(<span class="tok-type">int</span> count, <span class="tok-type">int</span> limit, <span class="tok-keyword">fn</span>(<span class="tok-type">int</span>) -&gt; <span class="tok-type">TypeRequest</span> request,
+                   <span class="tok-keyword">fn</span>(<span class="tok-type">int</span>) -&gt; <span class="tok-type">option</span>&lt;<span class="tok-type">int</span>&gt; unresolved, <span class="tok-keyword">fn</span>(<span class="tok-type">int</span>,<span class="tok-type">int</span>) -&gt; <span class="tok-type">option</span>&lt;<span class="tok-type">text</span>&gt; binding,
+                   <span class="tok-keyword">fn</span>(<span class="tok-type">int</span>) -&gt; <span class="tok-type">text</span> describe) -&gt; <span class="tok-type">list</span>&lt;(<span class="tok-type">int</span>,<span class="tok-type">text</span>)&gt; {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> notes = <a class="code-ref" href="../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()." tabindex="-1"><span class="tok-type">list</span></a>&lt;(<span class="tok-type">int</span>,<span class="tok-type">text</span>)&gt;();
+    <span class="tok-keyword">if</span> count == <span class="tok-number">0</span> || limit == <span class="tok-number">0</span> { <span class="tok-keyword">return</span> notes; }
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> order = <a class="code-ref" href="../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()." tabindex="-1"><span class="tok-type">list</span></a>&lt;(<span class="tok-type">int</span>,<span class="tok-type">int</span>,<span class="tok-type">int</span>)&gt;();
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..count {
+        <span class="tok-keyword">let</span> item = <span class="tok-method">request</span>(i);
+        <span class="tok-keyword">let</span> rank = <span class="tok-keyword">match</span> item.origin {
+            <span class="tok-type">TypeOrigin</span>::<span class="tok-type">Value</span>(_) { <span class="tok-number">0</span> }
+            <span class="tok-type">TypeOrigin</span>::<span class="tok-type">Argument</span>(_,_) { <span class="tok-number">1</span> }
+        };
+        <a class="code-ref" href="../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(order,(rank,item.pos,i));
+    }
+    <a class="code-ref" href="../../module-core.html#list_sort_unstable" title="Sort a mutable list in ascending order, allowing ties to change relative order."><span class="tok-method">list_sort_unstable</span></a>(order);
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> reported = <a class="code-ref" href="../../module-core.html#set" title="Construct an empty ordered set with set&lt;T&gt;()." tabindex="-1"><span class="tok-type">set</span></a>&lt;<span class="tok-type">int</span>&gt;();
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> sites = <a class="code-ref" href="../../module-core.html#set" title="Construct an empty ordered set with set&lt;T&gt;()." tabindex="-1"><span class="tok-type">set</span></a>&lt;<span class="tok-type">int</span>&gt;();
+    <span class="tok-keyword">for</span> entry <span class="tok-keyword">in</span> order {
+        <span class="tok-keyword">let</span> (rank,pos,i) = entry;
+        <span class="tok-keyword">let</span> item = <span class="tok-method">request</span>(i);
+        <span class="tok-keyword">let</span> <a class="code-ref" href="../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(slot) = <span class="tok-method">unresolved</span>(item.slot) <span class="tok-keyword">else</span> { <span class="tok-keyword">continue</span>; };
+        <span class="tok-keyword">if</span> !<a class="code-ref" href="../../module-core.html#set_insert" title="Insert an element into a mutable set." tabindex="-1"><span class="tok-method">set_insert</span></a>(reported,slot) { <span class="tok-keyword">continue</span>; }
+        <span class="tok-keyword">if</span> rank == <span class="tok-number">0</span> &amp;&amp; !<a class="code-ref" href="../../module-core.html#set_insert" title="Insert an element into a mutable set." tabindex="-1"><span class="tok-method">set_insert</span></a>(sites,pos) { <span class="tok-keyword">continue</span>; }
+        <span class="tok-keyword">let</span> message = <span class="tok-method">inference_message</span>(item.origin,<span class="tok-method">binding</span>(pos,slot),describe);
+        <a class="code-ref" href="../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(notes,(pos,message));
+        <span class="tok-keyword">if</span> <a class="code-ref" href="../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(notes) &gt;= limit { <span class="tok-keyword">break</span>; }
+    }
+    notes
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../index.html">Contents</a>
+<a href="../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

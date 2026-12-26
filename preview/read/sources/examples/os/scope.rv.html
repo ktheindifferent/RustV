@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>examples/os/scope.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../site.css">
+<link rel="stylesheet" href="../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../index.html">Contents</a><a href="../../../reference.html">API</a>
+<a href="../../../../index.html#source/examples/os/scope.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../kernels.html#share-a-binary-record">← Boot a RustV kernel</a></div><h1 class="read-file">examples/os/scope.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-comment">// Build with samples.rvp and embed the file written by scope_data.rv.</span>
+<span class="tok-comment">// This display reads an immutable boot resource. No live sensor is required.</span>
+<span class="tok-keyword">use</span> native;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> math;
+
+<span class="tok-keyword">const</span> <span class="tok-type">BACK</span> = <span class="tok-number">0x0c1c23</span>;
+<span class="tok-keyword">const</span> <span class="tok-type">AXIS</span> = <span class="tok-number">0x294552</span>;
+<span class="tok-keyword">const</span> <span class="tok-type">SHADE</span> = <span class="tok-number">0x143742</span>;
+<span class="tok-keyword">const</span> <span class="tok-type">PANEL</span> = <span class="tok-number">0x162b35</span>;
+<span class="tok-keyword">const</span> <span class="tok-type">LIGHT</span> = <span class="tok-number">0xecf6f6</span>;
+<span class="tok-keyword">const</span> <span class="tok-type">MUTED</span> = <span class="tok-number">0x9fbcc4</span>;
+<span class="tok-keyword">const</span> <span class="tok-type">GOLD</span> = <span class="tok-number">0xffc983</span>;
+
+<span class="tok-keyword">copy</span> <span class="tok-keyword">struct</span> <span class="tok-type">Stats</span>(<span class="tok-type">int</span> count, <span class="tok-type">int</span> low, <span class="tok-type">int</span> high, <span class="tok-type">int</span> mean, <span class="tok-type">int</span> color);
+<span class="tok-keyword">copy</span> <span class="tok-keyword">struct</span> <span class="tok-type">Plot</span>(native.<span class="tok-type">Surface</span> screen, <span class="tok-type">int</span> x, <span class="tok-type">int</span> y, <span class="tok-type">int</span> scale);
+
+<span class="tok-comment">// Normalize millidegrees by adding 100 degrees. The range is 0..250000.</span>
+<span class="tok-comment">// Re-encoding each group into cleared scratch space checks reserved bits.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">load</span>(native.<span class="tok-type">View</span> data, native.<span class="tok-type">Buffer</span> work) -&gt; <span class="tok-type">option</span>&lt;<span class="tok-type">Stats</span>&gt; {
+    <span class="tok-keyword">let</span> size = <span class="tok-method">size_Samples</span>();
+    <span class="tok-keyword">let</span> frames = native.<a class="code-ref" href="../../../module-native.html#native.length" title="Return the readable byte count of a view."><span class="tok-method">length</span></a>(data) / size;
+    <span class="tok-keyword">if</span> frames == <span class="tok-number">0</span> || frames &gt; <span class="tok-number">32</span> || frames * size != native.<a class="code-ref" href="../../../module-native.html#native.length" title="Return the readable byte count of a view." tabindex="-1"><span class="tok-method">length</span></a>(data) ||
+        native.<a class="code-ref" href="../../../module-native.html#native.capacity" title="Return the writable byte count of a buffer."><span class="tok-method">capacity</span></a>(work) &lt; size + frames * <span class="tok-number">32</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#none" title="Construct an empty option."><span class="tok-method">none</span></a>(); }
+    <span class="tok-keyword">let</span> scratch = native.<a class="code-ref" href="../../../module-native.html#native.region" title="Borrow a writable window inside a buffer."><span class="tok-method">region</span></a>(work, <span class="tok-number">0</span>, size);
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> count = <span class="tok-number">0</span>;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> low = <span class="tok-number">250000</span>;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> high = <span class="tok-number">0</span>;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> total = <span class="tok-number">0</span>;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> color = <span class="tok-number">0</span>;
+    <span class="tok-keyword">for</span> n <span class="tok-keyword">in</span> <span class="tok-number">0</span>..frames {
+        <span class="tok-keyword">let</span> <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option."><span class="tok-method">some</span></a>(sample) = <span class="tok-method">read_Samples</span>(data, n * size) <span class="tok-keyword">else</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#none" title="Construct an empty option." tabindex="-1"><span class="tok-method">none</span></a>(); };
+        <span class="tok-keyword">if</span> sample.marker != <span class="tok-number">0x5256</span> || sample.sequence != n || sample.version != <span class="tok-number">1</span> ||
+            sample.count == <span class="tok-number">0</span> || sample.count &gt; <span class="tok-number">8</span> || (n + <span class="tok-number">1</span> &lt; frames &amp;&amp; sample.count != <span class="tok-number">8</span>) {
+            <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#none" title="Construct an empty option." tabindex="-1"><span class="tok-method">none</span></a>();
+        }
+        <span class="tok-keyword">if</span> n == <span class="tok-number">0</span> { color = sample.color; }
+        <span class="tok-keyword">if</span> sample.color != color || !native.<a class="code-ref" href="../../../module-native.html#native.fill_u8" title="Repeat the low byte of value for count bytes starting at offset."><span class="tok-method">fill_u8</span></a>(scratch, <span class="tok-number">0</span>, size, <span class="tok-number">0</span>) ||
+            !<span class="tok-method">write_Samples</span>(scratch, <span class="tok-number">0</span>, sample) ||
+            !native.<a class="code-ref" href="../../../module-native.html#native.equal" title="Compare two views for the same length and identical byte contents."><span class="tok-method">equal</span></a>(native.<a class="code-ref" href="../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer."><span class="tok-method">view</span></a>(scratch), native.<a class="code-ref" href="../../../module-native.html#native.slice" title="Borrow a read-only window at a byte offset and size."><span class="tok-method">slice</span></a>(data, n * size, size)) { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#none" title="Construct an empty option." tabindex="-1"><span class="tok-method">none</span></a>(); }
+        <span class="tok-keyword">for</span> i, raw <span class="tok-keyword">in</span> sample.readings {
+            <span class="tok-keyword">if</span> i &gt;= sample.count {
+                <span class="tok-keyword">if</span> raw != <span class="tok-number">0i64</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#none" title="Construct an empty option." tabindex="-1"><span class="tok-method">none</span></a>(); }
+                <span class="tok-keyword">continue</span>;
+            }
+            <span class="tok-keyword">if</span> raw &lt; -<span class="tok-number">100000i64</span> || raw &gt; <span class="tok-number">150000i64</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#none" title="Construct an empty option." tabindex="-1"><span class="tok-method">none</span></a>(); }
+            <span class="tok-keyword">let</span> t = math.<a class="code-ref" href="../../../module-math.html#math.i64_bits" title="Reinterpret a signed integer’s two’s-complement bits as an unsigned int."><span class="tok-method">i64_bits</span></a>(raw + <span class="tok-number">100000i64</span>);
+            <span class="tok-keyword">if</span> !native.<a class="code-ref" href="../../../module-native.html#native.put_u32" title="Store the low 32 bits in four bytes using host order."><span class="tok-method">put_u32</span></a>(work, size + count * <span class="tok-number">4</span>, t) { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#none" title="Construct an empty option." tabindex="-1"><span class="tok-method">none</span></a>(); }
+            <span class="tok-keyword">if</span> t &lt; low { low = t; }
+            <span class="tok-keyword">if</span> t &gt; high { high = t; }
+            total += t;
+            count += <span class="tok-number">1</span>;
+        }
+    }
+    <span class="tok-keyword">if</span> count &lt; <span class="tok-number">2</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#none" title="Construct an empty option." tabindex="-1"><span class="tok-method">none</span></a>(); }
+    <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(<span class="tok-type">Stats</span>(count, low, high, (total + count / <span class="tok-number">2</span>) / count, color))
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">block</span>(native.<span class="tok-type">Buffer</span> video, <span class="tok-type">Plot</span> p, <span class="tok-type">int</span> x, <span class="tok-type">int</span> y, <span class="tok-type">int</span> w, <span class="tok-type">int</span> h, <span class="tok-type">int</span> rgb) {
+    native.<a class="code-ref" href="../../../module-native.html#native.surface_fill" title="Fill a visible rectangle."><span class="tok-method">surface_fill</span></a>(video, p.screen, p.x + x * p.scale, p.y + y * p.scale,
+        w * p.scale, h * p.scale, rgb);
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">line</span>(native.<span class="tok-type">Buffer</span> video, <span class="tok-type">Plot</span> p, <span class="tok-type">int</span> x, <span class="tok-type">int</span> y, <span class="tok-type">int</span> scale,
+    <span class="tok-type">int</span> color, <span class="tok-type">int</span> bg, native.<span class="tok-type">View</span> label) -&gt; <span class="tok-type">bool</span> {
+    <span class="tok-keyword">let</span> u = p.scale * scale;
+    <span class="tok-keyword">let</span> <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(row) = native.<a class="code-ref" href="../../../module-native.html#native.console" title="Create a console over a pixel rectangle at x and y with the given width, height and positive integer scale."><span class="tok-method">console</span></a>(p.screen, p.x + x * p.scale, p.y + y * p.scale,
+        native.<a class="code-ref" href="../../../module-native.html#native.length" title="Return the readable byte count of a view." tabindex="-1"><span class="tok-method">length</span></a>(label) * <span class="tok-number">6</span> * u, <span class="tok-number">9</span> * u, u) <span class="tok-keyword">else</span> { <span class="tok-keyword">return</span> <span class="tok-number">false</span>; };
+    <span class="tok-keyword">let</span> c = native.<a class="code-ref" href="../../../module-native.html#native.console_write" title="Write UTF-8 from a separate byte view."><span class="tok-method">console_write</span></a>(video, native.<a class="code-ref" href="../../../module-native.html#native.console_colors" title="Set the foreground and background for future drawing."><span class="tok-method">console_colors</span></a>(row, color, bg), label);
+    !c.failed
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">metric</span>(native.<span class="tok-type">Buffer</span> video, <span class="tok-type">Plot</span> p, <span class="tok-type">int</span> x, native.<span class="tok-type">View</span> title, <span class="tok-type">int</span> normalized) -&gt; <span class="tok-type">bool</span> {
+    <span class="tok-method">block</span>(video, p, x, <span class="tok-number">146</span>, <span class="tok-number">92</span>, <span class="tok-number">42</span>, <span class="tok-type">PANEL</span>);
+    <span class="tok-keyword">if</span> !<span class="tok-method">line</span>(video, p, x + <span class="tok-number">9</span>, <span class="tok-number">152</span>, <span class="tok-number">1</span>, <span class="tok-type">MUTED</span>, <span class="tok-type">PANEL</span>, title) { <span class="tok-keyword">return</span> <span class="tok-number">false</span>; }
+    <span class="tok-keyword">let</span> u = <span class="tok-number">2</span> * p.scale;
+    <span class="tok-keyword">let</span> <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(row) = native.<a class="code-ref" href="../../../module-native.html#native.console" title="Create a console over a pixel rectangle at x and y with the given width, height and positive integer scale." tabindex="-1"><span class="tok-method">console</span></a>(p.screen, p.x + (x + <span class="tok-number">9</span>) * p.scale, p.y + <span class="tok-number">164</span> * p.scale,
+        <span class="tok-number">36</span> * u, <span class="tok-number">9</span> * u, u) <span class="tok-keyword">else</span> { <span class="tok-keyword">return</span> <span class="tok-number">false</span>; };
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> c = native.<a class="code-ref" href="../../../module-native.html#native.console_colors" title="Set the foreground and background for future drawing." tabindex="-1"><span class="tok-method">console_colors</span></a>(row, <span class="tok-type">LIGHT</span>, <span class="tok-type">PANEL</span>);
+    <span class="tok-keyword">let</span> delta = <span class="tok-keyword">if</span> normalized &lt; <span class="tok-number">100000</span> { <span class="tok-number">100000</span> - normalized } <span class="tok-keyword">else</span> { normalized - <span class="tok-number">100000</span> };
+    <span class="tok-keyword">let</span> tenths = (delta + <span class="tok-number">50</span>) / <span class="tok-number">100</span>;
+    <span class="tok-keyword">if</span> normalized &lt; <span class="tok-number">100000</span> &amp;&amp; tenths != <span class="tok-number">0</span> { c = native.<a class="code-ref" href="../../../module-native.html#native.console_write" title="Write UTF-8 from a separate byte view." tabindex="-1"><span class="tok-method">console_write</span></a>(video, c, b<span class="tok-string">&quot;-&quot;</span>); }
+    c = native.<a class="code-ref" href="../../../module-native.html#native.console_number" title="Print an unsigned integer in base 2 through 36 with uppercase digits."><span class="tok-method">console_number</span></a>(video, c, tenths / <span class="tok-number">10</span>, <span class="tok-number">10</span>, <span class="tok-number">1</span>);
+    c = native.<a class="code-ref" href="../../../module-native.html#native.console_write" title="Write UTF-8 from a separate byte view." tabindex="-1"><span class="tok-method">console_write</span></a>(video, c, b<span class="tok-string">&quot;.&quot;</span>);
+    c = native.<a class="code-ref" href="../../../module-native.html#native.console_number" title="Print an unsigned integer in base 2 through 36 with uppercase digits." tabindex="-1"><span class="tok-method">console_number</span></a>(video, c, tenths % <span class="tok-number">10</span>, <span class="tok-number">10</span>, <span class="tok-number">1</span>);
+    !c.failed
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">chart</span>(native.<span class="tok-type">Buffer</span> video, <span class="tok-type">Plot</span> p, native.<span class="tok-type">View</span> degrees, <span class="tok-type">Stats</span> s) {
+    <span class="tok-keyword">let</span> u = p.scale;
+    <span class="tok-keyword">let</span> last = <span class="tok-number">286</span> * u - <span class="tok-number">1</span>;
+    <span class="tok-keyword">let</span> height = <span class="tok-number">70</span> * u;
+    <span class="tok-keyword">let</span> top = p.y + <span class="tok-number">56</span> * u;
+    <span class="tok-keyword">let</span> left = p.x + <span class="tok-number">17</span> * u;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> previous = <span class="tok-number">0</span>;
+    <span class="tok-keyword">for</span> x <span class="tok-keyword">in</span> <span class="tok-number">0</span>..=last {
+        <span class="tok-keyword">let</span> pos = x * (s.count - <span class="tok-number">1</span>);
+        <span class="tok-keyword">let</span> index = pos / last;
+        <span class="tok-keyword">let</span> a = native.<a class="code-ref" href="../../../module-native.html#native.u32" title="Load four bytes in host order and widen the unsigned value to int."><span class="tok-method">u32</span></a>(degrees, index * <span class="tok-number">4</span>);
+        <span class="tok-keyword">let</span> b = <span class="tok-keyword">if</span> index + <span class="tok-number">1</span> == s.count { a } <span class="tok-keyword">else</span> { native.<a class="code-ref" href="../../../module-native.html#native.u32" title="Load four bytes in host order and widen the unsigned value to int." tabindex="-1"><span class="tok-method">u32</span></a>(degrees, (index + <span class="tok-number">1</span>) * <span class="tok-number">4</span>) };
+        <span class="tok-keyword">let</span> mix = pos % last;
+        <span class="tok-keyword">let</span> value = (a * (last - mix) + b * mix + last / <span class="tok-number">2</span>) / last;
+        <span class="tok-keyword">let</span> y = <span class="tok-keyword">if</span> s.low == s.high { height / <span class="tok-number">2</span> } <span class="tok-keyword">else</span> { (s.high - value) * height / (s.high - s.low) };
+        <span class="tok-keyword">if</span> x == <span class="tok-number">0</span> { previous = y; }
+        <span class="tok-keyword">let</span> start = <span class="tok-keyword">if</span> y &lt; previous { y } <span class="tok-keyword">else</span> { previous };
+        <span class="tok-keyword">let</span> end = <span class="tok-keyword">if</span> y &gt; previous { y } <span class="tok-keyword">else</span> { previous };
+        <span class="tok-keyword">let</span> fill = <span class="tok-keyword">if</span> x % (<span class="tok-number">26</span> * u) == <span class="tok-number">0</span> { <span class="tok-type">AXIS</span> } <span class="tok-keyword">else</span> { <span class="tok-type">SHADE</span> };
+        native.<a class="code-ref" href="../../../module-native.html#native.surface_fill" title="Fill a visible rectangle." tabindex="-1"><span class="tok-method">surface_fill</span></a>(video, p.screen, left + x, top + y, <span class="tok-number">1</span>, height + <span class="tok-number">8</span> * u - y, fill);
+        native.<a class="code-ref" href="../../../module-native.html#native.surface_fill" title="Fill a visible rectangle." tabindex="-1"><span class="tok-method">surface_fill</span></a>(video, p.screen, left + x, top + start, <span class="tok-number">1</span>, end - start + u + <span class="tok-number">1</span>, s.color);
+        previous = y;
+    }
+    native.<a class="code-ref" href="../../../module-native.html#native.surface_fill" title="Fill a visible rectangle." tabindex="-1"><span class="tok-method">surface_fill</span></a>(video, p.screen, left + last - u, top + previous - u, <span class="tok-number">3</span> * u, <span class="tok-number">3</span> * u, <span class="tok-type">GOLD</span>);
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">kernel</span>(native.<span class="tok-type">Buffer</span> video, native.<span class="tok-type">View</span> boot, native.<span class="tok-type">Buffer</span> work) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">let</span> <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(s) = <span class="tok-method">load</span>(native.<a class="code-ref" href="../../../module-native.html#native.boot_resource" title="Borrow just the embedded resource."><span class="tok-method">boot_resource</span></a>(boot), work) <span class="tok-keyword">else</span> { <span class="tok-keyword">return</span> <span class="tok-number">36</span>; };
+    <span class="tok-keyword">let</span> <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(screen) = native.<a class="code-ref" href="../../../module-native.html#native.boot_surface" title="Read geometry and format from a checked boot record."><span class="tok-method">boot_surface</span></a>(boot) <span class="tok-keyword">else</span> { <span class="tok-keyword">return</span> <span class="tok-number">35</span>; };
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> u = screen.width / <span class="tok-number">320</span>;
+    <span class="tok-keyword">if</span> screen.height / <span class="tok-number">200</span> &lt; u { u = screen.height / <span class="tok-number">200</span>; }
+    <span class="tok-keyword">if</span> u == <span class="tok-number">0</span> { <span class="tok-keyword">return</span> <span class="tok-number">1</span>; }
+    <span class="tok-keyword">let</span> p = <span class="tok-type">Plot</span>(screen, (screen.width - <span class="tok-number">320</span> * u) / <span class="tok-number">2</span>, (screen.height - <span class="tok-number">200</span> * u) / <span class="tok-number">2</span>, u);
+    <span class="tok-keyword">if</span> !native.<a class="code-ref" href="../../../module-native.html#native.surface_fill" title="Fill a visible rectangle." tabindex="-1"><span class="tok-method">surface_fill</span></a>(video, screen, <span class="tok-number">0</span>, <span class="tok-number">0</span>, screen.width, screen.height, <span class="tok-type">BACK</span>) { <span class="tok-keyword">return</span> <span class="tok-number">2</span>; }
+    <span class="tok-method">block</span>(video, p, <span class="tok-number">16</span>, <span class="tok-number">12</span>, <span class="tok-number">4</span>, <span class="tok-number">9</span>, s.color);
+    <span class="tok-keyword">if</span> !<span class="tok-method">line</span>(video, p, <span class="tok-number">25</span>, <span class="tok-number">12</span>, <span class="tok-number">1</span>, s.color, <span class="tok-type">BACK</span>, b<span class="tok-string">&quot;RUSTV  /  SENSOR LOG&quot;</span>) ||
+        !<span class="tok-method">line</span>(video, p, <span class="tok-number">16</span>, <span class="tok-number">25</span>, <span class="tok-number">2</span>, <span class="tok-type">LIGHT</span>, <span class="tok-type">BACK</span>, b<span class="tok-string">&quot;TEMPERATURE&quot;</span>) ||
+        !<span class="tok-method">line</span>(video, p, <span class="tok-number">264</span>, <span class="tok-number">12</span>, <span class="tok-number">1</span>, <span class="tok-type">MUTED</span>, <span class="tok-type">BACK</span>, b<span class="tok-string">&quot;CELSIUS&quot;</span>) { <span class="tok-keyword">return</span> <span class="tok-number">3</span>; }
+    <span class="tok-keyword">let</span> <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(row) = native.<a class="code-ref" href="../../../module-native.html#native.console" title="Create a console over a pixel rectangle at x and y with the given width, height and positive integer scale." tabindex="-1"><span class="tok-method">console</span></a>(screen, p.x + <span class="tok-number">232</span> * u, p.y + <span class="tok-number">32</span> * u, <span class="tok-number">72</span> * u, <span class="tok-number">9</span> * u, u) <span class="tok-keyword">else</span> { <span class="tok-keyword">return</span> <span class="tok-number">4</span>; };
+    <span class="tok-keyword">let</span> c = native.<a class="code-ref" href="../../../module-native.html#native.console_number" title="Print an unsigned integer in base 2 through 36 with uppercase digits." tabindex="-1"><span class="tok-method">console_number</span></a>(video, native.<a class="code-ref" href="../../../module-native.html#native.console_colors" title="Set the foreground and background for future drawing." tabindex="-1"><span class="tok-method">console_colors</span></a>(row, <span class="tok-type">LIGHT</span>, <span class="tok-type">BACK</span>), s.count, <span class="tok-number">10</span>, <span class="tok-number">3</span>);
+    <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../module-native.html#native.console_write" title="Write UTF-8 from a separate byte view." tabindex="-1"><span class="tok-method">console_write</span></a>(video, c, b<span class="tok-string">&quot; READINGS&quot;</span>).failed { <span class="tok-keyword">return</span> <span class="tok-number">5</span>; }
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">5</span> { <span class="tok-method">block</span>(video, p, <span class="tok-number">16</span>, <span class="tok-number">50</span> + <span class="tok-number">21</span> * i, <span class="tok-number">288</span>, <span class="tok-number">1</span>, <span class="tok-type">AXIS</span>); }
+    <span class="tok-method">chart</span>(video, p, native.<a class="code-ref" href="../../../module-native.html#native.slice" title="Borrow a read-only window at a byte offset and size." tabindex="-1"><span class="tok-method">slice</span></a>(native.<a class="code-ref" href="../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer." tabindex="-1"><span class="tok-method">view</span></a>(work), <span class="tok-method">size_Samples</span>(), s.count * <span class="tok-number">4</span>), s);
+    <span class="tok-keyword">if</span> !<span class="tok-method">metric</span>(video, p, <span class="tok-number">16</span>, b<span class="tok-string">&quot;MINIMUM&quot;</span>, s.low) ||
+        !<span class="tok-method">metric</span>(video, p, <span class="tok-number">114</span>, b<span class="tok-string">&quot;MEAN&quot;</span>, s.mean) ||
+        !<span class="tok-method">metric</span>(video, p, <span class="tok-number">212</span>, b<span class="tok-string">&quot;MAXIMUM&quot;</span>, s.high) { <span class="tok-keyword">return</span> <span class="tok-number">6</span>; }
+    <span class="tok-number">34</span>
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../index.html">Contents</a>
+<a href="../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

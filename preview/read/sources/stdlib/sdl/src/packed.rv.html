@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>stdlib/sdl/src/packed.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../../site.css">
+<link rel="stylesheet" href="../../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../../index.html">Contents</a><a href="../../../../reference.html">API</a>
+<a href="../../../../../index.html#source/stdlib/sdl/src/packed.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../../sdl.html#follow-a-pointer-through-the-renderer">← RustV-SDL</a></div><h1 class="read-file">stdlib/sdl/src/packed.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// RustV-SDL, an independent port based on SDL 3.4.14.</span>
+<span class="tok-comment">// Original SDL copyright (C) 1997-2026 Sam Lantinga &lt;slouken@libsdl.org&gt;.</span>
+<span class="tok-comment">// SPDX-License-Identifier: Zlib</span>
+<span class="tok-comment">// See ../LICENSE.txt.</span>
+
+
+<span class="tok-keyword">use</span> native;
+
+<span class="tok-comment">// SDL_CalculateBlitN handles formats with at most eight bits per</span>
+<span class="tok-comment">// component after SDL has routed indexed sources and wide colors away.</span>
+<span class="tok-comment">// SDL sends non-keyed one-byte targets through the palette-aware path.</span>
+export <span class="tok-keyword">fn</span> <span class="tok-method">sdl_packed_mode</span>(<span class="tok-type">int</span> bits, <span class="tok-type">int</span> flags) -&gt; <span class="tok-type">bool</span> {
+    <span class="tok-keyword">let</span> mode = flags &amp; ~<span class="tok-number">0x7000</span>;
+    <span class="tok-keyword">return</span> bits &gt;= <span class="tok-number">8</span> &amp;&amp; (mode == <span class="tok-number">1024</span> || (mode == <span class="tok-number">0</span> &amp;&amp; bits &gt; <span class="tok-number">8</span>));
+}
+
+<span class="tok-comment">// Narrow 8888 rows to two or three bytes. A keyed, four-byte copy</span>
+<span class="tok-comment">// leaves the destination word intact when the callback returns none.</span>
+<span class="tok-keyword">copy</span> <span class="tok-keyword">struct</span> <span class="tok-type">KeyedExchange</span>(<span class="tok-type">Exchange</span> swap, <span class="tok-type">int</span> mask, <span class="tok-type">int</span> key);
+
+<span class="tok-comment">// Copy a packed color subject to the color key and target channel order.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">keyed_rgb</span>(<span class="tok-type">int</span> word, <span class="tok-type">KeyedExchange</span> op) -&gt; <span class="tok-type">option</span>&lt;<span class="tok-type">int</span>&gt; {
+    <span class="tok-keyword">if</span> (word &amp; op.mask) == op.key { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#none" title="Construct an empty option."><span class="tok-method">none</span></a>(); }
+    <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option."><span class="tok-method">some</span></a>(<span class="tok-method">exchange_rgb</span>(word, op.swap));
+}
+
+<span class="tok-comment">// Apply a supported packed pixel conversion directly between surfaces.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">packed_fast</span>(native.<span class="tok-type">View</span> src, <span class="tok-type">SdlRows</span> from, native.<span class="tok-type">View</span> sf, <span class="tok-type">BlitFormat</span> s,
+               native.<span class="tok-type">Buffer</span> dst, <span class="tok-type">SdlRows</span> to, native.<span class="tok-type">View</span> df, <span class="tok-type">BlitFormat</span> d,
+               <span class="tok-type">bool</span> keyed, <span class="tok-type">int</span> mask, <span class="tok-type">int</span> key) -&gt; <span class="tok-type">bool</span> {
+    <span class="tok-keyword">if</span> s.id &amp; <span class="tok-number">0xff0f00ff</span> != <span class="tok-number">0x16060004</span> { <span class="tok-keyword">return</span> <span class="tok-number">false</span>; }
+    <span class="tok-keyword">let</span> short = !keyed &amp;&amp; (d.id == <span class="tok-number">0x15151002</span> || d.id == <span class="tok-number">0x15551002</span>);
+    <span class="tok-keyword">let</span> triple = !keyed &amp;&amp; d.<span class="tok-type">bytes</span> == <span class="tok-number">3</span>;
+    <span class="tok-keyword">let</span> skip = keyed &amp;&amp; d.id &amp; <span class="tok-number">0xff0f00ff</span> == <span class="tok-number">0x16060004</span>;
+    <span class="tok-keyword">if</span> !short &amp;&amp; !triple &amp;&amp; !skip { <span class="tok-keyword">return</span> <span class="tok-number">false</span>; }
+    <span class="tok-keyword">let</span> a = <span class="tok-method">color_shifts</span>(sf);
+    <span class="tok-keyword">let</span> b = <span class="tok-method">color_shifts</span>(df);
+    <span class="tok-keyword">if</span> a.r &gt; <span class="tok-number">24</span> || a.g &gt; <span class="tok-number">24</span> || a.b &gt; <span class="tok-number">24</span> || b.r &gt; <span class="tok-number">24</span> || b.g &gt; <span class="tok-number">24</span> || b.b &gt; <span class="tok-number">24</span> || b.a &gt; <span class="tok-number">24</span> ||
+       (skip &amp;&amp; a.g != b.g) { <span class="tok-keyword">return</span> <span class="tok-number">false</span>; }
+    <span class="tok-keyword">let</span> narrow = <span class="tok-keyword">if</span> d.id == <span class="tok-number">0x15551002</span> { <span class="tok-type">ColorShifts</span>(a.b, a.g, a.r, a.a, a.alpha) } <span class="tok-keyword">else</span> { a };
+    <span class="tok-keyword">let</span> swap = <span class="tok-keyword">if</span> a.r == b.r { <span class="tok-number">0</span> } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> b.g == <span class="tok-number">8</span> { <span class="tok-number">255</span> } <span class="tok-keyword">else</span> { <span class="tok-number">65280</span> };
+    <span class="tok-keyword">let</span> bits = <span class="tok-number">255</span> &lt;&lt; b.a;
+    <span class="tok-keyword">let</span> keep = <span class="tok-keyword">if</span> a.alpha &amp;&amp; b.alpha { <span class="tok-number">0xffffffff</span> } <span class="tok-keyword">else</span> { <span class="tok-number">0xffffffff</span> ^ bits };
+    <span class="tok-keyword">let</span> fill = <span class="tok-keyword">if</span> b.alpha &amp;&amp; !a.alpha { bits } <span class="tok-keyword">else</span> { <span class="tok-number">0</span> };
+    <span class="tok-keyword">let</span> op = <span class="tok-type">KeyedExchange</span>(<span class="tok-type">Exchange</span>(swap, keep, fill), mask, key);
+    <span class="tok-keyword">let</span> w = from.plane.width;
+    <span class="tok-keyword">for</span> y <span class="tok-keyword">in</span> <span class="tok-number">0</span>..to.plane.height {
+        <span class="tok-keyword">let</span> input = native.<a class="code-ref" href="../../../../module-native.html#native.slice" title="Borrow a read-only window at a byte offset and size."><span class="tok-method">slice</span></a>(src, <span class="tok-method">blit_row</span>(from, y), w * <span class="tok-number">4</span>);
+        <span class="tok-keyword">let</span> out = native.<a class="code-ref" href="../../../../module-native.html#native.region" title="Borrow a writable window inside a buffer."><span class="tok-method">region</span></a>(dst, <span class="tok-method">blit_row</span>(to, y), w * d.<span class="tok-type">bytes</span>);
+        <span class="tok-keyword">if</span> short { native.<a class="code-ref" href="../../../../module-native.html#native.map_words" title="Read read bytes per input word, call convert(word, state) and store the low write bytes of the result in host byte order."><span class="tok-method">map_words</span></a>(input, <span class="tok-number">4</span>, out, <span class="tok-number">2</span>, narrow, reduce_rgb); }
+        <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> triple { native.<a class="code-ref" href="../../../../module-native.html#native.map_words" title="Read read bytes per input word, call convert(word, state) and store the low write bytes of the result in host byte order." tabindex="-1"><span class="tok-method">map_words</span></a>(input, <span class="tok-number">4</span>, out, <span class="tok-number">3</span>, <span class="tok-type">Repack</span>(a, b, <span class="tok-number">0</span>), extend_rgb); }
+        <span class="tok-keyword">else</span> { native.<a class="code-ref" href="../../../../module-native.html#native.map_words" title="Read read bytes per input word, call convert(word, state) and store the low write bytes of the result in host byte order." tabindex="-1"><span class="tok-method">map_words</span></a>(input, <span class="tok-number">4</span>, out, <span class="tok-number">4</span>, op, keyed_rgb); }
+    }
+    <span class="tok-keyword">return</span> <span class="tok-number">true</span>;
+}
+
+<span class="tok-comment">// Shared checks for packed transfers. Validate both complete rectangles</span>
+<span class="tok-comment">// before writing, even when a specialized method skips a transparent pixel.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">packed_rectangles</span>(<span class="tok-type">int</span> src_size, <span class="tok-type">SdlRows</span> from, native.<span class="tok-type">View</span> sf, <span class="tok-type">BlitFormat</span> s,
+                     <span class="tok-type">int</span> dst_size, <span class="tok-type">SdlRows</span> to, native.<span class="tok-type">View</span> df, <span class="tok-type">BlitFormat</span> d) -&gt; <span class="tok-type">bool</span> {
+    <span class="tok-keyword">return</span> !s.indexed &amp;&amp; !s.ten &amp;&amp; !d.ten &amp;&amp; s.<span class="tok-type">bytes</span> &lt;= <span class="tok-number">4</span> &amp;&amp; d.<span class="tok-type">bytes</span> &lt;= <span class="tok-number">4</span> &amp;&amp;
+           (s.id &amp; <span class="tok-number">255</span>) == s.<span class="tok-type">bytes</span> &amp;&amp; (d.id &amp; <span class="tok-number">255</span>) == d.<span class="tok-type">bytes</span> &amp;&amp;
+           native.<a class="code-ref" href="../../../../module-native.html#native.u8" title="Read a single unsigned byte as an int from 0 through 255."><span class="tok-method">u8</span></a>(sf, <span class="tok-number">4</span>) &gt;= <span class="tok-number">8</span> &amp;&amp; native.<a class="code-ref" href="../../../../module-native.html#native.u8" title="Read a single unsigned byte as an int from 0 through 255." tabindex="-1"><span class="tok-method">u8</span></a>(sf, <span class="tok-number">4</span>) &lt;= <span class="tok-number">32</span> &amp;&amp;
+           native.<a class="code-ref" href="../../../../module-native.html#native.u8" title="Read a single unsigned byte as an int from 0 through 255." tabindex="-1"><span class="tok-method">u8</span></a>(df, <span class="tok-number">4</span>) &gt;= <span class="tok-number">8</span> &amp;&amp; native.<a class="code-ref" href="../../../../module-native.html#native.u8" title="Read a single unsigned byte as an int from 0 through 255." tabindex="-1"><span class="tok-method">u8</span></a>(df, <span class="tok-number">4</span>) &lt;= <span class="tok-number">32</span> &amp;&amp;
+           from.plane.width == to.plane.width &amp;&amp; from.plane.height == to.plane.height &amp;&amp;
+           <span class="tok-method">blit_valid</span>(from.plane, s.<span class="tok-type">bytes</span>, src_size) &amp;&amp; <span class="tok-method">blit_valid</span>(to.plane, d.<span class="tok-type">bytes</span>, dst_size);
+}
+
+<span class="tok-comment">// Match keys in source format. Alpha is ignored for comparison, but</span>
+<span class="tok-comment">// preserved on the pixels that do pass when both surfaces have alpha.</span>
+export <span class="tok-keyword">fn</span> <span class="tok-method">sdl_blit_packed</span>(native.<span class="tok-type">View</span> src, <span class="tok-type">SdlRows</span> from, native.<span class="tok-type">View</span> sf,
+                          native.<span class="tok-type">Buffer</span> dst, <span class="tok-type">SdlRows</span> to, native.<span class="tok-type">View</span> df,
+                          <span class="tok-type">SdlCopy</span> op, <span class="tok-type">bool</span> simd) -&gt; <span class="tok-type">bool</span> {
+    <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../../module-native.html#native.length" title="Return the readable byte count of a view."><span class="tok-method">length</span></a>(sf) &lt; <span class="tok-number">32</span> || native.<a class="code-ref" href="../../../../module-native.html#native.length" title="Return the readable byte count of a view." tabindex="-1"><span class="tok-method">length</span></a>(df) &lt; <span class="tok-number">32</span> ||
+       !<span class="tok-method">sdl_packed_mode</span>(native.<a class="code-ref" href="../../../../module-native.html#native.u8" title="Read a single unsigned byte as an int from 0 through 255." tabindex="-1"><span class="tok-method">u8</span></a>(df, <span class="tok-number">4</span>), op.flags) { <span class="tok-keyword">return</span> <span class="tok-number">false</span>; }
+    <span class="tok-keyword">let</span> s = <span class="tok-method">blit_format</span>(sf);
+    <span class="tok-keyword">let</span> d = <span class="tok-method">blit_format</span>(df);
+    <span class="tok-keyword">if</span> !<span class="tok-method">packed_rectangles</span>(native.<a class="code-ref" href="../../../../module-native.html#native.length" title="Return the readable byte count of a view." tabindex="-1"><span class="tok-method">length</span></a>(src), from, sf, s, native.<a class="code-ref" href="../../../../module-native.html#native.capacity" title="Return the writable byte count of a buffer."><span class="tok-method">capacity</span></a>(dst), to, df, d) {
+        <span class="tok-keyword">return</span> <span class="tok-number">false</span>;
+    }
+    <span class="tok-keyword">let</span> keyed = op.flags &amp; <span class="tok-number">1024</span> != <span class="tok-number">0</span>;
+    <span class="tok-keyword">if</span> !keyed &amp;&amp; <span class="tok-method">blit_swizzle</span>(src, from, sf, dst, to, df, simd) { <span class="tok-keyword">return</span> <span class="tok-number">true</span>; }
+    <span class="tok-keyword">let</span> keep = keyed &amp;&amp; s.id == d.id &amp;&amp; s.<span class="tok-type">bytes</span> == <span class="tok-number">2</span>;
+    <span class="tok-keyword">let</span> mask = <span class="tok-number">0xffffffff</span> ^ native.<a class="code-ref" href="../../../../module-native.html#native.u32" title="Load four bytes in host order and widen the unsigned value to int."><span class="tok-method">u32</span></a>(sf, <span class="tok-number">20</span>);
+    <span class="tok-keyword">let</span> key = op.key &amp; mask;
+    <span class="tok-keyword">if</span> <span class="tok-method">packed_fast</span>(src, from, sf, s, dst, to, df, d, keyed, mask, key) { <span class="tok-keyword">return</span> <span class="tok-number">true</span>; }
+    <span class="tok-keyword">for</span> y <span class="tok-keyword">in</span> <span class="tok-number">0</span>..to.plane.height {
+        <span class="tok-keyword">let</span> row = <span class="tok-method">blit_row</span>(from, y);
+        <span class="tok-keyword">let</span> target = <span class="tok-method">blit_row</span>(to, y);
+        <span class="tok-keyword">for</span> x <span class="tok-keyword">in</span> <span class="tok-number">0</span>..to.plane.width {
+            <span class="tok-keyword">let</span> word = <span class="tok-method">blit_get</span>(src, row + x * s.<span class="tok-type">bytes</span>, s.<span class="tok-type">bytes</span>);
+            <span class="tok-keyword">if</span> keyed &amp;&amp; (word &amp; mask) == key { <span class="tok-keyword">continue</span>; }
+            <span class="tok-keyword">let</span> rgba = <span class="tok-method">blit_unpack</span>(sf, s.id, word, <span class="tok-number">false</span>);
+            <span class="tok-keyword">let</span> pixel = <span class="tok-keyword">if</span> keep { word } <span class="tok-keyword">else</span> { <span class="tok-method">blit_pack</span>(df, d.id, rgba, <span class="tok-number">false</span>) };
+            <span class="tok-method">blit_put</span>(dst, target + x * d.<span class="tok-type">bytes</span>, d.<span class="tok-type">bytes</span>, pixel);
+        }
+    }
+    <span class="tok-keyword">return</span> <span class="tok-number">true</span>;
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../../index.html">Contents</a>
+<a href="../../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

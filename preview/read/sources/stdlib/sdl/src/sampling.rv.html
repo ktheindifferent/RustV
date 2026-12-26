@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>stdlib/sdl/src/sampling.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../../site.css">
+<link rel="stylesheet" href="../../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../../index.html">Contents</a><a href="../../../../reference.html">API</a>
+<a href="../../../../../index.html#source/stdlib/sdl/src/sampling.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../../sdl.html#follow-a-pointer-through-the-renderer">← RustV-SDL</a></div><h1 class="read-file">stdlib/sdl/src/sampling.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// RustV-SDL, an independent port based on SDL 3.4.14.</span>
+<span class="tok-comment">// Original SDL copyright (C) 1997-2026 Sam Lantinga &lt;slouken@libsdl.org&gt;.</span>
+<span class="tok-comment">// SPDX-License-Identifier: Zlib</span>
+<span class="tok-comment">// See ../LICENSE.txt.</span>
+
+<span class="tok-comment">// A fixed-point sample has 16 fractional bits. Bilinear filtering uses the</span>
+<span class="tok-comment">// top seven, which keeps the per-channel weights in the range 0 through 128.</span>
+<span class="tok-keyword">copy</span> <span class="tok-keyword">struct</span> <span class="tok-type">SdlSample</span>(<span class="tok-type">int</span> first, <span class="tok-type">int</span> second, <span class="tok-type">int</span> weight);
+
+<span class="tok-comment">// Resolve a destination center to two source indices and a fractional weight.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">sdl_sample</span>(<span class="tok-type">int</span> index, <span class="tok-type">int</span> step, <span class="tok-type">int</span> limit) -&gt; <span class="tok-type">SdlSample</span> {
+    <span class="tok-comment">// Match the signed step of SDL 3.4.14 for a large image reduced to 1.</span>
+    <span class="tok-keyword">if</span> step &gt; <span class="tok-number">0x7fffffff</span> { <span class="tok-keyword">return</span> <span class="tok-type">SdlSample</span>(<span class="tok-number">0</span>, <span class="tok-number">0</span>, <span class="tok-number">0</span>); }
+    <span class="tok-keyword">let</span> center = (step + <span class="tok-number">1</span>) / <span class="tok-number">2</span> + index * step;
+    <span class="tok-keyword">if</span> center &lt;= <span class="tok-number">32768</span> { <span class="tok-keyword">return</span> <span class="tok-type">SdlSample</span>(<span class="tok-number">0</span>, <span class="tok-number">0</span>, <span class="tok-number">0</span>); }
+    <span class="tok-keyword">let</span> at = center - <span class="tok-number">32768</span>;
+    <span class="tok-keyword">let</span> left = at &gt;&gt; <span class="tok-number">16</span>;
+    <span class="tok-keyword">if</span> left &gt;= limit - <span class="tok-number">1</span> { <span class="tok-keyword">return</span> <span class="tok-type">SdlSample</span>(limit - <span class="tok-number">1</span>, limit - <span class="tok-number">1</span>, <span class="tok-number">0</span>); }
+    <span class="tok-keyword">return</span> <span class="tok-type">SdlSample</span>(left, left + <span class="tok-number">1</span>, (at &gt;&gt; <span class="tok-number">9</span>) &amp; <span class="tok-number">127</span>);
+}
+
+<span class="tok-comment">// Four bytes become four 16-bit lanes in one word. Multiplying the</span>
+<span class="tok-comment">// channels by weights that sum to 128 cannot carry between lanes.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">spread</span>(<span class="tok-type">int</span> word) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">let</span> pairs = (word &amp; <span class="tok-number">0xffff</span>) | ((word &amp; <span class="tok-number">0xffff0000</span>) &lt;&lt; <span class="tok-number">16</span>);
+    <span class="tok-keyword">return</span> (pairs | (pairs &lt;&lt; <span class="tok-number">8</span>)) &amp; <span class="tok-number">0x00ff00ff00ff00ff</span>;
+}
+
+<span class="tok-comment">// Interpolate vertical pixel components using a seven-bit weight.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">sdl_vertical</span>(<span class="tok-type">int</span> top, <span class="tok-type">int</span> bottom, <span class="tok-type">int</span> weight, <span class="tok-type">bool</span> precise) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">let</span> y = weight &amp; <span class="tok-number">127</span>;
+    <span class="tok-keyword">let</span> mixed = <span class="tok-method">spread</span>(top) * (<span class="tok-number">128</span> - y) + <span class="tok-method">spread</span>(bottom) * y;
+    <span class="tok-comment">// The scalar path drops fractions after the vertical pass. SSE2</span>
+    <span class="tok-comment">// and NEON preserve them through the horizontal pass.</span>
+    <span class="tok-keyword">return</span> <span class="tok-keyword">if</span> precise { mixed } <span class="tok-keyword">else</span> { mixed &amp; <span class="tok-number">0x7f807f807f807f80</span> };
+}
+
+<span class="tok-comment">// Combine two vertical results with the horizontal sample weight.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">sdl_horizontal</span>(<span class="tok-type">int</span> left, <span class="tok-type">int</span> right, <span class="tok-type">int</span> weight) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">let</span> x = weight &amp; <span class="tok-number">127</span>;
+    <span class="tok-keyword">let</span> mask = <span class="tok-number">0x00007fff00007fff</span>;
+    <span class="tok-comment">// The second multiply uses 22 bits. Mix pairs of channels in 32-bit</span>
+    <span class="tok-comment">// lanes, then shift the 14 fractional bits away and reunite the bytes.</span>
+    <span class="tok-keyword">let</span> even = (left &amp; mask) * (<span class="tok-number">128</span> - x) + (right &amp; mask) * x;
+    <span class="tok-keyword">let</span> odd = ((left &gt;&gt; <span class="tok-number">16</span>) &amp; mask) * (<span class="tok-number">128</span> - x) + ((right &gt;&gt; <span class="tok-number">16</span>) &amp; mask) * x;
+    <span class="tok-keyword">let</span> pairs = ((even &gt;&gt; <span class="tok-number">14</span>) &amp; <span class="tok-number">0x000000ff000000ff</span>) | ((odd &gt;&gt; <span class="tok-number">6</span>) &amp; <span class="tok-number">0x0000ff000000ff00</span>);
+    <span class="tok-keyword">return</span> (pairs &amp; <span class="tok-number">0xffff</span>) | ((pairs &gt;&gt; <span class="tok-number">16</span>) &amp; <span class="tok-number">0xffff0000</span>);
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../../index.html">Contents</a>
+<a href="../../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

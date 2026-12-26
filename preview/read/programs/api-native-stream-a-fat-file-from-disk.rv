@@ -1,0 +1,25 @@
+use native;
+
+export fn verify(native.View image, native.Buffer work) -> int {
+    let name = b"Notes/Field log.txt";
+    let some(n) = native.fat_stream_bytes(512,native.length(name)) else { return 1; };
+    if native.capacity(work) < n || native.length(image)%512 != 0 { return 2; }
+    let mut step = native.fat_stream_begin(work,0,native.length(image)/512,512,name,0,~0);
+    let mut size = 0;
+    let mut crc = 0;
+    while step.fault == 0 && !step.done {
+        let block = native.slice(image,step.lba*512,512);
+        step = native.fat_stream_feed(work,step.lba,block);
+        if step.fault != 0 { return step.fault; }
+        if step.length != 0 {
+            if step.output != size { return 3; }
+            crc = native.crc32_append(crc,native.fat_stream_chunk(block,step));
+            size += step.length;
+        }
+    }
+    let state = native.view(work);
+    if !native.fat_stream_next(state).done { return step.fault; }
+    let some(file) = native.fat_stream_file(state) else { return 3; };
+    if size != file.size { return 3; }
+    return (1 << 32) | crc;
+}

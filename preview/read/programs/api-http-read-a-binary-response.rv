@@ -1,0 +1,27 @@
+use std bytes;
+use std http;
+
+fn main() -> result<unit> {
+    let base = path_text(args()[0])?;
+    let pool = http.client(1, 5000)?;
+    let post = http.request("POST", f"{base}/echo")?;
+    let data = hex"00ff";
+    let upload = http.open(pool, http.bytes_body(post, data), 2)?;
+    if http.read_bytes(upload)? != data { return err("binary echo differs"); }
+    let call = http.request("GET", f"{base}/chunked")?;
+    let stream = http.open(pool, call, 1048576)?;
+    print(int_text(stream.status));
+    let parts = http.header_values(stream, "x-part");
+    if list_len(parts) == 0 {
+        http.close(stream);
+        return err("missing parts");
+    }
+    print(parts[0]);
+    print(int_text(list_len(parts)));
+    let mut total = 0;
+    while let some(block) = http.read_chunk(stream, 4096)? {
+        total += bytes.len(block);
+    }
+    print(int_text(total));
+    ok(())
+}

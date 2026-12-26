@@ -1,0 +1,28 @@
+use std fs;
+use std http;
+use std http_stream as wire;
+use std net;
+use std task;
+
+fn main() -> result<unit> {
+    let folder = fs.temporary()?;
+    let room = net.tcp_listen("127.0.0.1:0")?;
+    let handler = wire.UploadHandler(|head| {
+        if wire.headers(head,"host") != [room.address] { return err(400); }
+        http.tus_store(head,folder.path,"/files",33554432)
+    });
+    let errors = wire.Rejections(|_,code| wire.tus_error(code));
+    let limits = wire.Limits(1,1048576,10000,5000,20000);
+    let stop = task.cancellation();
+    let jobs: task.Group<result<wire.Summary>> = task.group();
+    task.submit(jobs,room,|listener| {
+        http.serve_uploads_with(listener,1,limits,stop,handler,errors)
+    });
+    let post = http.request("POST","http://"+room.address+"/files")?;
+    let response = http.send(http.client(1,10000)?,post,64)?;
+    if let some(done) = task.next(jobs)? { let _ = done?; }
+    net.listener_close(room);
+    print(int_text(response.status));
+    print(option_ok_or(http.header(response,"Tus-Version"),"missing versions")?);
+    ok(())
+}

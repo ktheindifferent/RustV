@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>tests/contracts/kernel/io.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../../site.css">
+<link rel="stylesheet" href="../../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../../index.html">Contents</a><a href="../../../../reference.html">API</a>
+<a href="../../../../../index.html#source/tests/contracts/kernel/io.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../../contract-tests.html#check-native-and-sdl-kernels">← Run contract tests</a></div><h1 class="read-file">tests/contracts/kernel/io.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-keyword">use</span> native;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> math;
+
+export <span class="tok-keyword">fn</span> <span class="tok-method">test_kernel_io_bounds</span>(<span class="tok-type">int</span> n, native.<span class="tok-type">View</span> data, native.<span class="tok-type">Buffer</span> out,
+    native.<span class="tok-type">Buffer</span> work, native.<span class="tok-type">Buffer</span> report) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">let</span> length = native.<a class="code-ref" href="../../../../module-native.html#native.length" title="Return the readable byte count of a view."><span class="tok-method">length</span></a>(data);
+    <span class="tok-keyword">let</span> position = <span class="tok-method">_draw</span>(n, <span class="tok-number">0</span>) % (length + <span class="tok-number">1</span>);
+    <span class="tok-keyword">let</span> available = length - position;
+    <span class="tok-keyword">let</span> want = <span class="tok-method">_draw</span>(n, <span class="tok-number">1</span>) % <span class="tok-number">514</span>;
+    <span class="tok-keyword">let</span> take = <span class="tok-keyword">if</span> want &lt; available { want } <span class="tok-keyword">else</span> { available };
+    <span class="tok-keyword">let</span> invalid = <span class="tok-method">sdl_io_read</span>(out, data, ~<span class="tok-number">0</span>);
+    <span class="tok-keyword">if</span> invalid.status != <span class="tok-number">1</span> || invalid.count != <span class="tok-number">0</span> || !<span class="tok-method">guard</span>(out, <span class="tok-number">0</span>) {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report, b<span class="tok-string">&quot;invalid read changed destination&quot;</span>);
+    }
+    <span class="tok-keyword">let</span> <span class="tok-type">result</span> = <span class="tok-method">sdl_io_read</span>(native.<a class="code-ref" href="../../../../module-native.html#native.region" title="Borrow a writable window inside a buffer."><span class="tok-method">region</span></a>(out, <span class="tok-number">0</span>, want), data, position);
+    <span class="tok-keyword">if</span> <span class="tok-type">result</span>.position != position + take || <span class="tok-type">result</span>.length != length || <span class="tok-type">result</span>.count != take ||
+        <span class="tok-type">result</span>.status != (<span class="tok-keyword">if</span> take == want { <span class="tok-number">0</span> } <span class="tok-keyword">else</span> { <span class="tok-number">2</span> }) || !<span class="tok-method">guard</span>(out, take) ||
+        !native.<a class="code-ref" href="../../../../module-native.html#native.equal" title="Compare two views for the same length and identical byte contents."><span class="tok-method">equal</span></a>(native.<a class="code-ref" href="../../../../module-native.html#native.slice" title="Borrow a read-only window at a byte offset and size."><span class="tok-method">slice</span></a>(native.<a class="code-ref" href="../../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer."><span class="tok-method">view</span></a>(out), <span class="tok-number">0</span>, take), native.<a class="code-ref" href="../../../../module-native.html#native.slice" title="Borrow a read-only window at a byte offset and size." tabindex="-1"><span class="tok-method">slice</span></a>(data, position, take)) {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report, b<span class="tok-string">&quot;read extent or short read&quot;</span>);
+    }
+    <span class="tok-keyword">let</span> fixed = <span class="tok-method">sdl_io_write</span>(work, length, position, data, <span class="tok-number">false</span>);
+    <span class="tok-keyword">if</span> fixed.position != length || fixed.length != length || fixed.count != available ||
+        fixed.status != (<span class="tok-keyword">if</span> position == <span class="tok-number">0</span> { <span class="tok-number">0</span> } <span class="tok-keyword">else</span> { <span class="tok-number">1</span> }) || !<span class="tok-method">guard</span>(work, length) ||
+        !native.<a class="code-ref" href="../../../../module-native.html#native.equal" title="Compare two views for the same length and identical byte contents." tabindex="-1"><span class="tok-method">equal</span></a>(native.<a class="code-ref" href="../../../../module-native.html#native.slice" title="Borrow a read-only window at a byte offset and size." tabindex="-1"><span class="tok-method">slice</span></a>(native.<a class="code-ref" href="../../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer." tabindex="-1"><span class="tok-method">view</span></a>(work), position, available), native.<a class="code-ref" href="../../../../module-native.html#native.slice" title="Borrow a read-only window at a byte offset and size." tabindex="-1"><span class="tok-method">slice</span></a>(data, <span class="tok-number">0</span>, available)) {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report, b<span class="tok-string">&quot;partial write&quot;</span>);
+    }
+    <span class="tok-keyword">if</span> position &gt; <span class="tok-number">0</span> &amp;&amp; native.<a class="code-ref" href="../../../../module-native.html#native.u8" title="Read a single unsigned byte as an int from 0 through 255."><span class="tok-method">u8</span></a>(native.<a class="code-ref" href="../../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer." tabindex="-1"><span class="tok-method">view</span></a>(work), position - <span class="tok-number">1</span>) != <span class="tok-number">0xa5</span> {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report, b<span class="tok-string">&quot;changed prefix&quot;</span>);
+    }
+    <span class="tok-keyword">if</span> length != <span class="tok-number">0</span> {
+        <span class="tok-keyword">let</span> small = native.<a class="code-ref" href="../../../../module-native.html#native.region" title="Borrow a writable window inside a buffer." tabindex="-1"><span class="tok-method">region</span></a>(work, length, length - <span class="tok-number">1</span>);
+        <span class="tok-keyword">let</span> refused = <span class="tok-method">sdl_io_write</span>(small, <span class="tok-number">0</span>, <span class="tok-number">0</span>, data, <span class="tok-number">true</span>);
+        <span class="tok-keyword">if</span> refused.status != <span class="tok-number">1</span> || refused.count != <span class="tok-number">0</span> || refused.position != <span class="tok-number">0</span> || !<span class="tok-method">guard</span>(work, length) {
+            <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report, b<span class="tok-string">&quot;short dynamic write&quot;</span>);
+        }
+    }
+    <span class="tok-keyword">let</span> extended = <span class="tok-method">sdl_io_write</span>(work, length, length, data, <span class="tok-number">true</span>);
+    <span class="tok-keyword">if</span> extended.status != <span class="tok-number">0</span> || extended.count != length || extended.position != <span class="tok-number">2</span> * length ||
+        extended.length != <span class="tok-number">2</span> * length || !<span class="tok-method">guard</span>(work, <span class="tok-number">2</span> * length) ||
+        !native.<a class="code-ref" href="../../../../module-native.html#native.equal" title="Compare two views for the same length and identical byte contents." tabindex="-1"><span class="tok-method">equal</span></a>(native.<a class="code-ref" href="../../../../module-native.html#native.slice" title="Borrow a read-only window at a byte offset and size." tabindex="-1"><span class="tok-method">slice</span></a>(native.<a class="code-ref" href="../../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer." tabindex="-1"><span class="tok-method">view</span></a>(work), length, length), data) {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report, b<span class="tok-string">&quot;dynamic write&quot;</span>);
+    }
+    <span class="tok-keyword">let</span> length64 = math.<a class="code-ref" href="../../../../module-math.html#math.i64_from_bits" title="Reinterpret an unsigned integer as a signed i64."><span class="tok-method">i64_from_bits</span></a>(length);
+    <span class="tok-keyword">let</span> offset = math.<a class="code-ref" href="../../../../module-math.html#math.i64_from_bits" title="Reinterpret an unsigned integer as a signed i64." tabindex="-1"><span class="tok-method">i64_from_bits</span></a>(n);
+    <span class="tok-keyword">let</span> seek = <span class="tok-method">sdl_io_seek</span>(length, position, offset, <span class="tok-number">1</span>);
+    <span class="tok-keyword">if</span> seek &lt; <span class="tok-number">0i64</span> || seek &gt; length64 || <span class="tok-method">sdl_io_seek</span>(length, length + <span class="tok-number">1</span>, offset, <span class="tok-number">0</span>) != -<span class="tok-number">1i64</span> ||
+        <span class="tok-method">sdl_io_seek</span>(length, position, -<span class="tok-number">9223372036854775808i64</span>, <span class="tok-number">2</span>) != <span class="tok-number">0i64</span> ||
+        <span class="tok-method">sdl_io_seek</span>(length, position, length64, <span class="tok-number">0</span>) != length64 ||
+        <span class="tok-method">sdl_io_seek</span>(length, position, offset, <span class="tok-number">3</span>) != -<span class="tok-number">1i64</span> ||
+        <span class="tok-method">sdl_io_seek</span>(length, position, <span class="tok-number">0i64</span>, <span class="tok-number">1</span>) != math.<a class="code-ref" href="../../../../module-math.html#math.i64_from_bits" title="Reinterpret an unsigned integer as a signed i64." tabindex="-1"><span class="tok-method">i64_from_bits</span></a>(position) {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report, b<span class="tok-string">&quot;seek beyond limits&quot;</span>);
+    }
+    <span class="tok-keyword">let</span> capacity = <span class="tok-method">sdl_io_capacity</span>(length, position, want, <span class="tok-number">16</span>, <span class="tok-number">4096</span>);
+    <span class="tok-keyword">if</span> capacity &lt; length || capacity &gt; <span class="tok-number">4096</span> || capacity &lt; position + want ||
+        (capacity &gt; length &amp;&amp; capacity % <span class="tok-number">16</span> != <span class="tok-number">0</span>) ||
+        <span class="tok-method">sdl_io_capacity</span>(length, position, available, <span class="tok-number">0</span>, <span class="tok-number">4096</span>) != length ||
+        <span class="tok-method">sdl_io_capacity</span>(length, position, ~<span class="tok-number">0</span>, n, <span class="tok-number">4096</span>) != <span class="tok-number">0</span> ||
+        <span class="tok-method">sdl_io_capacity</span>(<span class="tok-number">0</span>, <span class="tok-number">0</span>, <span class="tok-number">32</span>, <span class="tok-number">16</span>, <span class="tok-number">48</span>) != <span class="tok-number">48</span> {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report, b<span class="tok-string">&quot;block growth&quot;</span>);
+    }
+    <span class="tok-keyword">return</span> <span class="tok-number">0</span>;
+}
+
+export <span class="tok-keyword">fn</span> <span class="tok-method">test_kernel_io_words</span>(<span class="tok-type">int</span> n, native.<span class="tok-type">View</span> data, native.<span class="tok-type">Buffer</span> out,
+    native.<span class="tok-type">Buffer</span> work, native.<span class="tok-type">Buffer</span> report) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">let</span> width = <span class="tok-number">1</span> &lt;&lt; (n &amp; <span class="tok-number">3</span>);
+    <span class="tok-keyword">let</span> big = (n &amp; <span class="tok-number">4</span>) == <span class="tok-number">0</span>;
+    <span class="tok-keyword">let</span> mask = (~<span class="tok-number">0</span>) &gt;&gt; (<span class="tok-number">64</span> - width * <span class="tok-number">8</span>);
+    <span class="tok-keyword">let</span> value = <span class="tok-method">_draw</span>(n, <span class="tok-number">1</span>);
+    <span class="tok-keyword">let</span> field = native.<a class="code-ref" href="../../../../module-native.html#native.region" title="Borrow a writable window inside a buffer." tabindex="-1"><span class="tok-method">region</span></a>(out, <span class="tok-number">1</span>, width);
+    <span class="tok-keyword">if</span> !<span class="tok-method">sdl_io_put</span>(field, value, big) || <span class="tok-method">sdl_io_integer</span>(native.<a class="code-ref" href="../../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer." tabindex="-1"><span class="tok-method">view</span></a>(field), big) != (value &amp; mask) ||
+        native.<a class="code-ref" href="../../../../module-native.html#native.u8" title="Read a single unsigned byte as an int from 0 through 255." tabindex="-1"><span class="tok-method">u8</span></a>(native.<a class="code-ref" href="../../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer." tabindex="-1"><span class="tok-method">view</span></a>(out), <span class="tok-number">0</span>) != <span class="tok-number">0xa5</span> || !<span class="tok-method">guard</span>(out, width + <span class="tok-number">1</span>) {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report, b<span class="tok-string">&quot;word round trip&quot;</span>);
+    }
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..width {
+        <span class="tok-keyword">let</span> index = <span class="tok-keyword">if</span> big { width - <span class="tok-number">1</span> - i } <span class="tok-keyword">else</span> { i };
+        <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../../module-native.html#native.u8" title="Read a single unsigned byte as an int from 0 through 255." tabindex="-1"><span class="tok-method">u8</span></a>(native.<a class="code-ref" href="../../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer." tabindex="-1"><span class="tok-method">view</span></a>(out), <span class="tok-number">1</span> + index) != ((value &gt;&gt; (i * <span class="tok-number">8</span>)) &amp; <span class="tok-number">255</span>) {
+            <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report, b<span class="tok-string">&quot;word endianness&quot;</span>);
+        }
+    }
+    <span class="tok-keyword">let</span> invalid = native.<a class="code-ref" href="../../../../module-native.html#native.region" title="Borrow a writable window inside a buffer." tabindex="-1"><span class="tok-method">region</span></a>(work, <span class="tok-number">0</span>, <span class="tok-number">3</span>);
+    <span class="tok-keyword">let</span> order = <span class="tok-method">sdl_io_word</span>(b<span class="tok-string">&quot;i32be&quot;</span>, <span class="tok-number">true</span>);
+    <span class="tok-keyword">let</span> signed = <span class="tok-method">sdl_io_extend</span>(value, width, <span class="tok-number">true</span>);
+    <span class="tok-keyword">let</span> negative = ((value &gt;&gt; (<span class="tok-number">8</span> * width - <span class="tok-number">1</span>)) &amp; <span class="tok-number">1</span>) == <span class="tok-number">1</span>;
+    <span class="tok-keyword">if</span> <span class="tok-method">sdl_io_put</span>(invalid, n, big) || <span class="tok-method">sdl_io_integer</span>(native.<a class="code-ref" href="../../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer." tabindex="-1"><span class="tok-method">view</span></a>(invalid), big) != <span class="tok-number">0</span> || !<span class="tok-method">guard</span>(work, <span class="tok-number">0</span>) ||
+        order.width != <span class="tok-number">4</span> || !order.big || <span class="tok-method">sdl_io_word</span>(b<span class="tok-string">&quot;i32be&quot;</span>, <span class="tok-number">false</span>).width != <span class="tok-number">0</span> ||
+        <span class="tok-method">sdl_io_word</span>(b<span class="tok-string">&quot;u64le&quot;</span>, <span class="tok-number">false</span>).width != <span class="tok-number">8</span> || <span class="tok-method">sdl_io_word</span>(b<span class="tok-string">&quot;u8&quot;</span>, <span class="tok-number">false</span>).width != <span class="tok-number">1</span> ||
+        <span class="tok-method">sdl_io_word</span>(b<span class="tok-string">&quot;u16xx&quot;</span>, <span class="tok-number">false</span>).width != <span class="tok-number">0</span> || <span class="tok-method">sdl_io_extend</span>(value, width, <span class="tok-number">false</span>) != (value &amp; mask) ||
+        (signed &amp; mask) != (value &amp; mask) || (signed &gt;&gt; <span class="tok-number">63</span> == <span class="tok-number">1</span>) != negative ||
+        <span class="tok-method">sdl_io_extend</span>(n, ~<span class="tok-number">0</span>, <span class="tok-number">true</span>) != <span class="tok-number">0</span> {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report, b<span class="tok-string">&quot;invalid widths and sign extension&quot;</span>);
+    }
+    <span class="tok-keyword">let</span> word = <span class="tok-method">sdl_io_word</span>(data, big);
+    <span class="tok-keyword">if</span> word.width &gt; <span class="tok-number">8</span> || (word.width != <span class="tok-number">0</span> &amp;&amp; (word.width &amp; (word.width - <span class="tok-number">1</span>)) != <span class="tok-number">0</span>) {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report, b<span class="tok-string">&quot;unknown word size&quot;</span>);
+    }
+    <span class="tok-keyword">return</span> <span class="tok-number">0</span>;
+}
+
+export <span class="tok-keyword">fn</span> <span class="tok-method">test_kernel_io_flow</span>(<span class="tok-type">int</span> n, native.<span class="tok-type">View</span> data, native.<span class="tok-type">Buffer</span> out,
+    native.<span class="tok-type">Buffer</span> work, native.<span class="tok-type">Buffer</span> report) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">let</span> size = <span class="tok-number">1</span> + n % <span class="tok-number">4096</span>;
+    <span class="tok-keyword">let</span> part = <span class="tok-method">_draw</span>(n, <span class="tok-number">0</span>) % size;
+    <span class="tok-keyword">let</span> read = <span class="tok-method">sdl_io_load</span>(math.<a class="code-ref" href="../../../../module-math.html#math.i64_from_bits" title="Reinterpret an unsigned integer as a signed i64." tabindex="-1"><span class="tok-method">i64_from_bits</span></a>(size), size);
+    <span class="tok-keyword">let</span> write = <span class="tok-method">sdl_io_save</span>(size);
+    <span class="tok-keyword">if</span> read.request != size || read.operation != <span class="tok-number">1</span> || read.writing || read.streaming ||
+        write.request != size || write.operation != <span class="tok-number">1</span> || !write.writing || write.streaming ||
+        <span class="tok-method">sdl_io_load</span>(math.<a class="code-ref" href="../../../../module-math.html#math.i64_from_bits" title="Reinterpret an unsigned integer as a signed i64." tabindex="-1"><span class="tok-method">i64_from_bits</span></a>(size), size - <span class="tok-number">1</span>).operation != <span class="tok-number">3</span> ||
+        <span class="tok-method">sdl_io_load</span>(-<span class="tok-number">1i64</span>, <span class="tok-number">0</span>).operation != <span class="tok-number">3</span> || <span class="tok-method">sdl_io_save</span>(<span class="tok-number">0</span>).operation != <span class="tok-number">0</span> ||
+        <span class="tok-method">sdl_io_step</span>(read, size + <span class="tok-number">1</span>, <span class="tok-number">0</span>).operation != <span class="tok-number">3</span> || <span class="tok-method">sdl_io_step</span>(write, <span class="tok-number">0</span>, <span class="tok-number">0</span>).operation != <span class="tok-number">3</span> {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report, b<span class="tok-string">&quot;request validation&quot;</span>);
+    }
+    <span class="tok-keyword">let</span> waiting = <span class="tok-method">sdl_io_step</span>(write, <span class="tok-number">0</span>, <span class="tok-number">3</span>);
+    <span class="tok-keyword">let</span> partial = <span class="tok-keyword">if</span> part == <span class="tok-number">0</span> { waiting } <span class="tok-keyword">else</span> { <span class="tok-method">sdl_io_step</span>(waiting, part, <span class="tok-number">0</span>) };
+    <span class="tok-keyword">let</span> done = <span class="tok-method">sdl_io_step</span>(partial, size - part, <span class="tok-number">0</span>);
+    <span class="tok-keyword">if</span> waiting.operation != <span class="tok-number">2</span> || waiting.total != <span class="tok-number">0</span> || waiting.request != size ||
+        partial.total != part || partial.request != size - part || done.total != size ||
+        done.request != <span class="tok-number">0</span> || done.operation != <span class="tok-number">0</span> || <span class="tok-method">sdl_io_step</span>(done, <span class="tok-number">0</span>, <span class="tok-number">0</span>).operation != <span class="tok-number">3</span> {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report, b<span class="tok-string">&quot;retry, partial write and terminal state&quot;</span>);
+    }
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> stream = <span class="tok-method">sdl_io_load</span>(-<span class="tok-number">1i64</span>, size);
+    <span class="tok-keyword">if</span> !stream.streaming || stream.writing || <span class="tok-method">sdl_io_step</span>(stream, <span class="tok-number">0</span>, <span class="tok-number">2</span>).operation != <span class="tok-number">0</span> {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report, b<span class="tok-string">&quot;streaming EOF&quot;</span>);
+    }
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">4</span> {
+        <span class="tok-keyword">if</span> stream.operation != <span class="tok-number">1</span> { <span class="tok-keyword">break</span>; }
+        <span class="tok-keyword">if</span> stream.capacity &gt; size || stream.request &gt; <span class="tok-number">1024</span> || stream.request == <span class="tok-number">0</span> ||
+            stream.total + stream.request &gt; stream.capacity {
+            <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report, b<span class="tok-string">&quot;stream capacity&quot;</span>);
+        }
+        stream = <span class="tok-method">sdl_io_step</span>(stream, stream.request, <span class="tok-number">0</span>);
+    }
+    <span class="tok-keyword">if</span> stream.operation != <span class="tok-number">3</span> || stream.total != size || stream.request != <span class="tok-number">0</span> {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report, b<span class="tok-string">&quot;unconfirmed EOF at the limit&quot;</span>);
+    }
+    <span class="tok-keyword">return</span> <span class="tok-number">0</span>;
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../../index.html">Contents</a>
+<a href="../../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>
