@@ -16,6 +16,7 @@ use rustv_parquet::storage::{Reader, Record, Schema, Writer};
 use rustv_std::{RvList, block_on};
 
 include!("shard_api.rs");
+shard_records!();
 
 const EMBEDDED_MANIFEST_KEY: &str = "gitbox.parquet-shard.manifest.v1";
 const EMBEDDED_MANIFEST_VERSION: &str = "gitbox.parquet-shard.v1";
@@ -2825,17 +2826,56 @@ pub(super) fn retire_loose(
     remove_verified_input(root, &input)
 }
 
+#[cfg(unix)]
+type Stamp = records::rv_UnixStamp;
+#[cfg(not(unix))]
+type Stamp = records::rv_FileStamp;
+
+#[cfg(unix)]
+fn stamp(file: PathIdentity) -> Result<Stamp, String> {
+    Ok(Stamp {
+        p_size: file.size,
+        p_device: file.device,
+        p_inode: file.inode,
+        p_modified_seconds: file.modified_seconds,
+        p_modified_nanoseconds: file.modified_nanoseconds,
+        p_changed_seconds: file.changed_seconds,
+        p_changed_nanoseconds: file.changed_nanoseconds,
+    })
+}
+
+#[cfg(not(unix))]
+fn stamp(file: PathIdentity) -> Result<Stamp, String> {
+    let modified = file
+        .modified
+        .map(|value| value.duration_since(SystemTime::UNIX_EPOCH))
+        .transpose()
+        .map_err(|_| "SystemTime must be later than UNIX_EPOCH")?;
+    Ok(Stamp {
+        p_size: file.size,
+        p_modified: modified.map(|time| records::rv_Timestamp {
+            p_secs_since_epoch: time.as_secs(),
+            p_nanos_since_epoch: time.subsec_nanos().into(),
+        }),
+    })
+}
+
 // The worker runs the same locked transaction and verification functions
 // as native Gitbox. A desktop client can then query the immutable index
 // without reopening a worker or hashing the entire part on each lookup.
-fn packet(index: VerifiedShardIndex) -> Result<IndexPacket, String> {
-    fn relative(mut entry: VerifiedShardReference) -> Result<VerifiedShardReference, String> {
+fn packet(index: VerifiedShardIndex) -> Result<String, String> {
+    fn relative(
+        entry: VerifiedShardReference,
+    ) -> Result<records::rv_ShardReference<Stamp>, String> {
         let name = entry.path.file_name().ok_or("missing shard file name")?;
         if parse_part_index(name).is_none() {
             return Err("invalid shard file name".into());
         }
-        entry.path = PathBuf::from(name);
-        Ok(entry)
+        Ok(records::rv_ShardReference {
+            p_path: name.to_str().ok_or("invalid shard file name")?.to_owned(),
+            p_part_identity: stamp(entry.part_identity)?,
+            p_sidecar_identity: stamp(entry.sidecar_identity)?,
+        })
     }
     let mut exports = Vec::with_capacity(index.exports.len());
     let mut stable = Vec::with_capacity(index.stable_exports.len());
@@ -2843,20 +2883,72 @@ fn packet(index: VerifiedShardIndex) -> Result<IndexPacket, String> {
         exports.push((fingerprint, relative(reference)?));
     }
     for (key, value) in index.stable_exports {
+        let candidate = key.candidate;
+        let key = records::rv_ExportKey {
+            p_candidate: records::rv_Candidate {
+                p_source: candidate.source,
+                p_provider: candidate.provider,
+                p_source_name: candidate.source_name,
+                p_repo_path: candidate.repo_path,
+                p_profile: candidate.profile,
+            },
+            p_commit_id: key.commit_id,
+        };
         stable.push((key, relative(value.reference)?));
     }
-    Ok(IndexPacket { exports, stable })
+    block_on(records::rv_index_packet(
+        RvList::new(exports),
+        RvList::new(stable),
+    ))
 }
 
 pub(super) fn library_request(root: &Path, op: &str, body: &str) -> Result<String, String> {
-    match op {
-        "shard-write" => metadata::encode(shard_parquet_directory(root, metadata::decode(body)?)?),
-        "shard-retire" => {
-            let repositories: Vec<ShardRepositoryKey> = metadata::decode(body)?;
-            metadata::encode(retire_repository_rows(root, &repositories)?)
+    use records::rv_ShardRequest as Request;
+
+    match block_on(records::rv_shard_request(op.to_owned(), body.to_owned()))? {
+        Request::v_Pack(options) => {
+            let stats = shard_parquet_directory(
+                root,
+                ShardOptions {
+                    target_bytes: options.p_target_bytes,
+                    remove_inputs: options.p_remove_inputs,
+                },
+            )?;
+            block_on(records::rv_pack_report(records::rv_PackReport {
+                p_shards_written: stats.shards_written as u64,
+                p_rows_written: stats.rows_written as u64,
+                p_existing_shards: stats.existing_shards as u64,
+                p_existing_rows: stats.existing_rows as u64,
+                p_existing_bytes: stats.existing_bytes,
+                p_duplicate_inputs: stats.duplicate_inputs as u64,
+                p_input_files_removed: stats.input_files_removed as u64,
+                p_rows_superseded: stats.rows_superseded as u64,
+                p_parts_rewritten: stats.parts_rewritten as u64,
+                p_output_bytes: stats.output_bytes,
+            }))
         }
-        "shard-loose" => metadata::encode(has_loose_parquet_files(root)?),
-        "shard-index" => metadata::encode(packet(load_verified_shard_index(root)?)?),
-        _ => Err("unsupported shard operation".into()),
+        Request::v_Retire(keys) => {
+            let repositories: Vec<_> = keys
+                .into_vec()
+                .into_iter()
+                .map(|key| ShardRepositoryKey {
+                    source: key.p_source,
+                    provider: key.p_provider,
+                    source_name: key.p_source_name,
+                    repo_path: key.p_repo_path,
+                })
+                .collect();
+            let stats = retire_repository_rows(root, &repositories)?;
+            block_on(records::rv_retire_report(records::rv_RetireReport {
+                p_rows_superseded: stats.rows_superseded as u64,
+                p_parts_rewritten: stats.parts_rewritten as u64,
+                p_shards_written: stats.shards_written as u64,
+                p_output_bytes: stats.output_bytes,
+            }))
+        }
+        Request::v_Loose => Ok(block_on(records::rv_loose_report(has_loose_parquet_files(
+            root,
+        )?))),
+        Request::v_Index => packet(load_verified_shard_index(root)?),
     }
 }

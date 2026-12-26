@@ -10,6 +10,15 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 include!("../../storage/shard_api.rs");
+shard_records!(serde::Serialize, serde::Deserialize);
+
+// Only file names cross the worker boundary. The caller supplies the
+// dataset root as a native path and retains the original file identities.
+#[derive(serde::Serialize, serde::Deserialize, Clone)]
+struct IndexPacket {
+    exports: Vec<(String, VerifiedShardReference)>,
+    stable: Vec<(StableResumeExportKey, VerifiedShardReference)>,
+}
 
 pub fn shard_parquet_directory(root: &Path, options: ShardOptions) -> Result<ShardStats, String> {
     crate::worker::call(

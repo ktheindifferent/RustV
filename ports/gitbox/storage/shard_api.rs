@@ -6,12 +6,95 @@ pub const DEFAULT_TARGET_BYTES: u64 = 512 * 1024 * 1024;
 const SHARDS_DIRECTORY: &str = "parquet-shards";
 const PART_PREFIX: &str = "part-";
 const PART_SUFFIX: &str = ".parquet";
-#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Copy)]
-pub struct ShardOptions {
-    /// Approximate target based on the sum of the compressed per-repository inputs.
-    pub target_bytes: u64,
-    /// Remove per-repository Parquet files after their part is durably verified.
-    pub remove_inputs: bool,
+
+// The standalone Rust client derives its own codecs for these records.
+// The SDK worker reads and writes the pipe with metadata.rv.
+macro_rules! shard_records {
+    ($($extra:path),*) => {
+        #[derive($($extra,)* Debug, Clone, Copy)]
+        pub struct ShardOptions {
+            /// Approximate target based on the sum of the compressed per-repository inputs.
+            pub target_bytes: u64,
+            /// Remove per-repository Parquet files after their part is durably verified.
+            pub remove_inputs: bool,
+        }
+
+        #[derive($($extra,)* Debug, Default, Clone, PartialEq, Eq)]
+        pub struct ShardStats {
+            pub shards_written: usize,
+            pub rows_written: usize,
+            pub existing_shards: usize,
+            pub existing_rows: usize,
+            pub existing_bytes: u64,
+            pub duplicate_inputs: usize,
+            pub input_files_removed: usize,
+            /// Older physical repository rows removed from the active shard dataset.
+            pub rows_superseded: usize,
+            /// Existing parts copied forward because one or more rows were superseded.
+            pub parts_rewritten: usize,
+            /// Bytes in parts written by this call, excluding existing immutable parts.
+            pub output_bytes: u64,
+        }
+
+        /// Stable repository identity used to retire previously packed training rows
+        /// after a later revision is intentionally filtered out.
+        #[derive($($extra,)* Debug, Clone, PartialEq, Eq, Hash)]
+        pub struct ShardRepositoryKey {
+            pub source: String,
+            pub provider: String,
+            pub source_name: String,
+            pub repo_path: String,
+        }
+
+        #[derive($($extra,)* Debug, Default, Clone, PartialEq, Eq)]
+        pub struct ShardRetireStats {
+            pub rows_superseded: usize,
+            pub parts_rewritten: usize,
+            pub shards_written: usize,
+            pub output_bytes: u64,
+        }
+
+        #[derive($($extra,)* Debug, Clone)]
+        struct VerifiedShardReference {
+            path: PathBuf,
+            part_identity: PathIdentity,
+            sidecar_identity: PathIdentity,
+        }
+
+        #[derive($($extra,)* Debug, Clone, PartialEq, Eq, Hash)]
+        struct StableResumeCandidateKey {
+            source: String,
+            provider: String,
+            source_name: String,
+            repo_path: String,
+            profile: String,
+        }
+
+        #[derive($($extra,)* Debug, Clone, PartialEq, Eq, Hash)]
+        struct StableResumeExportKey {
+            candidate: StableResumeCandidateKey,
+            commit_id: String,
+        }
+
+        #[derive($($extra,)* Debug, Clone, PartialEq, Eq)]
+        pub struct PathIdentity {
+            size: u64,
+            #[cfg(unix)]
+            device: u64,
+            #[cfg(unix)]
+            inode: u64,
+            #[cfg(unix)]
+            modified_seconds: i64,
+            #[cfg(unix)]
+            modified_nanoseconds: i64,
+            #[cfg(unix)]
+            changed_seconds: i64,
+            #[cfg(unix)]
+            changed_nanoseconds: i64,
+            #[cfg(not(unix))]
+            modified: Option<SystemTime>,
+        }
+    };
 }
 
 impl Default for ShardOptions {
@@ -21,41 +104,6 @@ impl Default for ShardOptions {
             remove_inputs: true,
         }
     }
-}
-
-#[derive(serde::Serialize, serde::Deserialize, Debug, Default, Clone, PartialEq, Eq)]
-pub struct ShardStats {
-    pub shards_written: usize,
-    pub rows_written: usize,
-    pub existing_shards: usize,
-    pub existing_rows: usize,
-    pub existing_bytes: u64,
-    pub duplicate_inputs: usize,
-    pub input_files_removed: usize,
-    /// Older physical repository rows removed from the active shard dataset.
-    pub rows_superseded: usize,
-    /// Existing parts copied forward because one or more rows were superseded.
-    pub parts_rewritten: usize,
-    /// Bytes in parts written by this call, excluding existing immutable parts.
-    pub output_bytes: u64,
-}
-
-/// Stable repository identity used to retire previously packed training rows
-/// after a later revision is intentionally filtered out.
-#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq, Eq, Hash)]
-pub struct ShardRepositoryKey {
-    pub source: String,
-    pub provider: String,
-    pub source_name: String,
-    pub repo_path: String,
-}
-
-#[derive(serde::Serialize, serde::Deserialize, Debug, Default, Clone, PartialEq, Eq)]
-pub struct ShardRetireStats {
-    pub rows_superseded: usize,
-    pub parts_rewritten: usize,
-    pub shards_written: usize,
-    pub output_bytes: u64,
 }
 
 /// A checksum-verified lookup of exports already packed into immutable shards.
@@ -181,28 +229,6 @@ fn revalidate_reference(entry: &VerifiedShardReference) -> Result<&Path, String>
     Ok(entry.path.as_path())
 }
 
-#[derive(serde::Serialize, serde::Deserialize, Debug, Clone)]
-struct VerifiedShardReference {
-    path: PathBuf,
-    part_identity: PathIdentity,
-    sidecar_identity: PathIdentity,
-}
-
-#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq, Eq, Hash)]
-struct StableResumeCandidateKey {
-    source: String,
-    provider: String,
-    source_name: String,
-    repo_path: String,
-    profile: String,
-}
-
-#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq, Eq, Hash)]
-struct StableResumeExportKey {
-    candidate: StableResumeCandidateKey,
-    commit_id: String,
-}
-
 #[derive(Debug, Clone)]
 struct VerifiedStableReference {
     reference: VerifiedShardReference,
@@ -225,25 +251,6 @@ impl StableResumeCandidateKey {
             repo_path: self.repo_path.clone(),
         }
     }
-}
-
-#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq, Eq)]
-pub struct PathIdentity {
-    size: u64,
-    #[cfg(unix)]
-    device: u64,
-    #[cfg(unix)]
-    inode: u64,
-    #[cfg(unix)]
-    modified_seconds: i64,
-    #[cfg(unix)]
-    modified_nanoseconds: i64,
-    #[cfg(unix)]
-    changed_seconds: i64,
-    #[cfg(unix)]
-    changed_nanoseconds: i64,
-    #[cfg(not(unix))]
-    modified: Option<SystemTime>,
 }
 
 impl PathIdentity {
@@ -407,12 +414,4 @@ fn input_sidecar_path(path: &Path) -> PathBuf {
 
 fn part_sidecar_path(path: &Path) -> PathBuf {
     input_sidecar_path(path)
-}
-
-// Only file names cross the worker boundary. The caller supplies the
-// dataset root as a native path and retains the original file identities.
-#[derive(serde::Serialize, serde::Deserialize, Clone)]
-struct IndexPacket {
-    exports: Vec<(String, VerifiedShardReference)>,
-    stable: Vec<(StableResumeExportKey, VerifiedShardReference)>,
 }

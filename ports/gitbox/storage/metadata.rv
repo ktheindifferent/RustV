@@ -23,3 +23,53 @@ fn embedded(text version, int target, list<Input> inputs) -> result<text> {
 fn sidecar(text version, text name, int rows, int size, text digest, text manifest) -> result<text> {
     json.encode_record_pretty(Sidecar(manifest, digest, size, name, rows, version))
 }
+
+// The standalone client sends named records or positional rows. They
+// travel over the worker pipe and are separate from the on-disk manifests.
+json struct PackRequest(int target_bytes, bool remove_inputs);
+json struct RetireRequest(text source, text provider, text source_name, text repo_path);
+json struct PackReport(int shards_written, int rows_written, int existing_shards,
+    int existing_rows, int existing_bytes, int duplicate_inputs, int input_files_removed,
+    int rows_superseded, int parts_rewritten, int output_bytes);
+json struct RetireReport(int rows_superseded, int parts_rewritten, int shards_written, int output_bytes);
+
+enum ShardRequest { Pack(PackRequest), Retire(list<RetireRequest>), Loose, Index }
+
+// Decode the whole request before the worker opens a dataset or starts
+// any retirement. Read-only commands carry no arguments.
+fn shard_request(text op, text body) -> result<ShardRequest> {
+    match op {
+        "shard-write" { ok(ShardRequest::Pack(json.decode::<PackRequest>(body)?)) }
+        "shard-retire" { ok(ShardRequest::Retire(json.decode::<list<RetireRequest>>(body)?)) }
+        "shard-loose" { ok(ShardRequest::Loose) }
+        "shard-index" { ok(ShardRequest::Index) }
+        _ { err("unsupported shard operation") }
+    }
+}
+
+// The standalone client expects a JSON boolean for a loose file check.
+fn loose_report(bool found) -> text { if found { "true" } else { "false" } }
+
+// Return the complete accounting record, including immutable older parts.
+fn pack_report(PackReport stats) -> result<text> { json.encode_record(stats) }
+
+// Report only the counts relevant to a retirement.
+fn retire_report(RetireReport stats) -> result<text> { json.encode_record(stats) }
+
+// Preserve both native file identity formats. Unix times can precede
+// the epoch, while the portable SystemTime format counts from it.
+json struct UnixStamp(int size, int device, int inode, i64 modified_seconds,
+                      i64 modified_nanoseconds, i64 changed_seconds, i64 changed_nanoseconds);
+json struct Timestamp(int secs_since_epoch, int nanos_since_epoch);
+json struct FileStamp(int size, option<Timestamp> modified);
+json struct ShardReference<I>(text path, I part_identity, I sidecar_identity);
+json struct Candidate(text source, text provider, text source_name, text repo_path, text profile);
+json struct ExportKey(Candidate candidate, text commit_id);
+json struct ShardIndex<I>(list<(text,ShardReference<I>)> exports,
+                          list<(ExportKey,ShardReference<I>)> stable);
+
+// File names stay relative and the client verifies both identities again.
+fn index_packet<I: json>(list<(text,ShardReference<I>)> exports,
+                         list<(ExportKey,ShardReference<I>)> stable) -> result<text> {
+    json.encode_record(ShardIndex(exports,stable))
+}

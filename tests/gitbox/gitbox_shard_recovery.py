@@ -44,6 +44,58 @@ def check_manifests(part):
     assert manifest["rows"] == len(record["inputs"])
 
 
+def check_worker(program, part, scratch):
+    def invoke(root, op, body="null", *, rejected=False):
+        reply = subprocess.run([program, "--rustv-library", "shard-" + op, root],
+                               input=body.encode(), capture_output=True, timeout=60)
+        if rejected:
+            assert reply.returncode != 0 and not reply.stdout, (body, reply)
+            return
+        assert reply.returncode == 0, (op, body, reply.stderr)
+        return json.loads(reply.stdout)
+
+    # Reject the entire request before the worker creates the dataset.
+    target = scratch / "parquet"
+    for invalid in ('{"target_bytes":1}', '[2,1]', '[1,false,null]', '[-1,false]',
+                    '[18446744073709551616,true]', '[0,false]', '[1,false]x',
+                    '{"target_bytes":1,"remove_inputs":true,"remove_inputs":false}'):
+        invoke(target, "write", invalid, rejected=True)
+    for invalid in ('[["a","b","c","d"],{}]', '[[1,2,3,4]]', '{}'):
+        invoke(target, "retire", invalid, rejected=True)
+    assert not scratch.exists()
+
+    scratch.mkdir()
+    zeros = dict.fromkeys(("shards_written", "rows_written", "existing_shards", "existing_rows",
+                           "existing_bytes", "duplicate_inputs", "input_files_removed",
+                           "rows_superseded", "parts_rewritten", "output_bytes"), 0)
+    assert invoke(target, "write", '[18446744073709551615,false]') == zeros
+    assert invoke(target, "write", '{"remove_inputs":true,"extra":1,"target_bytes":1}') == zeros
+    assert invoke(target, "retire", '[]') == {key: 0 for key in (
+        "rows_superseded", "parts_rewritten", "shards_written", "output_bytes")}
+    assert invoke(target, "loose") is False
+    assert invoke(target, "index") == {"exports": [], "stable": []}
+
+    # Compare identities from the same files as the checksum pass.
+    packet = invoke(part.parent.parent / "parquet", "index")
+    assert len(packet["exports"]) == len(packet["stable"]) == 1, packet
+    fingerprint, entry = packet["exports"][0]
+    stable, copy = packet["stable"][0]
+    assert fingerprint and entry == copy and entry["path"] == part.name, packet
+    assert stable["commit_id"] and stable["candidate"]["repo_path"], stable
+    for key, path in (("part_identity", part), ("sidecar_identity", sidecar(part))):
+        identity = entry[key]
+        stat = path.stat()
+        assert identity["size"] == stat.st_size
+        if os.name == "posix":
+            assert (identity["device"], identity["inode"]) == (stat.st_dev, stat.st_ino)
+            for field, value in (("modified", stat.st_mtime_ns), ("changed", stat.st_ctime_ns)):
+                assert (identity[field + "_seconds"],
+                        identity[field + "_nanoseconds"]) == divmod(value, 10**9)
+        else:
+            when = identity["modified"]
+            assert (when["secs_since_epoch"], when["nanos_since_epoch"]) == divmod(stat.st_mtime_ns, 10**9)
+
+
 def interrupted_state(parts, replacements, phase):
     # Reproduce the directory structure, schema and write ordering in
     # parquet_shard.rs::execute_rewrite_plan / finish_rewrite_transaction.
@@ -138,6 +190,7 @@ with tempfile.TemporaryDirectory() as temp, ExitStack() as stack:
     old = parts / "part-00000.parquet"
     assert old.is_file() and sidecar(old).is_file()
     check_manifests(old)
+    check_worker(program, old, root / "worker")
     (source / "main.rs").write_text("two\n")
     git(source, "commit", "-qam", "second")
     git(source, "push", "-q", remote, "main")
