@@ -69,3 +69,43 @@ fn test_volume_letters() -> result<unit> {
         ok(())
     })
 }
+
+fn test_volume_table_changes() -> result<unit> {
+    trials(|n| {
+        let size = n%127 + 1;
+        test.equal(_volume_field(size+2,|i| if i==size { 0 } else { 255 }),some(size));
+        test.equal(_volume_field(size,|i| 255),none());
+        test.equal(_volume_field(size,|i| 0),none());
+        test.equal(_volume_field(0,|i| 1),none());
+        let count = n%11;
+        let (kept,filtered) = _volume_table::<int>(count+1,|capacity| {
+            test.equal(capacity,count+2);
+            ok((n,count))
+        },|source,i| {
+            test.equal(source,n);
+            test.expect(i<count,"unused mount");
+            ok(_VolumeRoot(path("/m/"+int_text(i)),some("apfs"),true,i%2==0))
+        })?;
+        test.equal(list_len(kept),(count+1)/2);
+        test.equal(filtered,count>=2);
+        for i,item in kept { test.equal(item.target,path("/m/"+int_text(i*2))); }
+        let (empty,flag) = _volume_table::<int>(4096,|capacity| {
+            test.equal(capacity,4097);
+            ok((0,0))
+        },|table,i| err("unused"))?;
+        test.expect(list_len(empty)==0 && !flag,"empty snapshot");
+        for limit in [4097,MAX_INT] {
+            let invalid = _volume_table::<int>(limit,|cap| err("unexpected read"),|table,i| err("unused"));
+            test.equal(match invalid { ok(_) { "" } err(problem) { problem } },"mount table exceeds the local volume limit");
+        }
+        for used in [count+1,MAX_INT] {
+            let grew = _volume_table::<int>(count,|cap| ok((0,used)),|table,i| err("unexpected row"));
+            test.equal(match grew { ok(_) { "" } err(problem) { problem } },"mount table grew during enumeration");
+        }
+        let failed = _volume_table::<int>(2,|cap| err("query"),|table,i| err("row"));
+        test.equal(match failed { ok(_) { "" } err(problem) { problem } },"query");
+        let invalid = _volume_table::<int>(2,|cap| ok((0,2)),|table,i| err("row"));
+        test.equal(match invalid { ok(_) { "" } err(problem) { problem } },"row");
+        ok(())
+    })
+}

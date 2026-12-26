@@ -7,14 +7,18 @@ use std::path::PathBuf;
 
 include!(concat!(env!("RUSTV_CORE_DIR"), "/volume_roots.rs"));
 
-#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+#[cfg(any(test, target_os = "linux"))]
 fn candidates(rows: Vec<rustv::rv__VolumeRoot>, macos: bool) -> Result<Listing, String> {
-    let (kept, filtered) = rustv::rv__volume_candidates(rustv::RvList::new(rows), macos)?;
+    rustv::rv__volume_candidates(rustv::RvList::new(rows), macos).map(listing)
+}
+
+#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+fn listing((kept, filtered): (rustv::RvList<rustv::rv__VolumeRoot>, bool)) -> Listing {
     let volumes = kept.into_vec().into_iter().map(|row| Volume {
         p_root: row.p_target,
         p_filesystem: row.p_kind,
     });
-    Ok(Listing::new(volumes.collect(), filtered))
+    Listing::new(volumes.collect(), filtered)
 }
 
 #[cfg(any(target_os = "linux", test))]

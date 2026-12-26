@@ -58,3 +58,28 @@ fn _volume_drives(int mask, fn(int) -> int kind) -> (list<int>,bool) {
     }
     (roots,filtered)
 }
+
+// Fixed-width native names must have a nonempty, terminated prefix.
+// Return the byte length so the caller can keep a non-Unicode path intact.
+fn _volume_field(int capacity, fn(int) -> int read) -> option<int> {
+    for i in 0..capacity {
+        if read(i) == 0 {
+            if i == 0 { return none(); }
+            return some(i);
+        }
+    }
+    none()
+}
+
+// Ask for one extra slot to detect growth between the two kernel calls.
+// Check the count before inspecting a single path. A smaller second table
+// is complete and its unused slots must not be read.
+fn _volume_table<T>(int count, fn(int) -> result<(T,int)> fill,
+                    fn(T,int) -> result<_VolumeRoot> row) -> result<(list<_VolumeRoot>,bool)> {
+    if count > 4096 { return err("mount table exceeds the local volume limit"); }
+    let (table,used) = fill(count+1)?;
+    if used > count { return err("mount table grew during enumeration"); }
+    let mut roots = list<_VolumeRoot>();
+    for i in 0..used { push(roots,row(table,i)?); }
+    _volume_candidates(roots,true)
+}

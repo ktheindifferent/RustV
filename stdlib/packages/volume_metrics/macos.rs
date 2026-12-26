@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::{candidates, rustv, Listing};
+use super::{listing, rustv, Listing};
+use std::sync::Arc;
 use std::{ffi::OsString, io, mem, os::unix::ffi::OsStringExt, path::PathBuf, ptr};
 
 fn field<const N: usize>(value: &[libc::c_char; N]) -> Option<Vec<u8>> {
-    let end = value.iter().position(|&byte| byte == 0)?;
-    (end > 0).then(|| value[..end].iter().map(|&byte| byte as u8).collect())
+    let end = rustv::rv__volume_field(N as u64, |i| u64::from(value[i as usize] as u8))?;
+    Some(value[..end as usize].iter().map(|&byte| byte as u8).collect())
 }
 
 pub(super) fn list() -> Result<Listing, String> {
@@ -14,33 +15,31 @@ pub(super) fn list() -> Result<Listing, String> {
     if count < 0 {
         return Err(io::Error::last_os_error().to_string());
     }
-    if count > 4096 {
-        return Err("mount table exceeds the local volume limit".into());
-    }
+    rustv::rv__volume_table(count as u64, snapshot, |rows, i| {
+        let row = &rows[i as usize];
+        let root = field(&row.f_mntonname).ok_or("invalid mount path")?;
+        let root = PathBuf::from(OsString::from_vec(root));
+        let kind = field(&row.f_fstypename).and_then(|raw| String::from_utf8(raw).ok());
+        Ok(rustv::rv__VolumeRoot {
+            p_absolute: root.is_absolute(),
+            p_target: root,
+            p_kind: kind,
+            p_local: row.f_flags & (libc::MNT_LOCAL as u32) != 0,
+        })
+    }).map(listing)
+}
+
+fn snapshot(capacity: u64) -> Result<(Arc<Vec<libc::statfs>>, u64), String> {
     // SAFETY: statfs consists entirely of integer fields and arrays.
-    let mut rows = vec![unsafe { mem::zeroed::<libc::statfs>() }; count as usize + 1];
-    let bytes = mem::size_of_val(rows.as_slice()) as libc::c_int;
+    let mut rows = vec![unsafe { mem::zeroed::<libc::statfs>() }; capacity as usize];
+    let bytes = libc::c_int::try_from(mem::size_of_val(rows.as_slice()))
+        .map_err(|_| "mount table exceeds the local volume limit")?;
     // SAFETY: rows is aligned and owns bytes of writable storage.
     let n = unsafe { libc::getfsstat(rows.as_mut_ptr(), bytes, libc::MNT_NOWAIT) };
     if n < 0 {
         return Err(io::Error::last_os_error().to_string());
     }
-    if n as usize >= rows.len() {
-        return Err("mount table grew during enumeration".into());
-    }
-    let mut mounts = Vec::with_capacity(n as usize);
-    for row in &rows[..n as usize] {
-        let root = field(&row.f_mntonname).ok_or("invalid mount path")?;
-        let root = PathBuf::from(OsString::from_vec(root));
-        let kind = field(&row.f_fstypename).and_then(|raw| String::from_utf8(raw).ok());
-        mounts.push(rustv::rv__VolumeRoot {
-            p_absolute: root.is_absolute(),
-            p_target: root,
-            p_kind: kind,
-            p_local: row.f_flags & (libc::MNT_LOCAL as u32) != 0,
-        });
-    }
-    candidates(mounts, true)
+    Ok((Arc::new(rows), n as u64))
 }
 
 #[cfg(test)]
