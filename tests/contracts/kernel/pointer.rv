@@ -106,3 +106,111 @@ export fn test_kernel_pen(int n, native.View data, native.Buffer out,
     }
     return 0;
 }
+
+// A queued departure must leave the proximity bit set until the next
+// motion or button cancels it, or a definitive departure clears it.
+export fn test_kernel_pen_sequence(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let pos = SdlPoint2(math.from_int(n & 65535), 4.0);
+    let next = SdlPoint2(pos.x + 1.0, -1.0);
+    let enter = SdlPenCommand(4, 0, pos, 0.0, true, false, false);
+    let queue = SdlPenCommand(4, 0, pos, 0.0, false, false, false);
+    let leave = SdlPenCommand(4, 0, pos, 0.0, false, false, true);
+    let move = SdlPenCommand(2, 0, next, 0.0, false, false, false);
+    let base = n & 0x3e;
+    let inside = base | 0x80000000;
+    let unknown = SdlPenCommand(5 + n % 1024, ~0, next, 1.0, true, true, true);
+    let ignored = sdl_pen_change(inside, pos, 0.25, true, unknown);
+    if ignored.flags != inside || ignored.send || ignored.enter || !ignored.pending ||
+        ignored.value != 0.25 || ignored.position.x != pos.x || ignored.position.y != pos.y {
+        return violation(report, b"unknown pen command changed state");
+    }
+    let start = sdl_pen_change(base, pos, 0.25, false, enter);
+    let same = sdl_pen_change(start.flags, pos, 0.25, false, enter);
+    let pending = sdl_pen_change(start.flags, pos, 0.25, false, queue);
+    let cancel = sdl_pen_change(pending.flags, pos, 0.25, pending.pending, move);
+    let end = sdl_pen_change(pending.flags, pos, 0.25, pending.pending, leave);
+    if start.flags != inside || !start.send || same.send || start.pending ||
+        pending.flags != inside || !pending.pending || pending.send ||
+        cancel.pending || cancel.enter || !cancel.send || cancel.flags != inside ||
+        cancel.position.x != next.x || cancel.position.y != next.y || cancel.value != 0.25 ||
+        !end.send || end.pending || end.flags != base {
+        return violation(report, b"queued pen departure and cancellation");
+    }
+    let implied = sdl_pen_change(base, pos, 0.25, false, move);
+    let still = sdl_pen_change(inside, next, 0.25, true, move);
+    if !implied.enter || !implied.send || implied.flags != inside ||
+        still.send || still.enter || still.pending { return violation(report, b"pen motion deduplication"); }
+
+    let tip = SdlPenCommand(0, 0, pos, 0.0, true, true, false);
+    let up = SdlPenCommand(0, 0, pos, 0.0, false, false, false);
+    let contact = sdl_pen_change(inside, pos, 0.0, false, tip);
+    let state = sdl_pen_change(contact.flags, pos, 0.0, false, up);
+    if !contact.send || !state.send || state.flags != inside || contact.flags != (inside | 0x40000001) ||
+        sdl_pen_change(state.flags, pos, 0.0, false, up).send {
+        return violation(report, b"pen contact or eraser release");
+    }
+    for i in array[0, 1, 2, 3, 4, 5, 6, ~0] {
+        let down = SdlPenCommand(3, i, pos, 0.0, true, false, false);
+        let release = SdlPenCommand(3, i, pos, 0.0, false, false, false);
+        let pushed = sdl_pen_change(0x80000001, pos, 0.0, true, down);
+        if i == 0 || i > 5 {
+            if pushed.send || pushed.enter || !pushed.pending || pushed.flags != 0x80000001 {
+                return violation(report, b"invalid barrel button changed state");
+            }
+        } else {
+            let held = sdl_pen_change(pushed.flags, pos, 0.0, false, down);
+            let released = sdl_pen_change(held.flags, pos, 0.0, false, release);
+            if !pushed.send || pushed.enter || pushed.pending || pushed.flags != (0x80000001 | (1 << i)) ||
+                held.send || !released.send || released.flags != 0x80000001 {
+                return violation(report, b"barrel button edge or preserved contact");
+            }
+        }
+    }
+    return 0;
+}
+
+export fn test_kernel_pen_routes(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let id = 1 + n % 65535;
+    let size = SdlPoint2(256.0, 512.0);
+    let pos = SdlPoint2(math.from_int(n & 255), math.from_int((n >> 8) & 511));
+    let move = SdlPenCommand(2, 0, pos, 0.0, false, false, false);
+    let up = SdlPenCommand(0, 0, pos, 0.0, false, false, false);
+    let inactive = SdlPenCommand(4, 0, pos, 0.0, false, false, true);
+    if sdl_pen_owner(id, id + 1, true) != id || sdl_pen_owner(id, id, true) != id ||
+        sdl_pen_owner(0, id, false) != 0 { return violation(report, b"competing pen owner"); }
+    for mask in 0..4 {
+        let mouse = (mask & 1) != 0;
+        let touch = (mask & 2) != 0;
+        let drag = sdl_pen_route(id, id, move, pos, size, mouse, touch);
+        let hover = sdl_pen_route(0, id, move, pos, size, mouse, touch);
+        let lift = sdl_pen_route(id, id, up, pos, size, mouse, touch);
+        let idle = sdl_pen_route(0, id, inactive, pos, SdlPoint2(0.0, 0.0), mouse, touch);
+        if drag.move_pointer != mouse || drag.touch || drag.touch_motion != touch ||
+            hover.move_pointer != mouse || hover.touch_motion || hover.touch ||
+            lift.move_pointer || lift.touch != touch || lift.mouse_button != (if mouse { 1 } else { 0 }) ||
+            idle.touch || idle.touch_motion || idle.move_pointer || idle.mouse_button != 0 ||
+            idle.normalized.x != 0.0 || idle.normalized.y != 0.0 {
+            return violation(report, b"stylus drag, hover and release routing");
+        }
+        if touch && (drag.normalized.x * size.x != pos.x || drag.normalized.y * size.y != pos.y ||
+                     lift.normalized.x != drag.normalized.x || lift.normalized.y != drag.normalized.y) {
+            return violation(report, b"pen position normalization");
+        }
+        for i in 0..8 {
+            let button = SdlPenCommand(3, i, pos, 0.0, true, false, false);
+            let axis = SdlPenCommand(1, i, pos, 0.5, false, false, false);
+            let routed = sdl_pen_route(id, id, button, pos, size, mouse, touch);
+            let pressure = sdl_pen_route(id, id, axis, pos, size, mouse, touch);
+            let expected = array[0, 3, 2, 4, 5, 0, 0, 0];
+            if routed.mouse_button != (if mouse { expected[i] } else { 0 }) ||
+                routed.touch || routed.touch_motion || routed.move_pointer ||
+                pressure.touch_motion != (touch && i == 0) || pressure.touch || pressure.move_pointer ||
+                sdl_pen_route(0, id, axis, pos, size, mouse, touch).touch_motion {
+                return violation(report, b"pen axis or mouse button mapping");
+            }
+        }
+    }
+    return 0;
+}

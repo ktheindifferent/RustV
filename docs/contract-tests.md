@@ -2363,6 +2363,19 @@ packing separately. Other cases cover byte-order aliases, float arrays,
 palette changes, invalid widths, short buffers and unaligned writes.
 Run `python3 tools/contracts.py kernel.masks kernel.formats kernel.frames --stage 2 --seed 7844581 --cases 1024`.
 
+The [frame tests](../tests/contracts/kernel/frames.rv) generate RGB and
+4:2:0 patches and check every destination byte. They cover short final
+rows, odd origins, separate bottom-up planes and incomplete uploads
+that must leave the destination unchanged. The
+[color tests](../tests/contracts/kernel/color.rv) reconstruct samples
+from luma weights and the full and limited code ranges. The
+[pointer tests](../tests/contracts/kernel/pointer.rv) follow stylus
+contact through hover, pressure, button changes and deferred departure.
+
+```sh
+python3 tools/contracts.py kernel.color kernel.pointer kernel.frames --stage 2 --seed 1177137 --cases 1024 --sdk-coverage --timeout 1200
+```
+
 The [event tests](../tests/contracts/kernel/events.rv) check the categories
 of all 106 standard SDL event codes, adjacent gaps, user events, polling
 and window state changes. The [control tests](../tests/contracts/kernel/controls.rv)

@@ -104,3 +104,149 @@ export fn test_kernel_texture(int n, native.View data, native.Buffer out,
     }
     return 0;
 }
+
+// Generate a padded RGB rectangle whose last row has no trailing pad.
+// Check every channel, including all untouched destination pixels.
+export fn test_kernel_rgb_upload(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let width = 2 + n % 11;
+    let height = 1 + _draw(n, 0) % 12;
+    let x = _draw(n, 1) % width;
+    let y = _draw(n, 2) % height;
+    let w = 1 + _draw(n, 3) % (width - x);
+    let h = 1 + _draw(n, 4) % (height - y);
+    let pitch = w * 4 + _draw(n, 5) % 6;
+    let size = (h - 1) * pitch + w * 4;
+    let length = width * height * 4;
+    let rect = SdlRect(math.i64_from_bits(x), math.i64_from_bits(y), math.i64_from_bits(w), math.i64_from_bits(h));
+    for i in 0..size { native.put_u8(work, i, (i * 37 + (n & 255)) & 255); }
+    let pixels = native.slice(native.view(work), 0, size);
+    let short = native.slice(pixels, 0, size - 1);
+    let dst = native.region(out, 0, length);
+    if sdl_frame_update(dst, width, height, b"rgba32", rect, short, pitch) ||
+        sdl_frame_update(dst, width, height, b"rgba32", rect, pixels, w * 4 - 1) ||
+        sdl_frame_update(dst, width, height, b"rgba32", rect, pixels, ~0) ||
+        sdl_frame_update(native.region(out, 0, length - 1), width, height, b"rgba32", rect, pixels, pitch) ||
+        sdl_frame_update(dst, width, height, b"unknown", rect, pixels, pitch) || !guard(out, 0) {
+        return violation(report, b"partial RGB upload accepted or wrote output");
+    }
+    if !sdl_frame_update(dst, width, height, b"rgba32", rect, pixels, pitch) ||
+        !guard(out, length) || !guard(work, size) {
+        return violation(report, b"RGB upload bounds");
+    }
+    for i in 0..length {
+        let row = i / (4 * width);
+        let col = i / 4 % width;
+        let changed = row >= y && row < y + h && col >= x && col < x + w;
+        let expected = if changed {
+            native.u8(pixels, (row - y) * pitch + (col - x) * 4 + i % 4)
+        } else { 0xa5 };
+        if native.u8(native.view(dst), i) != expected {
+            return violation(report, b"RGB patch position or source padding");
+        }
+    }
+    return 0;
+}
+
+// A 4:2:0 patch touches a chroma group if its two-by-two square intersects
+// the patch. Repeat the last sample when an odd origin touches an extra
+// group. Determine offsets from the geometry, without the layout helper.
+export fn test_kernel_chroma_upload(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let kind = n % 5;
+    let name = if kind == 0 { b"iyuv" } else if kind == 1 { b"yv12" }
+        else if kind == 2 { b"nv12" } else if kind == 3 { b"nv21" } else { b"p010" };
+    let unit = if kind == 4 { 2 } else { 1 };
+    let planes = if kind < 2 { 2 } else { 1 };
+    let stride = 2 * unit / planes;
+    let width = 1 + _draw(n, 0) % 12;
+    let height = 1 + _draw(n, 1) % 11;
+    let x = _draw(n, 2) % width;
+    let y = _draw(n, 3) % height;
+    let w = 1 + _draw(n, 4) % (width - x);
+    let h = 1 + _draw(n, 5) % (height - y);
+    let target_cols = (width + 1) / 2;
+    let target_rows = (height + 1) / 2;
+    let cols = (w + 1) / 2;
+    let rows = (h + 1) / 2;
+    let dst_y = width * height * unit;
+    let src_y = w * h * unit;
+    let length = dst_y + planes * target_cols * target_rows * stride;
+    let size = src_y + planes * cols * rows * stride;
+    let rect = SdlRect(math.i64_from_bits(x), math.i64_from_bits(y), math.i64_from_bits(w), math.i64_from_bits(h));
+    for i in 0..size { native.put_u8(work, i, (i * 13 + (n & 255)) & 255); }
+    let payload = native.slice(native.view(work), 0, size);
+    let dst = native.region(out, 0, length);
+    if sdl_pixel_bytes(name, width, height) != length || sdl_row_bytes(name, w) != w * unit ||
+        sdl_frame_update(dst, width, height, name, rect, native.slice(payload, 0, size - 1), 0) ||
+        !guard(out, 0) || !sdl_frame_update(dst, width, height, name, rect, payload, 0) ||
+        !guard(out, length) || !guard(work, size) {
+        return violation(report, b"contiguous frame or short chroma plane");
+    }
+    for i in 0..dst_y {
+        let row = i / (width * unit);
+        let col = i / unit % width;
+        let changed = row >= y && row < y + h && col >= x && col < x + w;
+        let expected = if changed {
+            native.u8(payload, ((row - y) * w + col - x) * unit + i % unit)
+        } else { 0xa5 };
+        if native.u8(native.view(dst), i) != expected { return violation(report, b"luma patch"); }
+    }
+    for i in 0..length - dst_y {
+        let row = i / stride / target_cols % target_rows;
+        let col = i / stride % target_cols;
+        let plane = i / stride / target_cols / target_rows;
+        let mut expected = 0xa5;
+        if row * 2 < y + h && row * 2 + 1 >= y && col * 2 < x + w && col * 2 + 1 >= x {
+            let u = col - x / 2;
+            let v = row - y / 2;
+            let a = if u < cols { u } else { cols - 1 };
+            let b = if v < rows { v } else { rows - 1 };
+            expected = native.u8(payload, src_y + ((plane * rows + b) * cols + a) * stride + i % stride);
+        }
+        if native.u8(native.view(dst), dst_y + i) != expected {
+            return violation(report, b"chroma plane order, offset or edge extension");
+        }
+    }
+    return 0;
+}
+
+export fn test_kernel_split_upload(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let nv = 0x3231564e;
+    let iyuv = 0x56555949;
+    let ten = 0x30313050;
+    let texture = SdlPlane(2, 4, 0);
+    let area = SdlRect(0i64, 0i64, 2i64, 4i64);
+    let bad = SdlRect(-1i64, 0i64, 1i64, 1i64);
+    let y = b"abcdefgh";
+    let uv = b"uvxy";
+    let step = if n % 2 == 0 { 2i64 } else { -2i64 };
+    let flip = if step < 0i64 { 2i64 } else { -2i64 };
+    let plan = sdl_texture_plan(nv, texture, area, 2, step, flip, 0i64);
+    if plan.y.length != 8 || plan.u.length != 4 || plan.v.length != 0 ||
+        plan.y.rows.bottom_up == plan.u.rows.bottom_up ||
+        plan.y.offset != (if step < 0i64 { 6 } else { 0 }) ||
+        plan.u.offset != (if flip < 0i64 { 2 } else { 0 }) {
+        return violation(report, b"split-plane pitch and base");
+    }
+    if sdl_texture_plan(nv, texture, bad, 2, step, flip, 0i64).y.length != 0 ||
+        sdl_texture_plan(iyuv, texture, area, 2, step, flip, 0i64).y.length != 0 ||
+        sdl_texture_plan(nv, texture, area, 1, step, flip, 0i64).y.length != 0 ||
+        sdl_texture_plan(nv, texture, area, 2, step, 1i64, 0i64).y.length != 0 ||
+        sdl_texture_plan(iyuv, texture, area, 1, step, 1i64, 0i64).y.length != 0 ||
+        sdl_texture_plan(nv, texture, area, 3 + n % 16, step, flip, 0i64).y.length != 0 ||
+        sdl_texture_plan(ten, texture, area, 0, 5i64, 0i64, 0i64).y.length != 0 ||
+        sdl_texture_route(texture, area, 2147483648, 4) != 0 ||
+        sdl_frame_update(out, 2, 4, b"nv12", bad, y, 0) ||
+        sdl_frame_update(out, 2, 4, b"p010", area, y, 5) || !guard(out, 0) {
+        return violation(report, b"invalid texture origin, mode or 10-bit pitch");
+    }
+    let dst = native.region(out, 0, 12);
+    if sdl_texture_write(nv, dst, texture, area, 2, y, step, b"uvx", flip, b"", 0i64) ||
+        !guard(out, 0) || !sdl_texture_write(nv, dst, texture, area, 2, y, step, uv, flip, b"", 0i64) ||
+        !guard(out, 12) { return violation(report, b"split upload bounds"); }
+    let expected = if step < 0i64 { b"ghefcdabuvxy" } else { b"abcdefghxyuv" };
+    if !native.equal(native.view(dst), expected) { return violation(report, b"independent row directions"); }
+    return 0;
+}

@@ -1236,6 +1236,15 @@ PCM rotation and half-gain checks for exact sample values. Run the same
 suites under PowerPC64 for the opposite host byte order. Internal sample
 failures after format validation remain unobserved.
 
+Run `python3 tools/contracts.py kernel.color kernel.pointer kernel.frames --stage 2 --seed 1177137 --cases 1024 --sdk-coverage --timeout 1200`.
+Keep the 4:2:0 byte model in `tests/contracts/kernel/frames.rv`
+independent of the layout helper. A touched chroma group intersects the
+luma patch even when only one pixel falls inside. Check the entire frame
+and both buffer guards. The color suite reads padded matrices in target
+byte order. Repeat with
+`python3 tests/sdk/kernel_byte_order.py kernel.color kernel.pointer kernel.frames --stage 2 --seed 1177137 --cases 512`
+using the PowerPC64 setup below.
+
 Run `python3 tools/contracts.py kernel.wave --stage 2 --cases 1024 --seed 1128177`.
 The directory fixture in `tests/contracts/kernel/wave.rv` ends its last
 chunk at byte 73. The preceding odd data chunk must skip its own pad.

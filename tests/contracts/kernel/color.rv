@@ -58,3 +58,119 @@ export fn test_kernel_binary16(int n, native.View data, native.Buffer out,
     }
     return 0;
 }
+
+// Test non-neutral colors and a known red primary. Going through
+// BT.709 should agree with the direct path to BT.2020. The matrix
+// coefficients are rounded, so allow their combined rounding error.
+fn rgb_sample(int n) -> SdlTriple {
+    let r = math.from_int(n & 255) / 255.0;
+    let g = math.from_int((n >> 8) & 255) / 255.0;
+    let b = math.from_int((n >> 16) & 255) / 255.0;
+    return SdlTriple(r, g, b);
+}
+
+fn rgb_near(SdlTriple a, SdlTriple b, f32 tolerance) -> bool {
+    return math.finite(a.red) && math.finite(a.green) && math.finite(a.blue) &&
+        math.abs(a.red - b.red) <= tolerance && math.abs(a.green - b.green) <= tolerance &&
+        math.abs(a.blue - b.blue) <= tolerance;
+}
+
+export fn test_kernel_primaries(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let rgb = rgb_sample(n);
+    for source in array[1, 6, 7, 9, 11, 12] {
+        for target in array[1, 6, 7, 9, 11, 12] {
+            let src = if source == 7 { 6 } else { source };
+            let dst = if target == 7 { 6 } else { target };
+            let allowed = src != dst && dst <= 9 && (src <= 9 || dst != 6);
+            let matrix = sdl_color_matrix(source, target);
+            if !allowed {
+                if native.length(matrix) != 0 { return violation(report, b"unexpected conversion"); }
+                continue;
+            }
+            if native.length(matrix) != 36 || !native.equal(matrix, sdl_color_matrix(src, dst)) {
+                return violation(report, b"primary table length or 240M alias");
+            }
+            let converted = sdl_primaries(rgb, matrix);
+            if src <= 9 {
+                let back = sdl_primaries(converted, sdl_color_matrix(dst, src));
+                if !rgb_near(back, rgb, 0.00005) { return violation(report, b"primary inverse"); }
+            } else {
+                let via = if dst == 9 { 1 } else { 9 };
+                let stage = sdl_primaries(rgb, sdl_color_matrix(src, via));
+                let indirect = sdl_primaries(stage, sdl_color_matrix(via, dst));
+                if !rgb_near(converted, indirect, 0.00005) { return violation(report, b"SMPTE primary composition"); }
+            }
+            let short = sdl_primaries(rgb, native.slice(matrix, 0, n % 36));
+            if !rgb_near(short, rgb, 0.0) { return violation(report, b"partial primary row"); }
+        }
+    }
+    // A known red primary rules out a consistent identity implementation.
+    let red = sdl_primaries(SdlTriple(1.0, 0.0, 0.0), sdl_color_matrix(1, 9));
+    if !rgb_near(red, SdlTriple(0.627404, 0.069097, 0.016391), 0.000001) ||
+        native.length(sdl_color_matrix(13 + n % 450, 1)) != 0 ||
+        native.length(sdl_color_matrix(6, ~0)) != 0 {
+        return violation(report, b"reference red or invalid primary");
+    }
+    return 0;
+}
+
+// Encode the sample from the luma weights and code ranges. Apply the
+// published inverse as a padded row-major table in target byte order.
+fn yuv_roundtrip(SdlTriple rgb, native.View table, int space, bool full) -> bool {
+    if native.length(table) != 64 { return false; }
+    let kr = if space == 6 { 0.299 } else if space == 1 { 0.2126 } else { 0.2627 };
+    let kb = if space == 6 { 0.114 } else if space == 1 { 0.0722 } else { 0.0593 };
+    let y = kr * rgb.red + (1.0 - kr - kb) * rgb.green + kb * rgb.blue;
+    let cb = (rgb.blue - y) / (2.0 - 2.0 * kb);
+    let cr = (rgb.red - y) / (2.0 - 2.0 * kr);
+    let scale = if space == 9 { 4.0 } else { 1.0 };
+    let peak = 256.0 * scale - 1.0;
+    let luma = if full { y } else { (16.0 + 219.0 * y) * scale / peak };
+    let range = if full { peak - 1.0 } else { 224.0 * scale };
+    let u = (128.0 * scale + cb * range) / peak;
+    let v = (128.0 * scale + cr * range) / peak;
+    let a = luma + native.f32(table, 0);
+    let b = u + native.f32(table, 4);
+    let c = v + native.f32(table, 8);
+    if native.f32(table, 12) != 0.0 { return false; }
+    for i in 0..3 {
+        let at = (i + 1) * 16;
+        let found = native.f32(table, at) * a + native.f32(table, at + 4) * b + native.f32(table, at + 8) * c;
+        let expected = if i == 0 { rgb.red } else if i == 1 { rgb.green } else { rgb.blue };
+        if native.f32(table, at + 12) != 0.0 || !math.finite(found) ||
+            math.abs(found - expected) > 0.00012 { return false; }
+    }
+    return true;
+}
+
+export fn test_kernel_ycbcr(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let rgb = rgb_sample(n);
+    for range in 0..3 {
+        let flags = range << 24;
+        for kind in array[1, 6, 9] {
+            let table = sdl_ycbcr_matrix(flags | kind, 0i64, 8);
+            if !yuv_roundtrip(rgb, table, kind, range == 2) {
+                return violation(report, b"YCbCr luma, chroma or padding");
+            }
+            let depth = if kind == 9 { 10 } else { 8 };
+            let height = if kind == 1 { 577i64 } else { 576i64 };
+            if !native.equal(table, sdl_ycbcr_matrix(flags | 2, height, depth)) {
+                return violation(report, b"YCbCr depth or resolution default");
+            }
+            if kind == 6 && !native.equal(table, sdl_ycbcr_matrix(flags | 5, -1i64, 8)) {
+                return violation(report, b"YCbCr 601 alias");
+            }
+            if kind == 9 && !native.equal(table, sdl_ycbcr_matrix(flags | 2, 577i64, 16)) {
+                return violation(report, b"YCbCr high depth default");
+            }
+        }
+        if native.length(sdl_ycbcr_matrix(flags | (10 + n % 22), -1i64, 8)) != 0 ||
+            native.length(sdl_ycbcr_matrix(flags | 2, 576i64, 17 + n % 64)) != 0 ||
+            native.length(sdl_ycbcr_matrix(((3 + n % 13) << 24) | 1, 577i64, 8)) != 0 {
+            return violation(report, b"invalid color space");
+        }
+    }
+    return 0;
+}
