@@ -2118,6 +2118,13 @@ Run `python3 tools/contracts.py stdlib.db stdlib.db_budget stdlib.postgres stdli
 Keep the endpoint and wire tests in the regular database cases as well.
 `test_mysql_result_markers` queues replies on loopback, checks each
 command and requires EOF after invalid metadata or row terminators.
+For `core/database/mysql/mysql_rows.rv` run
+`python3 tools/contracts.py stdlib.mysql --stage 2 --seed 1190137 --cases 512 --sdk-coverage --timeout 1200`.
+The generator advances one bit at a time from bit two. Keep its cursor
+independent of the decoder's offset arithmetic. The byte after each
+generated cell must still decode as 237. The input trials reached all 92
+lines in the decoder. Eleven error returns on guarded reads remained
+unreached in this run.
 `test_postgres_generated_rows` builds independent descriptions and
 values and reserves input 0 for the maximum width.
 Run `python3 tools/contracts.py stdlib.mssql --stage 2 --seed 1176137 --cases 256 --sdk-coverage --timeout 1200`.

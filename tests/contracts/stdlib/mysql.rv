@@ -4,6 +4,7 @@ use std bytes as wire;
 use std db;
 use std encoding;
 use std mysql;
+use std math;
 use std net;
 use std task;
 use std test;
@@ -260,6 +261,257 @@ fn test_mysql_result_markers() -> result<unit> {
         }
         test.equal(net.tcp_read(peer, 16, MY_MS)?, some(b""));
         net.tcp_close(peer);
+        ok(())
+    })
+}
+
+// An extra unsigned byte proves the preceding cell stopped at the
+// expected offset. It must survive an empty value or a long time field.
+fn my_cell(int kind, bool unsigned, bytes cell) -> result<text> {
+    let fields = [mysql.Column("v",kind,unsigned),mysql.Column("next",1,true)];
+    let row = mysql.data_row(wire.join([hex"0000",cell,hex"ed"],b""),fields)?;
+    test.equal(list_len(row),2);
+    test.equal(row[1],some("237"));
+    option_ok_or(row[0],"unexpected null")
+}
+
+fn my_refuse(int kind, bytes cell, text why) {
+    let cols = [mysql.Column("v",kind,false)];
+    test.equal(mysql.data_row(wire.concat(hex"0000",cell),cols),err(why));
+}
+
+fn test_mysql_integer_limits() -> result<unit> {
+    trials(|n| {
+        for (kind,width) in [(1,1),(2,2),(13,2),(3,4),(9,4),(8,8)] {
+            let top = 1 << (8*width-1);
+            let mask = top | (top-1);
+            for value in [0,top-1,top,top+1,mask,draw(n,kind)&mask] {
+                let bits = encoding.uint_le(value,width)?;
+                let signed = if value>=top { "-"+int_text(mask-value+1) } else { int_text(value) };
+                test.equal(my_cell(kind,true,bits)?,int_text(value));
+                test.equal(my_cell(kind,false,bits)?,signed);
+                my_refuse(kind,bits[..n%width],"short MySQL integer");
+            }
+        }
+        ok(())
+    })
+}
+
+fn test_mysql_float_limits() -> result<unit> {
+    trials(|n| {
+        let value = n%100000;
+        let sign = if n>>63==1 { "-" } else { "" };
+        let half = math.real(value)+0.5f64;
+        let exact = if n>>63==1 { -half } else { half };
+        let expected = sign+int_text(value)+".5";
+        test.equal(my_cell(4,false,encoding.uint_le(math.bits(math.narrow(exact)),4)?)?,expected);
+        test.equal(my_cell(5,false,encoding.uint_le(math.bits64(exact),8)?)?,expected);
+        for bits in [0,1,0x80000000,0x7f7fffff,0x7f800000,0xff800000,0x7f800001,
+                     0x7fc00000 | (n&0x3fffff),draw(n,0)&0xffffffff] {
+            let raw = encoding.uint_le(bits,4)?;
+            if ((bits>>23)&255) == 255 {
+                my_refuse(4,raw,"nonfinite MySQL float");
+            } else {
+                let decimal = my_cell(4,false,raw)?;
+                test.equal(math.bits(option_ok_or(text.parse_f32(decimal),"float")?),bits);
+            }
+            my_refuse(4,raw[..n%4],"short MySQL integer");
+        }
+        for bits in [0,1,1<<63,0x7fefffffffffffff,0x7ff0000000000000,0xfff0000000000000,
+                     0x7ff0000000000001,0x7ff8000000000000 | (n>>13),n] {
+            let raw = encoding.uint_le(bits,8)?;
+            if ((bits>>52)&2047) == 2047 {
+                my_refuse(5,raw,"nonfinite MySQL double");
+            } else {
+                let decimal = my_cell(5,false,raw)?;
+                test.equal(math.bits64(option_ok_or(text.parse_f64(decimal),"double")?),bits);
+            }
+            my_refuse(5,raw[..n%8],"short MySQL integer");
+        }
+        ok(())
+    })
+}
+
+fn test_mysql_date_limits() -> result<unit> {
+    trials(|n| {
+        let year = n%10000;
+        let month = 1+draw(n,1)%12;
+        let day = 1+draw(n,2)%28;
+        let h = draw(n,3)%24;
+        let m = draw(n,4)%60;
+        let s = draw(n,5)%60;
+        let micro = if n==0 { 999999 } else { draw(n,6)%1000000 };
+        let date = wire.join([encoding.uint_le(year,2)?,encoding.uint_le(month,1)?,encoding.uint_le(day,1)?],b"");
+        let time = option_ok_or(wire.from_octets([h,m,s]),"clock")?;
+        let fraction = encoding.uint_le(micro,4)?;
+        let label = f"{year:04}-{month:02}-{day:02}";
+        let clock = f"{h:02}:{m:02}:{s:02}";
+        for kind in [7,10,11,12] { my_refuse(kind,b"","short MySQL integer"); }
+        test.equal(my_cell(10,false,hex"00")?,"0000-00-00");
+        test.equal(my_cell(10,false,wire.concat(hex"04",date))?,label);
+        let small = wire.join([hex"07",date,time],b"");
+        let full = wire.join([hex"0b",date,time,fraction],b"");
+        for kind in [7,12] {
+            test.equal(my_cell(kind,false,hex"00")?,"0000-00-00 00:00:00");
+            test.equal(my_cell(kind,false,wire.concat(hex"04",date))?,label+" 00:00:00");
+            test.equal(my_cell(kind,false,small)?,label+" "+clock);
+            test.equal(my_cell(kind,false,full)?,label+" "+clock+f".{micro:06}");
+            my_refuse(kind,full[..1+n%11],"truncated database field");
+            for bad in [hex"180000",hex"003c00",hex"00003c"] {
+                my_refuse(kind,wire.join([hex"07",date,bad],b""),"invalid MySQL time");
+            }
+            my_refuse(kind,wire.join([hex"0b",date,time,hex"40420f00"],b""),"invalid MySQL microseconds");
+        }
+        my_refuse(10,small,"unexpected MySQL date time component");
+        my_refuse(10,full,"unexpected MySQL date time component");
+        for kind in [7,10,12] {
+            for bad in [hex"0410270101",hex"04e8070d01",hex"04e8070120"] {
+                my_refuse(kind,bad,"invalid MySQL date");
+            }
+            my_refuse(kind,hex"020000","invalid MySQL date length");
+        }
+
+        let negative = n%2;
+        let days = draw(n,7)&0xffffffff;
+        let total = days*24+h;
+        let prefix = if negative==1 { "-" } else { "" };
+        let shown = prefix+f"{total:02}:{m:02}:{s:02}";
+        let duration = wire.join([encoding.uint_le(negative,1)?,encoding.uint_le(days,4)?,time],b"");
+        test.equal(my_cell(11,false,hex"00")?,"00:00:00");
+        test.equal(my_cell(11,false,wire.concat(hex"08",duration))?,shown);
+        let precise = wire.join([hex"0c",duration,fraction],b"");
+        test.equal(my_cell(11,false,precise)?,shown+f".{micro:06}");
+        my_refuse(11,precise[..1+n%12],"truncated database field");
+        my_refuse(11,hex"0400000000","invalid MySQL time length");
+        my_refuse(11,wire.concat(hex"0802",duration[1..]),"invalid MySQL time sign");
+        my_refuse(11,wire.join([hex"0c",duration,hex"40420f00"],b""),"invalid MySQL microseconds");
+        ok(())
+    })
+}
+
+// Construct a row by advancing one bit at a time after the two reserved
+// bits. Nulls have no payload, even with an otherwise unsupported type.
+fn test_mysql_null_offsets() -> result<unit> {
+    trials(|n| {
+        let width = if n==0 { 1024 } else { 1+draw(n,1)%72 };
+        let mut fields = list<mysql.Column>();
+        let mut want = list<option<text>>();
+        let mut payload = list<int>();
+        let mut mask = list<int>();
+        let mut flag = 4;
+        let mut octet = 0;
+        for i in 0..width {
+            let raw = draw(n,i+2);
+            if (raw&1)==0 {
+                octet |= flag;
+                push(want,none());
+                push(fields,mysql.Column("null",255,false));
+            } else {
+                let byte = (raw>>8)&255;
+                push(want,some(int_text(byte)));
+                push(fields,mysql.Column("byte",1,true));
+                push(payload,byte);
+            }
+            if flag==128 {
+                push(mask,octet);
+                flag = 1;
+                octet = 0;
+            } else { flag = flag << 1; }
+        }
+        if flag!=1 { push(mask,octet); }
+        let bitmap = option_ok_or(wire.from_octets(mask),"bitmap")?;
+        let data = option_ok_or(wire.from_octets(payload),"payload")?;
+        let row = wire.join([hex"00",bitmap,data],b"");
+        test.equal(mysql.data_row(b"",fields),err("short MySQL integer"));
+        test.equal(mysql.data_row(row,fields)?,want);
+        test.equal(mysql.data_row(wire.concat(row,hex"00"),fields),err("unexpected MySQL row bytes"));
+        test.equal(mysql.data_row(wire.concat(hex"01",row[1..]),fields),err("invalid MySQL row"));
+        test.equal(mysql.data_row(row[..list_len(mask)],fields),err("truncated database field"));
+        for reserved in [1,2,3] {
+            let mut bad = row;
+            bad[1] = mask[0] | reserved;
+            test.equal(mysql.data_row(bad,fields),err("invalid MySQL null mask"));
+        }
+        if width==1024 {
+            push(fields,mysql.Column("extra",1,true));
+            test.equal(mysql.data_row(row,fields),err("invalid MySQL row"));
+        }
+        test.equal(mysql.data_row(hex"00",[]),err("invalid MySQL row"));
+        my_refuse(255,b"","unsupported MySQL result type");
+        ok(())
+    })
+}
+
+fn test_mysql_column_bounds() -> result<unit> {
+    trials(|n| {
+        let kind = n&255;
+        let flags = draw(n,2)&65535;
+        let label = "雪"+int_text(n);
+        let raw = encoding.bytes(label);
+        let tail = wire.join([hex"0c2d000b000000",encoding.uint_le(kind,1)?,
+                              encoding.uint_le(flags,2)?,hex"000000"],b"");
+        let prefix = hex"0364656602646201740174";
+        let base = wire.join([prefix,encoding.uint_le(wire.len(raw),1)?,raw,hex"016f"],b"");
+        let column = wire.concat(base,tail);
+        test.equal(mysql.column(column)?,mysql.Column(label,kind,(flags&32)!=0));
+        test.expect(is_err(mysql.column(column[..draw(n,3)%wire.len(column)])),"short field description");
+        let why = "invalid MySQL column description";
+        test.equal(mysql.column(wire.concat(column,hex"00")),err(why));
+        for size in [0,11,13,250] {
+            let changed = wire.join([base,encoding.uint_le(size,1)?,tail[1..]],b"");
+            test.equal(mysql.column(changed),err(why));
+        }
+        test.equal(mysql.column(wire.join([prefix,hex"02c08000",tail],b"")),err("expected UTF-8 database text"));
+        for bad in [hex"fb",hex"ff"] {
+            test.equal(mysql.column(wire.concat(prefix,bad)),err("invalid MySQL field length"));
+        }
+        for head in [hex"fc",hex"fd00",hex"feffffffffffffff"] {
+            test.equal(mysql.column(wire.concat(prefix,head)),err("short MySQL integer"));
+        }
+        let large = my_column_label(n);
+        for index in [n%6,4] {
+            let mut names = [for _ in 0..6 { hex"00" }];
+            names[index] = wire.concat(hex"fc0004",encoding.bytes(large));
+            let valid = wire.concat(wire.join(names,b""),tail);
+            let decoded = mysql.column(valid)?;
+            test.equal(decoded.name,if index==4 { large } else { "" });
+            names[index] = wire.concat(hex"fc0104",encoding.bytes(large+"a"));
+            test.equal(mysql.column(wire.concat(wire.join(names,b""),tail)),err("oversized MySQL field name"));
+        }
+        ok(())
+    })
+}
+
+fn my_column_label(int n) -> text {
+    let copies = draw(n,0)%342;
+    text.repeat("雪",copies)+text.repeat("x",1024-3*copies)
+}
+
+fn test_mysql_binary_lengths() -> result<unit> {
+    trials(|n| {
+        let input = text.take_chars(sample_text(n),36);
+        let raw = encoding.bytes(input);
+        let count = wire.len(raw);
+        let direct = encoding.uint_le(count,1)?;
+        let prefixes = [direct,wire.concat(hex"fc",encoding.uint_le(count,2)?),
+                        wire.concat(hex"fd",encoding.uint_le(count,3)?),
+                        wire.concat(hex"fe",encoding.uint_le(count,8)?)];
+        for kind in [0,15,245,246,247,248,249,250,251,252,253,254] {
+            let prefix = prefixes[draw(n,kind)%4];
+            test.equal(my_cell(kind,false,wire.concat(prefix,raw))?,input);
+            let bad = wire.concat(raw,hex"ff");
+            let size = encoding.uint_le(count+1,1)?;
+            my_refuse(kind,wire.concat(size,bad),"expected UTF-8 database text");
+            my_refuse(kind,wire.concat(size,raw),"truncated database field");
+        }
+        for head in [hex"fb",hex"ff"] { my_refuse(253,head,"invalid MySQL field length"); }
+        let huge = MAX_INT-(n&1023);
+        my_refuse(253,wire.concat(hex"fe",encoding.uint_le(huge,8)?),"truncated database field");
+        let octets = encoding.uint_le(n,8)?;
+        let encoded = my_cell(16,false,wire.concat(hex"08",octets))?;
+        test.equal(text.byte_len(encoded),18);
+        test.equal(encoded,"0x"+encoding.hex(octets));
+        test.equal(my_cell(16,false,hex"00")?,"0x");
         ok(())
     })
 }

@@ -1207,6 +1207,18 @@ The [MySQL tests](../tests/contracts/stdlib/mysql.rv) use a loopback
 connection to verify the commands the client sends. A malformed metadata
 or row terminator must close the stream before the next command.
 
+The binary row tests put a known byte after each numeric, temporal or
+variable-width field. If the decoder consumes too many or too few bytes,
+the next value changes or the row fails. The tests compare signed and
+unsigned limits, finite floating-point bits and six-digit fractions.
+They also reject reserved null bits, invalid lengths and truncated cells.
+Replay input 0 to check 1,024 columns and one more. Each of the six
+metadata names gets its own 1,024-byte limit.
+
+```sh
+python3 tools/contracts.py stdlib.mysql --stage 2 --seed 1190137 --cases 512
+```
+
 The [SQL Server tests](../tests/contracts/stdlib/mssql.rv) build TDS packets
 and check decoded numbers, null cells, UTF-16 values and packet order.
 Replay input 0 of `test_mssql_table_limits` for 1,024 columns and
