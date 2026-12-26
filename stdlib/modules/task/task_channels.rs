@@ -76,11 +76,7 @@ impl Cancellation {
 
     pub(crate) async fn wait(&self) {
         if let Some(at) = self.0.deadline {
-            tokio::select! {
-                biased;
-                _ = expires(at) => (),
-                _ = self.signalled() => (),
-            }
+            let _ = race(self.signalled(), expires(at), true).await;
         } else {
             self.signalled().await;
         }
@@ -113,8 +109,7 @@ pub async fn rv_child(parent: Cancellation) -> Cancellation {
 // Check the clock even when the timer wheel has not yet delivered its
 // wakeup. Cancellation wins a tie with a message at the exact deadline.
 async fn expires(at: Instant) {
-    let sleep = tokio::time::sleep_until(at);
-    tokio::pin!(sleep);
+    let mut sleep = std::pin::pin!(tokio::time::sleep_until(at));
     poll_fn(|cx| {
         if Instant::now() >= at {
             Poll::Ready(())
@@ -290,7 +285,10 @@ async fn race<T>(
     }).await
 }
 
-pub(super) async fn until<T>(token: &Cancellation, job: impl Future<Output = T>) -> Option<T> {
+// The separately linked HTTP client must use the same cancellation
+// order and cooperative budget as a socket in the base SDK.
+#[doc(hidden)]
+pub async fn until<T>(token: &Cancellation, job: impl Future<Output = T>) -> Option<T> {
     race(job, token.wait(), true).await
 }
 

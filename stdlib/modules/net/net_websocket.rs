@@ -397,58 +397,63 @@ mod tests {
         assert_eq!((ping.p_reply, ping.p_size), (10, 0));
     }
 
-    #[tokio::test]
-    async fn invalid_size_does_not_poison_the_writer() {
-        let (wire, mut remote) = duplex(16);
-        let socket = WebSocket::new(Box::new(wire), true, Vec::new()).await;
-        let invalid: Arc<[u8]> = vec![0; 4 * 1024 * 1024 + 1].into();
-        assert_eq!(
-            rv_ws_binary(socket.clone(), invalid, 100)
-                .await
-                .unwrap_err(),
-            "WebSocket message exceeds 4 MiB"
-        );
-        rv_ws_text(socket, "ok".into(), 100).await.unwrap();
-        let mut frame = [0; 4];
-        remote.read_exact(&mut frame).await.unwrap();
-        assert_eq!(&frame, b"\x81\x02ok");
+    #[test]
+    fn invalid_size_does_not_poison_the_writer() {
+        super::super::run_socket_test(async {
+            let (wire, mut remote) = duplex(16);
+            let socket = WebSocket::new(Box::new(wire), true, Vec::new()).await;
+            let invalid: Arc<[u8]> = vec![0; 4 * 1024 * 1024 + 1].into();
+            assert_eq!(
+                rv_ws_binary(socket.clone(), invalid, 100)
+                    .await
+                    .unwrap_err(),
+                "WebSocket message exceeds 4 MiB"
+            );
+            rv_ws_text(socket, "ok".into(), 100).await.unwrap();
+            let mut frame = [0; 4];
+            remote.read_exact(&mut frame).await.unwrap();
+            assert_eq!(&frame, b"\x81\x02ok");
+        });
     }
 
     // A three-byte queue stops in the middle of the pong. The next
     // receive must finish that frame before handling the text message.
-    #[tokio::test]
-    async fn partial_pong_survives_timeout() {
-        let (wire, mut remote) = duplex(3);
-        let mut input = packet(false, 9, b"abcdef").unwrap();
-        input.extend(packet(false, 1, b"ok").unwrap());
-        let socket = WebSocket::new(Box::new(wire), true, input).await;
-        assert!(rv_ws_receive(socket.clone(), 10).await.unwrap().is_none());
-        let mut reply = [0; 8];
-        let (item, bytes) = tokio::join!(
-            rv_ws_receive(socket, 1000),
-            tokio::time::timeout(
+    #[test]
+    fn partial_pong_survives_timeout() {
+        super::super::run_socket_test(async {
+            let (wire, mut remote) = duplex(3);
+            let mut input = packet(false, 9, b"abcdef").unwrap();
+            input.extend(packet(false, 1, b"ok").unwrap());
+            let socket = WebSocket::new(Box::new(wire), true, input).await;
+            assert!(rv_ws_receive(socket.clone(), 10).await.unwrap().is_none());
+            let mut reply = [0; 8];
+            let pending = tokio::spawn(rv_ws_receive(socket, 1000));
+            let bytes = tokio::time::timeout(
                 std::time::Duration::from_secs(1),
-                remote.read_exact(&mut reply)
-            ),
-        );
-        assert_eq!(bytes.unwrap().unwrap(), reply.len());
-        assert_eq!(reply, *b"\x8a\x06abcdef");
-        assert_eq!(item.unwrap().unwrap().p_text, "ok");
+                remote.read_exact(&mut reply),
+            ).await;
+            let item = pending.await.unwrap();
+            assert_eq!(bytes.unwrap().unwrap(), reply.len());
+            assert_eq!(reply, *b"\x8a\x06abcdef");
+            assert_eq!(item.unwrap().unwrap().p_text, "ok");
+        });
     }
 
-    #[tokio::test]
-    async fn partial_data_send_closes_every_handle() {
-        let (wire, _remote) = duplex(3);
-        let socket = WebSocket::new(Box::new(wire), true, vec![]).await;
-        assert_eq!(
-            rv_ws_text(socket.clone(), "abcdef".into(), 10)
-                .await
-                .unwrap_err(),
-            "network write timed out"
-        );
-        assert_eq!(
-            rv_ws_binary(socket, Arc::from([]), 10).await.unwrap_err(),
-            "socket closed"
-        );
+    #[test]
+    fn partial_data_send_closes_every_handle() {
+        super::super::run_socket_test(async {
+            let (wire, _remote) = duplex(3);
+            let socket = WebSocket::new(Box::new(wire), true, vec![]).await;
+            assert_eq!(
+                rv_ws_text(socket.clone(), "abcdef".into(), 10)
+                    .await
+                    .unwrap_err(),
+                "network write timed out"
+            );
+            assert_eq!(
+                rv_ws_binary(socket, Arc::from([]), 10).await.unwrap_err(),
+                "socket closed"
+            );
+        });
     }
 }

@@ -3,6 +3,7 @@
 // test-only root. Interrupt and suspend both halves of a real TCP stream.
 #[path = "../../../stdlib/modules/net/tls_client.rs"]
 mod client;
+mod poll_pair;
 
 use rustls::{pki_types::ServerName, ClientConfig, RootCertStore};
 use std::{
@@ -129,7 +130,7 @@ async fn run() {
                 assert_eq!(body.len(), expected.len());
                 assert!(body == expected);
             };
-            tokio::join!(write, read);
+            poll_pair::both(write, read).await;
             if mode != "unclean" {
                 writer.shutdown().await.unwrap();
                 let issue = writer.write_all(b"late").await.unwrap_err();

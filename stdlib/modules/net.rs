@@ -98,13 +98,11 @@ async fn interruptible<R, E>(
     operation: impl Future<Output = Result<R, E>>,
     closed: impl Fn() -> E,
 ) -> Result<Option<R>, E> {
-    tokio::select! {
-        biased;
-        _ = stop.wait() => Err(closed()),
-        result = timeout(Duration::from_millis(ms), operation) => {
-            result.map(|item| item.map(Some)).unwrap_or(Ok(None))
-        },
-    }
+    crate::task_channels::until(stop, timeout(Duration::from_millis(ms), operation))
+        .await
+        .ok_or_else(closed)?
+        .map(|item| item.map(Some))
+        .unwrap_or(Ok(None))
 }
 
 #[derive(Clone)]
@@ -212,44 +210,56 @@ pub async fn rv_udp_close(socket: DatagramSocket) {
 }
 
 #[cfg(test)]
+fn run_socket_test(job: impl Future<Output = ()>) {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(job);
+}
+
+#[cfg(test)]
 mod lifetime_tests {
     use super::*;
     use std::future::pending;
 
-    #[tokio::test]
-    async fn close_interrupts_active_and_queued_operations() {
-        let shared = Shared::new(Mutex::new(())).await;
-        let copy = shared.clone();
-        let first = shared.wait(60_000, |state| async move {
-            let _held = state.lock().await;
-            pending::<Result<(), String>>().await
+    #[test]
+    fn close_interrupts_active_and_queued_operations() {
+        super::run_socket_test(async {
+            let shared = Shared::new(Mutex::new(())).await;
+            let copy = shared.clone();
+            let first = shared.wait(60_000, |state| async move {
+                let _held = state.lock().await;
+                pending::<Result<(), String>>().await
+            });
+            let queued = copy.wait(60_000, |state| async move {
+                let _held = state.lock().await;
+                Ok(())
+            });
+            let mut first = std::pin::pin!(first);
+            let mut queued = std::pin::pin!(queued);
+            // Poll each waiter once before the close and once afterwards.
+            std::future::poll_fn(|cx| {
+                assert!(first.as_mut().poll(cx).is_pending(), "active read completed");
+                assert!(queued.as_mut().poll(cx).is_pending(), "queued read acquired the lock");
+                std::task::Poll::Ready(())
+            }).await;
+            protocol::rv__disconnect(shared.state.clone()).await;
+            std::future::poll_fn(|cx| {
+                for outcome in [first.as_mut().poll(cx), queued.as_mut().poll(cx)] {
+                    let std::task::Poll::Ready(result) = outcome else {
+                        panic!("close failed to wake a waiter");
+                    };
+                    assert_eq!(result.unwrap_err(), "socket closed");
+                }
+                std::task::Poll::Ready(())
+            }).await;
+            let result = copy
+                .wait(0, |_| -> std::future::Ready<Result<(), String>> {
+                    panic!("dispatched after close")
+                })
+                .await;
+            assert_eq!(result.unwrap_err(), "socket closed");
         });
-        let queued = copy.wait(60_000, |state| async move {
-            let _held = state.lock().await;
-            Ok(())
-        });
-        tokio::pin!(first, queued);
-        // Poll each future to pending before the close, even on a single thread.
-        tokio::select! {
-            biased;
-            _ = &mut first => panic!("active read completed"),
-            _ = &mut queued => panic!("queued read acquired the lock"),
-            _ = std::future::ready(()) => (),
-        }
-        protocol::rv__disconnect(shared.state.clone()).await;
-        tokio::select! {
-            biased;
-            (left, right) = async { tokio::join!(first, queued) } => {
-                assert_eq!(left.unwrap_err(), "socket closed");
-                assert_eq!(right.unwrap_err(), "socket closed");
-            },
-            _ = std::future::ready(()) => panic!("close failed to wake a waiter"),
-        }
-        let result = copy
-            .wait(0, |_| -> std::future::Ready<Result<(), String>> {
-                panic!("dispatched after close")
-            })
-            .await;
-        assert_eq!(result.unwrap_err(), "socket closed");
     }
 }

@@ -1,20 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Reusable outbound requests and a shared, bounded response cursor.
 use super::{byte, policy::rustv as policy};
-use crate::task_channels::{rv_cancel, rv_cancellation, Cancellation};
+use crate::task_channels::{rv_cancel, rv_cancellation, until, Cancellation};
 use rustv_std::{prelude::TaskFuture, RvList};
 use std::{sync::Arc, time::Duration};
 use tokio::{
     sync::{Mutex, OwnedSemaphorePermit, Semaphore},
     time::{timeout_at, Instant},
 };
-
-async fn wait_for_close(stop: &Cancellation) {
-    #[cfg(feature = "full")]
-    stop.wait().await;
-    #[cfg(not(feature = "full"))]
-    crate::task_channels::rv_wait_cancelled(stop.clone()).await;
-}
 
 #[derive(Clone)]
 pub struct Client {
@@ -265,10 +258,9 @@ impl Cursor {
             if Instant::now() >= job.deadline {
                 return Err(self.fail(TIMEOUT.into()));
             }
-            let frame = tokio::select! {
-                biased;
-                _ = wait_for_close(stop) => return Err(self.fail(CLOSED.into())),
-                next = timeout_at(job.deadline, job.response.chunk(job.remaining)) => next,
+            let frame = until(stop, timeout_at(job.deadline, job.response.chunk(job.remaining))).await;
+            let Some(frame) = frame else {
+                return Err(self.fail(CLOSED.into()));
             };
             let bytes = match frame {
                 Err(_) => return Err(self.fail(TIMEOUT.into())),

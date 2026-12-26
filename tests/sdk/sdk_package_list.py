@@ -25,6 +25,17 @@ from sdk_packages import GUIDES, PORTABLE, RELEASE, WORKSPACE, declarations
 
 
 class PackageList(unittest.TestCase):
+    def test_tokio_macros_remain_opt_in_for_rust_hosts(self):
+        paths = ("Cargo.toml", "modules/Cargo.toml", "packages/local_http/Cargo.toml")
+        for path in paths:
+            config = tomllib.loads((ROOT / "stdlib" / path).read_text())
+            self.assertNotIn("macros", config["dependencies"]["tokio"]["features"], path)
+            for name, features in config.get("features", {}).items():
+                if path == "modules/Cargo.toml" and name == "portable-data":
+                    self.assertIn("tokio/macros", features)
+                else:
+                    self.assertNotIn("tokio/macros", features, (path, name))
+
     def test_full_and_optional_clients_share_the_host_transport(self):
         manifest = tomllib.loads((ROOT / "stdlib/modules/Cargo.toml").read_text())
         self.assertIn("portable-http", manifest["features"]["full"])

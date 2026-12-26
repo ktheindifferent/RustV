@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Reusable asynchronous workers with ordered, cancellable task scopes.
-use super::task_channels::Cancellation;
+use super::task_channels::{until, Cancellation};
 use super::task_cache::state;
 use rustv_std::RvList;
 use std::{
@@ -62,8 +62,7 @@ impl Queue {
         loop {
             // Register before checking the queue. Concurrent notifications
             // must wake distinct idle workers, even on a burst of jobs.
-            let ready = self.available.notified();
-            tokio::pin!(ready);
+            let mut ready = std::pin::pin!(self.available.notified());
             ready.as_mut().enable();
             {
                 let mut waiting = self.waiting.lock().unwrap();
@@ -258,12 +257,8 @@ pub async fn rv_scope<T>(
     });
     let mut owner = Owner(Some(scope.clone()));
     // A failed child can interrupt a body blocked on another child.
-    tokio::select! {
-        biased;
-        _ = scope.stop.wait() => (),
-        result = guarded(body(scope.clone()), false) => {
-            if let Err(error) = result { scope.fail(error); }
-        }
+    if let Some(Err(error)) = until(&scope.stop, guarded(body(scope.clone()), false)).await {
+        scope.fail(error);
     }
     let result = scope.join().await;
     owner.0 = None;
@@ -284,14 +279,10 @@ impl<T> Drop for Child<T> {
 impl<T> Child<T> {
     async fn run(self, index: usize, work: impl Future<Output = Result<T, String>>) {
         let scope = &self.0;
-        tokio::select! {
-            biased;
-            _ = scope.stop.wait() => (),
-            result = guarded(work, true) => {
-                match result {
-                    Ok(value) => scope.state.lock().unwrap().output[index] = Some(value),
-                    Err(error) => scope.fail(error),
-                }
+        if let Some(result) = until(&scope.stop, guarded(work, true)).await {
+            match result {
+                Ok(value) => scope.state.lock().unwrap().output[index] = Some(value),
+                Err(error) => scope.fail(error),
             }
         }
     }
@@ -317,11 +308,10 @@ where
             state.status.p_pending,
         )?;
     }
-    let slot = tokio::select! {
-        biased;
-        _ = scope.sealed.wait() => return Err(state::rv__scope_closed()),
-        slot = queue.slots.clone().acquire_owned() => slot.map_err(|_| state::rv__pool_closed())?,
-    };
+    let slot = until(&scope.sealed, queue.slots.clone().acquire_owned())
+        .await
+        .ok_or_else(state::rv__scope_closed)?
+        .map_err(|_| state::rv__pool_closed())?;
     let work = function(value);
     // Sealing and shutdown race with an awaited permit. Recheck both
     // under the locks that linearize admission before committing the job.
