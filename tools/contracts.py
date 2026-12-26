@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Discover and run RustV contract suites against a source SDK."""
 import argparse
-from collections import Counter
+from collections import Counter, defaultdict
 from contextlib import nullcontext
 from datetime import datetime, timezone
 from functools import lru_cache
@@ -1108,6 +1108,32 @@ def select(suites, names):
     return selected
 
 
+def companion_groups(companions):
+    """Find suites which must link their shared sources in one program."""
+    users = defaultdict(list)
+    for suite, files in companions.items():
+        for stem in files:
+            users[stem].append(suite)
+    # Use the complete inventory, even for partial runs. An unselected
+    # suite can connect two otherwise disjoint sets of companions.
+    groups = {}
+    for suite in companions:
+        if suite in groups:
+            continue
+        pending = [suite]
+        linked = set()
+        while pending:
+            current = pending.pop()
+            if current in linked:
+                continue
+            linked.add(current)
+            for stem in companions[current]:
+                pending.extend(users[stem])
+        if len(linked) > 1:
+            groups.update(dict.fromkeys(linked, suite))
+    return groups
+
+
 def batches(group, area):
     if area != "stdlib":
         if group:
@@ -1118,23 +1144,19 @@ def batches(group, area):
     normal = []
     # Link each shared source once so two programs cannot report
     # separate LCOV counters for the same body.
-    # Library archives depend on both the ZIP layout and digest blocks.
-    shared = {("calendar",): [], ("digest_blocks", "zip_layout"): [], ("parquet_compact",): [],
-              ("json_string",): [], ("service_policy",): []}
+    owners = companion_groups(COMPANIONS)
+    shared = defaultdict(list)
     for suite in group:
         name = suite["name"]
         modules = COMPANIONS.get(name, ())
-        common = next((keys for keys in shared if any(stem in modules for stem in keys)), None)
-        if common:
-            shared[common].append(suite)
+        if name in owners:
+            shared[owners[name]].append(suite)
         elif name in STORAGE_SUITES or name in TARGET_SOURCES or any(
                 module in FRAGMENTS or module in HOST_MODULES for module in modules):
             yield [suite]
         else:
             normal.append(suite)
-    for linked in shared.values():
-        if linked:
-            yield linked
+    yield from shared.values()
     for offset in range(0, len(normal), 8):
         yield normal[offset:offset + 8]
 

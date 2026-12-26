@@ -154,6 +154,13 @@ groups = list(contracts.batches([files] * 7 + [retry, digest, metadata, listener
 assert [group for group in groups if metadata in group] == [[metadata, levels, shards]]
 assert [group for group in groups if retry in group or listener in group] == [[retry, listener]]
 assert [group for group in groups if digest in group] == [[digest, upgrade, layout, archive]]
+# A bridge can be absent from the requested suites. Even then, the
+# resulting programs must not depend on the order of the selection.
+assert [layout, digest] in list(contracts.batches([layout, files, digest], "stdlib"))
+adapters, budget = contracts.select(report["suites"], ["stdlib.adapters", "stdlib.regex_budget"])
+assert [adapters, budget] in list(contracts.batches([adapters, files, budget], "stdlib"))
+assert contracts.companion_groups({"a": ("x",), "b": ("y",), "c": ("x", "y"), "d": ("z",)}) == {
+    "a": "a", "b": "a", "c": "a"}
 # No second executable should redeclare a measured source, regardless
 # of how many unrelated suites have been inserted between its users.
 seen = set()

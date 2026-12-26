@@ -2486,8 +2486,17 @@ An optimized read can skip a function body. For example, the compiler can lower
 A function shared across targets counts once here. For example, both the standard
 library and the boot kernel must run the shared CPIO reader.
 
-Some test programs also link library source files directly. For instance,
-the [playback checks](../tests/contracts/stdlib/playback.rv) use an
+Some test programs also link library source files directly. Suites
+that share such a file run in the same test program. This keeps one
+set of coverage counters for the shared code. For example, the
+standalone adapters and regular expression tests both use the UTF-8
+decoder. To check both, run
+
+```sh
+python3 tools/contracts.py stdlib.adapters stdlib.regex_budget --stage 2 --seed 1166137 --cases 128 --sdk-coverage
+```
+
+The [playback checks](../tests/contracts/stdlib/playback.rv) use an
 [in-memory device](../tests/contracts/playback_host.rv) and the
 [platform checks](../tests/contracts/stdlib/platform.rv) provide a
 directory in memory. They can exercise Windows path rules on

@@ -1025,8 +1025,13 @@ With `--sdk-coverage`, `read_coverage` also attributes LCOV from directly
 linked companions by original file and function. The `direct_coverage`
 section counts only linked declarations. Keep each companion in one test
 program so repeated builds cannot duplicate counts. In `tools/contracts.py`,
-`batches` groups the two calendar users and the two digest block users.
-`run_batch` links each companion once, even for a filtered selection.
+`companion_groups` connects all suites sharing a file in `COMPANIONS`.
+Compute this across the inventory before filtering. For example, the
+library archive suite connects the digest and ZIP layout tests.
+`run_batch` links each companion once. The adapter and regular expression
+suites both include `core/bytes/utf8_decode.rv`. Building them separately
+made detailed coverage count the same decoder twice.
+Run `python3 tools/contracts.py stdlib.adapters stdlib.regex_budget --stage 2 --seed 1166137 --cases 128 --sdk-coverage --timeout 1200`.
 Run `python3 tests/contract_runner.py` and
 `python3 tools/contracts.py stdlib.digest_bytes stdlib.websocket stdlib.http_listener stdlib.http_retry --stage 2 --sdk-coverage --cases 256 --timeout 1200`.
 The full run used to report repeated coverage for
