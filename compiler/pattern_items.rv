@@ -162,3 +162,55 @@ fn pattern_alternatives(list<text> tokens, int start, bool binding, bool first_w
     }
     ok(pos)
 }
+
+// Encode values as offsets from the type minimum, as in match_ranges.
+// This also represents the full int domain and both ends of i64.
+enum PatternNumber { Literal, Known(text,int), Other }
+
+// The cursor advances over a leading minus separately so that a missing
+// operand, an invalid constant and a bad literal keep their own location.
+fn pattern_bound(list<text> tokens, int start, fn(text) -> PatternNumber lookup)
+    -> result<(int,text,int),(int,text)> {
+    let negative = type_token(tokens,start) == "-";
+    let at = start + int_from_flag(negative);
+    if at >= list_len(tokens) { return err((at,"unexpected end of file")); }
+    let word = tokens[at];
+    let next = at+1;
+    match lookup(word) {
+        PatternNumber::Literal {
+            match read_integer(word,negative) {
+                err(reason) { err((next,reason)) }
+                ok((magnitude,kind)) {
+                    let base = if signed_integer_type(kind) { 1 << (integer_width(kind)-1) } else { 0 };
+                    let offset = if negative { base-magnitude } else { base+magnitude };
+                    ok((next,kind,offset))
+                }
+            }
+        }
+        PatternNumber::Known(kind,offset) {
+            if !negative { return ok((next,kind,offset)); }
+            if !signed_integer_type(kind) || offset == 0 {
+                return err((next,f"expected an integer bound, got {word}"));
+            }
+            // Reflect around zero without ever forming 2^64.
+            let maximum = integer_bound(integer_width(kind),false,false);
+            ok((next,kind,maximum-offset+1))
+        }
+        PatternNumber::Other { err((next,f"expected an integer bound, got {word}")) }
+    }
+}
+
+// Form an inclusive interval only after checking for an empty exclusive
+// range. The exclusive upper bound may itself be the minimum value.
+fn pattern_integer(list<text> tokens, int start, fn(text) -> PatternNumber lookup)
+    -> result<(int,(text,int,int)),(int,text)> {
+    let (after,kind,low) = pattern_bound(tokens,start,lookup)?;
+    let op = type_token(tokens,after);
+    if op != ".." && op != "..=" { return ok((after,(kind,low,low))); }
+    let (next,other,high) = pattern_bound(tokens,after+1,lookup)?;
+    if other != kind { return err((next,"range bounds must have the same integer type")); }
+    if high < low || high == low && op == ".." {
+        return err((next,"empty integer range pattern"));
+    }
+    ok((next,(kind,low,high-int_from_flag(op==".."))))
+}

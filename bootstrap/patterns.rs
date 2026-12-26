@@ -2,7 +2,9 @@
 //! Shared pattern syntax and coverage for match, conditional bindings and let-else.
 #[cfg(rv_scanner)]
 use super::syntax;
-use super::{integer_value, Binding, Declarations, Fields, FlowOp, Parser, Result, Scope};
+#[cfg(not(rv_scanner))]
+use super::integer_value;
+use super::{Binding, Declarations, Fields, FlowOp, Parser, Result, Scope};
 use super::super::{constants::Value, inference::Id, integers::Integer as Width};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -644,6 +646,33 @@ fn lower_match(value: String, arms: Vec<Arm>, projected: bool) -> String {
 }
 
 impl Parser {
+    // Share offsets from the subject minimum with the coverage pass.
+    // Widen only at the boundary with the seed's pattern representation.
+    #[cfg(rv_scanner)]
+    fn integer_pattern(&mut self, _token: String) -> Result<Case> {
+        use syntax::rv_PatternNumber::*;
+        let result = syntax::rv_pattern_integer(
+            syntax::pattern_tokens(self.words.all.clone()),
+            (self.words.pos - 1) as u64,
+            |name| match self.declarations.constants.get(&name) {
+                None => v_Literal,
+                Some(Value::Integer(n, width)) => {
+                    v_Known(width.name.into(), (*n - width.bounds().0) as u64)
+                }
+                Some(_) => v_Other,
+            },
+        );
+        let (kind, low, high) = self.pattern_result(result)?;
+        let width = Width::named(&kind).expect("integer type from the RustV pattern parser");
+        let minimum = width.bounds().0;
+        Ok(Case::Integer {
+            width,
+            start: minimum + i128::from(low),
+            end: minimum + i128::from(high),
+        })
+    }
+
+    #[cfg(not(rv_scanner))]
     fn bound(&mut self, token: String) -> Result<(i128, Width)> {
         let negative = token == "-";
         let token = if negative { self.take()? } else { token };
@@ -655,6 +684,7 @@ impl Parser {
         }
     }
 
+    #[cfg(not(rv_scanner))]
     fn integer_pattern(&mut self, token: String) -> Result<Case> {
         let (start, width) = self.bound(token)?;
         let mut end = start;

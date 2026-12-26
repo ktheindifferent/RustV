@@ -194,3 +194,47 @@ fn test_pattern_alternatives() -> result<unit> {
         ok(())
     })
 }
+
+fn test_integer_pattern_bounds() -> result<unit> {
+    trials(|n| {
+        let low = n%128;
+        let high = draw(n,1)%128;
+        let tokens = ["prefix","-",f"{low}i8","..=",f"{high}i8","if"];
+        test.equal(pattern_integer(tokens,1,|word| PatternNumber::Literal),
+            ok((5,("i8",128-low,128+high))));
+        let start = if n == 0 { 0 } else { n-1 };
+        let finish = if n == 0 { 1 } else { n };
+        test.equal(pattern_integer([f"{start}","..",f"{finish}"],0,|word| PatternNumber::Literal),
+            ok((3,("int",start,start))));
+        test.equal(pattern_integer(["0","..=","18446744073709551615"],0,|word| PatternNumber::Literal),
+            ok((3,("int",0,MAX_INT))));
+        test.equal(pattern_integer(["-","9223372036854775808i64","..=","9223372036854775807i64"],0,
+            |word| PatternNumber::Literal),ok((4,("i64",0,MAX_INT))));
+        test.equal(pattern_integer(["0xffu8","|","0u8"],0,|word| PatternNumber::Literal),
+            ok((1,("u8",255,255))));
+        test.equal(pattern_bound(["-","END"],0,|word| PatternNumber::Known("i8",low+1)),
+            ok((2,"i8",255-low)));
+        test.equal(pattern_integer(["-","FIRST","..=","LAST"],0,|word| {
+            if word=="FIRST" { return PatternNumber::Known("i64",MAX_INT); }
+            PatternNumber::Known("i64",1)
+        }),ok((4,("i64",1,1))));
+        test.equal(pattern_bound(["END"],0,|word| PatternNumber::Known("int",n)),ok((1,"int",n)));
+        test.equal(pattern_bound(["-","END"],0,|word| PatternNumber::Known("int",n)),
+            err((2,"expected an integer bound, got END")));
+        test.equal(pattern_bound(["-","MIN"],0,|word| PatternNumber::Known("i64",0)),
+            err((2,"expected an integer bound, got MIN")));
+        test.equal(pattern_bound(["FLAG"],0,|word| PatternNumber::Other),
+            err((1,"expected an integer bound, got FLAG")));
+        test.equal(pattern_integer(["-"],0,|word| PatternNumber::Literal),err((1,"unexpected end of file")));
+        test.equal(pattern_integer(["1",".."],0,|word| PatternNumber::Literal),err((2,"unexpected end of file")));
+        test.equal(pattern_integer(["0u8","..","256u8"],0,|word| PatternNumber::Literal),
+            err((3,"u8 exceeds native range")));
+        test.equal(pattern_integer(["0","..","1u8"],0,|word| PatternNumber::Literal),
+            err((3,"range bounds must have the same integer type")));
+        for empty in [["0","..","0"],["1","..=","0"],["-","128i8","..","-","128i8"]] {
+            test.equal(pattern_integer(empty,0,|word| PatternNumber::Literal),
+                err((list_len(empty),"empty integer range pattern")));
+        }
+        ok(())
+    })
+}
