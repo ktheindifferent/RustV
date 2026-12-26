@@ -571,7 +571,7 @@ before sync. `stdlib/modules/json/json_snapshot.rs` adapts native Zstandard and
 Serde streams and atomically publishes the temporary file. The extra byte
 read at the exact limit distinguishes EOF from a larger decoded payload.
 `tests/contracts/stdlib/json.rv` exercises both limits and failed replacement.
-`core/json/json_pages.rv` locates whole tokens in decoded pages. Carry the UTF-8
+`core/json/json_pages.rv` locates whole tokens in decoded pages. `_write_json_string` streams both direct and Serde snapshot strings in UTF-8 pieces up to 8 KiB. It borrows the original bytes to find the split before copying the piece. Check `python3 tools/contracts.py stdlib.state_files` and `python3 tests/library/json_snapshots.py`. Carry the UTF-8
 byte column, quote and escape state across refills. The typed visitor in
 `stdlib/modules/json/json_input.rs` reads a page at a time and the RustV scanner
 walks unrequested containers iteratively. Retain field bytes only for a

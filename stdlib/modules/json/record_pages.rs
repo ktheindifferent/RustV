@@ -32,7 +32,7 @@ use rv::rv__PageAtom as Atom;
 use std::io::Write;
 
 fn token(out: &mut dyn Write, text: &str) -> Result<(), String> {
-    out.write_all(text.as_bytes()).map_err(|e| e.to_string())
+    crate::io::write_span(out, text.as_bytes())
 }
 
 // Compound types implement write directly and never arrive here.
@@ -51,7 +51,7 @@ pub(super) fn scalar(out: &mut dyn Write, value: Item) -> Result<(), String> {
 }
 
 pub(super) fn string(out: &mut dyn Write, text: &str) -> Result<(), String> {
-    super::super::pages::string(out, text).map_err(|e| e.to_string())
+    super::super::pages::string(out, text)
 }
 
 pub(super) struct Group<'a> {

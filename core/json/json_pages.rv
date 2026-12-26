@@ -71,3 +71,26 @@ fn _page_end(_PageGroup group) -> result<text> {
     if group.tagged { return ok(close + "}"); }
     ok(close)
 }
+
+// Borrow the original UTF-8 string, copying at most 8 KiB for quoting.
+// A split can land on any of three continuation bytes. Include the two
+// quotes exactly once, including when the string is empty.
+fn _write_json_string(int size, fn(int) -> int read, fn(int,int) -> text slice,
+                      mut fn(text) -> result<unit> send) -> result<unit> {
+    let mut start = 0;
+    loop {
+        let mut end = size;
+        if size-start>8192 {
+            let limit = start+8192;
+            end = limit;
+            while (read(end)&192)==128 {
+                if limit-end==3 { return err("invalid UTF-8 string boundary"); }
+                end -= 1;
+            }
+        }
+        let part = slice(start,end);
+        send(_json_piece(part,start==0,end==size))?;
+        if end==size { return ok(()); }
+        start = end;
+    }
+}

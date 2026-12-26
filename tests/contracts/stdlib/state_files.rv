@@ -1193,3 +1193,43 @@ fn test_binding_pages() -> result<unit> {
         ok(())
     })
 }
+
+fn test_json_output_boundaries() -> result<unit> {
+    for mark in ["é","雪","🌲"] {
+        for overlap in 1..text.byte_len(mark) {
+            let prefix = text.repeat("z",8192-overlap);
+            let source = prefix+mark+"\n\"\\";
+            let mut pieces = list<text>();
+            _write_json_string(text.byte_len(source),|i| text_byte_at(source,i),
+                               |start,end| source[start..end],|piece| {
+                push(pieces,piece);
+                ok(())
+            })?;
+            test.equal(pieces,["\""+prefix,mark+"\\n\\\"\\\\\""]);
+        }
+    }
+    let mut emitted = 0;
+    let rejected = _write_json_string(8193,|_| 128,|_,_| "",|_| {
+        emitted += 1;
+        ok(())
+    });
+    test.equal(rejected,err("invalid UTF-8 string boundary"));
+    test.equal(emitted,0);
+    trials(|n| {
+        let (item,quoted) = state_word(n);
+        let mut output = "";
+        _write_json_string(text.byte_len(item),|i| text_byte_at(item,i),|a,b| item[a..b],|piece| {
+            text_append(output,piece);
+            ok(())
+        })?;
+        test.equal(output,quoted);
+        let mut parts = 0;
+        let failure = _write_json_string(~0,|_| 65,|_,_| "first",|_| {
+            parts += 1;
+            err("write failed")
+        });
+        test.equal(failure,err("write failed"));
+        test.equal(parts,1);
+        ok(())
+    })
+}

@@ -20,7 +20,7 @@ pub(super) fn write<T: Serialize>(out: &mut dyn Write, value: &T) -> Result<(), 
 
 fn send(out: &mut dyn Write, token: Result<String, String>) -> Result<(), Error> {
     let text = token.map_err(Error::custom)?;
-    out.write_all(text.as_bytes()).map_err(Error::custom)
+    crate::io::write_span(out, text.as_bytes()).map_err(Error::custom)
 }
 
 struct Emit<'a> {
@@ -117,7 +117,7 @@ impl<'a> ser::Serializer for Emit<'a> {
     }
     fn serialize_str(self, text: &str) -> Result<(), Error> {
         if self.raw {
-            return self.out.write_all(text.as_bytes()).map_err(Error::custom);
+            return crate::io::write_span(self.out, text.as_bytes()).map_err(Error::custom);
         }
         super::pages::string(self.out, text).map_err(Error::custom)
     }
