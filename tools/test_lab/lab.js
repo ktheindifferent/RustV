@@ -515,6 +515,8 @@ document.addEventListener('DOMContentLoaded', () => {
       for (const button of row.panel.querySelectorAll('.lookup')) {
         if (button.textContent !== name) continue;
         const phase = button.closest('.chips').dataset.phase;
+        // A review links to the function without contributing a hit or a source site.
+        if (phase === 'review') continue;
         if (phase === 'direct') direct = true;
         else {
           const entry = button.closest('li');
@@ -771,7 +773,7 @@ document.addEventListener('DOMContentLoaded', () => {
       // Include all pages and both direct references and recorded hits.
       // A suite may reach many functions in this file, or be archived.
       const related = rows.filter(row => row.box &&
-        Array.from(row.panel.querySelectorAll('.lookup, .case-site')).some(node =>
+        Array.from(row.panel.querySelectorAll('.chips:not([data-phase=review]) .lookup, .case-site')).some(node =>
           names.has(node.dataset.entry || node.textContent))).map(row => row.name).sort();
       scope.querySelector('code').textContent = source;
       scope.querySelector('.file-links').textContent = related.length

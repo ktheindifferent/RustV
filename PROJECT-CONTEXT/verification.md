@@ -2275,6 +2275,16 @@ then select the exact `math.` prefix in every suite. Include both
 `stdlib.math` and `stdlib.math_f32` when collecting the report.
 `test_lab_module_verification` checks module boundaries, omitted suites,
 duplicate suites and inconsistent counts.
+The suite inspector and `--verify-suites SUITE... REPORT.json` share
+`inspect_checks` in `tools/test_lab/verify.rv`. The selected suites need
+the same plan, boundary list, file identities and complete input passes
+as a full run. Each named target must have a trial hit in its own case.
+An unreviewed suite cannot earn a verified result. Keep `--verify-full`
+independent of focused selection and preserve its inventory checks.
+Run `build/rustv1 test tools/test_lab/model.rv tools/test_lab/directory.rv tools/test_lab/evidence.rv tools/test_lab/verify.rv tests/programs/runtime/test_lab_index.rv`,
+then `python3 tests/test_lab.py --browser` after rebuilding Test Lab.
+See [the audio example](../docs/contract-tests.md#verify-selected-suites).
+
 For `--verify-checks AREA... REPORT.json`, index suites and parse the
 manifest once. In `verify_scope` keep evidence and totals local to each
 area. Run `python3 tests/test_lab.py` to check failures in both orders,

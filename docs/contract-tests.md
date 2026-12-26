@@ -393,6 +393,39 @@ if the sources differ, required results are missing or a review is
 incomplete. It reports the first twelve problems and leaves the saved
 HTML unchanged.
 
+### Verify selected suites
+
+In **Suites**, choose a row and expand **Safety checks**. A reviewed
+check describes a specific behavior and links the functions it tests.
+Select a name to open that function. A passing example can still be
+missing a trial hit. The panel identifies the case and function when
+that happens. A report from older sources keeps its historical results
+without credit toward the current checks.
+
+To review just the two audio suites on the command line, start with a
+new report path.
+
+```sh
+make build/contracts/test-lab
+python3 tools/contracts.py kernel.samples kernel.resampling --stage 2 \
+    --cases 512 --seed 312561 --report build/contracts/audio-trials.json
+build/contracts/test-lab --verify-suites kernel.samples kernel.resampling \
+    build/contracts/audio-trials.json
+```
+
+The command checks every case in each selected suite against the current
+test plan. A reviewed case must directly reference each named function
+and reach it during its own input trials. Each suite needs at least one
+reviewed check. Missing cases, incomplete input sequences, stale source
+data and unmeasured checks fail the command. For library suites, include
+`--sdk-coverage` when collecting the report to measure calls.
+
+A focused review covers the selected suites and their listed assertions.
+Use `--verify-checks` for an entire module or area and `--verify-full`
+for the complete inventory. These commands read reports without replacing
+the current dashboard. Passing trials show what ran on those inputs.
+They cannot establish safety for every possible input.
+
 ### Verify a full run or compare three stages
 
 Use a new report path for each run. The following commands check the

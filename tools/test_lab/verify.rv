@@ -240,6 +240,124 @@ fn same_sites(Suite plan, Suite run) -> bool {
     true
 }
 
+// Every area uses the same input sequence. Replays contain one trial,
+// explicit ranges skip boundaries and random runs include the fixed edges.
+fn trial_width(Report catalog, Report report) -> result<int> {
+    if evidence_source(catalog, report) != "current" {
+        return err("A report for the current source is required.");
+    }
+    if report.file_ids != catalog.file_ids { return err("Source file list differs from the catalog."); }
+    let some(edges) = catalog.boundary_inputs else { return err("Missing boundary inputs."); };
+    if report.boundary_inputs != some(edges) { return err("Boundary inputs differ from the catalog."); }
+    let count = if is_some(report.replay) { 1 }
+        else if is_some(report.from_input) || is_some(report.from_draw) { report.trials }
+        else { list_len(edges) + report.trials };
+    if count == 0 { return err("Expected at least one input."); }
+    ok(count)
+}
+
+// Check the whole selected suite, including fixed examples and cases
+// without manifest rows. A property can make several complete passes.
+fn suite_input_counts(Suite plan, Suite run, int count) -> result<list<int>> {
+    if run.name != plan.name || run.source != plan.source || run.cases != plan.cases ||
+       run.properties != plan.properties || run.calls != plan.calls ||
+       run.input_files != plan.input_files || !same_sites(plan, run) {
+        return err("Test plan differs for " + plan.name);
+    }
+    if run.passed != some(true) { return err("Suite did not pass " + plan.name); }
+    let some(rows) = run.results else { return err("Missing results for " + plan.name); };
+    if map_len(rows) != list_len(plan.cases) { return err("Result count differs for " + plan.name); }
+    let properties = set_from(option_unwrap_or(plan.properties, list<text>()));
+    let mut counts = list<int>();
+    for name in plan.cases {
+        let some(row) = map_get(rows, name) else { return err("Missing result for " + plan.name + "/" + name); };
+        let inputs = option_unwrap_or(row.inputs, 0);
+        if !row.passed || count == 0 || inputs%count != 0 || (inputs > 0) != set_contains(properties, name) {
+            return err("Incomplete input sequence for " + plan.name + "/" + name);
+        }
+        push(counts, inputs);
+    }
+    ok(counts)
+}
+
+// Index once per request. Keep each rule intact so a multi-target check
+// needs an observed trial hit on every named function in the same case.
+fn suite_rules(list<Rule> rules) -> map<text,list<Rule>> {
+    let mut groups = map<text,list<Rule>>();
+    for rule in rules {
+        let mut group = option_unwrap_or(map_get(groups,rule.suite),list<Rule>());
+        push(group,rule);
+        put(groups,rule.suite,group);
+    }
+    groups
+}
+
+struct SuiteReview(int verified, int total, int functions, list<text> problems);
+
+// Count a check only when its whole target set is covered. The distinct
+// function count includes names from successful checks once each.
+fn inspect_checks(Suite plan, Suite run, list<Rule> rules, int width) -> result<SuiteReview> {
+    if list_len(rules) == 0 { return err("No reviewed checks for " + plan.name); }
+    suite_input_counts(plan,run,width)?;
+    let mut verified = 0;
+    let mut names = set<text>();
+    let mut problems = list<text>();
+    for rule in rules {
+        match verify_case(rule,some(plan),some(run)) {
+            err(reason) { push(problems,rule.check + "  " + reason); }
+            ok(evidence) {
+                let gaps = [for name in rule.names if !list_contains(evidence.sampled,name) { name }];
+                if list_len(gaps) > 0 {
+                    push(problems,rule.check + "  missing trial hit for " + text_join(gaps,", "));
+                } else {
+                    verified += 1;
+                    for name in rule.names { set_insert(names,name); }
+                }
+            }
+        }
+    }
+    ok(SuiteReview(verified,list_len(rules),set_len(names),problems))
+}
+
+// A focused review covers only the selected manifest rows. In particular,
+// it cannot satisfy the complete inventory required by verify_full.
+fn verify_suites(list<text> selected, Report catalog, Report report, text manifest) -> result<text> {
+    if list_len(selected) == 0 { return err("Choose at least one suite."); }
+    if set_len(set_from(selected)) != list_len(selected) { return err("Duplicate suite selection."); }
+    let width = trial_width(catalog,report)?;
+    let groups = suite_rules(checked_rules(manifest)?);
+    let planned = map[for suite in catalog.suites { (suite.name,suite) }];
+    let tested = map[for suite in report.suites { (suite.name,suite) }];
+    if map_len(planned) != list_len(catalog.suites) || map_len(tested) != list_len(report.suites) {
+        return err("Duplicate suite name.");
+    }
+    let mut failed = false;
+    let mut lines = list<text>();
+    for name in selected {
+        let some(plan) = map_get(planned,name) else { return err("Unknown suite " + name); };
+        let some(run) = map_get(tested,name) else { return err("Missing suite " + name); };
+        let rules = option_unwrap_or(map_get(groups,name),list<Rule>());
+        match inspect_checks(plan,run,rules,width) {
+            err(problem) {
+                failed = true;
+                push(lines,"FAILED " + problem);
+            }
+            ok(review) {
+                let complete = review.verified == review.total;
+                let mark = if complete { "" } else { "FAILED " };
+                push(lines,mark + name + f"  {review.verified}/{review.total} reviewed checks" +
+                    f"  {review.functions} distinct functions reached in verified checks");
+                if !complete {
+                    failed = true;
+                    for issue in review.problems { push(lines,"  " + issue); }
+                }
+            }
+        }
+    }
+    let summary = text_join(lines,"\n");
+    if failed { err(summary) } else { ok(summary) }
+}
+
 // A coverage report alone cannot tell us if a suite with no public
 // calls was left out. Check every case against the current inventory,
 // including language tests and tests of private helpers. read_report
@@ -253,12 +371,7 @@ fn full_input_counts(Report catalog, Report report) -> result<list<int>> {
        check.require_compiler_trials != some(true) {
         return err("Expected a passing full check with case references and compiler trial coverage.");
     }
-    if report.file_ids != catalog.file_ids { return err("Source file list differs from the catalog."); }
-    let some(edges) = catalog.boundary_inputs else { return err("Missing boundary inputs."); };
-    if report.boundary_inputs != some(edges) { return err("Boundary inputs differ from the catalog."); }
-    let count = if is_some(report.replay) { 1 }
-        else if is_some(report.from_input) || is_some(report.from_draw) { report.trials }
-        else { list_len(edges) + report.trials };
+    let count = trial_width(catalog,report)?;
     let suites = map[for item in report.suites { (item.name, item) }];
     if count == 0 || map_len(suites) != list_len(catalog.suites) ||
        map_len(suites) != list_len(report.suites) {
@@ -267,22 +380,7 @@ fn full_input_counts(Report catalog, Report report) -> result<list<int>> {
     let mut counts = list<int>();
     for plan in catalog.suites {
         let some(run) = map_get(suites, plan.name) else { return err("Missing suite " + plan.name); };
-        if run.passed != some(true) || run.source != plan.source || run.cases != plan.cases ||
-           run.properties != plan.properties || run.calls != plan.calls ||
-           run.input_files != plan.input_files || !same_sites(plan, run) {
-            return err("Test plan differs for " + plan.name);
-        }
-        let some(rows) = run.results else { return err("Missing results for " + plan.name); };
-        let properties = set_from(option_unwrap_or(plan.properties, list<text>()));
-        for name in plan.cases {
-            let some(row) = map_get(rows, name) else { return err("Missing result for " + plan.name + "/" + name); };
-            let inputs = option_unwrap_or(row.inputs, 0);
-            // A property may make several passes through the same sequence.
-            if !row.passed || inputs%count != 0 || (inputs > 0) != set_contains(properties, name) {
-                return err("Incomplete input sequence for " + plan.name + "/" + name);
-            }
-            push(counts, inputs);
-        }
+        list_extend(counts,suite_input_counts(plan,run,count)?);
     }
     ok(counts)
 }

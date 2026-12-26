@@ -493,3 +493,95 @@ fn test_lab_full_review() -> result<unit> {
     test.expect(is_err(full_input_counts(catalog,run)), "accepted stale full check");
     ok(())
 }
+
+// A focused run may omit other suites, but it must finish every case
+// in a requested suite. Each checked target must appear in that trial.
+fn test_lab_focused_suites() -> result<unit> {
+    let mut catalog = json.decode::<Report>("{\"suites\":[],\"stdlib\":1,\"compiler\":2,\"missing\":[],\"stage\":1,\"seed\":\"42\",\"trials\":2}")?;
+    catalog.source_id = some(text.repeat("f",64));
+    catalog.boundary_inputs = some(["0","1"]);
+    let pair = ["compiler.a","compiler.b"];
+    let sites = map["both" => [CaseSite("compiler.a",2,none()),CaseSite("compiler.b",4,none())],
+                    "fixed" => list<CaseSite>()];
+    let plan = Suite("compiler.pair","pair.rv",["both","fixed"],pair,none(),none(),none(),
+                     some(["both"]),some(sites),some(["common.rv"]));
+    let mut other = plan;
+    other.name = "compiler.other";
+    catalog.suites = [plan,other];
+    let rules = "Limits\tcompiler.pair\tboth\tcompiler.a compiler.b\tCheck both\n";
+    let selected = ["compiler.pair"];
+    let hit = Check(true,none(),"",some(pair),some(4),some(pair),none());
+    let fixed = Check(true,none(),"",some(pair),some(0),some(list<text>()),none());
+    let mut suite = plan;
+    suite.passed = some(true);
+    suite.results = some(map["both" => hit,"fixed" => fixed]);
+    let mut run = catalog;
+    run.suites = [suite];
+    run.seconds = some(0.1f64);
+    let want = ok("compiler.pair  1/1 reviewed checks  2 distinct functions reached in verified checks");
+    test.equal(verify_suites(selected,catalog,run,rules),want);
+    test.expect(is_err(verify_full(catalog,run,rules)),"partial run cannot verify a release");
+    test.expect(is_err(verify_suites(list<text>(),catalog,run,rules)),"empty selection");
+    test.expect(is_err(verify_suites([plan.name,plan.name],catalog,run,rules)),"duplicate selection");
+    test.expect(is_err(verify_suites([other.name],catalog,run,rules)),"missing suite");
+    test.expect(is_err(verify_suites(["compiler.missing"],catalog,run,rules)),"unknown suite");
+    test.expect(is_err(verify_suites(selected,catalog,run,"")),"unreviewed suite");
+    test.expect(is_err(verify_suites(selected,catalog,run,rules+rules)),"duplicate review");
+    let mut changed = run;
+    changed.suites = [suite,suite];
+    test.expect(is_err(verify_suites(selected,catalog,changed,rules)),"duplicate suite");
+    changed = run;
+    changed.boundary_inputs = some(["1","2"]);
+    test.expect(is_err(verify_suites(selected,catalog,changed,rules)),"different boundaries");
+    changed = run;
+    changed.source_id = none();
+    test.expect(is_err(verify_suites(selected,catalog,changed,rules)),"unknown source");
+    let mut wrong = suite;
+    wrong.input_files = none();
+    changed = run;
+    changed.suites = [wrong];
+    test.expect(is_err(verify_suites(selected,catalog,changed,rules)),"missing helper file");
+    wrong = suite;
+    wrong.results = some(map["both" => hit]);
+    changed.suites = [wrong];
+    test.expect(is_err(verify_suites(selected,catalog,changed,rules)),"missing fixed example");
+    let mut partial = hit;
+    partial.trial_hits = some(["compiler.a"]);
+    wrong.results = some(map["both" => partial,"fixed" => fixed]);
+    changed.suites = [wrong];
+    let err(detail) = verify_suites(selected,catalog,changed,rules) else { return err("indirect hit"); };
+    test.expect(text_contains(detail,"missing trial hit for compiler.b"),"name the missing function");
+    partial = hit;
+    partial.inputs = some(2);
+    wrong.results = some(map["both" => partial,"fixed" => fixed]);
+    changed.suites = [wrong];
+    test.expect(is_err(verify_suites(selected,catalog,changed,rules)),"incomplete sequence");
+    changed.from_draw = some("9");
+    test.equal(verify_suites(selected,catalog,changed,rules),want);
+    changed.from_draw = none();
+    changed.replay = some("2");
+    test.equal(verify_suites(selected,catalog,changed,rules),want);
+    ok(())
+}
+
+fn test_lab_metric_percent() -> result<unit> {
+    test.equal(metric_percent(0,0),"—");
+    test.equal(metric_percent(2,1),"—");
+    test.equal(metric_percent(0,~0),"0%");
+    test.equal(metric_percent(~0,~0),"100%");
+    test.equal(metric_percent(1,~0),"<1%");
+    test.equal(metric_percent((~0)-1,~0),">99%");
+    test.equal(metric_percent((~0)/2,~0),"50%");
+    test.equal(metric_percent(1,100),"1%");
+    test.equal(metric_percent(99,100),"99%");
+    test.equal(metric_percent(5,200),"3%");
+    for total in 1..130 {
+        for value in 0..total+1 {
+            let expected = if value > 0 && value*100 < total { "<1%" }
+                else if value < total && value*100 > total*99 { ">99%" }
+                else { int_text((100*value + total/2)/total) + "%" };
+            test.equal(metric_percent(value,total),expected);
+        }
+    }
+    ok(())
+}

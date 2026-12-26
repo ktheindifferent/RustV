@@ -24,8 +24,7 @@ fn badge(text state) -> text {
 }
 
 fn metric(text label, text glyph, text tone, int value, int total, text hint) -> text {
-    let percent = if total == 0 { "—" } else if value < total && value*100 > 99*total { ">99%" }
-        else { int_text((100*value + total/2)/total) + "%" };
+    let percent = escape(metric_percent(value,total));
     let score = if total == 0 { "—" } else { f"{value}<small> / {total}</small>" };
     let bar = if total == 0 { "<div class='empty-bar'></div>" }
         else { f"<progress aria-label='{label}' max='{total}' value='{value}'></progress>" };
@@ -240,7 +239,41 @@ fn case_row(text name, option<Check> item, bool archived, option<bool> property,
     f"<li class='failed'>{icon("cross")}<div>{heading}{detail}</div></li>"
 }
 
-fn inspector(Suite suite, int i, bool measured, bool archived) -> text {
+// Use the same plan and hit validation as --verify-suites. Outdated
+// reports keep their historical results outside the current review.
+fn suite_review_panel(Suite plan, option<Suite> tested, list<Rule> rules,
+    result<int> width) -> text {
+    let total = list_len(rules);
+    if total == 0 { return "<p class='no-reviews'>No reviewed safety checks for this suite.</p>"; }
+    let mut count = f"{total} listed";
+    let mut tone = "pending";
+    let mut detail = "";
+    if let some(run) = tested {
+        let result = match width {
+            ok(n) { inspect_checks(plan,run,rules,n) }
+            err(why) { err(why) }
+        };
+        match result {
+            err(problem) { detail = "<p>"+escape(problem)+"</p>"; }
+            ok(review) {
+                count = f"{review.verified} of {review.total} verified";
+                tone = if review.verified == total { "complete" } else { "partial" };
+                for problem in review.problems { detail += "<p>"+escape(problem)+"</p>"; }
+            }
+        }
+    }
+    let mut items = list<text>();
+    for rule in rules {
+        let links = [for name in rule.names { function_chip(name,false) }];
+        push(items,"<div class='review-item'><strong>" + escape(rule.category) + "</strong> " +
+            escape(rule.title) + "<code>" + escape(rule.check) + "</code><div class='chips' data-phase='review'>" +
+            text_join(links,"") + "</div></div>");
+    }
+    f"<details class='suite-checks {tone}'><summary>Safety checks <span>{count}</span></summary>" +
+        detail + text_join(items,"") + "</details>"
+}
+
+fn inspector(Suite suite, int i, bool measured, bool archived, text review) -> text {
     let label = escape(suite.name);
     let state = state_of(suite);
     let results = option_unwrap_or(suite.results,map<text,Check>());
@@ -257,6 +290,7 @@ fn inspector(Suite suite, int i, bool measured, bool archived) -> text {
     if let some(problem) = suite.error {
         if problem != "" { push(details,f"<pre class='error'>{escape(problem)}</pre>"); }
     }
+    push(details,review);
     push(details,f"<h3>Test cases <span>{list_len(suite.cases)}</span></h3><ul>");
     let planned = set_from(option_unwrap_or(suite.properties,list<text>()));
     let refs = option_unwrap_or(suite.references,map<text,list<CaseSite>>());
@@ -836,16 +870,20 @@ fn render(Report catalog, list<Report> history, int index, option<Report> baseli
              "<th>Result</th><th></th></tr></thead><tbody>");
     let current_names = set[for s in catalog.suites { s.name }];
     let measured_calls = is_some(shown.trial_calls);
+    let group_rules = suite_rules(rules);
+    let width = trial_width(catalog,shown);
     for i, current in catalog.suites {
         let suite = option_unwrap_or(map_get(reports,current.name),current);
         push(out,suite_row(suite,i,false));
-        push(panels,inspector(suite,i,measured_calls,false));
+        let checks = option_unwrap_or(map_get(group_rules,current.name),list<Rule>());
+        let review = suite_review_panel(current,map_get(reports,current.name),checks,width);
+        push(panels,inspector(suite,i,measured_calls,false,review));
     }
     for suite in shown.suites {
         if set_contains(current_names,suite.name) { continue; }
         let i = list_len(panels);
         push(out,suite_row(suite,i,true));
-        push(panels,inspector(suite,i,measured_calls,true));
+        push(panels,inspector(suite,i,measured_calls,true,""));
     }
     push(out,"</tbody></table><div id='empty' hidden>No matching suites. <button id='clear'>Clear filters</button></div>" +
              "</div><footer><span id='visible'></span><button id='deselect' hidden>Clear selection</button></footer></section>");

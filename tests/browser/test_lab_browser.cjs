@@ -54,6 +54,13 @@ async function reviewSafetyTrials(page) {
     assert.equal(await page.inputValue("#index-group"), "review:all");
     assert.equal(await rows.count(), 6);
     await tab("suites");
+    const checks = page.locator(".inspector:visible .suite-checks.partial");
+    assert.match(await checks.locator("summary").textContent(), /1 of [0-9]+ verified/);
+    await checks.locator("summary").focus();
+    await page.keyboard.press("Enter");
+    assert.ok(await checks.locator(".review-item").first().isVisible());
+    assert.match(await checks.textContent(), /missing trial hit for postgres\.execute/);
+    await checks.locator("summary").click();
     await library.click();
     assert.equal(await page.inputValue("#index-group"), "review:stdlib");
     assert.equal(await page.inputValue("#index-safety"), "unverified");

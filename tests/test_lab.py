@@ -351,8 +351,8 @@ def verify_safety_trials(work, original):
     calls = sorted({key for names, _ in cases.values() for key in names})
     suite = dict(name="stdlib.postgres", source="tests/contracts/stdlib/postgres.rv", cases=list(cases),
                  properties=list(cases), calls=calls, references=refs)
-    catalog = dict(stage=2, trials=3, seed="42", source_id="b" * 64, compiler=0,
-                   stdlib=len(calls), missing=[], suites=[suite])
+    catalog = dict(stage=2, trials=2, seed="42", source_id="b" * 64, compiler=0,
+                   stdlib=len(calls), missing=[], boundary_inputs=["0"], suites=[suite])
     results = {}
     for name, (hits, trials) in cases.items():
         row = dict(passed=True, inputs=3, hits=hits, detail="")
@@ -377,6 +377,13 @@ def verify_safety_trials(work, original):
         assert by_key[execute]["review"] == "generated"
         assert by_key["postgres.transaction"]["review"] == "generated"
         assert by_key["postgres.query"]["review"] == "generated"
+        assert "suite-checks partial" in page and "missing trial hit for postgres.execute" in page
+        # Preserve the original export. The same case-local gaps must
+        # make the noninteractive command fail without writing a report.
+        focused = subprocess.run([LAB, "--verify-suites", "stdlib.postgres", source],
+                                 cwd=work, capture_output=True, text=True, timeout=45)
+        assert focused.returncode and "missing trial hit for postgres.execute" in focused.stderr
+        assert (work / "build/contracts/index.html").read_text(encoding="utf-8") == page
         if "--browser" in sys.argv:
             (work / "safety-trials.html").write_text(page, encoding="utf-8")
     finally:
