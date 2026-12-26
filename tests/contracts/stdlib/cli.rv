@@ -218,8 +218,10 @@ fn test_cli_generated_specifications() -> result<unit> {
         test.equal(cli.values(got, "rest"), ["in " + suffix, "雪" + suffix]);
         cli_reject(spec, [path("--limit=" + int_text(cap + 1))])?;
         cli_reject(spec, [path("-l0")])?;
-        test.equal(is_ok(cli.parse(cli.help_width(spec, n), [])), n > 0 && n <= 4096);
-        test.equal(is_ok(cli.parse(cli.fixed_width(spec, n), [])), n <= 4096);
+        for width in [0, 1, 4096, 4097, n] {
+            test.equal(is_ok(cli.parse(cli.help_width(spec, width), [])), width > 0 && width <= 4096);
+            test.equal(is_ok(cli.parse(cli.fixed_width(spec, width), [])), width <= 4096);
+        }
         ok(())
     })
 }
@@ -242,6 +244,16 @@ fn test_cli_generated_help() -> result<unit> {
         let named = cli.display_name(cli.subcommand(root, child), "Reports" + serial);
         let spec = cli.author(cli.long_about(cli.after_help(named, "Footer" + serial), "Description"), "Team" + serial);
         let layout = cli.fixed_width(cli.alphabetical(spec), 48 + n % 48);
+        let defaults = cli_matches(layout, [])?;
+        test.equal(cli.get(defaults, "style"), some(word));
+        let err(full) = cli.parse(layout, [path("--help")]) else { return err("missing long help"); };
+        test.expect(full.status == 0 && !full.stderr, "long help status");
+        for visible in ["Description", "Footer" + serial, "--" + name, alias, "Details"] {
+            test.expect(text_contains(full.message, visible), "long help missing " + visible);
+        }
+        for omitted in ["--level", "secret", "unused", "Brief", word, "First", "Second"] {
+            test.expect(!text_contains(full.message, omitted), "long help revealed " + omitted);
+        }
         let m = cli_matches(layout, [path("--" + alias), path("--style=SELECTED")])?;
         test.expect(cli.has(m, name) && cli.get(m, "style") == some(word), "alias mismatch");
         let custom = cli.help_template(layout, "Header" + serial + "\n{usage}\n{all-args}");
@@ -250,6 +262,7 @@ fn test_cli_generated_help() -> result<unit> {
         };
         test.expect(text.starts_with(help.message, "Header" + serial + "\n") && !help.stderr, "template");
         test.expect(!text_contains(help.message, word) && !text_contains(help.message, "secret"), "hidden help");
+        test.expect(text_contains(help.message, "Brief") && !text_contains(help.message, "Details"), "short summary");
         let page = cli.manpage(layout)?;
         test.expect(text_contains(page, "Team" + serial) && !text_contains(page, "Hidden command"), "manual");
         let shells = ["bash", "elvish", "fish", "powershell", "zsh"];
@@ -681,6 +694,148 @@ fn test_cli_pending_values() -> result<unit> {
         let err(help) = cli.parse(tree,[path("help"),path("next")]) else { return err("missing help"); };
         test.expect(help.status == 0 && text_contains(help.message,"Usage: save next"),
                     "optional operand added to child route");
+        ok(())
+    })
+}
+
+// Build the completion menu and the parser from the same nested spec.
+// A subcommand alias must select the canonical name, even though the
+// alias itself cannot be used as a lookup key in the parsed result.
+fn test_cli_child_choices() -> result<unit> {
+    trials(|n| {
+        let id = int_text(n);
+        let child = "render"+id;
+        let alias = "draw"+id;
+        let word = "amber"+id;
+        let other = "lilac"+id;
+        let absent = "unused"+id;
+        let hidden = "hidden"+id;
+        let choices = cli.choices(cli.value("color","c","NAME","Ink"),[word,other]);
+        let mode = cli.describe_choices(choices,["Warm","Cool"]);
+        let style = cli.ignore_case(cli.choice_alias(mode,word,"sun"));
+        let silent = cli.hidden(cli.choices(cli.value("opaque","q","TOKEN","Mode"),[hidden]));
+        let marks = cli.visible_alias(cli.alias(cli.count("mark","m","Marks"),"marker",""),"","x");
+        let first = cli.required(cli.choices(cli.positional("size","SIZE","Scale"),["small","large"]));
+        let others = cli.repeat(cli.path_hint(cli.operand("images","PATH","Input")));
+        let spec = cli.command_alias(cli.command(child,"","Render a scene",
+                                     [style,silent,marks,first,others]),alias);
+        let app = cli.subcommand(cli.command("studio","","",[]),spec);
+        let root = cli_matches(app,[])?;
+        test.equal(cli.selected(root),none());
+        test.expect(is_none(cli.child(root,child)),"unexpected child");
+        test.equal(cli.numbers(root,absent),list<int>());
+        test.equal(cli.paths(root,absent),list<path>());
+        test.equal(cli.values(root,absent),list<text>());
+        test.equal(cli.get(root,absent),none());
+        test.equal(cli.get_path(root,absent),none());
+        test.equal(cli.get_int(root,absent),none());
+        test.equal(cli.occurrences(root,absent),0);
+        test.expect(!cli.has(root,absent),"absent option");
+        let name = if n%2==0 { alias } else { child };
+        let path1 = path("snow "+id);
+        let path2 = path("雪"+id);
+        let parsed = cli_matches(app,[path(name),path("-x"),path("--marker"),path("--color=SUN"),
+                                     path("small"),path1,path2])?;
+        test.equal(cli.selected(parsed),some(child));
+        test.expect(is_none(cli.child(parsed,alias)) && is_none(cli.child(parsed,absent)),"wrong child");
+        let found = option_ok_or(cli.child(parsed,child),"missing selection")?;
+        test.equal(cli.get(found,"color"),some(word));
+        test.equal(cli.get(found,"size"),some("small"));
+        test.equal(cli.occurrences(found,"mark"),2);
+        test.equal(cli.paths(found,"images"),[path1,path2]);
+        cli_reject(app,[path(name),path("medium")])?;
+        cli_reject(app,[path(name),path("small"),path("--color="+absent)])?;
+
+        let shell = ["bash","elvish","fish","powershell","zsh"][n%5];
+        let completion = cli.completion(app,shell)?;
+        for item in [word,other,child,alias,"small","large","--color","-x"] {
+            test.expect(text_contains(completion,item),"missing completion "+item);
+        }
+        test.expect(!text_contains(completion,hidden),"hidden choice in completion");
+        test.equal(cli.completion(app,"other"+id),
+                   err("expected bash, elvish, fish, powershell or zsh"));
+        ok(())
+    })
+}
+
+fn test_cli_manual_fallback() -> result<unit> {
+    trials(|n| {
+        let id = int_text(n);
+        let name = "layout"+id;
+        let heading = ".SH NAME\n"+name;
+        let base = cli.command(name,"","",[]);
+        let long = "First description "+id;
+        let brief = "Summary "+id;
+        let page = cli.manpage(base)?;
+        test.expect(text_contains(page,heading+"\n.SH SYNOPSIS"),"empty manual heading");
+        let full = cli.manpage(cli.long_about(base,long))?;
+        test.expect(text_contains(full,heading+" \\- "+long+"\n"),"missing long description");
+        let described = cli.long_about(cli.command(name,"",brief,[]),long);
+        let both = cli.manpage(described)?;
+        test.expect(text_contains(both,heading+" \\- "+brief+"\n"),"wrong manual summary");
+        test.expect(text_contains(both,".SH DESCRIPTION\n"+long+"\n"),"wrong manual description");
+        ok(())
+    })
+}
+
+// Render identical options before and after sorting. Restrict the template
+// to the description and switches so usage order cannot affect the check.
+fn test_cli_sorted_visibility() -> result<unit> {
+    trials(|n| {
+        let serial = int_text(n);
+        let first = "zeta" + serial;
+        let last = "alpha" + serial;
+        let z = cli.flag(first, "", "Last");
+        let a = cli.flag(last, "", "First");
+        let gone = cli.hidden(cli.flag("omitted", "", "Invisible"));
+        let left = "界" + serial;
+        let width = 2 + text.byte_len(serial) + 4;
+        let about = left + " end";
+        let command = cli.command("tool", "", about, [z, gone, a]);
+        let base = cli.help_template(command, "{about}\n{options}");
+        for columns in [0, 1, width - 1, width, 4096] {
+            let layout = cli.fixed_width(base, columns);
+            let expected = if columns > 0 && columns < width { left + "\nend\n" } else { about + "\n" };
+            for sorted in [false, true] {
+                let spec = if sorted { cli.alphabetical(layout) } else { layout };
+                let err(help) = cli.parse(spec, [path("--help")]) else { return err("no help"); };
+                test.expect(help.status == 0 && !help.stderr, "help status");
+                test.expect(text.starts_with(help.message, expected), "wrong display width");
+                test.expect(!text_contains(help.message, "omitted") && !text_contains(help.message, "Invisible"), "hidden switch");
+                let some(za) = text.find(help.message, "--" + first) else { return err("missing zeta"); };
+                let some(az) = text.find(help.message, "--" + last) else { return err("missing alpha"); };
+                test.equal(az < za, sorted);
+            }
+        }
+        ok(())
+    })
+}
+
+// A path hint affects the shell script while the matched argument stays
+// text. Compare with both an ordinary value and a native path.
+fn test_cli_path_hints() -> result<unit> {
+    trials(|n| {
+        let label = "input" + int_text(n);
+        let field = cli.value(label, "i", "FILE", "Read");
+        let file = cli.file(label, "i", "FILE", "Read");
+        let raw = cli.command("read", "", "", [field]);
+        let hinted = cli.command("read", "", "", [cli.path_hint(field)]);
+        let native = cli.command("read", "", "", [file]);
+        let word = "雪 " + int_text(n);
+        let args = [path("-i"), path(word)];
+        let match_text = cli_matches(hinted, args)?;
+        test.equal(cli.get(match_text, label), some(word));
+        test.equal(cli.get_path(match_text, label), none());
+        let match_file = cli_matches(native, args)?;
+        test.equal(cli.get_path(match_file, label), some(path(word)));
+        test.equal(cli.get(match_file, label), none());
+        let (shell, marker) = [("bash", ") paths=1"), ("elvish", "edit:complete-filename"),
+            ("fish", "__fish_complete_path"), ("powershell", "::CompleteFilename("), ("zsh", ") paths=1")][n % 5];
+        let regular = cli.completion(raw, shell)?;
+        let script = cli.completion(hinted, shell)?;
+        test.expect(!text_contains(regular, marker), "unexpected file completion");
+        test.expect(text_contains(script, marker), "missing file completion");
+        test.equal(script, cli.completion(native, shell)?);
         ok(())
     })
 }

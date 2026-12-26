@@ -851,6 +851,9 @@ Run `python3 tools/contracts.py stdlib.cli --stage 2 --cases 384 --seed 1181137 
 The invalid declaration tests compare the exact error from all three
 consumers of `core/cli/cli_validation.rv`. Keep a valid replacement case
 so early rejection of a temporary invalid default also fails the test.
+Check `--verify-checks stdlib.cli` against the measured report. Compare
+file completion with both plain and path-hinted text options. Preserve
+their distinct parsed types and check the help width in display columns.
 Use `python3 tests/sdk/sdk_cli.py` for the raw argument branches in
 `core/cli/cli_parse.rv`. A RustV text literal cannot supply those native
 bytes. The fixture in `tests/programs/runtime/sdk_cli.rv` checks the same

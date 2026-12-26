@@ -788,9 +788,18 @@ The tests compare complete diagnostics when an option is misspelled or
 belongs to a child command. They also try the suggested `--` escape and
 check that the parser returns the original filename.
 
-Run `python3 tools/contracts.py stdlib.cli --stage 2 --cases 384 --seed 1181137 --sdk-coverage --timeout 1200`
-to compare diagnostics from the parser, manual generator and shell
-completion generators. The cases include duplicate aliases, invalid
+Compare diagnostics from the parser, manual generator and shell completion
+generators and verify all 57 command-line functions in Test Lab.
+
+```sh
+python3 tools/contracts.py stdlib.cli --stage 2 --cases 384 --seed 1181137 --sdk-coverage --timeout 1200 --report build/contracts/cli.json
+build/contracts/test-lab --verify-checks stdlib.cli build/contracts/cli.json
+```
+
+The tests check when a line containing a wide character wraps and compare
+option ordering before and after sorting. They verify that file completion
+works in all five shells and that a text option with a path hint still
+returns text. The cases include duplicate aliases, invalid
 defaults, conflicting options and a later modifier that fixes an earlier
 setting. They also check the exit status and output stream for nested help.
 On POSIX, `python3 tests/sdk/sdk_cli.py` supplies native arguments with
