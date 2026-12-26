@@ -47,7 +47,7 @@ check-bootstrap: compiler build/rustv2 check-scalar-roots build/sdl_slices.rs bu
 	build/test-gitbox-training-text
 	build/rustv2 emit-module core/tween/tween.rv -o build/tween-stage2.rs
 	cmp build/tween.rs build/tween-stage2.rs
-	build/rustv2 emit-module core/tracing/tracing.rv core/json/json_string.rv -o build/tracing-stage2.rs
+	build/rustv2 emit-module --sdk-module tracing core/tracing/tracing.rv core/json/json_string.rv -o build/tracing-stage2.rs
 	cmp build/tracing.rs build/tracing-stage2.rs
 	build/rustv2 emit-module core/log/log.rv -o build/log-stage2.rs
 	cmp build/log.rs build/log-stage2.rs
@@ -69,15 +69,15 @@ check-bootstrap: compiler build/rustv2 check-scalar-roots build/sdl_slices.rs bu
 	cmp build/websocket.rs build/websocket-stage2.rs
 	build/rustv2 emit-module core/encoding/encoding.rv -o build/encoding-stage2.rs
 	cmp build/encoding.rs build/encoding-stage2.rs
-	build/rustv2 emit-module core/editing/editing.rv -o build/editing-stage2.rs
+	build/rustv2 emit-module --sdk-module editing core/editing/editing.rv -o build/editing-stage2.rs
 	cmp build/editing.rs build/editing-stage2.rs
-	build/rustv2 emit-module core/graph/graph.rv -o build/graph-stage2.rs
+	build/rustv2 emit-module --sdk-module graph core/graph/graph.rv -o build/graph-stage2.rs
 	cmp build/graph.rs build/graph-stage2.rs
 	build/rustv2 emit-module core/algorithms/algorithms.rv -o build/algorithms-stage2.rs
 	cmp build/algorithms.rs build/algorithms-stage2.rs
-	build/rustv2 emit-module core/binary/binary.rv -o build/binary-stage2.rs
+	build/rustv2 emit-module --sdk-module binary core/binary/binary.rv -o build/binary-stage2.rs
 	cmp build/binary.rs build/binary-stage2.rs
-	build/rustv2 emit-module core/ranges/ranges.rv -o build/ranges-stage2.rs
+	build/rustv2 emit-module --sdk-module ranges core/ranges/ranges.rv -o build/ranges-stage2.rs
 	cmp build/ranges.rs build/ranges-stage2.rs
 	build/rustv2 emit-module core/io/io.rv -o build/io-stage2.rs
 	cmp build/io.rs build/io-stage2.rs
@@ -117,40 +117,40 @@ check-bootstrap: compiler build/rustv2 check-scalar-roots build/sdl_slices.rs bu
 	cmp build/io_frame.rs build/io_frame-stage2.rs
 	build/rustv2 emit-module core/runtime/error_context.rv -o build/error_context-stage2.rs
 	cmp build/error_context.rs build/error_context-stage2.rs
-	build/rustv2 emit-module core/matrix/matrix.rv -o build/matrix-stage2.rs
+	build/rustv2 emit-module --sdk-module matrix core/matrix/matrix.rv -o build/matrix-stage2.rs
 	cmp build/matrix.rs build/matrix-stage2.rs
-	build/rustv2 emit-module core/fat/fat.rv core/uefi/fat_tables.rv -o build/fat-stage2.rs
+	build/rustv2 emit-module --sdk-module fat core/fat/fat.rv core/uefi/fat_tables.rv -o build/fat-stage2.rs
 	cmp build/fat.rs build/fat-stage2.rs
-	build/rustv2 emit-module core/atlas/atlas.rv -o build/atlas-stage2.rs
+	build/rustv2 emit-module --sdk-module atlas core/atlas/atlas.rv -o build/atlas-stage2.rs
 	cmp build/atlas.rs build/atlas-stage2.rs
-	build/rustv2 emit-module core/vision/vision.rv -o build/vision-stage2.rs
+	build/rustv2 emit-module --sdk-module vision core/vision/vision.rv -o build/vision-stage2.rs
 	cmp build/vision.rs build/vision-stage2.rs
-	build/rustv2 emit-module core/strokes/strokes.rv -o build/strokes-stage2.rs
+	build/rustv2 emit-module --sdk-module strokes core/strokes/strokes.rv -o build/strokes-stage2.rs
 	cmp build/strokes.rs build/strokes-stage2.rs
 	build/rustv2 emit-module core/syntax/syntax_tree.rv -o build/syntax_tree-stage2.rs
 	cmp build/syntax_tree.rs build/syntax_tree-stage2.rs
 	build/rustv2 emit-sync --inline $(SYNTAX_SOURCES) -o build/syntax_machine-stage2.rs
 	cmp build/syntax_machine.rs build/syntax_machine-stage2.rs
-	build/rustv2 emit-module core/plot/plot.rv -o build/plot-stage2.rs
+	build/rustv2 emit-module --sdk-module plot core/plot/plot.rv -o build/plot-stage2.rs
 	cmp build/plot.rs build/plot-stage2.rs
-	build/rustv2 emit-module core/dsp/dsp.rv -o build/dsp-stage2.rs
+	build/rustv2 emit-module --sdk-module dsp core/dsp/dsp.rv -o build/dsp-stage2.rs
 	cmp build/dsp.rs build/dsp-stage2.rs
-	build/rustv2 emit-module core/transformer/transformer.rv -o build/transformer-stage2.rs
+	build/rustv2 emit-module --sdk-module transformer core/transformer/transformer.rv -o build/transformer-stage2.rs
 	cmp build/transformer.rs build/transformer-stage2.rs
-	build/rustv2 emit-module core/http_stream/http_stream.rv core/time/calendar.rv core/time/utc.rv core/http/http_date.rv core/http/http_content.rv core/http/http_response.rv core/http/http_tus.rv -o build/http_stream-stage2.rs
+	build/rustv2 emit-module --sdk-module http_stream core/http_stream/http_stream.rv core/time/calendar.rv core/time/utc.rv core/http/http_date.rv core/http/http_content.rv core/http/http_response.rv core/http/http_tus.rv -o build/http_stream-stage2.rs
 	cmp build/http_stream.rs build/http_stream-stage2.rs
-	build/rustv2 emit-module core/tokenizer/tokenizer.rv -o build/tokenizer-stage2.rs
+	build/rustv2 emit-module --sdk-module tokenizer core/tokenizer/tokenizer.rv -o build/tokenizer-stage2.rs
 	cmp build/tokenizer.rs build/tokenizer-stage2.rs
-	build/rustv2 emit-module core/packed/packed.rv -o build/packed-stage2.rs
+	build/rustv2 emit-module --sdk-module packed core/packed/packed.rv -o build/packed-stage2.rs
 	cmp build/packed.rs build/packed-stage2.rs
 	build/rustv2 emit-module core/parquet/parquet.rv $(PARQUET_FORMAT) -o build/parquet-stage2.rs
 	cmp build/parquet.rs build/parquet-stage2.rs
 	build/rustv2 emit-sync --inline $(PARQUET_NUMBER_SOURCES) -o build/parquet_number-stage2.rs
 	cmp build/parquet_number.rs build/parquet_number-stage2.rs
 	python3 tests/library/parquet_numbers.py
-	build/rustv2 emit-module core/sensors/sensors.rv core/arduino/sensors_trace.rv -o build/sensors-stage2.rs
+	build/rustv2 emit-module --sdk-module sensors core/sensors/sensors.rv core/arduino/sensors_trace.rv -o build/sensors-stage2.rs
 	cmp build/sensors.rs build/sensors-stage2.rs
-	build/rustv2 emit-module core/datagrid/datagrid.rv core/datagrid/datagrid_edits.rv -o build/datagrid-stage2.rs
+	build/rustv2 emit-module --sdk-module datagrid core/datagrid/datagrid.rv core/datagrid/datagrid_edits.rv -o build/datagrid-stage2.rs
 	cmp build/datagrid.rs build/datagrid-stage2.rs
 	build/rustv2 emit-module core/database/db.rv -o build/db-stage2.rs
 	cmp build/db.rs build/db-stage2.rs
@@ -160,61 +160,61 @@ check-bootstrap: compiler build/rustv2 check-scalar-roots build/sdl_slices.rs bu
 	cmp build/mysql.rs build/mysql-stage2.rs
 	build/rustv2 emit-module core/database/postgres/postgres.rv core/database/db_client.rv core/database/postgres/postgres_auth.rv -o build/postgres-stage2.rs
 	cmp build/postgres.rs build/postgres-stage2.rs
-	build/rustv2 emit-module core/sse/sse.rv -o build/sse-stage2.rs
+	build/rustv2 emit-module --sdk-module sse core/sse/sse.rv -o build/sse-stage2.rs
 	cmp build/sse.rs build/sse-stage2.rs
-	build/rustv2 emit-module core/multipart/multipart.rv -o build/multipart-stage2.rs
+	build/rustv2 emit-module --sdk-module multipart core/multipart/multipart.rv -o build/multipart-stage2.rs
 	cmp build/multipart.rs build/multipart-stage2.rs
-	build/rustv2 emit-module core/physics/physics.rv core/physics/physics_contacts.rv core/physics/physics_solver.rv -o build/physics-stage2.rs
+	build/rustv2 emit-module --sdk-module physics core/physics/physics.rv core/physics/physics_contacts.rv core/physics/physics_solver.rv -o build/physics-stage2.rs
 	cmp build/physics.rs build/physics-stage2.rs
-	build/rustv2 emit-module core/safetensors/safetensors.rv -o build/safetensors-stage2.rs
+	build/rustv2 emit-module --sdk-module safetensors core/safetensors/safetensors.rv -o build/safetensors-stage2.rs
 	cmp build/safetensors.rs build/safetensors-stage2.rs
-	build/rustv2 emit-module core/autodiff/autodiff.rv core/tensor/autodiff_ops.rv core/tensor/autodiff_recurrent.rv -o build/autodiff-stage2.rs
+	build/rustv2 emit-module --sdk-module autodiff core/autodiff/autodiff.rv core/tensor/autodiff_ops.rv core/tensor/autodiff_recurrent.rv -o build/autodiff-stage2.rs
 	cmp build/autodiff.rs build/autodiff-stage2.rs
-	build/rustv2 emit-module core/initrd/initrd.rv core/initrd/cpio.rv -o build/initrd-stage2.rs
+	build/rustv2 emit-module --sdk-module initrd core/initrd/initrd.rv core/initrd/cpio.rv -o build/initrd-stage2.rs
 	cmp build/initrd.rs build/initrd-stage2.rs
-	build/rustv2 emit-module core/disk/disk.rv core/uefi/disk_tables.rv -o build/disk-stage2.rs
+	build/rustv2 emit-module --sdk-module disk core/disk/disk.rv core/uefi/disk_tables.rv -o build/disk-stage2.rs
 	cmp build/disk.rs build/disk-stage2.rs
-	build/rustv2 emit-module core/buffer/buffer.rv -o build/buffer-stage2.rs
+	build/rustv2 emit-module --sdk-module buffer core/buffer/buffer.rv -o build/buffer-stage2.rs
 	cmp build/buffer.rs build/buffer-stage2.rs
-	build/rustv2 emit-module core/elf/elf.rv -o build/elf-stage2.rs
+	build/rustv2 emit-module --sdk-module elf core/elf/elf.rv -o build/elf-stage2.rs
 	cmp build/elf.rs build/elf-stage2.rs
-	build/rustv2 emit-module core/pe/pe.rv -o build/pe-stage2.rs
+	build/rustv2 emit-module --sdk-module pe core/pe/pe.rv -o build/pe-stage2.rs
 	cmp build/pe.rs build/pe-stage2.rs
-	build/rustv2 emit-module core/uefi/uefi.rv core/uefi/uefi_serial.rv core/uefi/uefi_ata.rv core/uefi/uefi_virtio.rv core/uefi/uefi_io.rv core/uefi/uefi_timer.rv core/uefi/uefi_events.rv core/uefi/uefi_fault.rv core/uefi/uefi_link.rv -o build/uefi-stage2.rs
+	build/rustv2 emit-module --sdk-module uefi core/uefi/uefi.rv core/uefi/uefi_serial.rv core/uefi/uefi_ata.rv core/uefi/uefi_virtio.rv core/uefi/uefi_io.rv core/uefi/uefi_timer.rv core/uefi/uefi_events.rv core/uefi/uefi_fault.rv core/uefi/uefi_link.rv -o build/uefi-stage2.rs
 	cmp build/uefi.rs build/uefi-stage2.rs
-	build/rustv2 emit-module core/arduino/arduino.rv core/arduino/arduino_records.rv core/arduino/arduino_blocks.rv core/arduino/arduino_control.rv core/arduino/arduino_avr.rv -o build/arduino-stage2.rs
+	build/rustv2 emit-module --sdk-module arduino core/arduino/arduino.rv core/arduino/arduino_records.rv core/arduino/arduino_blocks.rv core/arduino/arduino_control.rv core/arduino/arduino_avr.rv -o build/arduino-stage2.rs
 	cmp build/arduino.rs build/arduino-stage2.rs
-	build/rustv2 emit-module core/firmware/firmware.rv -o build/firmware-stage2.rs
+	build/rustv2 emit-module --sdk-module firmware core/firmware/firmware.rv -o build/firmware-stage2.rs
 	cmp build/firmware.rs build/firmware-stage2.rs
-	build/rustv2 emit-module core/source/source.rv compiler/scanner.rv compiler/integers.rv compiler/escapes.rv compiler/names.rv -o build/source-stage2.rs
+	build/rustv2 emit-module --sdk-module source core/source/source.rv compiler/scanner.rv compiler/integers.rv compiler/escapes.rv compiler/names.rv -o build/source-stage2.rs
 	cmp build/source.rs build/source-stage2.rs
-	build/rustv2 emit-module core/modbus/modbus.rv -o build/modbus-stage2.rs
+	build/rustv2 emit-module --sdk-module modbus core/modbus/modbus.rv -o build/modbus-stage2.rs
 	cmp build/modbus.rs build/modbus-stage2.rs
-	build/rustv2 emit-module core/mqtt/mqtt.rv -o build/mqtt-stage2.rs
+	build/rustv2 emit-module --sdk-module mqtt core/mqtt/mqtt.rv -o build/mqtt-stage2.rs
 	cmp build/mqtt.rs build/mqtt-stage2.rs
-	build/rustv2 emit-module core/wire/wire.rv -o build/wire-stage2.rs
+	build/rustv2 emit-module --sdk-module wire core/wire/wire.rv -o build/wire-stage2.rs
 	cmp build/wire.rs build/wire-stage2.rs
-	build/rustv2 emit-module core/devices/devices.rv -o build/devices-stage2.rs
+	build/rustv2 emit-module --sdk-module devices core/devices/devices.rv -o build/devices-stage2.rs
 	cmp build/devices.rs build/devices-stage2.rs
-	build/rustv2 emit-module core/html/html.rv -o build/html-stage2.rs
+	build/rustv2 emit-module --sdk-module html core/html/html.rv -o build/html-stage2.rs
 	cmp build/html.rs build/html-stage2.rs
-	build/rustv2 emit-module core/webapp/webapp.rv core/webapp/webapp_service.rv core/json/json_string.rv -o build/webapp-stage2.rs
+	build/rustv2 emit-module --sdk-module webapp core/webapp/webapp.rv core/webapp/webapp_service.rv core/json/json_string.rv -o build/webapp-stage2.rs
 	cmp build/webapp.rs build/webapp-stage2.rs
-	build/rustv2 emit-module core/ui/ui.rv core/ui/ui_view.rv core/ui/ui_overlay.rv core/ui/ui_canvas.rv core/ui/ui_input.rv -o build/ui-stage2.rs
+	build/rustv2 emit-module --sdk-module ui core/ui/ui.rv core/ui/ui_view.rv core/ui/ui_overlay.rv core/ui/ui_canvas.rv core/ui/ui_input.rv -o build/ui-stage2.rs
 	cmp build/ui.rs build/ui-stage2.rs
-	build/rustv2 emit-module core/layout/layout.rv -o build/layout-stage2.rs
+	build/rustv2 emit-module --sdk-module layout core/layout/layout.rv -o build/layout-stage2.rs
 	cmp build/layout.rs build/layout-stage2.rs
-	build/rustv2 emit-module core/forms/forms.rv core/forms/forms_review.rv -o build/forms-stage2.rs
+	build/rustv2 emit-module --sdk-module forms core/forms/forms.rv core/forms/forms_review.rv -o build/forms-stage2.rs
 	cmp build/forms.rs build/forms-stage2.rs
-	build/rustv2 emit-module core/navigation/navigation.rv -o build/navigation-stage2.rs
+	build/rustv2 emit-module --sdk-module navigation core/navigation/navigation.rv -o build/navigation-stage2.rs
 	cmp build/navigation.rs build/navigation-stage2.rs
 	build/rustv2 emit-module core/net/net.rv core/net/net_socket.rv core/net/net_lifetime.rv -o build/net-stage2.rs
 	cmp build/net.rs build/net-stage2.rs
-	build/rustv2 emit-module core/neural/neural.rv -o build/neural-stage2.rs
+	build/rustv2 emit-module --sdk-module neural core/neural/neural.rv -o build/neural-stage2.rs
 	cmp build/neural.rs build/neural-stage2.rs
-	build/rustv2 emit-module core/tensor/tensor.rv core/tensor/tensor_quantized.rv core/tensor/tensor_spatial.rv core/tensor/tensor_views.rv core/tensor/tensor_sparse.rv -o build/tensor-stage2.rs
+	build/rustv2 emit-module --sdk-module tensor core/tensor/tensor.rv core/tensor/tensor_quantized.rv core/tensor/tensor_spatial.rv core/tensor/tensor_views.rv core/tensor/tensor_sparse.rv -o build/tensor-stage2.rs
 	cmp build/tensor.rs build/tensor-stage2.rs
-	build/rustv2 emit-module core/numeric/numeric.rv -o build/numeric-stage2.rs
+	build/rustv2 emit-module --sdk-module numeric core/numeric/numeric.rv -o build/numeric-stage2.rs
 	cmp build/numeric.rs build/numeric-stage2.rs
 	build/rustv2 emit-module core/streams/streams.rv -o build/streams-stage2.rs
 	cmp build/streams.rs build/streams-stage2.rs
@@ -268,19 +268,19 @@ check-bootstrap: compiler build/rustv2 check-scalar-roots build/sdl_slices.rs bu
 	cmp build/math.rs build/math-stage2.rs
 	build/rustv2 emit-module core/test/test.rv -o build/test-stage2.rs
 	cmp build/test.rs build/test-stage2.rs
-	build/rustv2 emit-module core/grid/grid.rv -o build/grid-stage2.rs
+	build/rustv2 emit-module --sdk-module grid core/grid/grid.rv -o build/grid-stage2.rs
 	cmp build/grid.rs build/grid-stage2.rs
-	build/rustv2 emit-module core/collections/collections.rv -o build/collections-stage2.rs
+	build/rustv2 emit-module --sdk-module collections core/collections/collections.rv -o build/collections-stage2.rs
 	cmp build/collections.rs build/collections-stage2.rs
-	build/rustv2 emit-module core/history/history.rv -o build/history-stage2.rs
+	build/rustv2 emit-module --sdk-module history core/history/history.rv -o build/history-stage2.rs
 	cmp build/history.rs build/history-stage2.rs
-	build/rustv2 emit-module core/music/music.rv core/music/notes.rv -o build/music-stage2.rs
+	build/rustv2 emit-module --sdk-module music core/music/music.rv core/music/notes.rv -o build/music-stage2.rs
 	cmp build/music.rs build/music-stage2.rs
-	build/rustv2 emit-module core/geo/geo.rv -o build/geo-stage2.rs
+	build/rustv2 emit-module --sdk-module geo core/geo/geo.rv -o build/geo-stage2.rs
 	cmp build/geo.rs build/geo-stage2.rs
-	build/rustv2 emit-module core/pcm/pcm.rv -o build/pcm-stage2.rs
+	build/rustv2 emit-module --sdk-module pcm core/pcm/pcm.rv -o build/pcm-stage2.rs
 	cmp build/pcm.rs build/pcm-stage2.rs
-	build/rustv2 emit-module core/resample/resample.rv -o build/resample-stage2.rs
+	build/rustv2 emit-module --sdk-module resample core/resample/resample.rv -o build/resample-stage2.rs
 	cmp build/resample.rs build/resample-stage2.rs
 	python3 tests/compiler/aliases.py
 	python3 tests/compiler/local_modules.py

@@ -211,7 +211,7 @@ Run `python3 tests/stages/binary.py` for fixed widths in both byte orders, indep
 
 ## Intervals and selections
 
-`core/ranges/ranges.rv` uses unsigned half-open spans. Set operations discard empty spans and merge touching neighbors. Coverage counts duplicates and scheduling keeps actual requests. The sparse index holds normalized spans with prefix offsets. `stdlib/modules/types/ranges_types.rs` supplies host definitions for native and synchronous imports.
+`core/ranges/ranges.rv` uses unsigned half-open spans. Set operations discard empty spans and merge touching neighbors. Coverage counts duplicates and scheduling keeps actual requests. The sparse index holds normalized spans with prefix offsets. The public type catalog supplies both native and synchronous aliases.
 
 Run `python3 tests/stages/ranges.py` for boundary cases, native and synchronous examples, all 4,096 pairs of six-position sets and a maximum schedule oracle over 512 request lists.
 
@@ -347,7 +347,7 @@ When `std iter` is imported, `bootstrap/parser.rs` emits loops over `Advance` fr
 
 Keep native, synchronous and compiled web collection extensions after `// @compiled-only` in `core/collections/collections.rv`. The manual lists the entire file but includes only its shared prefix in the example runner. The interpreter lacks compound bitwise stores and process-local hashing. Verify both sets with `make docs`, `python3 tests/sdk/docs_read.py` and `node tests/browser/docs_api.cjs`.
 
-`core/collections/collections.rv` grows a ring only while new slots are needed. Head is the oldest element. Clear a popped slot to release the old value. Capacity zero returns any pushed item as displaced. Bitsets number the least significant bit of word zero first. Mask padding on complement so count and iteration remain valid. Keep `bitset_from` validation ahead of storage allocation. A bad index can follow a long valid prefix, and an invalid request must return `none()` even when the requested storage would exceed the process limit. Keep `stdlib/modules/types/collections_types.rs` and the synchronous imports in step. `python3 tests/stages/rings.py` checks wraparound, snapshots, 64-bit boundaries and the manual examples against independent models.
+`core/collections/collections.rv` grows a ring only while new slots are needed. Head is the oldest element. Clear a popped slot to release the old value. Capacity zero returns any pushed item as displaced. Bitsets number the least significant bit of word zero first. Mask padding on complement so count and iteration remain valid. Keep `bitset_from` validation ahead of storage allocation. A bad index can follow a long valid prefix, and an invalid request must return `none()` even when the requested storage would exceed the process limit. Check the native and synchronous aliases against `bootstrap/library_types.api`. `python3 tests/stages/rings.py` checks wraparound, snapshots, 64-bit boundaries and the manual examples against independent models.
 
 ## Ordered collections and graphs
 
@@ -355,7 +355,7 @@ The optional fourth column in `bootstrap/library_types.api` records comparison s
 
 The manual derives collection exports from the RustV implementation. Keep the output blocks in `docs/api/collections.md` in sync with the three native stack and multimap examples in `tests/stages/ordered_collections.py`. `tests/stages/library_reference.py` accepts either runnable or native RustV fences and checks any documented output against the native expectation.
 
-`core/collections/collections.rv` defines stacks and ordered multimaps. `core/graph/graph.rv` uses ordered maps and sets with iterative traversal. Raw adjacency maps can omit destinations. Keep the RustV constructor aliases in `stdlib/modules/types/*_types.rs`, generated signatures in `bootstrap/standard.api` and generators in `mk/library.mk`, `bootstrap/synchronous.rs` and `tools/build_portable_sdk.py` in step. Register every new guide in `docs/api.md` and `tools/docs_guides.py`.
+`core/collections/collections.rv` defines stacks and ordered multimaps. `core/graph/graph.rv` uses ordered maps and sets with iterative traversal. Raw adjacency maps can omit destinations. Keep public types in `bootstrap/library_types.api`, generated signatures in `bootstrap/standard.api` and generators in `mk/library.mk`, `bootstrap/synchronous.rs` and `tools/build_portable_sdk.py` in step. Register every new guide in `docs/api.md` and `tools/docs_guides.py`.
 
 Run `python3 tests/stages/ordered_collections.py` for 400 generated operations and `python3 tests/stages/graph.py` for independent results on all 512 directed three-node graphs. `python3 tests/stages/graph_analysis.py` enumerates all simple paths, cycles and two-colorings on those graphs, then checks a 4,097-node chain. Each suite runs its native manual examples.
 

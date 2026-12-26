@@ -41,7 +41,7 @@ core_source = $(or $(filter %/$(call core_file,$(1)),$(CORE_FILES)),core/$(call 
 
 $(foreach target,$(CORE_MODULES),$(eval $(target): $(call core_source,$(target))))
 $(CORE_MODULES): build/rustv0 $(GENERATOR_RULES)
-	$(call emit_source,build/rustv0 emit-module $(filter %.rv,$^))
+	$(call emit_source,build/rustv0 emit-module --sdk-module $(basename $(notdir $@)) $(filter %.rv,$^))
 
 build/crypto.rs: core/crypto/encoding_aes.rv
 build/math.rs: core/math/elementary.rv core/math/angles.rv core/text/math_text.rv

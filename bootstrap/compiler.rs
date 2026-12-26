@@ -1431,6 +1431,21 @@ A directory loads RustV.toml and the .rv files beside the entry point. Without a
         project = workspace::build(&mut args)?;
     }
     let mut for_cargo = false;
+    // Only the SDK build opts in to the public type names. A user module
+    // with the same filename keeps its existing symbols and namespace.
+    let sdk_module = if args.first().is_some_and(|arg| arg == "emit-module")
+        && args.get(1).is_some_and(|arg| arg == "--sdk-module")
+    {
+        let name = args.get(2).and_then(|s| s.to_str()).unwrap_or_default();
+        if name.is_empty() || !name.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_') {
+            return Err("expected a standard module name after --sdk-module".into());
+        }
+        let name = name.to_owned();
+        args.drain(1..=2);
+        Some(name)
+    } else {
+        None
+    };
     let (mut source_map, mut inline, mut slices) = (false, false, false);
     let mut export_runtime = false;
     let mut runtime_owner = None;
@@ -1602,6 +1617,13 @@ A directory loads RustV.toml and the .rv files beside the entry point. Without a
         libraries.playground = Some(game.calls()?);
     }
     let mut items = compile_sources(&sources, &mut libraries)?;
+    if let Some(name) = sdk_module {
+        let aliases = synchronous::sdk_aliases(&name);
+        if !aliases.is_empty() {
+            items.push('\n');
+            items.push_str(&aliases);
+        }
+    }
     if checking && !module_only && !libraries.has_main {
         return Err("expected fn main(). Use rustv1 check --lib to check functions without an entry point.".into());
     }

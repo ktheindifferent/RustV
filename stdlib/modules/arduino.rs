@@ -3,4 +3,3 @@
 use crate as rustv_modules;
 use rustv_std::prelude::*;
 include!(concat!(env!("RUSTV_CORE_DIR"), "/arduino.rs"));
-include!("types/arduino_types.rs");

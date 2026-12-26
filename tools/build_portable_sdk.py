@@ -199,7 +199,7 @@ def generate_library(generated, translate, *, headless=False):
             sources.append(core_source("mysql_rows"))
         if name == "music":
             sources.append(ROOT / "core/music/notes.rv")
-        translate(name, sources, "emit-module")
+        translate(name, sources, "emit-module", "--sdk-module", name)
     unicode_sources = [ROOT / "core/bytes/utf8_decode.rv"]
     unicode_sources += [ROOT / f"core/unicode/unicode_{part}.rv" for part in
                         ("properties", "grapheme", "words", "sentences", "views", "width", "columns", "normalize")]

@@ -173,12 +173,12 @@ def exercise(root):
     driver.write_text("""#!/usr/bin/env python3
 from pathlib import Path
 import sys
-source = Path(sys.argv[2])
-assert sys.argv[1] == "emit-module" and sys.argv[3] == "-o"
+source = Path(sys.argv[4])
+assert sys.argv[1:4] == ["emit-module", "--sdk-module", "graph"] and sys.argv[5] == "-o"
 with open("events", "a") as log:
     log.write("emit ")
 value = source.read_text()
-Path(sys.argv[4]).write_text(value)
+Path(sys.argv[6]).write_text(value)
 if value == "fail":
     sys.exit(1)
 if value == "edit":

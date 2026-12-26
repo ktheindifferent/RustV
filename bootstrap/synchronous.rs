@@ -271,84 +271,121 @@ fn synchronous_values(source: &str) -> String {
         .replace(".await", "")
 }
 
-// Declare each embedded RustV module once, alongside its host type aliases.
-// The frontend can test import names without retaining the source strings.
+// A bare name shares the public catalog between the native and synchronous
+// SDKs. An explicit adapter supplies extra code or no host names at all.
 macro_rules! embedded_modules {
-    ($($name:literal => $types:expr),* $(,)?) => {
+    (@adapter) => { None };
+    (@adapter $types:expr) => { Some($types) };
+    ($($name:literal $(=> $types:expr)?),* $(,)?) => {
         pub(super) fn supports(name: &str) -> bool {
             matches!(name, "math" $(| $name)*)
         }
 
-        const EMBEDDED: &[(&str, &str, &str)] = &[
-            $(($name, include_str!(concat!("../core/", $name, "/", $name, ".rv")), $types)),*
+        const EMBEDDED: &[(&str, &str, Option<&str>)] = &[
+            $(($name, include_str!(concat!("../core/", $name, "/", $name, ".rv")),
+                embedded_modules!(@adapter $($types)?))),*
         ];
     };
 }
 
+// Emit aliases for the public types, including records with private fields.
+// Keep the seed independent of the RustV frontend it is about to compile.
+fn catalog_aliases(module: &str) -> String {
+    let mut out = String::new();
+    for line in include_str!("library_types.api").lines() {
+        let mut fields = line.split('\t');
+        if fields.next() != Some(module) { continue; }
+        let (Some(name), Some(params)) = (fields.next(), fields.next()) else { continue };
+        #[cfg(rv_scanner)]
+        out.push_str(&super::scanner::rv_render_sdk_alias(name.to_owned(), params.to_owned()));
+        #[cfg(not(rv_scanner))]
+        {
+            let mut applied = name.to_owned();
+            if params != "-" {
+                let names = params.split(',').map(|arg| arg.split([':', '=']).next().unwrap())
+                    .collect::<Vec<_>>();
+                applied.push_str(&format!("<{}>", names.join(", ")));
+            }
+            out.push_str(&format!("pub type {applied} = rv_{applied};\n"));
+        }
+    }
+    out
+}
+
+// Other SDK modules use explicit native adapters. In particular, a public
+// type need not be implemented by the primary RustV source for a module.
+pub(super) fn sdk_aliases(module: &str) -> String {
+    if EMBEDDED.iter().any(|&(name, _, types)| module == name && types.is_none()) {
+        catalog_aliases(module)
+    } else {
+        String::new()
+    }
+}
+
 embedded_modules! {
     "algorithms" => "",
-    "editing" => include_str!("../stdlib/modules/types/editing_types.rs"),
+    "editing",
     "encoding" => "",
     "error" => include_str!("../stdlib/modules/error_host.rs"),
-    "geo" => include_str!("../stdlib/modules/types/geo_types.rs"),
-    "graph" => include_str!("../stdlib/modules/types/graph_types.rs"),
-    "grid" => include_str!("../stdlib/modules/types/grid_types.rs"),
+    "geo",
+    "graph",
+    "grid",
     "bytes" => "",
-    "binary" => include_str!("../stdlib/modules/types/binary_types.rs"),
-    "collections" => include_str!("../stdlib/modules/types/collections_types.rs"),
-    "history" => include_str!("../stdlib/modules/types/history_types.rs"),
+    "binary",
+    "collections",
+    "history",
     "iter" => include_str!("../stdlib/modules/types/iter_types.rs"),
-    "matrix" => include_str!("../stdlib/modules/types/matrix_types.rs"),
-    "initrd" => include_str!("../stdlib/modules/types/initrd_types.rs"),
-    "physics" => include_str!("../stdlib/modules/types/physics_types.rs"),
-    "autodiff" => include_str!("../stdlib/modules/types/autodiff_types.rs"),
-    "safetensors" => include_str!("../stdlib/modules/types/safetensors_types.rs"),
-    "multipart" => include_str!("../stdlib/modules/types/multipart_types.rs"),
-    "sse" => include_str!("../stdlib/modules/types/sse_types.rs"),
-    "packed" => include_str!("../stdlib/modules/types/packed_types.rs"),
-    "sensors" => include_str!("../stdlib/modules/types/sensors_types.rs"),
-    "datagrid" => include_str!("../stdlib/modules/types/datagrid_types.rs"),
-    "tokenizer" => include_str!("../stdlib/modules/types/tokenizer_types.rs"),
-    "transformer" => include_str!("../stdlib/modules/types/transformer_types.rs"),
-    "http_stream" => include_str!("../stdlib/modules/types/http_stream_types.rs"),
-    "dsp" => include_str!("../stdlib/modules/types/dsp_types.rs"),
-    "plot" => include_str!("../stdlib/modules/types/plot_types.rs"),
-    "strokes" => include_str!("../stdlib/modules/types/strokes_types.rs"),
-    "vision" => include_str!("../stdlib/modules/types/vision_types.rs"),
-    "atlas" => include_str!("../stdlib/modules/types/atlas_types.rs"),
-    "fat" => include_str!("../stdlib/modules/types/fat_types.rs"),
-    "disk" => include_str!("../stdlib/modules/types/disk_types.rs"),
-    "buffer" => include_str!("../stdlib/modules/types/buffer_types.rs"),
-    "elf" => include_str!("../stdlib/modules/types/elf_types.rs"),
-    "pe" => include_str!("../stdlib/modules/types/pe_types.rs"),
-    "uefi" => include_str!("../stdlib/modules/types/uefi_types.rs"),
-    "arduino" => include_str!("../stdlib/modules/types/arduino_types.rs"),
-    "firmware" => include_str!("../stdlib/modules/types/firmware_types.rs"),
-    "source" => include_str!("../stdlib/modules/types/source_types.rs"),
-    "modbus" => include_str!("../stdlib/modules/types/modbus_types.rs"),
-    "mqtt" => include_str!("../stdlib/modules/types/mqtt_types.rs"),
-    "wire" => include_str!("../stdlib/modules/types/wire_types.rs"),
-    "devices" => include_str!("../stdlib/modules/types/devices_types.rs"),
-    "html" => include_str!("../stdlib/modules/types/html_types.rs"),
-    "webapp" => include_str!("../stdlib/modules/types/webapp_types.rs"),
-    "ui" => include_str!("../stdlib/modules/types/ui_types.rs"),
-    "layout" => include_str!("../stdlib/modules/types/layout_types.rs"),
-    "forms" => include_str!("../stdlib/modules/types/forms_types.rs"),
-    "navigation" => include_str!("../stdlib/modules/types/navigation_types.rs"),
-    "neural" => include_str!("../stdlib/modules/types/neural_types.rs"),
-    "tensor" => include_str!("../stdlib/modules/types/tensor_types.rs"),
-    "music" => include_str!("../stdlib/modules/types/music_types.rs"),
-    "numeric" => include_str!("../stdlib/modules/types/numeric_types.rs"),
+    "matrix",
+    "initrd",
+    "physics",
+    "autodiff",
+    "safetensors",
+    "multipart",
+    "sse",
+    "packed",
+    "sensors",
+    "datagrid",
+    "tokenizer",
+    "transformer",
+    "http_stream",
+    "dsp",
+    "plot",
+    "strokes",
+    "vision",
+    "atlas",
+    "fat",
+    "disk",
+    "buffer",
+    "elf",
+    "pe",
+    "uefi",
+    "arduino",
+    "firmware",
+    "source",
+    "modbus",
+    "mqtt",
+    "wire",
+    "devices",
+    "html",
+    "webapp",
+    "ui",
+    "layout",
+    "forms",
+    "navigation",
+    "neural",
+    "tensor",
+    "music",
+    "numeric",
     "option" => "",
-    "pcm" => include_str!("../stdlib/modules/types/pcm_types.rs"),
+    "pcm",
     "random" => "",
-    "ranges" => include_str!("../stdlib/modules/types/ranges_types.rs"),
-    "resample" => include_str!("../stdlib/modules/types/resample_types.rs"),
+    "ranges",
+    "resample",
     "result" => "",
     "seq" => include_str!("../stdlib/modules/types/seq_types.rs"),
     "stats" => include_str!("../stdlib/modules/types/stats_types.rs"),
     "text" => include_str!("../stdlib/modules/types/text_types.rs"),
-    "tracing" => include_str!("../stdlib/modules/types/tracing_types.rs"),
+    "tracing",
     "tween" => "",
     "unicode" => "",
     "url" => "pub type Ip = rv_Ip;\npub type Network = rv_Network;\n",
@@ -703,6 +740,14 @@ pub(super) fn module(items: &str, libraries: &Libraries, executable: bool) -> Re
         code.push_str(&format!(
             "pub mod {name} {{ use super::super::{{__rustv_prelude::*, rustv_modules}};\n"
         ));
+        let catalog;
+        let types = match types {
+            Some(adapter) => adapter,
+            None => {
+                catalog = catalog_aliases(name);
+                &catalog
+            }
+        };
         // Keep the inner docs of the host helpers inside their own module.
         if name == "error" {
             code.push_str("mod host {\nuse super::*;\ntype NativeCause = ();\n");

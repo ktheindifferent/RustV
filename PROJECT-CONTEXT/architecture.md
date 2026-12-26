@@ -574,6 +574,18 @@ and combined results against the independent seed.
 
 `bootstrap/synchronous.rs` declares RustV sources and host aliases in `embedded_modules!`. Its `supports` predicate drives both import checking and the CLI. `compiler/units.rv` checks direct text references and `math.fixed64` after read lowering. Keep the library for exported runtimes and let transitive imports restore it. Check type-only, borrowed, formatted and shared cases with `python3 tests/stages/decimal_text.py`. Test both the unused import and a `text.View` result with `python3 tests/stages/module_targets.py`. `compile_imports` expands actual imports from the embedded RustV sources, including Lantern helpers. Compile each module once even through a self-import, then emit in registry order to keep output deterministic. Native pack restrictions remain in `bootstrap/targets.rs` and compiled WebAssembly imports in `bootstrap/web.rs`.
 
+A bare module name in `embedded_modules!` requests type aliases from
+`bootstrap/library_types.api`. Explicit adapters still supply host types
+and special cases. The native build passes `emit-module --sdk-module NAME`
+from `mk/library.mk` and `tools/build_portable_sdk.py`. Without this flag
+a user translation never receives catalog aliases. The RustV renderer
+`render_sdk_alias` in `compiler/records.rv` forwards generic names without
+bounds or defaults. The seed in `bootstrap/synchronous.rs` must agree.
+Run `make build/rustv2 build/collections.rs`, then compare the output of
+`build/rustv2 emit-module --sdk-module collections core/collections/collections.rv -o build/stage-collections.rs`
+with `build/collections.rs`. Refresh all signatures with
+`python3 tools/standard_signatures.py --write` after a public type change.
+
 The [data profile](../docs/portable-sdk.md#precompile-data-libraries) uses
 `rustv_modules/portable-data` in the same locked Cargo invocation as the
 selected packages. `tools/build_portable_sdk.py` marks each target with
