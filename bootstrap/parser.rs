@@ -2075,19 +2075,8 @@ impl Parser {
         self.at("..") || self.at("..=")
     }
 
-    // Borrow the receiver for common scalar reads. Calls and blocks inside
-    // the subscript may mutate that very list, in which case evaluating a
-    // snapshot first is observable. Check both bounds of a text slice separately.
     fn simple_index(&self) -> bool {
-        if !self.at("[") { return false; }
-        for word in self.words.as_slice().iter().skip(1).take(16) {
-            match word.as_str() {
-                "]" => return true,
-                "(" | "[" | "{" | ".." | "..=" => return false,
-                _ => {}
-            }
-        }
-        false
+        self.at("[") && syntax::index_receiver(self.words.all.clone(), self.words.pos)
     }
 
     fn check_fixed_index(&mut self, pos: usize, id: super::inference::Id, scope: &Scope) {
@@ -2117,37 +2106,12 @@ impl Parser {
         Ok(value)
     }
 
-    // A simple immutable binding used only for field reads can point into
-    // its list. Prove this over the rest of a short straight-line block.
-    // A capture, mutation, whole-value use or uncertain scope needs a snapshot.
     fn field_read_binding(&self, first: usize, pos: usize, scope: &Scope, value: &str) -> bool {
         let words = &self.words.all;
-        if !self.external.is_empty() || first < 3 || words[first - 3] != "let" || words[first - 1] != "="
-            || words.get(self.words.pos + 1).is_none_or(|token| token != ";")
-            || !scope.pure_offset(&words[pos + 1..self.words.pos])
-            || scope.simple_place(&words[first..pos]).as_deref() != Some(value)
-        {
-            return false;
-        }
-        let name = &words[first - 2];
-        let root = &words[first];
-        let tail = &words[self.words.pos + 2..];
-        let mut used = false;
-        for (at, word) in tail.iter().take(128).enumerate() {
-            match word.as_str() {
-                "}" => return used,
-                "{" | "@{" | "spawn" | "fn" | "|" | "||" => return false,
-                _ if word == root => return false,
-                _ if word == name => {
-                    if tail.get(at + 1).is_none_or(|token| token != ".")
-                        || tail.get(at + 3).is_some_and(|token| matches!(token.as_str(), "(" | ":" | "::"))
-                    { return false; }
-                    used = true;
-                }
-                _ => (),
-            }
-        }
-        false
+        self.external.is_empty()
+            && syntax::field_binding(words.clone(), first, self.words.pos)
+            && scope.pure_offset(&words[pos + 1..self.words.pos])
+            && scope.simple_place(&words[first..pos]).as_deref() == Some(value)
     }
 
     fn subscript(&mut self, first: usize, value: &str, scope: &Scope) -> Result<String> {

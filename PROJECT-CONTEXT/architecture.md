@@ -443,6 +443,8 @@ run independently before adding it to that set.
 
 ### Native call planning
 
+`index_receiver` and `field_binding` in `compiler/transfers.rv` choose when a list read can borrow. The index scan checks up to 16 tokens and the field scan checks the next 128. The parser verifies types, places and offsets. Keep the bootstrap checks in `bootstrap/syntax_seed.rs` aligned. Run `python3 tests/stages/indexed_reads.py` and the `compiler.transfers` contracts.
+
 `final_match` in `compiler/transfers.rv` checks direct match subjects and simple or tuple initializers. It follows balanced braces up to 384 tokens through the end of the surrounding block. Any later mention, even in a guard or an unselected branch, keeps the snapshot. `Parser::statement` confirms that the binding belongs to this block or leaves the function. Skip callbacks and borrowed locals. Compare `bootstrap/syntax_seed.rs` and run `python3 tests/stages/value_transfers.py` for all three stages.
 
 `final_input` in `compiler/transfers.rv` and the seed in `bootstrap/syntax_seed.rs` check simple local initializers and the final argument to a collection mutation. Bound both scans to 64 tokens. A nested block can only consume its own direct locals. Its enclosing scope or the next loop iteration can still use an outer binding. Never consume the destination or a callback capture. `tests/stages/value_transfers.py` checks emitted code and the behavior of `tests/programs/language/write_inputs.rv`.

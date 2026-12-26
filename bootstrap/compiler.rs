@@ -2420,6 +2420,14 @@ mod scanner {
         (pos != 0).then_some(pos)
     }
 
+    pub fn index_receiver(words: Arc<Vec<String>>, first: usize) -> bool {
+        rv_index_receiver(RvList(words), first as u64)
+    }
+
+    pub fn field_binding(words: Arc<Vec<String>>, first: usize, end: usize) -> bool {
+        rv_field_binding(RvList(words), first as u64, end as u64)
+    }
+
     pub fn final_input(words: Arc<Vec<String>>, first: usize, block: usize) -> Option<usize> {
         let pos = rv_final_input(RvList(words), first as u64, block as u64) as usize;
         (pos != 0).then_some(pos)

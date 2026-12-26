@@ -162,6 +162,46 @@ pub(super) fn final_match(words: Arc<Vec<String>>, first: usize) -> Option<usize
     None
 }
 
+pub(super) fn index_receiver(words: Arc<Vec<String>>, first: usize) -> bool {
+    if words.get(first).is_none_or(|word| word != "[") { return false; }
+    for word in words[first + 1..].iter().take(16) {
+        match word.as_str() {
+            "]" => return true,
+            "(" | "[" | "{" | ".." | "..=" => return false,
+            _ => (),
+        }
+    }
+    false
+}
+
+pub(super) fn field_binding(words: Arc<Vec<String>>, first: usize, end: usize) -> bool {
+    if first < 3 || first >= end || end >= words.len()
+        || words[first - 3] != "let" || words[first - 1] != "=" || words[end] != "]"
+        || words.get(end + 1).is_none_or(|word| word != ";")
+    {
+        return false;
+    }
+    let name = &words[first - 2];
+    let root = &words[first];
+    let tail = &words[end + 2..];
+    let mut used = false;
+    for (at, word) in tail.iter().take(128).enumerate() {
+        match word.as_str() {
+            "}" => return used,
+            "{" | "@{" | "spawn" | "fn" | "|" | "||" => return false,
+            _ if word == root => return false,
+            _ if word == name => {
+                if tail.get(at + 1).is_none_or(|token| token != ".")
+                    || tail.get(at + 3).is_some_and(|token| matches!(token.as_str(), "(" | ":" | "::"))
+                { return false; }
+                used = true;
+            }
+            _ => (),
+        }
+    }
+    false
+}
+
 pub(super) fn final_input(words: Arc<Vec<String>>, first: usize, block: usize) -> Option<usize> {
     if first >= words.len() { return None; }
     let word = |i: usize| words.get(i).map(String::as_str);
@@ -800,6 +840,8 @@ fn transfer_bounds() {
         assert_eq!(rebind_argument(empty.clone(), start), None);
         assert_eq!(return_end(empty.clone(), start, false, |_| true), 0);
         assert_eq!(final_match(empty.clone(), start), None);
+        assert!(!index_receiver(empty.clone(), start));
+        assert!(!field_binding(empty.clone(), start, start));
         assert_eq!(final_input(empty.clone(), start, 0), None);
         assert_eq!(local_list(empty, start, start), None);
         assert_eq!(local_list(Arc::new(vec!["x".into()]), 0, start), None);

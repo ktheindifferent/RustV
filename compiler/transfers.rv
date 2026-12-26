@@ -331,3 +331,53 @@ fn final_match(list<text> tokens, int first) -> int {
     }
     0
 }
+
+// A short scalar subscript with no call, block, slice or nested index
+// can read from its original receiver. Other indices may change it.
+fn index_receiver(list<text> tokens, int first) -> bool {
+    let count = list_len(tokens);
+    if first >= count || tokens[first] != "[" { return false; }
+    let mut pos = first + 1;
+    while pos < count && pos - first <= 16 {
+        match tokens[pos] {
+            "]" { return true; }
+            "(" | "[" | "{" | ".." | "..=" { return false; }
+            _ {}
+        }
+        pos += 1;
+    }
+    false
+}
+
+// Read a list element by reference when a new immutable local is only
+// used to project fields in the same straight-line block. The driver
+// verifies the offset, receiver and list type before taking a reference.
+fn field_binding(list<text> tokens, int first, int end) -> bool {
+    let count = list_len(tokens);
+    if first < 3 || first >= end || end >= count || tokens[first-3] != "let" ||
+       tokens[first-1] != "=" || tokens[end] != "]" || type_token(tokens,end+1) != ";" {
+        return false;
+    }
+    let name = tokens[first-2];
+    let receiver = tokens[first];
+    let mut read = false;
+    let mut pos = end+2;
+    while pos < count && pos - (end+2) < 128 {
+        match tokens[pos] {
+            "}" { return read; }
+            "{" | "@{" | "spawn" | "fn" | "|" | "||" { return false; }
+            _ {}
+        }
+        if tokens[pos] == receiver { return false; }
+        if tokens[pos] == name {
+            if type_token(tokens,pos+1) != "." { return false; }
+            match type_token(tokens,pos+3) {
+                "(" | ":" | "::" { return false; }
+                _ {}
+            }
+            read = true;
+        }
+        pos += 1;
+    }
+    false
+}

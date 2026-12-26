@@ -249,3 +249,51 @@ fn test_compiler_match_input() -> result<unit> {
         ok(())
     })
 }
+
+fn test_compiler_index_ownership() -> result<unit> {
+    trials(|n| {
+        let pad = [";";n%9];
+        let start = list_len(pad);
+        let row = "row"+int_text(n);
+        let value = "value"+int_text(draw(n,1));
+        let index = int_text(draw(n,2));
+        let words = [..pad,"[",index,"]"];
+        test.equal(index_receiver(words,start),true);
+        for width in [n%18,15,16,17] {
+            let stream = [..pad,"[",..[index;width],"]"];
+            test.equal(index_receiver(stream,start),width < 16);
+        }
+        for next in ["(","[","{","..","..="] {
+            test.equal(index_receiver([..pad,"[",index,next,"]"],start),false);
+        }
+        test.equal(index_receiver([index,"]"],0),false);
+        test.equal(index_receiver(words,MAX_INT),false);
+        let head = [..pad,"let",value,"=",row,"[",index,"]",";"];
+        let first = start+3;
+        let end = first+3;
+        let field = [value,".","title",";"];
+        let body = [..head,..field,..field,"}"];
+        test.equal(field_binding(body,first,end),true);
+        for i in 0..list_len(body) {
+            test.equal(field_binding(body[..i],first,end),false);
+        }
+        for bad in [0,1,2,first-1,first+1,end,MAX_INT] {
+            test.equal(field_binding(body,bad,end),false);
+        }
+        for bad in [first,end-1,end+1,MAX_INT] {
+            test.equal(field_binding(body,first,bad),false);
+        }
+        for token in [row,value,"{","@{","spawn","fn","|","||"] {
+            test.equal(field_binding([..head,..field,token,"}"],first,end),false);
+        }
+        for op in ["(",":","::"] {
+            test.equal(field_binding([..head,value,".","call",op,"}"],first,end),false);
+        }
+        for width in [n%130,123,124] {
+            let tail = [..head,..field,..[";";width],"}"];
+            test.equal(field_binding(tail,first,end),width < 124);
+        }
+        test.equal(field_binding([..head,"}"],first,end),false);
+        ok(())
+    })
+}
