@@ -158,3 +158,42 @@ fn test_compiler_operator_fragments() -> result<unit> {
         ok(())
     })
 }
+
+fn test_compiler_postfix() -> result<unit> {
+    trials(|n| {
+        let name = "f" + int_text(n);
+        let code = ["x", ".", name, ".", "get", ":", ":", "<", "int", ">", "(", ")",
+                    "?", "[", "0", "]", ".", "0", "(", ")", ".", "end", "(", ")", "+"];
+        let mut trace = "x";
+        let end = postfix_expression(code, 1, |step, at| {
+            match step {
+                Postfix::Field(field) { text_append(trace, "." + field); ok(at) }
+                Postfix::Method(method) {
+                    if method == "get" {
+                        test.equal(at, 5);
+                        text_append(trace, ".get::<int>()");
+                        ok(at + 7)
+                    } else {
+                        test.equal(at, 22);
+                        text_append(trace, "." + method + "()");
+                        ok(at + 2)
+                    }
+                }
+                Postfix::Index { text_append(trace, "[0]"); ok(at + 3) }
+                Postfix::Call { text_append(trace, "()"); ok(at + 2) }
+                Postfix::Propagate { text_append(trace, "?"); ok(at) }
+            }
+        });
+        test.equal(end, ok(24));
+        test.equal(trace, "x.p_" + name + ".get::<int>()?[0].0().end()");
+        test.equal(postfix_expression([".", name, ":", "x"], 0, |_, at| ok(at)), ok(2));
+        test.equal(postfix_expression(["?", "."], 0, |_, at| ok(at)), err((2, "unexpected end of file")));
+        test.equal(postfix_expression(["(", ")"], 0, |_, at| err((at + 1, name))), err((1, name)));
+        test.equal(postfix_expression(["?"], 0, |_, at| ok(at)), ok(1));
+        let bad = err::<int,(int,text)>((0, "invalid postfix operand cursor"));
+        test.equal(postfix_expression(["("], 0, |_, at| ok(at)), bad);
+        test.equal(postfix_expression([".", name], 0, |_, at| ok(at - 1)), bad);
+        test.equal(postfix_expression(["["], 0, |_, at| ok(at + 2)), bad);
+        ok(())
+    })
+}

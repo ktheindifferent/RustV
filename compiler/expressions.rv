@@ -143,3 +143,42 @@ fn binary_expression(list<text> values, list<BinaryStep> steps) -> text {
     }
     out
 }
+
+enum Postfix { Field(text), Method(text), Call, Index, Propagate }
+
+// Process nested calls and indexes as complete operands. Resolve each
+// receiver before consuming the next suffix so its type spans exactly
+// the value to the left. Leave the first binary operator for reductions.
+// The reader keeps the growing expression in place across callbacks.
+fn postfix_expression(list<text> tokens, int start,
+                      mut fn(Postfix,int) -> result<int,(int,text)> read)
+    -> result<int,(int,text)> {
+    let limit = list_len(tokens);
+    let mut pos = start;
+    while pos < limit {
+        let (step, at) = match tokens[pos] {
+            "." {
+                let (next, field) = field_projection(tokens, pos + 1)?;
+                let after = type_token(tokens, next);
+                // A dot here starts a separate member. Only type arguments
+                // immediately after this name belong to the current call.
+                if letter(text_byte_at(field, 0)) &&
+                    (after == "(" || after == ":" && explicit_type_arguments(tokens, next)) {
+                    (Postfix::Method(tokens[pos + 1]), next)
+                } else {
+                    (Postfix::Field(field), next)
+                }
+            }
+            "(" { (Postfix::Call, pos) }
+            "[" { (Postfix::Index, pos) }
+            "?" { (Postfix::Propagate, pos + 1) }
+            _ { break; }
+        };
+        let next = read(step, at)?;
+        if next <= pos || next < at || next > limit {
+            return err((pos, "invalid postfix operand cursor"));
+        }
+        pos = next;
+    }
+    ok(pos)
+}

@@ -3079,43 +3079,91 @@ impl Parser {
         })
     }
 
-    // A branch can be a statement, the last value in a block, or just
-    // the start of a longer expression such as `match ... { ... }?`.
-    fn finish_expression(&mut self, scope: &Scope, first: usize, minimum: u8, mut lhs: String) -> Result<String> {
+    fn projected_value(&mut self, first: usize, receiver: super::inference::Id, lhs: String, field: &str) -> String {
+        let ty = self.declarations.typing.field(self.words.pos - 1, receiver, field);
+        self.declarations.typing.graph.remember(first, self.words.pos, ty);
+        format!("({lhs}).{field}")
+    }
+
+    fn propagate_value(&mut self, scope: &Scope, first: usize, value: String) -> String {
+        let receiver = self.expression_type(scope, first);
+        self.words.pos += 1;
+        let graph = &mut self.declarations.typing.graph;
+        let exit = match scope.try_target {
+            Some((_, ty)) => ty,
+            None if !self.declarations.typing.opaque_imports => scope.return_type,
+            None => 0, // The host can convert foreign errors.
+        };
+        if scope.try_target.is_some() { self.flow.push(FlowOp::v_Propagate); }
+        let ty = graph.payload(self.words.pos - 1, receiver, exit, scope.try_target.is_some());
+        graph.remember(first, self.words.pos, ty);
+        self.propagate(scope, value)
+    }
+
+    // The type graph belongs to this parser. Leave the cursor on the
+    // receiver until its type is known, even when RustV has scanned ahead.
+    #[cfg(rv_scanner)]
+    fn postfix(&mut self, scope: &Scope, first: usize, mut value: String) -> Result<String> {
+        use syntax::rv_Postfix::*;
+        let tokens = syntax::shared_tokens(self.words.all.clone());
+        let result = syntax::rv_postfix_expression(tokens, self.words.pos as u64, |step, at| {
+            let lhs = std::mem::take(&mut value);
+            value = match step {
+                v_Field(field) => {
+                    let receiver = self.expression_type(scope, first);
+                    self.words.pos = at as usize;
+                    Ok(self.projected_value(first, receiver, lhs, &field))
+                }
+                v_Method(name) => {
+                    let receiver = self.expression_type(scope, first);
+                    self.words.pos = at as usize;
+                    self.method_call(scope, first, lhs, &name, receiver)
+                }
+                v_Call => self.invoke_value(first, &lhs, scope),
+                v_Index => self.subscript(first, &lhs, scope),
+                v_Propagate => Ok(self.propagate_value(scope, first, lhs)),
+            }.map_err(|error| (self.words.pos as u64, error))?;
+            Ok(self.words.pos as u64)
+        });
+        match result {
+            Ok(_) => Ok(value),
+            Err((next, error)) => {
+                self.words.pos = next as usize;
+                Err(error)
+            }
+        }
+    }
+
+    #[cfg(not(rv_scanner))]
+    fn postfix(&mut self, scope: &Scope, first: usize, mut lhs: String) -> Result<String> {
         loop {
             if self.at(".") {
                 let receiver = self.expression_type(scope, first);
                 self.discard()?;
                 let mut field = String::new();
                 self.projection(&mut field)?;
-                if let Some(name) = field.strip_prefix("p_").filter(|_| self.at("(") || self.has_type_arguments()) {
+                let call = self.at("(") || self.at(":") && self.has_type_arguments();
+                if let Some(name) = field.strip_prefix("p_").filter(|_| call) {
                     lhs = self.method_call(scope, first, lhs, name, receiver)?;
                 } else {
-                    let ty = self.declarations.typing.field(self.words.pos - 1, receiver, &field);
-                    self.declarations.typing.graph.remember(first, self.words.pos, ty);
-                    lhs = format!("({lhs}).{field}");
+                    lhs = self.projected_value(first, receiver, lhs, &field);
                 }
             } else if self.at("(") {
                 lhs = self.invoke_value(first, &lhs, scope)?;
             } else if self.at("[") {
                 lhs = self.subscript(first, &lhs, scope)?;
             } else if self.at("?") {
-                let receiver = self.expression_type(scope, first);
-                self.discard()?;
-                let graph = &mut self.declarations.typing.graph;
-                let exit = match scope.try_target {
-                    Some((_, ty)) => ty,
-                    None if !self.declarations.typing.opaque_imports => scope.return_type,
-                    None => 0, // The host can convert foreign errors.
-                };
-                if scope.try_target.is_some() { self.flow.push(FlowOp::v_Propagate); }
-                let ty = graph.payload(self.words.pos - 1, receiver, exit, scope.try_target.is_some());
-                graph.remember(first, self.words.pos, ty);
-                lhs = self.propagate(scope, lhs);
+                lhs = self.propagate_value(scope, first, lhs);
             } else {
-                break;
+                return Ok(lhs);
             }
         }
+    }
+
+    // A branch can be a statement, the last value in a block, or just
+    // the start of a longer expression such as `match ... { ... }?`.
+    fn finish_expression(&mut self, scope: &Scope, first: usize, minimum: u8, lhs: String) -> Result<String> {
+        let mut lhs = self.postfix(scope, first, lhs)?;
         // A prefix operand stops before every binary operator. Its caller
         // inspects the same token and decides whether to include it.
         if minimum >= PREFIX {

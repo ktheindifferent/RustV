@@ -80,6 +80,7 @@ fn unrelated() {
 }
 type Count = int;
 struct Row(Count value);
+struct Group(Row item);
 impl Keep for Row {
     fn repeat(self, list<Row> values) -> Row { self }
     fn choose<Y>(self, Y a, Y b) -> Y { b }
@@ -88,9 +89,11 @@ fn main() -> result<unit> {
     let a = Boxed(1).replace(2).keep();
     let b = Boxed("word").apply(|v| v + "s");
     let c = Row(5).repeat([Row(3)]).choose(4, 7);
-    print(f"{a.value} {b} {c}");
+    let d = Group(Row(1)).item.choose::<text>("a", "b");
+    let e = Boxed(Group(Row(2))).value.item.choose::<int>(7, 11);
+    print(f"{a.value} {b} {c} {d} {e}");
     ok(())
 }
 """)
-    program(work, good, "2 words 7\n")
+    program(work, good, "2 words 7 b 11\n")
 print("Generic receiver substitutions, Self, renamed slots and trait signature checks passed")
