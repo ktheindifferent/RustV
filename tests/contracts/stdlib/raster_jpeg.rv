@@ -484,3 +484,85 @@ fn test_jpeg_precision_edges() -> result<unit> {
         ok(())
     })
 }
+
+// One interleaved sample per plane. A fixed four-bit Huffman code names
+// each difference width from 0 to 9. The first prediction is half scale.
+fn jpeg_planes(list<int> channels, int depth, int transform) -> result<bytes> {
+    let count = list_len(channels);
+    let mut frame = [0xff,0xc3,0,8+3*count,depth,0,1,0,1,count];
+    let mut scan = [0xff,0xda,0,6+2*count,count];
+    let mut bits = list<int>();
+    for i,value in channels {
+        list_extend(frame,[i+1,0x11,0]);
+        list_extend(scan,[i+1,0]);
+        let mid = 1<<(depth-1);
+        let diff = if value < mid { mid-value } else { value-mid };
+        let mut width = 0;
+        while (1<<width) <= diff { width += 1; }
+        let magnitude = if value < mid { (1<<width)-1-diff } else { diff };
+        let field = (width<<width) | magnitude;
+        for bit in 0..(width+4) { push(bits,(field>>(width+3-bit))&1); }
+    }
+    list_extend(scan,[1,0,0]);
+    while list_len(bits)%8 != 0 { push(bits,1); }
+    for pos in 0..(list_len(bits)/8) {
+        let mut octet = 0;
+        for bit in bits[8*pos..8*pos+8] { octet = 2*octet+bit; }
+        push(scan,octet);
+        if octet == 255 { push(scan,0); }
+    }
+    let tag = if transform == 255 { b"" } else {
+        let mut header = hex"ffee000e41646f626500640000000000";
+        header[15] = transform;
+        header
+    };
+    let table = hex"ffc4001d000000000a00000000000000000000000000010203040506070809";
+    ok(bytes.join([hex"ffd8",tag,option_ok_or(bytes.from_octets(frame),"frame")?,table,
+                   option_ok_or(bytes.from_octets(scan),"scan")?,hex"ffd9"],b""))
+}
+
+fn test_jpeg_predictive_colors() -> result<unit> {
+    trials(|n| {
+        let r = n&255;
+        let g = draw(n,0)&255;
+        let b = draw(n,1)&255;
+        let a = draw(n,2)&255;
+
+        // Encode the forward reversible color transform using only
+        // nonnegative sums. The fourth component carries straight alpha.
+        let components = [(r+2*g+b)/4,256+b-g,256+r-g,a];
+        let file = jpeg_planes(components,9,255)?;
+        let image = raster.decode_as(file,"jpeg")?;
+        test.equal((image_width(image),image_height(image)),(1,1));
+        test.equal(image_bytes(image),option_ok_or(bytes.from_octets([r,g,b,a]),"rgba")?);
+
+        // An ordinary CMYK image and its inverted Adobe representation
+        // must agree, including fully black and fully clear ink.
+        let cmyk = jpeg_planes([255-r,255-g,255-b,255-a],8,255)?;
+        let inverted = jpeg_planes([r,g,b,a],8,0)?;
+        let color = raster.decode(cmyk)?;
+        let expected = [for channel in [r,g,b] { (2*channel*a+255)/510 }];
+        test.equal(image_bytes(color),option_ok_or(bytes.from_octets([..expected,255]),"cmyk")?);
+        test.equal(image_bytes(raster.decode(inverted)?),image_bytes(color));
+
+        // A neutral chroma pair must give grey in YCbCr. The same
+        // luminance in YCCK represents inverted ink before black scaling.
+        let gray = jpeg_planes([r,128,128],8,1)?;
+        test.equal(image_pixel(raster.decode(gray)?,0,0),r*0x01010100+255);
+        let ycck = jpeg_planes([255-r,128,128,a],8,2)?;
+        test.equal(image_pixel(raster.decode(ycck)?,0,0),expected[0]*0x01010100+255);
+
+        let mut changed = file;
+        let scan = option_ok_or(bytes.find(file,hex"ffda"),"predictive scan")?;
+        let expected_error = match n%5 {
+            0 { changed[scan+4] = 3; "invalid JPEG scan length" }
+            1 { changed[scan+6] = 1; "invalid JPEG table selectors" }
+            2 { changed[scan+6] = 16; "missing JPEG Huffman table" }
+            3 { changed[scan+11] = 1; "out of order JPEG scans" }
+            _ { changed[scan+11] = 5; "unknown JPEG component" }
+        };
+        let err(reason) = raster.decode(changed) else { return err("invalid predictive scan"); };
+        test.equal(reason,expected_error);
+        ok(())
+    })
+}

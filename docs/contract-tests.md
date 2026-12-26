@@ -2929,6 +2929,13 @@ suite](../tests/contracts/kernel/photo.rv) generates complete grayscale
 streams and checks the point transform, the sign of each difference and
 the special 16-bit category against the source samples.
 
+To check predictive colors, run
+`python3 tools/contracts.py stdlib.raster_jpeg --stage 2 --from-input 0 --cases 256`.
+The tests build complete one-pixel images. Reversible color must preserve
+the original red, green, blue and alpha bytes. Ordinary and inverted
+CMYK must give the same pixel. With neutral chroma, YCbCr must produce
+gray and YCCK must scale the gray by the black component.
+
 The [JPEG tests](../tests/contracts/stdlib/raster_jpeg.rv) insert comments
 in progressive and sequential files, check grayscale ramps and mutate
 scan data between a fixed header and the end marker. A second fixture

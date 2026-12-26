@@ -613,6 +613,17 @@ DC coefficients give known values across a block edge. Vary the final
 row and column without adding a coded unit. The BigTIFF
 fixture uses two tiles per plane and a table of 64-bit offsets. A
 nonzero high word must never alias an in-range low word.
+Run `python3 tools/contracts.py stdlib.raster_jpeg --stage 2 --from-input 0 --cases 256`.
+In `test_jpeg_predictive_colors`, build one sample per plane. The
+four-bit codes in `jpeg_planes` give the width of the signed difference.
+The nine-bit fixture uses a forward transform with nonnegative sums.
+Compare ordinary and inverted four-plane ink, use neutral chroma to
+isolate black scaling, and check each altered scan header separately.
+For an independent check, concatenate the nine-bit four-plane outputs
+from `jpeg_planes` and pipe them through
+`ffmpeg -f mjpeg -i pipe:0 -f rawvideo -pix_fmt rgba pipe:1`.
+All four bytes matched the source samples in a 512-pixel check.
+
 In `test_tiff_partial_blocks`, a grayscale JPEG has four blocks
 with zero DC differences. The expected intensity is 128, or 127 with
 white at zero. Replay `0` for an 8,192 × 4,097 RGBA16 block that
