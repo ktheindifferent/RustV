@@ -2058,7 +2058,11 @@ local process callbacks. The SDK exercises the real tree reader and
 rejects malformed revisions before invoking an engine. Keep the public
 calls in `test_git_workspace_refusals` and `test_git_local_fast_forward`
 inside trials. A dirty checkout alone returns before the RustV fetch and
-apply decisions. The clean empty commit needs no index. Its local file
+apply decisions. In Test Lab, check `git.head_commit` against the refused
+plan in `test_apply_guards`. Verify `git.apply_update` in the fast-forward
+test, which changes the checkout after fetching. In `test_git_tree_limits`
+reduce only one of the six budgets so the diagnostic identifies the
+intended failure. The clean empty commit needs no index. Its local file
 remote supplies two tracked files, and the checkout needs `objects/pack`
 to receive them. In `test_mirror_references`, create a fresh obsolete
 reference below the bare backup's `refs/heads` on every draw before

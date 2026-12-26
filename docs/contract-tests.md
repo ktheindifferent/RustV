@@ -455,6 +455,19 @@ generated SDK, Rust host code outside the test adapter or build flags.
 Run `python3 tools/contracts.py stdlib.git stdlib.test --stage 2 --cases 256 --seed 761399`
 to check Git and the assertion library. The [Git tests](../tests/contracts/stdlib/git.rv)
 read a temporary repository with known file names and tree sizes.
+The traversal tests vary one of six limits at a time. The two files and a
+directory need three entries, one level below the root, three bytes for
+the longest path and five bytes for all paths. The larger tree needs 57
+bytes and the two trees together need 86. A smaller limit must produce
+the expected entry or traversal error. The largest unsigned limit must
+still give the same two files.
+
+```sh
+python3 tools/contracts.py stdlib.git --stage 2 --cases 256 --seed 1268137 \
+    --sdk-coverage --timeout 1200 --report build/contracts/git-review.json
+build/contracts/test-lab --verify-checks stdlib.git build/contracts/git-review.json
+```
+
 The `test_git_workspace_refusals` trials compare matching and mismatched
 origins on a dirty checkout. A second checkout starts one commit behind.
 Each trial creates a local file after fetching, then checks that applying
