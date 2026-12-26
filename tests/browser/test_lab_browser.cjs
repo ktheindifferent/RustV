@@ -925,14 +925,30 @@ async function test(browser) {
     assert.deepEqual(errors, []);
 }
 
-(async () => {
-    const browser = await chromium.launch({executablePath: process.env.CHROMIUM_EXECUTABLE_PATH});
+// Let Playwright close its own browser on timeout. Killing Node first
+// can leave a detached Chromium process and its temporary profile alive.
+async function runBrowser(browser, check, milliseconds) {
+    let timer;
     try {
-        await test(browser);
-        console.log("Live, archived and offline function coverage passed");
+        const expired = new Promise((_, reject) => {
+            timer = setTimeout(() => reject(new Error("Test Lab browser deadline exceeded")), milliseconds);
+        });
+        await Promise.race([check(browser), expired]);
     } finally {
+        clearTimeout(timer);
         await browser.close();
     }
+}
+
+(async () => {
+    const options = {executablePath: process.env.CHROMIUM_EXECUTABLE_PATH};
+    const stalled = await chromium.launch(options);
+    await assert.rejects(runBrowser(stalled, () => new Promise(() => {}), 1),
+                         /Test Lab browser deadline exceeded/);
+    assert.equal(stalled.isConnected(), false);
+    const browser = await chromium.launch(options);
+    await runBrowser(browser, test, 420_000);
+    console.log("Live, archived and offline function coverage passed");
 })().catch(error => {
     console.error(error);
     process.exitCode = 1;

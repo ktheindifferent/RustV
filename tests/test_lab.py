@@ -1202,8 +1202,22 @@ def exercise(work, server):
     assert (work / "build/contracts/last.json").read_bytes() == saved_window
     assert (work / "build/contracts/index.html").read_text(encoding="utf-8") == offline
     if "--browser" in sys.argv:
-        subprocess.run(["node", ROOT / "tests/browser/test_lab_browser.cjs"], cwd=work,
-                       input=origin + "/#" + key, text=True, check=True, timeout=420)
+        # Allow time for launch and graceful shutdown outside the
+        # browser's seven-minute deadline. On interruption let Node
+        # notify Playwright before resorting to a forced exit.
+        command = ["node", ROOT / "tests/browser/test_lab_browser.cjs"]
+        with subprocess.Popen(command, cwd=work, stdin=subprocess.PIPE, text=True) as browser:
+            try:
+                browser.communicate(origin + "/#" + key, timeout=480)
+            finally:
+                if browser.poll() is None:
+                    browser.terminate()
+                    try:
+                        browser.wait(timeout=15)
+                    except subprocess.TimeoutExpired:
+                        browser.kill()
+            if browser.returncode:
+                raise subprocess.CalledProcessError(browser.returncode, command)
 
     # A single reservation spans three independent reports. An unmet
     # full check still yields a report and must not suppress later stages.

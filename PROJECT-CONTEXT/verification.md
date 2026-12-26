@@ -1923,6 +1923,10 @@ inspector, run `python3 tests/test_lab.py --browser` with Playwright and
 Chromium. Set `CHROMIUM_EXECUTABLE_PATH` to use a system browser. The
 fixtures exercise both offline exports and a live catalog with a removed
 suite. A selection with no runnable matches must never start a full run.
+Keep the seven-minute browser deadline inside `runBrowser` so Playwright
+can close Chromium and its profile on failure. The browser fixture also
+stalls a separate real browser and verifies its disconnection. Allow extra
+time in the Python wrapper for launch, shutdown and signal handling.
 
 Test Lab sends `require_all` with an empty suite list for the full check.
 A coverage gap can cause exit 1 with all cases passing. Preserve that

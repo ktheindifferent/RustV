@@ -372,6 +372,7 @@
 
 ### Fixed
 
+- The [Test Lab browser tests](tests/browser/test_lab_browser.cjs) close Chromium on timeout and give Playwright time to remove temporary profiles if the parent test is interrupted.
 - [`collections.bitset_from`](docs/api/collections.md#collectionsbitset_from) now checks every index before allocating the bitset. A bad index at the end of a large request returns `none()` without reserving space for the flags. [Collection tests](tests/contracts/stdlib/collections.rv) also check padding bits, duplicate keys and reinsertion order.
 - The [replay writer](core/runtime/replay_output.rv) rejects contact IDs wider than 32 bits and groups of more than 128 button names before serialization. Both limits match the reader. [Replay tests](tests/contracts/stdlib/state_files.rv) compare all 25 positional fields with the named representation.
 - The [contrast](docs/api/color.md#check-a-label-on-translucent-paint) and [SDL brightness](docs/api/sdl.md#convert-color-channels-and-brightness) examples round their output so native and browser examples agree across floating-point implementations.
