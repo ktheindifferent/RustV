@@ -172,6 +172,18 @@ fn _escape_point(_Source src, int at, bool decode) -> result<(int, int)> {
 fn _quoted(_Source src, int start, bool decode) -> result<(int, text)> {
     let mut at = start + 1;
     let mut value = "";
+    // Copy the first plain ASCII span as a unit. A multi-byte sequence
+    // still goes through the scalar reader so malformed UTF-8 retains
+    // its exact byte position and the same precedence as escape errors.
+    if decode {
+        while at < src.end {
+            let ch = byte_at(src.data, at);
+            if ch < 32 || ch == 34 || ch == 92 || ch >= 128 { break; }
+            at += 1;
+        }
+        if at == src.end { return err(_short(src, "a string")); }
+        if at > start + 1 { value = fragment(src.data, start + 1, at); }
+    }
     let mut invalid = 0;
     while at < src.end {
         let ch = byte_at(src.data, at);

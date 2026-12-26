@@ -575,7 +575,9 @@ exercise split tokens, deep ignored fields, limits and diagnostics.
 slices to the RustV token writer. The same test compares decoded output
 with the previous host format. Keep field order and f32 precision.
 
-`core/json/json_scan.rv` walks a raw value with an explicit stack. Only keys
+`core/json/json_scan.rv` copies the opening ASCII run of a decoded string as a span. Stop before any control, escape, quote or non-ASCII byte. A broken escape or missing quote still takes precedence over malformed UTF-8. `core/json/json_string.rv` appends unescaped slices as a unit. Check boundaries around 8192 bytes with `python3 tools/contracts.py stdlib.json`.
+
+The scanner walks a raw value with an explicit stack. Only keys
 selected for comparison need to decode UTF-16 escapes. `core/json/json_raw.rv`
 keeps source spelling and checks the full container even after a hit.
 `core/json/json_stream.rv` waits at a numeric prefix and validates the complete

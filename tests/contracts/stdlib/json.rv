@@ -608,3 +608,29 @@ fn test_json_bounded_snapshots() -> result<unit> {
         ok(())
     })
 }
+
+// Prefixes may end directly before a quote, an escape or a partial
+// UTF-8 sequence. Column counts still refer to the original input.
+fn test_json_string_spans() -> result<unit> {
+    for len in [0, 1, 2, 8, 63, 255, 8191, 8192, 8193, 16384] {
+        let prefix = text.repeat("a", len);
+        for suffix in ["", "A", "🌿", "\t", "\"", "\\", "\u{0}\r语", "é\\\u{7f}"] {
+            let value = prefix + suffix;
+            let encoded = json.encode_record(value)?;
+            test.equal(json.decode::<text>(encoded)?, value);
+            test.equal(json.text(json.parse(encoded)?), some(value));
+            let field = "{\"" + prefix + "\\u005c\":\"" + prefix + "\\n\"}";
+            let item = json.parse(field)?;
+            let some(found) = json.get(item, prefix + "\\") else { return err("escaped key"); };
+            test.equal(json.text(found), some(prefix + "\n"));
+        }
+        let lead = encoding.bytes("\"" + prefix);
+        let bad = bytes.concat(lead, hex"ff22");
+        let err(reason) = json.parse_bytes(bad) else { return err("accepted invalid byte"); };
+        test.equal(reason, "invalid unicode code point at line 1 column " + int_text(len + 2));
+        let err(escape) = json.parse_bytes(bytes.concat(lead, hex"ff5c7a22"))
+            else { return err("accepted invalid escape"); };
+        test.expect(text_contains(escape, "escape"), "bad escape has priority");
+    }
+    ok(())
+}
