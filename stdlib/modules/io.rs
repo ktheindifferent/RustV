@@ -1,6 +1,6 @@
 //! Bounded, line-oriented terminal input. Prompts are flushed before reading.
 use rustv_std::{prelude::TaskFuture, worker};
-use std::io::{self, Write};
+use std::io;
 
 #[path = "io/io_handle.rs"]
 mod handle;
@@ -24,12 +24,12 @@ fn prompted(prompt: String, secret: bool) -> Result<Option<String>, String> {
     let ask = |newline, budget| {
         {
             let mut out = io::stdout().lock();
-            let write = if newline {
-                writeln!(out, "{prompt}")
+            if newline {
+                write_span(&mut out, prompt.as_bytes())?;
+                write_message(&mut out, "\n")?;
             } else {
-                out.write_all(prompt.as_bytes())
-            };
-            write.and_then(|_| out.flush()).map_err(|e| e.to_string())?;
+                write_message(&mut out, &prompt)?;
+            }
         }
         line = stream::line_bytes(&mut io::stdin().lock(), budget).map_err(|e| e.to_string())?;
         Ok(line.len() as u64)

@@ -221,8 +221,13 @@ pub fn rv_write_bytes(value: Arc<[u8]>) -> TaskFuture<Result<(), String>> {
 pub fn rv_write_text(value: String) -> TaskFuture<Result<(), String>> {
     Box::pin(worker(move || {
         let mut out = io::stdout().lock();
-        rustv::rv_write_text(value.len() as u64, operations(&mut out, value.as_bytes()))
+        write_message(&mut out, &value)
     }))
+}
+
+// Pipes and prompts must finish flushing before the next blocking read.
+pub(crate) fn write_message(output: &mut dyn Write, value: &str) -> Result<(), String> {
+    rustv::rv_write_text(value.len() as u64, operations(output, value.as_bytes()))
 }
 
 // A compound operation may already hold the writer lock. Feed its
@@ -298,4 +303,42 @@ pub fn rv_commit_until_detailed(
     Box::pin(worker(move || {
         rustv::rv_commit_until_detailed(output.p_file.is_some(), || token.stopped(), output.operations())
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Borrow the original UTF-8 bytes even if an interruption follows
+    // the first byte of a character. Flush only after the entire record.
+    #[test]
+    fn split_pipe_messages_resume_and_flush_in_order() {
+        #[derive(Default)]
+        struct Output {
+            bytes: Vec<u8>,
+            calls: usize,
+            flushes: Vec<usize>,
+        }
+        impl Write for Output {
+            fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+                self.calls += 1;
+                if self.calls % 2 == 0 {
+                    return Err(io::ErrorKind::Interrupted.into());
+                }
+                self.bytes.push(bytes[0]);
+                Ok(1)
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                self.flushes.push(self.bytes.len());
+                Ok(())
+            }
+        }
+        let mut out = Output::default();
+        write_message(&mut out, "雪\n").unwrap();
+        write_message(&mut out, "").unwrap();
+        write_span(&mut out, b"ask").unwrap();
+        write_message(&mut out, "\n").unwrap();
+        assert_eq!(out.bytes, "雪\nask\n".as_bytes());
+        assert_eq!(out.flushes, [4, 4, 8]);
+    }
 }

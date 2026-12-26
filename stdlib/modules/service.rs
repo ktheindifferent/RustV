@@ -5,7 +5,7 @@ use crate::json_scan::rustv as json;
 use rustv_std::{prelude::TaskFuture, worker, RvList};
 use std::{
     fs::{self, File},
-    io::{self, Read, Write},
+    io::{self, Read},
     path::{Path, PathBuf},
     process::{Command, Stdio},
     thread,
@@ -182,8 +182,7 @@ mod host {
     pub(super) fn rv_ready() -> Result<(), String> {
         #[cfg(unix)]
         rustix::process::setsid().map_err(|e| e.to_string())?;
-        io::stdout().write_all(rustv::rv__worker_ready().as_bytes()).map_err(problem)?;
-        io::stdout().flush().map_err(problem)
+        crate::io::write_message(&mut io::stdout().lock(), &rustv::rv__worker_ready())
     }
 
     pub(super) fn rv_clock() -> u64 {

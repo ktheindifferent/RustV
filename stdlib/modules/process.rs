@@ -2,7 +2,6 @@
 //! Execute an explicitly requested program with its argument vector intact.
 use rustv_std::{prelude::TaskFuture, worker, RvList};
 use std::{
-    io::Write,
     path::PathBuf,
     process::{Command, Stdio},
     sync::Arc,
@@ -336,10 +335,7 @@ pub fn rv_pipe_write(job: Duplex, line: String) -> TaskFuture<Result<(), String>
         let mut job = job.lock().map_err(error)?;
         let stdin = job.stdin.as_mut().ok_or("child stdin closed")?;
         rustv::rv_pipe_write(line, |message| {
-            stdin
-                .write_all(message.as_bytes())
-                .and_then(|_| stdin.flush())
-                .map_err(error)
+            crate::io::write_message(stdin, &message)
         })
     }))
 }
