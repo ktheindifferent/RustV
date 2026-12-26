@@ -22,7 +22,7 @@ packs still discard the setup tools. Check both layouts with
 ## Native child processes
 
 `core/process/process.rv` selects the shell, keeps native paths intact and
-handles bounded and separate output. `core/runtime/process_io.rv` selects stdin,
+handles bounded and separate output. `process.executable`, the self-launch helpers and `fs.application_dir` all use `_program_path` from `core/runtime/process_io.rv`. Retry only interrupted lookups. The worker preserves non-Unicode paths. Check with `python3 tools/contracts.py stdlib.process --stage 2`. `core/runtime/process_io.rv` selects stdin,
 stdout and stderr for merged diagnostics and two-way pipes. It also decides
 line framing, truncation, log rotation and exit handling. Keep blocking I/O on
 workers with one lock per child. For detached jobs, hold the directory

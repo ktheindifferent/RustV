@@ -110,10 +110,11 @@ def main():
         "desktop.open", "desktop.virtual", "desktop.resume_virtual", "desktop.next", "desktop.update", "desktop.snapshot",
     }
     assert set(functions["process"]["rustv"]) == {
-        "process.capture_command", "process.finish", "process.next_line", "process.pipe_read",
+        "process.capture_command", "process.executable", "process.finish", "process.next_line", "process.pipe_read",
         "process.pipe_wait", "process.pipe_write", "process.read_text", "process.run_inherited",
         "process.shell_text", "process.background_self", "process.start_program", "process.start_self", "process.pipe_self",
     }
+    assert not functions["process"]["other"]
     assert "process.CapturedOutput" not in {item["name"] for item in api}
     assert {"service.install", "service.install_on_login", "service.remove", "service.start",
             "service.status", "service.serve"} == set(functions["service"]["rustv"])

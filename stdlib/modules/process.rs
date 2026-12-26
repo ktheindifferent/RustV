@@ -18,6 +18,14 @@ fn error(e: impl std::fmt::Display) -> String {
 mod host {
     use super::*;
 
+    pub(super) fn rv_program_file() -> Result<Option<PathBuf>, String> {
+        match std::env::current_exe() {
+            Ok(file) => Ok(Some(file)),
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => Ok(None),
+            Err(e) => Err(error(e)),
+        }
+    }
+
     pub(super) fn rv_child_path(base: PathBuf, relative: String) -> PathBuf {
         base.join(relative)
     }
@@ -144,9 +152,8 @@ impl Drop for ChildOutput {
     }
 }
 pub type Invocation = std::sync::Arc<std::sync::Mutex<ChildOutput>>;
-fn current_program() -> Result<PathBuf, String> {
-    std::env::current_exe().map_err(error)
-}
+
+pub(crate) use rustv::rv_executable as current_program;
 
 fn native_paths(args: RvList<PathBuf>) -> rustv::RvList<PathBuf> {
     rustv::RvList::from_shared(args.into_shared())

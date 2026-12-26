@@ -37,7 +37,7 @@ mod host {
     }
 
     pub(super) fn rv_executable() -> Result<PathBuf, String> {
-        std::env::current_exe().map_err(|e| e.to_string())
+        crate::process::current_program()
     }
 
     pub(super) fn rv_parent(name: PathBuf) -> Option<PathBuf> {
