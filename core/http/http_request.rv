@@ -107,3 +107,40 @@ fn _frame_budget(int remaining, int received) -> result<option<int>> {
     if received > remaining { return err("response exceeds byte limit"); }
     ok(some(remaining - received))
 }
+
+// Bound idle storage separately from the number of active requests.
+// The shared client has no caller-supplied permit limit.
+fn _idle_capacity(option<int> capacity) -> int {
+    let some(limit) = capacity else { return 32; };
+    if limit > 256 { 256 } else { limit }
+}
+
+// Return the expired prefix and the matching slot after removing it.
+// Entries are ordered by return time. Try the most recent peer first.
+fn _idle_slot(int size, mut fn(int) -> int age, mut fn(int) -> bool matches)
+    -> (int,option<int>) {
+    let mut expired = 0;
+    while expired < size && age(expired) >= 90 { expired += 1; }
+    let mut end = size;
+    while end > expired {
+        end -= 1;
+        if matches(end) { return (expired,some(end-expired)); }
+    }
+    (expired,none())
+}
+
+// Make room for a newly returned socket, evicting the oldest first.
+fn _idle_evict(int size, int limit) -> option<int> {
+    if limit == 0 { return none(); }
+    if size < limit { return some(0); }
+    some(size-(limit-1))
+}
+
+// An idle peer with queued bytes, EOF or an error is never reused.
+// A missing probe means that no matching socket remains.
+fn _idle_probe(mut fn() -> option<bool> probe) -> bool {
+    while let some(quiet) = probe() {
+        if quiet { return true; }
+    }
+    false
+}

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Stream ownership for the RustV HTTP/1 client. Only return a socket to
 //! the pool after consuming exactly one complete, reusable response.
-use super::{rv__Wire as Wire, CLOSED, TIMEOUT, TOO_LARGE};
+use super::{policy, rv__Wire as Wire, CLOSED, TIMEOUT, TOO_LARGE};
 use crate::http_stream as codec;
 use rustls::pki_types::ServerName;
 use std::{
@@ -80,41 +80,42 @@ struct Idle {
 #[derive(Clone)]
 pub(super) struct Pool {
     idle: Arc<Mutex<VecDeque<Idle>>>,
-    limit: usize,
+    limit: u64,
 }
 
 impl Pool {
-    pub(super) fn new(limit: usize) -> Self {
+    pub(super) fn new(limit: Option<u64>) -> Self {
         Self {
             idle: Arc::default(),
-            limit: limit.min(256),
+            limit: policy::rv__idle_capacity(limit),
         }
     }
 
     pub(super) fn shared() -> Self {
         static POOL: OnceLock<Pool> = OnceLock::new();
-        POOL.get_or_init(|| Self::new(32)).clone()
+        POOL.get_or_init(|| Self::new(None)).clone()
     }
 
     fn take(&self, peer: &Peer) -> Option<Connection> {
         let mut idle = self.idle.lock().ok()?;
-        while idle
-            .front()
-            .is_some_and(|entry| entry.since.elapsed() >= Duration::from_secs(90))
-        {
-            idle.pop_front();
-        }
-        let slot = idle.iter().rposition(|entry| entry.peer == *peer)?;
-        Some(idle.remove(slot)?.socket)
+        let now = Instant::now();
+        let (expired, slot) = policy::rv__idle_slot(
+            idle.len() as u64,
+            |i| now.saturating_duration_since(idle[i as usize].since).as_secs(),
+            |i| idle[i as usize].peer == *peer,
+        );
+        idle.drain(..expired as usize);
+        Some(idle.remove(slot? as usize)?.socket)
     }
 
     fn put(&self, peer: Peer, socket: Connection) {
         let Ok(mut idle) = self.idle.lock() else {
             return;
         };
-        if idle.len() >= self.limit {
-            idle.pop_front();
-        }
+        let Some(remove) = policy::rv__idle_evict(idle.len() as u64, self.limit) else {
+            return;
+        };
+        idle.drain(..remove as usize);
         idle.push_back(Idle {
             peer,
             socket,
@@ -122,25 +123,20 @@ impl Pool {
         });
     }
 
-    // Never let leftover input, a close or a pending TLS alert on an
-    // idle connection become the response to a new request.
+    // Poll each candidate once outside the lock. Only Pending means
+    // there is no leftover input, close or error from the last request.
     async fn reuse(&self, peer: &Peer) -> Option<Connection> {
-        while let Some(mut socket) = self.take(peer) {
-            let clean = poll_fn(|cx| {
+        poll_fn(|cx| {
+            let mut candidate = None;
+            let quiet = policy::rv__idle_probe(|| {
+                candidate = self.take(peer);
+                let socket = candidate.as_mut()?;
                 let mut byte = [0];
                 let mut probe = ReadBuf::new(&mut byte);
-                Poll::Ready(
-                    std::pin::Pin::new(&mut socket)
-                        .poll_read(cx, &mut probe)
-                        .is_pending(),
-                )
-            })
-            .await;
-            if clean {
-                return Some(socket);
-            }
-        }
-        None
+                Some(std::pin::Pin::new(socket).poll_read(cx, &mut probe).is_pending())
+            });
+            Poll::Ready(if quiet { candidate } else { None })
+        }).await
     }
 }
 
@@ -272,5 +268,58 @@ impl Incoming {
             }
         }
         Ok(None)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::duplex;
+
+    #[test]
+    fn reuse_skips_readable_and_closed_sockets_without_mixing_peers() {
+        tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap().block_on(async {
+            timeout(Duration::from_secs(5), async {
+                let peer = Peer { host: "local".into(), tls: false, port: 80 };
+                let secure = Peer { tls: true, ..peer.clone() };
+                let pool = Pool::new(Some(5));
+                let (first, mut oldest) = duplex(8);
+                let (next, mut latest) = duplex(8);
+                let (other, mut protected) = duplex(8);
+                let (dirty, mut sender) = duplex(8);
+                let (closed, remote) = duplex(8);
+                pool.put(peer.clone(), Box::new(first));
+                pool.put(peer.clone(), Box::new(next));
+                pool.put(secure.clone(), Box::new(other));
+                pool.put(peer.clone(), Box::new(dirty));
+                pool.put(peer.clone(), Box::new(closed));
+                sender.write_all(b"stale").await.unwrap();
+                drop(remote);
+
+                pool.reuse(&peer).await.unwrap().write_all(b"a").await.unwrap();
+                assert_eq!(latest.read_u8().await.unwrap(), b'a');
+                assert_eq!(sender.read(&mut [0]).await.unwrap(), 0);
+                pool.reuse(&peer).await.unwrap().write_all(b"b").await.unwrap();
+                assert_eq!(oldest.read_u8().await.unwrap(), b'b');
+                assert!(pool.reuse(&peer).await.is_none());
+                pool.reuse(&secure).await.unwrap().write_all(b"c").await.unwrap();
+                assert_eq!(protected.read_u8().await.unwrap(), b'c');
+            }).await.unwrap()
+        });
+    }
+
+    #[test]
+    fn bounded_pool_drops_the_oldest_before_returning_a_socket() {
+        let peer = Peer { host: "local".into(), tls: false, port: 80 };
+        let mut other = peer.clone();
+        other.port = 81;
+        let pool = Pool::new(Some(1));
+        pool.put(peer.clone(), Box::new(duplex(8).0));
+        pool.put(other.clone(), Box::new(duplex(8).0));
+        assert!(pool.take(&peer).is_none());
+        assert!(pool.take(&other).is_some());
+        let disabled = Pool::new(Some(0));
+        disabled.put(peer.clone(), Box::new(duplex(8).0));
+        assert!(disabled.take(&peer).is_none());
     }
 }

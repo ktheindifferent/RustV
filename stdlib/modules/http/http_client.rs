@@ -27,7 +27,7 @@ pub fn rv_client(maximum_active: u64, timeout_ms: u64) -> TaskFuture<Result<Clie
         )? as usize;
         let timeout = Duration::from_millis(timeout_ms);
         Ok(Client {
-            transport: Pool::new(limit),
+            transport: Pool::new(Some(maximum_active)),
             slots: Arc::new(Semaphore::new(limit)),
             timeout,
         })

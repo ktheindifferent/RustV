@@ -157,3 +157,43 @@ fn test_client_pool_and_body_limits() -> result<unit> {
         ok(())
     })
 }
+
+fn test_idle_connection_policy() -> result<unit> {
+    trials(|n| {
+        let size = n%30;
+        let stale = draw(n,1)%(size+1);
+        let keep = draw(n,2)%(size+1);
+        let mut visited = list<int>();
+        let (expired,slot) = _idle_slot(size,|i| {
+            if i<stale { 90 } else { 89 }
+        },|i| {
+            push(visited,i);
+            i<keep
+        });
+        test.equal(expired,stale);
+        if keep>stale {
+            test.equal(slot,some(keep-stale-1));
+            test.equal(list_len(visited),size-keep+1);
+        } else {
+            test.expect(is_none(slot),"no usable peer");
+            test.equal(list_len(visited),size-stale);
+        }
+        for i in 0..list_len(visited) { test.equal(visited[i],size-i-1); }
+        test.equal(_idle_capacity(none()),32);
+        test.equal(_idle_capacity(some(size)),size);
+        test.equal(_idle_capacity(some(MAX_INT)),256);
+        test.equal(_idle_evict(size,0),none());
+        test.equal(_idle_evict(size,size+1),some(0));
+        test.equal(_idle_evict(MAX_INT,1),some(MAX_INT));
+        test.equal(_idle_evict(size+3,3),some(size+1));
+        let mut calls = 0;
+        let found = _idle_probe(|| {
+            calls += 1;
+            if calls>size { return none(); }
+            some(calls==keep)
+        });
+        test.equal(found,keep!=0);
+        test.equal(calls,if found { keep } else { size+1 });
+        ok(())
+    })
+}

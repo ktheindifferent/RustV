@@ -1870,6 +1870,13 @@ declares oversized frames without sending a large body.
 python3 tools/contracts.py stdlib.http_request stdlib.http_retry --stage 2 --seed 725642 --cases 512 --sdk-coverage
 ```
 
+The [client pool cases](../tests/contracts/stdlib/http_request.rv)
+check both sides of the 90-second expiry boundary and choose the newest
+matching socket. They check how many entries must be evicted, then
+simulate a series of failed probes before a clean socket or an empty
+pool. The [local peer](../tests/stages/http_client.py) counts requests
+on each connection to verify reuse.
+
 The [retry tests](../tests/contracts/stdlib/http_retry.rv) use fixed
 Unix day counts and generated clock readings. They check all three HTTP
 date formats, the retry parser's two-digit year window of 1970 through
