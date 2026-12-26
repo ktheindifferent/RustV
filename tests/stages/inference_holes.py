@@ -90,5 +90,13 @@ with TemporaryDirectory(prefix="RustV inference ") as tmp:
     capped = check("fn many(){ " + "".join(f"let v{i} = none();" for i in range(80)) + " }",
                    "option<_>")
     assert len(capped) == 64, capped
+    # A short declaration can request a type much larger than the
+    # diagnostic limit. Keep the annotation useful at the conflict.
+    aliases = "type T0 = int; " + "".join(
+        f"type T{i} = (T{i-1}, T{i-1}); " for i in range(1, 11))
+    check(aliases + "fn deep(T10 x) { let bad: text = x; }",
+          "tuple with 2 elements", "E0308")
+    check("fn item((list<option<bool>>, int) x) { let bad: (list<option<int>>, int) = x; }",
+          "expected `int`, found `bool`", "E0308")
     program(work, ROOT / "tests/programs/types/inference_holes.rv", "inferred types ok\n")
 print("Unsolved types, constraints from later uses, sorted callbacks and diverging expressions passed")

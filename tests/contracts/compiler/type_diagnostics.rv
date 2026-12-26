@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_compiler_type_spelling() -> result<unit> {
+    test.equal(type_spelling("result",["int","text"]),"result<int>");
+    test.equal(type_spelling("result",["int","E"]),"result<int, E>");
+    test.equal(type_spelling("fn",["unit"]),"fn() -> unit");
+    test.equal(type_spelling("fn",["int","bool","text"]),"fn(int, bool) -> text");
+    test.equal(type_spelling("tuple",["int"]),"(int,)");
+    test.equal(type_spelling("T",[]),"T");
+    test.equal(type_outline("fn",20),"fn(…) -> …");
+    test.equal(type_outline("tuple",200),"tuple with 200 elements");
+    test.equal(type_outline("Pair",2),"Pair<…>");
+    let items = [("",0),("?",0),("text",0),("option",1),("result",2),("tuple",2)];
+    let parts = [[0,0],[0,0],[0,0],[1,0],[3,2],[4,0]];
+    for budget in 0..9 {
+        let shown = display_type(5,budget,|i| i,|i| items[i],|id,k| parts[id][k]);
+        if budget < 6 { test.equal(shown,none()); }
+        else { test.equal(shown,some("(result<option<_>>, _)")); }
+    }
+    test.equal(display_type(1,192,|i| i,|i| ("Pair",2),|id,k| id),none());
+    test.equal(display_type(1,192,|i| i,|i| ("wide",MAX_INT),|id,k| id),none());
+    test.equal(display_type(3,2,|i| if i == 1 { 2 } else { i },
+        |i| items[i],|id,k| parts[id][k]),some("option<text>"));
+    let pairs = conflict_labels((3,4),(1,2),|i| if i == 4 { none() } else { some(int_text(i)) },
+        |i| "outline");
+    test.equal(pairs,("1","2"));
+    test.equal(conflict_labels((1,2),(3,4),|i| some(int_text(i)),|i| "x"),("1","2"));
+    test.equal(conflict_labels((1,2),(1,2),|i| none(),|i| type_outline("fn",i)),
+        ("fn(…) -> …","fn(…) -> …"));
+    ok(())
+}
+
+fn test_compiler_type_difference() -> result<unit> {
+    trials(|n| {
+        let levels = 2 + draw(n,0)%48;
+        let second = levels*2;
+        let left = levels;
+        let right = second + levels;
+        // Repeating the same child doubles the expanded size. Both
+        // branches must compare without expanding the aliases.
+        let index = |id| if id > second { id-second } else { id };
+        let dim = |id| if index(id) > 1 { 2 } else { 0 };
+        test.equal(type_difference(left,right,true,|id| id,
+            |a,b| (index(a) == index(b),false,dim(a),dim(b)), |id,slot| id-1), none());
+        test.equal(type_difference(left,right,false,|id| id,
+            |a,b| (a != 1,false,dim(a),dim(b)), |id,slot| id-1), some((1,second+1)));
+        test.equal(type_difference(left,right,true,|id| id,
+            |a,b| (true,a == 1,dim(a),dim(b)),|id,slot| id-1),some((1,second+1)));
+        test.equal(type_difference(left,right,false,|id| id,
+            |a,b| (true,false,1,2),|id,slot| 0),some((left,right)));
+        test.equal(type_difference(1,2,false,|id| id,
+            |a,b| (a == 1,false,2,2),|id,slot| id+slot+2),some((4,5)));
+        test.equal(type_difference(0,right,false,|id| id,
+            |a,b| (false,false,0,0),|id,slot| 0),none());
+        test.equal(type_difference(1,right,true,|id| if id == 1 { 0 } else { id },
+            |a,b| (true,false,0,0),|id,slot| 0),some((0,right)));
+        ok(())
+    })
+}

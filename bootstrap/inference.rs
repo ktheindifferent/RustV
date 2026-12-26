@@ -1133,6 +1133,75 @@ impl Graph {
         }
     }
 
+    // Read solved argument slots without copying the graph. A missing
+    // substitution table denotes an already substituted declaration.
+    #[cfg(rv_scanner)]
+    fn render(&self, links: Option<&[Id]>, id: Id) -> Option<String> {
+        super::scanner::rv_display_type(
+            id, 192,
+            |id| links.map_or(id, |links| root(links, id)),
+            |id| {
+                if let Some(parameter) = self.parameters.get(&id) {
+                    return (parameter.name.clone(), 0);
+                }
+                let term = self.terms.at(id);
+                let count = if view_index(term.name).is_some() { 0 } else { term.args.len() };
+                (term.name.into(), count as u64)
+            },
+            |id, index| self.terms.at(id).args[index as usize],
+        )
+    }
+
+    #[cfg(rv_scanner)]
+    fn outline(&self, links: Option<&[Id]>, id: Id) -> String {
+        let term = self.terms.at(links.map_or(id, |links| root(links, id)));
+        super::scanner::rv_type_outline(term.name.into(), term.args.len() as u64)
+    }
+
+    #[cfg(rv_scanner)]
+    fn describe(&self, links: &[Id], id: Id) -> String {
+        self.render(Some(links), id).unwrap_or_else(|| self.outline(Some(links), id))
+    }
+
+    #[cfg(rv_scanner)]
+    fn compare_types(&self, a: Id, b: Id, links: Option<&[Id]>) -> Option<(Id, Id)> {
+        super::scanner::rv_type_difference(
+            a, b, links.is_some(),
+            |id| links.map_or(id, |links| root(links, id)),
+            |a, b| {
+                let (left, right) = (self.terms.at(a), self.terms.at(b));
+                (left.name == right.name, left.name == "?",
+                 left.args.len() as u64, right.args.len() as u64)
+            },
+            |id, index| self.terms.at(id).args[index as usize],
+        )
+    }
+
+    #[cfg(rv_scanner)]
+    fn same_type(&self, links: &[Id], a: Id, b: Id) -> bool {
+        self.compare_types(a, b, Some(links)).is_none()
+    }
+
+    #[cfg(rv_scanner)]
+    fn mismatch_names(&self, links: &[Id], outer: (Id, Id), inner: (Id, Id)) -> (String, String) {
+        super::scanner::rv_conflict_labels(
+            outer, inner,
+            |id| self.render(Some(links), id),
+            |id| self.outline(Some(links), id),
+        )
+    }
+
+    #[cfg(rv_scanner)]
+    pub fn mismatch(&self, expected: Id, actual: Id) -> Option<(String, String)> {
+        let fields = self.compare_types(expected, actual, None)?;
+        Some(super::scanner::rv_conflict_labels(
+            (expected, actual), fields,
+            |id| self.render(None, id),
+            |id| self.outline(None, id),
+        ))
+    }
+
+    #[cfg(not(rv_scanner))]
     fn show(&self, links: &[Id], id: Id, budget: &mut usize) -> Option<String> {
         let id = root(links, id);
         *budget = budget.checked_sub(1)?;
@@ -1165,6 +1234,7 @@ impl Graph {
 
     // Limit expansion in messages, never the validity of the underlying
     // constraint. A short alias can expand to billions of tuple fields.
+    #[cfg(not(rv_scanner))]
     fn describe(&self, links: &[Id], id: Id) -> String {
         self.show(links, id, &mut 192).unwrap_or_else(|| {
             let term = &self.terms.at(root(links, id));
@@ -1178,6 +1248,7 @@ impl Graph {
 
     // A suggested edit must produce the requested type, including every
     // nested argument. Opaque leaves and unsolved variables are inconclusive.
+    #[cfg(not(rv_scanner))]
     fn same_type(&self, links: &[Id], a: Id, b: Id) -> bool {
         let mut pending = vec![(a, b)];
         let mut seen = HashSet::new();
@@ -1194,6 +1265,7 @@ impl Graph {
         true
     }
 
+    #[cfg(not(rv_scanner))]
     fn mismatch_names(&self, links: &[Id], outer: (Id, Id), inner: (Id, Id)) -> (String, String) {
         // For records preserve context if both sides fit. Otherwise print
         // the actual conflicting fields rather than two identical outlines.
@@ -1207,6 +1279,7 @@ impl Graph {
 
     // Compare two fully substituted declaration types. Host types remain
     // opaque. Ignore those leaves while checking the known structure.
+    #[cfg(not(rv_scanner))]
     pub fn mismatch(&self, expected: Id, actual: Id) -> Option<(String, String)> {
         let mut queue = vec![(expected, actual)];
         let mut seen = HashSet::new();
@@ -1321,6 +1394,9 @@ impl Graph {
             for (&pos, &id) in locals {
                 if id == UNKNOWN { continue; }
                 let Some(&offset) = starts.get(pos) else { continue };
+                #[cfg(rv_scanner)]
+                let Some(ty) = self.render(Some(&links), id) else { continue };
+                #[cfg(not(rv_scanner))]
                 let Some(ty) = self.show(&links, id, &mut 192) else { continue };
                 // Opaque leaves and unsolved placeholders are never type hints.
                 if !ty.split(|c: char| !c.is_alphanumeric() && c != '_').any(|part| part == "_") {

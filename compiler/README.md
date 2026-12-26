@@ -1,7 +1,7 @@
 # Compiler passes written in RustV
 
 Follow a program through [tokenization](scanner.rv), [syntax](syntax.rv),
-[type inference](inference.rv) and [instruction selection](instructions.rv).
+[type inference](inference.rv), [type diagnostics](type_diagnostics.rv) and [instruction selection](instructions.rv).
 [Calls](calls.rv), [callbacks](callbacks.rv), [cleanup](cleanup.rv) and
 [ABI handling](abi.rv) have dedicated passes. The [bootstrap driver](../bootstrap/README.md)
 builds and invokes these passes.

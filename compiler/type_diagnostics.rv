@@ -1,0 +1,95 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Display types for source diagnostics and local type hints. A view has
+// an internal item type that should never be printed as an argument.
+fn type_spelling(text name, list<text> args) -> text {
+    let n = list_len(args);
+    if n == 0 { return name; }
+    if name == "result" && n == 2 && args[1] == "text" {
+        return "result<" + args[0] + ">";
+    }
+    if name == "fn" {
+        return "fn(" + text_join(args[..n-1], ", ") + ") -> " + args[n-1];
+    }
+    if name == "tuple" {
+        let end = if n == 1 { ",)" } else { ")" };
+        return "(" + text_join(args,", ") + end;
+    }
+    name + "<" + text_join(args,", ") + ">"
+}
+
+enum TypePiece { Visit(int), Finish(text,int) }
+
+// Reserve a slot for each child before reading any of its siblings.
+// Even an alias with billions of expanded fields stays within the
+// diagnostic budget. Never use this budget to decide type equality.
+fn display_type(int value, int budget, fn(int) -> int resolve,
+                fn(int) -> (text,int) shape, fn(int,int) -> int part) -> option<text> {
+    if budget == 0 { return none(); }
+    let mut left = budget-1;
+    let mut pending = [TypePiece::Visit(value)];
+    let mut done = list<text>();
+    while let some(next) = list_pop(pending) {
+        match next {
+            TypePiece::Visit(item) {
+                let id = resolve(item);
+                if id == 0 { push(done,"_"); continue; }
+                let (name,count) = shape(id);
+                if name == "?" { push(done,"_"); continue; }
+                if count == 0 { push(done,name); continue; }
+                if count > left { return none(); }
+                left -= count;
+                push(pending,TypePiece::Finish(name,list_len(done)));
+                for i in 0..count { push(pending,TypePiece::Visit(part(id,count-1-i))); }
+            }
+            TypePiece::Finish(name,first) {
+                let term = type_spelling(name,done[first..]);
+                list_truncate(done,first);
+                push(done,term);
+            }
+        }
+    }
+    list_pop(done)
+}
+
+fn type_outline(text name, int count) -> text {
+    if name == "tuple" { return "tuple with " + int_text(count) + " elements"; }
+    if name == "fn" { return "fn(…) -> …"; }
+    name + "<…>"
+}
+
+// If either outer type is too large, report the two conflicting fields
+// together. An abbreviated container can hide the only difference.
+fn conflict_labels((int,int) outer, (int,int) inner,
+                   fn(int) -> option<text> full, fn(int) -> text outline) -> (text,text) {
+    if outer != inner {
+        if let some(a) = full(outer.0) && let some(b) = full(outer.1) {
+            return (a,b);
+        }
+    }
+    let left = if let some(a) = full(inner.0) { a } else { outline(inner.0) };
+    let right = if let some(b) = full(inner.1) { b } else { outline(inner.1) };
+    (left,right)
+}
+
+// An edit suggestion needs proof of agreement at every leaf. Ordinary
+// declaration checking ignores opaque host leaves. Keep the established
+// right-to-left order for the first conflicting field of a composite.
+fn type_difference(int expected, int actual, bool require_known,
+                   fn(int) -> int resolve, fn(int,int) -> (bool,bool,int,int) compare,
+                   fn(int,int) -> int part) -> option<(int,int)> {
+    let mut pending = [(expected,actual)];
+    let mut seen = set<(int,int)>();
+    while let some(pair) = list_pop(pending) {
+        let a = resolve(pair.0);
+        let b = resolve(pair.1);
+        if a == 0 || b == 0 {
+            if require_known { return some((a,b)); }
+            continue;
+        }
+        if (a == b && !require_known) || !set_insert(seen,(a,b)) { continue; }
+        let (same,variable,left,right) = compare(a,b);
+        if !same || left != right || (require_known && variable) { return some((a,b)); }
+        for i in 0..left { push(pending,(part(a,i),part(b,i))); }
+    }
+    none()
+}
