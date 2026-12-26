@@ -1181,81 +1181,103 @@ impl Parser {
         Ok(LoopBinding { position, end: self.words.pos, case, code: binding })
     }
 
+    // Keep the checked children in the active graph. A successful
+    // binding is visible only while reading the rest of the chain.
+    fn condition_term(
+        &mut self,
+        scope: &Scope,
+        success: &mut Option<Scope>,
+        binding: bool,
+        extend: bool,
+        minimum: u8,
+    ) -> Result<(String, BTreeSet<String>, bool)> {
+        let first = self.words.pos;
+        let current = success.as_ref().unwrap_or(scope);
+        let mut names = BTreeSet::new();
+        if !binding {
+            let mut guard = self.expression(current, minimum)?;
+            let extended = extend && self.at("||");
+            if extended {
+                guard = self.finish_expression(current, first, 0, guard)?;
+            }
+            let expected = self.declarations.typing.graph.atom("bool");
+            self.expect_expression(current, first, expected);
+            return Ok((guard, names, extended));
+        }
+        self.discard()?;
+        let case = self.pattern(&mut names, 0)?;
+        let choices = self.pattern_alternatives(case, &names, true)?;
+        let end = self.words.pos;
+        let whole = choices.len() == 1 && matches!(choices[0].shape(), Case::Any | Case::Bool(_));
+        let (value, input) = self.pattern_subject(current, if whole { 0 } else { minimum })?;
+        let test = format!("let {}", Self::binding_test(&choices, &names, value));
+        let inner = success.get_or_insert_with(|| scope.clone());
+        for name in &names {
+            inner.bindings.define(name.clone(), Binding::Immutable, 0);
+        }
+        for case in &choices { case.bind_types(self, inner, first, input); }
+        self.pattern_locals(first, end, inner);
+        Ok((test, names, false))
+    }
+
+    #[cfg(rv_scanner)]
+    pub(super) fn condition(&mut self, scope: &Scope) -> Result<(String, Option<Scope>)> {
+        let mut success = None;
+        let result = syntax::rv_binding_condition(
+            syntax::pattern_tokens(self.words.all.clone()),
+            self.words.pos as u64,
+            |pos, binding, extend, minimum| {
+                self.words.pos = pos as usize;
+                let (code, names, extended) = self
+                    .condition_term(scope, &mut success, binding, extend, minimum as u8)
+                    .map_err(|reason| (self.words.pos as u64, reason))?;
+                Ok(syntax::rv_ConditionTerm {
+                    p_next: self.words.pos as u64,
+                    p_code: code,
+                    p_names: syntax::RvList::new(names.into_iter().collect()),
+                    p_extended: extended,
+                })
+            },
+        );
+        Ok((self.pattern_result(result)?, success))
+    }
+
+    #[cfg(not(rv_scanner))]
     pub(super) fn condition(&mut self, scope: &Scope) -> Result<(String, Option<Scope>)> {
         let and = super::precedence("&&");
         let mut tests = Vec::new();
-        let mut success: Option<Scope> = None;
+        let mut success = None;
         let mut bound = BTreeSet::new();
         loop {
-            let current = success.as_ref().unwrap_or(scope);
-            let first = self.words.pos;
-            if self.at("let") {
-                self.discard()?;
-                let mut names = BTreeSet::new();
-                let case = self.pattern(&mut names, 0)?;
-                let choices = self.pattern_alternatives(case, &names, true)?;
-                let end = self.words.pos;
-                // A boolean or wildcard pattern can already match an entire
-                // logical expression, e.g. `if let false = ready && running`.
-                let minimum = if choices.len() == 1 && matches!(choices[0].shape(), Case::Any | Case::Bool(_)) {
-                    0
-                } else {
-                    and + 1
-                };
-                let (value, input) = self.pattern_subject(current, minimum)?;
-                tests.push(format!("let {}", Self::binding_test(&choices, &names, value)));
-                let inner = success.get_or_insert_with(|| scope.clone());
-                for name in names {
-                    if !bound.insert(name.clone()) {
-                        return Err(format!("duplicate binding {name}"));
-                    }
-                    inner.bindings.define(name, Binding::Immutable, 0);
-                }
-                for case in &choices { case.bind_types(self, inner, first, input); }
-                self.pattern_locals(first, end, inner);
-            } else {
-                let mut guard = self.expression(current, and)?;
-                if tests.is_empty() && self.at("||") {
-                    guard = self.finish_expression(current, first, 0, guard)?;
-                    if self.at("&&") {
-                        return Err("put || in parentheses when combining it with let".into());
-                    }
-                }
-                let expected = self.declarations.typing.graph.atom("bool");
-                self.expect_expression(current, first, expected);
-                tests.push(guard);
+            let binding = self.at("let");
+            let (test, names, extended) = self.condition_term(
+                scope, &mut success, binding, tests.is_empty() && !binding, and + u8::from(binding),
+            )?;
+            for name in names {
+                if !bound.insert(name.clone()) { return Err(format!("duplicate binding {name}")); }
             }
-            if self.at("||") {
+            tests.push(test);
+            if self.at("||") || extended && self.at("&&") {
                 return Err("put || in parentheses when combining it with let".into());
             }
             if !self.at("&&") { break; }
             self.discard()?;
         }
-        #[cfg(rv_scanner)]
-        {
-            let text = syntax::rv_binding_chain(
-                syntax::RvList::new(tests), syntax::RvList::new(bound.into_iter().collect()),
-            );
-            Ok((text, success))
+        if tests.len() == 1 {
+            return Ok((tests.pop().unwrap(), success));
         }
-        #[cfg(not(rv_scanner))]
-        {
-            if tests.len() == 1 {
-                return Ok((tests.pop().unwrap(), success));
-            }
-            // The SDK also targets Rust 2021. Nest tests and move all the
-            // successful bindings out together. The body and the failure path
-            // each appear once and return, ?, break and continue keep their scope.
-            let tuple = bound.iter().map(|name| format!("p_{name},")).collect::<String>();
-            let mut code = format!("let Option::Some(({tuple})) = (");
-            for test in &tests {
-                code.push_str(&format!("if {test} {{ "));
-            }
-            code.push_str(&format!("Option::Some(({tuple}))"));
-            code.push_str(&" } else { Option::None }".repeat(tests.len()));
-            code.push(')');
-            Ok((code, success))
+        // The SDK also targets Rust 2021. Nest tests and move all the
+        // successful bindings out together. The body and the failure path
+        // each appear once and return, ?, break and continue keep their scope.
+        let tuple = bound.iter().map(|name| format!("p_{name},")).collect::<String>();
+        let mut code = format!("let Option::Some(({tuple})) = (");
+        for test in &tests {
+            code.push_str(&format!("if {test} {{ "));
         }
+        code.push_str(&format!("Option::Some(({tuple}))"));
+        code.push_str(&" } else { Option::None }".repeat(tests.len()));
+        code.push(')');
+        Ok((code, success))
     }
 
     pub(super) fn let_pattern(

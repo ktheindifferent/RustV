@@ -108,6 +108,7 @@ pub(super) fn bit_assignment(words: &[String]) -> Option<(&'static str, usize)> 
 
 const PREFIX: u8 = 10;
 
+#[cfg(not(rv_scanner))]
 pub(super) fn precedence(token: &str) -> u8 {
     match super::ir::Instruction::decode(token) {
         Some((op, false)) => operator_level(op),

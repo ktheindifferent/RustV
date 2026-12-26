@@ -94,3 +94,41 @@ fn test_binding_chains() -> result<unit> {
         ok(())
     })
 }
+
+fn test_condition_sequence() -> result<unit> {
+    trials(|n| {
+        let key = f"z{n}";
+        let tokens = ["if","let","a","&&","ready","&&","let","b","{"];
+        let mut visited = list<int>();
+        let chain = binding_condition(tokens,1,|at,binding,extend,minimum| {
+            push(visited,at);
+            test.expect(!extend,"only an initial guard can extend");
+            test.equal(binding,at!=4);
+            test.equal(minimum,if binding { 3 } else { 2 });
+            if !binding { return ok(ConditionTerm(5,"ready",[],false)); }
+            let name = if at==1 { key } else { "a" };
+            ok(ConditionTerm(at+2,"let "+name,[name],false))
+        });
+        test.equal(visited,[1,4,6]);
+        test.equal(chain,ok((8,binding_chain(["let "+key,"ready","let a"],["a",key]))));
+        let simple = binding_condition(["a","||","b","{"],0,|at,binding,extend,level| {
+            test.expect(extend && !binding && level==2,"initial disjunction");
+            ok(ConditionTerm(3,"a || b",[],true))
+        });
+        test.equal(simple,ok((3,"a || b")));
+        let reason = "put || in parentheses when combining it with let";
+        test.equal(binding_condition(["let","a","||","c"],0,|at,b,e,l| ok(ConditionTerm(2,"a",[],false))),
+            err((2,reason)));
+        test.equal(binding_condition(["a","||","b","&&","let"],0,|at,b,e,l| ok(ConditionTerm(3,"a",[],true))),
+            err((3,reason)));
+        test.equal(binding_condition(tokens,1,|at,b,e,l| {
+            if !b { return ok(ConditionTerm(5,"guard",[],false)); }
+            ok(ConditionTerm(at+2,"let "+key,[key],false))
+        }),err((8,f"duplicate binding {key}")));
+        test.equal(binding_condition(["ready","&&"],0,|at,b,e,l| {
+            if at==0 { return ok(ConditionTerm(1,"ready",[],false)); }
+            err((at,"unexpected end of file"))
+        }),err((2,"unexpected end of file")));
+        ok(())
+    })
+}

@@ -77,3 +77,39 @@ fn binding_chain(list<text> tests, list<text> names) -> text {
     for _ in tests { text_append(code," } else { Option::None }"); }
     code+")"
 }
+
+// The expression reader retains the type graph, scopes and checked
+// pattern nodes. A leading disjunction can extend the first guard only.
+struct ConditionTerm(int next, text code, list<text> names, bool extended);
+
+// Read each term once, in evaluation order. A let subject normally stops
+// before && so the next term can see its bindings. A single boolean or
+// wildcard pattern may instead take an entire logical expression.
+fn binding_condition(list<text> tokens, int start,
+                     mut fn(int,bool,bool,int) -> result<ConditionTerm,(int,text)> read)
+    -> result<(int,text),(int,text)> {
+    let level = binary_operator(Opcode::And);
+    let mut tests = list<text>();
+    let mut bound = map<text,bool>();
+    let mut pos = start;
+    loop {
+        let binding = type_token(tokens,pos) == "let";
+        let initial = list_len(tests) == 0;
+        let minimum = level + int_from_flag(binding);
+        let item = read(pos,binding,initial && !binding,minimum)?;
+        pos = item.next;
+        let op = type_token(tokens,pos);
+        if initial && op != "&&" && op != "||" { return ok((pos,item.code)); }
+        for name in item.names {
+            if map_contains(bound,name) { return err((pos,f"duplicate binding {name}")); }
+            put(bound,name,true);
+        }
+        if op == "||" || item.extended && op == "&&" {
+            return err((pos,"put || in parentheses when combining it with let"));
+        }
+        push(tests,item.code);
+        if op != "&&" { break; }
+        pos += 1;
+    }
+    ok((pos,binding_chain(tests,map_keys(bound))))
+}
