@@ -1334,8 +1334,12 @@ validates the reference lists and recomputes the intersection with
 each case’s trial hits when reading a saved report. Simple
 `bytes.len` arguments can be lowered to direct reads in `bootstrap/reads.rs`.
 Keep a call on a fresh buffer expression to exercise the SDK wrapper.
-Child process hits also stay out of parent traces. The model tests
-compare PNG and PPM samples in the parent as well as checking child exits.
+Child process hits also stay out of parent traces. In
+`tests/contracts/lantern/models.rv`, reload the replacement GLB and PNG
+in the parent and check their texture bytes after a child rejects a
+damaged file. Keep both loads inside the trial so Test Lab can verify
+the two loaders. Run `python3 tools/contracts.py lantern --stage 2 --cases 96 --seed 1294137 --sdk-coverage --timeout 1200 --report build/contracts/lantern-review.json`
+then `build/contracts/test-lab --verify-checks lantern build/contracts/lantern-review.json`.
 Run `python3 tools/contracts.py stdlib.bytes compiler.types compiler.literals lantern.models --measure-stdlib`.
 
 Run `python3 tools/contracts.py stdlib.elf --stage 2 --cases 512 --seed 192389 --sdk-coverage --timeout 1200`.

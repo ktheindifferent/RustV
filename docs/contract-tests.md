@@ -3171,7 +3171,14 @@ own triangle, palettes, PNG and PPM files in temporary storage. The PPM
 test writes the same generated image in plain and binary formats and
 compares dimensions, channel order and opaque alpha at every pixel.
 Invalid pixel and vertex access must stop a child process with the expected
-diagnostic. The JSON `lantern_exports` count comes from the core module.
+diagnostic. The asset guard test also truncates a generated GLB or changes
+one bit of a PNG signature. After the child rejects the file, the parent
+writes valid files at the same paths, loads both and checks every color
+channel of the embedded and standalone textures.
+
+Run `python3 tools/contracts.py lantern --stage 2 --cases 96 --seed 1294137 --sdk-coverage --timeout 1200 --report build/contracts/lantern-review.json`
+to measure every Lantern suite. Use `build/contracts/test-lab --verify-checks lantern build/contracts/lantern-review.json`
+to match the 127 functions against named checks. The JSON `lantern_exports` count comes from the core module.
 With measurement enabled, `lantern` reports its executed functions and
 missing names. These tests require no window or downloaded assets.
 The optional engine bindings under `native/lantern` are separate.

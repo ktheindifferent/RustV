@@ -161,7 +161,32 @@ fn test_lantern_asset_guards() -> result<unit> {
         asset_guard(op, file, first, message)?;
         asset_guard(op, file, MAX_INT, message)?;
     }
+    let png = path_text(fs.join(temp.path, "check.png"))?;
     trials(|n| {
+        let model = triangle_asset(n)?;
+        let colors = sample_bytes(n,12)[8..12];
+        let encoded = art.texture_encode_png(image_rgba(1,1,colors)?);
+        // Reuse the failed path for a complete asset. Child failures
+        // cover the infallible boundary. Parent loads must see the new
+        // bytes and contribute their own measured trial hits.
+        if n%2==0 {
+            let cut = draw(n,1)%bytes.len(model);
+            write_bytes(file,model[..cut]);
+            asset_guard("glb",file,0,"invalid GLB v2 header")?;
+        } else {
+            let mut broken = encoded;
+            broken[draw(n,1)%8] ^= 1<<(draw(n,2)%8);
+            write_bytes(png,broken);
+            asset_guard("png",png,0,"invalid PNG signature")?;
+        }
+        write_bytes(file,model);
+        write_bytes(png,encoded);
+        let asset = art.model_load_glb(file);
+        let texture = art.model_base_texture(asset,0,0);
+        let restored = art.texture_load_png(png);
+        if image_bytes(texture)!=colors || image_bytes(restored)!=colors {
+            return err("stale asset after replacing a rejected file");
+        }
         let (op, first, message) = limits[draw(n, 0) % list_len(limits)];
         asset_guard(op, file, if n < first { first } else { n }, message)
     })
