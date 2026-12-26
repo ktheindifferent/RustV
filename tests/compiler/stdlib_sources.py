@@ -154,14 +154,16 @@ def main():
     assert functions["system"]["rustv"] == ["system.clipboard_text", "system.copy_text", "system.notify"]
     assert not functions["system"]["other"]
     assert not functions["storage"]["other"]
-    assert "storage.keys" in functions["storage"]["rustv"]
+    assert set(functions["storage"]["rustv"]) == {
+        "storage.persistent", "storage.load", "storage.save", "storage.remove", "storage.keys",
+        "storage.best", "storage.load_versioned", "storage.save_versioned", "storage.replace_versioned",
+    }
     root = docs_api.ROOT / "core"
     assert dict(contract_coverage.sdk_symbols(root / "json/json_value.rv"))["keys"] == "keys"
     assert dict(contract_coverage.sdk_symbols(root / "runtime/storage_list.rv"))["keys"] == "__rv_local_9_slot_list_keys"
     names = [match[2] for match, _ in docs_api.rustv_headers(
         "// Example\nmodule local_ops;\nfn hidden() {}\npub fn visible() {}")]
     assert names == ["visible"]
-    assert len(functions["storage"]["rustv"]) == 8
     assert not any(item["name"] == "storage.Save" for item in api)
     assert {"fs.watch_paths", "fs.application_dir", "fs.checked_join", "fs.child_directories",
             "fs.directory", "fs.link_kind", "fs.permissions", "fs.sibling"} <= set(functions["fs"]["rustv"])
