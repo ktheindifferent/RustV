@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use std bytes;
 use std encoding;
 use std json;
 use std math;
@@ -28,6 +29,7 @@ fn test_json_surrogate_chunks() -> result<unit> {
         test.equal(json.encode(value), literal);
         test.equal(text.byte_len(json.encode(value)), 6);
         test.equal(json.parse_bytes(encoding.bytes(literal))?, value);
+        test.equal(json.text(json.parse(literal)?), some(scalar));
         let cut = 1 + n % 13;
         let chunk = json.feed(json.buffer(), encoding.bytes(escaped[..cut]))?;
         test.equal((json.offset(chunk), json.buffered(chunk)), (0, cut));
@@ -104,6 +106,7 @@ fn test_json_numeric_extremes() -> result<unit> {
         let digits = int_text(n);
         let node = json.parse(digits)?;
         test.equal(json.int(node), some(n));
+        test.equal(json.int(json.parse_bytes(encoding.bytes(digits))?), some(n));
         test.equal(json.is_i64(node), n < 0x8000000000000000);
         test.equal(json.encode(node), digits);
         test.equal(json.real(node), some(math.real(n)));
@@ -208,6 +211,54 @@ fn test_json_borrowed_and_owned_reads() -> result<unit> {
             test.equal(json.pointer(local, path), json.pointer(json.parse(raw)?, path));
             test.equal(local, json.parse(raw)?);
         }
+        ok(())
+    })
+}
+
+// Reading a record drops its consumed prefix on the next nonempty feed.
+// Check absolute offsets, retries with a different type and diagnostics
+// even when the cut splits a multibyte character in the unread suffix.
+fn test_json_retry_positions() -> result<unit> {
+    trials(|n| {
+        let first = " \t" + json.encode_record(n)?;
+        let label = sample_text(n) + "🌱";
+        let second = " \r\n" + json.encode_record(label)?;
+        let prefix = text.byte_len(first);
+        let total = prefix + text.byte_len(second);
+        let start = total + 3;
+        let bad = match n%6 {
+            0 { hex"22eda08022" } // A surrogate in UTF-8.
+            1 { b"\"\\uD800\"" }
+            2 { b"1e+" }
+            3 { b"[null,]" }
+            4 { hex"22f09f8c" }
+            _ { b"{\"key\":" }
+        };
+        let raw = bytes.concat(encoding.bytes(first + second + " \n\t"),bad);
+        let cut = prefix + 1 + draw(n,0) % (bytes.len(raw)-prefix);
+        let base = json.feed(json.buffer(),raw[..cut])?;
+        let some((value,rest)) = json.next_record::<int>(base)? else { return err("first record"); };
+        test.equal((value,json.offset(rest),json.buffered(rest)),(n,prefix,cut-prefix));
+        let joined = json.feed(json.feed(rest,b"")?,raw[cut..])?;
+        test.equal((json.offset(rest),json.buffered(rest)),(prefix,cut-prefix));
+        test.equal((json.offset(joined),json.buffered(joined)),(prefix,bytes.len(raw)-prefix));
+        let err(why) = json.next_record::<bool>(joined) else { return err("wrong record type"); };
+        let at = prefix + 3;
+        test.expect(text.starts_with(why,f"record 2 at byte {at}: "),"wrong typed byte offset");
+        let some((item,tail)) = json.next(joined)? else { return err("retry as value"); };
+        let some((copy,typed)) = json.next_record::<text>(joined)? else { return err("retry as text"); };
+        test.equal((json.text(item),copy),(some(label),label));
+        test.equal(json.text(json.value(copy)?),some(label));
+        test.equal((json.offset(tail),json.offset(typed),json.buffered(tail)),
+                   (total,total,bytes.len(raw)-total));
+        let done = json.finish(json.finish(tail));
+        let err(issue) = json.next(done) else { return err("malformed third record"); };
+        test.expect(text.starts_with(issue,f"record 3 at byte {start}: "),"wrong byte after compaction");
+        let err(again) = json.next(json.finish(typed)) else { return err("typed cursor missed error"); };
+        test.equal(again,issue);
+        test.equal((json.offset(done),json.buffered(done)),(total,bytes.len(raw)-total));
+        test.expect(is_err(json.feed(done,b"")) && is_err(json.feed(done,b"x")),"sealed feed");
+        test.equal((json.offset(base),json.buffered(base)),(0,cut));
         ok(())
     })
 }

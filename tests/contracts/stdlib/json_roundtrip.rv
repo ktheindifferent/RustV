@@ -181,9 +181,14 @@ fn test_json_single_precision() -> result<unit> {
         let sign = if n % 3 == 0 { "-" } else { "" };
         let raw = sign + digits + scale + int_text(exponent);
         let parsed = json.decode::<f32>(raw);
+        let from_bytes = json.decode_bytes::<f32>(encoding.bytes(raw));
         if let some(expected) = text.parse_f32(raw) {
-            if math.bits(parsed?) != math.bits(expected) { return err("direct rounding for " + raw); }
-        } else if is_ok(parsed) { return err("accepted overflow for " + raw); }
+            test.equal(math.bits(parsed?), math.bits(expected));
+            test.equal(math.bits(from_bytes?), math.bits(expected));
+        } else {
+            let err(issue) = parsed else { return err("accepted overflow for " + raw); };
+            test.equal(from_bytes, err(issue));
+        }
         let tree = json.parse(raw)?;
         // Keep a decimal exponent distinct from a literal integer, even
         // for 0e0. Check both neighboring entries through JSON pointers.
@@ -285,6 +290,59 @@ fn test_json_snapshot_positions() -> result<unit> {
         test.expect(text.ends_with(wanted,place) && text.ends_with(issue,place),"snapshot error location");
         test.expect(is_some(text.find(issue,category)) && is_some(text.find(wanted,category)),
                     "snapshot error category");
+        ok(())
+    })
+}
+
+// Round an integer magnitude by keeping the top 24 bits and tracking
+// the discarded bits. Adding the rounded fraction to the exponent
+// carries into the next power of two when every retained bit is one.
+fn json_integer_bits(int magnitude) -> int {
+    if magnitude == 0 { return 0; }
+    let mut top = magnitude;
+    let mut exp = 150;
+    let mut half = false;
+    let mut lower = false;
+    while top >= 0x1000000 {
+        lower = lower || half;
+        half = (top & 1) == 1;
+        top >>= 1;
+        exp += 1;
+    }
+    while top < 0x800000 {
+        top <<= 1;
+        exp -= 1;
+    }
+    let up = half && (lower || (top & 1) == 1);
+    (exp << 23) + (top - 0x800000) + if up { 1 } else { 0 }
+}
+
+fn test_json_integer_widths() -> result<unit> {
+    trials(|n| {
+        // Include both ends of the supported domain and numbers that
+        // would become exact half-way cases if first rounded to f64.
+        let scale = 54 + n%10;
+        let near = (1 << scale) + (1 << (scale-24)) + draw(n,0)%3 - 1;
+        for magnitude in [n,n >> (draw(n,1)%64),near] {
+            let bits = json_integer_bits(magnitude);
+            for negative in [false,true] {
+                if negative && (magnitude == 0 || magnitude > 1 << 63) { continue; }
+                let sign = if negative { "-" } else { "" };
+                let expected = if negative { bits | 0x80000000 } else { bits };
+                let raw = sign + int_text(magnitude);
+                let tree = json.parse(raw)?;
+                test.equal(math.bits(json.decode::<f32>(raw)?),expected);
+                test.equal(math.bits(json.decode_bytes::<f32>(encoding.bytes(raw))?),expected);
+                test.equal(math.bits(json.from_value::<f32>(tree)?),expected);
+                let pair = json.parse("[" + raw + ",false]")?;
+                test.equal(math.bits(json.decode_at::<f32>(pair,"/0")?),expected);
+                test.expect(is_err(json.decode_at::<f32>(pair,"/1")),"read flag as number");
+                let stream = json.stream(" " + raw + " true");
+                let some((item,tail)) = json.next_record::<f32>(stream)? else { return err("integer record"); };
+                test.equal((math.bits(item),json.offset(tail),json.buffered(tail)),
+                    (expected,1 + text.byte_len(raw),5));
+            }
+        }
         ok(())
     })
 }

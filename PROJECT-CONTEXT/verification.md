@@ -405,6 +405,14 @@ integer and exponent pair and reject the next array index. Check that
 Compare both stream cursors with the byte length, including when a
 generated exponent would overflow and the input must stay untouched.
 
+Run `python3 tools/contracts.py stdlib.json stdlib.json_limits stdlib.json_roundtrip stdlib.structured_text stdlib.state_files --stage 2 --cases 256 --seed 1258137 --sdk-coverage --timeout 1200`
+for all 24 reviewed JSON checks. In `test_json_integer_widths`, compute
+the binary32 bits from the integer using shifts and the discarded bits.
+Converting through binary64 first can round a neighbor to the midpoint.
+In `test_json_retry_positions`, include the consumed first record when
+predicting offsets after compaction. Retry the second record as both a
+value and text, then compare the third record's error after sealing.
+
 Run `python3 tools/contracts.py stdlib.json_limits stdlib.json --stage 2 --cases 1536 --seed 18446744073709551615 --measure-stdlib`.
 Use both locals and freshly parsed arguments in the JSON limit tests.
 `compiler/reads.rv` can replace reads on locals with borrowed access, so

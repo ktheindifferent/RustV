@@ -823,6 +823,21 @@ removal and edits at the 127-container limit. Reads on local variables
 must agree with reads on newly parsed values. Run
 `python3 tools/contracts.py stdlib.json_limits stdlib.json --stage 2 --cases 1536`.
 
+To check all 45 public JSON functions, save a report and ask Test Lab
+to verify the calls made by each reviewed test. Choose a new filename
+for each run.
+
+```sh
+python3 tools/contracts.py stdlib.json stdlib.json_limits stdlib.json_roundtrip \
+    stdlib.structured_text stdlib.state_files --stage 2 --seed 1258137 \
+    --cases 256 --sdk-coverage --timeout 1200 --report build/contracts/json-review.json
+build/contracts/test-lab --verify-checks stdlib.json build/contracts/json-review.json
+```
+
+`test_json_retry_positions` consumes one record, splits the unread bytes
+and retries a failed typed read. Both successful paths must agree on the
+next byte and report the same absolute position for a malformed record.
+
 The [command tests](../tests/contracts/stdlib/cli.rv) compare both version
 flags with the expected display name, message, stream and exit status.
 They also mix attached values, separate values, empty tags and switches
@@ -1199,6 +1214,11 @@ already in a `json.Value` rounds from the stored `f64`. We test both
 paths because they can give different answers. The same [short
 program](../tests/programs/formats/json_numbers.rv) runs on the native compiler, compiled
 WebAssembly and playground targets in `tests/sdk/language_programs.py`.
+
+`test_json_integer_widths` checks integer inputs near a binary32 rounding
+midpoint, including the adjacent integers on each side. It predicts the
+result bits with integer arithmetic, then compares the text, byte, tree,
+pointer and stream readers. The stream must leave the next token intact.
 
 ## Check Parquet pages
 
