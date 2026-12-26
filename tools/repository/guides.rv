@@ -2,6 +2,7 @@
 // Work from the Git index so build products, ignored files and the
 // internals of independently maintained submodules are outside this walk.
 use std text;
+use std url;
 
 // A gitlink counts as an entry in its parent's directory. Each project
 // checks its own tree, including documentation-only folders.
@@ -36,4 +37,56 @@ fn unlisted_modules(list<text> files, text reference) -> list<text> {
         if list_len(text_split(reference, link)) != 2 { push(gaps, file); }
     }
     gaps
+}
+
+// Collect the inline links, image sources and HTML links used by repository
+// guides. Fenced examples can show paths in the reader's future project.
+fn guide_links(text source) -> list<text> {
+    let mut links = list<text>();
+    let mut fence = "";
+    for row in text.lines(source) {
+        let line = text.trim(row);
+        if fence != "" {
+            if line == fence { fence = ""; }
+            continue;
+        }
+        if text.starts_with(line, "```") { fence = "```"; continue; }
+        if text.starts_with(line, "~~~") { fence = "~~~"; continue; }
+        for marker in ["](", "src=\"", "href=\""] {
+            let end = if marker == "](" { ")" } else { "\"" };
+            let parts = text_split(line,marker);
+            for i in 1..list_len(parts) {
+                let fields = text_split(parts[i],end);
+                if list_len(fields)<2 { continue; }
+                let target = text.trim(fields[0]);
+                if text.starts_with(target,"https://") || text.starts_with(target,"http://") ||
+                   text.starts_with(target,"mailto:") { continue; }
+                let file = text_split(text_split(target,"#")[0],"?")[0];
+                if file != "" { push(links,file); }
+            }
+        }
+    }
+    links
+}
+
+// Resolve only against Git names. A link to a directory is valid when it
+// has a guide. Gitlinks are entries themselves. Never read the target.
+fn tracked_link(text guide, text link, set<text> inventory) -> bool {
+    if link == "" || text.starts_with(link,"/") { return false; }
+    let mut parts = text_split(guide,"/");
+    list_pop(parts);
+    for raw in text_split(link,"/") {
+        let ok(part) = url.decode_segment(raw) else { return false; };
+        if text_contains(part,"/") || text_contains(part,"\\") || text_contains(part,"\0") {
+            return false;
+        }
+        if part == "" || part == "." { continue; }
+        if part == ".." {
+            if list_len(parts)==0 { return false; }
+            list_pop(parts);
+        } else { push(parts,part); }
+    }
+    let name = text_join(parts,"/");
+    if name=="" { return set_contains(inventory,"README.md"); }
+    set_contains(inventory,name) || set_contains(inventory,name+"/README.md")
 }

@@ -57,3 +57,23 @@ fn test_method_comments() -> result<unit> {
     ]);
     ok(())
 }
+
+// Resolve README links using the tracked tree, including encoded paths,
+// directory links, submodules and paths in a parent directory.
+fn test_guide_links() {
+    let files = set_from(["README.md","docs/README.md","core/ui/README.md",
+        "docs/logo red.png","stdlib/lantern","docs/notes.md","docs/ɸ.rv"]);
+    let page = "[root](../) ![logo](logo%20red.png) [code](%C9%B8.rv#example)\n" +
+        "<a href=\"../stdlib/lantern\"><img src=\"logo%20red.png\"></a>\n" +
+        "[page](notes.md?plain=1#next) [guide](../core/ui/) [here](#topic)\n" +
+        "```md\n[example](made-up.rv)\n```\n[site](https://example.org/)";
+    let links = guide_links(page);
+    test.expect(list_len(links) == 7,"count local links including both uses of the image");
+    for target in links {
+        test.expect(tracked_link("docs/README.md",target,files),"tracked path "+target);
+    }
+    for target in ["missing.md","../../README.md","/README.md","%2e%2e/../README.md",
+                   "%2FREADME.md","logo%2.png","notes.md%00","..\\README.md","../stdlib/lantern/file.rv"] {
+        test.expect(!tracked_link("docs/README.md",target,files),"untracked path "+target);
+    }
+}

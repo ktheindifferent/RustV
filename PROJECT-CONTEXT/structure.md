@@ -2,6 +2,8 @@
 
 Use the [verification guide](verification.md) to choose a check and the [tests index](../tests/README.md) to locate its inputs.
 
+The [project chooser](../README.md#what-can-i-build) links programmer tasks to working examples, modules and the relevant SDK. Keep the development label separate from the released installer and playground while they differ. The RustV layout check resolves local README links against the index. Keep Markdown destinations on a single line and put sample paths in fenced blocks. Use the manual builder for documentation anchors. After moving an example run `python3 tests/sdk/release_consistency.py` and `make check-layout`.
+
 ## Find a starting point
 
 | Change | Source | First check |

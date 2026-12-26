@@ -1,19 +1,30 @@
 # RustV
 
-RustV is an experimental async-first programming language with a first-party core library. The compiler builds native executables from one or more `.rv` files. Every function can suspend. A plain call waits for its result, and `spawn` starts a child task that the enclosing function joins on normal return.
+Build a native app, run a web service or draw a game in the browser with RustV. The language is async by default. An ordinary call waits for its result. Use `spawn` to start work that the enclosing function joins on normal return.
 
-[RustV 0.0.9](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.9) is available for Linux, macOS and Windows on x86-64 and ARM64. [Install the SDK](#install-rustv-with-one-command), [try the playground](https://ktheindifferent.github.io/RustV/) or [read the changelog](CHANGELOG.md). RustV’s compiler and original SDK code are [GPL-3.0-only](LICENSE). Bundled third-party components retain their own licenses.
+**[Install 0.0.9](#install-rustv-with-one-command)** · **[Try the playground](https://ktheindifferent.github.io/RustV/)** · **[Find a module](docs/api/README.md)** · **[Run an example](examples/README.md)**
 
-## New in 0.0.9
+[The 0.0.9 release](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.9) runs on Linux, macOS and Windows on x86-64 and ARM64. This checkout is **0.1.0-dev**. The projects below use the libraries on `main`. [Build the development SDK](#build-and-run) for the latest APIs or see the [changelog](CHANGELOG.md) for version details.
 
-- Update the SDK and rebuild your applications to pick up dependency security fixes and the hardened Unix installer.
-- Portable SDK builds use Rust and Cargo 1.100.1.
+<a href="docs/lantern.md#bank-a-pearl-through-the-reefs"><img src="docs/assets/tide-pool.png" width="32%" alt="Tide Pool, a game about bank shots through coral"></a>
+<a href="docs/lantern.md#edit-a-chart-in-tern-atlas"><img src="docs/assets/tern-atlas.png" width="32%" alt="Tern Atlas island map editor and tile palette"></a>
+<a href="docs/text-models.md#try-a-trained-model"><img src="docs/assets/flag-lab.png" width="32%" alt="Flag Lab displaying model predictions"></a>
 
-## Highlights from 0.0.8
+## What can I build?
 
-- Update the SDK and rebuild your applications to pick up [security fixes](CHANGELOG.md#security) in identifier generation and QR decoding.
-- [Convert native projects](docs/native-projects.md#import-and-verify) with up to four workers by default. [Reuse compiled dependencies](docs/native-projects.md#reuse-compiled-dependencies) across clean builds with `rustv1 project prepare` and `rustv1 project build --pack`.
-- The compiler preserves the type of borrowed text entries during bootstrap. Native projects retain source locations on macOS, and Zig builds use the target archive indexer.
+| Project | Start here | Explore the library |
+| --- | --- | --- |
+| A game with sprites and sound | [Play Reef Roll](docs/lantern.md#play-reef-roll), then [record a replay](docs/lantern.md#record-and-replay-a-game) | [Lantern](docs/api/lantern.md), [physics](docs/api/physics.md), [pathfinding](docs/api/navigation.md), [audio](docs/api/audio.md) |
+| A point-and-click desktop app | [Edit a map in Tern Atlas](docs/lantern.md#edit-a-chart-in-tern-atlas) or [browse a table in Signal Desk](examples/lantern/signal_desk.rv) | [UI](docs/api/ui.md), [forms](docs/api/forms.md), [data grids](docs/api/datagrid.md) |
+| A dashboard or HTTP service | [Upload a CSV, plot a chart and stream new readings](docs/web-forms.md) | [HTTP](docs/api/http.md), [web apps](docs/api/webapp.md), [HTML](docs/api/html.md), [JSON](docs/api/json.md) |
+| A database-backed application | [Choose a connection and bind a query](docs/databases.md) | [SQLite](docs/api/sqlite.md), [PostgreSQL](docs/api/postgres.md), [MySQL](docs/api/mysql.md), [SQL Server adapters](docs/api/mssql.md) |
+| A model you can train and run locally | [Recognize drawings](docs/learning.md) or [predict the next flag](docs/text-models.md) | [Tensors](docs/api/tensor.md), [autodiff](docs/api/autodiff.md), [transformers](docs/api/transformer.md), [SafeTensors](docs/api/safetensors.md) |
+| Firmware or an operating system | [Boot a freestanding program in QEMU](docs/kernels.md) | [UEFI](docs/api/uefi.md), [memory and devices](docs/api/native.md), [disk images](docs/api/disk.md) |
+| A sensor node or control panel | [Read a Modbus station](docs/boards.md#read-a-register-station) and [log climate data](examples/iot/climate_log.rv) | [Arduino](docs/api/arduino.md), [sensors](docs/api/sensors.md), [MQTT](docs/api/mqtt.md), [Modbus](docs/api/modbus.md) |
+
+Use [`rustv env`](docs/toolchain.md#configure-project-settings) for local settings. The [built-in MCP server](docs/toolchain.md#connect-a-local-assistant) can look up syntax, APIs and missing configuration names while keeping secret values out of its replies. [Test Lab](docs/contract-tests.md#use-test-lab) shows which functions ran, what safety checks cover them and how to replay a failure.
+
+The [core library](core/README.md) contains RustV implementations. The [SDK directory](stdlib/README.md) connects those modules to runtimes, system libraries and the separate [LanternEngine](https://github.com/ktheindifferent/LanternEngine) and [RustV-SDL](https://github.com/ktheindifferent/RustV-SDL) projects. The migration still has native code and dependencies. RustV’s compiler and original SDK code are [GPL-3.0-only](LICENSE). Bundled components retain their own licenses.
 
 ## Try RustV
 
@@ -234,7 +245,7 @@ From the checkout, run the examples directly after `make compiler`. With the por
 
 ### Explore the 0.1.0 development SDK
 
-These applications use the compiler and libraries on `main`. Build them from the checkout. For the two graphical examples, use the [Lantern SDK](docs/lantern.md) with its window and drawing support.
+These applications use the compiler and libraries on `main`. Build them from the checkout. For windowed games and graphical tools, use the [Lantern SDK](docs/lantern.md) with its window and drawing support.
 
 | Application | Try it |
 | --- | --- |

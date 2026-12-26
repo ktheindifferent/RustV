@@ -7,7 +7,10 @@ in the index, including files under hidden, tracked directories.
 - [guides.rv](guides.rv) requires a readable, nonempty `README.md` in each
   tracked directory and exactly one relative link per module guide in
   [the API index](../../docs/api/README.md). A submodule's own repository
-  maintains the guides below its root.
+  maintains the guides below its root. The checker resolves single-line
+  Markdown links and double-quoted HTML `src` and `href` paths relative
+  to each guide. It compares paths with the index and skips fenced examples,
+  web URLs, queries and fragments. It never opens a link target.
 - [annotations.rv](annotations.rv) uses [the RustV scanner](../../docs/api/source.md)
   to find named functions, methods, trait declarations and host calls in
   [core](../../core/), [Lantern adapters](../../native/lantern/) and the
