@@ -340,6 +340,12 @@ Windows. Block the backup name with a directory to check failed rotation
 even when the test account can write any file. Keep child launch plans
 with arbitrary arguments inside the callback test.
 
+Run `python3 tools/contracts.py stdlib.glob stdlib.glob_collect stdlib.platform --stage 2 --seed 1154137 --cases 512 --sdk-coverage --timeout 1200`.
+Keep the byte and scalar models in [glob.rv](../tests/contracts/stdlib/glob.rv)
+separate. Link only `paths` from `core/glob.rv` into the scripted cursor
+test so a read error after partial progress is repeatable. The real
+filesystem tests also check traversal order and recursive deduplication.
+
 Run `python3 tools/contracts.py stdlib.io_policy stdlib.io stdlib.output_steps --stage 2 --cases 256 --seed 843155 --sdk-coverage --timeout 1200`.
 The public I/O tests use a private directory per case. For failed callbacks,
 check the error, destination and directory listing before publishing again.

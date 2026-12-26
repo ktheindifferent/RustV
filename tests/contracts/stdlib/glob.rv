@@ -73,3 +73,170 @@ fn test_glob_shared_cursor() -> result<unit> {
         ok(())
     })
 }
+
+// Each spelling represents one rule. The model consumes Unicode scalars
+// and tracks every reachable prefix instead of retrying a wildcard.
+fn glob_rule(int token, int c) -> bool {
+    let digit = 48 <= c && c <= 57;
+    match token {
+        1 { true }
+        2 { digit || (97 <= c && c <= 99) }
+        3 { !digit }
+        4 { c == 93 || c == 45 }
+        5 { c != 93 && c != 45 }
+        6 { c == 0x96ea }
+        7 { c == 97 }
+        8 { 0x96ea <= c && c <= 0x96f2 }
+        9 { c == 98 }
+        10 { c == 91 }
+        11 { 65 <= c && c <= 90 }
+        12 { false }
+        13 { c != 0x96ea }
+        14 { digit || c == 97 || c == 45 }
+        _ { c == 0x1f600 }
+    }
+}
+
+fn glob_prefixes(int count, int size, fn(int) -> bool star, fn(int,int) -> bool accepts) -> bool {
+    let mut reachable = [true];
+    for j in 0..size { push(reachable,false); }
+    for i in 0..count {
+        let any = star(i);
+        let mut after = [any && reachable[0]];
+        for j in 0..size {
+            let hit = if any { reachable[j+1] || after[j] }
+                      else { reachable[j] && accepts(i,j) };
+            push(after,hit);
+        }
+        reachable = after;
+    }
+    reachable[size]
+}
+
+fn glob_reference(list<int> rules, text leaf) -> bool {
+    let chars = text.codepoints(leaf);
+    glob_prefixes(list_len(rules),list_len(chars),|i| rules[i] == 0,
+                  |i,j| glob_rule(rules[i],chars[j]))
+}
+
+fn glob_bytes(text pattern, text leaf) -> bool {
+    glob_prefixes(text.byte_len(pattern),text.byte_len(leaf),|i| text_byte_at(pattern,i) == 42,
+                  |i,j| text_byte_at(pattern,i) == 63 || text_byte_at(pattern,i) == text_byte_at(leaf,j))
+}
+
+fn glob_segments(list<text> rules, list<text> parts) -> bool {
+    if list_len(rules) == 1 {
+        for part in parts { if glob_bytes(rules[0],part) { return true; } }
+        return false;
+    }
+    glob_prefixes(list_len(rules),list_len(parts),|i| rules[i] == "**",
+                  |i,j| glob_bytes(rules[i],parts[j]))
+}
+
+fn test_glob_byte_segments() -> result<unit> {
+    let filters = ["","a","?","*","??","**","***","a*b","*a?","a**","[ab]",
+                   "雪","???","*?b*","?*?","\0","*😀","?b*ab"];
+    let leaves = ["","a","b","aa","ba","ab","雪","a雪b","😀","b😀","\0","a\0b",
+                  "aaab","[ab]","ababa","aababa","aababb"];
+    trials(|n| {
+        let mut rules = list<text>();
+        let mut parts = list<text>();
+        for i in 0..(1+n%7) { push(rules,filters[draw(n,i)%list_len(filters)]); }
+        for i in 0..(1+draw(n,7)%9) { push(parts,leaves[draw(n,i+8)%list_len(leaves)]); }
+        let name = text_join(parts,"/");
+        // Include a guaranteed match and allow recursive components
+        // to absorb empty, single and multiple path components.
+        for plan in [rules,parts,["**",rules[0],"**"],[rules[0]],["","**",""]] {
+            let pattern = text_join(plan,"/");
+            test.equal(glob.matches_segments(pattern,name),glob_segments(plan,parts));
+        }
+        test.expect(glob.matches_segments(name,name),"literal components");
+        ok(())
+    })
+}
+
+fn test_glob_scalar_classes() -> result<unit> {
+    let temp = fs.temporary()?;
+    let root = path_text(temp.path)? + "/";
+    let leaves = ["","a","aa","ab","bbb","X4","a雪","雪","雲","☃-","b2b","]","-","[",
+                  "a😀a","😀","a00z","b9","7a","A字","7","aababc","a0-]","9雪b","ababa"];
+    for leaf in leaves {
+        test.expect(fs.create_text(fs.join(temp.path,leaf+".dat"),leaf)?,"duplicate fixture");
+    }
+    let spellings = ["*","?","[a-c0-9]","[!0-9]","[]-]","[!]-]","雪","a",
+                     "[雪-雲]","b","[[]","[A-Z]","[z-a]","[!雪]","[0-9a-]","😀"];
+    trials(|n| {
+        let mut patterns = list<list<int>>();
+        if n == 0 {
+            for i in 0..list_len(spellings) { push(patterns,[i]); }
+        }
+        let mut rules = list<int>();
+        for i in 0..(1+n%8) {
+            let mut rule = draw(n,i)%list_len(spellings);
+            if rule == 0 && i != 0 && rules[i-1] == 0 { rule = 1; }
+            push(rules,rule);
+        }
+        push(patterns,rules);
+        for pattern in patterns {
+            let mut query = "";
+            for token in pattern { query += spellings[token]; }
+            let mut expected = list<path>();
+            for leaf in leaves {
+                if glob_reference(pattern,leaf) {
+                    push(expected,fs.join(temp.path,leaf+".dat"));
+                }
+            }
+            list_sort(expected);
+            let found = glob.paths(root+query+".dat")?;
+            test.expect(found == expected,"wrong glob results for "+query);
+        }
+        ok(())
+    })
+}
+
+fn test_glob_recursive_bounds() -> result<unit> {
+    let temp = fs.temporary()?;
+    let root = path_text(temp.path)? + "/";
+    let first = fs.join(temp.path,"a");
+    let nested = fs.join(first,"inner");
+    let second = fs.join(temp.path,"b");
+    fs.create_dirs(second)?;
+    fs.create_dirs(nested)?;
+    let mut expected = list<path>();
+    for folder in [nested,first,second,temp.path] {
+        let item = fs.join(folder,"x.雪");
+        test.expect(fs.create_text(item,"data")?,"duplicate leaf");
+        push(expected,item);
+    }
+    trials(|n| {
+        let deep = root+text.repeat("**/",1+n%7);
+        test.equal(glob.paths(deep+"x.雪")?,expected);
+        test.equal(glob.paths(deep+"?.[雪]")?,expected);
+        test.equal(glob.paths(deep)?,[first,nested,second]);
+        test.equal(glob.paths(deep+"x.雪/")?,list<path>());
+        test.equal(glob.paths(root+"*/")?,[first,second]);
+        test.equal(glob.paths(root+"*/x.雪")?,expected[1..3]);
+        test.equal(glob.paths(root+"x.雪/.")?,list<path>());
+        test.equal(glob.paths(root+"./x.雪")?,[expected[3]]);
+        test.equal(glob.paths(root+".?")?,[fs.join(temp.path,"..")]);
+        test.equal(glob.paths(root+"..??")?,list<path>());
+        test.equal(glob.paths(root+"*")?,[first,second,expected[3]]);
+        let prefix = root+text.repeat("雪😀",1+n%17)+"/";
+        let position = text.char_count(prefix);
+        let whole = "recursive wildcards must form a single path component";
+        for (suffix,offset,reason) in [
+            ("[!",0,"invalid range pattern"),
+            ("雪[!]",1,"invalid range pattern"),
+            ("😀**",0,whole),
+            ("**a",2,whole),
+            ("***",2,"wildcards are either regular `*` or recursive `**`")
+        ] {
+            let err(problem) = glob.open(prefix+suffix) else { return err("accepted "+suffix); };
+            test.equal(problem,"Pattern syntax error near position "+int_text(position+offset)+": "+reason);
+        }
+        // A slash in an otherwise closed class splits the component.
+        let err(problem) = glob.open(prefix+"雪[a/b]") else { return err("split class"); };
+        test.equal(problem,"Pattern syntax error near position 1: invalid range pattern");
+        ok(())
+    })
+}

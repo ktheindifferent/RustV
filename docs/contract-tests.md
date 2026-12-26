@@ -1408,7 +1408,7 @@ no bytes from the previous input.
 ## Check glob prefixes
 
 ```sh
-python3 tools/contracts.py stdlib.glob stdlib.platform --stage 2 --seed 715227 --cases 1024 --sdk-coverage
+python3 tools/contracts.py stdlib.glob stdlib.glob_collect stdlib.platform --stage 2 --seed 1154137 --cases 512 --sdk-coverage --timeout 1200
 python3 tools/contracts.py stdlib.platform --replay 0
 ```
 
@@ -1417,7 +1417,18 @@ in memory to check Windows drive names, Unicode network shares, slash
 styles and inaccessible subdirectories on any host. A prefix from the
 host counts bytes. The glob walker counts Unicode scalars. Replay `0`
 supplies a byte position inside a character to both the cursor and the
-command-line matcher. Neither may produce a match.
+command-line matcher. Neither may produce a match. A failed read in a
+subdirectory must leave later siblings available to the cursor.
+
+The [glob tests](../tests/contracts/stdlib/glob.rv) track all prefixes
+that can match after each rule. They compare `glob.matches_segments`
+with a byte model and `glob.paths` with a Unicode model over temporary
+files. Replay `0` for each character class on its own. Repeated `**/`
+components must preserve order and return each matching path once.
+
+The [collector tests](../tests/contracts/stdlib/glob_collect.rv) run
+`paths` with a cursor that can fail on open or after 0 to 32 matches.
+They check the exact error and reject reads past the terminal event.
 
 ## Check partition tables
 

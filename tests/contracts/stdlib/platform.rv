@@ -16,15 +16,18 @@ fn platform_root(path name) -> bool {
         name == path("\\\\机器\\资料\\") || name == path("\\\\机器\\资料/")
 }
 fn status(path name) -> (bool,bool) {
-    if platform_root(name) || name == path("blocked") { return (true,true); }
+    if platform_root(name) || name == path("blocked") || name == path("nest") { return (true,true); }
     (list_contains([path("Apple.TXT"),path("pear.txt"),path("é.txt")], name),false)
 }
 fn children(path folder) -> result<list<Entry>> {
+    if folder == path("nest") { return ok([Entry(path("opaque"),true)]); }
+    if folder == path("opaque") { return ok([Entry(path("visible.txt"),false)]); }
     if !platform_root(folder) { return err("unreadable"); }
     ok([Entry(path("pear.txt"),false), Entry(path("blocked"),true),
         Entry(path("é.txt"),false), Entry(path("Apple.TXT"),false)])
 }
 fn basename(path name) -> option<list<int>> {
+    if name == path("opaque") { return none(); }
     if let ok(value) = path_text(name) { return some(text.codepoints(value)); }
     none()
 }
@@ -282,6 +285,49 @@ fn test_platform_archive_components() -> result<unit> {
         let member = _member(redundant);
         test.equal(member.extended, redundant);
         test.equal(_label(member), "d/");
+        ok(())
+    })
+}
+
+// The glob iterator must return the pending error once and continue
+// with its siblings. Command-line expansion skips the same error.
+fn test_glob_sibling_recovery() -> result<unit> {
+    trials(|n| {
+        let deep = text.repeat("**\\",1+n%6);
+        test.equal(_root(deep,true,0,false),(path("."),0));
+        // A directory without a text basename can still have a
+        // descendant whose name matches the next component.
+        let query = text.codepoints(deep+"*.txt");
+        test.equal(command_matches(query,true,path("nest"),0,true),[path("visible.txt")]);
+        test.expect(!_accepts(Rule::Star,n%128,n%2==0),"star consumed as a single character");
+        let suffix = if n%2 == 0 { "*.[tT][xX][tT]" } else { "*.?[xX]?" };
+        let scan = open("R:\\"+deep+suffix,true,2,true,true)?;
+        let (after_first,first) = next(some(scan));
+        test.equal(first?,some(path("Apple.TXT")));
+        let (after_error,issue) = next(after_first);
+        test.equal(issue,err("unreadable"));
+        let (after_second,second) = next(after_error);
+        test.equal(second?,some(path("pear.txt")));
+        let (after_last,last) = next(after_second);
+        test.equal(last?,some(path("é.txt")));
+        let (empty,end) = next(after_last);
+        test.equal(end?,none());
+        let (_,again) = next(empty);
+        test.equal(again?,none());
+        let names = [path("Apple.TXT"),path("pear.txt"),path("é.txt")];
+        test.equal(_arguments("R:\\"+deep+suffix,2,true,true),names);
+        let leaf = ["aPpLe.TxT","PEAR.TXT","é.TxT"][n%3];
+        test.equal(_arguments("R:\\"+deep+leaf,2,true,true),[names[n%3]]);
+        test.equal(_arguments("R:\\"+deep+"plea.txt",2,true,true),list<path>());
+        test.equal(_arguments("R:\\"+deep+"É.TXT",2,true,true),list<path>());
+        // With a literal leading dot the two special entries are
+        // considered separately from the ordinary directory listing.
+        let root = path("root");
+        let parent = fs.join(root,"..");
+        let here = fs.join(root,".");
+        test.equal(command_matches([46,42],true,root,0,true),[parent,here]);
+        test.equal(command_matches([46,63],true,root,0,true),[parent]);
+        test.equal(command_matches([46,63,63],true,root,0,true),list<path>());
         ok(())
     })
 }

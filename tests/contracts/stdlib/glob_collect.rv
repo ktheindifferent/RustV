@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std task;
+use std text;
+use std test;
+
+// The production collector in core/glob.rv calls these two functions.
+// A leading minus injects a read failure after the requested matches.
+struct GlobInput(bool fail, int count, task.Slot<int> progress);
+
+fn open(text pattern) -> result<GlobInput> {
+    if pattern == "" { return err("cannot open cursor"); }
+    let progress: task.Slot<int> = task.slot();
+    ok(GlobInput(text_byte_at(pattern,0) == 45,text.byte_len(pattern)-1,progress))
+}
+
+fn next(GlobInput input) -> result<option<path>> {
+    let i = task.slot_read(input.progress).revision;
+    test.expect(i <= input.count,"read past terminal event");
+    test.expect(task.slot_publish(input.progress,i,i),"cursor position");
+    if i == input.count {
+        if input.fail { return err("cannot read match "+int_text(i)); }
+        return ok(none());
+    }
+    ok(some(path("match "+int_text(i))))
+}
+
+fn test_glob_collect_errors() -> result<unit> {
+    trials(|n| {
+        let count = n%33;
+        let entries = text.repeat("x",count);
+        let expected = [for i in 0..count { path("match "+int_text(i)) }];
+        test.equal(paths(""),err("cannot open cursor"));
+        test.equal(paths("+"+entries)?,expected);
+        test.equal(paths("-"+entries),err("cannot read match "+int_text(count)));
+        ok(())
+    })
+}
