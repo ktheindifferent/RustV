@@ -29,8 +29,8 @@ def main():
     # Constructors, private helpers and host-only entry points do not
     # inflate the count of functions defined in RustV.
     assert "binary.Decoder" not in found and "encoding._hex" not in found
-    assert functions["env"]["rustv"] == ["env.get", "env.path", "env.process_id"]
-    assert functions["env"]["other"] == ["env.os", "env.temp_dir"]
+    assert functions["env"]["rustv"] == ["env.get", "env.os", "env.path", "env.process_id", "env.temp_dir"]
+    assert not functions["env"]["other"]
     assert {"error.here", "error.trace"} <= set(functions["error"]["rustv"])
     assert not functions["error"]["other"]
     assert {"http.client", "http.read_bytes", "http.read_text", "http.read_chunk",

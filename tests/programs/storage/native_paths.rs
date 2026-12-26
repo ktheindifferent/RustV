@@ -171,5 +171,17 @@ fn inherited_environment() {
         use std::os::windows::ffi::OsStringExt;
         child.env("RV_RAW", OsString::from_wide(&[0xd800, 0x005c, 0x0061]));
     }
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        use std::os::unix::ffi::OsStringExt;
+        for value in [
+            OsString::from_vec(vec![b'/', 0xfe, b'/', b'/']),
+            OsString::from("tmp //dir/相対/"),
+            OsString::new(),
+        ] {
+            assert!(child.env("TMPDIR", value).status().unwrap().success());
+        }
+        child.env_remove("TMPDIR");
+    }
     assert!(child.status().unwrap().success());
 }

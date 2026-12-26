@@ -33,7 +33,7 @@ Return the target operating system name, such as `linux`, `windows` or `macos`. 
 
 ### `env.temp_dir`
 
-Return the operating system's temporary directory as a native path. Other processes may share this directory. Create a unique file or directory before writing data.
+Return the operating system's temporary directory as a native path. On Linux and macOS a present `TMPDIR` takes precedence, including non-Unicode paths. Other targets use the operating system's directory selection. Other processes may share this directory. Create a unique file or directory before writing data.
 
 ### `env.process_id`
 
