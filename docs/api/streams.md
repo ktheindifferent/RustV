@@ -45,7 +45,7 @@ Read ahead by up to the given capacity for small requests. Large requests can pa
 
 ### `streams.buffer_writer`
 
-Accumulate small writes until they reach the given threshold, from 1 through 16,777,216 bytes. A large write first drains pending parts and passes through directly. Call `flush()` to write the remainder. Dropping a value discards pending data.
+Accumulate small writes until they reach the given threshold, from 1 through 16,777,216 bytes. A large write first drains pending parts and passes through directly. Call `flush()` to write the remainder. Dropping a value discards pending data. Keep the writer returned by each call. Starting again from an earlier writer can send queued bytes twice.
 
 A buffered writer checks its capacity and pending byte count on `write()` and `flush()`. Before sending pending data, it also verifies that the parts contain exactly that many bytes. If these checks fail, the destination receives no write or flush call.
 
@@ -175,7 +175,7 @@ Rebuild a reader from the advanced source, capacity, prefetched bytes and next o
 
 ### `streams.BufferedWriter`
 
-Rebuild a writer from its destination, capacity, pending chunks and their total byte count. The count must be less than the capacity.
+Rebuild a writer from its destination, capacity, pending chunks and their total byte count. The count must equal the sum of the chunk lengths and stay below capacity. `write` and `flush` check capacity and the count on entry. A short write may queue more bytes before the writer checks individual chunks. That check happens when the buffer drains, before any call to the destination. Use `streams.buffer_writer` for an empty queue.
 
 ### `streams.Transfer`
 
