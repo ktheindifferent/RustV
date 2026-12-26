@@ -2,6 +2,8 @@
 // Interpret bounded system readings without assuming that every controller
 // or every field is available. Preserve the source's integer precision.
 use std text;
+use std bytes as buf;
+use std encoding;
 
 const HOST_MAX_INT = 18446744073709551615;
 
@@ -225,4 +227,32 @@ fn _host_mach_ticks(int count, int idle_slot, fn(int) -> int read) -> option<(in
 fn _host_elapsed(int now, int boot) -> option<int> {
     if boot > now { return none(); }
     some(now-boot)
+}
+
+// A sysctl string must include its terminator. CPUID may fill all 48 bytes.
+fn _host_brand(bytes raw, bool terminated) -> option<text> {
+    let size = buf.len(raw);
+    let mut end = 0;
+    while end < size && byte_at(raw,end) != 0 { end += 1; }
+    if end == 0 || (terminated && end == size) { return none(); }
+    if let ok(label) = encoding.text(raw[0..end]) {
+        let model = text.trim(label);
+        if model != "" { return some(model); }
+    }
+    none()
+}
+
+// Check the maximum extended leaf before requesting the three brand blocks.
+// Each block holds four 32-bit little-endian words in EAX, EBX, ECX, EDX order.
+fn _host_cpuid(fn(int) -> (int,int,int,int) query) -> option<text> {
+    let (maximum,_,_,_) = query(0x80000000);
+    if maximum < 0x80000004 { return none(); }
+    let mut octets = list<int>();
+    for leaf in 0x80000002..=0x80000004 {
+        let (a,b,c,d) = query(leaf);
+        for word in [a,b,c,d] {
+            for shift in 0..4 { push(octets,(word >> (8*shift)) & 255); }
+        }
+    }
+    _host_brand(buf.from_octets(octets)?,false)
 }

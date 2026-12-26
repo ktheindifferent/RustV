@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std test;
 use std text;
+use std bytes as buf;
 use std math;
 
 fn test_host_meminfo() -> result<unit> {
@@ -217,6 +218,38 @@ fn test_metric_limits_and_line_endings() -> result<unit> {
         }),if stop == limit { none() } else { some(stop+1) });
         test.equal(_metric_line(limit,|_| 88),none());
         test.equal(_metric_line(limit+1,|_| 10),some(1));
+        ok(())
+    })
+}
+
+fn test_host_processor_labels() -> result<unit> {
+    trials(|n| {
+        let digit = n%10;
+        let raw = option_ok_or(buf.from_octets([32,9,67,80,85,48+digit,194,160,0,255]),"label")?;
+        let name = some("CPU"+int_text(digit));
+        test.equal(_host_brand(raw,true),name);
+        test.equal(_host_brand(raw[0..8],true),none());
+        test.equal(_host_brand(raw[0..8],false),name);
+        test.equal(_host_brand(raw[8..10],true),none());
+        test.equal(_host_brand(raw[9..10],false),none());
+        test.equal(_host_brand(raw[0..2],false),none());
+        test.equal(_host_brand(b"",true),none());
+        test.equal(_host_cpuid(|leaf| {
+            test.equal(leaf,0x80000000);
+            (0x80000000+n%4,0,0,0)
+        }),none());
+        let full = _host_cpuid(|leaf| {
+            if leaf == 0x80000000 { return (0x80000004+n%3,0,0,0); }
+            if leaf == 0x80000002 { return (0x44434241,0x48474645,0x4c4b4a49,0x504f4e4d); }
+            if leaf == 0x80000003 { return (0x54535251,0x58575655,0x31305a59,0x35343332); }
+            test.equal(leaf,0x80000004);
+            (0x64636261,0x68676665,0x6c6b6a69,0x706f6e6d)
+        });
+        test.equal(full,some("ABCDEFGHIJKLMNOPQRSTUVWXYZ012345abcdefghijklmnop"));
+        test.equal(_host_cpuid(|leaf| {
+            if leaf == 0x80000000 { return (0x80000004,0,0,0); }
+            (0x30555043+(digit<<24),0xffffff00,0,0)
+        }),name);
         ok(())
     })
 }

@@ -135,10 +135,5 @@ fn brand() -> Option<String> {
     if rc != 0 {
         return None;
     }
-    let text = CStr::from_bytes_until_nul(label.get(..size)?)
-        .ok()?
-        .to_str()
-        .ok()?
-        .trim();
-    (!text.is_empty()).then(|| text.to_owned())
+    rustv::rv__host_brand(label.get(..size)?.into(), true)
 }

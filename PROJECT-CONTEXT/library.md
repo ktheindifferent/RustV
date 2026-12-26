@@ -933,6 +933,10 @@ On macOS, keep the Mach record layout and sysctl calls in the host.
 RustV checks the page product, reads CPU ticks with the platform idle index
 and subtracts the boot timestamp. The Mach free count includes speculative
 pages. Test the values independently of platform access with the same suite.
+`_host_brand` validates and trims only the bytes before the first NUL.
+The macOS sysctl must include a terminator. Windows x86-64 can use all
+48 bytes. `_host_cpuid` checks the maximum extended leaf before reading
+the three little-endian blocks. Keep the register intrinsic in the adapter.
 The Windows adapter gives the record walker a byte callback over the aligned
 allocation, keeping a second copy out of the sampling path.
 On Linux, `core/system/metric_text.rv` budgets one extra byte and counts the

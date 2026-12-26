@@ -107,21 +107,10 @@ fn physical_cores() -> Option<u64> {
 #[cfg(target_arch = "x86_64")]
 fn brand() -> Option<String> {
     use std::arch::x86_64::__cpuid;
-    // The three extended leaves hold the human-readable 48-byte brand.
-    if __cpuid(0x8000_0000).eax < 0x8000_0004 {
-        return None;
-    }
-    let mut raw = Vec::with_capacity(48);
-    for leaf in 0x8000_0002..=0x8000_0004 {
-        let words = __cpuid(leaf);
-        for value in [words.eax, words.ebx, words.ecx, words.edx] {
-            raw.extend_from_slice(&value.to_le_bytes());
-        }
-    }
-    let text = std::str::from_utf8(raw.split(|&b| b == 0).next()?)
-        .ok()?
-        .trim();
-    (!text.is_empty()).then(|| text.to_owned())
+    super::rustv::rv__host_cpuid(|leaf| {
+        let words = __cpuid(leaf as u32);
+        (words.eax.into(), words.ebx.into(), words.ecx.into(), words.edx.into())
+    })
 }
 
 #[cfg(not(target_arch = "x86_64"))]
