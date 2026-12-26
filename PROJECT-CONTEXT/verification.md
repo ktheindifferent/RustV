@@ -2287,6 +2287,13 @@ body and site markers out of their stderr in the measured SDK.
 the inherited case. The slice adapter in `tests/contracts/kernel_host.rs`
 records its own calls, all inside trials.
 
+For the [audio checks](../docs/contract-tests.md#check-wav-headers)
+run `python3 tools/contracts.py stdlib.dsp stdlib.pcm stdlib.wav stdlib.resample stdlib.music --stage 2 --seed 1277137 --cases 256 --sdk-coverage --timeout 2400`.
+Change both rate fields in the same WAV file to zero. A nonzero byte
+rate would test the existing format consistency check. The independent
+fixtures in `tests/stages/wav_read.py` cover PCM, float and extensible
+headers. Repeat with stages 0 and 1.
+
 Use private temporary files for I/O. The SDK tests in `stdlib.audio`
 pass only invalid or empty WAVs to `audio.play_wav`. For nonempty frames
 `stdlib.playback` links the playback loop from `core/audio/audio.rv` and all

@@ -37,3 +37,29 @@ fn test_resample_borders() -> result<unit> {
         ok(())
     })
 }
+
+fn test_resample_window_limits() -> result<unit> {
+    trials(|n| {
+        let largest = 0xffffffff;
+        let at = n%largest;
+        let edge = r.Filter::Nearest;
+        let exact = option_ok_or(r.window(largest,largest,at,edge),"last dimension")?;
+        test.equal(r.tap(exact,0),some(r.Tap(at,1f64)));
+        let last = option_ok_or(r.window(largest,largest,largest-1,edge),"last index")?;
+        test.equal(r.tap(last,0),some(r.Tap(largest-1,1f64)));
+        test.equal(r.window(largest+1,largest,at,edge),none());
+        test.equal(r.window(largest,largest+1,at,edge),none());
+        test.equal(r.window(largest,largest,largest,edge),none());
+        let bad = math.from_bits64(0x7ff0000000000000 | (draw(n,0)%256));
+        for filter in [edge,r.Filter::Linear,r.Filter::Cubic,r.Filter::Lanczos3] {
+            test.equal(r.kernel(filter,bad),0f64);
+            for malformed in [
+                r.Window(1,1,0f64,bad,1f64,filter),r.Window(1,1,bad,0f64,1f64,filter),
+                r.Window(1,1,0f64,0f64,bad,filter),r.Window(1,1,0f64,0f64,0f64,filter),
+                r.Window(0,1,0f64,0f64,1f64,filter),r.Window(largest+1,1,0f64,0f64,1f64,filter)] {
+                test.equal(r.tap(malformed,0),none());
+            }
+        }
+        ok(())
+    })
+}

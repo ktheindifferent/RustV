@@ -157,3 +157,65 @@ fn test_wav_writer_field_limits() -> result<unit> {
         ok(())
     })
 }
+
+// A zero rate and zero byte rate agree arithmetically but cannot
+// describe the duration of even one frame. One Hz is the lower bound.
+fn test_wav_rate_bounds() -> result<unit> {
+    let tmp = fs.temporary()?;
+    let file = fs.join(tmp.path,"rate.wav");
+    trials(|n| {
+        let channels = 1+n%8;
+        let samples = [0.0;channels];
+        let good = wav.encode_pcm16(1,channels,samples)?;
+        wav_fixture(file,good)?;
+        test.equal(wav.info(file)?.rate,1);
+        test.equal(wav.read_pcm16(file)?,samples);
+        let no_rate = b.patch(good,[b.uint(24,0,4,true)?,b.uint(28,0,4,true)?])?;
+        wav_fixture(file,no_rate)?;
+        let meta = wav.info(file);
+        let decoded = wav.read_pcm16(file);
+        test.equal(meta,err("invalid WAV sample rate"));
+        test.equal(decoded,err("invalid WAV sample rate"));
+        test.expect(is_err(wav.encode_pcm16(0,channels,samples)),"encoded zero Hz");
+        ok(())
+    })
+}
+
+fn test_wav_invalid_formats() -> result<unit> {
+    let tmp = fs.temporary()?;
+    let file = fs.join(tmp.path,"bad.wav");
+    trials(|n| {
+        let rate = 8000+draw(n,0)%96000;
+        let pcm = hex"0100000000001000800000aa00389b71";
+        let ext = bytes.concat(hex"1600100000000000",pcm);
+        let mut unknown = ext;
+        unknown[8+draw(n,1)%16] ^= 128;
+        let bad = [
+            wav_chunk(b"fmt ",b.fill(n%16,0)?)?,
+            wav_format(1,0,rate,2,16,b"")?,
+            wav_format(1,1,rate,1,16,b"")?,
+            wav_format(1,1,rate,2,7,b"")?,
+            wav_format(1,1,rate,2,0,b"")?,
+            wav_format(1,1,rate,2,16,b"1234")?,
+            wav_format(1,1,rate,4,32,hex"0000")?,
+            wav_format(3,1,rate,4,32,hex"00000000")?,
+            wav_format(3,1,rate,2,16,b"")?,
+            wav_format(65534,1,rate,2,16,b"")?,
+            wav_format(65534,1,rate,2,16,b.fill(24,0)?)?,
+            wav_format(65534,1,rate,2,16,unknown)?,
+            wav_format(4+n%65530,1,rate,2,16,b"")?
+        ];
+        let prefix = hex"524946460000000057415645";
+        let data = wav_chunk(b"data",hex"0080ff7f")?;
+        let broken = bad[n%list_len(bad)];
+        wav_fixture(file,bytes.join([prefix,broken,data],b""))?;
+        test.expect(is_err(wav.info(file)) && is_err(wav.read_pcm16(file)), "invalid fmt chunk");
+        let valid = wav_format(65534,1,rate,2,16,ext)?;
+        wav_fixture(file,bytes.join([prefix,valid,data],b""))?;
+        test.equal(wav.info(file)?.frames,2);
+        test.equal(wav.read_pcm16(file)?,[-1.0,32767.0/32768.0]);
+        let wide = wav.encode_pcm16(rate,1,[-2.0,2.0])?;
+        test.equal(wide[44..],data[8..]);
+        ok(())
+    })
+}

@@ -234,7 +234,10 @@ Inspect only the header in `wav.info`. Decode PCM16 in blocks of at most
 64 KiB so large declared lengths cannot force allocation before reading.
 Accept an odd metadata chunk with or without its zero pad. In
 `core/wav/wav.rv`, check that the frame size divides evenly by the channel
-count before using the integer width. Check the extensible valid bits
+count before using the integer width. Reject a zero sample rate in
+`_format` so metadata, PCM16 decoding and playback agree. Comparing the
+byte rate with the product alone allows two zero fields.
+Check the extensible valid bits
 against the declared container before replacing its precision. Zero
 selects the container width. A 24-bit value in 32 bits remains valid.
 Run `python3 tools/contracts.py stdlib.wav --stage 2 --cases 256 --seed 711013 --sdk-coverage --timeout 1200`,

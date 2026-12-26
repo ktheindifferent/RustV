@@ -2162,6 +2162,11 @@ python3 tools/contracts.py stdlib.audio stdlib.playback stdlib.wav --stage 2 --c
 
 ```sh
 python3 tools/contracts.py stdlib.wav --stage 2 --cases 256 --seed 711013 --sdk-coverage --timeout 1200
+python3 tools/contracts.py stdlib.dsp stdlib.pcm stdlib.wav stdlib.resample \
+    stdlib.music --stage 2 --seed 1277137 --cases 256 --sdk-coverage \
+    --timeout 2400 --report build/contracts/audio.json
+build/contracts/test-lab --verify-checks stdlib.dsp stdlib.pcm stdlib.wav \
+    stdlib.resample stdlib.music build/contracts/audio.json
 python3 tests/stages/wav_read.py
 python3 tests/stages/wav_codec.py
 ```
@@ -2169,7 +2174,18 @@ python3 tests/stages/wav_codec.py
 The [WAV trials](../tests/contracts/stdlib/wav.rv) construct format and
 metadata chunks independently of the writer. They check odd-length
 metadata with and without a pad, valid bits in a wider container,
-fractional channel widths and partial frames. The writer tests check
+fractional channel widths and partial frames. The rate test reads a
+one-Hz frame, then clears both rate fields. Both readers must reject
+the edited file even though the byte rate still equals the frame size
+times the sample rate. Separate fixtures check the format tag, subtype,
+precision and both signed PCM16 clipping limits.
+
+The combined run checks 52 functions in five modules. It also exercises
+filter state across blocks, nonfinite samples, invalid transform lengths,
+resampling at the largest 32-bit dimension and the score parser's
+8,192-byte input limit.
+
+The writer tests check
 the last rate that fits the byte-rate field and the first one that
 overflows it, including a 32,767-channel file with no samples.
 

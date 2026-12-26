@@ -24,7 +24,7 @@ fn main() -> result<unit> {
 
 ### `wav.info`
 
-Read the WAV header and return `channels`, `rate` in Hz, `frames` per channel and `bits` per sample. You can compare two `wav.Info` values with `==` or `!=`. The frame count comes from the declared data length. An unreadable or malformed header returns an error. Use `read_pcm16` to check that all the declared samples are present.
+Read the WAV header and return `channels`, `rate` in Hz, `frames` per channel and `bits` per sample. You can compare two `wav.Info` values with `==` or `!=`. Both `wav.info` and `wav.read_pcm16` require a positive sample rate. Zero Hz returns `invalid WAV sample rate` even if the byte rate is also zero. The frame count comes from the declared data length. An unreadable or malformed header returns an error. Use `read_pcm16` to check that all the declared samples are present.
 
 A [frame](https://learn.microsoft.com/en-us/windows/win32/api/mmreg/ns-mmreg-waveformatex) must contain a whole number of bytes for each channel. In an [extensible header](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ksmedia/ns-ksmedia-waveformatextensible) the valid bits per sample cannot exceed the declared container size. For example, 24 valid bits fit in a 32-bit container. RustV treats a zero valid-bit field as the full container width.
 

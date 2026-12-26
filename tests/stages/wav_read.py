@@ -44,12 +44,12 @@ def wave(*parts):
     return chunk(b"RIFF", b"WAVE" + b"".join(parts))
 
 
-def fmt(tag=1, channels=1, bits=16, extra=b"", stride=None, speed=None):
+def fmt(tag=1, channels=1, bits=16, extra=b"", stride=None, speed=None, rate=8000):
     if stride is None:
         stride = channels * ((bits + 7) // 8)
     if speed is None:
-        speed = stride * 8000
-    return chunk(b"fmt ", struct.pack("<HHIIHH", tag, channels, 8000, speed, stride, bits) + extra)
+        speed = stride * rate
+    return chunk(b"fmt ", struct.pack("<HHIIHH", tag, channels, rate, speed, stride, bits) + extra)
 
 
 def extensible(subtype, valid):
@@ -109,6 +109,8 @@ def cases():
         (wave(fmt(channels=2), chunk(b"data", b"xx")), "invalid data chunk length"),
     ]:
         yield raw, invalid + reason, invalid + reason
+    for spec in [fmt(rate=0), fmt(3, bits=32, rate=0), fmt(65534, extra=extensible(1, 16), rate=0)]:
+        yield wave(spec, data), "invalid WAV sample rate", "invalid WAV sample rate"
     for spec in [fmt(2), fmt(65534, extra=extensible(9, 16))]:
         yield wave(spec, data), unsupported, unsupported
 

@@ -43,3 +43,37 @@ fn test_music_notes() -> result<unit> {
         ok(())
     })
 }
+
+fn test_music_text_and_count_limits() -> result<unit> {
+    trials(|n| {
+        let number = n%110+11;
+        let note = option_ok_or(m.name(number),"name")?;
+        let six = text_join([note;6],"+");
+        test.equal(m.chord(six)?,[number;6]);
+        test.expect(is_err(m.chord(six+"+"+note)), "seventh pitch");
+        test.expect(is_err(m.format([])) && is_err(m.format([m.Step([number;7],1)])), "step capacity");
+        let bad = [m.Step([number],0)];
+        test.equal(m.beats(bad),none());
+        test.expect(is_err(m.format(bad)) && is_err(m.parse("| ~ "+note)), "missing beat");
+        let lowered = m.transpose("| "+note+" |",-1i64);
+        test.equal(is_ok(lowered),number>11);
+        if let ok(value) = lowered {
+            test.equal(value,"| "+option_ok_or(m.name(number-1),"lower pitch")?+" |");
+        }
+        let padded = note+text.repeat(" ",8192-text.byte_len(note));
+        test.equal(m.parse(padded)?,[m.Step([number],1)]);
+        test.expect(is_err(m.parse(padded+" ")), "extra input byte");
+        let held = [m.Step([number],MAX_INT)];
+        test.equal(m.keys_at(held,MAX_INT-1),some([number]));
+        test.equal(m.keys_at(held,MAX_INT),none());
+        test.expect(is_err(m.format(held)), "duration over output budget");
+        if n==0 {
+            let full = [m.Step([69],4096)];
+            let wire = m.format(full)?;
+            test.equal(text.byte_len(wire),8192);
+            test.equal(m.parse(wire)?,full);
+            test.expect(is_err(m.format([m.Step([69],4097)])), "extra continuation");
+        }
+        ok(())
+    })
+}
