@@ -69,6 +69,14 @@ with tempfile.TemporaryDirectory() as tmp:
                 status(b"bound")
                 assert not address.exists()
                 folder.rmdir()
+        # Split the match across a buffer, follow the delimiter with an
+        # empty record, and keep the final unterminated record intact.
+        boundary = work / "boundary"
+        prefix = b"x" * 8191
+        boundary.write_bytes(prefix + b"abab\xff\xffab\x00\xffab")
+        subprocess.run([app, boundary, "records"], check=True, timeout=20)
+        assert boundary.read_bytes() == prefix + b"#ab\xff\xff#\x00\xff#"
+        boundary.unlink()
         subprocess.run([app, path, link, other, expanded], check=True, timeout=15)
         assert path.read_bytes() == b"#a.\0\0\xff#\0!"
         assert stat.S_IMODE(path.stat().st_mode) == 0o751

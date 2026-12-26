@@ -1,13 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Convert between the standard runtime and the shared RustV matcher.
 //! A streaming replacement keeps both handles locked for the whole call.
-use super::io::{Reader, Writer};
+use super::io::{flush_stream, through, write_span, Reader, Writer};
 use super::regex_text::engine;
 use rustv_std::{prelude::TaskFuture, worker, RvList};
-use std::{
-    io::{BufWriter, Write},
-    sync::Arc,
-};
+use std::{io::BufWriter, sync::Arc};
 
 pub type Pattern = engine::rv_Pattern;
 pub type BytePattern = engine::rv_BytePattern;
@@ -91,20 +88,16 @@ pub fn rv_replace_records(
                     pattern,
                     |end| {
                         record.clear();
-                        if source
-                            .read_until(end, &mut record)
-                            .map_err(|e| e.to_string())?
-                            == 0
-                        {
+                        if through(source, u64::MAX, end, Some(&mut record))? == 0 {
                             return Ok(None);
                         }
                         let data = record.strip_suffix(&[end]);
                         Ok(Some((Arc::from(data.unwrap_or(&record)), data.is_some())))
                     },
                     |data, end| {
-                        writer.write_all(&data).map_err(|e| e.to_string())?;
+                        write_span(&mut writer, &data)?;
                         if let Some(byte) = end {
-                            writer.write_all(&[byte]).map_err(|e| e.to_string())?;
+                            write_span(&mut writer, &[byte])?;
                         }
                         Ok(())
                     },
@@ -114,7 +107,7 @@ pub fn rv_replace_records(
                     literal,
                 )
                 .map_err(std::io::Error::other)?;
-                writer.flush()?;
+                flush_stream(&mut writer).map_err(std::io::Error::other)?;
                 Ok(records)
             })
         })
