@@ -2,7 +2,7 @@
 use rustv_std::{prelude::TaskFuture, worker};
 use std::{
     fs,
-    io::{Read, Seek, SeekFrom},
+    io::{Seek, SeekFrom},
     path::PathBuf,
     process::{Command, Stdio},
     sync::Arc,
@@ -40,7 +40,7 @@ fn convert(
     input: &[u8],
     plan: rustv::rv__Conversion,
 ) -> Result<String, Box<dyn std::error::Error>> {
-    let timeout = Duration::from_millis(plan.p_timeout);
+    use rustv::rv__ConversionStatus as Status;
     let root = sdk
         .join("engines")
         .canonicalize()
@@ -133,34 +133,31 @@ fn convert(
         .spawn()
         .map_err(|e| format!("cannot start bundled document sandbox: {e}"))?;
     let started = Instant::now();
-    loop {
-        let status = match child.try_wait() {
-            Ok(status) => status,
-            Err(error) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(error.into());
-            }
-        };
-        if let Some(status) = status {
-            if !status.success() {
-                return Err(
-                    format!("bundled document sandbox or converter exited with {status}").into(),
-                );
-            }
-            break;
+    let outcome = rustv::rv__conversion_wait(plan.p_timeout, |delay| {
+        if delay != 0 {
+            std::thread::sleep(Duration::from_millis(delay));
         }
-        if started.elapsed() >= timeout {
+        match child.try_wait() {
+            Ok(Some(status)) if status.success() => Status::v_Complete,
+            Ok(Some(status)) => Status::v_Exited(format!(
+                "bundled document sandbox or converter exited with {status}"
+            )),
+            Ok(None) => Status::v_Running(started.elapsed().as_millis().try_into().unwrap_or(u64::MAX)),
+            Err(error) => Status::v_Unavailable(error.to_string()),
+        }
+    });
+    if let Err((message, stop)) = outcome {
+        if stop {
             let _ = child.kill();
             let _ = child.wait();
-            return Err("document conversion exceeded its timeout".into());
         }
-        std::thread::sleep(Duration::from_millis(25));
+        return Err(message.into());
     }
     output.seek(SeekFrom::Start(0))?;
-    let mut result = String::new();
-    output.take(rustv::rv__output_limit() + 1).read_to_string(&mut result)?;
-    Ok(result)
+    let mut data = Vec::new();
+    let size = crate::io::read_prefix(output, rustv::rv__output_limit() + 1, &mut data)?;
+    rustv::rv__output_size(size)?;
+    String::from_utf8(data).map_err(|_| "stream did not contain valid UTF-8".into())
 }
 
 fn executable(bin: &std::path::Path, name: String) -> bool {

@@ -19,6 +19,19 @@ if "/usr/bin/prlimit" in args:
     converter = args[offset:]
     source = args[args.index("--ro-bind", args.index("--ro-bind") + 1) + 1]
     data = Path(source).read_bytes()
+    if data == b"%PDF-failed":
+        sys.exit(17)
+    if data == b"%PDF-bytes":
+        sys.stdout.buffer.write(b"\xff")
+        sys.exit(0)
+    if data == b"%PDF-large":
+        for _ in range(32):
+            sys.stdout.buffer.write(b"x" * 1048576)
+        sys.stdout.buffer.write("雪".encode())
+        sys.exit(0)
+    if data == b"%PDF-split":
+        sys.stdout.buffer.write(b"a" * 8191 + "雪".encode())
+        sys.exit(0)
     if data == b"%PDF-wait":
         import time
         time.sleep(3)

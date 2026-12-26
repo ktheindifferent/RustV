@@ -41,6 +41,10 @@ def exercise(work, app):
     assert call("profile") == ("pdf=available, office=available, ebook=unavailable\n"
                                 f"pdf-office-{token}\n")
     assert call("pdf") == "PDF\n"
+    assert call("split") == "a" * 8191 + "雪\n"
+    call("failed", "bundled document sandbox or converter exited with exit status: 17")
+    call("bytes", "stream did not contain valid UTF-8")
+    call("large", "document exceeds the output limit")
     assert call("rtf") == "RTF\n"
     call("timeout", "document conversion exceeded its timeout")
     call("capture")

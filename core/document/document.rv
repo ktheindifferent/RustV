@@ -94,10 +94,39 @@ fn _conversion(text extension, bytes data, int timeout) -> result<_Conversion> {
 // Limit the extracted text to 32 MiB.
 fn _output_limit() -> int { 32 << 20 }
 
+enum _ConversionStatus { Running(int), Complete, Exited(text), Unavailable(text) }
+
+// Check for an exit before comparing elapsed milliseconds with the deadline.
+// The error flag requests cleanup only when the child might still be alive.
+fn _conversion_wait(int timeout, mut fn(int) -> _ConversionStatus poll) -> result<unit,(text,bool)> {
+    let mut delay = 0;
+    loop {
+        match poll(delay) {
+            _ConversionStatus::Complete { return ok(()); }
+            _ConversionStatus::Exited(message) { return err((message,false)); }
+            _ConversionStatus::Unavailable(issue) { return err((issue,true)); }
+            _ConversionStatus::Running(elapsed) {
+                if elapsed >= timeout {
+                    return err(("document conversion exceeded its timeout",true));
+                }
+                let remaining = timeout - elapsed;
+                delay = if remaining < 25 { remaining } else { 25 };
+            }
+        }
+    }
+}
+
+// Check the byte count before decoding. The spare byte can end inside a
+// multibyte character when the converter has already exceeded the limit.
+fn _output_size(int size) -> result<unit> {
+    if size > _output_limit() { return err("document exceeds the output limit"); }
+    ok(())
+}
+
 // Run a validated conversion with the caller's timeout and enforce the output byte limit.
 fn extract_for(text extension, bytes data, int timeout, mut fn(_Conversion) -> result<text> run) -> result<text> {
     let value = run(_conversion(extension, data, timeout)?)?;
-    if text.byte_len(value) > _output_limit() { return err("document exceeds the output limit"); }
+    _output_size(text.byte_len(value))?;
     ok(value)
 }
 

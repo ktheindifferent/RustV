@@ -196,3 +196,29 @@ fn test_document_public_failures() -> result<unit> {
         ok(())
     })
 }
+
+fn test_document_deadline_and_output() -> result<unit> {
+    trials(|n| {
+        let remaining = (n % 49) + 1;
+        let elapsed = n % 9000;
+        let timeout = elapsed + remaining;
+        let mut calls = 0;
+        let outcome = _conversion_wait(timeout,|delay| {
+            calls += 1;
+            if calls == 1 {
+                test.equal(delay,0);
+                return _ConversionStatus::Running(elapsed);
+            }
+            test.equal(delay,if remaining > 25 { 25 } else { remaining });
+            _ConversionStatus::Running(timeout)
+        });
+        test.equal(calls,2);
+        test.equal(outcome,err(("document conversion exceeded its timeout",true)));
+        test.equal(_conversion_wait(0,|_| _ConversionStatus::Complete),ok(()));
+        test.equal(_conversion_wait(0,|_| _ConversionStatus::Exited("failure")),err(("failure",false)));
+        test.equal(_conversion_wait(timeout,|_| _ConversionStatus::Unavailable("lost")),err(("lost",true)));
+        test.equal(_output_size(_output_limit()),ok(()));
+        test.equal(_output_size(_output_limit()+remaining),err("document exceeds the output limit"));
+        ok(())
+    })
+}
