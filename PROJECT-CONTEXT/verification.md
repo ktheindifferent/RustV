@@ -341,6 +341,14 @@ in `core/matrix/matrix.rv`. A mixed target can also include the largest finite
 value, so fit normal and subnormal contributions separately in that case.
 The storage test checks invalid extents before arithmetic or allocation.
 
+Run `python3 tools/contracts.py stdlib.state_files stdlib.storage --stage 2 --cases 48 --sdk-coverage --timeout 2400`.
+The `state_files` suite links the reader, budget and output functions
+from `core/storage/storage.rv` alongside the JSON reader. It exercises
+the browser's nested snapshot format directly. The native SDK only
+restores one namespace per file. In `test_storage_damaged_snapshots`
+let the host create its private file, then preserve its mode on each
+replacement so a permissions error cannot mask a decoding error.
+
 Run `python3 tools/contracts.py stdlib.storage stdlib.storage_session --stage 2 --cases 64 --seed 985101`
 and `python3 tests/contract_runner.py`. In `tools/contracts.py` keep both
 suites in separate processes. Their save mode depends on process-wide

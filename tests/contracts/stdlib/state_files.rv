@@ -1233,3 +1233,88 @@ fn test_json_output_boundaries() -> result<unit> {
         ok(())
     })
 }
+
+// A web snapshot contains namespaces. A disk file contains their slots
+// directly. Generate the two spellings before calling either reader.
+fn test_storage_restore() -> result<unit> {
+    trials(|n| {
+        let (value,quoted) = state_word(n);
+        let key = "k_" + int_text(n);
+        let slot = "\"" + key + "\":" + quoted;
+        let file = "{" + slot + "}";
+        let raw = " \n { \"z\": {}, \"a\": { " + slot + " } }\t ";
+        let saves = _restore(raw,none())?;
+        test.equal(map_len(saves),2);
+        let slots = option_ok_or(map_get(saves,"a"),"missing namespace")?;
+        test.equal(map_get(slots,key),some(value));
+        test.equal(_save_file(saves,"a"),file);
+        test.equal(_save_file(saves,"z"),"{}");
+        test.equal(_save_file(saves,"missing"),"{}");
+        test.equal(_session_object(saves),"{\"a\":" + file + ",\"z\":{}}");
+        let disk = _restore(file,some("a"))?;
+        test.equal(map_len(disk),1);
+        test.equal(_save_file(disk,"a"),file);
+        for damaged in [file,"{\"a\":1}","{\"a\":{"+slot+",}}",raw+"!",raw+raw,
+                        "{\"a\":{\"b\":null}}","{\"a\":{\"b\":\"\\uDFFF\"}}"] {
+            let err(issue) = _restore(damaged,none()) else { return err("accepted invalid snapshot"); };
+            test.equal(issue,"invalid saved data for session");
+        }
+        let err(reason) = _restore(raw,some("a")) else { return err("accepted session as file"); };
+        test.equal(reason,"invalid saved data for a");
+        test.equal(_save_file(saves,"a"),file);
+        ok(())
+    })
+}
+
+fn storage_limit(text input, text message) -> result<unit> {
+    let err(issue) = _restore(input,none()) else { return err("accepted " + message); };
+    test.equal(issue,message);
+    ok(())
+}
+
+fn test_storage_restore_bounds() -> result<unit> {
+    // Charge decoded bytes, including the slot names. Four one-byte
+    // names and 32,767 four-byte scalars exactly fill the shared budget.
+    let full = text.repeat("🍵",8192);
+    let last = text.repeat("🍵",8191);
+    let a = "\"a\":\"" + full + "\"";
+    let b = "\"b\":\"" + full + "\"";
+    let c = "\"c\":\"" + full + "\"";
+    let d = "\"d\":\"" + last;
+    let first = "{\"one\":{" + a + "," + b;
+    let split = first + "},\"two\":{" + c + "," + d;
+    let joined = first + "," + c + "," + d;
+    for prefix in [split,joined] {
+        let bytes = prefix + "\"}}";
+        let saves = _restore(bytes,none())?;
+        test.equal(_session_object(saves),bytes);
+    }
+    storage_limit(split + "!\"}}","session storage exceeds 128 KiB")?;
+    storage_limit(joined + "!\"}}","storage exceeds 128 KiB")?;
+    storage_limit("{\"a\":{\"b\":\"" + full + "!\"}}","storage value exceeds 32 KiB")?;
+    trials(|n| {
+        let tag = "k" + int_text(n);
+        let mut apps = list<text>();
+        let mut slots = list<text>();
+        for i in 0..128 {
+            let name = "\"" + tag + "-" + int_text(i) + "\":";
+            if i < 16 { push(apps,name + "{}"); }
+            push(slots,name + "\"\"");
+        }
+        let group = "{" + text_join(apps,",");
+        let row = "{\"a\":{" + text_join(slots,",");
+        test.equal(map_len(_restore(group + "}",none())?),16);
+        let saved = _restore(row + "}}",none())?;
+        test.equal(map_len(option_ok_or(map_get(saved,"a"),"missing row")?),128);
+        storage_limit(group + ",\"extra\":{}}","a session can use up to 16 storage namespaces")?;
+        storage_limit(row + ",\"extra\":\"\"}}","storage exceeds 128 slots")?;
+        let key = text.repeat("k",64);
+        let full_name = "{\"" + key + "\":{\"" + key + "\":\"\"}}";
+        test.equal(_session_object(_restore(full_name,none())?),full_name);
+        let invalid = [key + "x","", ".bad","a:b","ä","A"][n%6];
+        let app = "{\"" + invalid + "\":{}}";
+        let file = "{\"a\":{\"" + invalid + "\":\"\"}}";
+        test.expect(is_err(_restore(app,none())) && is_err(_restore(file,none())),"invalid storage name");
+        ok(())
+    })
+}

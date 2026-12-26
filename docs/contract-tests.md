@@ -3867,6 +3867,16 @@ writes, including multibyte values at the 32 KiB slot limit and the last
 byte of a 128 KiB namespace. The version and JSON wrapper count toward
 the slot limit.
 
+The disk tests also install a damaged file in the private directory.
+Failed loads, saves and removals must leave every byte intact. The same
+slot must become readable when the file is repaired.
+
+Run `python3 tools/contracts.py stdlib.state_files --stage 2 --cases 48`
+to check the [snapshot reader](../tests/contracts/stdlib/state_files.rv)
+with nested session data and single-namespace files. The tests count
+decoded UTF-8 bytes, compare exact output and check the first byte,
+slot or namespace over each limit.
+
 The [session tests](../tests/contracts/stdlib/storage_session.rv) run
 separately in the same temporary storage mode that a game recording uses.
 Use this suite for larger trial counts. It checks scores, malformed and

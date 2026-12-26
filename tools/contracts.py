@@ -209,7 +209,7 @@ COMPANIONS = {
                            "json_value", "json_parse", "json_numbers", "json_path",
                            "json_binding", "json_groups",
                            "replay_input", "replay_schema", "replay_checks", "replay_output", "replay_ticks",
-                           "storage_output", "worker_messages",
+                           "storage", "storage_output", "worker_messages",
                            "service_json", "vault_json", "json_pages", "json_snapshot", "json_compact",
                            "decimal", "decimal_shortest", "csv_float"),
     "stdlib.system": ("desktop_messages", "json_string", "json_path"),
@@ -266,6 +266,10 @@ FRAGMENTS = {
     "fs_write": (("copy struct _Prior(", "host fn unix_modes("), ("fn _directory(", None)),
     "fsevents": (("const SCAN =", None),),
     "io": (("enum _Peer<T>", None),),
+    # Exercise the browser snapshot reader without linking the host lock or disk adapter.
+    "storage": (("use std text as utf8;", "use local slot_list;"),
+                ("type _Slots =", "host fn locked"),
+                ("fn _name(", "fn _update<"), ("fn _read_slots(", None)),
     "object_id": (("use std random;", "use std task;"), ("fn _suffix(", "fn object_id(")),
     "io_read": (("use std error;", "host fn invalid_size("), ("const MAX_BYTES =", None)),
     # Share the writer's field constructors and the reader's value

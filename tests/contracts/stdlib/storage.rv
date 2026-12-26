@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std env;
+use std fs;
 use std storage;
 use std test;
 use std text;
@@ -120,6 +121,37 @@ fn test_storage_replace_disk() -> result<unit> {
         let saved = option_ok_or(storage.load_versioned(app,key,version)?,"missing winner")?;
         test.equal((saved.version,saved.data),(version,"[1]"));
         test.expect(storage.remove(app,key)?,"remove");
+        ok(())
+    })
+}
+
+// Give the real reader an existing file that cannot be restored. Failed
+// reads and updates must preserve its exact bytes for manual recovery.
+fn test_storage_damaged_snapshots() -> result<unit> {
+    isolated_storage()?;
+    test.expect(storage.persistent(),"expected a disk-backed trial directory");
+    let root = option_ok_or(env.get("RUSTV_CONTRACT_STORAGE"),"missing private directory")?;
+    let app = "trial-damage";
+    storage.save(app,"seed","create private file")?;
+    let name = fs.checked_join(path(root),"rustv-saves/app-trial-damage.json")?;
+    trials(|n| {
+        let value = int_text(n);
+        let slot = "{\"score\":\"" + value + "\"";
+        let suffix = ["",",}",",\"other\":false}",",\"other\":{}}","} []",",\"other\":\"\\uDF00\"}"][n%6];
+        let broken = slot + suffix;
+        fs.replace_text_preserving_mode(name,broken)?;
+        let issue = "invalid saved data for " + app;
+        test.equal(storage.load(app,"score"),err(issue));
+        test.equal(storage.save(app,"other","changed"),err(issue));
+        test.equal(storage.remove(app,"score"),err(issue));
+        test.equal(fs.read_text_bounded(name,text.byte_len(broken))?,broken);
+
+        let repaired = slot + ",\"other\":\"\\u96ea\"}";
+        fs.replace_text_preserving_mode(name,repaired)?;
+        test.equal(storage.load(app,"score")?,some(value));
+        test.equal(storage.load(app,"other")?,some("雪"));
+        test.equal(storage.keys(app)?,["other","score"]);
+        test.equal(fs.read_text_bounded(name,text.byte_len(repaired))?,repaired);
         ok(())
     })
 }
