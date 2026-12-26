@@ -238,3 +238,102 @@ fn test_integer_pattern_bounds() -> result<unit> {
         ok(())
     })
 }
+
+// The generated child grammar is some(name), ok(name) or err(name),
+// optionally followed by a capture. Keep the closing token for the
+// enclosing field parser and report the absolute cursor on failure.
+fn contract_field_child(list<text> words, int child)
+    -> result<(int,text,text,option<text>),(int,text)> {
+    let (after,tag) = pattern_identifier(words,child)?;
+    let inner = pattern_close(words,after,"(")?;
+    let (pos,name) = pattern_identifier(words,inner)?;
+    let (end,kind) = pattern_wrapper(words,pos,tag)?;
+    let (next,capture) = pattern_capture(words,end,|at,label| binding_conflict(label,false))?;
+    ok((next,kind,name,capture))
+}
+
+fn test_pattern_nested_fields() -> result<unit> {
+    trials(|n| {
+        let mut words = ["prefix";draw(n,0)%9];
+        push(words,"{");
+        let start = list_len(words);
+        let count = 1+n%7;
+        let rest = draw(n,1)%2 == 1;
+        let mut fields = list<(int,text,int,bool)>();
+        let mut children = list<(int,text,text,option<text>)>();
+        for i in 0..count {
+            if i > 0 { push(words,","); }
+            let key = "field"+int_text(i);
+            let at = list_len(words);
+            let flags = draw(n,i+2);
+            let explicit = i == 0 || flags & 1 != 0;
+            push(words,key);
+            if explicit { push(words,":"); }
+            push(fields,(at,key,list_len(words),explicit));
+            if !explicit { continue; }
+            let (tag,kind) = [("some","Option::Some"),("ok","Result::Ok"),("err","Result::Err")][flags%3];
+            let label = "value"+int_text(i);
+            list_extend(words,[tag,"(",label]);
+            if flags & 2 != 0 { push(words,","); }
+            push(words,")");
+            let mut capture = none::<text>();
+            if i == 0 || flags & 4 != 0 {
+                let alias = "whole"+int_text(i);
+                list_extend(words,["as",alias]);
+                capture = some(alias);
+            }
+            push(children,(list_len(words),kind,label,capture));
+        }
+        if rest { list_extend(words,[",",".."]); }
+        else if n%2 == 1 { push(words,","); }
+        push(words,"}");
+        let next = list_len(words);
+        list_extend(words,["as","outside","=>"]);
+        let mut seen = list<(int,text,int,bool)>();
+        let mut nested = list<(int,text,text,option<text>)>();
+        let got = pattern_fields(words,start,|at,label,child,explicit| {
+            push(seen,(at,label,child,explicit));
+            if !explicit { return ok(some(child)); }
+            let result = contract_field_child(words,child)?;
+            push(nested,result);
+            ok(some(result.0))
+        });
+        test.equal(got,ok((next,rest)));
+        test.equal(seen,fields);
+        test.equal(nested,children);
+        test.equal(pattern_capture(words,next,|at,label| ok(())),ok((next+2,some("outside"))));
+        ok(())
+    })
+}
+
+fn test_pattern_truncated_fields() -> result<unit> {
+    trials(|n| {
+        let start = n%12;
+        let tag = ["some","ok","err"][draw(n,0)%3];
+        let mut words = ["before";start];
+        let key = "key"+int_text(n);
+        list_extend(words,[key,":",tag,"(","x",",",")","as","alias",",","..","}"]);
+        // Every proper prefix stops at its own end. A comma is only
+        // consumed by a wrapper when followed by a closing parenthesis.
+        for i in 0..12 {
+            let cut = start+i;
+            let tokens = words[..cut];
+            let mut calls = 0;
+            let got = pattern_fields(tokens,start,|at,label,child,explicit| {
+                calls += 1;
+                if !explicit { return ok(some(child)); }
+                let parsed = contract_field_child(tokens,child)?;
+                ok(some(parsed.0))
+            });
+            let reason = if i == 6 { "expected ), got ," }
+                else if i == 11 { ".. must be last in a field pattern" }
+                else { "unexpected end of file" };
+            test.equal(got,err((cut,reason)));
+            test.equal(calls,if i == 0 { 0 } else { 1 });
+        }
+        words[start+8] = "@}";
+        test.equal(contract_field_child(words,start+2),
+            err((start+9,"expected an identifier before the end of the interpolation field")));
+        ok(())
+    })
+}

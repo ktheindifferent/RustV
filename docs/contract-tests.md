@@ -4205,6 +4205,16 @@ python3 tools/contracts.py language.patterns language.diagnostics --stage 2 --ca
 python3 tools/contracts.py language.diagnostics --stage 2 --replay 1
 ```
 
+The [field reader tests](../tests/contracts/compiler/pattern_items.rv)
+generate records that mix shorthand fields with `some`, `ok` and `err`
+patterns. They check the position of each field, the capture on the
+child and the separate capture after the closing brace. The truncation
+test checks all twelve proper prefixes of a field sequence, including
+a trailing comma and a final `..`. Replay `11` to start eleven tokens
+into the input.
+
+Run `python3 tools/contracts.py compiler.pattern_items --from-input 0 --cases 84`.
+
 Run `python3 tests/compiler/compiler_fuzz.py --patterns --native --seed 1500000 --cases 1440`
 to compare source programs with a known missing case. For each group of
 four seeds, the fuzzer generates a complete match, removes one arm,
