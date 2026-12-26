@@ -160,13 +160,13 @@ fn test_lab_check_verification() -> result<unit> {
     let mut shown = catalog;
     shown.seconds = some(1.0f64);
     shown.suites = [run];
-    test.equal(verify_checks("compiler", catalog, shown, rules),
+    test.equal(verify_checks(["compiler"], catalog, shown, rules),
                ok("compiler  2/2 functions reached in 2 reviewed checks"));
-    test.expect(is_err(verify_checks("unknown", catalog, shown, rules)), "unknown area");
-    test.expect(is_err(verify_checks("stdlib", catalog, shown, rules)), "missing inventory");
-    test.expect(is_err(verify_checks("compiler", catalog, shown, first)), "unreviewed function");
-    test.expect(is_err(verify_checks("compiler", catalog, shown, rules + pair)), "duplicate rule");
-    test.expect(is_err(verify_checks("compiler", catalog, shown, rules + "broken")), "malformed rule");
+    test.expect(is_err(verify_checks(["unknown"], catalog, shown, rules)), "unknown area");
+    test.expect(is_err(verify_checks(["stdlib"], catalog, shown, rules)), "missing inventory");
+    test.expect(is_err(verify_checks(["compiler"], catalog, shown, first)), "unreviewed function");
+    test.expect(is_err(verify_checks(["compiler"], catalog, shown, rules + pair)), "duplicate rule");
+    test.expect(is_err(verify_checks(["compiler"], catalog, shown, rules + "broken")), "malformed rule");
     let mut changed = run;
     changed.source = "other.rv";
     let mut indirect = run;
@@ -177,7 +177,7 @@ fn test_lab_check_verification() -> result<unit> {
     failed.passed = some(false);
     for invalid in [changed, indirect, fixed, failed] {
         shown.suites = [invalid];
-        test.expect(is_err(verify_checks("compiler", catalog, shown, rules)), "wrong trial origin");
+        test.expect(is_err(verify_checks(["compiler"], catalog, shown, rules)), "wrong trial origin");
     }
     for invalid in [Check(false, none(), "", some(names), some(3), some(names), none()),
                     Check(true, none(), "", some(names), some(0), some(names), none()),
@@ -186,15 +186,15 @@ fn test_lab_check_verification() -> result<unit> {
         let mut missed = run;
         missed.results = some(map["first" => invalid, "pair" => both]);
         shown.suites = [missed];
-        test.expect(is_err(verify_checks("compiler", catalog, shown, rules)), "unverified first case");
+        test.expect(is_err(verify_checks(["compiler"], catalog, shown, rules)), "unverified first case");
     }
     shown.suites = [];
-    test.expect(is_err(verify_checks("compiler", catalog, shown, rules)), "omitted suite");
+    test.expect(is_err(verify_checks(["compiler"], catalog, shown, rules)), "omitted suite");
     shown.suites = [run];
     shown.source_id = none();
-    test.expect(is_err(verify_checks("compiler", catalog, shown, rules)), "unidentified run");
+    test.expect(is_err(verify_checks(["compiler"], catalog, shown, rules)), "unidentified run");
     shown.source_id = some(text.repeat("b", 64));
-    test.expect(is_err(verify_checks("compiler", catalog, shown, rules)), "outdated run");
+    test.expect(is_err(verify_checks(["compiler"], catalog, shown, rules)), "outdated run");
     ok(())
 }
 
@@ -226,25 +226,33 @@ fn test_lab_module_verification() -> result<unit> {
                ok(summary + ", 2 verified in this report"));
     test.equal(review_progress("stdlib", catalog, some(shown), rules),
                ok("stdlib  3 functions, 2 reviewed, 2 with input trials in every check, 2 verified in this report"));
-    test.equal(verify_checks("stdlib.writer", catalog, shown, rules),
-               ok("stdlib.writer  2/2 functions reached in 2 reviewed checks"));
+    let full = "stdlib.writer  2/2 functions reached in 2 reviewed checks";
+    test.equal(verify_checks(["stdlib.writer"], catalog, shown, rules), ok(full));
+    test.equal(verify_checks([], catalog, shown, rules), err("Choose at least one area."));
+    test.equal(verify_checks(["stdlib.writer","stdlib.writer"], catalog, shown, rules), err("Duplicate area."));
+    let failed = "FAILED stdlib.writer_extra  0/1 functions reached in 0 reviewed checks\n"+
+                 "No verified trial for writer_extra.c";
+    test.equal(verify_checks(["stdlib.writer_extra","stdlib.writer"], catalog, shown, rules),
+               err(failed+"\n"+full));
+    test.equal(verify_checks(["stdlib.writer","stdlib.writer_extra"], catalog, shown, rules),
+               err(full+"\n"+failed));
     for scope in ["stdlib", "stdlib.", "stdlib.writ", "stdlib.writer_extra", "stdlib.writer.a",
                   "stdlib.other", "compiler.writer", "writer"] {
-        test.expect(is_err(verify_checks(scope, catalog, shown, rules)), "unexpected module " + scope);
+        test.expect(is_err(verify_checks([scope], catalog, shown, rules)), "unexpected module " + scope);
     }
     shown.suites = [runs[0]];
     test.equal(review_progress("stdlib.writer", catalog, some(shown), rules),
                ok(summary + ", 1 verified in this report"));
-    test.expect(is_err(verify_checks("stdlib.writer", catalog, shown, rules)), "omitted other suite");
+    test.expect(is_err(verify_checks(["stdlib.writer"], catalog, shown, rules)), "omitted other suite");
     shown.suites = [..runs, runs[0]];
-    test.expect(is_err(verify_checks("stdlib.writer", catalog, shown, rules)), "duplicate suite");
+    test.expect(is_err(verify_checks(["stdlib.writer"], catalog, shown, rules)), "duplicate suite");
     test.expect(is_err(review_progress("stdlib.writer", catalog, some(shown), rules)), "duplicate suite in progress");
     shown.suites = runs;
     shown.stdlib = 2;
-    test.expect(is_err(verify_checks("stdlib.writer", catalog, shown, rules)), "inconsistent report");
+    test.expect(is_err(verify_checks(["stdlib.writer"], catalog, shown, rules)), "inconsistent report");
     shown.stdlib = 3;
     catalog.missing = [];
-    test.expect(is_err(verify_checks("stdlib.writer", catalog, shown, rules)), "inconsistent catalog");
+    test.expect(is_err(verify_checks(["stdlib.writer"], catalog, shown, rules)), "inconsistent catalog");
     ok(())
 }
 

@@ -1896,6 +1896,10 @@ then select the exact `math.` prefix in every suite. Include both
 `stdlib.math` and `stdlib.math_f32` when collecting the report.
 `test_lab_module_verification` checks module boundaries, omitted suites,
 duplicate suites and inconsistent counts.
+For `--verify-checks AREA... REPORT.json`, index suites and parse the
+manifest once. In `verify_scope` keep evidence and totals local to each
+area. Run `python3 tests/test_lab.py` to check failures in both orders,
+duplicate arguments and a mixed compiler and library report.
 Use `--review-progress stdlib [REPORT.json]` to compare the linked and
 input-based review counts to the number verified in a single report.
 In `verify.rv`, `review_states` retains the least complete review for each

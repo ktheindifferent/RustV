@@ -346,6 +346,11 @@ python3 tools/contracts.py stdlib.math stdlib.math_f32 --stage 2 --cases 512 --s
 build/contracts/test-lab --verify-checks stdlib.math build/contracts/math-run.json
 ```
 
+To check several modules or areas together, list each name once before
+the report path. Test Lab reads the file once and prints results in the
+order given. A failed check causes a nonzero exit even if later modules
+pass. Each module still needs its own trial evidence.
+
 Use `--review-progress` with the same area names to count functions at
 each step. Omit the report to inspect the tests before running them.
 With a report the command counts verified functions and allows partial
@@ -583,8 +588,7 @@ offset or a rank that would wrap must return `none()`.
 
 ```sh
 python3 tools/contracts.py stdlib.grid stdlib.ranges --stage 2 --cases 256 --seed 1255137 --sdk-coverage --timeout 1200 --report build/contracts/grid-ranges.json
-build/contracts/test-lab --verify-checks stdlib.grid build/contracts/grid-ranges.json
-build/contracts/test-lab --verify-checks stdlib.ranges build/contracts/grid-ranges.json
+build/contracts/test-lab --verify-checks stdlib.grid stdlib.ranges build/contracts/grid-ranges.json
 ```
 
 The [stream tests](../tests/contracts/stdlib/streams.rv) supply readers that
@@ -999,10 +1003,9 @@ python3 tools/contracts.py stdlib.autodiff stdlib.matrix stdlib.neural \
     stdlib.tensor_sparse stdlib.transformer stdlib.safetensors \
     --stage 2 --seed 1262137 --cases 256 --sdk-coverage --timeout 1200 \
     --report build/contracts/models.json
-for module in autodiff matrix neural safetensors stats tensor transformer
-do
-    build/contracts/test-lab --verify-checks "stdlib.$module" build/contracts/models.json
-done
+build/contracts/test-lab --verify-checks stdlib.autodiff stdlib.matrix \
+    stdlib.neural stdlib.safetensors stdlib.stats stdlib.tensor \
+    stdlib.transformer build/contracts/models.json
 ```
 
 Run `python3 tools/contracts.py stdlib.tensor --cases 2048` for generated

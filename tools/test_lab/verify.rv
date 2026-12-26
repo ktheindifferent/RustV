@@ -152,18 +152,41 @@ fn review_progress(text scope, Report catalog, option<Report> source, text manif
     ok(line + f", {verified} verified in this report")
 }
 
-fn verify_checks(text scope, Report catalog, Report report, text manifest) -> result<text> {
+// Read and index one report for the whole request. A failure in one
+// area must not suppress results or supply trial hits for another.
+fn verify_checks(list<text> scopes, Report catalog, Report report, text manifest) -> result<text> {
+    if list_len(scopes) == 0 { return err("Choose at least one area."); }
+    if set_len(set_from(scopes)) != list_len(scopes) { return err("Duplicate area."); }
     if evidence_source(catalog, report) != "current" {
         return err("A report for the current source is required.");
     }
-    let (area, prefix, required) = check_inventory(scope, catalog, report)?;
-    let total = set_len(required);
     let rules = checked_rules(manifest)?;
     let planned = map[for item in catalog.suites { (item.name, item) }];
     let tested = map[for item in report.suites { (item.name, item) }];
     if map_len(planned) != list_len(catalog.suites) || map_len(tested) != list_len(report.suites) {
         return err("Duplicate suite name.");
     }
+    let mut lines = list<text>();
+    let mut failed = false;
+    for scope in scopes {
+        let (area, prefix, required) = check_inventory(scope, catalog, report)?;
+        let checked = verify_scope(scope, area, prefix, required, rules, planned, tested);
+        if list_len(scopes) == 1 { return checked; }
+        match checked {
+            ok(summary) { push(lines, summary); }
+            err(detail) {
+                failed = true;
+                push(lines, "FAILED " + detail);
+            }
+        }
+    }
+    let output = text_join(lines, "\n");
+    if failed { err(output) } else { ok(output) }
+}
+
+fn verify_scope(text scope, text area, text prefix, set<text> required, list<Rule> rules,
+                map<text, Suite> planned, map<text, Suite> tested) -> result<text> {
+    let total = set_len(required);
     let mut reached = set<text>();
     let mut checks = 0;
     let mut problems = list<text>();

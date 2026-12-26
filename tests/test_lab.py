@@ -251,7 +251,8 @@ def verify_review_command(work, original):
         data = json.dumps(catalog).encode("utf-8")
         assert not size or size >= len(data)
         report.write_bytes(data.ljust(size, b" "))
-        result = subprocess.run([LAB, "--verify-checks", area, report], cwd=work,
+        scopes = [area] if isinstance(area, str) else area
+        result = subprocess.run([LAB, "--verify-checks", *scopes, report], cwd=work,
                                 capture_output=True, text=True, timeout=45)
         assert (result.returncode == 0) == success, result
         assert (page.read_bytes() if page.exists() else None) == before
@@ -273,7 +274,12 @@ def verify_review_command(work, original):
         assert f"{count}/{count} functions" in run("compiler", True, limit)
         assert "file exceeds size limit" in run("compiler", False, limit + 1)
         assert "Choose compiler" in run("invalid", False)
-        assert f"{len(math_names)}/{len(math_names)} functions" in run("stdlib.math", True)
+        math_result = run("stdlib.math", True).strip()
+        assert f"{len(math_names)}/{len(math_names)} functions" in math_result
+        compiler_result = run("compiler", True).strip()
+        assert run(["stdlib.math", "compiler"], True).splitlines() == [math_result, compiler_result]
+        assert "Duplicate area" in run(["compiler", "compiler"], False)
+        assert "Unknown standard library module" in run(["compiler", "stdlib.mat"], False)
         total = len(math_names)
         summary = f"stdlib.math  {total} functions, {total} reviewed, {total} with input trials in every check"
         assert progress("stdlib.math", False).strip() == summary
@@ -285,6 +291,8 @@ def verify_review_command(work, original):
         assert f"{len(math_names)}/{len(math_names) + 1} functions" in run("stdlib", False)
         catalog["suites"] = [suite for suite in suites if suite["name"] != "stdlib.math_f32"]
         assert "stdlib.math_f32" in run("stdlib.math", False)
+        mixed = run(["stdlib.math", "compiler"], False)
+        assert "FAILED stdlib.math" in mixed and "stdlib.math_f32" in mixed and compiler_result in mixed
         catalog["suites"] = suites
         compiler = next(suite for suite in suites if suite["name"].startswith("compiler."))
         case = compiler["cases"][0]
@@ -293,6 +301,8 @@ def verify_review_command(work, original):
         hits.remove(missed)
         error = run("compiler", False)
         assert case in error and missed in error
+        mixed = run(["stdlib.math", "compiler"], False)
+        assert math_result in mixed and "FAILED compiler" in mixed and missed in mixed
         # No other hit, including another review of this name, can make
         # the missing case count toward completion.
         assert f", {count - 1} verified in this report" in progress("compiler", True)
