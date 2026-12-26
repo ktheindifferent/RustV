@@ -122,11 +122,14 @@ Use **Compare with** to compare stages. Check **Sources** because each
 stage takes its own snapshot. **Replay** beside a failure uses the recorded
 stage. To replay on all three, set **Replay input** and choose **All stages**.
 
-Leave **First draw**
-and **Replay input** empty to include the 22 fixed boundary inputs. Enter
-a **First draw** to try only generated inputs from that zero-based index.
-Use **Replay input** by itself to repeat one input value. The dashboard
-accepts up to 10,000 generated trials per property.
+Test Lab accepts up to 10,000 trials per property. Leave the three
+optional input fields empty to include the 22 fixed boundary inputs
+before the random draws. To skip the boundaries, use one field.
+
+- **First draw** starts at a zero-based index in the seeded sequence.
+- **First input** runs consecutive integers starting at the given value.
+  The seed has no effect on these inputs.
+- **Replay input** repeats a single value.
 
 During a run, follow the number of finished and failed suites, total
 elapsed time and time in the current batch. Select **Current batch** to
@@ -135,7 +138,8 @@ completion once its results are available. **Reviewing results** includes
 checking coverage and saving the report.
 
 Expand **Preview inputs** to regenerate values from a run's settings.
-Choose a boundary input or enter a draw index. The preview shows the
+Choose a boundary input, a draw index or a value in a consecutive range.
+The preview shows the
 unsigned decimal value used for replay and its hexadecimal form.
 **Copy input** copies the decimal value. **Copy replay** uses the
 suite open in the inspector. In a live session **Use as replay** loads
@@ -143,11 +147,12 @@ the settings without starting a run. Check your suite selection before
 starting. A preview cannot tell you whether a failed test reached that
 input. Use the attempted input count and failure detail for that.
 
-After a run, **Load next range** fills in the following draws under the
-same seed, stage, time limit and measurement setting. It keeps your current suite
-selection. Review those settings before you run again. This control
-shortens the last range at the maximum index and disappears after that
-draw, on replays and on reports with more than 10,000 trials.
+After a run, **Load next range** prepares the next draws or consecutive
+values with the same seed, stage, time limit and measurement setting.
+It keeps your current suite selection. Review the settings before running
+again. The last range stops at the largest unsigned 64-bit value. The
+button disappears there, on replays and on reports with more than 10,000
+trials.
 
 Select **Measure standard library and Lantern execution** to build a
 separate SDK with runtime probes. Allow time for the first Cargo build.
@@ -3069,12 +3074,25 @@ python3 tools/contracts.py stdlib.bytes --seed 42 --cases 128
 python3 tools/contracts.py stdlib.bytes --seed 42 --from-draw 128 --cases 128
 ```
 
-A draw index selects a position in the random sequence. A replay takes
-the input value at that position. Use one option at a time. The first
-and last indices must fit unsigned 64-bit integers. The JSON report
-stores `from_draw` as a decimal string when you request a range.
-Fixed examples outside properties still run. Each report describes a
-single run, including when `--require-all` checks a range.
+Use `--from-input VALUE` to give every property `--cases` consecutive
+integers beginning at that value. This skips the fixed boundaries and
+the random draws. For example, run all 512 wall patterns at all nine
+goal positions, all 1,024 acyclic graphs in the five-node model, or
+the final three unsigned values.
+
+```sh
+python3 tools/contracts.py stdlib.grid --stage 2 --from-input 0 --cases 4608
+python3 tools/contracts.py stdlib.graph --stage 2 --from-input 0 --cases 1024
+python3 tools/contracts.py stdlib.bytes kernel.color --from-input 18446744073709551613 --cases 3
+```
+
+Use only one of `--from-draw`, `--from-input` and `--replay`. A draw
+index selects a position in a seeded sequence. A replay takes a single
+input value. The first and last indices or input values must fit unsigned
+64-bit integers. The JSON report stores `from_draw` or `from_input` as
+a decimal string. Fixed examples outside properties still run. Each
+report describes a single run, including when `--require-all` checks a
+range.
 
 The runner checks the exact order of the boundary values and calculates
 the expected seeded values independently. A passing property must finish

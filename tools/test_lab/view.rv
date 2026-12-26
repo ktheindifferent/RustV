@@ -262,6 +262,10 @@ fn summary(Report report) -> text {
     let stamp = option_unwrap_or(report.started,"");
     let when = if stamp == "" { "" } else { f"<time datetime='{escape(stamp)}'>{escape(stamp)}</time> · " };
     let trials = if let some(input) = report.replay { "Replay "+escape(input) }
+        else if let some(first) = report.from_input {
+            if report.trials == 1 { "Input "+escape(first) }
+            else { f"{report.trials} consecutive inputs from {escape(first)}" }
+        }
         else if report.trials == 1 { f"Seed {escape(report.seed)} · 1 generated trial" }
         else { f"Seed {escape(report.seed)} · {report.trials} generated trials" };
     let start = if let some(n) = report.from_draw { " from draw "+escape(n) } else { "" };
@@ -575,8 +579,9 @@ fn source_notice(Report catalog, Report shown, map<text,Suite> reports) -> text 
 fn preview_inputs(Report catalog, Report report) -> text {
     if is_none(report.seconds) || is_some(report.replay) { return ""; }
     let ok(seed) = parse_int(report.seed) else { return ""; };
-    let ok(first) = parse_int(option_unwrap_or(report.from_draw,"0")) else { return ""; };
-    let edges = if is_some(report.from_draw) { list<text>() }
+    let sequential = is_some(report.from_input);
+    let ok(first) = parse_int(option_unwrap_or(report.from_input,option_unwrap_or(report.from_draw,"0"))) else { return ""; };
+    let edges = if sequential || is_some(report.from_draw) { list<text>() }
         else { option_unwrap_or(report.boundary_inputs,option_unwrap_or(catalog.boundary_inputs,list<text>())) };
     let mut choices = list<text>();
     for value in edges {
@@ -590,19 +595,23 @@ fn preview_inputs(Report catalog, Report report) -> text {
     // A draw index can be larger than a JavaScript safe integer. Pass
     // both the first index and all input values as decimal strings.
     let end = first + (report.trials-1);
-    let values = [for i in 0..report.trials { int_text(random.int_at(seed,first+i)) }];
-    let draws = text_join(values,",");
-    let limits = if first == end { f"Draw {first}" } else { f"Draws {first} to {end}" };
+    let attrs = if sequential { f"data-sequence='{report.trials}'" } else {
+        let values = [for i in 0..report.trials { int_text(random.int_at(seed,first+i)) }];
+        "data-draws='" + text_join(values,",") + "'"
+    };
+    let kind = if sequential { "Input" } else { "Draw" };
+    let field = if sequential { "Input value" } else { "Draw index" };
+    let limits = if first == end { f"{kind} {first}" } else { f"{kind}s {first} to {end}" };
     let total = list_len(edges);
     let label = if total == 0 { limits } else { f"{total} boundary inputs · {limits}" };
-    f"<details class='gaps helpers' id='input-preview' data-first='{first}' data-draws='{draws}'>" +
+    f"<details class='gaps helpers' id='input-preview' data-first='{first}' {attrs}>" +
         f"<summary>Preview inputs <span>{label}</span></summary>" +
         "<p>Recreate values from the run settings with this version of the fuzzer. Each test shows how many inputs it tried.</p>" +
         "<div class='preview-grid'>" + boundaries +
-        "<label>Draw index<span class='preview-step'>" +
-        "<button id='prev-draw' aria-label='Previous draw'>−</button>" +
+        f"<label>{field}<span class='preview-step'>" +
+        "<button id='prev-draw' aria-label='Previous input'>−</button>" +
         f"<input id='preview-draw' value='{first}' inputmode='numeric' maxlength='20' aria-describedby='preview-note'>" +
-        "<button id='more-draw' aria-label='Next draw'>+</button></span></label>" +
+        "<button id='more-draw' aria-label='Next input'>+</button></span></label>" +
         "<output id='preview-result' aria-live='polite'><code id='preview-value'></code>" +
         "<span id='preview-note'></span></output></div>" +
         "<div class='preview-actions'><button class='small' id='copy-value'>" + icon("copy") + "Copy input</button>" +
@@ -614,14 +623,16 @@ fn preview_inputs(Report catalog, Report report) -> text {
 // range. The index can exceed the browser's exact integer range.
 fn next_draws(Report report) -> text {
     if is_none(report.seconds) || is_some(report.replay) || report.trials > 10000 { return ""; }
-    let ok(start) = parse_int(option_unwrap_or(report.from_draw,"0")) else { return ""; };
+    let ok(start) = parse_int(option_unwrap_or(report.from_input,option_unwrap_or(report.from_draw,"0"))) else { return ""; };
     let remaining = 18446744073709551615 - start;
     if report.trials > remaining { return ""; }
     let first = start + report.trials;
     let available = remaining - report.trials + 1;
     let count = if available < report.trials { available } else { report.trials };
+    let hint = if is_some(report.from_input) { f"Load {count} consecutive inputs starting at {first}" }
+        else { f"Load {count} generated inputs starting at draw {first}" };
     f"<button class='small live-only' id='next-draws' data-first='{first}' data-count='{count}' " +
-        f"title='Load {count} generated inputs starting at draw {first}'>Load next range</button>"
+        f"title='{hint}'>Load next range</button>"
 }
 
 fn run_option(int index, Report report, bool chosen) -> text {
@@ -663,10 +674,11 @@ fn render(Report catalog, list<Report> history, int index, option<Report> baseli
     let mut out = list<text>();
     let replay = escape(option_unwrap_or(shown.replay,""));
     let start = escape(option_unwrap_or(shown.from_draw,""));
+    let first = escape(option_unwrap_or(shown.from_input,""));
     let measured = if is_some(shown.library) { "true" } else { "false" };
     let detailed = if is_some(shown.sdk_coverage) { "true" } else { "false" };
     push(out,f"<div id='snapshot' data-sdk-coverage='{detailed}' data-measure='{measured}' data-stage='{shown.stage}' data-seed='{escape(shown.seed)}' " +
-        f"data-timeout='{option_unwrap_or(shown.timeout,180)}' data-trials='{shown.trials}' data-replay='{replay}' data-from-draw='{start}' " +
+        f"data-timeout='{option_unwrap_or(shown.timeout,180)}' data-trials='{shown.trials}' data-replay='{replay}' data-from-draw='{start}' data-from-input='{first}' " +
         f"data-version='{escape(option_unwrap_or(shown.version,""))}'>");
     push(out,"<div class='run-info'><div class='summary'>"+summary(shown));
     if let some(id) = shown.source_id { push(out," · <span>Sources " + source_label(id) + "</span>"); }

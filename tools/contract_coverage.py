@@ -62,10 +62,13 @@ def trial_environment(args):
                RUSTV_TRIAL_TRACE="1")
     env.pop("RUSTV_REPLAY", None)
     env.pop("RUSTV_FROM_DRAW", None)
+    env.pop("RUSTV_FROM_INPUT", None)
     if args.replay is not None:
         env["RUSTV_REPLAY"] = str(args.replay)
     elif getattr(args, "from_draw", None) is not None:
         env["RUSTV_FROM_DRAW"] = str(args.from_draw)
+    elif getattr(args, "from_input", None) is not None:
+        env["RUSTV_FROM_INPUT"] = str(args.from_input)
     return env
 
 

@@ -815,7 +815,19 @@ through `tools/test_lab`. Check the last draw before adding offsets.
 `contract_coverage.trial_environment` clears inherited draw and replay
 settings. To reproduce the final index use
 `python3 tools/contracts.py stdlib.bytes kernel.fields --from-draw 18446744073709551615 --cases 1 --seed 0`.
-The generated input is zero. For a generated-only coverage check run
+The generated input is zero.
+
+`--from-input VALUE` sets `RUSTV_FROM_INPUT` for consecutive values.
+`trial_environment` removes all three inherited selectors. Verify both
+runners with `python3 tests/contract_runner.py` and
+`python3 tools/contracts.py stdlib.bytes kernel.color --from-input 18446744073709551613 --cases 3`.
+Check `count - 1 <= MAX_INT - first` before adding an offset. Store
+`from_input` as decimal text and keep the mode when loading the next
+range. Validate reported failures and first hits against the selected
+range. In the preview compute successive values with BigInt. A replay
+copied from any range needs only the input value.
+
+For a generated-only coverage check run
 `python3 tools/contracts.py --require-all --from-draw 0 --cases 128 --seed 1477271 --timeout 720`.
 Use the default run as well so the boundary checks remain covered.
 Seed 1720418 with 256 generated draws missed the scanner's Unicode
@@ -1932,7 +1944,8 @@ for two saved reports. Validate both before saving either output.
 The offline page keeps the counts, settings and case links without
 embedding the earlier diagnostics. Test replays by input alone and
 distinguish an explicit first draw of zero from the default boundary
-set. The browser tests cover keyboard navigation from a filtered view.
+set. Compare consecutive ranges by starting value and count, even when
+the seeds differ. The browser tests cover keyboard navigation from a filtered view.
 
 `trial_locations` in `tools/test_lab/compare.rv` compares the union of
 uncovered and example-only locations per function across two runs. Match

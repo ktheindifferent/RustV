@@ -460,6 +460,31 @@ async function test(browser) {
     await page.keyboard.press("Escape");
     await page.setViewportSize({width: 1280, height: 800});
 
+    await page.goto(pathToFileURL("consecutive.html").href);
+    await page.evaluate(() => Object.defineProperty(navigator, "clipboard", {
+        value: {writeText: async command => { window.copied = command; }}
+    }));
+    const maximum = "18446744073709551615";
+    const penultimate = "18446744073709551614";
+    await page.click("#input-preview > summary");
+    assert.equal(await page.locator("#preview-edge").count(), 0);
+    assert.equal(await page.textContent("#preview-value"), penultimate);
+    assert.ok(await page.isDisabled("#prev-draw"));
+    await page.click("#more-draw");
+    assert.equal(await page.textContent("#preview-value"), maximum);
+    assert.ok(await page.isDisabled("#more-draw"));
+    await page.fill("#search-box", "compiler.literals");
+    await page.click("#copy-preview");
+    const single = await page.evaluate(() => window.copied);
+    assert.match(single, /^python3 tools\/contracts.py compiler\.literals /);
+    assert.ok(single.endsWith("--replay " + maximum) && !single.includes("--from-input"), single);
+    await page.click("#copy-check");
+    const range = await page.evaluate(() => window.copied);
+    assert.ok(range.endsWith("--from-input " + penultimate + " --cases 2"), range);
+    await page.fill("#preview-draw", "18446744073709551616");
+    assert.ok(await page.isDisabled("#copy-preview"));
+    assert.match(await page.textContent("#preview-note"), /Enter an input from/);
+
     await page.goto(pathToFileURL("requirements.html").href);
     await page.click(".requirements > summary");
     for (const width of [1280, 320]) {
@@ -804,6 +829,14 @@ async function test(browser) {
     await page.fill("#input", "0");
     await page.click("#verify");
     assert.match(await page.textContent("#alert"), /Clear either/);
+    await page.fill("#from-input", last);
+    await page.fill("#input", "");
+    await page.click("#verify");
+    assert.match(await page.textContent("#alert"), /Use only one/);
+    await page.fill("#from-draw", "");
+    await page.fill("#trials", "2");
+    await page.click("#verify");
+    assert.match(await page.textContent("#alert"), /First and last input/);
     await page.uncheck("#measure");
     await page.check("#sdk-coverage");
     assert.equal(await page.isChecked("#measure"), true);
@@ -823,6 +856,7 @@ async function test(browser) {
     assert.ok((await page.textContent("#changes")).includes("Replay " + last));
     await page.click("#next-draws");
     assert.equal(await page.inputValue("#from-draw"), "64");
+    assert.equal(await page.inputValue("#from-input"), "");
     assert.equal(await page.inputValue("#trials"), "64");
     assert.equal(await page.inputValue("#timeout"), "180");
     assert.equal(await page.inputValue("#seed"), "42");

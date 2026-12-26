@@ -39,11 +39,13 @@ json sparse struct Report(list<Suite> suites, int stdlib, int compiler, list<tex
                           option<int> kernels, option<Library> kernel,
                           option<int> lantern_exports, option<Entries> lantern, option<Sources> sources,
                           option<FullCheck> full_check, option<int> timeout, option<TrialCalls> trial_calls,
-                          option<text> source_id, option<text> from_draw, option<Coverage> sdk_coverage,
+                          option<text> source_id, option<text> from_draw, option<text> from_input,
+                          option<Coverage> sdk_coverage,
                           option<Coverage> direct_coverage, option<Coverage> kernel_coverage,
                           option<list<text>> boundary_inputs, option<map<text,text>> file_ids);
 json strict struct Plan(list<text> suites, int stage, text seed, int trials, option<text> replay, bool measure,
-                        option<bool> require_all, option<text> from_draw, option<bool> sdk_coverage, option<int> timeout,
+                        option<bool> require_all, option<text> from_draw, option<text> from_input,
+                        option<bool> sdk_coverage, option<int> timeout,
                         option<bool> all_stages);
 
 fn valid_entries(Library lib, int count) -> bool {
@@ -53,11 +55,25 @@ fn valid_entries(Library lib, int count) -> bool {
         list_len(option_unwrap_or(lib.source_only,list<text>())) <= lib.observed
 }
 
+fn in_sequence(text value, int first, int count) -> bool {
+    if !decimal(value) { return false; }
+    let ok(n) = parse_int(value) else { return false; };
+    n >= first && n - first < count
+}
+
 // Older reports have no separate trial evidence. If present, each
 // sampled name must appear once in this case's complete hit list.
-fn valid_trials(Check check, option<text> replay) -> bool {
+fn valid_trials(Check check, option<text> replay, option<int> first, int trials) -> bool {
     // Bound per-case counts before the view totals them across the report.
     if option_unwrap_or(check.inputs,0) > 1000000000 { return false; }
+    if let some(start) = first {
+        // Multiple passes over the same inputs are allowed. A successful
+        // pass through just a prefix cannot count as a complete run.
+        if check.passed && option_unwrap_or(check.inputs,0) % trials != 0 { return false; }
+        if let some(input) = check.trial {
+            if !in_sequence(input,start,trials) { return false; }
+        }
+    }
     let some(sampled) = check.trial_hits else { return is_none(check.first_inputs); };
     // Entries follow the exact order of trial_hits. A driver without live
     // locations can leave the corresponding direct-source values unknown.
@@ -66,7 +82,9 @@ fn valid_trials(Check check, option<text> replay) -> bool {
         let mut observed = false;
         for value in values {
             if let some(input) = value {
-                if !decimal(input) { return false; }
+                if let some(start) = first {
+                    if !in_sequence(input,start,trials) { return false; }
+                } else if !decimal(input) { return false; }
                 if let some(requested) = replay {
                     if parse_int(input) != parse_int(requested) { return false; }
                 }
@@ -368,8 +386,15 @@ fn read_report(path file) -> result<Report> {
     if let some(value) = report.replay {
         if !decimal(value) { return err("Invalid replay input."); }
     }
-    if !valid_draws(report.from_draw,report.trials,report.replay) {
+    if !valid_range(report.from_draw,report.trials,report.replay) {
         return err("Invalid draw range.");
+    }
+    let mut first = none::<int>();
+    if let some(input) = report.from_input {
+        if is_some(report.from_draw) || !valid_range(report.from_input,report.trials,report.replay) {
+            return err("Invalid consecutive input range.");
+        }
+        first = some(parse_int(input)?);
     }
     if let some(edges) = report.boundary_inputs {
         if list_len(edges) > 256 { return err("Too many boundary inputs."); }
@@ -469,7 +494,7 @@ fn read_report(path file) -> result<Report> {
         if let some(results) = suite.results {
             for name, check in results {
                 if !set_contains(names,name) { return err("Unexpected test case."); }
-                if !valid_trials(check,report.replay) { return err("Invalid trial hits."); }
+                if !valid_trials(check,report.replay,first,report.trials) { return err("Invalid trial hits."); }
                 if check.passed && set_contains(properties,name) && option_unwrap_or(check.inputs,0) == 0 {
                     return err("Missing property inputs.");
                 }
@@ -501,7 +526,7 @@ fn decimal(text number) -> bool {
     is_ok(parse_int(number))
 }
 
-fn valid_draws(option<text> start, int trials, option<text> replay) -> bool {
+fn valid_range(option<text> start, int trials, option<text> replay) -> bool {
     let some(value) = start else { return true; };
     if is_some(replay) || trials == 0 || !decimal(value) { return false; }
     let ok(first) = parse_int(value) else { return false; };
@@ -517,7 +542,7 @@ fn validate(Plan plan, Report catalog) -> result<unit> {
         return err("Choose 1 to 3,600 seconds per batch.");
     }
     if plan.stage > 2 || plan.trials == 0 || plan.trials > 10000 {
-        return err("Choose stage 0, 1 or 2 and 1 to 10,000 generated inputs.");
+        return err("Choose stage 0, 1 or 2 and 1 to 10,000 trials.");
     }
     if plan.all_stages == some(true) && plan.stage != 0 {
         return err("A run across all three compilers starts at stage 0.");
@@ -526,8 +551,10 @@ fn validate(Plan plan, Report catalog) -> result<unit> {
     if let some(input) = plan.replay {
         if !decimal(input) { return err("Use an unsigned 64-bit replay input."); }
     }
-    if !valid_draws(plan.from_draw,plan.trials,plan.replay) {
-        return err("Choose either a replay input or a draw range within unsigned 64-bit indices.");
+    if !valid_range(plan.from_draw,plan.trials,plan.replay) ||
+       !valid_range(plan.from_input,plan.trials,plan.replay) ||
+       (is_some(plan.from_input) && is_some(plan.from_draw)) {
+        return err("Use only one replay, draw range or consecutive input range within unsigned 64-bit limits.");
     }
     if plan.require_all == some(true) && list_len(plan.suites) != 0 {
         return err("A full check must include every suite.");
@@ -549,6 +576,7 @@ fn command(Plan plan, path file) -> list<path> {
                     path("--timeout"), path(int_text(batch_limit(plan)))];
     if let some(input) = plan.replay { push(argv,path("--replay")); push(argv,path(input)); }
     if let some(start) = plan.from_draw { push(argv,path("--from-draw")); push(argv,path(start)); }
+    if let some(first) = plan.from_input { push(argv,path("--from-input")); push(argv,path(first)); }
     if plan.require_all == some(true) { push(argv,path("--require-all")); }
     if plan.sdk_coverage == some(true) { push(argv,path("--sdk-coverage")); }
     else if plan.measure && plan.require_all != some(true) { push(argv,path("--measure-stdlib")); }

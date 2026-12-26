@@ -69,7 +69,12 @@ def verify_comparison(work):
     assert "Input settings differ." not in compare(dict(current, seed="0042"))
     current.update(from_draw="01")
     assert "Input settings differ." not in compare(dict(current, from_draw="1"))
-    current.update(replay=LIMIT, from_draw=None)
+    current.update(from_draw=None, from_input="01")
+    same = compare(dict(current, from_input="1", seed="10"))
+    assert "Input settings differ." not in same and "3 consecutive inputs from 1" in same
+    assert "Input settings differ." in compare(dict(current, from_input="0"))
+    assert "Input settings differ." in compare(dict(current, from_input=None, from_draw="1"))
+    current.update(replay=LIMIT, from_input=None)
     assert "Input settings differ." not in compare(dict(current, seed="10", trials=1))
     assert "Input settings differ." in compare(dict(current, replay=str(int(LIMIT) - 1)))
     html = compare(dict(current, suites=[suite("language", {"same": True})], source_id=None))
@@ -552,6 +557,13 @@ def export(work):
         failed = subprocess.run([LAB, "--export", source], cwd=work, capture_output=True, timeout=45)
         assert failed.returncode and b"Invalid draw range" in failed.stderr
         assert page.read_text(encoding="utf-8") == html
+    for limits in (dict(from_input="-1"), dict(from_input=""), dict(from_input=str(1 << 64)),
+                   dict(from_input=LIMIT, trials=2), dict(from_input="0", replay="0"),
+                   dict(from_input="0", from_draw="0")):
+        source.write_text(json.dumps({**fixture, **limits}), encoding="utf-8")
+        failed = subprocess.run([LAB, "--export", source], cwd=work, capture_output=True, timeout=45)
+        assert failed.returncode and b"Invalid consecutive input range" in failed.stderr
+        assert page.read_text(encoding="utf-8") == html
     for seconds in (0, 3601):
         source.write_text(json.dumps({**fixture, "timeout": seconds}), encoding="utf-8")
         failed = subprocess.run([LAB, "--export", source], cwd=work, capture_output=True, timeout=45)
@@ -958,7 +970,28 @@ def verify_full_trial_gate(work, source, page):
     assert f"id='next-draws' data-first='{LIMIT}' data-count='1'" in render(2, 2, True)
     report.update(from_draw=str(int(LIMIT) - 1))
     assert "id='next-draws'" not in render(2, 2, True)
-    report.update(from_draw=None, replay=LIMIT)
+    # The offline preview can copy a replay only for a runnable suite.
+    suite.update(name="compiler.literals", source="tests/contracts/compiler/literals.rv")
+    report.update(from_draw=None, from_input=str(int(LIMIT) - 2))
+    assert f"id='next-draws' data-first='{LIMIT}' data-count='1'" in render(2, 2, True)
+    report.update(from_input=str(int(LIMIT) - 1))
+    row.update(first_inputs=[LIMIT, None, None, None])
+    sequence = render(2, 2, True)
+    assert "id='next-draws'" not in sequence and "data-sequence='2'" in sequence
+    assert "id='preview-edge'" not in sequence
+    if "--browser" in sys.argv:
+        (work / "consecutive.html").write_text(sequence, encoding="utf-8")
+    # Reject a short success and evidence outside the requested range.
+    for invalid in (dict(inputs=1), dict(first_inputs=["0", None, None, None]), dict(trial="0")):
+        old = row.copy()
+        row.update(invalid)
+        source.write_text(json.dumps(report), encoding="utf-8")
+        result = subprocess.run([LAB, "--export", source], cwd=work, capture_output=True, timeout=45)
+        assert result.returncode and b"Invalid trial hits" in result.stderr, result
+        assert page.read_text(encoding="utf-8") == sequence
+        row.clear()
+        row.update(old)
+    report.update(from_input=None, replay=LIMIT)
     row.update(inputs=1)
     assert "id='next-draws'" not in render(2, 2, True)
 
@@ -1038,6 +1071,9 @@ def exercise(work, server):
                     dict(seed="1e9"), dict(seed=str(1 << 64)), dict(replay="-1"),
                     dict(from_draw="0"), dict(replay=None, from_draw=LIMIT, trials=2),
                     dict(replay=None, from_draw=str(1 << 64)), dict(replay=None, from_draw="-1"),
+                    dict(from_input="0"), dict(replay=None, from_input=LIMIT, trials=2),
+                    dict(replay=None, from_input="-1"), dict(replay=None, from_input=0),
+                    dict(replay=None, from_input="1", from_draw="0"),
                     dict(replay=""), dict(seed=42), dict(measure="yes"), dict(sdk_coverage=1),
                     dict(timeout=0), dict(timeout=3601), dict(timeout="420"), dict(timeout=1.5),
                     dict(suites=["../bytes"]),
@@ -1290,6 +1326,19 @@ def exercise(work, server):
     assert partial["generation"] == version + 5 and "different inputs" in partial["error"], partial
     assert [item["stage"] for item in partial["stages"]] == [0]
     assert json.loads((work / "build/contracts/last.json").read_text(encoding="utf-8"))["stage"] == 0
+    # The same decimal value can denote a draw index or an input. A
+    # runner that reports the wrong mode must not replace the result.
+    literal = {**window, "stage": 0, "from_draw": None, "from_input": LIMIT}
+    request("POST", "/run", 202, literal)
+    done = finished()
+    assert not done["error"], done
+    output = work / "build/contracts/last.json"
+    previous = output.read_bytes()
+    assert json.loads(previous)["from_input"] == LIMIT
+    marker.write_text("wrong-mode", encoding="utf-8")
+    request("POST", "/run", 202, literal)
+    assert "different inputs" in finished()["error"]
+    assert output.read_bytes() == previous
 
 
 with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
@@ -1325,13 +1374,20 @@ if Path("stage-sequence").exists():
             time.sleep(0.05)
     wrong = stage == 1 and Path("stage-sequence").read_text(encoding="utf-8") == "mismatch"
     report["stage"] = 0 if wrong else stage
-assert "--replay" not in sys.argv and sys.argv[sys.argv.index("--from-draw") + 1] in ("{LIMIT}", "000")
+assert "--replay" not in sys.argv
+assert ("--from-draw" in sys.argv) != ("--from-input" in sys.argv)
+if "--from-input" in sys.argv:
+    assert sys.argv[sys.argv.index("--from-input") + 1] == "{LIMIT}"
+else:
+    assert sys.argv[sys.argv.index("--from-draw") + 1] in ("{LIMIT}", "000")
 assert "--progress-json" in sys.argv
 print("   Compiling SDK", file=sys.stderr, flush=True)
 print(json.dumps(dict(reason="build-finished", success=True)), file=sys.stderr, flush=True)
 limit = int(sys.argv[sys.argv.index("--timeout") + 1])
 assert limit in (*range(1, 9), 3600)
-report.update(from_draw="{LIMIT}", replay=None, timeout=3600 if limit == 1 else limit)
+report.update(from_draw="{LIMIT}", from_input=None, replay=None, timeout=3600 if limit == 1 else limit)
+if "--from-input" in sys.argv and Path("stage-sequence").read_text(encoding="utf-8") != "wrong-mode":
+    report.update(from_draw=None, from_input="{LIMIT}")
 def event(suites, completed, failed=0, total=1):
     print(json.dumps(dict(suites=suites, completed=completed, failed=failed, total=total)), flush=True)
 if limit == 2:

@@ -413,10 +413,13 @@ def compiler_functions(root=ROOT):
 
 
 @lru_cache(maxsize=1)
-def trial_sequence(seed, count, replay, from_draw=None):
+def trial_sequence(seed, count, replay, from_draw=None, from_input=None):
     """Independent reference for support.rv and the slice kernel adapter."""
     if replay is not None:
         return (str(replay),)
+    if from_input is not None:
+        first = int(from_input)
+        return tuple(map(str, range(first, first + count)))
     # Keep the boundary contract independent of the harness so dropping
     # or reordering an edge cannot change both the test and its oracle.
     values = [0, 1, 2, 7, 8, 15, 16, 31, 32, 63, 64, 127, 128, 255, 256,
@@ -828,7 +831,8 @@ def invoke(command, work, env, timeout, measurement=None, traces=None):
         expected = None
         if env.get("RUSTV_TRIAL_TRACE") == "1" and "RUSTV_SEED" in env and "RUSTV_CASES" in env:
             expected = trial_sequence(int(env["RUSTV_SEED"]), int(env["RUSTV_CASES"]),
-                                      env.get("RUSTV_REPLAY"), env.get("RUSTV_FROM_DRAW"))
+                                      env.get("RUSTV_REPLAY"), env.get("RUSTV_FROM_DRAW"),
+                                      env.get("RUSTV_FROM_INPUT"))
         return proc.returncode, read_results(log, measurement, traces, expected)
 
 
@@ -1487,6 +1491,8 @@ def main():
     mode.add_argument("--replay", type=int, help="run just this input in each property")
     mode.add_argument("--from-draw", type=int, metavar="INDEX",
                       help="run only generated inputs starting at this zero-based draw, skipping the fixed boundaries")
+    mode.add_argument("--from-input", type=int, metavar="VALUE",
+                      help="test consecutive input values starting here, skipping random draws and fixed boundaries")
     parser.add_argument("--timeout", type=int, default=180, help="seconds per compile-and-test batch")
     args = parser.parse_args()
     if args.require_all:
@@ -1499,6 +1505,8 @@ def main():
         parser.error("choose 1..100000 cases and 1..3600 seconds")
     if args.from_draw is not None and not 0 <= args.from_draw <= MAX_INT - (args.cases - 1):
         parser.error("first and last draw must fit unsigned 64-bit integers")
+    if args.from_input is not None and not 0 <= args.from_input <= MAX_INT - (args.cases - 1):
+        parser.error("first and last input must fit unsigned 64-bit integers")
     if args.strict and args.suites:
         parser.error("--strict requires the full inventory")
     if args.measure_stdlib and args.list:
@@ -1532,6 +1540,8 @@ def run(args, parser, root):
                   replay=None if args.replay is None else str(args.replay))
     if args.from_draw is not None:
         report["from_draw"] = str(args.from_draw)
+    if args.from_input is not None:
+        report["from_input"] = str(args.from_input)
     success = bool(suites) and not (args.strict and report["missing"])
     if not args.json and not args.progress_json:
         print(f'{report["stdlib"]} std, {report["kernels"]} kernel, {report["lantern_exports"]} Lantern '

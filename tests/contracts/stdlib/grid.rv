@@ -19,7 +19,9 @@ fn test_grid_bounds() -> result<unit> {
         test.equal(g.valid(g.Grid(n,h,board.cells)), n==w);
         test.equal(g.rows(board)?, rows);
         test.equal(g.from_cells(w, [for i in 0..w * h { i }])?, board);
-        test.equal(g.columns(board)?, g.rows(g.transpose(board)?)?);
+        let columns = [for x in 0..w { [for y in 0..h { y*w+x }] }];
+        test.equal(g.columns(board)?,columns);
+        test.equal(g.rows(g.transpose(board)?)?,columns);
         let k = draw(n, 1) % (w * h);
         let x = k % w;
         let y = k / w;
@@ -65,7 +67,18 @@ fn test_grid_transforms() -> result<unit> {
         } else { some(y*w+x) });
         let doubled = g.map_indexed(board, |i,j,v| v + j*w + i)?;
         test.equal(g.zip_with(board, board, |a,b| a + b)?, doubled);
-        test.expect(is_err(g.zip_with(board, g.filled(w+1, h, 0)?, |a,b| a+b)), "shape mismatch");
+        let blank = g.filled(w+1,h,n)?;
+        test.equal(blank,g.Grid(w+1,h,[n;(w+1)*h]));
+        test.expect(is_err(g.filled(MAX_INT,h+1,n)), "filled dimensions overflow");
+        test.expect(is_err(g.zip_with(board, blank, |a,b| a+b)), "shape mismatch");
+        // Follow one original cell through all four rotations.
+        let original = y*w+x;
+        for turns,point in [(x,y),(h-1-y,x),(w-1-x,h-1-y),(y,w-1-x)] {
+            let turned = g.rotated(board,turns)?;
+            let width = if turns%2 == 0 { w } else { h };
+            test.equal((turned.width,turned.height),(width,w*h/width));
+            test.equal(turned.cells[point.1*width+point.0],original);
+        }
         test.equal(g.rotated(board, 2)?, g.flipped(board, true, true)?);
         test.equal(g.rotated(board, 1)?, g.flipped(g.transpose(board)?, true, false)?);
         test.equal(g.rotated(g.rotated(board, n)?, 4 - n%4)?, board);

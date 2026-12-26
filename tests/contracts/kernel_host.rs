@@ -119,6 +119,12 @@ fn main() {
     let status = panic::catch_unwind(|| {
         if let Ok(input) = env::var("RUSTV_REPLAY") {
             run(input.parse().unwrap());
+        } else if let Ok(start) = env::var("RUSTV_FROM_INPUT") {
+            let first = start.parse::<u64>().unwrap();
+            assert!((1..=100000).contains(&count) && count - 1 <= u64::MAX - first);
+            for i in 0..count {
+                run(first + i);
+            }
         } else {
             let first = if let Ok(start) = env::var("RUSTV_FROM_DRAW") {
                 start.parse::<u64>().unwrap()
@@ -128,7 +134,7 @@ fn main() {
                 }
                 0
             };
-            assert!(count > 0 && count - 1 <= u64::MAX - first);
+            assert!((1..=100000).contains(&count) && count - 1 <= u64::MAX - first);
             for i in 0..count {
                 run(rustv::rv_contract_draw(seed, first + i));
             }

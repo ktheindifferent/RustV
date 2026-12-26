@@ -232,6 +232,10 @@ for bad in [["--cases", "0"], ["--cases", "100001"], ["--replay", "-1"], ["--mea
             ["--progress-json"], ["--from-draw", "-1"], ["--from-draw", "0", "--replay", "0"],
             ["--from-draw", str(contracts.MAX_INT), "--cases", "2"],
             ["--from-draw", str(1 << 64), "--cases", "1"],
+            ["--from-input", "-1"], ["--from-input", "0", "--replay", "0"],
+            ["--from-input", "7", "--from-draw", "0"],
+            ["--from-input", str(contracts.MAX_INT), "--cases", "2"],
+            ["--from-input", str(1 << 64), "--cases", "1"],
             ["--seed", str(1 << 64)], ["--timeout", "0"], ["../stdlib"], ["--strict", "compiler"]]:
     proc = subprocess.run([sys.executable, contracts.__file__, "--list", *bad],
                           capture_output=True, timeout=30)
@@ -286,14 +290,20 @@ for seed in (0, 42, contracts.MAX_INT):
     right = contracts.trial_sequence(seed, 64, None, 37)
     assert left + right == contracts.trial_sequence(seed, 101, None)[22:]
     assert contracts.trial_sequence(seed, 1, None, "0") == left[:1]
+    assert contracts.trial_sequence(seed, 3, None, from_input="0") == ("0", "1", "2")
+    assert contracts.trial_sequence(seed, 3, None, from_input=contracts.MAX_INT - 2) == (
+        "18446744073709551613", "18446744073709551614", "18446744073709551615")
 assert contracts.trial_sequence(0, 1, None, contracts.MAX_INT) == ("0",)
-with patch.dict(os.environ, RUSTV_REPLAY="99", RUSTV_FROM_DRAW="87"):
+with patch.dict(os.environ, RUSTV_REPLAY="99", RUSTV_FROM_DRAW="87", RUSTV_FROM_INPUT="42"):
     window = Namespace(seed=0, cases=1, replay=None, from_draw=None)
     clean = contract_coverage.trial_environment(window)
-    assert "RUSTV_REPLAY" not in clean and "RUSTV_FROM_DRAW" not in clean
+    assert not {"RUSTV_FROM_INPUT", "RUSTV_FROM_DRAW", "RUSTV_REPLAY"} & clean.keys()
     window.from_draw = 0
     clean = contract_coverage.trial_environment(window)
-    assert clean["RUSTV_FROM_DRAW"] == "0" and "RUSTV_REPLAY" not in clean
+    assert clean["RUSTV_FROM_DRAW"] == "0" and "RUSTV_REPLAY" not in clean and "RUSTV_FROM_INPUT" not in clean
+    window.from_draw, window.from_input = None, 0
+    clean = contract_coverage.trial_environment(window)
+    assert clean["RUSTV_FROM_INPUT"] == "0" and "RUSTV_REPLAY" not in clean and "RUSTV_FROM_DRAW" not in clean
 assert fields["properties"] == fields["cases"]
 assert "test_csv_indexed_limits" in contracts.select(report["suites"], ["stdlib.csv"])[0]["properties"]
 
@@ -922,6 +932,17 @@ fn test_third() -> bool { true }
         contracts.run_batch([suite], options)
         assert suite["passed"] and suite["results"]["test_first"]["inputs"] == count, suite
     options.from_draw = None
+    for first in (0, contracts.MAX_INT - 2):
+        options.from_input, options.cases = first, 3
+        contracts.run_batch([suite], options)
+        assert suite["passed"] == (first == 0), suite
+        for name in ("test_first", "test_second"):
+            row = suite["results"][name]
+            assert row["inputs"] == 3, row
+            if first:
+                assert row["trial"] == str(contracts.MAX_INT), row
+    options.from_input = None
+    options.cases = 1
     # No replay input should be offered for an independent error after
     # the property has already finished, including a single-input replay.
     source.write_text('''fn test_later() -> result<unit> {
@@ -1198,6 +1219,14 @@ export fn test_kernel_probe(int n, native.View data, native.Buffer out,
                 code, (rows, _) = contracts.invoke(command, directory, selected, timeout, measurement)
                 result = rows["test_kernel_probe"]
                 assert code == 0 and result["passed"] and result["inputs"] == count, result
+            for first in (0, contracts.MAX_INT - 2):
+                selected = dict(env, RUSTV_FROM_INPUT=str(first), RUSTV_CASES="3")
+                code, (rows, _) = contracts.invoke(command, directory, selected, timeout, measurement)
+                result = rows["test_kernel_probe"]
+                assert (code == 0) == result["passed"] == (first == 0), result
+                assert result["inputs"] == 3, result
+                if first:
+                    assert result["trial"] == str(contracts.MAX_INT) and "end offset" in result["detail"], result
             for n in (7, contracts.MAX_INT):
                 replay = dict(env, RUSTV_REPLAY=str(n))
                 code, (rows, _) = contracts.invoke(command, directory, replay, timeout, measurement)

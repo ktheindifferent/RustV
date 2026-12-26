@@ -7,8 +7,13 @@ fn same_inputs(Report current, Report earlier) -> bool {
         let some(prior) = earlier.replay else { return false; };
         return parse_int(value) == parse_int(prior);
     }
-    if is_some(earlier.replay) || current.trials != earlier.trials ||
-       parse_int(current.seed) != parse_int(earlier.seed) { return false; }
+    if is_some(earlier.replay) || current.trials != earlier.trials { return false; }
+    // Consecutive values do not depend on a seed.
+    if let some(first) = current.from_input {
+        let some(prior) = earlier.from_input else { return false; };
+        return parse_int(first) == parse_int(prior);
+    }
+    if is_some(earlier.from_input) || parse_int(current.seed) != parse_int(earlier.seed) { return false; }
     if let some(start) = current.from_draw {
         let some(prior) = earlier.from_draw else { return false; };
         return parse_int(start) == parse_int(prior);
@@ -200,7 +205,9 @@ fn comparison(Report current, Report earlier) -> text {
     let mut context = f"Stage {earlier.stage}";
     if let some(id) = earlier.source_id { context += " · Sources " + source_label(id); }
     if let some(value) = earlier.replay { context += " · Replay " + escape(value); }
-    else {
+    else if let some(first) = earlier.from_input {
+        context += f" · {earlier.trials} consecutive inputs from {escape(first)}";
+    } else {
         context += f" · Seed {escape(earlier.seed)} · {earlier.trials} draws";
         if let some(first) = earlier.from_draw { context += " from " + escape(first); }
         else { context += " plus boundaries"; }

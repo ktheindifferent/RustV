@@ -809,9 +809,9 @@ document.addEventListener('DOMContentLoaded', () => {
   function prepareInputs() {
     const preview = $('#input-preview');
     if (!preview) return;
-    const values = preview.dataset.draws.split(',');
+    const values = preview.dataset.draws?.split(',');
     const first = BigInt(preview.dataset.first);
-    const last = first + BigInt(values.length - 1);
+    const last = first + BigInt(values?.length ?? preview.dataset.sequence) - 1n;
     const edge = $('#preview-edge');
     const index = $('#preview-draw');
     let value;
@@ -819,14 +819,14 @@ document.addEventListener('DOMContentLoaded', () => {
       const boundary = edge?.value;
       const pos = /^[0-9]{1,20}$/.test(index.value) ? BigInt(index.value) : -1n;
       const valid = pos >= first && pos <= last;
-      value = boundary || (valid ? values[Number(pos - first)] : null);
+      value = boundary || (valid ? (values ? values[Number(pos - first)] : String(pos)) : null);
       index.setAttribute('aria-invalid', String(!value));
       $('#prev-draw').disabled = !!boundary || !valid || pos === first;
       $('#more-draw').disabled = !!boundary || !valid || pos === last;
       $('#preview-value').textContent = value || 'Outside this range';
       $('#preview-note').textContent = value
         ? '0x' + BigInt(value).toString(16).padStart(16, '0')
-        : 'Enter a draw from ' + first + ' to ' + last;
+        : (values ? 'Enter a draw from ' : 'Enter an input from ') + first + ' to ' + last;
       for (const button of preview.querySelectorAll('button.small')) button.disabled = !value;
     }
     if (edge) edge.onchange = refresh;
@@ -862,7 +862,8 @@ document.addEventListener('DOMContentLoaded', () => {
     controls();
     $('#trials').value = count;
     $('#timeout').value = data.timeout;
-    $('#from-draw').value = first;
+    $('#from-draw').value = data.fromInput ? '' : first;
+    $('#from-input').value = data.fromInput ? first : '';
     $('#input').value = replay;
     $('#measure').checked = data.measure === 'true';
     $('#sdk-coverage').checked = data.sdkCoverage === 'true';
@@ -971,6 +972,14 @@ document.addEventListener('DOMContentLoaded', () => {
     if (!Number.isInteger(plan.timeout) || plan.timeout < 1 || plan.timeout > 3600) {
       throw new Error('Choose 1 to 3,600 seconds per batch.');
     }
+    if (plan.from_input != null) {
+      if (plan.from_draw != null || plan.replay !== null) {
+        throw new Error('Use only one of First input, First draw or Replay input.');
+      }
+      if (!unsigned(plan.from_input) || BigInt(plan.from_input) + BigInt(plan.trials - 1) > 18446744073709551615n) {
+        throw new Error('First and last input must be unsigned 64-bit integers.');
+      }
+    }
     if (plan.from_draw != null) {
       if (plan.replay !== null) throw new Error('Clear either First draw or Replay input.');
       if (!unsigned(plan.from_draw) || BigInt(plan.from_draw) + BigInt(plan.trials - 1) > 18446744073709551615n) {
@@ -986,8 +995,9 @@ document.addEventListener('DOMContentLoaded', () => {
     if (stage === 'all') plan.all_stages = true;
     if ($('#sdk-coverage').checked) plan.sdk_coverage = plan.measure = true;
     if ($('#from-draw').value) plan.from_draw = $('#from-draw').value;
+    if ($('#from-input').value) plan.from_input = $('#from-input').value;
     if (plan.trials > 10000 || plan.trials < 1 || !Number.isInteger(plan.trials)) {
-      throw new Error('Choose 1 to 10,000 generated trials.');
+      throw new Error('Choose 1 to 10,000 trials.');
     }
     return check(plan);
   }
@@ -996,6 +1006,7 @@ document.addEventListener('DOMContentLoaded', () => {
     return check({suites: full ? [] : suites, require_all: full, seed: data.seed, stage: Number(data.stage),
       ...(data.sdkCoverage === 'true' ? {sdk_coverage: true} : {}),
       ...(trial === undefined && data.fromDraw ? {from_draw: data.fromDraw} : {}),
+      ...(trial === undefined && data.fromInput ? {from_input: data.fromInput} : {}),
       timeout: Number(data.timeout), trials: Number(data.trials), replay: trial ?? (data.replay || null), measure: data.measure === 'true'});
   }
   function reproduce(plan) {
@@ -1004,6 +1015,7 @@ document.addEventListener('DOMContentLoaded', () => {
       ...(plan.require_all ? ['--require-all'] : []),
       ...(plan.sdk_coverage ? ['--sdk-coverage'] : plan.measure && !plan.require_all ? ['--measure-stdlib'] : []),
       ...(plan.from_draw == null ? [] : ['--from-draw', plan.from_draw]),
+      ...(plan.from_input == null ? [] : ['--from-input', plan.from_input]),
       ...(plan.replay === null ? ['--cases', plan.trials] : ['--replay', plan.replay])].join(' '));
   }
 
@@ -1321,7 +1333,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const next = target.closest('#next-draws');
     if (next && live) {
       loadSettings(next.dataset.first, next.dataset.count, '');
-      $('#from-draw').focus();
+      $($('#snapshot').dataset.fromInput ? '#from-input' : '#from-draw').focus();
       return;
     }
     if (target.closest('.launch')) run([active]);
