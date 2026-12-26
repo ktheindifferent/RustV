@@ -791,7 +791,32 @@ fn test_ui_pane_reject_invalid_trees() -> result<unit> {
     let b = ui.Pane("b", "", l.Rect(109, 109, 10, 10), l.Size(10, 10), list<text>());
     test.equal(is_err(ui.view(empty, [a, b])), true);
     test.equal(ui_region(ui.view(empty, [a])?, "a")?.window, l.Rect(0, 0, 88, 88));
-    ok(())
+    trials(|n| {
+        let width = 32 + n % 100;
+        let height = 32 + draw(n, 1) % 100;
+        let x = draw(n, 2) % 1000;
+        let y = draw(n, 3) % 1000;
+        let size = l.Size(width, height);
+        let first = ui.Pane("left", "", l.Rect(x, y, width, height), size, list<text>());
+        let next = l.Rect(x + width, y, width, height);
+        let second = ui.Pane("right", "", next, size, list<text>());
+        let valid = ui.view(empty, [first, second])?;
+        test.equal(ui_region(valid, "right")?.window, l.Rect(0, 0, width, height));
+        for bad_x in [x, x + width - 1, MAX_INT - width + 1] {
+            let mut overlap = second;
+            overlap.bounds = l.Rect(bad_x, y, width, height);
+            test.expect(is_err(ui.view(empty, [first, overlap])), "overlap or overflow");
+        }
+        let mut nested = second;
+        nested.parent = "left";
+        nested.bounds = l.Rect(0, 0, width, height);
+        test.expect(is_ok(ui.view(empty, [first, nested])), "child exactly fits");
+        nested.bounds = l.Rect(0, 1, width, height);
+        test.expect(is_err(ui.view(empty, [first, nested])), "child exceeds bottom");
+        nested.parent = "right";
+        test.expect(is_err(ui.view(empty, [first, nested])), "self parent");
+        ok(())
+    })
 }
 
 fn test_ui_pane_full_integer_extent() -> result<unit> {

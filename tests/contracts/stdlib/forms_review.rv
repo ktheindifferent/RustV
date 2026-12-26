@@ -126,5 +126,28 @@ fn test_forms_reply_integrity() -> result<unit> {
     }
     test.equal(f.reviewed(request), base);
     test.equal(f.ticket(request), some(token));
-    ok(())
+    trials(|n| {
+        let id = int_text(n);
+        let head = f.Issue("guest", "Duplicate " + id);
+        let message = boundary + if n % 2 == 0 { "" } else { id };
+        let next = f.Issue("first", message);
+        let wrong = [f.Issue("guest", "Different " + id), f.Issue("last", "Disabled " + id),
+                     f.Issue("missing" + id, "No such field"), f.Issue("other", id + "\u{0085}end")];
+        let duplicate = [head, head];
+        for problem in wrong {
+            test.expect(is_err(f.resolve(request, token, [head, problem])), "bad second issue");
+            test.expect(is_err(f.resolve(request, token, [problem, head])), "bad first issue");
+            test.equal(f.resolve(request, token ^ 1, [problem, head])?, request);
+        }
+        test.equal(is_ok(f.resolve(request, token, [head, next])), n % 2 == 0);
+        test.equal(f.reviewed(request), base);
+        test.equal(f.ticket(request), some(token));
+        let valid = f.Issue("first", "Minimum " + id);
+        let done = f.resolve(request, token, [head, valid])?;
+        test.equal(f.issues(f.reviewed(done)), [valid, head]);
+        test.equal(f.ticket(done), none());
+        test.equal(f.resolve(done, token, duplicate)?, done);
+        test.expect(!f.approved(done, base), "failed review released form");
+        ok(())
+    })
 }

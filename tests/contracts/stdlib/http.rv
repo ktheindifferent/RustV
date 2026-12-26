@@ -1336,7 +1336,23 @@ fn test_http_client_limits() -> result<unit> {
     test.expect(is_err(http.client(~0, 1)), "capacity above the platform limit");
     test.expect(is_err(http.client(1, 0)), "zero deadline");
     test.expect(is_ok(http.client(1, 1)), "positive capacity and timeout");
-    ok(())
+    trials(|n| {
+        let capacity = 1 + n % 32;
+        let timeout = 1 + draw(n, 1) % 60000;
+        test.expect(is_ok(http.client(capacity, timeout)), "small valid client rejected");
+        let err(empty) = http.client(0, timeout) else { return err("empty client pool"); };
+        test.equal(empty, "invalid HTTP client capacity");
+        let err(zero) = http.client(capacity, 0) else { return err("zero client deadline"); };
+        test.equal(zero, "invalid HTTP client timeout");
+        // These capacities exceed the semaphore's permit count even
+        // on a 64-bit host. Narrow targets may reject the width first.
+        for count in [n | (1 << 63), MAX_INT - capacity] {
+            let err(message) = http.client(count, timeout) else { return err("oversized pool"); };
+            test.expect(message == "invalid HTTP client capacity" || message == "HTTP capacity too large",
+                        "unexpected refusal");
+        }
+        ok(())
+    })
 }
 
 fn test_http_numeric_binds() -> result<unit> {

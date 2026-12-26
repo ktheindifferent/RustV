@@ -633,6 +633,14 @@ orientations after each key. At scale 1/d only multiples of d remain
 visible. Keep the chosen pixel far enough from both edges to avoid
 confusing scroll clamping with zoom rounding.
 
+Run the [combined web checks](../docs/contract-tests.md#check-pending-edits-and-typed-requests)
+to verify `datagrid`, `forms`, `html`, `ui`, `webapp`, `http` and `http_stream`.
+Include the HTTP content, store and tus suites for the stream module.
+Keep the second editor at the same revision in `test_grid_drafts` so a
+revision-only comparison fails. `test_webapp_client_boundaries` exercises
+both sides of the 80-byte limit after escaping. The service header case
+uses a loopback listener, while rejected origins require no resolution.
+
 Run `python3 tools/contracts.py stdlib.datagrid stdlib.json --stage 2 --cases 2048 --seed 18446744073709551615`
 for virtual rows and table events. Keep row counts independent of
 allocation. A one-row view may end at the maximum coordinate. Only its

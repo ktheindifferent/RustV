@@ -48,7 +48,32 @@ fn test_ui_candidate() -> result<unit> {
     let drag = u.step(p, u.pointer(10, 5, true, true, false))?;
     test.expect(is_err(u.commit_composition(drag, chosen, "A")), "drag in progress");
     test.expect(is_err(u.compose(drag)) && is_err(u.select_range(drag, 0, 0)), "drag owns selection");
-    ok(())
+    trials(|n| {
+        let parts = ["a", "Ω", "🌱", "z"];
+        let left = n % 4;
+        let right = left + 1 + draw(n, 0) % (4 - left);
+        let selected = u.select_range(start, right, left)?;
+        let token = u.compose(selected)?;
+        let front = text_join(parts[..left], "");
+        let back = text_join(parts[right..], "");
+        let temp = u.preedit(token, "🌱e\u{0301}", 3, 1)?;
+        test.equal(u.composition_span(temp), (left, left + 3));
+        test.equal(input_coordinates(u.composition_line(temp)),
+            (front + "🌱e\u{0301}" + back, left + 3, left + 1));
+        test.expect(is_err(u.preedit(temp, "🌱e\u{0301}", 4, 0)), "offset beyond candidate");
+        test.equal(u.commit_composition(selected, temp, "")?, selected);
+        let reversed = u.select_range(start, left, right)?;
+        test.expect(is_err(u.commit_composition(reversed, temp, "x")), "selection direction changed");
+        let inserted = text_join(["界"; 1 + right - left], "");
+        test.expect(is_err(u.commit_composition(selected, temp, inserted + "a")), "field limit");
+        let accepted = u.commit_composition(selected, temp, inserted)?;
+        test.equal(forms.value(u.model(accepted), "name")?, front + inserted + back);
+        let line = option_ok_or(u.selection(accepted), "missing cursor")?;
+        test.equal(input_coordinates(line), (front + inserted + back, right + 1, right + 1));
+        test.expect(is_err(u.commit_composition(accepted, temp, inserted)), "duplicate commit");
+        test.equal(forms.value(u.model(selected), "name")?, "aΩ🌱z");
+        ok(())
+    })
 }
 
 fn test_ui_composition_bounds() -> result<unit> {

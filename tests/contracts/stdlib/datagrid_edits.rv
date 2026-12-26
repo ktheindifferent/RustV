@@ -2,6 +2,7 @@
 use std datagrid as d;
 use std layout as l;
 use std test;
+use std text;
 
 fn edit_fixture(int count) -> result<d.Grid> {
     d.create(l.Rect(0, 0, 220, 100), 20, [
@@ -37,7 +38,46 @@ fn test_grid_drafts() -> result<unit> {
     test.equal(write, some(ready));
     test.equal(d.commit_edit(next, ready, "a:b", "5")?, (next, none()));
     test.expect(is_err(d.resume_edit(away, next, ready, 2, "a:b")), "already closed");
-    ok(())
+    trials(|n| {
+        let id = "0:雪:" + int_text(n);
+        let other = "1:" + id;
+        let value = "new:" + int_text(n);
+        let empty = d.edits(g, 2)?;
+        let one = d.revise(empty, id, 1, "old", value, none())?;
+        let two = d.revise(one, other, 0, "", "side", none())?;
+        let main = option_ok_or(d.draft(one, id, 1), "missing primary draft")?;
+        let side = option_ok_or(d.draft(two, other, 0), "missing secondary draft")?;
+        test.equal((main.row, main.column, main.original), (id, 1, "old"));
+        test.equal((main.value, main.issue, main.revision), (value, none(), 1));
+        test.equal((side.row, side.column, side.original), (other, 0, ""));
+        test.equal((side.value, side.issue, side.revision), ("side", none(), 2));
+        test.equal(d.drafts(two), [side, main]);
+        test.equal(d.draft(two, id, 1), some(main));
+        test.equal(d.draft(two, other, 1), none());
+        test.equal(d.draft(two, id, MAX_INT), none());
+        let index = if n == MAX_INT { MAX_INT - 1 } else { n };
+        let active = d.resume_edit(sorted, two, main, index, id)?;
+        test.equal(d.active(active), some(d.Cell(index, 1)));
+        test.expect(is_some(d.bounds(active, d.Cell(index, 1))), "unreachable draft");
+        test.equal(d.sorting(active), some(d.Sort(1, true)));
+        test.expect(is_err(d.resume_edit(sorted, two, main, MAX_INT, id)), "past last row");
+        test.expect(is_err(d.resume_edit(sorted, two, main, index, other)), "wrong key");
+        // A second editor can reuse this revision with a different
+        // value. Its draft cannot cancel, resume or publish ours.
+        let foreign = d.revise(empty, id, 1, "old", value + "!", none())?;
+        let forged = option_ok_or(d.draft(foreign, id, 1), "missing foreign draft")?;
+        test.equal(forged.revision, main.revision);
+        test.equal(d.cancel_edit(two, forged), two);
+        test.equal(d.commit_edit(two, forged, id, "old")?, (two, none()));
+        test.expect(is_err(d.resume_edit(sorted, two, forged, index, id)), "modified draft");
+        let (after, change) = d.commit_edit(two, main, id, "old")?;
+        test.equal(change, some(main));
+        test.equal(d.drafts(after), [side]);
+        test.equal(d.commit_edit(after, main, id, value)?, (after, none()));
+        test.equal(d.drafts(d.cancel_edit(after, side)), list<d.Draft>());
+        test.equal(d.drafts(two), [side, main]);
+        ok(())
+    })
 }
 
 fn test_grid_validation_order() -> result<unit> {
@@ -90,5 +130,29 @@ fn test_grid_edit_limits() -> result<unit> {
         test.expect(is_err(d.revise(empty, bad, 0, "", "", none())), "row");
         test.expect(is_err(d.revise(empty, "r", 0, "", "", some(bad))), "error");
     }
-    ok(())
+    trials(|n| {
+        for capacity in [0, 1, 4096, 4097, n] {
+            test.equal(is_ok(d.edits(g, capacity)), capacity > 0 && capacity <= 4096);
+        }
+        // A four-byte suffix crosses each limit independently. The
+        // single-line restriction applies to the original and new value.
+        let suffix = text.repeat("x", n % 5) + "🌱";
+        let key1 = text.repeat("k", 1018) + suffix;
+        let msg = text.repeat("m", 4090) + suffix;
+        let data = text.repeat("v", 16378) + suffix;
+        let fits = n % 5 <= 2;
+        test.equal(is_ok(d.revise(empty, key1, 0, "", "", none())), fits);
+        test.equal(is_ok(d.revise(empty, "r", 0, "", "", some(msg))), fits);
+        test.equal(is_ok(d.revise(empty, "r", 0, data, "", none())), fits);
+        test.equal(is_ok(d.revise(empty, "r", 0, "", data, none())), fits);
+        let wrong = ["\0", "\n", "\r", "\u{007f}", "\u{009f}", "\u{2028}", "\u{2029}"][n % 7];
+        let invalid = int_text(n) + wrong + "end";
+        test.expect(is_err(d.revise(full, "a", 0, "", invalid, none())), "multiline replacement");
+        test.expect(is_err(d.revise(empty, "a", 0, invalid, "", none())), "multiline original");
+        let kept = option_ok_or(d.draft(full, "a", 0), "replacement evicted draft")?;
+        test.equal(d.drafts(full), [kept]);
+        test.equal((kept.value, kept.revision), ("", 1));
+        test.expect(is_ok(d.revise(full, "a", 0, "", "edited", none())), "same slot at capacity");
+        ok(())
+    })
 }

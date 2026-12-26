@@ -137,6 +137,11 @@ fn test_forms_schema_and_dates() -> result<unit> {
         let prefix = int_text(year) + (if month < 10 { "-0" } else { "-" }) + int_text(month) + "-";
         let last = prefix + int_text(end);
         let after = prefix + int_text(end+1);
+        let field = f.date("d", "Day", last);
+        test.equal((field.kind, field.initial, field.maximum), (f.Kind::Date, last, 10));
+        let dated = f.create([field])?;
+        test.equal(f.value(dated, "d")?, last);
+        test.expect(is_err(f.create([f.date("d", "Day", after)])), "invalid initial date");
         let good = f.edit(calendar,"d",last)?;
         let bad = f.edit(good,"d",after)?;
         test.expect(f.valid(good) && !f.valid(bad),"month boundary");
@@ -158,13 +163,24 @@ fn test_forms_bind_and_revalidate() -> result<unit> {
         }
         let chosen = n % 2 == 0;
         let amount = n % 11;
-        let field = f.required(f.hint(f.input(key, "Label", "", limit), "Required"));
+        let source = f.input(key, "Label", "", limit);
+        let field = f.required(f.hint(source, "Required"));
+        test.equal((source.required, source.hint), (false, ""));
+        test.equal((field.required, field.hint, field.maximum), (true, "Required", limit));
         let schema = [field, f.memo("memo", "Memo", "", 8), f.toggle("on", "Enabled", chosen),
             f.integer("id", "Serial", n, 0, MAX_INT), f.slider("a", "Amount", amount * 3, 0, 30, 3),
             f.choice("pick", "Pick", key, [(key, "Item")]), f.date("d", "Date", "")];
         let base = f.create(schema)?;
         test.equal(f.field(base, key), some(field));
         test.equal(f.fields(base), schema);
+        test.equal((schema[1].kind, schema[1].maximum), (f.Kind::Memo, 8));
+        test.equal((schema[4].minimum, schema[4].maximum, schema[4].step), (0, 30, 3));
+        let memo = "🌱\n" + text.repeat("a", 6);
+        let draft = f.edit(base, "memo", memo)?;
+        test.equal(f.value(draft, "memo")?, memo);
+        test.equal(f.local_issue(draft, "memo")?, none());
+        test.expect(is_some(f.local_issue(f.edit(draft, "memo", memo + "!")?, "memo")?), "memo overflow");
+        test.expect(is_some(f.local_issue(f.edit(base, key, "a\nb")?, key)?), "multiline input");
         test.expect(is_err(f.create([field, field])), "duplicate name");
         test.expect(is_err(f.create([f.input(key + "\0", "x", "", limit)])), "control in name");
         test.expect(!f.valid(base) && !f.dirty(base), "empty required field");

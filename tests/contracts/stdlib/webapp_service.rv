@@ -34,6 +34,13 @@ fn test_webapp_client_roundtrip() -> result<unit> {
         put(args.numbers, "id", id);
         let item = w.client(api, "get", args)?;
         test.equal(item.path, "/rooms/" + int_text(id));
+        let paths = w.routes(api);
+        let matched = w.dispatch(paths, "GET", item.path)?;
+        test.equal(matched.status, w.Status::Found);
+        test.equal(matched.name, "get");
+        test.equal(w.parameter(matched, "id")?, int_text(id));
+        test.equal(w.dispatch(paths, "POST", item.path)?.name, "save");
+        test.equal(w.dispatch(paths, "PUT", item.path)?.allowed, ["GET", "HEAD", "OPTIONS", "POST"]);
         test.equal(w.receive(api, item)?.args, args);
         put(args.strings, "name", "🌱 & +%=海");
         put(args.flags, "active", n % 2 == 1);
@@ -85,7 +92,37 @@ fn test_webapp_client_boundaries() -> result<unit> {
     let call = w.receive(api, clean)?;
     test.equal(map_get(call.args.strings, "name"), some("Tom & Jo"));
     test.equal(map_get(call.args.flags, "active"), some(false));
-    ok(())
+    trials(|n| {
+        let id = if n == 0 { MAX_INT } else { n };
+        let target = "/rooms/" + int_text(id);
+        let count = n % 21;
+        let valid = w.Arguments(map["name" => "five"], map["id" => id, "count" => count], map<text, bool>());
+        let right = "name=five&count=" + int_text(count);
+        test.equal(w.client(api, "save", valid)?, w.Request("POST", target, "", kind, right));
+        test.equal(w.receive(api, w.Request("POST", target, "", kind, right))?.args, valid);
+        for value in [int_text(21 + count), "0" + int_text(count), int_text(MAX_INT) + int_text(n)] {
+            let bad = w.Request("POST", target, "", kind, "name=five&count=" + value);
+            test.expect(is_err(w.receive(api, bad)), "noncanonical or oversized count");
+        }
+        let mut overlap = valid;
+        put(overlap.strings, "count", int_text(count));
+        test.expect(is_err(w.client(api, "save", overlap)), "same name in multiple maps");
+        test.expect(is_err(w.receive(api, w.Request("POST", target, "", kind, right + "&c%6Funt=2"))), "escaped duplicate");
+        let symbol = if n % 2 == 0 { "🌱" } else { "🦊" };
+        let escape = if n % 2 == 0 { "%F0%9F%8C%B1" } else { "%F0%9F%A6%8A" };
+        // Six four-byte scalars take 72 bytes after form escaping.
+        // Both names fit the scalar limit, only the first fits the body.
+        let title = text_join([symbol; 6], "") + "abc";
+        let body = "name=" + text_join([escape; 6], "") + "abc";
+        let mut entry = w.Arguments(map["name" => title], map["id" => id], map<text, bool>());
+        let exact = w.Request("POST", target, "", kind, body);
+        test.equal(w.client(api, "save", entry)?, exact);
+        test.equal(w.receive(api, exact)?.args, entry);
+        put(entry.strings, "name", title + "d");
+        test.expect(is_err(w.client(api, "save", entry)), "oversized client body");
+        test.expect(is_err(w.receive(api, w.Request("POST", target, "", kind, body + "d"))), "oversized service body");
+        ok(())
+    })
 }
 
 fn test_webapp_service_schema() -> result<unit> {

@@ -1236,6 +1236,24 @@ python3 tools/contracts.py stdlib.forms_review stdlib.ui_input stdlib.datagrid_e
 python3 tools/contracts.py stdlib.webapp_service stdlib.http_service --stage 2 --cases 512
 ```
 
+Run the linked UI, form and HTTP cases together to check the complete
+flow, from an edit to a typed request and a response over loopback.
+
+```sh
+python3 tools/contracts.py stdlib.datagrid stdlib.datagrid_edits stdlib.forms stdlib.forms_review stdlib.html stdlib.ui stdlib.ui_canvas stdlib.ui_input stdlib.ui_view stdlib.webapp stdlib.webapp_service stdlib.http stdlib.http_service stdlib.http_content stdlib.http_fetch stdlib.http_store stdlib.http_stream stdlib.http_tus --stage 2 --cases 256 --seed 1243137 --sdk-coverage --timeout 1200 --report build/contracts/web-run.json
+for module in datagrid forms html ui webapp http http_stream; do
+    build/contracts/test-lab --verify-checks "stdlib.$module" build/contracts/web-run.json || exit 1
+done
+```
+
+In Test Lab, open `test_grid_drafts` to see how a second editor can
+reuse a revision number without gaining control of the first draft.
+The key, value and validation message limits count UTF-8 bytes.
+`test_webapp_client_boundaries` fills an 80-byte body with a field name,
+six percent-encoded four-byte characters and three ASCII letters. One
+more letter still fits the field but exceeds the request budget.
+Both the client and the receiving service must reject it.
+
 The [review tests](../tests/contracts/stdlib/forms_review.rv) change a
 value twice, then submit the old approval after the new decision.
 [Grid checks](../tests/contracts/stdlib/datagrid_edits.rv) deliver

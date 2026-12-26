@@ -105,8 +105,29 @@ fn test_http_service_headers() -> result<unit> {
         test.equal(encoding.text(data)?, "HTTP/1.1 400");
         net.tcp_close(peer);
     }
+    let checks = trials(|n| {
+        let number = int_text(1 + n % 10000);
+        let media = "cOnTeNt-TyPe: application/x-www-form-urlencoded\r\n";
+        let identity = "Content-Encoding: IdEnTiTy\r\n";
+        let (fields, expected) = [
+            (media, "201"), (identity + media, "201"),
+            (media + kind, "400"), (media + coding + identity, "400"),
+            (identity + coding + media, "400"), (media + "Content-Type: \r\n", "400"),
+            (media + "Content-Encoding: gzip\r\n", "400")
+        ][n % 7];
+        let body = "text=A" + number;
+        let peer = net.tcp_connect(server.address, 15000)?;
+        let raw = "POST /job/" + number + "?open=false HTTP/1.1\r\nHost: " + server.address +
+            "\r\nContent-Length: " + int_text(text.byte_len(body)) + "\r\n" + fields +
+            "Connection: close\r\n\r\n" + body;
+        net.tcp_write(peer, encoding.bytes(raw), 15000)?;
+        let status = net.tcp_read_exact(peer, 12, 15000)?;
+        net.tcp_close(peer);
+        test.equal(status, some(encoding.bytes("HTTP/1.1 " + expected)));
+        ok(())
+    });
     task.cancel_group(jobs);
-    ok(())
+    checks
 }
 
 fn test_http_service_origins() -> result<unit> {
@@ -122,5 +143,23 @@ fn test_http_service_origins() -> result<unit> {
         test.expect(is_err(http.service_call(api, invalid, "save", args)), "untrusted destination");
     }
     test.expect(is_err(http.service_call(api, "https://example.org", "save", w.arguments())), "empty request");
-    ok(())
+    trials(|n| {
+        // Construct the calls only. These names never need resolution.
+        let host = "site" + int_text(n) + ".example";
+        let port = int_text(1024 + n % 64512);
+        let origin = "https://" + host + ":" + port;
+        for valid in [origin, origin + "/", "http://[::1]:" + port] {
+            test.expect(is_ok(http.service_call(api, valid, "save", args)), "valid custom port");
+        }
+        for extra in ["/path", "//", "?x=", "#", "%2F", "@elsewhere", "\\other", "\r\n", "\u{0085}"] {
+            test.expect(is_err(http.service_call(api, origin + extra, "save", args)), "non-bare authority");
+        }
+        for extra in [":443", ":0" + port, ":" + int_text(65536 + n % 65536)] {
+            test.expect(is_err(http.service_call(api, "https://" + host + extra, "save", args)), "noncanonical port");
+        }
+        let too_long = "https://" + text.repeat("a", 1017 + n % 8);
+        let err(problem) = http.service_call(api, too_long, "save", args) else { return err("origin budget"); };
+        test.equal(problem, "service origin too long");
+        ok(())
+    })
 }
