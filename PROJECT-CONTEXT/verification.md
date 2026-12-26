@@ -597,6 +597,12 @@ Keep `fit_canvas`, `canvas_center` and `canvas_resize` in generated trials.
 An aspect-preserving fit fills one axis. Subtract one from the projected
 dimension that rounded up before cross-multiplying to bound the error.
 Use odd windows at unit scale to test center preservation without rounding.
+For `canvas_step`, `canvas_zoom` and `split_step` run
+`python3 tools/contracts.py stdlib.ui_canvas --stage 2 --seed 1196137 --cases 1024 --sdk-coverage --timeout 1200`.
+Check shifted arrows with single-pixel steps and compare both pane
+orientations after each key. At scale 1/d only multiples of d remain
+visible. Keep the chosen pixel far enough from both edges to avoid
+confusing scroll clamping with zoom rounding.
 
 Run `python3 tools/contracts.py stdlib.datagrid stdlib.json --stage 2 --cases 2048 --seed 18446744073709551615`
 for virtual rows and table events. Keep row counts independent of

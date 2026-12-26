@@ -208,3 +208,166 @@ fn test_canvas_size_limits() -> result<unit> {
         ok(())
     })
 }
+
+// Simulate a shifted key as sixteen single steps. Stopping at the
+// nearest edge must never wrap, even in a one-pixel scroll range.
+fn key_distance(mut int at, int low, int high, bool back, bool shift) -> int {
+    let steps = if shift { 16 } else { 1 };
+    for _ in 0..steps {
+        if back {
+            if at > low { at -= 1; }
+        } else if at < high { at += 1; }
+    }
+    at
+}
+
+fn test_canvas_input_sequence() -> result<unit> {
+    trials(|n| {
+        let width = 1+draw(n,0)%61;
+        let height = 1+draw(n,1)%59;
+        let wide = draw(n,2)%60;
+        let tall = if wide==0 { 1 } else { draw(n,3)%64 };
+        let frame = l.Rect(MAX_INT-width,MAX_INT-height,width,height);
+        let image = l.Size(width+wide,height+tall);
+        let base = ui.canvas(frame,image,1,1)?;
+        let mut x = draw(n,4)%(wide+1);
+        let mut y = draw(n,5)%(tall+1);
+        let mut view = ui.canvas_move(base,x,y);
+        let keys = [ui.Key::Up,ui.Key::Right,ui.Key::Down,ui.Key::Left,ui.Key::Home,
+                    ui.Key::End,ui.Key::Escape,ui.Key::Idle];
+        for i in 0..32 {
+            let word = draw(n,i+6);
+            let key = keys[word%8];
+            let mut event = ui.key(key);
+            event.shift = (word&8)!=0;
+            if key==ui.Key::Home { x = 0; y = 0; }
+            if key==ui.Key::End { x = wide; y = tall; }
+            if key==ui.Key::Left || key==ui.Key::Right {
+                x = key_distance(x,0,wide,key==ui.Key::Left,event.shift);
+            }
+            if key==ui.Key::Up || key==ui.Key::Down {
+                y = key_distance(y,0,tall,key==ui.Key::Up,event.shift);
+            }
+            view = ui.canvas_step(view,event);
+            let p = ui.projection(view);
+            test.equal((p.left,p.top,p.dragging),(x,y,false));
+            test.equal(ui.canvas_hit(view,MAX_INT-1,MAX_INT-1),some((x+width-1,y+height-1)));
+        }
+        let mut press = ui.pointer(frame.x,frame.y,true,true,false);
+        press.inside = false;
+        test.equal(ui.canvas_step(view,press),view);
+        test.equal(ui.canvas_step(view,ui.pointer(MAX_INT,MAX_INT,true,true,false)),view);
+        press.inside = true;
+        let captured = ui.canvas_step(view,press);
+        test.expect(ui.projection(captured).dragging,"capture near coordinate limit");
+        let moved = ui.canvas_step(captured,ui.pointer(0,0,false,true,false));
+        test.equal(ui.canvas_step(moved,ui.key(ui.Key::Home)),moved);
+        test.equal(ui.canvas_step(moved,ui.key(ui.Key::Escape)),view);
+        let lost = ui.canvas_step(moved,ui.pointer(MAX_INT,MAX_INT,false,false,false));
+        test.equal(lost,ui.canvas_move(view,wide,tall));
+        test.equal(ui.canvas_step(lost,ui.pointer(0,0,false,false,true)),lost);
+        ok(())
+    })
+}
+
+fn test_canvas_zoom_rounding() -> result<unit> {
+    trials(|n| {
+        let frame = l.Rect(MAX_INT-31,17,31,21);
+        let base = ui.canvas(frame,l.Size(1024,1024),1,1)?;
+        let x = 320+draw(n,1)%385;
+        let y = 320+draw(n,2)%385;
+        let view = ui.canvas_move(base,x-15,y-10);
+        let dx = frame.x+15;
+        let dy = frame.y+10;
+        test.equal(ui.canvas_hit(view,dx,dy),some((x,y)));
+        // A coordinate outside the screen selects its midpoint. At
+        // 1:d only source pixels that are multiples of d remain.
+        let d = 2+n%7;
+        let reduced = ui.canvas_zoom(view,MAX_INT,dy,1,d)?;
+        test.equal(reduced,ui.canvas_zoom(view,dx,dy,1,d)?);
+        test.equal(reduced,ui.canvas_zoom(view,dx,0,1,d)?);
+        test.equal(ui.canvas_hit(reduced,dx,dy),some((x-x%d,y-y%d)));
+        let p = ui.projection(reduced);
+        test.equal((p.left,p.top),(x/d-15,y/d-10));
+        let top = ui.canvas_zoom(view,dx,dy,1048576,1)?;
+        test.equal(ui.canvas_hit(top,dx,dy),some((x,y)));
+        test.equal(ui.canvas_zoom(top,dx,dy,1,1)?,view);
+        for bad in [0,1048577,MAX_INT] {
+            test.expect(is_err(ui.canvas_zoom(view,dx,dy,bad,d)),"invalid numerator");
+            test.expect(is_err(ui.canvas_zoom(view,dx,dy,d,bad)),"invalid denominator");
+        }
+        ok(())
+    })
+}
+
+// The reference position is a bounded number of pixels. The pane
+// layout must agree after every key, including repeated edge requests.
+fn test_split_input_sequence() -> result<unit> {
+    trials(|n| {
+        let across = n%2==0;
+        let a = 1+draw(n,0)%25;
+        let b = 1+draw(n,1)%29;
+        let gap = 1+draw(n,2)%8;
+        let room = draw(n,3)%70;
+        let total = a+b+room;
+        let length = total+gap;
+        let frame = l.Rect(4,7,length,length);
+        let mut position = a+draw(n,4)%(room+1);
+        let mut split = ui.split(frame,across,gap,a,b,position)?;
+        let back = if across { ui.Key::Left } else { ui.Key::Up };
+        let forward = if across { ui.Key::Right } else { ui.Key::Down };
+        let keys = [ui.Key::Left,ui.Key::Right,ui.Key::Up,ui.Key::Down,
+                    ui.Key::Escape,ui.Key::Home,ui.Key::End,ui.Key::Idle];
+        for i in 0..32 {
+            let word = draw(n,i+5);
+            let key = keys[word%8];
+            let mut event = ui.key(key);
+            event.shift = (word&8)!=0;
+            if key==ui.Key::Home { position = a; }
+            if key==ui.Key::End { position = a+room; }
+            if key==back || key==forward {
+                position = key_distance(position,a,a+room,key==back,event.shift);
+            }
+            split = ui.split_step(split,event);
+            let p = ui.split_parts(split);
+            test.expect(!p.dragging,"unexpected keyboard grab");
+            if across {
+                test.equal((p.first.width,p.divider.x,p.second.width),(position,4+position,total-position));
+            } else {
+                test.equal((p.first.height,p.divider.y,p.second.height),(position,7+position,total-position));
+            }
+        }
+        let bound = a+gap+b;
+        let tiny = ui.split_resize(split,l.Rect(0,0,bound,bound))?;
+        let pinned = ui.split_parts(tiny);
+        test.equal(if across { pinned.first.width } else { pinned.first.height },a);
+        test.equal(ui.split_resize(tiny,frame)?,split);
+        let p = ui.split_parts(split);
+        let mut press = ui.pointer(p.divider.x,p.divider.y,true,true,false);
+        press.inside = false;
+        test.equal(ui.split_step(split,press),split);
+        test.equal(ui.split_step(split,ui.pointer(frame.x,frame.y,true,true,false)),split);
+        press.inside = true;
+        let captured = ui.split_step(split,press);
+        test.expect(ui.split_parts(captured).dragging,"divider grab");
+        let moved = ui.split_step(captured,ui.pointer(MAX_INT,MAX_INT,false,true,false));
+        test.equal(ui.split_step(moved,ui.key(ui.Key::Home)),moved);
+        test.equal(ui.split_step(moved,ui.key(ui.Key::Escape)),split);
+        let lost = ui.split_step(moved,ui.pointer(0,0,false,false,false));
+        test.equal(lost,ui.split_move(split,a+room));
+        test.equal(ui.split_step(lost,ui.pointer(0,0,false,false,true)),lost);
+        // A resize clears capture. A failed resize cannot consume it.
+        let small = l.Rect(0,0,bound-1,bound-1);
+        test.equal(ui.split_resize(captured,small),err("new split bounds do not fit both panes"));
+        test.equal(ui.split_resize(captured,frame)?,split);
+        test.equal(ui.split(small,across,gap,a,b,0),err("split needs room for the divider and both panes"));
+        for bad in [0,length,MAX_INT] {
+            test.expect(is_err(ui.split(frame,across,bad,0,0,0)),"invalid divider width");
+        }
+        for bad in [length-gap+1,MAX_INT] {
+            test.expect(is_err(ui.split(frame,across,gap,bad,0,0)),"first minimum exceeds available space");
+            test.expect(is_err(ui.split(frame,across,gap,0,bad,0)),"second minimum exceeds available space");
+        }
+        ok(())
+    })
+}

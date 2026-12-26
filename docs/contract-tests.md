@@ -2551,6 +2551,13 @@ pixel, change the window and check that it still lands under the
 pointer. They also check the last legal screen column and reject a
 window that would wrap past it.
 
+Run `python3 tools/contracts.py stdlib.ui_canvas --stage 2 --seed 1196137 --cases 1024`
+for keyboard and drag sequences. Each shifted arrow should move as far as
+16 single steps, stopping at an edge or a pane minimum. Escape should
+restore the position before the drag. A lost button state ends the drag
+at the last observed position. Zooming outside the image should use its
+midpoint even at the largest screen coordinate.
+
 Run the `lantern` area to check the RustV module built from
 `core/lantern/lantern.rv`, `core/lantern/lantern_*.rv` and `core/lantern/texture_pixel.rv`. The
 [movement tests](../tests/contracts/lantern/movement.rv) compare a
