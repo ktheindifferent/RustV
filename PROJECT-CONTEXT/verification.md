@@ -1660,6 +1660,12 @@ then parse nested values afresh. In `test_toml_replace_tables` keep the
 indexed edit beside the unindexed one. They differ in whether the other
 tables in the array survive.
 
+Run `python3 tools/contracts.py stdlib.collections --stage 2 --cases 256 --seed 1217137 --sdk-coverage --timeout 1200`
+and `python3 tests/stages/rings.py`. In `test_bitset_word_edges`, check
+both the packed words and the logical index list. The Linux child in
+`rings.py` limits its address space to 128 MiB before requesting huge
+bitsets with invalid indices. The old allocation order aborted the child.
+
 For changes to lazy iterators and ordered list transforms, run
 `python3 tools/contracts.py stdlib.iter stdlib.seq --cases 1024`. Distinct
 payloads expose swapped operands. Slots count key evaluations, extra

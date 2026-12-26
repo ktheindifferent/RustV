@@ -2,6 +2,8 @@
 """Check bounded rings and bitsets against independent deque and set operations."""
 from collections import deque
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 
 from library_reference import run_reference
@@ -114,8 +116,42 @@ def expected():
                 yield f"{len(subset)} {fingerprint(sorted(subset))}\n"
 
 
+# Allocation of even the smaller set would exceed the child's address
+# space. Run this case separately so a regression cannot exhaust the host.
+def check_invalid_size(work):
+    if sys.platform != "linux":
+        return
+    import resource
+
+    def bound_child():
+        limit = 128 * 1024 * 1024
+        resource.setrlimit(resource.RLIMIT_AS, (limit, limit))
+        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+
+    source = work / "invalid.rv"
+    source.write_text("""use std collections as c;
+
+fn main() -> result<unit> {
+    let end = 0xffffffffffffffff;
+    for size in [1 << 34, end] {
+        // One valid value, then a bad index after a duplicate.
+        if is_some(c.bitset_from(size, [0, 0, size])) { return err("accepted an invalid index"); }
+        if is_some(c.bitset_from(size, [end, 0])) { return err("ignored an invalid prefix"); }
+    }
+    print("rejected");
+    ok(())
+}
+""", encoding="utf-8")
+    app = work / "limited"
+    subprocess.run([STAGES[-1], "build", source, "-o", app], check=True, timeout=180)
+    result = subprocess.run([app], preexec_fn=bound_child, capture_output=True,
+                            encoding="utf-8", timeout=15)
+    assert result.returncode == 0 and result.stdout == "rejected\n", result
+
+
 with tempfile.TemporaryDirectory() as directory:
     work = Path(directory)
+    check_invalid_size(work)
     program(work, ROOT / "tests/programs/collections/rings.rv", "9 2 3\n")
     source = work / "random.rv"
     source.write_text(CHECK)

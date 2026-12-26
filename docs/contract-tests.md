@@ -693,6 +693,15 @@ the effect on a saved copy of the list. A byte read produces an `int`.
 Shifting it is legal, but storing a result greater than 255 must stop
 the child process with a byte-range diagnostic.
 
+Run `python3 tools/contracts.py stdlib.collections --stage 2 --cases 256 --seed 1217137`
+for [collection tests](../tests/contracts/stdlib/collections.rv). The bitset
+trials check the last bit before a word boundary, the first bit after it
+and the unused bits of the final word. The map trials check which duplicate
+is removed and where a reinserted key appears after compaction.
+Run `python3 tests/stages/rings.py` for an independent model. On Linux
+this also checks that an invalid index in a huge request returns `none()`
+under a memory limit.
+
 Use `python3 tools/contracts.py stdlib.seq stdlib.iter --cases 1024`
 for unequal inputs, stable ordering of tied keys and callbacks that
 must stop at the first error. The lazy iterator tests count input

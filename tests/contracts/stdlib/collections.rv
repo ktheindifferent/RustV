@@ -265,3 +265,143 @@ fn test_bitsets() -> result<unit> {
         ok(())
     })
 }
+
+// Inspect the packed words directly. A count and an inverse operation
+// could agree even if both use the wrong end of a word.
+fn test_bitset_word_edges() -> result<unit> {
+    trials(|n| {
+        let boundary = 64 * (1 + n % 4);
+        for size in [boundary - 1, boundary, boundary + 1] {
+            let last = size - 1;
+            let at = draw(n, 0) % size;
+            let some(bits) = c.bitset_from(size, [last, at, at, 0, last]) else {
+                return err("valid boundary bit");
+            };
+            let indices = [for i in 0..size if i == 0 || i == at || i == last { i }];
+            let mut words = [0; (size + 63) / 64];
+            for i in indices { words[i / 64] |= 1 << (i % 64); }
+            test.equal(bits.words, words);
+            test.equal(c.bit_indices(bits), indices);
+            test.equal(c.bit_count(bits), list_len(indices));
+            let before = c.BitSet(size, words);
+            let cleared = option_ok_or(c.bit_set(bits, at, false), "clear bit")?;
+            test.equal(c.bit_indices(cleared), [for i in indices if i != at { i }]);
+            test.equal(c.bit_toggle(cleared, at), some(before));
+            test.equal(bits, before);
+            let other = c.bitset(size + 1);
+            test.equal(c.bit_intersection(bits, other), none());
+            test.equal(c.bit_difference(bits, other), none());
+            test.equal(c.bit_xor(bits, other), none());
+            let flipped = c.bit_complement(bits);
+            test.equal(c.bit_indices(flipped), [for i in 0..size if i != 0 && i != at && i != last { i }]);
+            for bad in [size, size + 1, MAX_INT] {
+                test.equal(c.bitset_from(size, [0, last, bad]), none());
+                test.equal(c.bitset_from(size, [bad, 0]), none());
+                test.equal(c.bit_set(bits, bad, false), none());
+                test.equal(c.bit_toggle(bits, bad), none());
+            }
+        }
+        ok(())
+    })
+}
+
+fn test_collection_duplicate_order() -> result<unit> {
+    trials(|n| {
+        let middle = n ^ 1;
+        let end = n ^ 2;
+        let first = c.multimap([(middle, n), (middle, middle), (middle, n), (n, end)]);
+        let next = c.multi_remove(first, middle, n);
+        test.equal(c.multi_get(first, middle), [n, middle, n]);
+        test.equal(c.multi_get(next, middle), [middle, n]);
+        test.equal(c.multi_get(c.multi_add(next, middle, end), middle), [middle, n, end]);
+        test.equal(c.multi_remove(next, middle, end).groups, next.groups);
+        let rest = c.multi_remove(next, n, end);
+        test.equal(c.multi_keys(rest), [middle]);
+        test.equal(c.multi_invert(first).groups, map[for (key, values) in [(n, [middle, middle]), (middle, [middle]), (end, [n])] { (key, values) }]);
+
+        // Updates preserve key positions. Reinserting a removed key
+        // moves it to the end, including after an explicit compaction.
+        let left = c.hash_set([middle, n, middle]);
+        let right = c.hash_set([end, middle, end]);
+        test.equal(c.hash_set_values(c.hash_union(left, right)), [middle, n, end]);
+        test.equal(c.hash_set_values(c.hash_union(right, left)), [end, middle, n]);
+        test.equal(c.hash_set_values(c.hash_intersection(left, right)), [middle]);
+        test.equal(c.hash_set_values(c.hash_difference(left, right)), [n]);
+        let table = c.hash_from([(n, n), (middle, n), (n, end)]);
+        test.equal(c.hash_entries(table), [(n, end), (middle, n)]);
+        let removed = c.hash_remove(table, n);
+        let repacked = c.hash_compact(removed);
+        test.equal(list_len(repacked.rows), 1);
+        test.equal(list_len(repacked.links), 1);
+        test.equal(c.hash_entries(c.hash_put(repacked, n, middle)), [(middle, n), (n, middle)]);
+        test.equal(c.hash_keys(table), [n, middle]);
+        ok(())
+    })
+}
+
+// A shorter append can reuse a cleared slot and overwrite a live one
+// in the same call. Check each displaced prefix and the original view.
+fn test_ring_partial_batches() -> result<unit> {
+    trials(|n| {
+        let size = 3 + n % 15;
+        let seed = [for i in 0..size { i }];
+        let full = c.ring_extend(c.ring::<int>(size), seed);
+        let some((old, tail)) = c.ring_pop(full) else { return err("missing oldest item"); };
+        test.equal(old, 0);
+        test.equal(tail.slots[0], none());
+        for count in [0, 1, 2, size - 1, size, size + 1] {
+            let extra = [for i in 0..count { size + i }];
+            let expected = [..seed[1..], ..extra];
+            let start = if count > 0 { count - 1 } else { 0 };
+            let next = c.ring_extend(tail, extra);
+            test.equal(c.ring_values(next), expected[start..]);
+            test.equal(next.count, list_len(expected) - start);
+            test.equal(list_len(next.slots), size);
+            test.equal(c.ring_get(next, next.count), none());
+            test.equal(c.ring_get(next, next.count - 1), list_last(expected));
+        }
+        test.equal(c.ring_values(full), seed);
+        test.equal(c.ring_values(tail), seed[1..]);
+        ok(())
+    })
+}
+
+fn test_collection_sparse_groups() -> result<unit> {
+    trials(|n| {
+        let empty = c.deque(list<int>());
+        let jobs = c.PriorityQueue(map[0 => c.deque([n]), 1 => empty, MAX_INT => empty]);
+        test.equal(c.queued(jobs), 1);
+        test.equal(c.highest(jobs), some(0));
+        test.equal(c.peek(jobs), some(n));
+        let some(job) = c.dequeue(jobs) else { return err("lost lowest priority"); };
+        test.equal((job.priority, job.value), (0, n));
+        test.equal(c.highest(job.rest), none());
+        test.expect(is_none(c.dequeue(job.rest)), "empty groups have no jobs");
+        test.equal(c.queued(jobs), 1);
+
+        let left = c.MultiMap(map[0 => list<int>(), 1 => [n]]);
+        let right = c.MultiMap(map[1 => list<int>(), 2 => list<int>(), 3 => [n, n]]);
+        let merged = c.multi_merge(left, right);
+        test.equal(c.multi_keys(merged), [0, 1, 3]);
+        test.equal(c.multi_get(merged, 1), [n]);
+        test.equal(c.multi_get(merged, 3), [n, n]);
+        test.equal(c.multi_keys(right), [1, 2, 3]);
+
+        // Twelve rows leave four survivors at the compaction threshold.
+        // Crossing it removes the vacant rows without moving the keys.
+        let pairs = [for i in 0..12 { (i, n ^ i) }];
+        let mut sparse = c.hash_from(pairs);
+        for i in 0..8 { sparse = c.hash_remove(sparse, i); }
+        test.equal(list_len(sparse.rows), 12);
+        let (removed, packed) = c.hash_take(sparse, 8);
+        test.equal(removed, some(n ^ 8));
+        test.equal(list_len(packed.rows), 3);
+        test.equal(list_len(packed.links), 3);
+        test.equal(c.hash_entries(packed), pairs[9..]);
+        test.equal(c.hash_entries(sparse), pairs[8..]);
+        for i in 0..12 {
+            test.equal(c.hash_get(packed, i), if i < 9 { none() } else { some(n ^ i) });
+        }
+        ok(())
+    })
+}

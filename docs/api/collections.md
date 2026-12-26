@@ -635,7 +635,7 @@ Allocate clear flags for `size` positions. Size zero gives an empty bitset.
 
 ### `collections.bitset_from`
 
-Set a list of indices. Repeated indices count once. An out-of-range index returns `none()`.
+Set a list of indices. Repeated indices count once. The function checks all indices before allocating the bitset. An out-of-range index returns `none()`. Limit `size` to your memory budget when it comes from external input.
 
 ### `collections.bit_has`
 
