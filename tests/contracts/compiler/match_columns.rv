@@ -1,0 +1,82 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_column_choices() -> result<unit> {
+    trials(|n| {
+        let bit = n%2 == 0;
+        let flags = column_pair([none(),some(bit),some(!bit)],"false","true");
+        test.equal(flags.labels,["false","true"]);
+        test.equal(flags.axis.low,if bit { [0,1,0] } else { [0,0,1] });
+        test.equal(flags.axis.high,if bit { [2,2,1] } else { [2,1,2] });
+        let mut values: list<option<text>> = [none()];
+        let mut value = "\"";
+        for i in 0..n%17 {
+            push(values,some(value+"\""));
+            value += "!";
+        }
+        let words = column_text(values);
+        test.equal(words.labels,[value+"\"","_"]);
+        test.equal(words.axis.size,2);
+        test.equal(list_len(words.axis.low),list_len(values));
+        for i in 0..list_len(values) {
+            test.equal(words.axis.low[i],if i==0 { 0 } else { 1 });
+            test.equal(words.axis.high[i],2);
+        }
+        ok(())
+    })
+}
+
+fn test_column_bounds() -> result<unit> {
+    trials(|n| {
+        let last = 18446744073709551615;
+        let half = 9223372036854775808;
+        test.equal(column_label(0,half,"i64"),some("-9223372036854775808i64"));
+        test.equal(column_label(last,half,"i64"),some("9223372036854775807i64"));
+        test.equal(column_label(last,0,"int"),some(int_text(last)));
+        test.equal(column_label(half,half,"i64"),some("0i64"));
+        test.equal(column_label(255,0,"u8"),some("255u8"));
+        let some(axis) = column_ranges([some((1,last)),some((0,0)),none()],last,half,"i64")
+            else { return err("word endpoint lost"); };
+        test.equal(axis.labels,["-9223372036854775808i64","-9223372036854775807i64"]);
+        test.equal(axis.axis.low,[1,0,0]);
+        test.equal(axis.axis.high,[2,1,2]);
+        let length = n%129;
+        let expected = "["+text_join([for i in 0..length { "_" }],", ")+"]";
+        test.equal(column_label(length,0,"list"),some(expected));
+        test.equal(column_label(0,0,"list"),some("[]"));
+        test.expect(is_some(column_label(128,0,"list")),"maximum list example");
+        test.expect(is_none(column_ranges([some((129,last))],last,0,"list")),"large list stays inconclusive");
+        test.expect(is_none(column_ranges([some((1,0))],last,0,"int")),"reversed interval");
+        test.expect(is_none(column_ranges([some((0,256))],255,0,"u8")),"outside domain");
+        ok(())
+    })
+}
+
+fn test_column_partition() -> result<unit> {
+    trials(|n| {
+        let a = n%8;
+        let b = 8+(n/8)%8;
+        let some(column) = column_ranges([some((a,b)),some((4,12)),none(),some((15,15))],15,0,"int")
+            else { return err("missing partition"); };
+        let axis = column.axis;
+        test.equal(axis.size,list_len(column.labels));
+        test.equal(column.labels[0],"0");
+        let mut rank = 0;
+        for point in 0..16 {
+            if rank+1 < axis.size && column.labels[rank+1] == int_text(point) { rank += 1; }
+            let expected = [a<=point && point<=b,4<=point && point<=12,true,point==15];
+            for i,matched in expected {
+                test.equal(axis.low[i]<=rank && rank<axis.high[i],matched);
+            }
+        }
+        test.equal(rank+1,axis.size);
+        let mut ranks = map<int,int>();
+        let bounds = [some((a,b-1))];
+        test.expect(is_none(column_intervals(bounds,15,ranks,["a","b"])),"missing lower cut");
+        put(ranks,a,0);
+        test.expect(is_none(column_intervals(bounds,15,ranks,["a","b"])),"missing upper cut");
+        put(ranks,b,1);
+        test.expect(is_some(column_intervals(bounds,15,ranks,["a","b"])),"complete cuts");
+        ok(())
+    })
+}

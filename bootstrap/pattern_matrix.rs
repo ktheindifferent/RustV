@@ -4,6 +4,9 @@
 //! testing other variants. Only the selected payload appears in a witness.
 use super::super::super::coverage::{pattern_gap, Axis, Decision};
 use super::{Arm, Case, Declarations, Fields, Result, Width};
+#[cfg(rv_scanner)]
+use super::syntax;
+#[cfg(not(rv_scanner))]
 use std::collections::BTreeSet;
 
 pub(crate) struct Product {
@@ -137,6 +140,19 @@ impl Matrix<'_> {
         Some(index)
     }
 
+    #[cfg(rv_scanner)]
+    fn column(&mut self, column: syntax::rv_MatchColumn) -> Option<Sample> {
+        let index = self.axes.len();
+        if index >= 48 { return None; }
+        self.axes.push(Axis {
+            size: column.p_axis.p_size,
+            low: column.p_axis.p_low.into_vec(),
+            high: column.p_axis.p_high.into_vec(),
+        });
+        let labels = column.p_labels.into_vec().into_iter().map(Sample::Literal).collect();
+        Some(Sample::Choice(index, labels))
+    }
+
     fn project(&mut self, input: &[Row<'_>]) -> Option<Sample> {
         self.cells = self.cells.checked_sub(input.len())?;
         let rows: Vec<_> = input
@@ -154,6 +170,15 @@ impl Matrix<'_> {
             return None;
         }
         match first {
+            #[cfg(rv_scanner)]
+            Case::Bool(_) => {
+                let bits = rows.iter().map(|row| match row {
+                    Some(Case::Bool(bit)) => Some(*bit),
+                    _ => None,
+                }).collect();
+                self.column(syntax::rv_column_pair(syntax::RvList::new(bits), "false".into(), "true".into()))
+            }
+            #[cfg(not(rv_scanner))]
             Case::Bool(_) => {
                 let index = self.axis(2, &rows, |case| {
                     let n = usize::from(matches!(case, Case::Bool(true)));
@@ -184,6 +209,15 @@ impl Matrix<'_> {
             }
             Case::Integer { width, .. } => self.ranges(&rows, *width, false),
             Case::List(_) => self.ranges(&rows, Width::WORD, true),
+            #[cfg(rv_scanner)]
+            Case::Text(_) => {
+                let values = rows.iter().map(|row| match row {
+                    Some(Case::Text(value)) => Some(value.clone()),
+                    _ => None,
+                }).collect();
+                self.column(syntax::rv_column_text(syntax::RvList::new(values)))
+            }
+            #[cfg(not(rv_scanner))]
             Case::Text(_) => {
                 // Exact text literals cannot cover every string. It suffices
                 // to test a fresh string. Every row covering it is a wildcard
@@ -297,14 +331,36 @@ impl Matrix<'_> {
         Some(Sample::Choice(index, choices))
     }
 
+    #[cfg(rv_scanner)]
+    fn ranges(&mut self, rows: &[Row<'_>], width: Width, list: bool) -> Option<Sample> {
+        let (base, last) = width.bounds();
+        let mut bounds = Vec::with_capacity(rows.len());
+        for row in rows {
+            bounds.push(match row {
+                None => None,
+                Some(Case::Integer { start, end, .. }) => {
+                    Some(((start - base) as u64, (end - base) as u64))
+                }
+                Some(case @ Case::List(_)) => {
+                    let (lo, hi, true) = syntax::rv_coverage_lengths(case.match_tree())? else {
+                        return None;
+                    };
+                    Some((lo, hi))
+                }
+                _ => return None,
+            });
+        }
+        let kind = if list { "list" } else { width.name };
+        self.column(syntax::rv_column_ranges(
+            syntax::RvList::new(bounds), (last - base) as u64, (-base) as u64, kind.into(),
+        )?)
+    }
+
+    #[cfg(not(rv_scanner))]
     fn ranges(&mut self, rows: &[Row<'_>], width: Width, list: bool) -> Option<Sample> {
         let (lo, hi) = width.bounds();
         let bounds = |case: &Case| match case {
             Case::Integer { start, end, .. } => Some((*start, *end)),
-            #[cfg(rv_scanner)]
-            Case::List(_) => super::syntax::rv_coverage_lengths(case.match_tree())
-                .and_then(|(lo, hi, total)| total.then_some((lo.into(), hi.into()))),
-            #[cfg(not(rv_scanner))]
             Case::List(items) => items.lengths(),
             _ => None,
         };
