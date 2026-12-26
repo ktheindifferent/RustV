@@ -1,0 +1,59 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+// Every integer, tag and flag is covered except the chosen triple.
+// Reconstruct it from the projected labels before filling the hole.
+fn test_match_product_witness() -> result<unit> {
+    trials(|n| {
+        let number = if n%5==0 { MAX_INT } else if n%5==1 { 0 } else { draw(n,0) };
+        let count = 2+draw(n,1)%7;
+        let tags = [for i in 0..count { "rv_Cell::v_C"+int_text(i) }];
+        let slot = draw(n,2)%count;
+        let flag = n%2==1;
+        let mut numbers = list<option<(int,int)>>();
+        let mut values = list<option<text>>();
+        let mut flags = list<option<bool>>();
+        if number>0 {
+            push(numbers,some((0,number-1)));
+            push(values,none());
+            push(flags,none());
+        }
+        if number<MAX_INT {
+            push(numbers,some((number+1,MAX_INT)));
+            push(values,none());
+            push(flags,none());
+        }
+        for i in 0..count {
+            let index = (i+draw(n,3)%count)%count;
+            push(numbers,some((number,number)));
+            push(values,some(tags[index]));
+            if index==slot { push(flags,some(!flag)); }
+            else { push(flags,none()); }
+        }
+        let rows = list_len(flags);
+        let some(words) = column_ranges(numbers,MAX_INT,0,"int") else { return err("integer ranges"); };
+        let some(cases) = column_variants(tags,values) else { return err("variant labels"); };
+        let bits = column_pair(flags,"false","true");
+        let axes = [words.axis,cases.axis,bits.axis];
+        let gap = pattern_gap(axes,rows,4096);
+        test.equal((gap.state,list_len(gap.path)),(1,3));
+        test.equal(words.labels[gap.path[0]],int_text(number));
+        test.equal(cases.labels[gap.path[1]],"Cell::C"+int_text(slot));
+        test.equal(bits.labels[gap.path[2]],if flag { "true" } else { "false" });
+        test.expect(gap.remaining<4096,"search cost");
+        let cost = 4096-gap.remaining;
+        test.equal(pattern_gap(axes,rows,cost).path,gap.path);
+        test.equal(pattern_gap(axes,rows,cost-1).state,2);
+        test.equal(pattern_gap(axes,rows+1,4096).state,2);
+
+        push(numbers,some((number,number)));
+        push(values,some(tags[slot]));
+        push(flags,some(flag));
+        let some(all_words) = column_ranges(numbers,MAX_INT,0,"int") else { return err("last range"); };
+        let some(all_cases) = column_variants(tags,values) else { return err("last tag"); };
+        let all_bits = column_pair(flags,"false","true");
+        let covered = pattern_gap([all_words.axis,all_cases.axis,all_bits.axis],rows+1,4096);
+        test.equal((covered.state,covered.path),(0,[]));
+        ok(())
+    })
+}

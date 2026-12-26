@@ -3926,6 +3926,21 @@ python3 tools/contracts.py language.patterns language.diagnostics --stage 2 --ca
 python3 tools/contracts.py language.diagnostics --stage 2 --replay 1
 ```
 
+Run `python3 tests/compiler/compiler_fuzz.py --patterns --native --seed 1500000 --cases 1440`
+to compare source programs with a known missing case. For each group of
+four seeds, the fuzzer generates a complete match, removes one arm,
+restores it with a guard and finally adds a wildcard. The middle two
+must report the exact missing pattern and point to `match`, even after
+a multibyte string. The accepted programs must produce identical code
+across stages and pass native type checking. Replay any one program
+with its seed and `--cases 1`.
+
+The [RustV column test](../tests/contracts/compiler/match_products.rv)
+leaves one integer, variant and Boolean combination uncovered. It checks
+the reported values, runs the search one step short of its budget and
+then fills the gap. Run
+`python3 tools/contracts.py compiler.match_products compiler.match_columns compiler.matrices language.patterns --stage 2 --seed 1314137 --cases 1024`.
+
 The [pattern cases](../tests/contracts/language/patterns.rv) record guard
 calls in order and compare the selected value with a left-to-right search.
 They also check list captures after mutation and compare signed ranges

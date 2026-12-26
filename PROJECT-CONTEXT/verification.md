@@ -1655,6 +1655,16 @@ sends a list to the direct renderer to check its false guard. The language
 test matches five list shapes through the normal extraction path and
 records whether a user guard ran.
 
+Run `python3 tests/compiler/compiler_fuzz.py --patterns --native --seed 1500000 --cases 1440`
+to compare missing-pattern diagnostics and emitted code across stages.
+Four consecutive seeds starting at a multiple of four share one
+partition. Keep the gap to one cell, even for signed and unsigned
+endpoints, so there is only one correct missing pattern. The separate
+RustV test `test_match_product_witness` in
+`tests/contracts/compiler/match_products.rv` reconstructs that kind of
+gap from the projected columns, checks the exact search budget and
+requires an inconclusive result for inconsistent row counts.
+
 In `test_coverage_payload_positions`, keep a positional constructor with
 only bindings or wildcards. Unit variants and named fields take different
 branches in `compiler/match_coverage.rv`. Checking a literal field alone

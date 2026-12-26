@@ -350,6 +350,7 @@ check-bootstrap: compiler build/rustv2 build/sdl_slices.rs build/sound.rs build/
 	python3 tests/compiler/compiler_fuzz.py --native --calls
 	python3 tests/compiler/compiler_fuzz.py --native --inference
 	python3 tests/compiler/compiler_fuzz.py --native --collections
+	python3 tests/compiler/compiler_fuzz.py --native --patterns
 	python3 tests/stages/standard_records.py
 	python3 tests/stages/library_types.py
 	python3 tests/stages/standard_calls.py

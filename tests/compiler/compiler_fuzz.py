@@ -349,6 +349,84 @@ def marked_case(head, source, message="", hint="", code=None):
     return marked_program(head + source + " }\n", message, help_lines, code)
 
 
+def pattern_partition(rng, family):
+    """Give a complete, disjoint set of patterns and one distinguishable member."""
+    bits = ["false", "true"]
+    if family == "list<int>":
+        size = rng.randrange(5)
+        rows = ["[" + ", ".join(["_"] * i) + "]" for i in range(size + 1)]
+        # Include the unbounded suffix, but leave an exact length as the candidate gap.
+        return rows + ["[" + ", ".join(["_"] * (size + 1) + [".."]) + "]"], rows[-1]
+    if family in ("int", "i64", "u8"):
+        low, high, suffix = {"int": (0, 2**64 - 1, ""), "i64": (-2**63, 2**63 - 1, "i64"),
+                             "u8": (0, 255, "u8")}[family]
+        point = rng.choice([low, low + 1, 0, high - 1, high, rng.randint(low, high)])
+        value = f"{point}{suffix}"
+        rows = [value]
+        if point > low:
+            rows.append(f"{low}{suffix}..{value}")
+        if point < high:
+            rows.append(f"{point + 1}{suffix}..={high}{suffix}")
+        return rows, value
+    rows = {
+        "bool": bits,
+        "option<bool>": ["none()", "some(false)", "some(true)"],
+        "result<bool, bool>": [f"{tag}({b})" for tag in ["ok", "err"] for b in bits],
+        "(bool, bool)": [f"({x}, {y})" for x in bits for y in bits],
+        "Signal": ["Signal::Off", "Signal::Set(false)", "Signal::Set(true)"],
+        "Flags": [f"Flags::{{enabled: {x}, open: {y}}}" for x in bits for y in bits],
+        "option<(bool, bool)>": ["none()"] + [f"some(({x}, {y}))" for x in bits for y in bits],
+        "result<option<bool>, bool>": ["ok(none())", "ok(some(false))", "ok(some(true))",
+                                       "err(false)", "err(true)"],
+    }[family]
+    return rows, rng.choice(rows)
+
+
+def generate_patterns(seed):
+    """Tile a product, then remove, guard or restore exactly one cell."""
+    # Four consecutive seeds compare the same partition before and after each edit.
+    rng = random.Random(seed // 4)
+    families = ["bool", "option<bool>", "result<bool, bool>", "(bool, bool)", "Signal", "Flags",
+                "int", "i64", "u8", "list<int>", "option<(bool, bool)>", "result<option<bool>, bool>"]
+    kind = families[seed // 4 % len(families)]
+    declarations = {"Signal": "enum Signal { Off, Set(bool) }\n", "Flags": "struct Flags(bool open, bool enabled);\n"}
+    domain, chosen = pattern_partition(rng, kind)
+    width = rng.choice([1, 2, 3])
+    slot = rng.randrange(width + 1)
+
+    def product(item, fields):
+        return "(" + ", ".join([*fields[:slot], item, *fields[slot:]]) + ")"
+
+    # Enumerate the other fields directly, independent of the compiler's
+    # interval representation. Only whole, disjoint rows may use '_'.
+    vectors = [["true" if mask & (1 << j) else "false" for j in range(width)]
+               for mask in range(1 << width)]
+    omitted = rng.choice(vectors)
+    hole = product(chosen, omitted)
+    arms = []
+    for item in domain:
+        if item != chosen and rng.getrandbits(1):
+            arms.append(product(item, ["_"] * width))
+        else:
+            arms.extend(product(item, fields) for fields in vectors if item != chosen or fields != omitted)
+    rng.shuffle(arms)
+    mode = seed % 4
+    index = rng.randrange(len(arms) + 1)
+    if mode == 0:
+        arms.insert(index, hole)
+    if mode in (2, 3):
+        arms.insert(index, hole + " if true")
+    if mode == 3:
+        arms.append("_")
+    head = (f"// pattern seed {seed}\n" + declarations.get(kind, "") +
+            f"fn sample({product(kind, ['bool'] * width)} value) -> int {{ let marker = \"雪 🌱\"; ")
+    message = (f"error[E0004]: pattern `{hole}` not covered. Add an unconditional arm for this case or a final _ arm"
+               if mode in (1, 2) else "")
+    token = "@match@" if message else "match"
+    body = " ".join(f"{arm} {{ {i} }}" for i, arm in enumerate(arms))
+    return marked_case(head, f"{token} value {{ {body} }}", message)
+
+
 def generate_collections(seed):
     """Build ordered literals, comprehensions and spreads with known types and byte spans."""
     rng = random.Random(seed)
@@ -791,9 +869,13 @@ def generate_shapes(seed):
 
 
 def exercise(root, drivers, seed, declarations=False, floats=False, records=False, arguments=False, modules=(),
-             shapes=False, constructors=False, calls=False, imports=False, inference=False, collections=False):
+             shapes=False, constructors=False, calls=False, imports=False, inference=False, collections=False,
+             patterns=False):
     expected = None
-    if collections or inference:
+    if patterns:
+        text, expected = generate_patterns(seed)
+        edits = expected is not None
+    elif collections or inference:
         text, expected = generate_collections(seed) if collections else generate_inference(seed)
         edits = expected is not None
     elif imports:
@@ -830,7 +912,7 @@ def exercise(root, drivers, seed, declarations=False, floats=False, records=Fals
             rows = response["diagnostics"]
             assert response["ok"] == (not rows) == (proc.returncode == 0), response
             assert len(rows) <= 64 and (edits or not rows), rows
-            if (constructors or calls or imports or inference or collections) and expected:
+            if (constructors or calls or imports or inference or collections or patterns) and expected:
                 wanted = expected if isinstance(expected, list) else [expected]
                 assert len(rows) == len(wanted), (driver, wanted, response)
                 for issue, target in zip(rows, wanted):
@@ -867,7 +949,7 @@ def exercise(root, drivers, seed, declarations=False, floats=False, records=Fals
             assert baseline is None or baseline == response, (driver, baseline, response)
             baseline = response
             if response["ok"] and (floats or records or arguments or modules or shapes or constructors or calls
-                                   or inference or collections):
+                                   or inference or collections or patterns):
                 # Compare lowering in addition to the frontend diagnostics.
                 emit = ["emit-sync", "--inline"] if floats else ["emit-module"]
                 subprocess.run([driver, *emit, path, *modules, "-o", output],
@@ -927,6 +1009,7 @@ def main():
     corpus.add_argument("--shapes", action="store_true", help="check nested generic declarations and bound locations")
     corpus.add_argument("--constructors", action="store_true", help="check variant payloads, field hints and matches")
     corpus.add_argument("--calls", action="store_true", help="check labels, default arguments and call diagnostics")
+    corpus.add_argument("--patterns", action="store_true", help="check product matches and exact missing cases")
     corpus.add_argument("--collections", action="store_true", help="check collection keys, spreads and comprehensions")
     corpus.add_argument("--inference", action="store_true", help="check inferred types, holes and diagnostic limits")
     cli.add_argument("--native", action="store_true",
@@ -944,7 +1027,8 @@ def main():
         modules = import_modules(root) if args.imports else field_modules(root) if args.fields else ()
         results = pool.map(lambda seed: exercise(root, args.drivers, seed, args.declarations, args.floats,
                                                  args.records, args.arguments, modules, args.shapes, args.constructors,
-                                                 args.calls, args.imports, args.inference, args.collections), seeds)
+                                                 args.calls, args.imports, args.inference, args.collections,
+                                                 args.patterns), seeds)
         total = 0
         distinct = {}
         for seed, text in zip(seeds, results):
@@ -955,7 +1039,8 @@ def main():
                 # The seed comment is the only difference between many
                 # pristine samples. Keep the first seed for reproduction.
                 distinct.setdefault(text.partition("\n")[2], (seed, text))
-        if args.arguments or modules or args.shapes or args.constructors or args.calls or args.inference or args.collections:
+        if (args.arguments or modules or args.shapes or args.constructors or args.calls or args.inference
+                or args.collections or args.patterns):
             check_sample_groups(root, args.drivers[-1], distinct.values(), modules)
         elif args.floats or args.records:
             # Each case declares a single item. Use unique names within
