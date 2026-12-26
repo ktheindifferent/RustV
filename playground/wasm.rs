@@ -88,15 +88,9 @@ mod cli;
 mod byte_ops;
 use byte_ops as bytes;
 
-#[allow(non_camel_case_types, non_snake_case, unused_parens, unused_braces)]
-mod encoding {
-    pub(super) mod digests {
-        include!(concat!(env!("RUSTV_CORE_DIR"), "/digests.rs"));
-    }
-    use super::*;
-    use crate as rustv_modules;
-    include!(concat!(env!("RUSTV_CORE_DIR"), "/encoding.rs"));
-}
+#[allow(unused_imports)]
+#[path = "../stdlib/modules/encoding.rs"]
+mod encoding;
 #[path = "../stdlib/modules/hash/auth.rs"]
 mod crypto;
 #[path = "../stdlib/modules/color.rs"]
@@ -124,9 +118,9 @@ mod raster;
 mod sdl;
 #[path = "../stdlib/modules/json/json_scan.rs"]
 mod json_scan;
-// The playground uses only the dynamic and direct JSON writers.
+// The shared Lantern replay reader needs the typed JSON reader too.
 #[allow(unused_imports)]
-#[path = "../stdlib/modules/json/json_value.rs"]
+#[path = "../stdlib/modules/json.rs"]
 mod json;
 #[path = "../stdlib/modules/toml.rs"]
 mod settings;

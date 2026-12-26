@@ -9,7 +9,7 @@ WEB_SDK_SOURCES := native/polygons.rs native/replay_format.rs native/clips.rs bu
     bootstrap/texture.rs
 WEB_SDK_SOURCES += $(addprefix stdlib/modules/,bytes.rs bytes/byte_storage.rs bytes/byte_segments.rs url.rs seq.rs \
     types/seq_types.rs) build/cli.rs build/docopt.rs build/grid.rs build/seq.rs
-WEB_SDK_SOURCES += build/encoding.rs build/url.rs build/url_scope.rs build/uuid.rs
+WEB_SDK_SOURCES += build/encoding.rs stdlib/modules/encoding.rs build/url.rs build/url_scope.rs build/uuid.rs
 WEB_SDK_SOURCES += native/light_pass.rs build/light_pass.rs build/csv.rs build/unicode_text.rs build/toml.rs \
     build/color.rs build/qr.rs build/raster.rs
 WEB_SDK_SOURCES += stdlib/modules/types/stats_types.rs build/stats_series.rs
@@ -17,7 +17,7 @@ WEB_SDK_SOURCES += stdlib/modules/error.rs stdlib/modules/error_host.rs build/er
 WEB_SDK_SOURCES += stdlib/modules/text_values.rs
 WEB_SDK_SOURCES += stdlib/modules/math_values.rs build/math.rs
 WEB_SDK_SOURCES += stdlib/modules/tracing.rs stdlib/modules/types/tracing_types.rs build/tracing.rs
-WEB_SDK_SOURCES += stdlib/modules/json/json_scan.rs stdlib/modules/json/json_model.rs build/json_scan.rs build/json.rs
+WEB_SDK_SOURCES += stdlib/modules/json/json_scan.rs stdlib/modules/json.rs stdlib/modules/json/json_model.rs build/json_scan.rs build/json.rs build/json_records.rs
 WEB_SDK_SOURCES += stdlib/modules/json/json_input.rs stdlib/modules/json/json_pages.rs \
     stdlib/modules/json/json_tree.rs stdlib/modules/json/json_typed.rs stdlib/modules/json/json_stream.rs \
     stdlib/modules/json/json_events.rs stdlib/modules/json/json_output.rs

@@ -1374,6 +1374,7 @@ function replayTests() {
         [tape.replace('"version": 1', '"version": 9'), /version/],
         [tape.replace('"width": 32', '"width": 10'), /dimensions/],
         [tape.replace("ticks", "tickz"), /unknown field/],
+        [tape.replace('"ticks": 2', '"ticks": "two"'), /invalid Lantern replay.*frames\[0\]\.ticks/],
         [tape.replace('"ticks": 2', '"ticks": 0'), /ticks/],
         [tape.replace('"ticks": 2', '"ticks": 36000'), /36000/],
         [tape.replace('"W"', '"Foo"'), /unknown key/],
