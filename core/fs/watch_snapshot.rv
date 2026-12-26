@@ -77,3 +77,29 @@ fn difference(map<path, Stamp> before, map<path, Stamp> after,
     }
     changes
 }
+
+// Rebuild the native subscription only when a comparison reports changes.
+// Drop old descriptors before arming their replacements.
+enum _WatchCommand { Wait, Replace(map<path, Stamp>) }
+
+// Stop before waiting and before rescanning. Install the new snapshot
+// before delivering edits, including a single overflow notification.
+fn _watch_snapshots(mut map<path, Stamp> before, mut fn() -> bool closed,
+                    mut fn(_WatchCommand) -> option<path> wake,
+                    mut fn() -> result<map<path, Stamp>> scan,
+                    mut fn(text,list<path>,text) -> unit send) -> result<unit> {
+    while !closed() {
+        let hint = wake(_WatchCommand::Wait);
+        if closed() { break; }
+        let after = scan()?;
+        let edits = difference(before,after,hint);
+        if list_len(edits)==0 { continue; }
+        before = after;
+        wake(_WatchCommand::Replace(before));
+        for edit in edits {
+            let message = if edit.kind=="rescan" { "file event queue overflow" } else { "" };
+            send(edit.kind,edit.paths,message);
+        }
+    }
+    ok(())
+}

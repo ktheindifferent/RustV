@@ -102,3 +102,76 @@ fn test_snapshot_selected_depth() -> result<unit> {
         ok(())
     })
 }
+
+fn test_snapshot_worker_order() -> result<unit> {
+    trials(|n| {
+        let initial = snapshot(one_root("leaf",true),true)?;
+        let empty = map<path,Stamp>();
+        let scans = n%5+1;
+        let mut closed = 0;
+        let mut seen = 0;
+        let mut steps = list<int>();
+        let mut changes = list<(text,list<path>,text)>();
+        _watch_snapshots(initial,|| {
+            closed += 1;
+            closed>2*(scans+1)
+        },|command| {
+            match command {
+                _WatchCommand::Wait { push(steps,0); }
+                _WatchCommand::Replace(current) { push(steps,map_len(current)+1); }
+            }
+            none()
+        },|| {
+            seen += 1;
+            if seen==1 || seen%2==0 { return ok(empty); }
+            ok(initial)
+        },|kind,paths,message| {
+            push(changes,(kind,paths,message));
+        })?;
+        test.equal(seen,scans+1);
+        let mut expected = [0,1,0];
+        for i in 2..=scans {
+            push(expected,0);
+            push(expected,if i%2==0 { 2 } else { 1 });
+        }
+        test.equal(steps,expected);
+        test.equal(list_len(changes),scans);
+        for i,row in changes {
+            let kind = if i%2==0 { "remove" } else { "create" };
+            test.equal(row,(kind,[path("leaf")],""));
+        }
+        let mut checks = 0;
+        let mut waits = 0;
+        _watch_snapshots(empty,|| { checks += 1; checks==2 },
+                         |command| { waits += 1; none() },|| err("scan after close"),
+                         |kind,paths,message| { test.expect(false,"unexpected change"); })?;
+        test.equal(waits,1);
+        test.equal(_watch_snapshots(empty,|| false,|command| none(),|| err("metadata failed"),
+                                   |kind,paths,message| { test.expect(false,"unexpected edit"); }),
+                   err("metadata failed"));
+        ok(())
+    })
+}
+
+fn test_snapshot_worker_overflow() -> result<unit> {
+    trials(|n| {
+        let mut after = map<path,Stamp>();
+        for i in 0..257 {
+            put(after,path("item"+int_text(i)),Stamp(1,i+1,1,n,0,0,0,0,0,false));
+        }
+        let mut checks = 0;
+        let mut replaced = 0;
+        let mut deliveries = 0;
+        _watch_snapshots(map<path,Stamp>(),|| { checks += 1; checks>2 },|command| {
+            if let _WatchCommand::Replace(items) = command { replaced = map_len(items); }
+            none()
+        },|| ok(after),|kind,paths,message| {
+            deliveries += 1;
+            test.equal(kind,"rescan");
+            test.equal(list_len(paths),0);
+            test.equal(message,"file event queue overflow");
+        })?;
+        test.equal((deliveries,replaced),(1,257));
+        ok(())
+    })
+}

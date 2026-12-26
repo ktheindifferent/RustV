@@ -1691,7 +1691,10 @@ and request a rescan. A scan error retires the worker. Calling
 and DragonFly, `watch_bsd.rs` uses kqueue to wake the comparison and
 rescans at least every two seconds. Use the 200 ms polling fallback
 for trees over 512 entries, special files and descriptor limits.
-`watch_poll.rs` owns the worker and metadata calls. Run
+`_watch_snapshots` in `core/fs/watch_snapshot.rv` checks cancellation
+before waiting and before scanning, replaces the watch only after changes
+and reports overflow once. `watch_poll.rs` owns the thread, descriptor
+lifetimes and metadata calls. Run
 `python3 tools/contracts.py stdlib.watch_snapshot --stage 2` for
 synthetic changes. `make check-standard` runs `tests/programs/storage/watch_events.rs`
 for the shared queue, polling on native stream hosts and Linux moves.

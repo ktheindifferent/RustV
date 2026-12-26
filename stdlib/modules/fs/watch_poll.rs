@@ -171,8 +171,8 @@ impl State {
             return Ok(true);
         }
         let roots = rustv::RvMap::from(paths);
-        let mut before = rustv::rv_snapshot(roots.clone(), true)?;
-        let mut wake = native::Wake::arm(&before);
+        let before = rustv::rv_snapshot(roots.clone(), true)?;
+        let mut wake = Some(native::Wake::arm(&before));
         let stop = Arc::new(AtomicBool::new(false));
         let closing = stop.clone();
         let events = self.events.clone();
@@ -180,38 +180,31 @@ impl State {
         let worker = thread::Builder::new()
             .name("rustv-watch".into())
             .spawn(move || {
-                while !closing.load(Ordering::Acquire) {
-                    let hint = wake.wait(&closing);
-                    if closing.load(Ordering::Acquire) {
-                        break;
-                    }
-                    let after = match rustv::rv_snapshot(desired.clone(), false) {
-                        Ok(next) => next,
-                        Err(reason) => {
-                            closing.store(true, Ordering::Release);
-                            events.push(Change::rescan(reason));
-                            break;
+                let result = rustv::rv__watch_snapshots(
+                    before,
+                    || closing.load(Ordering::Acquire),
+                    |command| match command {
+                        rustv::rv__WatchCommand::v_Wait => {
+                            wake.as_mut().expect("watch armed").wait(&closing)
                         }
-                    };
-                    let edits =
-                        rustv::rv_difference(before.clone(), after.clone(), hint).into_vec();
-                    if edits.is_empty() {
-                        continue;
-                    }
-                    before = after;
-                    drop(wake);
-                    wake = native::Wake::arm(&before);
-                    for edit in edits {
-                        if edit.p_kind == "rescan" {
-                            events.push(Change::rescan("file event queue overflow".into()));
-                        } else {
-                            events.push(Change {
-                                p_kind: edit.p_kind,
-                                p_paths: rustv_std::RvList::from_shared(edit.p_paths.into_shared()),
-                                p_message: String::new(),
-                            });
+                        rustv::rv__WatchCommand::v_Replace(seen) => {
+                            drop(wake.take());
+                            wake = Some(native::Wake::arm(&seen));
+                            None
                         }
-                    }
+                    },
+                    || rustv::rv_snapshot(desired.clone(), false),
+                    |kind, paths, message| {
+                        events.push(Change {
+                            p_kind: kind,
+                            p_paths: rustv_std::RvList::from_shared(paths.into_shared()),
+                            p_message: message,
+                        });
+                    },
+                );
+                if let Err(reason) = result {
+                    closing.store(true, Ordering::Release);
+                    events.push(Change::rescan(reason));
                 }
             })
             .map_err(|e| e.to_string())?;
