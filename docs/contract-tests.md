@@ -1345,7 +1345,10 @@ bytes of a nanosecond timestamp. `test_clock_full_width` multiplies by
 hand in base 65,536, carrying between words. A millisecond result that
 doesn't fit in 64 bits must produce an error for wall time. Replays `0`,
 `1` and `2` cover consecutive second values at that boundary. The live
-clock check only assumes ordering for the monotonic clock.
+clock check only assumes ordering for the monotonic clock. `test_read_clocks`
+calls `time.sleep` with a zero, one or two millisecond delay inside the
+generated trial. It checks for early wakeups without imposing an upper
+bound on scheduler latency.
 
 ## Check time zone boundaries
 

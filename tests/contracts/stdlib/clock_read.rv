@@ -18,11 +18,16 @@ fn test_read_clocks() -> result<unit> {
     test.equal(_wall_ms(ok((last+1,0))),err("timestamp overflow"));
     test.equal(_elapsed_ms(last,(rest+1)*1000000),0);
     test.equal(_elapsed_ms(MAX_INT,999999999),MAX_INT);
-    let start = time.monotonic_ms();
-    time.sleep(1);
-    test.expect(time.monotonic_ms() >= start,"clock moved backwards");
     let _ = time.unix_ms()?;
     trials(|n| {
+        // Measure the public timer in the trial that requests it. A busy
+        // scheduler may wake us late, including on a zero-duration yield.
+        let delay = if n % 8 == 0 { 1 + draw(n,1) % 2 } else { 0 };
+        let start = time.monotonic_ms();
+        time.sleep(delay);
+        let end = time.monotonic_ms();
+        test.expect(end >= start,"clock moved backwards");
+        test.expect(end - start >= delay,"sleep ended before its deadline");
         let seconds = n % last;
         let nanos = draw(n,0)%1000000000;
         let expected = seconds*1000 + nanos/1000000;

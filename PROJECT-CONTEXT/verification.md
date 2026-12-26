@@ -335,8 +335,9 @@ disk usage and repeat the checks in an isolated guest when needed.
 
 Run `python3 tools/contracts.py stdlib.fs_bounds stdlib.clock_read stdlib.process --stage 2 --cases 128 --seed 1134137 --sdk-coverage --timeout 1200`.
 Use fixed readings for exact clock conversion and the real monotonic
-clock for ordering. Keep lock scopes short so a file can be replaced on
-Windows. Block the backup name with a directory to check failed rotation
+clock for ordering and minimum sleep duration. Keep the public sleep
+call inside the generated input loop so the trial verifies that entry.
+Keep lock scopes short so a file can be replaced on Windows. Block the backup name with a directory to check failed rotation
 even when the test account can write any file. Keep child launch plans
 with arbitrary arguments inside the callback test.
 
