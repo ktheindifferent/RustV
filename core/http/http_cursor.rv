@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use std bytes as buf;
+
 // A pending read owns the cursor lock. No bytes are removed until the
 // consumer can return a result without another suspension.
 eq enum _ChunkStep { Inspect, Pull }
@@ -78,4 +80,40 @@ fn _initial_response<T>(text method, bool empty, bool pooled,
         }
         retry = false;
     }
+}
+
+eq enum _BodyStep { Read, Decode, Finish }
+struct _BodyState(bool active, bool buffered, option<bytes> data);
+
+// Consume buffered input before reading the socket. After each callback
+// the cursor owns the last completed decoder state and any unused bytes.
+// Only a transport EOF asks the decoder to finish a close-delimited body.
+fn _response_chunk(option<int> length, int budget, bool active, bool buffered,
+                   mut fn(_BodyStep) -> result<_BodyState> advance)
+    -> result<(option<bytes>,option<int>)> {
+    if let some(size) = length {
+        if size > budget { return err("response exceeds byte limit"); }
+    }
+    let mut state = _BodyState(active,buffered,none());
+    while state.active {
+        if !state.buffered {
+            state = advance(_BodyStep::Read)?;
+            if !state.buffered {
+                advance(_BodyStep::Finish)?;
+                break;
+            }
+        }
+        state = advance(_BodyStep::Decode)?;
+        if let some(data) = state.data {
+            let count = buf.len(data);
+            if count == 0 { continue; }
+            if count > budget { return err("response exceeds byte limit"); }
+            if let some(size) = length {
+                if count > size { return err("response exceeds declared length"); }
+                return ok((some(data),some(size-count)));
+            }
+            return ok((some(data),none()));
+        }
+    }
+    ok((none(),length))
 }

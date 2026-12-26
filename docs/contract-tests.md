@@ -1880,7 +1880,10 @@ on each connection to verify reuse.
 The [response cursor tests](../tests/contracts/stdlib/http_cursor.rv)
 simulate a stale pooled socket and a header split across several reads.
 Only an empty GET or HEAD can reconnect before the first response byte.
-A partial status line or malformed header must never replay the request.
+A partial status line or malformed header must never replay the request. Body reads
+consume buffered input before asking for more. The native cancellation
+test suspends after a CR in the chunk header, resumes with LF and checks
+that the body arrives once and the connection returns to the pool.
 
 The [retry tests](../tests/contracts/stdlib/http_retry.rv) use fixed
 Unix day counts and generated clock readings. They check all three HTTP

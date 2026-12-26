@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Stream ownership for the RustV HTTP/1 client. Only return a socket to
 //! the pool after consuming exactly one complete, reusable response.
+use super::requests::{rv__BodyStep as BodyStep, rv__BodyState as BodyState, rv__response_chunk};
 use super::requests::{rv__Exchange as Exchange, rv__initial_response};
 use rustv_std::RvAction;
-use super::{policy, rv__Wire as Wire, CLOSED, TIMEOUT, TOO_LARGE};
+use super::{policy, rv__Wire as Wire, CLOSED, TIMEOUT};
 use crate::http_stream as codec;
 use rustls::pki_types::ServerName;
 use std::{
@@ -252,32 +253,41 @@ impl Incoming {
     }
 
     pub(super) async fn chunk(&mut self, remaining: u64) -> Result<Option<Arc<[u8]>>, String> {
-        if self.length.is_some_and(|n| n > remaining) {
-            return Err(TOO_LARGE.into());
-        }
-        while let Some(socket) = self.socket.as_mut() {
-            if self.pending.is_empty() {
-                self.pending = read(socket).await?;
-                if self.pending.is_empty() {
-                    self.parser = codec::rv_end_response(self.parser.clone()).await?;
-                    self.finish();
-                    return Ok(None);
-                }
+        let (data, length) = rv__response_chunk(
+            self.length, remaining, self.socket.is_some(), !self.pending.is_empty(), &mut *self,
+        ).await?;
+        self.length = length;
+        Ok(data)
+    }
+}
+
+impl RvAction<(BodyStep,), Result<BodyState, String>> for Incoming {
+    async fn rv_invoke(&mut self, (step,): (BodyStep,)) -> Result<BodyState, String> {
+        let data = match step {
+            BodyStep::v_Read => {
+                self.pending = read(self.socket.as_mut().ok_or(CLOSED)?).await?;
+                None
             }
-            // Retain both inputs across suspension. A cancelled read can
-            // resume from the last committed parser checkpoint.
-            let next = codec::rv__client_body(self.parser.clone(), self.pending.clone()).await?;
-            self.parser = next.p_state;
-            self.pending = next.p_rest;
-            self.finish();
-            if !next.p_data.is_empty() {
-                if let Some(count) = &mut self.length {
-                    *count -= next.p_data.len() as u64;
-                }
-                return Ok(Some(next.p_data));
+            BodyStep::v_Decode => {
+                // Retain both inputs if the caller drops the future while
+                // decoding. Replace the checkpoint only on success.
+                let next = codec::rv__client_body(self.parser.clone(), self.pending.clone()).await?;
+                self.parser = next.p_state;
+                self.pending = next.p_rest;
+                self.finish();
+                Some(next.p_data)
             }
-        }
-        Ok(None)
+            BodyStep::v_Finish => {
+                self.parser = codec::rv_end_response(self.parser.clone()).await?;
+                self.finish();
+                None
+            }
+        };
+        Ok(BodyState {
+            p_active: self.socket.is_some(),
+            p_buffered: !self.pending.is_empty(),
+            p_data: data,
+        })
     }
 }
 
@@ -285,6 +295,47 @@ impl Incoming {
 mod tests {
     use super::*;
     use tokio::io::duplex;
+
+    #[test]
+    fn cancelled_read_preserves_a_split_chunk_header() {
+        use std::future::Future;
+        tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap().block_on(async {
+            timeout(Duration::from_secs(5), async {
+                let peer = Peer { host: "local".into(), tls: false, port: 80 };
+                let request = b"GET / HTTP/1.1\r\nHost: local\r\n\r\n";
+                let wire = Wire {
+                    p_method: "GET".into(),
+                    p_hostname: peer.host.clone(),
+                    p_port: peer.port.into(),
+                    p_secure: false,
+                    p_head: Arc::from(&request[..]),
+                    p_body: Arc::from([]),
+                };
+                let (socket, mut remote) = duplex(512);
+                let pool = Pool::new(Some(1));
+                pool.put(peer.clone(), Box::new(socket));
+                let opened = tokio::spawn(Incoming::start(pool.clone(), wire));
+                let mut sent = vec![0; request.len()];
+                remote.read_exact(&mut sent).await.unwrap();
+                assert_eq!(sent, request);
+                remote.write_all(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r").await.unwrap();
+                let mut response = opened.await.unwrap().unwrap();
+                {
+                    let mut pending = Box::pin(response.chunk(3));
+                    poll_fn(|cx| {
+                        assert!(pending.as_mut().poll(cx).is_pending());
+                        Poll::Ready(())
+                    }).await;
+                }
+                assert!(pool.take(&peer).is_none());
+                remote.write_all(b"\nabc\r\n0\r\n\r\n").await.unwrap();
+                assert_eq!(&*response.chunk(3).await.unwrap().unwrap(), b"abc");
+                assert!(response.chunk(0).await.unwrap().is_none());
+                assert!(response.complete());
+                assert!(pool.take(&peer).is_some());
+            }).await.unwrap()
+        });
+    }
 
     // Drop a peer after it has accepted the request, so the idle probe
     // succeeds and the next operation encounters EOF deterministically.

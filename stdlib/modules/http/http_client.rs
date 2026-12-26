@@ -196,7 +196,6 @@ pub struct Stream {
 
 const TIMEOUT: &str = "HTTP request timed out";
 const CLOSED: &str = "HTTP response closed";
-const TOO_LARGE: &str = "response exceeds byte limit";
 
 async fn open(
     pool: Pool,

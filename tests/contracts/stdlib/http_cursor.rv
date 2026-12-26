@@ -146,3 +146,44 @@ fn test_initial_response_no_replay() -> result<unit> {
         ok(())
     })
 }
+
+fn test_body_chunk_steps() -> result<unit> {
+    trials(|n| {
+        let mut events = list<_BodyStep>();
+        let mut first = true;
+        let result = _response_chunk(some(4),4,true,true,|step| {
+            push(events,step);
+            if step==_BodyStep::Read { return ok(_BodyState(true,true,none())); }
+            if first {
+                first = false;
+                return ok(_BodyState(true,false,some(b"")));
+            }
+            ok(_BodyState(true,false,some(b"ab")))
+        });
+        test.equal(events,[_BodyStep::Decode,_BodyStep::Read,_BodyStep::Decode]);
+        test.equal(result,ok((some(b"ab"),some(2))));
+        let streamed = _response_chunk(none(),2,true,true,|step| {
+            ok(_BodyState(false,false,some(b"ab")))
+        });
+        test.equal(streamed,ok((some(b"ab"),none())));
+        let mut steps = list<_BodyStep>();
+        let ended = _response_chunk(none(),n,true,false,|step| {
+            push(steps,step);
+            ok(_BodyState(false,false,none()))
+        });
+        test.equal(steps,[_BodyStep::Read,_BodyStep::Finish]);
+        test.equal(ended,ok((none(),none())));
+        test.equal(_response_chunk(none(),0,false,false,|step| err("closed")),ok((none(),none())));
+        test.equal(_response_chunk(some(2),1,true,true,|step| err("unexpected")),err("response exceeds byte limit"));
+        test.equal(_response_chunk(none(),1,true,true,|step| ok(_BodyState(true,true,some(b"ab")))),
+            err("response exceeds byte limit"));
+        test.equal(_response_chunk(some(1),2,true,true,|step| ok(_BodyState(true,true,some(b"ab")))),
+            err("response exceeds declared length"));
+        test.equal(_response_chunk(none(),1,true,true,|step| err("decoder failed")),err("decoder failed"));
+        test.equal(_response_chunk(none(),1,true,false,|step| {
+            if step==_BodyStep::Finish { return err("early EOF"); }
+            ok(_BodyState(true,false,none()))
+        }),err("early EOF"));
+        ok(())
+    })
+}
