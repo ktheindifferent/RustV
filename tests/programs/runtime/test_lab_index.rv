@@ -190,3 +190,44 @@ fn test_lab_check_verification() -> result<unit> {
     test.expect(is_err(verify_checks("compiler", catalog, shown, rules)), "outdated run");
     ok(())
 }
+
+// Select API names, even when the responsible case is in a different suite.
+fn test_lab_module_verification() -> result<unit> {
+    let mut catalog = json.decode::<Report>("{\"suites\":[],\"stdlib\":3,\"compiler\":0,\"missing\":[\"writer_extra.c\"],\"stage\":2,\"seed\":\"1\",\"trials\":3}")?;
+    catalog.source_id = some(text.repeat("c", 64));
+    let first = Suite("stdlib.writer", "writer.rv", ["a"], ["writer.a"], none(), none(), none(),
+                      some(["a"]), some(map["a" => [CaseSite("writer.a", 1, none())]]), none());
+    let second = Suite("stdlib.other", "other.rv", ["b"], ["writer.b"], none(), none(), none(),
+                       some(["b"]), some(map["b" => [CaseSite("writer.b", 2, none())]]), none());
+    catalog.suites = [first, second];
+    let rules = "Limits\tstdlib.writer\ta\twriter.a\tCheck size\n" +
+                "Limits\tstdlib.other\tb\twriter.b\tCheck remaining bytes\n";
+    let mut shown = catalog;
+    shown.seconds = some(1.0f64);
+    let mut runs = list<Suite>();
+    for suite in catalog.suites {
+        let mut run = suite;
+        run.passed = some(true);
+        let check = Check(true, none(), "", some(suite.calls), some(3), some(suite.calls), none());
+        run.results = some(map[suite.cases[0] => check]);
+        push(runs, run);
+    }
+    shown.suites = runs;
+    test.equal(verify_checks("stdlib.writer", catalog, shown, rules),
+               ok("stdlib.writer  2/2 functions reached in 2 reviewed checks"));
+    for scope in ["stdlib", "stdlib.", "stdlib.writ", "stdlib.writer_extra", "stdlib.writer.a",
+                  "stdlib.other", "compiler.writer", "writer"] {
+        test.expect(is_err(verify_checks(scope, catalog, shown, rules)), "unexpected module " + scope);
+    }
+    shown.suites = [runs[0]];
+    test.expect(is_err(verify_checks("stdlib.writer", catalog, shown, rules)), "omitted other suite");
+    shown.suites = [..runs, runs[0]];
+    test.expect(is_err(verify_checks("stdlib.writer", catalog, shown, rules)), "duplicate suite");
+    shown.suites = runs;
+    shown.stdlib = 2;
+    test.expect(is_err(verify_checks("stdlib.writer", catalog, shown, rules)), "inconsistent report");
+    shown.stdlib = 3;
+    catalog.missing = [];
+    test.expect(is_err(verify_checks("stdlib.writer", catalog, shown, rules)), "inconsistent catalog");
+    ok(())
+}

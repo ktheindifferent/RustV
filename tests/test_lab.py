@@ -205,27 +205,29 @@ def verify_catalog_edits(work, original):
 
 
 def verify_review_command(work, original):
-    """Isolate the CLI from new compiler routines awaiting review."""
+    """Keep unreviewed functions out of the synthetic verification run."""
     # Use just the reviewed names in a private, synthetic catalog. A real
     # run must supply its own matching source ID, cases and measurements.
     cases = {}
-    all_names = set()
+    compiler_names = set()
+    math_names = set()
     for line in (ROOT / "tools/test_lab/checks.tsv").read_text(encoding="utf-8").splitlines():
         if not line or line.startswith("#"):
             continue
         _, suite, case, targets, _ = line.split("\t")
         names = targets.split()
-        if any(name.startswith("compiler.") for name in names):
+        if any(name.startswith(("compiler.", "math.")) for name in names):
             cases.setdefault(suite, {})[case] = names
-            all_names.update(name for name in names if name.startswith("compiler."))
-    assert len(all_names) > 1
+            compiler_names.update(name for name in names if name.startswith("compiler."))
+            math_names.update(name for name in names if name.startswith("math."))
+    assert len(compiler_names) > 1 and len(math_names) > 1
     suites = []
     for suite, refs in cases.items():
         sites = {case: [dict(name=name, line=1) for name in names] for case, names in refs.items()}
         suites.append(dict(name=suite, source="demo.rv", cases=list(refs), properties=list(refs),
                            calls=sorted(set().union(*refs.values())), references=sites))
-    catalog = dict(stage=2, trials=3, seed="42", source_id="c" * 64, compiler=len(all_names),
-                   stdlib=1, missing=[], suites=suites)
+    catalog = dict(stage=2, trials=3, seed="42", source_id="c" * 64, compiler=len(compiler_names),
+                   stdlib=len(math_names) + 1, missing=["math_other.limit"], suites=suites)
     frozen = work / "catalog.json"
     report = work / "review-fixture.json"
     page = work / "build/contracts/index.html"
@@ -250,15 +252,24 @@ def verify_review_command(work, original):
                 case: dict(passed=True, inputs=3, hits=names, trial_hits=names.copy(), detail="")
                 for case, names in cases[suite["name"]].items()
             }
-        count = len(all_names)
+        count = len(compiler_names)
         # JSON permits trailing whitespace. The same valid report must
         # pass at the exact byte limit and fail before decoding one byte over.
         limit = 16 * 1024 * 1024
         assert f"{count}/{count} functions" in run("compiler", True, limit)
         assert "file exceeds size limit" in run("compiler", False, limit + 1)
         assert "Choose compiler" in run("invalid", False)
-        case = suites[0]["cases"][0]
-        hits = suites[0]["results"][case]["trial_hits"]
+        assert f"{len(math_names)}/{len(math_names)} functions" in run("stdlib.math", True)
+        assert "Unknown standard library module" in run("stdlib.mat", False)
+        # The diagnostic list is capped. Check the full library tally
+        # even when the missing declaration lies beyond that list.
+        assert f"{len(math_names)}/{len(math_names) + 1} functions" in run("stdlib", False)
+        catalog["suites"] = [suite for suite in suites if suite["name"] != "stdlib.math_f32"]
+        assert "stdlib.math_f32" in run("stdlib.math", False)
+        catalog["suites"] = suites
+        compiler = next(suite for suite in suites if suite["name"].startswith("compiler."))
+        case = compiler["cases"][0]
+        hits = compiler["results"][case]["trial_hits"]
         missed = next(name for name in hits if name.startswith("compiler."))
         hits.remove(missed)
         error = run("compiler", False)

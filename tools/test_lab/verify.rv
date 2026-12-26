@@ -39,26 +39,37 @@ fn verify_case(Rule rule, option<Suite> planned, option<Suite> tested) -> result
     ok(evidence)
 }
 
-fn verify_checks(text area, Report catalog, Report report, text manifest) -> result<text> {
+fn verify_checks(text scope, Report catalog, Report report, text manifest) -> result<text> {
+    let parts = text_split(scope, ".");
+    let scoped = list_len(parts) == 2 && parts[0] == "stdlib" && parts[1] != "";
+    let area = if scoped { "stdlib" } else { scope };
     if !list_contains(["compiler", "stdlib", "kernel", "lantern"], area) {
-        return err("Choose compiler, stdlib, kernel or lantern.");
+        return err("Choose compiler, stdlib, stdlib.MODULE, kernel or lantern.");
     }
     if evidence_source(catalog, report) != "current" {
         return err("A report for the current source is required.");
     }
-    let mut required = set<text>();
+    // Validate the full inventory before narrowing it. A module may be
+    // exercised in several suites, including suites named for other modules.
+    let mut inventory_names = set<text>();
     for name in catalog.missing {
-        if check_area(name) == area { set_insert(required, name); }
+        if check_area(name) == area { set_insert(inventory_names, name); }
     }
     for suite in catalog.suites {
         for name in suite.calls {
-            if check_area(name) == area { set_insert(required, name); }
+            if check_area(name) == area { set_insert(inventory_names, name); }
         }
     }
-    let total = area_total(catalog, area);
-    if total == 0 || total != set_len(required) || total != area_total(report, area) {
+    let count = area_total(catalog, area);
+    if count == 0 || count != set_len(inventory_names) || count != area_total(report, area) {
         return err("Inconsistent " + area + " inventory.");
     }
+    let prefix = if scoped { parts[1] + "." } else { "" };
+    let required = if scoped {
+        set_from([for name in set_values(inventory_names) if text.starts_with(name, prefix) { name }])
+    } else { inventory_names };
+    let total = set_len(required);
+    if total == 0 { return err("Unknown standard library module."); }
     let rules = read_rules(manifest);
     let mut rows = 0;
     for line in text_split(manifest, "\n") {
@@ -67,11 +78,15 @@ fn verify_checks(text area, Report catalog, Report report, text manifest) -> res
     if list_len(rules) != rows { return err("Invalid or duplicate safety check."); }
     let planned = map[for item in catalog.suites { (item.name, item) }];
     let tested = map[for item in report.suites { (item.name, item) }];
+    if map_len(planned) != list_len(catalog.suites) || map_len(tested) != list_len(report.suites) {
+        return err("Duplicate suite name.");
+    }
     let mut reached = set<text>();
     let mut checks = 0;
     let mut problems = list<text>();
     for rule in rules {
-        let targets = [for name in rule.names if check_area(name) == area { name }];
+        let targets = [for name in rule.names if check_area(name) == area &&
+                       (!scoped || text.starts_with(name, prefix)) { name }];
         if list_len(targets) == 0 { continue; }
         checks += 1;
         let label = rule.suite + "/" + rule.check;
@@ -90,15 +105,15 @@ fn verify_checks(text area, Report catalog, Report report, text manifest) -> res
         }
     }
     let mut gaps = set_values(set_difference(required, reached));
-    let summary = area + "  " + int_text(set_len(reached)) + "/" + int_text(total) +
+    let summary = scope + "  " + int_text(set_len(reached)) + "/" + int_text(total) +
         " functions reached in " + int_text(checks) + " reviewed checks";
     if list_len(gaps) == 0 && list_len(problems) == 0 { return ok(summary); }
     list_sort(gaps);
     for name in gaps { push(problems, "No verified trial for " + name); }
-    let count = list_len(problems);
-    if count > 12 {
+    let failures = list_len(problems);
+    if failures > 12 {
         problems = problems[..12];
-        push(problems, "And " + int_text(count - 12) + " more. Open Functions and Safety in Test Lab.");
+        push(problems, "And " + int_text(failures - 12) + " more. Open Functions and Safety in Test Lab.");
     }
     err(summary + "\n" + text_join(problems, "\n"))
 }

@@ -321,8 +321,18 @@ python3 tools/contracts.py compiler --stage 2 --cases 512 --seed 1210137 --sdk-c
 build/contracts/test-lab --verify-checks compiler build/contracts/compiler-run.json
 ```
 
-Choose `compiler`, `stdlib`, `kernel` or `lantern`. For a passing result,
-every function in the selected area needs at least one reviewed check.
+Choose `compiler`, `stdlib`, `kernel` or `lantern` to verify a whole area.
+Use `stdlib.MODULE` to check one standard library module. For example,
+the checks for `math` span two suites.
+
+```sh
+python3 tools/contracts.py stdlib.math stdlib.math_f32 --stage 2 --cases 512 --seed 1212137 --sdk-coverage --timeout 1200 --report build/contracts/math-run.json
+build/contracts/test-lab --verify-checks stdlib.math build/contracts/math-run.json
+```
+
+Test Lab looks up functions by their module name. Leaving out
+`stdlib.math_f32` makes this verification fail even if every test in
+`stdlib.math` passed. Each function needs at least one reviewed check.
 Every applicable check must pass in a passing suite and exercise each
 named function during an input trial. A fixed example or a call in
 another case cannot supply the hit. The command exits with an error

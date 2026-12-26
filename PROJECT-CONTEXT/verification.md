@@ -1772,6 +1772,11 @@ after a measured compiler run. In `verify.rv` derive the expected names
 from the checkout, including unreferenced functions. Require every
 reviewed case, even for a name another case already reached. Keep the
 source, property flag, references and both hit lists tied to that case.
+For `--verify-checks stdlib.math`, compare the whole library count first,
+then select the exact `math.` prefix in every suite. Include both
+`stdlib.math` and `stdlib.math_f32` when collecting the report.
+`test_lab_module_verification` checks module boundaries, omitted suites,
+duplicate suites and inconsistent counts.
 In Functions, `suite.calls` determines which suites match each entry.
 In Safety, use only the named suite. Include all pages and filter out
 archived suites. An empty selection would run everything at the command
