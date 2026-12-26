@@ -134,6 +134,14 @@ The symbol index identifies each method's enclosing type before code generation.
 
 An unresolved method receiver can use a shared argument layout during parsing. `Types::finish_methods` in `bootstrap/semantic_types.rs` follows later constraints before checking visibility, bounds and the specialized signature. It projects inputs and output through a pending function type. A chain may need another pass after an earlier method supplies its result. Preserve each generic parameter's original bounds even after leaving its scope. Run `python3 tests/stages/receiver_types.py` and `python3 tests/stages/closure_types.py`.
 
+Method and trait diagnostics share `declarations::check_arity` with
+ordinary type declarations. The seed formats the count independently.
+Later stages call `declaration_arity_issue` in `compiler/type_uses.rv`.
+In `bootstrap/implementations.rs`, exclude associated bindings from the
+positional count. Reject an empty `<>` separately once the count is valid.
+Run `python3 tests/stages/receiver_types.py` and
+`python3 tests/stages/generic_traits.py` on a fresh three-stage build.
+
 ## Associated functions and dispatch
 
 `compiler/dispatch.rv` and `bootstrap/methods.rs` choose a visible receiver and distinguish associated functions from value methods. The scanner and body parser share `signatures::receiver_width`. For a type call, specialize the enclosing type separately from the function slots and omit the runtime receiver. `Self` inside an `impl` uses the current type, including defaults that forward via `Self::` in generated Rust. A pattern or callback can provide an inferred type even without a named constructor. Run `python3 tests/stages/associated.py`, `python3 tests/stages/receiver_types.py`, `python3 tests/stages/methods.py` and `python3 tests/compiler/lsp.py`.

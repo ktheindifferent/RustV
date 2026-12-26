@@ -37,6 +37,21 @@ impl<V> Boxed<V> {
 }
 """
     reject(work, boxed + """fn bad() {
+    let v = Boxed(1).apply::<int,int>(|x| x);
+}
+""", "error[E0107]", "method apply expects 1 type argument, got 2")
+    reject(work, boxed + """fn bad() {
+    let v = Boxed(1).get::<int>();
+}
+""", "error[E0107]", "method get expects 0 type arguments, got 1")
+    for example, error in [
+        ("impl Zero<> for Holder {}", "trait Zero takes no type arguments. Remove <>"),
+        ("fn bad<T: Zero<>>(T x) {}", "trait Zero takes no type arguments. Remove <>"),
+        ("impl One for Holder {}", "trait One expects 1 type argument, got 0"),
+        ("fn bad<T: One<int,text>>(T x) {}", "trait One expects 1 type argument, got 2"),
+    ]:
+        reject(work, "struct Holder(); trait Zero {} trait One<T> {} " + example, error)
+    reject(work, boxed + """fn bad() {
     let a: text = Boxed(3).get();
     let b = Boxed(3).replace("wrong");
     let c: bool = Boxed(3).keep().value;

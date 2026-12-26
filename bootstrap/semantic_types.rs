@@ -1208,9 +1208,11 @@ impl Types {
         let mut this = UNKNOWN;
         if let Some(member) = &header.member {
             if let Some(pos) = site {
-                if !slots.is_empty() && slots.len() != header.variables {
+                if !slots.is_empty() {
                     let name = target.rsplit('.').next().unwrap_or(target);
-                    self.graph.note(pos, "E0107", format!("method {name} expects {} type arguments, got {}", header.variables, slots.len()));
+                    if let Err(issue) = super::declarations::check_arity(name, header.variables, slots.len()) {
+                        self.graph.note(pos, "E0107", format!("method {issue}"));
+                    }
                 }
                 if matches!(member.receiver, Shape::Opaque) && member.parameters > 0 {
                     let contract = target.trim_start_matches('@').split('.').next().unwrap();

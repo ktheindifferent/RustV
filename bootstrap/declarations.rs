@@ -96,7 +96,7 @@ fn arity(words: &[String]) -> usize {
 }
 
 #[cfg(rv_scanner)]
-fn check_arity(name: &str, expected: usize, actual: usize) -> Result<()> {
+pub(super) fn check_arity(name: &str, expected: usize, actual: usize) -> Result<()> {
     let issue = super::scanner::rv_declaration_arity_issue(name.to_owned(), expected as u64, actual as u64);
     if issue.is_empty() { Ok(()) } else { Err(issue) }
 }
@@ -122,7 +122,7 @@ fn arity(words: &[String]) -> usize {
 }
 
 #[cfg(not(rv_scanner))]
-fn check_arity(name: &str, expected: usize, actual: usize) -> Result<()> {
+pub(super) fn check_arity(name: &str, expected: usize, actual: usize) -> Result<()> {
     if expected == actual { return Ok(()); }
     let suffix = if expected == 1 { "" } else { "s" };
     Err(format!("{name} expects {expected} type argument{suffix}, got {actual}"))

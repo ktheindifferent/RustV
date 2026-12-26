@@ -73,8 +73,10 @@ impl Parser {
             self.expect(">")?;
         }
         let count = args.len() - labels.len();
-        if count != arity || explicit && args.is_empty() {
-            return Err(format!("trait {name} expects {arity} type arguments, got {count}"));
+        super::super::declarations::check_arity(name, arity, count)
+            .map_err(|issue| format!("trait {issue}"))?;
+        if explicit && args.is_empty() {
+            return Err(format!("trait {name} takes no type arguments. Remove <>"));
         }
         if args.is_empty() { return Ok(String::new()); }
         if count != 0 {
