@@ -2750,6 +2750,13 @@ The signature tests find the first use of each implicit type among all
 26 uppercase letters. They also try truncated inputs and arbitrary bytes.
 Replay 18446744073709551615 for the largest argument count.
 
+`test_catalog_target_prefixes` changes one namespace byte at a time
+and checks every cut through the item marker. `test_catalog_column_cuts`
+varies the byte limit across both separators. `test_catalog_pivot_partition`
+walks both subtrees returned by each pivot. The result must include each
+data row exactly once and exclude blank and comment lines, including
+when the midpoint falls inside a multibyte character.
+
 `test_callback_emission_ranges` compares the emitted argument list for
 native, borrowed and forwarded callbacks. Replay `0` for an empty tuple
 or `1` for the required comma after a single argument.
@@ -2784,6 +2791,10 @@ consume the local if no other argument reads it. A quoted name is just
 text. Using the same local in a payload requires the original value.
 The trials also check the returned token index after adding a prefix and
 try every cut through the variant and the closing tokens.
+
+`test_compiler_literal_byte_offsets` checks the emitted read of a
+quoted literal with a simple offset. A missing offset, extra argument
+or call with possible side effects must keep the ordinary call path.
 
 ## Check named and default arguments
 

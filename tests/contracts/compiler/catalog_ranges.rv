@@ -135,3 +135,115 @@ fn test_catalog_arity_limits() -> result<unit> {
         ok(())
     })
 }
+
+// Include every catalog prefix accepted by the driver. The callback
+// must respect the advertised byte count even inside a UTF-8 name.
+fn catalog_target_check(text name, int size, bool strict, option<(int,int,int)> want) {
+    let got = catalog_target(size,strict,|i| {
+        test.expect(i < size,"target outside declared prefix");
+        text_byte_at(name,i)
+    });
+    if let some((first,end,item)) = got {
+        test.expect(first <= end && end <= item && item <= size,"target offsets");
+    }
+    test.equal(got,want);
+}
+
+fn test_catalog_target_prefixes() -> result<unit> {
+    trials(|n| {
+        let item = "雪_"+int_text(n)+"::rv_tail";
+        let direct = "rv_"+item;
+        catalog_target_check(direct,utf8.byte_len(direct),false,some((0,0,3)));
+        for cut in 0..3 { catalog_target_check(direct,cut,false,none()); }
+        for prefix in ["lantern","rustv_audio","rustv_parquet","rustv_modules::δ"+int_text(n)] {
+            let end = utf8.byte_len(prefix);
+            let start = if end == 7 { 0 } else if end >= 15 { 15 } else { 6 };
+            let name = prefix+"::rv_"+item;
+            let size = utf8.byte_len(name);
+            let wanted = some((start,end,end+5));
+            catalog_target_check(name,size,false,wanted);
+            catalog_target_check(name,size,true,if start == 15 { wanted } else { none() });
+            for cut in 0..end+6 {
+                catalog_target_check(name,cut,false,if cut < end+5 { none() } else { wanted });
+            }
+            // Keep the width and item marker intact while replacing
+            // one byte of the namespace. Do not split the module name.
+            let at = n%(if start == 15 { 15 } else { end });
+            let bad = name[..at]+"!"+name[at+1..];
+            catalog_target_check(bad,size,false,none());
+        }
+        let unknown = utf8.repeat("x",8+n%3)+"::rv_"+item;
+        catalog_target_check(unknown,utf8.byte_len(unknown),false,none());
+        let owner = "rustv_modules::rv_"+int_text(n);
+        let end = utf8.byte_len(owner);
+        let path = owner+"::rv_"+item;
+        catalog_target_check(path,utf8.byte_len(path),true,some((15,end,end+5)));
+        catalog_target_check(path,utf8.byte_len(path),false,none());
+        ok(())
+    })
+}
+
+fn test_catalog_column_cuts() -> result<unit> {
+    trials(|n| {
+        let left = utf8.repeat("δ",n%7);
+        let right = utf8.repeat("雪",draw(n,0)%9);
+        let line = left+"\t"+right+"\t"+int_text(n)+"\t";
+        let first = utf8.byte_len(left);
+        let second = first+1+utf8.byte_len(right);
+        for cut in 0..utf8.byte_len(line)+1 {
+            let bounds = catalog_columns(cut,|i| {
+                test.expect(i < cut,"read beyond catalog row");
+                text_byte_at(line,i)
+            });
+            if cut <= first { test.equal(bounds,none()); }
+            else { test.equal(bounds,some((first,if cut < second { cut } else { second }))); }
+        }
+        ok(())
+    })
+}
+
+// Enumerate the actual left and right subtrees. The original rows, in
+// construction order, give a reference independent of the pivot policy.
+fn test_catalog_pivot_partition() -> result<unit> {
+    trials(|n| {
+        let mut source = "";
+        let mut expected = list<(int,int,int)>();
+        let count = n%25;
+        for i in 0..count {
+            let kind = draw(n,i)%6;
+            let row = match kind {
+                0 { "" }
+                1 { "# ignored "+int_text(i) }
+                2 { "module\t🌐"+int_text(i) }
+                3 { "雪\t\t"+int_text(i) }
+                4 { " leading\t#value" }
+                _ { "\t" }
+            };
+            let start = utf8.byte_len(source);
+            text_append(source,row);
+            let end = utf8.byte_len(source);
+            if draw(n,i+32)%2 == 0 { text_append(source,"\r"); }
+            if i+1 < count || n%2 == 0 { text_append(source,"\n"); }
+            if kind >= 2 { push(expected,(start,end,utf8.byte_len(source))); }
+        }
+        let mut pending = [(0,utf8.byte_len(source))];
+        let mut observed = list<(int,int,int)>();
+        while let some((base,stop)) = list_pop(pending) {
+            let found = catalog_pivot(stop-base,|i| {
+                test.expect(i < stop-base,"read beyond catalog subtree");
+                text_byte_at(source,base+i)
+            });
+            if let some(row) = found {
+                test.expect(row.before <= row.start && row.start < row.end && row.end <= row.after &&
+                            row.after <= row.limit && row.limit <= stop-base,"nonshrinking catalog partition");
+                push(observed,(base+row.start,base+row.end,base+row.after));
+                test.expect(list_len(observed) <= list_len(expected),"extra catalog entry");
+                push(pending,(base,base+row.before));
+                push(pending,(base+row.after,base+row.limit));
+            }
+        }
+        list_sort(observed);
+        test.equal(observed,expected);
+        ok(())
+    })
+}

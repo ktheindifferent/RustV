@@ -1476,6 +1476,14 @@ before slicing. A comma always starts a fresh slot. A second equals sign
 stays in the default. The signature reference walks whole ASCII words
 and records the first offset independently of the scanner bit mask.
 
+Run `python3 tools/contracts.py compiler.catalog compiler.catalog_ranges compiler.reads --stage 2 --seed 1152137 --cases 512`.
+Keep the prefix mutations and empty catalogs inside trials. The lazy
+index in `bootstrap/catalog_index.rs` splits the remaining input at
+`before`, `after` and `limit`. Walking both halves and comparing every
+returned byte range with the original records catches a skipped or
+repeated row even when the pivot itself is valid. Include effectful
+offsets alongside the literal reads in `test_compiler_literal_byte_offsets`.
+
 For `compiler/callbacks.rv` and `compiler/catalog.rv`, run
 `python3 tools/contracts.py compiler.callbacks compiler.catalog --stage 2 --cases 256 --seed 1113271 --measure-stdlib`.
 `test_callback_emission_ranges` checks native tuple punctuation in the
