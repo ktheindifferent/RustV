@@ -1764,7 +1764,16 @@ exact case and require a positive input count. Missing probes and fixed
 examples have no trial data. Keep pass status independent of hits. The
 `verify_safety_trials` fixture covers a hit in an unrelated case.
 Verify the join with
-`build/rustv1 test tools/test_lab/model.rv tools/test_lab/directory.rv tools/test_lab/evidence.rv tests/programs/runtime/test_lab_index.rv`.
+`build/rustv1 test tools/test_lab/model.rv tools/test_lab/directory.rv tools/test_lab/evidence.rv tools/test_lab/verify.rv tests/programs/runtime/test_lab_index.rv`.
+Run `build/contracts/test-lab --verify-checks compiler REPORT.json`
+after a measured compiler run. In `verify.rv` derive the expected names
+from the checkout, including unreferenced functions. Require every
+reviewed case, even for a name another case already reached. Keep the
+source, property flag, references and both hit lists tied to that case.
+In Functions, `suite.calls` determines which suites match each entry.
+In Safety, use only the named suite. Include all pages and filter out
+archived suites. An empty selection would run everything at the command
+line, so keep both actions disabled for zero matches.
 The browser fixtures also exercise a checkout without API tables.
 Use `test_kernel_wave_seek_limits` to check a rule with multiple kernel
 targets and `test_mssql_table_limits` for one of several checks on
@@ -1885,7 +1894,10 @@ a value. Hints alone cannot add coverage. If a helper also runs in
 the SDK, compare its two trial positions before choosing the first
 value. A null slot supports older drivers. Keep decimal strings intact
 through Test Lab to preserve all 64 bits. Compact JSON saves space in
-the bounded 8 MiB report reader. Replay must select the suite beside
+the bounded 16 MiB report reader. Detailed runs with over 7,200
+measured bodies approached the previous 8 MiB limit. Check the exact
+limit and the first byte over with `verify_review_command` in
+`tests/test_lab.py`. Replay must select the suite beside
 the input, even when the inspector was opened from another suite.
 
 `source_coverage` maps file and function pairs to test probe names in

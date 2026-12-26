@@ -33,6 +33,21 @@ async function reviewSafetyTrials(page) {
     const tab = key => page.click('#lab-nav [data-pane="' + key + '"]');
     const rows = page.locator("#index-items .index-row");
     await tab("functions");
+    await page.evaluate(() => Object.defineProperty(navigator, "clipboard", {
+        value: {writeText: async command => { window.copied = command; }}
+    }));
+    await page.selectOption("#index-safety", "complete");
+    assert.equal(await rows.count(), 1);
+    assert.match(await rows.textContent(), /postgres\.connect/);
+    await page.selectOption("#index-safety", "review");
+    assert.equal(await rows.count(), 4);
+    assert.equal(await page.textContent("#index-suites"), "1 matching suite");
+    assert.ok(await page.isHidden("#select-matches"));
+    await page.click("#copy-matches");
+    assert.match(await page.evaluate(() => window.copied), /^python3 tools\/contracts\.py stdlib\.postgres --stage 2 --seed 42 /);
+    await page.fill("#call-search", "nonexistent-name");
+    assert.ok(await page.isDisabled("#copy-matches"));
+    await page.fill("#call-search", "");
     await page.selectOption("#index-safety", "hits");
     assert.equal(await rows.count(), 1);
     assert.match(await rows.textContent(), /postgres\.connect/);
@@ -79,8 +94,19 @@ async function reviewIndex(page) {
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), width);
     }
     await page.setViewportSize({width: 1280, height: 800});
+    await page.evaluate(() => Object.defineProperty(navigator, "clipboard", {
+        value: {writeText: async command => { window.copied = command; }}
+    }));
+    await page.click("#copy-matches");
+    const all = await page.evaluate(() => window.copied);
+    const suites = all.split(" --stage ")[0].split(" ").slice(2);
+    assert.ok(suites.includes("compiler.abi") && suites.includes("stdlib.text"), all);
+    assert.equal(suites.length, new Set(suites).size);
     await page.click("#index-next");
     assert.match(await page.textContent("#index-page"), /^41–80/);
+    await page.evaluate(() => { window.copied = ""; });
+    await page.click("#copy-matches");
+    assert.equal(await page.evaluate(() => window.copied), all);
     await page.click("#index-prev");
     await page.selectOption("#index-safety", "listed");
     await page.fill("#call-search", "postgres.connect");
@@ -92,7 +118,10 @@ async function reviewIndex(page) {
     await tab("safety");
     await page.fill("#call-search", "test_postgres_authentication");
     assert.equal(await page.textContent("#result-total"), "1 entry");
+    await page.click("#copy-matches");
+    assert.match(await page.evaluate(() => window.copied), /^python3 tools\/contracts\.py stdlib\.postgres --/);
     await page.selectOption("#index-status", "passed");
+    assert.ok(await page.isDisabled("#copy-matches"));
     assert.equal(await page.textContent("#result-total"), "0 entries");
     await page.click("#index-clear");
     assert.ok(await page.isVisible("#index-items .index-row"));
@@ -715,6 +744,16 @@ async function test(browser) {
     const additions = await page.evaluate(() => window.copied);
     assert.ok(additions.includes(" stdlib.replacement "));
     assert.ok(!additions.includes(" stdlib.bytes ") && !additions.includes("--require-all"));
+    await page.click('#lab-nav [data-pane="functions"]');
+    await page.fill("#call-search", "bytes.len");
+    await page.click("#copy-matches");
+    const currentCalls = await page.evaluate(() => window.copied);
+    assert.ok(currentCalls.includes(" stdlib.replacement ") && !currentCalls.includes(" stdlib.bytes "));
+    assert.ok(currentCalls.includes("--from-draw " + last + " --cases 1"));
+    await page.click("#select-matches");
+    await page.click('#lab-nav [data-pane="suites"]');
+    assert.ok(await page.isChecked('tr[data-name="stdlib.replacement"] input'));
+    await page.click("#deselect");
     await page.click("#select-edits");
     assert.ok(await page.isChecked('tr[data-name="stdlib.replacement"] input'));
     assert.equal(await page.locator('tr[data-name="stdlib.bytes"] input').count(), 0);

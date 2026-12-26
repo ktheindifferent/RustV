@@ -36,7 +36,7 @@ fn test_lab_catalog() -> result<unit> {
     let api = public_api();
     test.expect(api.complete && map_len(api.calls) > 0, "public declarations");
     let catalog = inventory()?;
-    let raw = fs.read_text_bounded(path("tools/test_lab/checks.tsv"), 131072)?;
+    let raw = fs.read_text_bounded(path("tools/test_lab/checks.tsv"), 1048576)?;
     let mut expected = 0;
     for line in text_split(raw, "\n") {
         if line != "" && !text.starts_with(line, "#") { expected += 1; }
@@ -72,6 +72,9 @@ fn test_lab_provenance() -> result<unit> {
     let partial = directory(api, catalog, shown, reports, rules);
     let a = partial.entries[0];
     test.expect(a.key == "demo.a" && a.result == "partial" && a.safety == "partial", "unrun case");
+    test.equal(a.suites, ["stdlib.demo"]);
+    test.equal(partial.entries[1].suites, ["stdlib.demo"]);
+    test.equal(partial.entries[2].suites, list<text>());
     test.expect(a.execution == "unknown" && partial.totals.passed == 1, "reference is not a probe");
     test.expect(partial.entries[1].result == "pending" && partial.entries[1].execution == "trial", "indirect hit");
     test.expect(partial.entries[2].result == "missing" && partial.entries[2].execution == "hit", "unreferenced hit");
@@ -123,5 +126,67 @@ fn test_lab_provenance() -> result<unit> {
     shown.source_id = none();
     let legacy = directory(api, catalog, shown, reports, rules);
     test.expect(legacy.source == "unknown" && legacy.reached == 0 && legacy.totals.failed == 0, "no identity");
+    ok(())
+}
+
+// A second property covers both functions. A hit there cannot satisfy
+// the first property, even when every test has passed.
+fn test_lab_check_verification() -> result<unit> {
+    let source = text.repeat("a", 64);
+    let refs = map["first" => [CaseSite("compiler.a", 1, none())],
+                   "pair" => [CaseSite("compiler.a", 2, none()), CaseSite("compiler.b", 3, none())]];
+    let cases = ["first", "pair"];
+    let names = ["compiler.a", "compiler.b"];
+    let plan = Suite("compiler.demo", "demo.rv", cases, names, none(), none(), none(),
+                     some(cases), some(refs), none());
+    let mut catalog = json.decode::<Report>("{\"suites\":[],\"stdlib\":1,\"compiler\":2,\"missing\":[],\"stage\":1,\"seed\":\"42\",\"trials\":1}")?;
+    catalog.source_id = some(source);
+    catalog.suites = [plan];
+    let first = "Limits\tcompiler.demo\tfirst\tcompiler.a\tBound the first call\n";
+    let pair = "Input\tcompiler.demo\tpair\tcompiler.a compiler.b\tValidate the pair\n";
+    let rules = first + pair;
+    let single = Check(true, none(), "", some(["compiler.a"]), some(3), some(["compiler.a"]), none());
+    let both = Check(true, none(), "", some(names), some(3), some(names), none());
+    let mut run = plan;
+    run.passed = some(true);
+    run.results = some(map["first" => single, "pair" => both]);
+    let mut shown = catalog;
+    shown.seconds = some(1.0f64);
+    shown.suites = [run];
+    test.equal(verify_checks("compiler", catalog, shown, rules),
+               ok("compiler  2/2 functions reached in 2 reviewed checks"));
+    test.expect(is_err(verify_checks("unknown", catalog, shown, rules)), "unknown area");
+    test.expect(is_err(verify_checks("stdlib", catalog, shown, rules)), "missing inventory");
+    test.expect(is_err(verify_checks("compiler", catalog, shown, first)), "unreviewed function");
+    test.expect(is_err(verify_checks("compiler", catalog, shown, rules + pair)), "duplicate rule");
+    test.expect(is_err(verify_checks("compiler", catalog, shown, rules + "broken")), "malformed rule");
+    let mut changed = run;
+    changed.source = "other.rv";
+    let mut indirect = run;
+    indirect.references = some(map["first" => [CaseSite("compiler.b", 1, none())]]);
+    let mut fixed = run;
+    fixed.properties = some(["pair"]);
+    let mut failed = run;
+    failed.passed = some(false);
+    for invalid in [changed, indirect, fixed, failed] {
+        shown.suites = [invalid];
+        test.expect(is_err(verify_checks("compiler", catalog, shown, rules)), "wrong trial origin");
+    }
+    for invalid in [Check(false, none(), "", some(names), some(3), some(names), none()),
+                    Check(true, none(), "", some(names), some(0), some(names), none()),
+                    Check(true, none(), "", some(names), some(3), none(), none()),
+                    Check(true, none(), "", some(names), some(3), some(["compiler.b"]), none())] {
+        let mut missed = run;
+        missed.results = some(map["first" => invalid, "pair" => both]);
+        shown.suites = [missed];
+        test.expect(is_err(verify_checks("compiler", catalog, shown, rules)), "unverified first case");
+    }
+    shown.suites = [];
+    test.expect(is_err(verify_checks("compiler", catalog, shown, rules)), "omitted suite");
+    shown.suites = [run];
+    shown.source_id = none();
+    test.expect(is_err(verify_checks("compiler", catalog, shown, rules)), "unidentified run");
+    shown.source_id = some(text.repeat("b", 64));
+    test.expect(is_err(verify_checks("compiler", catalog, shown, rules)), "outdated run");
     ok(())
 }

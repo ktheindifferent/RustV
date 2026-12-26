@@ -67,6 +67,18 @@ hit** means probes recorded no trial hit for the named functions. **No
 trial data** includes fixed examples, unmeasured cases and unrun tests.
 A failing trial can still record a hit.
 
+In **Functions**, choose **Passed with all trial hits** to find functions
+that passed every reviewed check and ran in each corresponding trial
+set. **Needs trial review** includes functions with no checks, missing
+trial hits or a check that has yet to pass.
+
+Use **Add to selection** or **Copy command** above the list to include
+all matching suites across pages. In **Functions** these are the suites that directly
+reference a matching function. In **Safety** they are the suites
+that contain a matching check. A suite appears once and runs in full. The actions
+are disabled if no current suite matches. Offline reports support
+copying the command.
+
 The index uses the current checkout. A report with a different or
 missing source identifier can still be inspected under **Suites**.
 Its results do not count towards the current function or safety totals.
@@ -297,6 +309,30 @@ Exporting it replaces the latest saved report.
 python3 tools/contracts.py stdlib.math --stage 2 --report build/contracts/math-run.json
 build/contracts/test-lab --export build/contracts/math-run.json
 ```
+
+## Verify reviewed checks
+
+Save one measured run in a new file and check it against the current
+catalog. Test Lab accepts JSON reports up to 16 MiB.
+
+```sh
+make build/rustv2 build/contracts/test-lab
+python3 tools/contracts.py compiler --stage 2 --cases 512 --seed 1210137 --sdk-coverage --timeout 1200 --report build/contracts/compiler-run.json
+build/contracts/test-lab --verify-checks compiler build/contracts/compiler-run.json
+```
+
+Choose `compiler`, `stdlib`, `kernel` or `lantern`. For a passing result,
+every function in the selected area needs at least one reviewed check.
+Every applicable check must pass in a passing suite and exercise each
+named function during an input trial. A fixed example or a call in
+another case cannot supply the hit. The command exits with an error
+if the sources differ, required results are missing or a review is
+incomplete. It reports the first twelve problems and leaves the saved
+HTML unchanged.
+
+Use the full suite for areas where checks span several groups. The
+result describes one run. It does not establish coverage of every
+possible input.
 
 ## Compare test results
 

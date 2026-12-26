@@ -204,6 +204,71 @@ def verify_catalog_edits(work, original):
         path.write_bytes(original)
 
 
+def verify_review_command(work, original):
+    """Isolate the CLI from new compiler routines awaiting review."""
+    # Use just the reviewed names in a private, synthetic catalog. A real
+    # run must supply its own matching source ID, cases and measurements.
+    cases = {}
+    all_names = set()
+    for line in (ROOT / "tools/test_lab/checks.tsv").read_text(encoding="utf-8").splitlines():
+        if not line or line.startswith("#"):
+            continue
+        _, suite, case, targets, _ = line.split("\t")
+        names = targets.split()
+        if any(name.startswith("compiler.") for name in names):
+            cases.setdefault(suite, {})[case] = names
+            all_names.update(name for name in names if name.startswith("compiler."))
+    assert len(all_names) > 1
+    suites = []
+    for suite, refs in cases.items():
+        sites = {case: [dict(name=name, line=1) for name in names] for case, names in refs.items()}
+        suites.append(dict(name=suite, source="demo.rv", cases=list(refs), properties=list(refs),
+                           calls=sorted(set().union(*refs.values())), references=sites))
+    catalog = dict(stage=2, trials=3, seed="42", source_id="c" * 64, compiler=len(all_names),
+                   stdlib=1, missing=[], suites=suites)
+    frozen = work / "catalog.json"
+    report = work / "review-fixture.json"
+    page = work / "build/contracts/index.html"
+    before = page.read_bytes() if page.exists() else None
+
+    def run(area, success, size=0):
+        data = json.dumps(catalog).encode("utf-8")
+        assert not size or size >= len(data)
+        report.write_bytes(data.ljust(size, b" "))
+        result = subprocess.run([LAB, "--verify-checks", area, report], cwd=work,
+                                capture_output=True, text=True, timeout=45)
+        assert (result.returncode == 0) == success, result
+        assert (page.read_bytes() if page.exists() else None) == before
+        return result.stdout + result.stderr
+
+    try:
+        frozen.write_text(json.dumps(catalog), encoding="utf-8")
+        catalog["seconds"] = 0.1
+        for suite in suites:
+            suite["passed"] = True
+            suite["results"] = {
+                case: dict(passed=True, inputs=3, hits=names, trial_hits=names.copy(), detail="")
+                for case, names in cases[suite["name"]].items()
+            }
+        count = len(all_names)
+        # JSON permits trailing whitespace. The same valid report must
+        # pass at the exact byte limit and fail before decoding one byte over.
+        limit = 16 * 1024 * 1024
+        assert f"{count}/{count} functions" in run("compiler", True, limit)
+        assert "file exceeds size limit" in run("compiler", False, limit + 1)
+        assert "Choose compiler" in run("invalid", False)
+        case = suites[0]["cases"][0]
+        hits = suites[0]["results"][case]["trial_hits"]
+        missed = next(name for name in hits if name.startswith("compiler."))
+        hits.remove(missed)
+        error = run("compiler", False)
+        assert case in error and missed in error
+        catalog["source_id"] = "a" * 64
+        assert "current source" in run("compiler", False)
+    finally:
+        frozen.write_bytes(original)
+
+
 def verify_safety_trials(work, original):
     """A hit in another case cannot complete a named safety check."""
     connect, execute = "postgres.connect", "postgres.execute"
@@ -346,6 +411,7 @@ def export(work):
     verify_comparison(work)
     verify_catalog_edits(work, catalog)
     verify_safety_trials(work, catalog)
+    verify_review_command(work, catalog)
     verify_file_edits(work, catalog)
     fixture = json.loads(catalog)
     fixture["suites"] = [s for s in fixture["suites"] if s["name"] == "stdlib.bytes"]

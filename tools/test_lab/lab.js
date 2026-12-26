@@ -166,7 +166,10 @@ document.addEventListener('DOMContentLoaded', () => {
   function safetyMatch(item, state) {
     if (state === 'all') return true;
     if (state === 'listed') return item.checks.cases > 0;
-    if (state === 'hits') return item.checks.cases > 0 && item.check_trials === item.checks.cases;
+    const hitAll = item.checks.cases > 0 && item.check_trials === item.checks.cases;
+    if (state === 'complete') return item.safety === 'passed' && hitAll;
+    if (state === 'review') return item.safety !== 'passed' || !hitAll;
+    if (state === 'hits') return hitAll;
     if (state === 'gaps') return item.check_trials < item.checks.cases;
     return item.safety === state;
   }
@@ -364,6 +367,18 @@ document.addEventListener('DOMContentLoaded', () => {
     });
     $('#results-title').textContent = moduleName || (safety ? 'All checks' : 'All functions');
     $('#result-total').textContent = matches.length + (matches.length === 1 ? ' entry' : ' entries');
+    // Include all pages, deduplicate suites and retain catalog order.
+    // Never pass an empty list to the runner, where it means "run all".
+    const wanted = new Set(safety ? matches.map(check => check.suite) : matches.flatMap(item => item.suites));
+    const names = rows.filter(row => row.box && wanted.has(row.name)).map(row => row.name);
+    const label = names.length ? names.length + (names.length === 1 ? ' matching suite' : ' matching suites')
+                               : 'No runnable suites';
+    $('#index-suites').textContent = label;
+    for (const button of all('#index-actions button')) {
+      button.disabled = names.length === 0;
+      button.onclick = null;
+    }
+    enableGroup($('#index-actions'), '#select-matches', '#copy-matches', names);
     renderPage();
   }
   function renderPage() {

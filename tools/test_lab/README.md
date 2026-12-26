@@ -9,6 +9,7 @@ for filtering, replay, measurement, exports and the local access model.
 - `model.rv` validates saved runs. `directory.rv` reads the compiler,
   editor and target tables. `evidence.rv` links tests to function names
   and specific reviewed assertions. Reports supply observations.
+  `verify.rv` checks one saved run against every review in an area.
 - `view.rv` and `compare.rv` render reports. The browser files handle
   layout, search, keyboard controls and interaction with the server.
 
@@ -26,3 +27,11 @@ catalog and exercises mismatches, stale reports and partial results.
 Rebuild the dashboard after changing the embedded manifest. Run
 `python3 tests/test_lab.py --browser` with Playwright and Chromium to
 verify the live and offline controls.
+
+Use `build/contracts/test-lab --verify-checks compiler REPORT.json`
+to require a current source identifier, a passing case and an input
+trial hit for each named function in every reviewed compiler check.
+The inventory comes from the checkout. A missing suite or a new
+function without a review fails verification. See the
+[command guide](../../docs/contract-tests.md#verify-reviewed-checks)
+for running and saving a suitable report.
