@@ -1063,6 +1063,12 @@ fn test_fixed() -> bool { "trials(" != "" }
     native = native.split("fn native_algorithms(", 1)[1].split("let items =", 1)[0]
     assert set(contract_kernels.native_sources(frozen)) == {
         frozen / p for p in re.findall(r'Path::new\("(core/(?:\w+/)*\w+\.rv)"\)', native)}
+    # The slice prelude also embeds codec helpers. Keep their hit counters
+    # separate from the SDK, without expanding the public native API.
+    kernels = contract_kernels.functions(frozen)
+    assert kernels["native.png_encode"] and kernels["native.photo_decode"]
+    assert not kernels["native.deflate"] and not kernels["native.inflate"]
+    assert contract_kernels.origins(frozen)["kernel.native.deflate"] == "core/compression/deflate.rv/deflate"
     assert contract_coverage.lantern_functions(frozen) == contract_coverage.lantern_functions(ROOT)
     # Detect new files outside the build lists. A shared definition has
     # two independent entry probes but contributes just one source body.

@@ -17,6 +17,19 @@ CASE = re.compile(r"^export fn (test_\w+)\(", re.M)
 DECLARATION = re.compile(r"^(export )?fn (\w+)\b", re.M)
 
 
+# The native prelude reuses the SDK codecs internally. Even their exported
+# free functions (e.g. deflate) are not public native ABI entries. Keep
+# decoder-only fragments in sync with native_algorithms in synchronous.rs.
+NATIVE_HELPERS = (
+    "deflate", "inflate", "raster_binary", "raster_png_blocks", "raster_photo_blocks",
+    "raster_jpeg", "raster_jpeg_dct", "raster_jpeg_lossless", "raster_jpeg_layout",
+    "raster_jpeg_pixels", "raster_jpeg_scan", "raster_jpeg_tables",
+    "raster_vp8", "raster_vp8_filter", "raster_vp8_frame", "raster_vp8_modes",
+    "raster_vp8_pixels", "raster_vp8_predict", "raster_vp8_tables", "raster_vp8_transform",
+    "raster_webp", "raster_webp_lossless", "raster_webp_prefix", "raster_webp_transform",
+)
+
+
 def sources(root):
     # Keep the build order within SDL_KERNELS and each codec.
     codecs = (name for group in contract_coverage.CODEC_MODULES.values() for name in group)
@@ -30,7 +43,7 @@ def native_sources(root):
     # It is built separately from the native ABI's allocation-free kernels.
     kernels = (p for p in (root / "core/native").glob("native_*.rv") if p.name != "native_core.rv")
     return [*sorted(kernels), root / "core/initrd/cpio.rv", root / "core/uefi/disk_tables.rv",
-            root / "core/uefi/fat_tables.rv"]
+            root / "core/uefi/fat_tables.rv", *(core_source(name, root) for name in NATIVE_HELPERS)]
 
 
 def source_prefixes(root):
@@ -66,7 +79,7 @@ def functions(root):
         for _, name in DECLARATION.findall(file.read_text(encoding="utf-8")):
             if "native." + name in names:
                 raise ValueError(f"duplicate native function {name}")
-            names["native." + name] = not name.startswith("_")
+            names["native." + name] = file.stem not in NATIVE_HELPERS and not name.startswith("_")
     return names
 
 

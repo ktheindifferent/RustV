@@ -1,0 +1,183 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use native;
+
+// cwebp -q 75 on two 16 by 16 gray blocks. Both have a nonzero Y2
+// transform. Change the visible rectangle within the single macroblock.
+export fn test_kernel_photo_macroblock(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let low = hex"52494646240000005745425056503820180000003001009d012a1000100002003425a400037000fef94c2000";
+    let high = hex"52494646240000005745425056503820180000003001009d012a1000100002003425a400037000fef82f0000";
+    let gray = if (n&1) == 0 { 31 } else { 220 };
+    let w = 1 + _draw(n, 0)%16;
+    let h = 1 + _draw(n, 1)%16;
+    native.copy(work, 0, if gray == 31 { low } else { high }, 0, 44);
+    native.put_uint(work, 26, w, 2, true);
+    native.put_uint(work, 28, h, 2, true);
+    let file = native.slice(native.view(work), 0, 44);
+    let some(info) = native.photo_layout(file) else { return violation(report, b"VP8 dimensions"); };
+    let need = 4096 + 16 + 386;
+    let count = w*h*4;
+    let at = 45 + n%31;
+    let dst = native.region(work, at, count);
+    let pool = native.region(out, 0, need);
+    if info.width != w || info.height != h || info.jpeg || info.alpha || info.animated ||
+        info.scratch != need || info.pixels != count ||
+        native.photo_decode(file, dst, native.region(pool, 0, need-1)) != some(need) ||
+        !guard(work, 44) || native.photo_decode(file, dst, pool) != some(0) {
+        return violation(report, b"VP8 region or workspace");
+    }
+    for i in 0..w*h {
+        if native.read_uint(native.view(dst), 4*i, 4, true) != some(0xff000000 + gray*0x010101) {
+            return violation(report, b"VP8 luma");
+        }
+    }
+    // Flip a bit of the picture start code.
+    let index = 23 + _draw(n, 2)%3;
+    native.put_u8(work, index, native.u8(file, index) ^ (1 << (n%8)));
+    if native.photo_layout(file) != none() || native.photo_decode(file, dst, pool) != none() ||
+        !guard(work, at+count) || !guard(native.region(work, 44, at-44), 0) || !guard(out, need) {
+        return violation(report, b"VP8 start code or guard");
+    }
+    0
+}
+
+// One code per channel means no pixel bits. The little-endian prefix
+// trees contain green, red, blue, alpha and a zero distance symbol.
+fn photo_literals(int r, int g, int b, int a) -> int {
+    (5+8*g) | ((5+8*r)<<11) | ((5+8*b)<<22) | ((5+8*a)<<33) | (5<<44)
+}
+
+// Only one inverse transform, a four-pixel block or a palette. Keep
+// the odd-length VP8L chunk's pad byte outside the advertised payload.
+fn photo_lossless(native.Buffer work, int w, int h, int transform, int colors,
+                  int codes, int residual) -> native.View {
+    let indexed = transform == 3;
+    let size = if indexed { 21 } else { 20 };
+    let length = if indexed { 42 } else { 40 };
+    let skip = if indexed { 12 } else { 7 };
+    let payload = native.region(work, 25, length-25);
+    native.fill_u8(work, 0, length, 0);
+    native.copy(work, 0, b"RIFF", 0, 4);
+    native.put_u8(work, 4, length-8);
+    native.copy(work, 8, b"WEBPVP8L", 0, 8);
+    native.put_u8(work, 16, size);
+    native.put_u8(work, 20, 47);
+    native.put_uint(work, 21, (w-1) | ((h-1)<<14) | (1<<28), 4, true);
+    native.put_bits(payload, 0, 0, 1 + 2*transform, 3, true);
+    if indexed { native.put_bits(payload, 0, 3, colors-1, 8, true); }
+    native.put_bits(payload, skip/8, skip%8, codes, 55, true);
+    let next = skip+58;
+    native.put_bits(payload, next/8, next%8, residual, 55, true);
+    native.slice(native.view(work), 0, length)
+}
+
+export fn test_kernel_photo_palette(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let colors = match n%10 {
+        0 { 1 } 1 { 2 } 2 { 3 } 3 { 4 } 4 { 5 }
+        5 { 15 } 6 { 16 } 7 { 17 } 8 { 255 } _ { 256 }
+    };
+    let width = 1 + _draw(n, 0)%23;
+    let height = 1 + _draw(n, 1)%5;
+    let packed = _draw(n, 2)&255;
+    let file = photo_lossless(work, width, height, 3, colors, photo_literals(31, 65, 175, 223),
+                              photo_literals(0, packed, 0, 255));
+    let some(info) = native.photo_layout(file) else { return violation(report, b"VP8L palette"); };
+    let count = width*height*4;
+    let dst = native.region(work, 43, count);
+    let need = 24816 + 12*((width+3)/4)*((height+3)/4);
+    if info.width != width || info.height != height || !info.alpha || info.pixels != count ||
+        info.scratch != need || native.photo_decode(file, dst, native.region(out, 0, need)) != some(0) ||
+        !guard(work, 43+count) || native.u8(native.view(work), 42) != 0xa5 || !guard(out, need) {
+        return violation(report, b"palette size or decode");
+    }
+    let bits = if colors <= 2 { 1 } else if colors <= 4 { 2 } else if colors <= 16 { 4 } else { 8 };
+    for i in 0..width*height {
+        // Indices restart on every row. Out-of-palette codes are transparent.
+        let index = (packed >> ((i%width)*bits%8)) % (1<<bits);
+        let k = if index < colors { index+1 } else { 0 };
+        let rgba = native.view(dst);
+        if native.u8(rgba, 4*i) != (31*k)%256 || native.u8(rgba, 4*i+1) != (65*k)%256 ||
+            native.u8(rgba, 4*i+2) != (175*k)%256 || native.u8(rgba, 4*i+3) != (223*k)%256 {
+            return violation(report, b"packed palette pixels");
+        }
+    }
+    0
+}
+
+// The predictor changes only the interior of this 3 by 3 grid. The
+// final five RGBA pixels come from the independent dwebp -pam vectors
+// in tests/contracts/stdlib/raster_webp.rv, including right-edge reads.
+fn photo_tail(int mode) -> native.View {
+    match mode {
+        0 { hex"3353aaff3353aaff99f9feff3353aaff3353aaff" }
+        3 { hex"cc4ca8ff99f9feff99f9feffcc4ca8ffcc4ca8ff" }
+        4 { hex"66a654ff99f9feff99f9feff99f9feff99f9feff" }
+        5 { hex"a50d28ffc2fc48ff99f9feffdcd60ffff14411ff" }
+        6 { hex"7fcf29ffa50de8ff99f9feffb22253ffcbcbe8ff" }
+        8 { hex"7fcf29ffb22253ff99f9feffa50de8ffcbcbe8ff" }
+        9 { hex"b22253ffb22253ff99f9feffe575fdffd8e052ff" }
+        10 { hex"98f83effb22223ff99f9feffc50116ffdcd707ff" }
+        12 { hex"cc4caaff32f2a9ff99f9feff32f2a9ff335252ff" }
+        13 { hex"b222d3fff7d4a9ff99f9fefff7d4a9ff32523eff" }
+        _ { hex"99f9feffcc4ca8ff99f9feffcc4ca8ffff9f52ff" }
+    }
+}
+
+export fn test_kernel_photo_predictors(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let mode = n%14;
+    let residual = photo_literals(51, 83, 170, 0);
+    let file = photo_lossless(work, 3, 3, 0, 0, photo_literals(0, mode, 0, 255), residual);
+    let some(info) = native.photo_layout(file) else { return violation(report, b"VP8L predictor header"); };
+    let at = 41 + _draw(n, 0)%17;
+    let dst = native.region(work, at, 36);
+    let pool = native.region(out, 0, 24828);
+    if info.scratch != 24828 || info.pixels != 36 || native.photo_decode(file, dst, pool) != some(0) ||
+        !native.equal(native.slice(native.view(dst), 0, 16), hex"3353aaff66a654ff99f9feff66a654ff") ||
+        !native.equal(native.slice(native.view(dst), 16, 20), photo_tail(mode)) {
+        return violation(report, b"predictor reconstruction");
+    }
+    let invalid = photo_literals(0, 14 + _draw(n, 1)%242, 0, 255);
+    let bad = photo_lossless(work, 3, 3, 0, 0, invalid, residual);
+    if native.photo_decode(bad, dst, pool) != none() || !guard(out, 24828) ||
+        !guard(work, at+36) || !guard(native.region(work, 40, at-40), 0) {
+        return violation(report, b"invalid predictor or guard");
+    }
+    0
+}
+
+// Compute floor(signed byte * signed byte / 32) modulo 256 from
+// unsigned magnitudes. This also covers products just below zero.
+fn photo_product(int a, int b) -> int {
+    let x = if a < 128 { a } else { 256-a };
+    let y = if b < 128 { b } else { 256-b };
+    if (a < 128) == (b < 128) { return x*y/32; }
+    512-(x*y+31)/32
+}
+
+export fn test_kernel_photo_multipliers(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let r = _draw(n, 0)&255;
+    let g = _draw(n, 1)&255;
+    let b = _draw(n, 2)&255;
+    let a = _draw(n, 3)&255;
+    let rg = _draw(n, 4)&255;
+    let bg = _draw(n, 5)&255;
+    let br = _draw(n, 6)&255;
+    let file = photo_lossless(work, 3, 3, 1, 0, photo_literals(br, bg, rg, 255), photo_literals(r, g, b, a));
+    let dst = native.region(work, 40, 36);
+    let offset = 1 + n%31;
+    let pool = native.region(out, offset, 24828);
+    if native.photo_decode(file, dst, pool) != some(0) || !guard(work, 76) ||
+        !guard(native.region(out, 0, offset), 0) || !guard(out, offset+24828) {
+        return violation(report, b"color transform bounds");
+    }
+    let red = (r + photo_product(rg, g))%256;
+    let blue = (b + photo_product(bg, g) + photo_product(br, red))%256;
+    let pixel = red | (g<<8) | (blue<<16) | (a<<24);
+    for i in 0..9 {
+        if native.read_uint(native.view(dst), 4*i, 4, true) != some(pixel) { return violation(report, b"signed multipliers"); }
+    }
+    0
+}

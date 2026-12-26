@@ -1274,6 +1274,13 @@ and audio sources and the `native_algorithms` prelude. `core/native/native_core.
 imports the shared runtime for `emit-sync --export-runtime`. Retain it
 in snapshots but omit it from the native algorithm list. Run
 `python3 tests/contract_runner.py` to compare the two inventories.
+Keep `NATIVE_HELPERS` aligned with the conditional codec sources in
+`native_algorithms`. The contract build includes all of them even in a
+focused run. Their compression exports belong to the SDK. Attribute the
+embedded copy to `kernel.native` as private helpers, keeping both probes
+and counting each source body once. In the [image tests](../docs/contract-tests.md#check-image-formats),
+use explicit byte order for file fields and RGBA output. Host word
+loads are appropriate only for comparing two buffers in the same order.
 Probe the native module separately from the outer source modules.
 Exclude adapters, random draws and fixtures. Emit slices from the frozen
 tree with relative paths. `RUSTV_CONTRACT_KERNEL` asks `bootstrap/synchronous.rs`

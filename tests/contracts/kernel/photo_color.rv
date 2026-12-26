@@ -1,0 +1,98 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use native;
+
+// One 4:2:0 unit, four neutral luma blocks, Cb and Cr displaced by
+// opposite signs of 64. A quantizer of eight makes these the DC deltas.
+// The expected two RGB values were also checked with djpeg.
+export fn test_kernel_photo_chroma(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let w = 5 + _draw(n, 0)%12;
+    let h = 1 + _draw(n, 1)%16;
+    let frame = hex"ffc00011080001000503012200021100031100";
+    let tables = hex"ffc4002700010100000000000000000000000000000007100100000000000000000000000000000000";
+    let scan = hex"ffda000c03010002000300003f00";
+    let blue = (n&1) == 0;
+    let codes = if blue { hex"00a027efffd9" } else { hex"009fa80fffd9" };
+    native.copy(work, 0, hex"ffd8ffdb004300", 0, 7);
+    native.fill_u8(work, 7, 64, 8);
+    native.copy(work, 71, frame, 0, 19);
+    native.put_u8(work, 77, h);
+    native.put_u8(work, 79, w);
+    native.copy(work, 90, tables, 0, 41);
+    native.copy(work, 131, scan, 0, 14);
+    native.copy(work, 145, codes, 0, 6);
+    let file = native.slice(native.view(work), 0, 151);
+    let some(info) = native.photo_layout(file) else { return violation(report, b"subsampled header"); };
+    let count = 4*w*h;
+    let need = 9728 + 6*64;
+    if info.width != w || info.height != h || !info.jpeg || info.predictive || info.grayscale ||
+        info.progressive || info.depth != 8 || info.pixels != count || info.scratch != need {
+        return violation(report, b"subsampled planes");
+    }
+    let pos = 160 + n%29;
+    let offset = 1 + _draw(n, 2)%31;
+    let dst = native.region(work, pos, count);
+    let pool = native.region(out, offset, need);
+    if native.photo_decode(file, native.region(work, pos, count+1), pool) != none() ||
+        native.photo_decode(file, native.region(work, pos, count-1), pool) != none() ||
+        native.photo_decode(file, dst, native.region(pool, 0, need-1)) != some(need) ||
+        !guard(work, 151) || !guard(out, 0) || native.photo_decode(file, dst, pool) != some(0) {
+        return violation(report, b"subsampled size or decode");
+    }
+    let expected = if blue { hex"2698f1ff" } else { hex"da680fff" };
+    for i in 0..w*h {
+        if !native.equal(native.slice(native.view(dst), 4*i, 4), expected) {
+            return violation(report, b"YCbCr conversion");
+        }
+    }
+    if !guard(work, pos+count) || !guard(native.region(work, 151, pos-151), 0) ||
+        !guard(out, offset+need) || !guard(native.region(out, 0, offset), 0) {
+        return violation(report, b"subsampled guards");
+    }
+    0
+}
+
+// Four lossless samples per plane. In the reversible nine-bit transform,
+// choosing blue-green = -d and red-green = d leaves green equal to Y.
+// Each of the seven predictors must reconstruct the same constant plane.
+export fn test_kernel_photo_reversible(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let header = hex"ffd8ffc30011090002000203011100021100031100ffc400160001010100000000000000000000000000000708ffda000c03010002000300010000";
+    let y = 97 + _draw(n, 0)%32;
+    let d = 64 + _draw(n, 1)%32;
+    // Category 8 (110) for Y-256, category 7 (10) for each chroma
+    // delta, nine zero differences and two pad bits. No byte is FF.
+    let first = (6<<8) | (y-1);
+    let blue = (2<<7) | (127-d);
+    let red = (2<<7) | d;
+    let codes = (first<<29) | (blue<<20) | (red<<11) | 3;
+    native.copy(work, 0, header, 0, 59);
+    native.put_u8(work, 56, 1+n%7);
+    native.put_uint(work, 59, codes, 5, false);
+    native.copy(work, 64, hex"ffd9", 0, 2);
+    let file = native.slice(native.view(work), 0, 66);
+    let some(info) = native.photo_layout(file) else { return violation(report, b"reversible header"); };
+    let dst = native.region(work, 67, 16);
+    let need = 9728 + 2*3*4;
+    let pool = native.region(out, 0, need);
+    if info.width != 2 || info.height != 2 || info.depth != 9 || !info.predictive ||
+        info.pixels != 16 || info.scratch != need || native.photo_decode(file, dst, pool) != some(0) {
+        return violation(report, b"reversible scan");
+    }
+    for i in 0..4 {
+        let actual = native.view(dst);
+        if native.u8(actual, 4*i) != y+d || native.u8(actual, 4*i+1) != y ||
+            native.u8(actual, 4*i+2) != y-d || native.u8(actual, 4*i+3) != 255 {
+            return violation(report, b"reversible colors");
+        }
+    }
+    // Reuse the buffers after changing the predictor or repeating a
+    // component identifier. A rejected scan cannot publish success.
+    if (n&1) == 0 { native.put_u8(work, 56, 8 + n%248); }
+    else { native.put_u8(work, 54, 1 + n%2); }
+    if native.photo_decode(file, dst, pool) != none() || !guard(out, need) ||
+        native.u8(native.view(work), 66) != 0xa5 || !guard(work, 83) {
+        return violation(report, b"malformed reversible scan");
+    }
+    0
+}
