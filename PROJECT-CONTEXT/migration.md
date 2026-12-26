@@ -329,7 +329,7 @@ reads. Keep `_InputChunk` named for offline SDK 0.0.2, whose compiler
 does not accept a tuple inside the callback result. Check the package with
 `python3 tests/sdk/extend_portable_sdk.py KIT --package directory_reader`.
 Borrow at most the remaining limit on every OS read. Retain the native
-error for detailed file results. An extra buffered reader can otherwise
+error for detailed file results. `io::write_buffer` keeps the OS error across the RustV write loop for staged files and private state. Treat a zero-byte write as `WriteZero`. Leave sync and persistence to the caller. An extra buffered reader can otherwise
 advance a pipe past its limit. Run `python3 tests/stages/file_ops.py`
 and `python3 tests/library/git_updates.py`. Only an exact request fails on
 early EOF. Subtract delivered bytes before sizing the next request.

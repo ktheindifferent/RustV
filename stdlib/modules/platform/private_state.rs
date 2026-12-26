@@ -1,7 +1,7 @@
 //! Private per-user state shared by the SDK timer, vault and game saves.
 use std::{
     fs::{self, DirBuilder, File, OpenOptions},
-    io::{self, Write},
+    io,
     os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
 };
@@ -43,7 +43,7 @@ pub fn lockfile(path: PathBuf) -> io::Result<File> {
 pub fn publish(path: &Path, data: &[u8]) -> io::Result<()> {
     let parent = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
     let mut file = rustv_temp::NamedFile::new_in(parent)?;
-    file.write_all(data)?;
+    crate::io::write_buffer(&mut file, data)?;
     file.as_file().sync_all()?;
     file.persist(path)?;
     File::open(parent)?.sync_all()

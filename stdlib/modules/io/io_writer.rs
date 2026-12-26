@@ -194,21 +194,46 @@ pub fn rv_stage_detailed(file: PathBuf) -> TaskFuture<Result<Writer, Error>> {
     }))
 }
 
+// Some callers need the original OS error after RustV decides whether
+// to retry a short or interrupted write. The callback owns no file lock.
+fn send_once(out: &mut dyn Write, bytes: &[u8], step: SendStep) -> io::Result<Option<u64>> {
+    let result = match step {
+        SendStep::v_Part(start, end) => out.write(&bytes[start as usize..end as usize]),
+        SendStep::v_Flush => out.flush().map(|()| 0),
+    };
+    match result {
+        Ok(n) => Ok(Some(n as u64)),
+        Err(e) if e.kind() == io::ErrorKind::Interrupted => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
 fn operations<'a>(
     out: &'a mut dyn Write,
     bytes: &'a [u8],
 ) -> impl FnMut(SendStep) -> Result<Option<u64>, String> + 'a {
-    move |step| {
-        let result = match step {
-            SendStep::v_Part(start, end) => out.write(&bytes[start as usize..end as usize]),
-            SendStep::v_Flush => out.flush().map(|()| 0),
-        };
-        match result {
-            Ok(n) => Ok(Some(n as u64)),
-            Err(e) if e.kind() == io::ErrorKind::Interrupted => Ok(None),
-            Err(e) => Err(e.to_string()),
+    move |step| send_once(out, bytes, step).map_err(|e| e.to_string())
+}
+
+pub(crate) fn write_buffer(out: &mut dyn Write, data: &[u8]) -> io::Result<()> {
+    let mut cause = None;
+    let mut kind = io::ErrorKind::InvalidData;
+    let result = rustv::rv_write(data.len() as u64, |part| {
+        match send_once(out, data, part) {
+            Ok(count) => {
+                if count == Some(0) {
+                    kind = io::ErrorKind::WriteZero;
+                }
+                Ok(count)
+            }
+            Err(e) => {
+                let message = e.to_string();
+                cause = Some(e);
+                Err(message)
+            }
         }
-    }
+    });
+    result.map_err(|message| cause.unwrap_or_else(|| io::Error::new(kind, message)))
 }
 
 pub fn rv_write_bytes(value: Arc<[u8]>) -> TaskFuture<Result<(), String>> {
@@ -308,6 +333,40 @@ pub fn rv_commit_until_detailed(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn staged_writes_preserve_original_errors_and_empty_writes() {
+        struct Partial(usize, Option<i32>);
+        impl Write for Partial {
+            fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+                self.0 += 1;
+                match self.0 {
+                    1 => Err(io::ErrorKind::Interrupted.into()),
+                    2 => {
+                        assert_eq!(data, b"abc");
+                        Ok(2)
+                    }
+                    _ => {
+                        assert_eq!(data, b"c");
+                        match self.1 {
+                            Some(code) => Err(io::Error::from_raw_os_error(code)),
+                            None => Ok(0),
+                        }
+                    }
+                }
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                panic!("sync and publication belong to the caller")
+            }
+        }
+        let mut output = Partial(0, Some(28));
+        write_buffer(&mut output, b"").unwrap();
+        assert_eq!(output.0, 0);
+        assert_eq!(write_buffer(&mut output, b"abc").unwrap_err().raw_os_error(), Some(28));
+        assert_eq!(output.0, 3);
+        let error = write_buffer(&mut Partial(0, None), b"abc").unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::WriteZero);
+    }
 
     // Borrow the original UTF-8 bytes even if an interruption follows
     // the first byte of a character. Flush only after the entire record.

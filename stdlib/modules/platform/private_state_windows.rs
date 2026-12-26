@@ -1,6 +1,6 @@
 //! Create user-owned files with a protected, inheritable DACL in private SDK directories.
 use super::windows_private::{owner_only, with_attributes};
-use std::{fs::{self,File,OpenOptions},io::{self,Write},os::windows::{ffi::OsStrExt,fs::{MetadataExt, OpenOptionsExt}}, path::{Path,PathBuf}};
+use std::{fs::{self,File,OpenOptions},io,os::windows::{ffi::OsStrExt,fs::{MetadataExt, OpenOptionsExt}}, path::{Path,PathBuf}};
 use std::os::windows::io::FromRawHandle;
 use windows_sys::Win32::{
     Foundation::{GENERIC_READ, GENERIC_WRITE, INVALID_HANDLE_VALUE},
@@ -81,7 +81,7 @@ pub fn publish(path:&Path,bytes:&[u8])->io::Result<()> {
     let parent=path.parent().ok_or(io::ErrorKind::InvalidInput)?;
     let mut temporary = rustv_temp::NamedFile::with_opener(parent, |p| private_file(p, CREATE_NEW))?;
     regular(temporary.path(), temporary.as_file())?;
-    temporary.write_all(bytes)?;
+    crate::io::write_buffer(&mut temporary, bytes)?;
     temporary.as_file().sync_all()?;
     temporary.persist(path)?;
     Ok(())

@@ -6,7 +6,7 @@ use rustv_std::{prelude::TaskFuture, worker};
 use std::{
     cell::Cell,
     fs,
-    io::{self, Write},
+    io,
     path::{Path, PathBuf},
 };
 
@@ -83,7 +83,7 @@ impl Output {
                 .set_permissions(permissions)
                 .map_err(|e| e.to_string())?;
         }
-        tmp.write_all(data.as_bytes())
+        crate::io::write_buffer(&mut tmp, data.as_bytes())
             .and_then(|_| tmp.as_file().sync_all())
             .map_err(|e| e.to_string())?;
         self.temporary.set(Some(tmp));
