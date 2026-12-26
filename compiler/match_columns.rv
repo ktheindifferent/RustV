@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use std text as utf8;
+
 // Every row contributes one half-open interval to a match column. Keep
 // the witness for each interval next to the axis consumed by pattern_gap.
 struct MatchColumn(PatternAxis axis, list<text> labels);
@@ -83,6 +85,43 @@ fn column_intervals(list<option<(int,int)>> bounds, int maximum, map<int,int> ra
             push(low,map_get(ranks,span.0)?);
             if span.1 < maximum { push(high,map_get(ranks,span.1+1)?); }
             else { push(high,size); }
+        } else {
+            push(low,0);
+            push(high,size);
+        }
+    }
+    some(MatchColumn(PatternAxis(size,low,high),labels))
+}
+
+// Convert a lowered tag back to the spelling used in a missing pattern.
+fn column_constructor(text tag) -> option<text> {
+    if tag == "Option::None" { return some("none()"); }
+    if tag == "Option::Some" { return some("some"); }
+    if tag == "Result::Ok" { return some("ok"); }
+    if tag == "Result::Err" { return some("err"); }
+    if !utf8.starts_with(tag,"rv_") { return none(); }
+    some(text_replace(tag[3..],"::v_","::"))
+}
+
+// Preserve the declaration table's order when choosing a witness. Lookup
+// by tag keeps a row's payload correlated with its constructor.
+fn column_variants(list<text> tags, list<option<text>> rows) -> option<MatchColumn> {
+    let size = list_len(tags);
+    if size == 0 { return none(); }
+    let mut ranks = map<text,int>();
+    let mut labels = list<text>();
+    for i,tag in tags {
+        if map_contains(ranks,tag) { return none(); }
+        put(ranks,tag,i);
+        push(labels,column_constructor(tag)?);
+    }
+    let mut low = list<int>();
+    let mut high = list<int>();
+    for row in rows {
+        if let some(tag) = row {
+            let rank = map_get(ranks,tag)?;
+            push(low,rank);
+            push(high,rank+1);
         } else {
             push(low,0);
             push(high,size);

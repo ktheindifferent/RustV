@@ -80,3 +80,42 @@ fn test_column_partition() -> result<unit> {
         ok(())
     })
 }
+
+fn test_column_variants() -> result<unit> {
+    trials(|n| {
+        let tag = "rv_Mode::v_Case"+int_text(n);
+        let label = "Mode::Case"+int_text(n);
+        test.equal(column_constructor(tag),some(label));
+        test.equal(column_constructor("rv_Box"),some("Box"));
+        test.equal(column_constructor("other"),none());
+        let tags = [tag,"rv_Mode::v_A","rv_Mode::v_B"];
+        let i = n%3;
+        let j = (n/3)%3;
+        let some(column) = column_variants(tags,[some(tags[i]),none(),some(tags[j])])
+            else { return err("missing constructors"); };
+        test.equal(column.labels,[label,"Mode::A","Mode::B"]);
+        test.equal(column.axis.size,3);
+        test.equal(column.axis.low,[i,0,j]);
+        test.equal(column.axis.high,[i+1,3,j+1]);
+        test.expect(is_none(column_variants([],[])),"empty declaration");
+        test.expect(is_none(column_variants([tag,tag],[])),"duplicate tag");
+        test.expect(is_none(column_variants(["unknown"],[])),"invalid tag");
+        test.expect(is_none(column_variants(tags,[some("rv_Other")])),"foreign constructor");
+        ok(())
+    })
+}
+
+fn test_column_builtin_tags() -> result<unit> {
+    trials(|n| {
+        let tags = if n%2 == 0 { ["Option::None","Option::Some"] }
+                   else { ["Result::Ok","Result::Err"] };
+        let labels = if n%2 == 0 { ["none()","some"] } else { ["ok","err"] };
+        let k = (n/2)%2;
+        let some(column) = column_variants(tags,[none(),some(tags[k])])
+            else { return err("missing built-in constructors"); };
+        test.equal(column.axis.low,[0,k]);
+        test.equal(column.axis.high,[2,k+1]);
+        test.equal(column.labels,labels);
+        ok(())
+    })
+}

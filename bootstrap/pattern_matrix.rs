@@ -110,6 +110,7 @@ fn tag(case: &Case) -> Option<&str> {
 }
 
 impl Matrix<'_> {
+    #[cfg(not(rv_scanner))]
     fn axis(
         &mut self,
         size: usize,
@@ -141,14 +142,20 @@ impl Matrix<'_> {
     }
 
     #[cfg(rv_scanner)]
-    fn column(&mut self, column: syntax::rv_MatchColumn) -> Option<Sample> {
+    fn push_axis(&mut self, axis: syntax::rv_PatternAxis) -> Option<usize> {
         let index = self.axes.len();
         if index >= 48 { return None; }
         self.axes.push(Axis {
-            size: column.p_axis.p_size,
-            low: column.p_axis.p_low.into_vec(),
-            high: column.p_axis.p_high.into_vec(),
+            size: axis.p_size,
+            low: axis.p_low.into_vec(),
+            high: axis.p_high.into_vec(),
         });
+        Some(index)
+    }
+
+    #[cfg(rv_scanner)]
+    fn column(&mut self, column: syntax::rv_MatchColumn) -> Option<Sample> {
+        let index = self.push_axis(column.p_axis)?;
         let labels = column.p_labels.into_vec().into_iter().map(Sample::Literal).collect();
         Some(Sample::Choice(index, labels))
     }
@@ -277,6 +284,23 @@ impl Matrix<'_> {
                     .pattern_tags(source.split("::v_").next()?)?
             }
         };
+        #[cfg(rv_scanner)]
+        let (index, mut labels) = {
+            let names = tags.iter().map(|(name, _)| name.clone()).collect();
+            let mut values = Vec::with_capacity(rows.len());
+            for row in rows {
+                values.push(match row {
+                    Some(case) => Some(tag(case)?.to_owned()),
+                    None => None,
+                });
+            }
+            let column = syntax::rv_column_variants(
+                syntax::RvList::new(names),
+                syntax::RvList::new(values),
+            )?;
+            (self.push_axis(column.p_axis)?, column.p_labels.into_vec().into_iter())
+        };
+        #[cfg(not(rv_scanner))]
         let index = self.axis(tags.len(), rows, |case| {
             let name = tag(case)?;
             let n = tags.iter().position(|(t, _)| t == name)?;
@@ -289,6 +313,9 @@ impl Matrix<'_> {
                 .iter()
                 .map(|row| row.filter(|case| tag(case) == Some(&name)))
                 .collect();
+            #[cfg(rv_scanner)]
+            let label = labels.next()?;
+            #[cfg(not(rv_scanner))]
             let label = match name.as_str() {
                 "Option::None" => "none()".into(),
                 "Option::Some" => "some".into(),
