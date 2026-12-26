@@ -6,6 +6,8 @@ use std task as native_task;
 
 fn test_worker_and_channel_limits() -> result<unit> {
     trials(|n| {
+        test.equal(_usable_cpus(none()), 1);
+        test.equal(_usable_cpus(some(n)), if n == 0 { 1 } else { n });
         let requested = draw(n,0);
         let available = draw(n,1);
         for ceiling in [0,1,4096,n,MAX_INT] {
@@ -385,9 +387,6 @@ fn test_pair_priority() -> result<unit> {
 }
 
 fn test_delivery_policy() -> result<unit> {
-    let mut pulled = false;
-    test.equal(try_receive(false, || { pulled = true; none() })?, false);
-    test.expect(!pulled, "busy queue was polled");
     for outcome in [none::<bool>(), some(false), some(true)] {
         let expected = option_ok_or(outcome, "channel closed");
         test.equal(try_receive(true, || outcome), expected);
@@ -398,6 +397,12 @@ fn test_delivery_policy() -> result<unit> {
     }
     trials(|n| {
         let mut calls = 0;
+        let ready = if n % 3 == 0 { none() } else { some(n % 3 == 1) };
+        test.equal(try_receive(false, || { calls += 1; ready }), ok(false));
+        test.equal(calls, 0);
+        test.equal(try_receive(true, || { calls += 1; ready }), option_ok_or(ready, "channel closed"));
+        test.equal(calls, 1);
+        calls = 0;
         let timeout = if n % 3 == 0 { 0 } else { n };
         let actual = send_timeout(timeout, |mode| {
             calls += 1;
@@ -412,17 +417,18 @@ fn test_delivery_policy() -> result<unit> {
 }
 
 fn test_pool_lifecycle() -> result<unit> {
-    for count in [0, 4097, MAX_INT] {
-        let mut opened = false;
-        test.expect(is_err(pool(count, |index, jobs| { opened = true; })), "invalid pool");
-        test.expect(!opened, "invalid worker count opened a pool");
-    }
-    let mut calls = 0;
-    let inside = close_pool(true, |stop| { calls += 1; none() });
-    test.equal(inside, err("a worker cannot close its own pool"));
-    test.equal(calls, 0);
     trials(|n| {
-        let workers = n % 17 + 1;
+        for count in [0, 4097 + n % 1024, MAX_INT] {
+            let mut opened = false;
+            test.expect(is_err(pool(count, |index, jobs| { opened = true; })), "invalid pool");
+            test.expect(!opened, "invalid worker count opened a pool");
+        }
+        let mut calls = 0;
+        let inside = close_pool(true, |stop| { calls += 1; none() });
+        test.equal(inside, err("a worker cannot close its own pool"));
+        test.equal(calls, 0);
+        // The policy calls a counter in place of starting real threads.
+        let workers = if n == 0 { 4096 } else { n % 17 + 1 };
         let mut started = 0;
         let total = pool(workers, |index, count| {
             test.equal((index, pool_size(count)), (started, workers));
@@ -680,10 +686,23 @@ fn test_scope_reservation() -> result<unit> {
 fn test_token_lineage() -> result<unit> {
     let root = cancellation::<int,int>();
     test.expect(!root.stopped && root.parent == none() && root.expires == none(), "fresh root");
-    test.equal(wait_cancelled(false, || true), _Listener::Local);
-    test.equal(wait_cancelled(true, || true), _Listener::Ready);
-    test.equal(wait_cancelled(true, || false), _Listener::Lineage);
     trials(|n| {
+        // A local token subscribes directly. Only a token with a
+        // parent may consult the ancestor state, and only once.
+        for parent in [false,true] {
+            for stopped in [false,true] {
+                let observed: native_task.Slot<int> = native_task.slot();
+                let mode = wait_cancelled(parent,|| {
+                    test.expect(parent, "local token queried ancestors");
+                    test.expect(native_task.slot_publish(observed,0,n), "repeated ancestor read");
+                    stopped
+                });
+                let expected = if !parent { _Listener::Local }
+                               else if stopped { _Listener::Ready } else { _Listener::Lineage };
+                test.equal(mode,expected);
+                test.equal(native_task.slot_read(observed).value,if parent { some(n) } else { none() });
+            }
+        }
         let earlier = draw(n,0);
         let branch = child(n, some(n), some(earlier), |a,b| a < b);
         test.equal(branch.parent, some(n));

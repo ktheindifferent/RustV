@@ -130,3 +130,36 @@ fn test_option_zip_branches() -> result<unit> {
         ok(())
     })
 }
+
+// The absence of a value and a present failure have different meaning
+// after transposition. Neither may run a success callback.
+fn test_option_nested_values() -> result<unit> {
+    trials(|n| {
+        let empty = none::<int>();
+        let value = some(n);
+        let next = some(n ^ 1);
+        test.equal(o.map(empty, |x| forbidden_option()), empty);
+        test.equal(o.map_or(value, n, |x| x ^ 1), n ^ 1);
+        test.equal(o.and_then(empty, |x| some(forbidden_option())), empty);
+        test.equal(o.and_then(value, |x| if x == n { empty } else { value }), empty);
+        test.equal(o.filter(empty, |x| forbidden_option() > 0), empty);
+        test.equal(o.filter(value, |x| x == n), value);
+        test.expect(!o.contains(empty, n), "absent value compared equal");
+        test.expect(o.is_none_or(value, |x| x == n) && !o.is_none_or(next, |x| x == n),
+                    "present predicate");
+        test.equal(o.flatten(none::<option<int>>()), empty);
+        test.equal(o.flatten(some(empty)), empty);
+        test.equal(o.transpose(none::<result<int, int>>()), ok(empty));
+        test.equal(o.transpose(some(err::<int, int>(n))), err(n));
+        for mask in 0..8 {
+            let a = if mask & 1 == 0 { empty } else { value };
+            let b = if mask & 2 == 0 { empty } else { next };
+            let c = if mask & 4 == 0 { empty } else { some(n ^ 2) };
+            test.equal(o.zip(a, b), if mask & 3 == 3 { some((n, n ^ 1)) } else { none() });
+            let triple = o.zip3(a, b, c);
+            test.equal(triple, if mask == 7 { some((n, n ^ 1, n ^ 2)) } else { none() });
+            test.equal(o.unzip3(triple), if mask == 7 { (a, b, c) } else { (empty, empty, empty) });
+        }
+        ok(())
+    })
+}

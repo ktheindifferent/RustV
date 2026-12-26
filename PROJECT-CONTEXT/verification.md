@@ -1691,6 +1691,15 @@ Keep the guarded source separate from the callback counter in
 `test_iterator_decisive_value`. In `test_sequence_run_order` a repeated
 key must appear in separated runs. Verify both modules with
 `--seed 1217137 --sdk-coverage --timeout 1200` and check the report with Test Lab.
+
+Run `python3 tools/contracts.py stdlib.task stdlib.task_policy stdlib.option stdlib.result --stage 2 --cases 256 --seed 1226137 --sdk-coverage --timeout 1200`.
+Use `_usable_cpus` in `core/task/task.rv` to inject an absent or zero
+host count without changing the running machine. Replay 0 to enumerate
+4,096 worker identifiers with a counter. Keep the ancestor read count
+in `test_token_lineage` and the busy queue callback guard in
+`test_delivery_policy`. Use `--verify-checks` on the same report for
+`stdlib.task`, `stdlib.option` and `stdlib.result` separately.
+
 Run `python3 tools/contracts.py stdlib.option stdlib.result --seed 1223605 --cases 4096`
 to check which callbacks run and in what order. Include all five outcomes
 of `result.using` when changing cleanup. Acquisition failure skips both

@@ -179,3 +179,38 @@ fn test_result_pair_priority() -> result<unit> {
         ok(())
     })
 }
+
+fn test_result_nested_values() -> result<unit> {
+    trials(|n| {
+        let value = ok::<int, int>(n);
+        let issue = n ^ MAX_INT;
+        let bad = err::<int, int>(issue);
+        test.equal(r.ok(bad), none());
+        test.equal(r.err(value), none());
+        test.equal(r.map(bad, |x| forbidden_result()), bad);
+        test.equal(r.and_then(bad, |x| ok(forbidden_result())), bad);
+        test.equal(r.map_err(value, |e| forbidden_result()), value);
+        test.equal(r.or_else(value, |e| ok::<int, int>(forbidden_result())), value);
+        test.equal(r.fold(bad, |x| forbidden_result(), |e| e), issue);
+        test.equal(r.map_or(value, issue, |x| x), n);
+        test.equal(r.map_both(value, |x| x ^ 1, |e| forbidden_result()), ok(n ^ 1));
+        test.equal(r.inspect(bad, |x| { forbidden_result(); }), bad);
+        test.equal(r.flatten(err::<result<int, int>, int>(issue)), bad);
+        test.equal(r.flatten(ok(bad)), bad);
+        test.equal(r.transpose(err::<option<int>, int>(issue)), some(bad));
+        test.equal(r.transpose(ok::<option<int>, int>(none())), none());
+        // Each rejected position has its own error. In particular an
+        // earlier failure must survive a later, different failure.
+        for mask in 0..8 {
+            let a = if mask & 1 == 0 { ok(n) } else { err(issue) };
+            let b = if mask & 2 == 0 { ok(n ^ 1) } else { err(issue ^ 1) };
+            let c = if mask & 4 == 0 { ok(n ^ 2) } else { err(issue ^ 2) };
+            let first = if mask & 1 != 0 { issue } else if mask & 2 != 0 { issue ^ 1 } else { issue ^ 2 };
+            let pair = r.zip(a, b);
+            test.equal(pair, if mask & 3 == 0 { ok((n, n ^ 1)) } else { err(first) });
+            test.equal(r.unzip(pair), if mask & 3 == 0 { (a, b) } else { (err(first), err(first)) });
+            test.equal(r.zip3(a, b, c), if mask == 0 { ok((n, n ^ 1, n ^ 2)) } else { err(first) });
+        }
+        ok(())
+    })
+}

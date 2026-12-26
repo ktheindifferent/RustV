@@ -1654,6 +1654,22 @@ They check parent and child IDs through the largest integer and compare
 the closing duration with the difference between the supplied timestamps.
 An event or close before the start must fail even when output is disabled.
 
+## Check option and result callbacks
+
+```sh
+python3 tools/contracts.py stdlib.option stdlib.result --stage 2 --seed 1226137 --cases 256 --sdk-coverage --timeout 1200 --report build/contracts/values.json
+build/contracts/test-lab --verify-checks stdlib.option build/contracts/values.json
+build/contracts/test-lab --verify-checks stdlib.result build/contracts/values.json
+```
+
+Each generated value goes through all eight presence patterns in the
+[option tests](../tests/contracts/stdlib/option.rv). A triple only exists
+when all three inputs are present. The [result tests](../tests/contracts/stdlib/result.rv)
+give each input a distinct error and check which one survives. They also
+check that the opposite callback stays unused when mapping or inspecting
+a result. The cleanup tests count acquisitions, uses and releases, including
+a failed operation followed by a failed release.
+
 ## Check task limits and cleanup
 
 ```sh
@@ -1673,6 +1689,11 @@ must leave both values queued. With two ready inputs, successive polls
 must alternate, and closing one side must leave the other usable.
 The timed send tests fill queues of one to eight messages and check
 the exact order after both an immediate refusal and a timeout.
+
+Replay 0 checks a pool of 4,096 workers with a counter in place of
+the launcher. Requests for zero workers or 4,097 workers must fail
+before a single launch. The cancellation tests check that a local
+token skips the ancestor lookup and a child makes exactly one lookup.
 
 The [policy tests](../tests/contracts/stdlib/task_policy.rv) supply
 machine limits and completed jobs directly to RustV. Replay the largest

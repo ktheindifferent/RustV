@@ -3,13 +3,15 @@ use std task;
 use std test;
 
 fn test_task_capacity() -> result<unit> {
-    test.expect(task.cpu_count() >= 1, "CPU fallback");
-    test.expect(is_err(task.pool(0)) && is_err(task.pool(4097)) && is_err(task.pool(MAX_INT)), "pool size");
-    let shared = task.signals();
     trials(|n| {
+        let cpus = task.cpu_count();
+        test.expect(cpus >= 1, "CPU fallback");
+        let too_many = if n % 2 == 0 { 4097 } else { MAX_INT };
+        test.expect(is_err(task.pool(0)) && is_err(task.pool(too_many)), "pool size");
+        let shared = task.signals();
         let key = int_text(n);
         let inputs = [for i in 0..n%12 { i }];
-        let limit = if n%2 == 0 { task.cpu_count() } else { n };
+        let limit = if n%2 == 0 { cpus } else { n };
         test.expect(limit > 0, "zero worker capacity");
         test.expect(is_err(task.map_limit(inputs,0,|i| i*i)),"zero map limit");
         let jobs = task.map_limit(inputs,limit, |i| i*i)?;

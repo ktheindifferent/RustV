@@ -34,9 +34,9 @@ Limits	stdlib.multipart	test_multipart_parameter_limits	multipart.decoder	Refuse
 Input	stdlib.net	test_net_addresses	net.tcp_listen net.udp_bind net.resolve net.tcp_read	Reject malformed addresses, invalid ports and oversized reads
 Integrity	stdlib.net	test_net_tcp_frames	net.tcp_receive_frame	Check frame bounds before consuming the TCP cursor
 Concurrency	stdlib.net	test_net_pending_close	net.tcp_close net.listener_close net.udp_close	Wake blocked waiters once on socket closure
-Concurrency	stdlib.task	test_task_queue_boundaries	task.channel task.try_send task.try_receive	Check queue capacity, overflow and closed receiver behavior
-Concurrency	stdlib.task	test_read_timeouts_leave_future_messages_available	task.receive_timeout task.select_timeout	Preserve later messages after a timeout
-Concurrency	stdlib.task	test_task_retry_limits	task.retry task.retry_until	Bound retries and handle cancellation
+Concurrency	stdlib.task	test_task_queue_boundaries	task.channel task.channel_of task.close task.select task.send task.try_send task.try_receive	Bound queue capacity and check message order and closure without blocking on a full queue
+Concurrency	stdlib.task	test_read_timeouts_leave_future_messages_available	task.receive_timeout task.select_timeout task.receive_until task.select_until	Leave messages available after an expired read and check empty and closed selections
+Concurrency	stdlib.task	test_task_retry_limits	task.retry task.retry_until task.cancellation task.cancel	Bound attempt counts and reject a cancelled retry before invoking the operation
 Security	stdlib.db	test_db_binding	db.insert_row db.select_by db.update_by db.delete_by	Separate bound values from SQL and require selectors on changes
 Input	stdlib.db	test_db_identifier_alphabet	db.identifier	Check all 128 ASCII bytes in the first and second identifier positions
 Limits	stdlib.db	test_db_budgets	db.local db.placeholder db.statement	Enforce byte, parameter, port and timeout bounds
@@ -473,3 +473,26 @@ Limits	compiler.transfers	test_compiler_index_ownership	compiler.index_receiver 
 Limits	compiler.record_metadata	test_compiler_record_parameter_prefix	compiler.record_bounds	Pair only the available names and bounds and skip const parameters and parameters with existing trait bounds
 Integrity	compiler.record_metadata	test_compiler_record_writer	compiler.render_record_writer compiler.record_bounds	Count optional fields exactly once and keep declaration order in the generated writer
 Integrity	compiler.record_metadata	test_compiler_record_reader	compiler.render_record_reader compiler.record_missing	Map aliases to one field, distinguish missing named and positional values and apply only declared defaults
+Limits	stdlib.task	test_task_capacity	task.cpu_count task.marked task.map_limit task.parallel_map task.try_map	Bound worker counts, preserve map order and check signal visibility before and after taking a mark
+Concurrency	stdlib.task	test_task_cache_order	task.cache task.cache_clear task.cache_get task.cache_keys task.cache_peek task.cache_put task.cache_remove	Compare eviction order, access, peeking, deletion and clearing against an independent list model
+Concurrency	stdlib.task	test_task_slot_and_signals	task.mark task.signals task.slot task.slot_publish task.slot_read task.take_mark	Reject outdated revisions and check that a signal is removed exactly once
+Concurrency	stdlib.task	test_task_gather_and_cleanup	task.gather task.group task.next task.pending task.submit task.try_gather task.wait_cancelled	Return each job once, cancel blocked work on failure and accept new work after draining
+Concurrency	stdlib.task	test_pool_order_and_reuse	task.close_pool task.fork task.pool task.pool_size task.scope task.worker_index	Preserve submission order, bound worker IDs and reuse the pool after a failed job
+Concurrency	stdlib.task	test_pair_order	task.child task.select_pair	Give cancellation priority over timeout, then alternate ready queues without losing the other message
+Concurrency	stdlib.task	test_timeout_queue	task.receive task.send_timeout	Check full and closed send results and drain buffered messages in order
+Concurrency	stdlib.task	test_deadline_inheritance	task.deadline task.is_cancelled	Propagate earlier deadlines to descendants without cancelling ancestors
+Concurrency	stdlib.task	test_immediate_callbacks	task.run_until task.timeout	Skip expired callbacks and preserve an immediate result
+Concurrency	stdlib.task	test_waiting_for_cancellation_and_sending	task.send_until task.wait_cancelled_timeout	Distinguish live and expired tokens and verify a cancelled send leaves the queue empty
+Concurrency	stdlib.task	test_join_deadlines_distinguish_empty_and_pending	task.next_timeout task.next_until	Distinguish an empty group from a blocked job and collect it once after cancellation
+Concurrency	stdlib.task	test_task_cancel_group_and_reuse	task.cancel_group	Cancel and drain blocked jobs before accepting a new submission
+Integrity	stdlib.option	test_option_combinators	option.and_then option.contains option.filter option.flatten option.is_none_or option.is_some_and option.map option.map_or option.transpose option.unzip option.zip	Map only present values, preserve payloads through nesting and split pairs without inventing a missing partner
+Limits	stdlib.option	test_option_positions	option.collect option.compact option.first_some option.indexed option.missing	Compare values and original indices against generated gaps, including empty and all-missing lists
+Integrity	stdlib.option	test_option_lazy_branches	option.fold option.inspect option.ok_or_else option.or_else option.try_filter option.try_map option.unwrap_or_else	Count calls on the selected branch and propagate errors without evaluating an unused fallback
+Integrity	stdlib.option	test_option_zip_branches	option.merge_with option.try_zip_with option.xor option.zip_with	Visit the combiner only when both values exist and preserve a single value for exclusive choice
+Integrity	stdlib.option	test_option_nested_values	option.and_then option.filter option.flatten option.map option.map_or option.transpose option.zip option.zip3 option.unzip3	Distinguish missing outer and inner values, preserve errors and check all eight presence patterns for triples
+Integrity	stdlib.result	test_result_combinators	result.and_then result.contains result.contains_err result.err result.flatten result.fold result.inspect result.inspect_err result.is_err_and result.is_ok_and result.map result.map_both result.map_err result.map_or result.ok result.or_else result.transpose result.unwrap_or_else	Map each result arm separately and preserve the payload through conversion, nesting and inspection
+Integrity	stdlib.result	test_result_order_and_cleanup	result.collect result.collect_all result.first_ok result.partition result.partition_indexed	Preserve original order and positions and distinguish stopping at the first error from collecting every error
+Integrity	stdlib.result	test_result_release_order	result.using	Verify acquisition, use and release order on success and failure, including which error takes priority
+Limits	stdlib.result	test_result_validation_visits	result.ensure result.validate	Count visited values and skip callbacks when the input has already failed
+Integrity	stdlib.result	test_result_pair_priority	result.try_zip_with result.zip_with	Prefer the first failed argument and invoke a fallible combiner only for two successes
+Integrity	stdlib.result	test_result_nested_values	result.and_then result.err result.flatten result.inspect result.map result.map_both result.map_err result.ok result.or_else result.transpose result.unzip result.zip result.zip3	Preserve the first failure across all eight triple patterns and skip callbacks on the opposite arm
