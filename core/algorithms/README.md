@@ -1,0 +1,29 @@
+# algorithms
+
+Search, sort and enumerate choices. Import with `use std algorithms;`.
+
+[API guide](../../docs/api/algorithms.md) · [module index](../../docs/api/README.md)
+
+| Task | Start with |
+| --- | --- |
+| Search a sorted list by key | `algorithms.equal_range_by`, `algorithms.binary_search_by` |
+| Find overlapping matches | `algorithms.occurrences`, `algorithms.find_slice`, `algorithms.prefix_table` |
+| Order and select values | `algorithms.radix_order`, `algorithms.radix_sort`, `algorithms.radix_sort_by` |
+| Count choices before enumerating | `algorithms.choose`, `algorithms.arrangements`, `algorithms.factorial` |
+| Take a prefix of the choices | `algorithms.combinations`, `algorithms.permutations`, `algorithms.unique_permutations` |
+
+## Source files
+
+[`algorithms.rv`](algorithms.rv)
+
+The [SDK adapter](../../stdlib/modules/algorithms.rs) links the implementation to the native runtime.
+
+## Tests
+
+[`stdlib.algorithms`](../../tests/contracts/stdlib/algorithms.rv)
+
+Run from the repository root after building stage 2.
+
+```sh
+python3 tools/contracts.py stdlib.algorithms --stage 2
+```

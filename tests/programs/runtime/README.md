@@ -1,0 +1,10 @@
+# Runtime and tool programs
+
+Fixtures for command parsing, terminal streams, structured errors and the Test Lab index. The contract recipe supplies the dashboard sources for the index test.
+
+- [`cli_parser.rv`](cli_parser.rv)
+- [`console_io.rv`](console_io.rv)
+- [`detailed_errors.rv`](detailed_errors.rv)
+- [`test_lab_index.rv`](test_lab_index.rv)
+
+[Program index](../README.md) · [Test drivers](../../README.md)

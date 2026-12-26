@@ -124,7 +124,7 @@ pub(super) fn math_algorithms(with_text: bool) -> Result<String> {
         host_declarations: true,
         ..Default::default()
     };
-    let mut inputs = vec![(Path::new("core/math.rv"), include_str!("../core/math.rv"))];
+    let mut inputs = vec![(Path::new("core/math/math.rv"), include_str!("../core/math/math.rv"))];
     inputs.push((Path::new("core/math/elementary.rv"), include_str!("../core/math/elementary.rv")));
     inputs.push((Path::new("core/math/angles.rv"), include_str!("../core/math/angles.rv")));
     if with_text {
@@ -151,7 +151,7 @@ pub(super) fn native_algorithms(slices: bool) -> Result<String> {
         (Path::new("core/native/native_pci.rv"), include_str!("../core/native/native_pci.rv")),
         (Path::new("core/native/native_frames.rv"), include_str!("../core/native/native_frames.rv")),
         (Path::new("core/native/native_heap.rv"), include_str!("../core/native/native_heap.rv")),
-        (Path::new("core/cpio.rv"), include_str!("../core/cpio.rv")),
+        (Path::new("core/initrd/cpio.rv"), include_str!("../core/initrd/cpio.rv")),
         (Path::new("core/native/native_initrd.rv"), include_str!("../core/native/native_initrd.rv")),
         (Path::new("core/native/native_paging.rv"), include_str!("../core/native/native_paging.rv")),
         (Path::new("core/native/native_fault.rv"), include_str!("../core/native/native_fault.rv")),
@@ -286,7 +286,7 @@ macro_rules! embedded_modules {
         }
 
         const EMBEDDED: &[(&str, &str, &str)] = &[
-            $(($name, include_str!(concat!("../core/", $name, ".rv")), $types)),*
+            $(($name, include_str!(concat!("../core/", $name, "/", $name, ".rv")), $types)),*
         ];
     };
 }
@@ -371,7 +371,7 @@ fn compile_imports(imports: &mut HashSet<String>) -> Result<HashMap<&'static str
             if !imports.contains(name) || modules.contains_key(name) {
                 continue;
             }
-            let filename = format!("core/{name}.rv");
+            let filename = format!("core/{name}/{name}.rv");
             let mut dependencies = Libraries {
                 synchronous: true,
                 host_declarations: true,
@@ -400,7 +400,7 @@ fn compile_imports(imports: &mut HashSet<String>) -> Result<HashMap<&'static str
                 inputs.push((Path::new("core/text/text_segments.rv"), include_str!("../core/text/text_segments.rv")));
                 inputs.push((Path::new("core/text/text_ranges.rv"), include_str!("../core/text/text_ranges.rv")));
                 inputs.push((Path::new("core/text/text_storage.rv"), include_str!("../core/text/text_storage.rv")));
-                inputs.push((Path::new("core/decimal.rv"), include_str!("../core/decimal.rv")));
+                inputs.push((Path::new("core/text/decimal.rv"), include_str!("../core/text/decimal.rv")));
                 inputs.push((Path::new("core/text/decimal_shortest.rv"), include_str!("../core/text/decimal_shortest.rv")));
                 inputs.push((Path::new("core/text/text_decimal.rv"), include_str!("../core/text/text_decimal.rv")));
                 dependencies.assets = super::assets::Assets::bundled(
@@ -443,7 +443,7 @@ fn compile_imports(imports: &mut HashSet<String>) -> Result<HashMap<&'static str
                 inputs.push((Path::new("core/ui/ui_canvas.rv"), include_str!("../core/ui/ui_canvas.rv")));
             }
             if name == "initrd" {
-                inputs.push((Path::new("core/cpio.rv"), include_str!("../core/cpio.rv")));
+                inputs.push((Path::new("core/initrd/cpio.rv"), include_str!("../core/initrd/cpio.rv")));
             }
             if name == "sensors" {
                 inputs.push((Path::new("core/arduino/sensors_trace.rv"), include_str!("../core/arduino/sensors_trace.rv")));
@@ -453,8 +453,8 @@ fn compile_imports(imports: &mut HashSet<String>) -> Result<HashMap<&'static str
                 inputs.push((Path::new("core/physics/physics_solver.rv"), include_str!("../core/physics/physics_solver.rv")));
             }
             if name == "http_stream" {
-                inputs.push((Path::new("core/calendar.rv"), include_str!("../core/calendar.rv")));
-                inputs.push((Path::new("core/utc.rv"), include_str!("../core/utc.rv")));
+                inputs.push((Path::new("core/time/calendar.rv"), include_str!("../core/time/calendar.rv")));
+                inputs.push((Path::new("core/time/utc.rv"), include_str!("../core/time/utc.rv")));
                 inputs.push((Path::new("core/http/http_date.rv"), include_str!("../core/http/http_date.rv")));
                 inputs.push((Path::new("core/http/http_content.rv"), include_str!("../core/http/http_content.rv")));
                 inputs.push((Path::new("core/http/http_response.rv"), include_str!("../core/http/http_response.rv")));
@@ -467,7 +467,7 @@ fn compile_imports(imports: &mut HashSet<String>) -> Result<HashMap<&'static str
             }
             if name == "random" {
                 inputs.push((Path::new("core/random/random_draw.rv"), include_str!("../core/random/random_draw.rv")));
-                inputs.push((Path::new("core/seeded.rv"), include_str!("../core/seeded.rv")));
+                inputs.push((Path::new("core/random/seeded.rv"), include_str!("../core/random/seeded.rv")));
             }
             if name == "arduino" {
                 inputs.push((Path::new("core/arduino/arduino_records.rv"), include_str!("../core/arduino/arduino_records.rv")));
@@ -482,7 +482,7 @@ fn compile_imports(imports: &mut HashSet<String>) -> Result<HashMap<&'static str
                 inputs.push((Path::new("compiler/names.rv"), include_str!("../compiler/names.rv")));
             }
             if name == "music" {
-                inputs.push((Path::new("core/notes.rv"), include_str!("../core/notes.rv")));
+                inputs.push((Path::new("core/music/notes.rv"), include_str!("../core/music/notes.rv")));
             }
             let mut items = compile_sources(&inputs, &mut dependencies)?;
             dependencies.assets.append(&mut items, true);

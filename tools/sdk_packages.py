@@ -29,7 +29,7 @@ def core_source(stem, root=ROOT):
 
 def lantern_sources(root=ROOT):
     core = root / "core"
-    yield core / "lantern.rv"
+    yield core_source("lantern", root)
     yield from sorted((core / "lantern").glob("lantern_*.rv"))
     yield core / "lantern/texture_pixel.rv"
 

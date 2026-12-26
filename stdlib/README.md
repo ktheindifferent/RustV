@@ -1,10 +1,15 @@
 # Standard library and SDK
 
-Most RustV library code lives in [core/](../core/README.md). This directory connects it to the native runtime, precompiled libraries, devices and the SDK package system.
+Use [core](../core/README.md) to edit the algorithms behind a standard import.
+Use this tree for [native adapters](modules/README.md), runtime services,
+[bundled SDK packages](packages/README.md) and the pinned game libraries.
+The [API index](../docs/api/README.md) links each import to its sources
+and tests. The [migration notes](../PROJECT-CONTEXT/migration.md) explain
+how to measure the remaining native code and dependencies.
 
 ## Follow an import
 
-1. Look up the name in [the API reference](../docs/api/). For example, [`std http`](../docs/api/http.md) starts in [http.rv](../core/http.rv) with [protocol helpers](../core/http/).
+1. Look up the name in [the API reference](../docs/api/). For example, [`std http`](../docs/api/http.md) starts in [http.rv](../core/http/http.rv) with [protocol helpers](../core/http/).
 2. [modules/lib.rs](modules/lib.rs) declares the native adapters. For HTTP, follow [http.rs](modules/http.rs) into the [client and server transports](modules/http/). [modules/types/](modules/types/) contains shared type declarations for adapters and compiler targets.
 3. Find [the RustV contracts](../tests/contracts/stdlib/) and the appropriate [integration suite](../tests/README.md). See the [development notes](../PROJECT-CONTEXT/library.md) for the signature and target checks.
 

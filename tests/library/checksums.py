@@ -52,7 +52,7 @@ def test(compiler):
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
         (work/"main.rs").write_text(PROBE)
-        subprocess.run([compiler, "emit-sync", "--slices", ROOT/"core/checksum.rv",
+        subprocess.run([compiler, "emit-sync", "--slices", ROOT/"core/compression/checksum.rv",
                         "-o", work/"checksum.rs"], check=True)
         subprocess.run(["rustc", "--edition=2021", "-O", "main.rs"], cwd=work, check=True)
         rows = subprocess.check_output([work/"main"], input=inputs).decode().splitlines()

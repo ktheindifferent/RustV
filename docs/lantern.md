@@ -561,7 +561,7 @@ fn main() -> result<unit> {
 - `lantern.vertex(x, y, u, v)` puts a point on the screen and picks the corresponding place on the sprite. The top-left corner has texture coordinates (0, 0). The bottom-right has (1, 1). For a tint, use `sdl.vertex` with an extra `0xRRGGBBAA` color.
 - `lantern.draw_mesh(page, sprite, vertices, indices)?` draws each triple of indices in order. Vertices are zero-based. A shared edge belongs to one face. To use successive triples of vertices directly, pass `list<int>()` for the indices.
 
-The [mesh rules and limits](sdl.md#draw-textured-triangles) apply to both helpers. They use the [RustV rasterizer](../core/mesh.rv) with Lantern's straight-alpha blending, including when you start on a transparent frame.
+The [mesh rules and limits](sdl.md#draw-textured-triangles) apply to both helpers. They use the [RustV rasterizer](../core/sdl/mesh.rv) with Lantern's straight-alpha blending, including when you start on a transparent frame.
 
 ### Text styles
 

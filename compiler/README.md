@@ -1,0 +1,13 @@
+# Compiler passes written in RustV
+
+Follow a program through [tokenization](scanner.rv), [syntax](syntax.rv),
+[type inference](inference.rv) and [instruction selection](instructions.rv).
+[Calls](calls.rv), [callbacks](callbacks.rv), [cleanup](cleanup.rv) and
+[ABI handling](abi.rv) have dedicated passes. The [bootstrap driver](../bootstrap/README.md)
+builds and invokes these passes.
+
+Run `make check-language` for language behavior. For a specific pass,
+find a [compiler contract](../tests/contracts/compiler/README.md) and run
+it through [Test Lab](../tools/test_lab/README.md). Use
+`make check-bootstrap` to check agreement between stages. See the
+[architecture notes](../PROJECT-CONTEXT/architecture.md) for dependencies.

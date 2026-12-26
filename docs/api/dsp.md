@@ -1,6 +1,6 @@
 # Filter audio and sensor readings
 
-Use [RustV filter sections](../../core/dsp.rv) for an equalizer, a live sensor stream or a saved recording. Start with a sample rate in frames per second. Each frame contains one sample per channel, so interleaved stereo reads left, right, left, right. The two channels share coefficients and keep independent histories.
+Use [RustV filter sections](../../core/dsp/dsp.rv) for an equalizer, a live sensor stream or a saved recording. Start with a sample rate in frames per second. Each frame contains one sample per channel, so interleaved stereo reads left, right, left, right. The two channels share coefficients and keep independent histories.
 
 ## Smooth a sensor stream
 

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! The browser has no clock or entropy source. Both targets share core/uuid.rv.
+//! The browser has no clock or entropy source. Both targets share core/uuid/uuid.rv.
 #[allow(
     dead_code,
     non_camel_case_types,

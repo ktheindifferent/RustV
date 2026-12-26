@@ -106,8 +106,13 @@ def guide(module, entries, manual):
                 raise ValueError(f"{path}: duplicate or unknown call {heading}")
             calls.remove(name)
             topic = topics[-1]
-            text = " ".join("".join(child.content for child in block.children)
-                            for block in blocks if block.type == "inline")
+            # Both kinds of Markdown line break have empty content. Keep
+            # word boundaries without adding spaces around inline markup.
+            text = " ".join(
+                "".join(" " if child.type in ("softbreak", "hardbreak") else child.content
+                        for child in block.children)
+                for block in blocks if block.type == "inline"
+            )
             entries[name].update(description=render(blocks), topic=topic["id"],
                                  summary=re.split(r"(?<=\.)\s", text, maxsplit=1)[0])
             topic["calls"].append(name)
@@ -121,7 +126,7 @@ def guide(module, entries, manual):
 def guides(api, manual):
     entries = {entry["name"]: entry for entry in api}
     modules = {entry["module"] for entry in api}
-    directory = {path.stem for path in DIRECTORY.glob("*.md")}
+    directory = {path.stem for path in DIRECTORY.glob("*.md") if path.name != "README.md"}
     names = [module for group in GROUPS.values() for module in group]
     if len(names) != len(set(names)) or set(names) != modules:
         raise ValueError(f"check API categories: {sorted(set(names) ^ modules)}")

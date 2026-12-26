@@ -701,7 +701,7 @@ Use [`rustv bundle`](application-bundles.md) to deliver an executable with asset
 
 `make compiler` builds the Rust seed, the compiler components written in RustV, and the host's standard libraries. Cargo uses the workspace lockfile under `stdlib/`. The Linux build needs GNU Make 4.3+, Git, Python 3.11+, rustc and Cargo from the same toolchain, a C compiler, an archiver, pkg-config, libc, OpenSSL and ALSA development files.
 
-Games can use [Lantern music](lantern-music.md) and the [RustV-SDL audio converter](sdl.md#convert-recorded-audio) directly. The build compiles the synthesizer in [core/sound.rv](../core/sound.rv) for each target and verifies the [SDL implementation](sdl.md#build-from-source) in native Lantern packages.
+Games can use [Lantern music](lantern-music.md) and the [RustV-SDL audio converter](sdl.md#convert-recorded-audio) directly. The build compiles the synthesizer in [core/audio/sound.rv](../core/audio/sound.rv) for each target and verifies the [SDL implementation](sdl.md#build-from-source) in native Lantern packages.
 
 The [SDK mirror](../stdlib/vendor/README.md) includes every registry dependency selected by the standard library, Rust importer, playground, SDK compatibility tests and pinned LanternEngine revision. The builder checks each source release, keeps simultaneous versions separate and invokes Cargo with `--locked --offline`. Neither `make compiler` nor `make sdk-linux` needs a preloaded Cargo cache. A project choosing `use rust` resolves its own dependencies. The [engine build](lantern.md) also needs a [LanternEngine checkout](https://github.com/ktheindifferent/LanternEngine) and native development files.
 

@@ -32,7 +32,7 @@ for inputs in inputs_by_suite.values():
 for suite_name, required in {
     "stdlib.math_f32": {"core/math/angles.rv", "core/math/elementary.rv"},
     "compiler.operations": {"compiler/operations.rv"},
-    "stdlib.io_frame": {"core/io/io_frame.rv", "core/io.rv"},
+    "stdlib.io_frame": {"core/io/io_frame.rv", "core/io/io.rv"},
     "stdlib.playback": {"tests/contracts/playback_host.rv"},
     "lantern.clock": {"core/lantern/lantern_clock.rv"},
     "kernel.zstandard": {"core/compression/zstd_frame.rv", "tests/contracts/kernel_host.rs"},
@@ -60,7 +60,7 @@ assert {"kernel.adler32", "kernel.adler32_append", "kernel.crc32", "kernel.crc32
 # Distinguish identically named wrapper, native and SDK probes.
 partial = [dict(results=dict(case=dict(hits=["kernel.native.adler32", "kernel.crc32_append", "hash.crc32"])))]
 assert contract_kernels.source_hits(contracts.ROOT, partial) == {
-    "core/native/native_checksum.rv/adler32", "core/checksum.rv/crc32_append",
+    "core/native/native_checksum.rv/adler32", "core/compression/checksum.rv/crc32_append",
 }
 outputs = {output.name: sources for output, sources in contract_coverage.inputs()}
 for target, group in contract_coverage.CODEC_MODULES.items():
@@ -986,7 +986,7 @@ fn test_fixed() -> bool { "trials(" != "" }
         assert example not in set(contracts.source_files(first))
     assert contracts.source_id(first) == identity
     # Check content, including the local bindings and compiled SDL code.
-    for relative in ("core/bytes.rv", "core/unicode/unicode_forms.bin", "core/url/url_idna.bin", "core/url/url_mappings.bin",
+    for relative in ("core/bytes/bytes.rv", "core/unicode/unicode_forms.bin", "core/url/url_idna.bin", "core/url/url_mappings.bin",
                      "core/lantern/lantern_grid.rv", "stdlib/sdl/src/unicode.rv",
                      "tests/contracts/kernel_host.rs", suite["source"]):
         file = first / relative
@@ -1005,7 +1005,7 @@ fn test_fixed() -> bool { "trials(" != "" }
     assert contracts.source_id(first) == identity
     # Discovery and instrumentation must agree about declarations even
     # when the copied SDK and the live checkout have different exports.
-    with (first / "core/bytes.rv").open("a", encoding="utf-8") as output:
+    with (first / "core/bytes/bytes.rv").open("a", encoding="utf-8") as output:
         output.write("\nfn new_export() -> int { 1 }\n")
     changed = contracts.catalog(first)
     assert changed["stdlib"] == baseline["stdlib"] + 1 and "bytes.new_export" in changed["missing"]
@@ -1014,19 +1014,19 @@ fn test_fixed() -> bool { "trials(" != "" }
     assert contracts.catalog(frozen) == baseline and changed["source_id"] != identity
     # A body-only edit has unchanged probe names. The SDK under test
     # must come from this copy even if the normal build is older.
-    path = first / "core/bytes.rv"
+    path = first / "core/bytes/bytes.rv"
     code = path.read_text(encoding="utf-8")
     path.write_text(code.replace("    length(value)\n}", "    424242\n}", 1), encoding="utf-8")
     output = first / "build/bytes.rs"
     codecs = [first / "build" / name for name in contract_coverage.CODEC_MODULES]
-    sites = contract_sites.SdkCoverage({"core/bytes.rv", "core/cpio.rv"})
+    sites = contract_sites.SdkCoverage({"core/bytes/bytes.rv", "core/initrd/cpio.rv"})
     contract_coverage.emit_modules(first, [output, *codecs], sites)
     assert "contract_probes::site" in output.read_text(encoding="utf-8")
     for codec in codecs:
         assert "contract_probes::" not in codec.read_text(encoding="utf-8")
     body = output.read_text(encoding="utf-8").split("pub fn rv_len(", 1)[1].split("\n}", 1)[0]
     assert "424242" in body
-    assert "424242" not in (frozen / "core/bytes.rv").read_text(encoding="utf-8")
+    assert "424242" not in (frozen / "core/bytes/bytes.rv").read_text(encoding="utf-8")
     for entry in ("tests/contracts/kernel_host.rs", "core/native/native_fields.rv", "core/random/random_draw.rv",
                   "tests/contracts/kernel/boot.rv", "core/lantern/light_pass.rv", "core/lantern/lantern_grid.rv",
                   "core/lantern/texture_pixel.rv", "tests/contracts/lantern/routes.rv"):
@@ -1060,8 +1060,8 @@ impl<T: Writer> Writer for Buffer<T> {
     extra_copy = work / "new"
     contracts.snapshot(extra_copy, first)
     relative = "stdlib/new/module.rv/"
-    note = "core/notes.rv/note_number"
-    paths = "core/glob.rv/paths"
+    note = "core/music/notes.rv/note_number"
+    paths = "core/glob/glob.rv/paths"
     measured.origins = {note: note, "glob.paths": paths}
     measured.direct[paths] = {}
     sources = contracts.source_coverage(extra_copy,
@@ -1070,7 +1070,7 @@ impl<T: Writer> Writer for Buffer<T> {
                                   trial_hits=["kernel.note_number"])))], measured)
     assert sources["executed"] == 2 and note in sources["shared"]
     assert sources["targets"][note] == [note, "kernel.note_number"]
-    assert sources["targets"]["core/notes.rv/note_frequency"] == ["kernel.note_frequency"]
+    assert sources["targets"]["core/music/notes.rv/note_frequency"] == ["kernel.note_frequency"]
     assert paths in sources["shared"] and paths in sources["missing"]
     assert sources["targets"][paths] == [paths, "glob.paths"]
     assert not sources["targets"].keys() & set(sources["unassigned"])
@@ -1081,7 +1081,7 @@ impl<T: Writer> Writer for Buffer<T> {
     assert partial["targets"][paths] == [paths, "glob.paths"]
     assert partial["executed"] == partial["trial_executed"] == 1
     assert paths not in partial["missing"]
-    assert sources["examples_only"] == ["core/notes.rv/note_frequency"]
+    assert sources["examples_only"] == ["core/music/notes.rv/note_frequency"]
     assert {relative + name for name in ["future", *methods]} <= set(sources["unassigned"])
     assert sources["total"] == 2 + len(sources["missing"]) + len(sources["unassigned"])
     assert not (frozen / "stdlib/new/module.rv").exists()

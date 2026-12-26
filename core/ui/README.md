@@ -1,0 +1,34 @@
+# ui
+
+Build a point-and-click panel. Import with `use std ui;`.
+
+[API guide](../../docs/api/ui.md) · [module index](../../docs/api/README.md)
+
+| Task | Start with |
+| --- | --- |
+| Validate before saving | `ui.control`, `ui.submit`, `ui.panel` |
+| Capture the pointer | `ui.fields`, `ui.button`, `ui.pointer` |
+| Show the selected text | `ui.focus`, `ui.selection`, `ui.lines` |
+| Replace the model or layout | `ui.reset`, `ui.replace`, `ui.controls` |
+| Scroll a form | `ui.view`, `ui.view_panel`, `ui.viewport` |
+| Connect a window | `ui.placements`, `ui.scrollbars`, `ui.view_hit` |
+| Open a menu or dialog | `ui.desktop`, `ui.front`, `ui.push_dialog` |
+| Fit a menu to a small window | `ui.layers`, `ui.set_front`, `ui.close_dialog` |
+| Pan and zoom a canvas | `ui.canvas`, `ui.fit_canvas`, `ui.projection` |
+| Resize two panes | `ui.split`, `ui.split_parts`, `ui.split_move` |
+
+## Source files
+
+[`ui.rv`](ui.rv) [`ui_canvas.rv`](ui_canvas.rv) [`ui_overlay.rv`](ui_overlay.rv) [`ui_view.rv`](ui_view.rv)
+
+The [SDK adapter](../../stdlib/modules/ui.rs) links the implementation to the native runtime.
+
+## Tests
+
+[`stdlib.ui`](../../tests/contracts/stdlib/ui.rv) · [`stdlib.ui_view`](../../tests/contracts/stdlib/ui_view.rv) · [`stdlib.ui_canvas`](../../tests/contracts/stdlib/ui_canvas.rv)
+
+Run from the repository root after building stage 2.
+
+```sh
+python3 tools/contracts.py stdlib.ui stdlib.ui_view stdlib.ui_canvas --stage 2
+```

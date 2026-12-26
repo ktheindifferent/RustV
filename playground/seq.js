@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Run small inputs directly in core/seq.rv. Large ordered groups use the
+// Run small inputs directly in core/seq/seq.rv. Large ordered groups use the
 // compiled copy to avoid copying a growing list or map at every insertion.
 function sequenceOperation(vm, name, args, scope, at) {
     if (name === "reserve") {

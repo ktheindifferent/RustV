@@ -120,7 +120,7 @@ with tempfile.TemporaryDirectory(prefix="RustV public APIs ") as tmp:
     scalar = write("scalar.rv", "fn pair(int a) -> int { a }")
     assert report(driver, tuple_old, scalar, 2)["unknown"] == 1
     for name in ("binary", "graph"):
-        module = ROOT / "core" / (name + ".rv")
+        module = ROOT / "core" / name / (name + ".rv")
         saved = write(name + ".json", run(driver, "doc", "--json", module).stdout)
         assert not report(driver, saved, module, 0)["changes"]
 print("Checked API reports, four real client builds, legacy exports, projects and the binary and graph libraries")

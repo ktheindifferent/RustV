@@ -1,6 +1,6 @@
 # Sample pixels and numeric signals
 
-Use [raster.resize](raster.md#crop-and-scale-a-region) to resize a complete image. Use `resample` to read one channel, a tensor, or a grid with its own storage layout. The same [RustV implementation](../../core/resample.rv) runs in the playground and in a synchronous host.
+Use [raster.resize](raster.md#crop-and-scale-a-region) to resize a complete image. Use `resample` to read one channel, a tensor, or a grid with its own storage layout. The same [RustV implementation](../../core/resample/resample.rv) runs in the playground and in a synchronous host.
 
 ## Enlarge a row
 

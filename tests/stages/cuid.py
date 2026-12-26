@@ -100,7 +100,7 @@ with tempfile.TemporaryDirectory() as tmp:
             assert old[-12:-8] == ids[0].split()[0][-12:-8]
             assert re.fullmatch("[a-z][a-z0-9]{23}", new), new
         inputs = [block.hex() for block in blocks]
-        results = exercise(VECTORS, ROOT / "core/cuid.rv", ROOT / "core/sha3.rv")
+        results = exercise(VECTORS, ROOT / "core/ids/cuid.rv", ROOT / "core/hash/sha3.rv")
         for index, (want, got) in enumerate(zip(expected, results, strict=True)):
             assert want == got, (driver, index, want, got)
         print(driver.name, len(words), "saved spellings, 128 pairs and", len(blocks), "SHA3 inputs passed")

@@ -1,0 +1,19 @@
+# Compiler bootstrap and driver
+
+[compiler.rs](compiler.rs) builds the seed compiler and provides the
+command-line driver shared by later stages. [The RustV compiler](../compiler/README.md)
+supplies passes used in those stages. Run `make compiler build/rustv2`
+from the repository root to build all three.
+
+| Change | Start here |
+| --- | --- |
+| Built-in functions | [Core API](../docs/api/core.md), [compiler registry](compiler.rs), [generated signatures](standard.api) |
+| Module availability | [Synchronous imports](synchronous.rs), [target table](capabilities.api) |
+| Project groups and local imports | [Workspace support](workspace/README.md) |
+| Editor support | [Language server](lsp/README.md) |
+| New games | [Starter tests](starter_tests/README.md) |
+
+Edit the source declarations and regenerate the tables with
+`python3 tools/standard_signatures.py --write`. See [architecture](../PROJECT-CONTEXT/architecture.md)
+for the bootstrap boundary and the [verification guide](../PROJECT-CONTEXT/verification.md)
+for stage comparisons.

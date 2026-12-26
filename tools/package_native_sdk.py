@@ -163,7 +163,7 @@ def native_build(stage, work, target, profile, compiler, version):
     sources = [ROOT / "compiler" / (name + ".rv") for name in COMPILER_MODULES]
     modules = {}
     if profile == "gitbox":
-        modules.update({name: ROOT / "core" / (name + ".rv") for name in ("csv", "glob", "time")})
+        modules.update({name: sdk_packages.core_source(name) for name in ("csv", "glob", "time")})
         modules["gitbox_research"] = ROOT / "ports/gitbox/storage/research.rv"
         lantern = work / "lantern.rv"
         lantern.write_bytes(b"\n".join(f.read_bytes() for f in sdk_packages.lantern_sources()))

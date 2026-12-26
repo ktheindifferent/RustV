@@ -1,0 +1,33 @@
+# autodiff
+
+Differentiate a tensor computation. Import with `use std autodiff;`.
+
+[API guide](../../docs/api/autodiff.md) · [module index](../../docs/api/README.md)
+
+| Task | Start with |
+| --- | --- |
+| Differentiate a shared input | `autodiff.graph`, `autodiff.multiply`, `autodiff.detach` |
+| Transform features | `autodiff.square_root`, `autodiff.log`, `autodiff.exp` |
+| Select and normalize channels | `autodiff.reshape`, `autodiff.permute`, `autodiff.gather` |
+| Classify a tiny image | `autodiff.conv2d`, `autodiff.max_pool2d`, `autodiff.matmul` |
+| Train on token IDs | `autodiff.embedding`, `autodiff.sparse_cross_entropy` |
+| Attend to earlier tokens | `autodiff.attention`, `autodiff.dropout`, `autodiff.train` |
+| Fit one weight and resume | `autodiff.mean_squared_error`, `autodiff.adam`, `autodiff.parameters` |
+| Carry state across a stream | `autodiff.gru`, `autodiff.lstm`, `autodiff.carry` |
+| Train a tied encoder and decoder | `autodiff.conv2d_with`, `autodiff.conv_transpose2d`, `autodiff.avg_pool2d` |
+
+## Source files
+
+[`autodiff.rv`](autodiff.rv)
+
+The [SDK adapter](../../stdlib/modules/autodiff.rs) links the implementation to the native runtime.
+
+## Tests
+
+[`stdlib.autodiff`](../../tests/contracts/stdlib/autodiff.rv) · [`stdlib.recurrent`](../../tests/contracts/stdlib/recurrent.rv) · [`stdlib.spatial`](../../tests/contracts/stdlib/spatial.rv)
+
+Run from the repository root after building stage 2.
+
+```sh
+python3 tools/contracts.py stdlib.autodiff stdlib.recurrent stdlib.spatial --stage 2
+```

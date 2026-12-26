@@ -39,7 +39,7 @@ The Linux SDK uses the full glibc profile, the generated Cargo links override an
 
 The native SDK requests the engine's `gltf-import` feature alongside `rustv`. The importer dependencies already belong to `stdlib/vendor/graphics.lock`. The worker has a separate `web/Cargo.lock` and stays on `rustv-worker`. `tools/build_lantern.py` checks the actual Cargo feature sets. See `tests/sdk/lantern_build.py` for the selection cases.
 
-The native game entry points in `bootstrap/game_host.rs` select `main.rv` for a standalone tree or `lib.rv` when combined with portable logic. `bootstrap/synchronous.rs` supplies the engine and SDL externs. `tests/sdk/lantern.py` covers both standalone forms and output protection. `tests/sdk/sdl_sources.py` covers changed declarations and stale archive members. `core/stamp.rv` uses the shared grid split for `sdl.nine_slice`. See `tests/programs/media/sdl.rv` and `tests/sdk/web_target.py`.
+The native game entry points in `bootstrap/game_host.rs` select `main.rv` for a standalone tree or `lib.rv` when combined with portable logic. `bootstrap/synchronous.rs` supplies the engine and SDL externs. `tests/sdk/lantern.py` covers both standalone forms and output protection. `tests/sdk/sdl_sources.py` covers changed declarations and stale archive members. `core/sdl/stamp.rv` uses the shared grid split for `sdl.nine_slice`. See `tests/programs/media/sdl.rv` and `tests/sdk/web_target.py`.
 
 Keep the helpers copied by `tools/build_lantern.py` in sync with `SDK_HELPERS` in the Makefile. `tests/sdk/lantern_build.py` compares them with the originals. For an offline build from a submodule use `python3 tools/check_offline_build.py build/offline --lantern-dir stdlib/lantern`. This mounts the engine object store in a bare repository so the submodule's relative worktree path stays outside the sandbox.
 
@@ -47,13 +47,13 @@ The previous 8bc93fbc engine and ded1ef49 SDL pins passed the native checks, inc
 
 ## Playback across updates
 
-`core/sound.rv` tracks the unconsumed tail of a worker buffer, fractional output frames at 44,100 Hz and an integer source frame with a separate phase per voice. Advance the window through silent updates too. Clamp only the prefix delivered now, since later events can still overlap the tail. The per-program WebAssembly instance owns the buffer and cursors. The compiled worker uses the engine's returned length. `tools/build_lantern_web.py` keeps the earlier ABI for archived engines.
+`core/audio/sound.rv` tracks the unconsumed tail of a worker buffer, fractional output frames at 44,100 Hz and an integer source frame with a separate phase per voice. Advance the window through silent updates too. Clamp only the prefix delivered now, since later events can still overlap the tail. The per-program WebAssembly instance owns the buffer and cursors. The compiled worker uses the engine's returned length. `tools/build_lantern_web.py` keeps the earlier ABI for archived engines.
 
 Run `python3 tests/sdk/docs.py` to check the worker across consecutive frames. In `tests/browser/docs_worker.cjs` count each scheduled block of a burst through the end of its tail or the replay. Run `make check-lantern-web`. `tests/browser/web_target.cjs` checks the segment length against the actual stereo block before comparing workers. Garden update 151 and Ferry update 37 exposed one-frame rounding differences. `tests/browser/music.cjs` also checks per-update delivery and final voice state. `tests/contracts/kernel/playback.rv` covers silent ticks, partial consumption, sample rounding and split vs continuous playback.
 
 ## Shared helpers
 
-Small pure algorithms live in `core/lantern.rv` and `core/lantern/lantern_*.rv`. The native SDK builds
+Small pure algorithms live in `core/lantern/lantern.rv` and `core/lantern/lantern_*.rv`. The native SDK builds
 these files as one module. Register new files in `bootstrap/synchronous.rs`
 for `emit-sync` and `--rust-host`, the compiler dependencies in `mk/inputs.mk`,
 `tools/build_lantern_web.py` and `tools/build_docs.py`. In `worker_source`
@@ -94,7 +94,7 @@ the invalid index five.
 
 ## Rigid bodies and scene queries
 
-`core/physics.rv` holds the public `std physics` API. Keep exports there for signature discovery. The two private files are compiled into the same module. `core/physics/physics_contacts.rv` clips the incident box edge to a reference face. In `core/physics/physics_solver.rv` solve both endpoint impulses together so symmetric resting stacks do not accumulate artificial spin. Angular and linear travel both limit each adaptive subdivision. A sorted merge of contacts retains sensor crossings within one display frame.
+`core/physics/physics.rv` holds the public `std physics` API. Keep exports there for signature discovery. The two private files are compiled into the same module. `core/physics/physics_contacts.rv` clips the incident box edge to a reference face. In `core/physics/physics_solver.rv` solve both endpoint impulses together so symmetric resting stacks do not accumulate artificial spin. Angular and linear travel both limit each adaptive subdivision. A sorted merge of contacts retains sensor crossings within one display frame.
 
 Run `python3 tools/contracts.py stdlib.physics` for the 360-tick stack, impacts, randomized separation tests, rays and joints. [Tide Pool](../docs/lantern.md#bank-a-pearl-through-the-reefs) uses the same shape dimensions for rendering and collisions. Run the example test and preview the final frame of `examples/lantern/tide_pool.json`. Expect all nine stars in five shots. A replay click needs `clicked`, even if the same tick also has both mouse button edges.
 

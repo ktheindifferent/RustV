@@ -160,7 +160,7 @@ Discover direct links before checking bodies in any source file. `bootstrap/supe
 
 ## Stored functions
 
-`compiler/types.rv` and the seed distinguish inline callback parameters from owned `fn(...) -> T` values. At a statement boundary, `bootstrap/parser.rs` keeps a following parenthesis separate from an ungrouped branch to preserve tuple tails such as `core/collections.rv`. `bootstrap/function_values.rs` snapshots captures at creation and again per async call. A type alias in parameter position requests an owned function, keeping ordinary `impl AsyncFn` and synchronous borrowing compatible. Keep named calls and bare callback slots bound to declared functions on a collision with a regular local. `tests/compiler/synchronous.py` covers a `before` binding introduced by a destructuring pattern. Forward a stored expression to a callback with a closure and preserve source order when labels move. `RvAdd::rv_plus` in both expression parsers lets an addition constrain an inferred argument. Verify with `python3 tests/stages/function_values.py`, `python3 tests/stages/binary_expressions.py` and `python3 tests/compiler/synchronous.py`.
+`compiler/types.rv` and the seed distinguish inline callback parameters from owned `fn(...) -> T` values. At a statement boundary, `bootstrap/parser.rs` keeps a following parenthesis separate from an ungrouped branch to preserve tuple tails such as `core/collections/collections.rv`. `bootstrap/function_values.rs` snapshots captures at creation and again per async call. A type alias in parameter position requests an owned function, keeping ordinary `impl AsyncFn` and synchronous borrowing compatible. Keep named calls and bare callback slots bound to declared functions on a collision with a regular local. `tests/compiler/synchronous.py` covers a `before` binding introduced by a destructuring pattern. Forward a stored expression to a callback with a closure and preserve source order when labels move. `RvAdd::rv_plus` in both expression parsers lets an addition constrain an inferred argument. Verify with `python3 tests/stages/function_values.py`, `python3 tests/stages/binary_expressions.py` and `python3 tests/compiler/synchronous.py`.
 
 `Shape::parse` stores a function's inputs followed by its output in one `fn` term. A zero-argument function still has a result slot. `Graph::closure` reserves its expected type before parsing the body so return errors point inside the closure. A generic call or subscript may yield a function that is still unresolved. `Types::callable` and `Types::input` project its result and inputs in source order. Keep the projection cases in `compiler/inference.rv` and the seed in `bootstrap/inference.rs` in sync. Run `python3 tests/stages/inference.py`, `python3 tests/stages/function_values.py` and `python3 tests/compiler/lsp.py` for call sites, argument counts and edits in unsaved buffers.
 
@@ -177,7 +177,7 @@ and `RvAction`. The former hides the erased function and future lifetimes
 from the backend's `Send` checks. The latter lets the caller lend state
 again after each suspension. Both native and compiled web SDKs export
 `stdlib/callbacks.rs`. Rebuild the SDK with the compiler, including
-`core/iter.rv`. The iterator cursor calls its RustV `next` function on
+`core/iter/iter.rv`. The iterator cursor calls its RustV `next` function on
 both synchronous and asynchronous hosts.
 
 `bootstrap/function_values.rs` records resolved local uses in each closure
@@ -412,7 +412,7 @@ items from zero. Mutable and lent bindings, larger expressions, stored
 results and the lazy `iter` cursor path keep ordinary lowering.
 Run `python3 tests/stages/text_loop_reads.py` for both lowering paths.
 
-In `core/unicode.rv`, the UTF-16 length is the scalar count plus one
+In `core/unicode/unicode.rv`, the UTF-16 length is the scalar count plus one
 unit per supplementary scalar. Counting the four-byte UTF-8 lead bytes
 works because RustV text is already valid UTF-8. The scalar count alone
 suffices for ASCII. Check unit counts, long mixed input and boundary
@@ -612,7 +612,7 @@ The equivalent `use super as lantern` failed with E0432 on rustc 1.94
 while the release nightly accepted it. Recheck with
 `python3 tools/build_portable_sdk.py --output build/check-interface`.
 
-The portable SDK builds Lantern core from `core/lantern.rv` and `core/lantern/*.rv`. `web --playground` embeds the offline browser interpreter. The separate compiled web and native window backends use LanternEngine. See [the engine guide](../docs/lantern.md), `native/` and `tools/build_lantern.py`.
+The portable SDK builds Lantern core from `core/lantern/lantern.rv`, the `lantern_*.rv` helpers and `texture_pixel.rv`. `web --playground` embeds the offline browser interpreter. The separate compiled web and native window backends use LanternEngine. See [the engine guide](../docs/lantern.md), `native/` and `tools/build_lantern.py`.
 
 The Git index pins the public LanternEngine and RustV-SDL submodules under `stdlib/`. The archive locks must agree with both gitlinks. See [source synchronization](lantern.md#engine-and-sdl-revisions). `tests/sdk/lantern_build.py` compares the engine license with the pinned Git object. Keep overrides with different terms local. `tools/lantern_package.py` records the staged engine sources and `tools/check_staged_sdk.py` verifies them after extraction.
 

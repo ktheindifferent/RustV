@@ -48,7 +48,7 @@ build/sensors.rs: core/arduino/sensors_trace.rv
 build/mssql.rs: core/database/mssql/tds_rpc.rv core/database/mssql/tds_rows.rv
 build/mysql.rs: core/database/db_client.rv core/database/mysql/mysql_auth.rv core/database/mysql/mysql_rows.rv
 build/postgres.rs: core/database/db_client.rv core/database/postgres/postgres_auth.rv
-build/music.rs: core/notes.rv
+build/music.rs: core/music/notes.rv
 build/json.rs: core/runtime/record_values.rv core/json/json_encode.rv
 build/source.rs: compiler/scanner.rv compiler/integers.rv compiler/escapes.rv compiler/names.rv
 build/arduino.rs: core/arduino/arduino_records.rv core/arduino/arduino_blocks.rv core/arduino/arduino_control.rv \
@@ -56,18 +56,18 @@ build/arduino.rs: core/arduino/arduino_records.rv core/arduino/arduino_blocks.rv
 build/net.rs: core/net/net_socket.rv core/net/net_lifetime.rv
 build/http.rs: core/http/http_store.rv core/http/http_serve.rv
 build/http_client.rs: core/http/http_cursor.rv
-build/http_stream.rs: core/calendar.rv core/utc.rv core/http/http_date.rv core/http/http_content.rv \
+build/http_stream.rs: core/time/calendar.rv core/time/utc.rv core/http/http_date.rv core/http/http_content.rv \
     core/http/http_response.rv core/http/http_tus.rv
 PARQUET_FORMAT := core/parquet/parquet_layout.rv core/parquet/parquet_ipc.rv core/parquet/parquet_plain.rv \
     core/parquet/parquet_footer.rv
 PARQUET_FORMAT += core/parquet/parquet_compact.rv core/parquet/parquet_hint.rv core/parquet/parquet_types.rv \
     core/parquet/parquet_schema.rv core/parquet/parquet_catalog.rv
-PARQUET_FORMAT += core/calendar.rv core/utc.rv core/parquet/parquet_temporal.rv core/parquet/parquet_decode.rv \
+PARQUET_FORMAT += core/time/calendar.rv core/time/utc.rv core/parquet/parquet_temporal.rv core/parquet/parquet_decode.rv \
     core/parquet/parquet_levels.rv core/parquet/parquet_pages.rv core/parquet/parquet_values.rv \
     core/parquet/parquet_rows.rv core/parquet/parquet_project.rv core/parquet/parquet_storage.rv
 build/parquet.rs: $(PARQUET_FORMAT)
 build/physics.rs: core/physics/physics_contacts.rv core/physics/physics_solver.rv
-build/initrd.rs: core/cpio.rv
+build/initrd.rs: core/initrd/cpio.rv
 build/disk.rs: core/uefi/disk_tables.rv
 build/fat.rs: core/uefi/fat_tables.rv
 build/uefi.rs: core/uefi/uefi_serial.rv core/uefi/uefi_ata.rv core/uefi/uefi_io.rv core/uefi/uefi_timer.rv \
@@ -78,14 +78,14 @@ build/tensor.rs: core/tensor/tensor_quantized.rv core/tensor/tensor_spatial.rv
 build/random.rs: core/random/random_host.rv
 
 # Translations that need an explicit source order, mode or runtime.
-SEEDED_SOURCES := core/random/random_draw.rv core/seeded.rv
+SEEDED_SOURCES := core/random/random_draw.rv core/random/seeded.rv
 build/seeded.rs: $(SEEDED_SOURCES) build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync $(SEEDED_SOURCES))
 
-UTC_SOURCES := core/calendar.rv core/utc.rv
+UTC_SOURCES := core/time/calendar.rv core/time/utc.rv
 TIME_SOURCES := $(UTC_SOURCES) core/time/zone_lookup.rv core/time/clock_read.rv
 build/time.rs: $(TIME_SOURCES) core/time/zone_offsets.bin
-TOML_SOURCES := core/calendar.rv core/toml/toml_scalars.rv core/toml/toml_input.rv core/toml/toml_document.rv \
+TOML_SOURCES := core/time/calendar.rv core/toml/toml_scalars.rv core/toml/toml_input.rv core/toml/toml_document.rv \
     core/toml/toml_edit.rv core/toml/toml_tables.rv core/runtime/record_values.rv core/toml/toml_value.rv \
     core/toml/toml_codec.rv
 build/toml.rs: $(TOML_SOURCES)
@@ -99,15 +99,15 @@ CLI_HELPERS := $(sort $(wildcard core/cli/cli_*.rv))
 build/url.rs: core/url/url_address.rv
 build/tracing.rs: core/json/json_string.rv
 build/cli.rs: $(CLI_HELPERS)
-build/cuid.rs: core/ids/cuid_state.rv core/sha3.rv
-build/uuid_native.rs: core/uuid.rv core/ids/uuid_clock.rv
+build/cuid.rs: core/ids/cuid_state.rv core/hash/sha3.rv
+build/uuid_native.rs: core/uuid/uuid.rv core/ids/uuid_clock.rv
 
-DIGEST_SOURCES := core/hash/digest_blocks.rv core/sha1.rv core/hash/sha1_api.rv core/ids/uuid_digest.rv \
-    core/sha256.rv core/hash/sha256_api.rv core/auth.rv
+DIGEST_SOURCES := core/hash/digest_blocks.rv core/hash/sha1.rv core/hash/sha1_api.rv core/ids/uuid_digest.rv \
+    core/hash/sha256.rv core/hash/sha256_api.rv core/crypto/auth.rv
 build/digests.rs: $(DIGEST_SOURCES) build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync $(DIGEST_SOURCES))
 
-HTTP_POLICY := core/calendar.rv core/http/http_link.rv core/http/http_request.rv core/http/http_date.rv \
+HTTP_POLICY := core/time/calendar.rv core/http/http_link.rv core/http/http_request.rv core/http/http_date.rv \
     core/http/http_retry.rv
 build/http_policy.rs: $(HTTP_POLICY) build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync $(HTTP_POLICY))
@@ -127,7 +127,7 @@ SYNTAX_TABLES := core/syntax/syntax_java.bin core/syntax/syntax_go.bin core/synt
 build/syntax_machine.rs: $(SYNTAX_SOURCES) $(SYNTAX_TABLES) build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync --inline $(SYNTAX_SOURCES))
 
-PARQUET_NUMBER_SOURCES := core/decimal.rv core/text/decimal_shortest.rv core/parquet/parquet_number.rv
+PARQUET_NUMBER_SOURCES := core/text/decimal.rv core/text/decimal_shortest.rv core/parquet/parquet_number.rv
 build/parquet_number.rs: $(PARQUET_NUMBER_SOURCES) build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync --inline $(PARQUET_NUMBER_SOURCES))
 
@@ -137,12 +137,12 @@ build/local_page.rs: core/http/local_page.rv build/rustv0 $(GENERATOR_RULES)
 build/zip_writer.rs: $(ZIP_SOURCES) build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync $(ZIP_SOURCES))
 
-LIBRARY_ARCHIVE_SOURCES := $(ZIP_SOURCES) core/hash/digest_blocks.rv core/sha256.rv core/hash/sha256_api.rv \
+LIBRARY_ARCHIVE_SOURCES := $(ZIP_SOURCES) core/hash/digest_blocks.rv core/hash/sha256.rv core/hash/sha256_api.rv \
     core/compression/library_archive.rv
 build/library_archive.rs: $(LIBRARY_ARCHIVE_SOURCES) build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync $(LIBRARY_ARCHIVE_SOURCES))
 
-COMPRESSION_SOURCES := core/checksum.rv core/deflate.rv core/inflate.rv core/compression/gzip_write.rv \
+COMPRESSION_SOURCES := core/compression/checksum.rv core/compression/deflate.rv core/compression/inflate.rv core/compression/gzip_write.rv \
     core/compression/gzip_read.rv
 build/compression.rs: $(COMPRESSION_SOURCES) build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync --slices $(COMPRESSION_SOURCES))
@@ -153,17 +153,17 @@ ZSTD_SOURCES := core/compression/zstd_tables.rv core/compression/zstd_write.rv c
 build/zstandard.rs: $(ZSTD_SOURCES) build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync --slices $(ZSTD_SOURCES))
 
-build/snappy.rs: core/snappy.rv build/rustv0 $(GENERATOR_RULES)
+build/snappy.rs: core/compression/snappy.rv build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync --slices $<)
 
-build/checksum.rs: core/checksum.rv build/rustv0 $(GENERATOR_RULES)
+build/checksum.rs: core/compression/checksum.rv build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync --slices $<)
 
-HASH_SOURCES := core/hash.rv core/blake3.rv core/hash/blake3_compress.rv core/hash/blake3_files.rv core/hash/hash_files.rv
+HASH_SOURCES := core/hash/hash.rv core/hash/blake3.rv core/hash/blake3_compress.rv core/hash/blake3_files.rv core/hash/hash_files.rv
 build/hash.rs: $(HASH_SOURCES) build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync --inline $(HASH_SOURCES))
 
-COLOR_SOURCES := core/color.rv core/color/color_spaces.rv core/color/color_gradient.rv core/color/color_distance.rv \
+COLOR_SOURCES := core/color/color.rv core/color/color_spaces.rv core/color/color_gradient.rv core/color/color_distance.rv \
     core/color/color_names.rv core/color/color_terminal.rv core/color/color_parse.rv core/color/color_format.rv \
     core/random/random_draw.rv core/color/color_palette.rv
 build/color.rs: $(COLOR_SOURCES) build/rustv0 $(GENERATOR_RULES)
@@ -186,7 +186,7 @@ build/url_scope.rs: $(URL_SOURCES) core/url/url_idna.bin core/url/url_mappings.b
 build/tls_io.rs: core/net/tls_io.rv build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync --inline core/net/tls_io.rv)
 
-WEBSOCKET_SOURCES := core/hash/digest_blocks.rv core/sha1.rv core/net/websocket_upgrade.rv \
+WEBSOCKET_SOURCES := core/hash/digest_blocks.rv core/hash/sha1.rv core/net/websocket_upgrade.rv \
     core/net/websocket_frame.rv
 build/websocket.rs: $(WEBSOCKET_SOURCES) build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync $(WEBSOCKET_SOURCES))
@@ -210,14 +210,14 @@ build/io_write.rs: core/io/io_write.rv build/rustv0 $(GENERATOR_RULES)
 build/io_frame.rs: core/io/io_frame.rv build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync --use-runtime crate::native_core::rustv $<)
 
-build/error.rs: core/error.rv build/rustv0 $(GENERATOR_RULES)
+build/error.rs: core/error/error.rv build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync --use-runtime crate::error $<)
 
 JSON_SCAN_SOURCES := core/bytes/utf8_decode.rv core/json/json_string.rv core/json/json_path.rv \
-    core/json/json_scan.rv core/json/json_raw.rv core/json/json_pages.rv core/json/json_stream.rv core/storage.rv \
-    core/runtime/storage_list.rv core/json/json_value.rv core/decimal.rv core/json/json_numbers.rv \
+    core/json/json_scan.rv core/json/json_raw.rv core/json/json_pages.rv core/json/json_stream.rv core/storage/storage.rv \
+    core/runtime/storage_list.rv core/json/json_value.rv core/text/decimal.rv core/json/json_numbers.rv \
     core/json/json_parse.rv core/json/json_typed.rv core/json/json_access.rv core/json/json_compact.rv \
-    core/ui/desktop_messages.rv core/runtime/vault_json.rv core/runtime/service_json.rv
+    core/desktop/desktop_messages.rv core/runtime/vault_json.rv core/runtime/service_json.rv
 build/json_scan.rs: $(JSON_SCAN_SOURCES) build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync --use-runtime crate::unicode::shared::rustv $(JSON_SCAN_SOURCES))
 
@@ -229,12 +229,12 @@ REGEX_TEMPLATE_SOURCES := core/bytes/byte_search.rv core/bytes/utf8_decode.rv co
 build/regex_template.rs: $(REGEX_TEMPLATE_SOURCES) core/regex/unicode_regex.bin build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync --inline $(REGEX_TEMPLATE_SOURCES))
 
-CSV_SOURCES := core/csv.rv core/csv/csv_columns.rv core/bytes/byte_integer.rv core/csv/csv_cursor.rv core/decimal.rv \
+CSV_SOURCES := core/csv/csv.rv core/csv/csv_columns.rv core/bytes/byte_integer.rv core/csv/csv_cursor.rv core/text/decimal.rv \
     core/text/decimal_shortest.rv core/csv/csv_float.rv core/csv/csv_input.rv core/csv/csv_output.rv
 build/csv.rs: $(CSV_SOURCES) build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync --inline $(CSV_SOURCES))
 
-RASTER_SOURCES := core/raster.rv core/raster/raster_resize.rv core/raster/raster_format.rv core/raster/raster_qoi.rv \
+RASTER_SOURCES := core/raster/raster.rv core/raster/raster_resize.rv core/raster/raster_format.rv core/raster/raster_qoi.rv \
     core/raster/raster_png.rv core/raster/raster_png_write.rv core/raster/raster_farbfeld.rv \
     core/raster/raster_tga.rv core/raster/raster_pnm.rv core/raster/raster_dds.rv core/raster/raster_hdr.rv \
     core/raster/raster_ico.rv core/raster/raster_gif.rv core/raster/raster_palette.rv \
@@ -255,8 +255,8 @@ RASTER_SOURCES := core/raster.rv core/raster/raster_resize.rv core/raster/raster
     core/raster/avif/raster_avif_boxes.rv core/raster/avif/raster_av1_headers.rv \
     core/raster/avif/raster_av1_stream.rv core/raster/avif/raster_av1_tiles.rv \
     core/raster/avif/raster_av1_transform.rv core/raster/avif/raster_av1_coefficients.rv \
-    core/raster/avif/raster_av1_range.rv core/raster/avif/raster_av1_tables.rv core/inflate.rv core/deflate.rv \
-    core/checksum.rv core/compression/gzip_read.rv core/raster/svg/raster_svg.rv \
+    core/raster/avif/raster_av1_range.rv core/raster/avif/raster_av1_tables.rv core/compression/inflate.rv core/compression/deflate.rv \
+    core/compression/checksum.rv core/compression/gzip_read.rv core/raster/svg/raster_svg.rv \
     core/raster/svg/raster_svg_colors.rv core/raster/svg/raster_svg_css.rv core/raster/svg/raster_svg_curve.rv \
     core/raster/svg/raster_svg_dashes.rv core/raster/svg/raster_svg_draw.rv core/raster/svg/raster_svg_edges.rv \
     core/raster/svg/raster_svg_filter.rv core/raster/svg/raster_svg_filter_blend.rv \
@@ -272,14 +272,14 @@ RASTER_SOURCES := core/raster.rv core/raster/raster_resize.rv core/raster/raster
 build/raster.rs: $(RASTER_SOURCES) build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync --inline $(RASTER_SOURCES))
 
-QR_SOURCES := core/qr.rv core/qr/qr_data.rv core/qr/qr_ecc.rv core/qr/qr_grid.rv core/qr/qr_repair.rv \
+QR_SOURCES := core/qr/qr.rv core/qr/qr_data.rv core/qr/qr_ecc.rv core/qr/qr_grid.rv core/qr/qr_repair.rv \
     core/qr/qr_decode.rv core/qr/qr_threshold.rv core/qr/qr_finder.rv core/qr/qr_groups.rv core/qr/qr_project.rv \
     core/qr/qr_scan.rv
 build/qr.rs: $(QR_SOURCES) build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync --inline $(QR_SOURCES))
 
 # The full SDK builds audio in a separate crate.
-build/audio.rs: core/audio.rv core/audio/audio_device.rv build/rustv0 $(GENERATOR_RULES)
+build/audio.rs: core/audio/audio.rv core/audio/audio_device.rv build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync $(filter %.rv,$^))
 
 # Export one private runtime for synchronous standard library modules.
@@ -290,7 +290,7 @@ GIT_TREE := core/git/git_tree.rv core/git/git_transport.rv core/git/git_update.r
 build/git_tree.rs: $(GIT_TREE) build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync --use-runtime crate::native_core::rustv $(GIT_TREE))
 
-LFS_CHECKOUT := core/git/lfs_checkout.rv
+LFS_CHECKOUT := core/lfs/lfs_checkout.rv
 build/lfs_checkout.rs: $(LFS_CHECKOUT) build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync --use-runtime crate::native_core::rustv $(LFS_CHECKOUT))
 
@@ -302,24 +302,24 @@ TEST_CHECKS := core/test/test_assertions.rv core/test/test_fixtures.rv core/test
 build/test_checks.rs: $(TEST_CHECKS) build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync --use-runtime crate::native_core::rustv $(TEST_CHECKS))
 
-build/document.rs: core/runtime/document.rv build/rustv0 $(GENERATOR_RULES)
+build/document.rs: core/document/document.rv build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync --use-runtime crate::native_core::rustv $<)
 
-build/desktop.rs: core/ui/desktop.rv build/rustv0 $(GENERATOR_RULES)
+build/desktop.rs: core/desktop/desktop.rv build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync --use-runtime crate::native_core::rustv $<)
 
-PROCESS_SOURCES := core/runtime/process_io.rv core/process.rv
+PROCESS_SOURCES := core/runtime/process_io.rv core/process/process.rv
 build/process.rs: $(PROCESS_SOURCES) build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync --use-runtime crate::native_core::rustv $(PROCESS_SOURCES))
 
-SERVICE_SOURCES := core/runtime/service_policy.rv core/service.rv
+SERVICE_SOURCES := core/runtime/service_policy.rv core/service/service.rv
 build/service.rs: $(SERVICE_SOURCES) build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync --use-runtime crate::native_core::rustv $(SERVICE_SOURCES))
 
 build/native_core.rs: core/native/native_core.rv build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync --export-runtime $<)
 
-STATS_COLUMNS := core/stats/stats_columns.rv core/stats/table_summary.rv core/decimal.rv core/bytes/byte_integer.rv \
+STATS_COLUMNS := core/stats/stats_columns.rv core/stats/table_summary.rv core/text/decimal.rv core/bytes/byte_integer.rv \
     core/stats/stats_fields.rv
 build/stats_columns.rs: $(STATS_COLUMNS) build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync --use-runtime crate::native_core::rustv $(STATS_COLUMNS))
@@ -333,7 +333,7 @@ $(NATIVE_CORE): build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync --use-runtime crate::native_core::rustv $(filter %.rv,$^))
 
 # Shared SDL kernels and public API.
-SDL_KERNELS := $(sort $(wildcard stdlib/sdl/src/*.rv)) core/mesh.rv core/ink.rv core/stamp.rv
+SDL_KERNELS := $(sort $(wildcard stdlib/sdl/src/*.rv)) core/sdl/mesh.rv core/sdl/ink.rv core/sdl/stamp.rv
 SDL_SUPPORT := stdlib/sdl.lock $(wildcard stdlib/sdl/LICENSE*.txt) tools/rustv_sdl.py tools/game_sources.py
 build/sdl_slices.rs: $(SDL_KERNELS) $(SDL_SUPPORT) build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync --slices $(SDL_KERNELS),python3 tools/rustv_sdl.py)
@@ -378,7 +378,7 @@ $(SDK_ARTIFACTS) &: $(SDK_INPUTS) $(CORE_MODULES) $(SDK_SUPPORT)
 	touch -c -r "$$started" $(SDK_ARTIFACTS)
 
 # Compiler support for Lantern and the SDK build identity.
-build/lantern.rs: core/lantern.rv $(sort $(wildcard core/lantern/lantern_*.rv)) core/lantern/texture_pixel.rv \
+build/lantern.rs: core/lantern/lantern.rv $(sort $(wildcard core/lantern/lantern_*.rv)) core/lantern/texture_pixel.rv \
     build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-module $(filter %.rv,$^),,\
 	    (echo 'use rustv_std::prelude::*;'; cat "$$work/$(@F)") > "$$work/header"; mv "$$work/header" "$$work/$(@F)")

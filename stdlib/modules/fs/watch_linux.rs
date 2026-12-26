@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Linux descriptor ownership and blocking I/O for core/inotify.rv.
+//! Linux descriptor ownership and blocking I/O for core/fs/inotify.rv.
 use super::{Change, Events};
 use rustix::fs::inotify::{self, CreateFlags};
 use std::{

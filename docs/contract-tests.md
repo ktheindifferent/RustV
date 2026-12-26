@@ -132,7 +132,7 @@ Use the arrows or choose a range to see more. **Clear** restores the
 first page of every group. Select a function or helper to see the
 suites that exercise it and copy a command to run them. Some files
 have several entries under **Shared across targets**. For example,
-`glob.paths` opens tests that use the SDK, and `core/glob.rv/paths`
+`glob.paths` opens tests that use the SDK, and `core/glob/glob.rv/paths`
 opens the copy tested with a scripted cursor. Each name shows its own
 tests and recorded inputs.
 **Copy full check** copies the command for the displayed run, including its
@@ -2448,7 +2448,7 @@ pointer. They also check the last legal screen column and reject a
 window that would wrap past it.
 
 Run the `lantern` area to check the RustV module built from
-`core/lantern.rv`, `core/lantern/lantern_*.rv` and `core/lantern/texture_pixel.rv`. The
+`core/lantern/lantern.rv`, `core/lantern/lantern_*.rv` and `core/lantern/texture_pixel.rv`. The
 [movement tests](../tests/contracts/lantern/movement.rv) compare a
 reflected path with the distance traveled across a row of rooms.
 The [terrain tests](../tests/contracts/lantern/terrain.rv) check both

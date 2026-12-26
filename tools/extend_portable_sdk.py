@@ -128,8 +128,8 @@ def extend(pack, compiler, identity, packages, driver, work):
             # the installed host driver and share the source across targets.
             calendar = work / "file_time.rs"
             if not calendar.exists():
-                subprocess.run([driver, "emit-sync", ROOT / "core/calendar.rv",
-                                ROOT / "core/utc.rv", "-o", calendar], check=True)
+                subprocess.run([driver, "emit-sync", ROOT / "core/time/calendar.rv",
+                                ROOT / "core/time/utc.rv", "-o", calendar], check=True)
             env["RUSTV_CORE_DIR"] = str(work)
         if name == "gzip":
             codec = work / "compression.rs"

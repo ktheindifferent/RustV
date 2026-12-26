@@ -15,6 +15,9 @@ const documented = new Set(), playable = new Set();
 let examples = 0, outputs = 0;
 
 assert.equal(calls.size, manual.api.length);
+assert.equal(calls.get("bytes.find").summary,
+    "Return the zero-based offset of the first occurrence of the entire needle.");
+assert.match(calls.get("bytes.split_once").summary, /after the first separator\.$/);
 assert.deepEqual(Object.values(manual.apiGroups).flat().sort(), Object.keys(manual.apiGuides).sort());
 
 const renamed = [

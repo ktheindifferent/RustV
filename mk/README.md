@@ -13,7 +13,7 @@ Run Make from the repository root. The [Makefile](../Makefile) sets the default 
 | [check/bootstrap.mk](check/bootstrap.mk) | Stage comparisons, compiler integration checks and the bootstrap report |
 | [check/contracts.mk](check/contracts.mk) | RustV contracts and Test Lab |
 | [check/standard.mk](check/standard.mk) | Standard library integration checks |
-| [check/suites.mk](check/suites.mk) | Language, system, example, interop and port checks |
+| [check/suites.mk](check/suites.mk) | Directory guides, language, system, example, interop and port checks |
 | [gitbox.mk](gitbox.mk) | Gitbox, MCP and reference comparisons |
 | [linux.mk](linux.mk) | Linux archives and full SDK tests |
 | [lantern.mk](lantern.mk) | Lantern native and web compilers, tests and SDK archives |

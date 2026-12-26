@@ -57,7 +57,7 @@ def verify(kit, target, components, sources):
         index = extra / "site/index.html"
         index.parent.mkdir(parents=True)
         compiler = kit / ("rustv.exe" if os.name == "nt" else "rustv")
-        subprocess.run([compiler, "doc", "--private", ROOT / "core/graph.rv", "-o", index],
+        subprocess.run([compiler, "doc", "--private", ROOT / "core/graph/graph.rv", "-o", index],
                        cwd=work, check=True, timeout=180)
         assert "directed" in index.read_text(encoding="utf-8")
         (extra / "hello.rv").write_text('fn main() { print("Hello, RustV!"); }\n', encoding="utf-8")

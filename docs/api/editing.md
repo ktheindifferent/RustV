@@ -1,6 +1,6 @@
 # Edit a line of text
 
-Import `use std editing;` to handle a single-line field in a game, terminal or editor. The [implementation](../../core/editing.rv) uses Unicode scalar positions. The first position is zero. A selection includes the text between its endpoints. Either endpoint can be on the left.
+Import `use std editing;` to handle a single-line field in a game, terminal or editor. The [implementation](../../core/editing/editing.rv) uses Unicode scalar positions. The first position is zero. A selection includes the text between its endpoints. Either endpoint can be on the left.
 
 ## Replace a selection
 

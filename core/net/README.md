@@ -1,0 +1,29 @@
+# net
+
+Connect with TCP, UDP and WebSockets. Import with `use std net;`.
+
+[API guide](../../docs/api/net.md) · [module index](../../docs/api/README.md)
+
+| Task | Start with |
+| --- | --- |
+| Send a byte over TCP | `net.resolve`, `net.tcp_listen`, `net.tcp_connect` |
+| Exchange datagrams | `net.udp_bind`, `net.udp_send`, `net.udp_receive` |
+| Exchange WebSocket messages | `net.ws_connect`, `net.ws_accept`, `net.ws_text` |
+| Exchange complete messages | `net.tcp_send_frame`, `net.tcp_receive_frame`, `net.tcp_read_exact` |
+| Recognize a socket failure | `net.tcp_connect_detailed`, `net.tcp_read_detailed` |
+
+## Source files
+
+[`net.rv`](net.rv) [`net_lifetime.rv`](net_lifetime.rv) [`net_socket.rv`](net_socket.rv) [`tls_io.rv`](tls_io.rv) [`websocket_frame.rv`](websocket_frame.rv) [View all sources](.)
+
+The [SDK adapter](../../stdlib/modules/net.rs) links the implementation to the native runtime.
+
+## Tests
+
+[`stdlib.net`](../../tests/contracts/stdlib/net.rv) · [`stdlib.websocket`](../../tests/contracts/stdlib/websocket.rv)
+
+Run from the repository root after building stage 2.
+
+```sh
+python3 tools/contracts.py stdlib.net stdlib.websocket --stage 2
+```

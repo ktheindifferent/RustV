@@ -3,7 +3,7 @@
 Import `use std geo;` for calculations with latitude and longitude in degrees.
 A view uses a linear scale on both axes. A tile uses Web Mercator and the XYZ
 convention. These functions run without a map service or a display. The
-[implementation](../../core/geo.rv) is written in RustV.
+[implementation](../../core/geo/geo.rv) is written in RustV.
 
 ## Measure a great-circle distance
 

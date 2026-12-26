@@ -59,7 +59,11 @@ def measure(commit, jobs, directory):
     for name, stage in [("csv", "library_edit"), ("binary", "embedded_edit")]:
         generated = directory / f"build/{name}.rs"
         original = digest(generated)
-        with (directory / f"core/{name}.rv").open("a", encoding="utf-8") as source:
+        # A reference revision may have an older source layout.
+        matches = list((directory / "core").rglob(f"{name}.rv"))
+        if len(matches) != 1:
+            raise RuntimeError(f"expected one source for {name}, found {matches}")
+        with matches[0].open("a", encoding="utf-8") as source:
             source.write("\nfn _sdk_build_probe(int n) -> int { n + 1 }\n")
         build(stage)
         if original == digest(generated):

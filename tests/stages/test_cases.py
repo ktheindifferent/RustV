@@ -34,7 +34,7 @@ fn test_z() -> bool { true }
     baseline = None
     for i, driver in enumerate(STAGES):
         module = work / f"test{i}.rs"
-        subprocess.run([driver, "emit-module", ROOT / "core/test.rv", "-o", module],
+        subprocess.run([driver, "emit-module", ROOT / "core/test/test.rv", "-o", module],
                        timeout=60, check=True)
         good = suite(driver, ROOT / "tests/programs/runtime/test_cases.rv")
         assert "3 passed, 0 failed" in good, good

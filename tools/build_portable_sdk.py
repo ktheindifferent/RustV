@@ -55,7 +55,7 @@ def build_drivers(sdk, target, host, version, *, headless=False):
         env["RUSTV_" + name.upper() + "_RS"] = str(output)
 
     translate("scanner", sorted((ROOT / "compiler").glob("*.rv")), "emit-sync", "--inline")
-    calendar = [ROOT / "core/calendar.rv", ROOT / "core/utc.rv"]
+    calendar = [ROOT / "core/time/calendar.rv", ROOT / "core/time/utc.rv"]
     translate("file_time", calendar, "emit-sync")
     for name in ("file_identity", "tree_walk"):
         translate(name, [core_source(name)], "emit-sync")
@@ -65,15 +65,15 @@ def build_drivers(sdk, target, host, version, *, headless=False):
         if name == "cli":
             sources.extend(sorted((ROOT / "core/cli").glob("cli_*.rv")))
         if name == "cuid":
-            sources.extend([ROOT / "core/ids/cuid_state.rv", ROOT / "core/sha3.rv"])
+            sources.extend([ROOT / "core/ids/cuid_state.rv", ROOT / "core/hash/sha3.rv"])
         if name == "url":
             sources.append(ROOT / "core/url/url_address.rv")
         if name == "uuid_native":
-            sources.extend([ROOT / "core/uuid.rv", ROOT / "core/ids/uuid_clock.rv"])
+            sources.extend([ROOT / "core/uuid/uuid.rv", ROOT / "core/ids/uuid_clock.rv"])
         if name == "json":
             sources.extend(core_source(part) for part in ("record_values", "json_encode"))
         if name == "toml":
-            sources.append(ROOT / "core/calendar.rv")
+            sources.append(ROOT / "core/time/calendar.rv")
             sources.extend(ROOT / f"core/toml/toml_{part}.rv" for part in ("scalars", "input", "document", "edit", "tables"))
             sources.extend(core_source(part) for part in ("record_values", "toml_value", "toml_codec"))
         if name == "tracing":
@@ -112,15 +112,15 @@ def build_drivers(sdk, target, host, version, *, headless=False):
             sources.append(ROOT / "core/ui/ui_overlay.rv")
             sources.append(ROOT / "core/ui/ui_canvas.rv")
         if name == "initrd":
-            sources.append(ROOT / "core/cpio.rv")
+            sources.append(ROOT / "core/initrd/cpio.rv")
         if name == "sensors":
             sources.append(ROOT / "core/arduino/sensors_trace.rv")
         if name == "physics":
             sources.append(ROOT / "core/physics/physics_contacts.rv")
             sources.append(ROOT / "core/physics/physics_solver.rv")
         if name == "http_stream":
-            sources.append(ROOT / "core/calendar.rv")
-            sources.append(ROOT / "core/utc.rv")
+            sources.append(ROOT / "core/time/calendar.rv")
+            sources.append(ROOT / "core/time/utc.rv")
             sources.append(ROOT / "core/http/http_date.rv")
             sources.append(ROOT / "core/http/http_content.rv")
             sources.append(ROOT / "core/http/http_response.rv")
@@ -147,7 +147,7 @@ def build_drivers(sdk, target, host, version, *, headless=False):
         if name == "mysql":
             sources.append(core_source("mysql_rows"))
         if name == "music":
-            sources.append(ROOT / "core/notes.rv")
+            sources.append(ROOT / "core/music/notes.rv")
         translate(name, sources, "emit-module")
     unicode_sources = [ROOT / "core/bytes/utf8_decode.rv"]
     unicode_sources += [ROOT / f"core/unicode/unicode_{part}.rv" for part in
@@ -157,7 +157,7 @@ def build_drivers(sdk, target, host, version, *, headless=False):
     translate("io_read", [ROOT / "core/io/io_read.rv"], "emit-sync", "--use-runtime", "crate::io::read")
     translate("io_write", [ROOT / "core/io/io_write.rv"], "emit-sync", "--use-runtime", "crate::io::publish")
     translate("io_frame", [ROOT / "core/io/io_frame.rv"], "emit-sync", "--use-runtime", "crate::native_core::rustv")
-    translate("error", [ROOT / "core/error.rv"], "emit-sync", "--use-runtime", "crate::error")
+    translate("error", [ROOT / "core/error/error.rv"], "emit-sync", "--use-runtime", "crate::error")
     urls = ("unicode_properties", "url_address", "url_parts", "url_number", "url_punycode",
             "url_idna", "url_host", "url_path", "url_value", "url_transport", "url_scope")
     translate("url_scope", [core_source(name) for name in urls], "emit-sync", "--use-runtime",
@@ -183,10 +183,10 @@ def build_drivers(sdk, target, host, version, *, headless=False):
                               ("calendar", "http_link", "http_request", "http_date", "http_retry")], "emit-sync")
     colors = ("color", "color_spaces", "color_gradient", "color_distance", "color_names", "color_terminal", "color_parse", "color_format", "random_draw", "color_palette")
     translate("color", [core_source(name) for name in colors], "emit-sync")
-    translate("seeded", [ROOT / "core/random/random_draw.rv", ROOT / "core/seeded.rv"], "emit-sync")
+    translate("seeded", [ROOT / "core/random/random_draw.rv", ROOT / "core/random/seeded.rv"], "emit-sync")
     translate("bytes", [core_source(name)
                         for name in ("bytes", "byte_search", "byte_runs", "byte_segments", "utf8_decode", "utf8_text", "utf8_convert")], "emit-sync")
-    translate("checksum", [ROOT / "core/checksum.rv"], "emit-sync", "--slices")
+    translate("checksum", [ROOT / "core/compression/checksum.rv"], "emit-sync", "--slices")
     translate("task_state", [ROOT / "core/runtime/task_state.rv", ROOT / "core/runtime/task_schedule.rv"], "emit-sync", "--inline")
     translate("hash", [core_source(name) for name in ("hash", "blake3", "blake3_compress", "blake3_files", "hash_files")],
               "emit-sync", "--inline")
@@ -202,18 +202,18 @@ def build_drivers(sdk, target, host, version, *, headless=False):
     translate("compression", sdk_packages.COMPRESSION_SOURCES, "emit-sync", "--slices")
     zstd = ("tables", "write", "bits", "literals", "read", "checksum", "frame", "pages")
     translate("zstandard", [ROOT / f"core/compression/zstd_{name}.rv" for name in zstd], "emit-sync", "--slices")
-    translate("snappy", [ROOT / "core/snappy.rv"], "emit-sync", "--slices")
+    translate("snappy", [ROOT / "core/compression/snappy.rv"], "emit-sync", "--slices")
     translate("native_core", [ROOT / "core/native/native_core.rv"], "emit-sync", "--export-runtime")
     translate("test_checks", [ROOT / "core/test/test_assertions.rv", ROOT / "core/test/test_fixtures.rv",
                               ROOT / "core/test/test_schedule.rv"], "emit-sync",
               "--use-runtime", "crate::native_core::rustv")
-    translate("document", [ROOT / "core/runtime/document.rv"], "emit-sync",
+    translate("document", [ROOT / "core/document/document.rv"], "emit-sync",
               "--use-runtime", "crate::native_core::rustv")
-    translate("desktop", [ROOT / "core/ui/desktop.rv"], "emit-sync",
+    translate("desktop", [ROOT / "core/desktop/desktop.rv"], "emit-sync",
               "--use-runtime", "crate::native_core::rustv")
-    translate("process", [ROOT / "core/runtime/process_io.rv", ROOT / "core/process.rv"], "emit-sync",
+    translate("process", [ROOT / "core/runtime/process_io.rv", ROOT / "core/process/process.rv"], "emit-sync",
               "--use-runtime", "crate::native_core::rustv")
-    translate("service", [ROOT / "core/runtime/service_policy.rv", ROOT / "core/service.rv"], "emit-sync",
+    translate("service", [ROOT / "core/runtime/service_policy.rv", ROOT / "core/service/service.rv"], "emit-sync",
               "--use-runtime", "crate::native_core::rustv")
     stats = ("stats_columns", "table_summary", "decimal", "byte_integer", "stats_fields")
     translate("stats_columns", [core_source(name) for name in stats], "emit-sync",
@@ -261,7 +261,7 @@ def generate_graphics(generated, translate):
     translate("qr", [core_source(name) for name in qr], "emit-sync", "--inline")
     rustv_sdl.verify()
     kernels = sorted((rustv_sdl.PORT / "src").glob("*.rv"))
-    kernels.extend(ROOT / "core" / name for name in ("mesh.rv", "ink.rv", "stamp.rv"))
+    kernels.extend(core_source(name) for name in ("mesh", "ink", "stamp"))
     api = [ROOT / "core/sdl" / f"sdl_{name}.rv" for name in (
         "time", "controls", "stream", "audio", "audio_stream", "audio_frames",
         "draw", "index", "pixels", "image", "blit")]

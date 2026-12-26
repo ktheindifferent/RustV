@@ -21,7 +21,7 @@ packs still discard the setup tools. Check both layouts with
 
 ## Native child processes
 
-`core/process.rv` selects the shell, keeps native paths intact and
+`core/process/process.rv` selects the shell, keeps native paths intact and
 handles bounded and separate output. `core/runtime/process_io.rv` selects stdin,
 stdout and stderr for merged diagnostics and two-way pipes. It also decides
 line framing, truncation, log rotation and exit handling. Keep blocking I/O on

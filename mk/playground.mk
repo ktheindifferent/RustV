@@ -26,7 +26,7 @@ WEB_SDK_SOURCES += stdlib/modules/random/seeded.rs build/random.rs build/seeded.
 build/light_pass.rs: core/lantern/light_pass.rv build/rustv0 $(GENERATOR_RULES) mk/playground.mk
 	$(call emit_source,build/rustv0 emit-sync --slices $<)
 
-build/sound.rs: core/sound.rv core/notes.rv build/rustv0 $(GENERATOR_RULES) mk/playground.mk
+build/sound.rs: core/audio/sound.rv core/music/notes.rv build/rustv0 $(GENERATOR_RULES) mk/playground.mk
 	$(call emit_source,build/rustv0 emit-sync --slices $(filter %.rv,$^))
 
 LANTERN_API := $(sort $(wildcard native/lantern/*.rv))

@@ -17,7 +17,7 @@ from sdk_component import dependency, distribute
 def generate(kit):
     for name, inputs, mode in (
         ("lantern_api", sorted((ROOT / "native/lantern").glob("*.rv")), ["emit-module"]),
-        ("sound", [ROOT / "core/sound.rv", ROOT / "core/notes.rv"], ["emit-sync", "--slices"]),
+        ("sound", [ROOT / "core/audio/sound.rv", ROOT / "core/music/notes.rv"], ["emit-sync", "--slices"]),
         ("light_pass", [ROOT / "core/lantern/light_pass.rv"], ["emit-sync", "--slices"]),
     ):
         subprocess.run([kit / ("rustv0" + SUFFIX), *mode, *inputs, "-o", BUILD / f"{name}.rs"],

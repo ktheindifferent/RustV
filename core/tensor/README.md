@@ -1,0 +1,35 @@
+# tensor
+
+Compute with tensors. Import with `use std tensor;`.
+
+[API guide](../../docs/api/tensor.md) · [module index](../../docs/api/README.md)
+
+| Task | Start with |
+| --- | --- |
+| Arrange a batch | `tensor.from_rows`, `tensor.shape`, `tensor.rank` |
+| Look up embeddings | `tensor.create`, `tensor.gather`, `tensor.slice` |
+| Apply a calibration | `tensor.filled`, `tensor.broadcast`, `tensor.add` |
+| Classify a batch | `tensor.matmul`, `tensor.layer_norm`, `tensor.softmax` |
+| Use class IDs | `tensor.indices`, `tensor.embedding`, `tensor.sparse_cross_entropy` |
+| Rank and sample classes | `tensor.top_k`, `tensor.sample` |
+| Attend to previous tokens | `tensor.attention` |
+| Filter an image | `tensor.conv2d`, `tensor.max_pool2d` |
+| Reconstruct an image | `tensor.conv2d_with`, `tensor.conv_transpose2d` |
+| Move channels into pixels | `tensor.avg_pool2d`, `tensor.pixel_shuffle`, `tensor.pixel_unshuffle` |
+| Store weights in four or eight bits | `tensor.quantize`, `tensor.quantized_shape`, `tensor.quantized_bits` |
+
+## Source files
+
+[`tensor.rv`](tensor.rv) [`autodiff_ops.rv`](autodiff_ops.rv) [`autodiff_recurrent.rv`](autodiff_recurrent.rv) [`tensor_quantized.rv`](tensor_quantized.rv) [`tensor_spatial.rv`](tensor_spatial.rv)
+
+The [SDK adapter](../../stdlib/modules/tensor.rs) links the implementation to the native runtime.
+
+## Tests
+
+[`stdlib.tensor`](../../tests/contracts/stdlib/tensor.rv) · [`stdlib.tensor_quantized`](../../tests/contracts/stdlib/tensor_quantized.rv) · [`stdlib.quantized`](../../tests/contracts/stdlib/quantized.rv)
+
+Run from the repository root after building stage 2.
+
+```sh
+python3 tools/contracts.py stdlib.tensor stdlib.tensor_quantized stdlib.quantized --stage 2
+```

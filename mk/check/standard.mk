@@ -230,9 +230,9 @@ check-standard: compiler build/rustv0 build/rustv2 build/sdl_slices.rs
 	python3 tests/stages/uuid_values.py
 	build/rustv1 build core/ids/uuid_clock.rv tests/programs/text/uuid_clock.rv -o build/test-uuid-clock
 	timeout 20 build/test-uuid-clock
-	build/rustv1 build core/ids.rv tests/programs/text/ulid_step.rv -o build/test-ulid
+	build/rustv1 build core/ids/ids.rv tests/programs/text/ulid_step.rv -o build/test-ulid
 	timeout 20 build/test-ulid
-	build/rustv1 build core/ids.rv tests/programs/text/nanoid.rv -o build/test-nanoid
+	build/rustv1 build core/ids/ids.rv tests/programs/text/nanoid.rv -o build/test-nanoid
 	timeout 20 build/test-nanoid
 	build/rustv0 build tests/programs/text/identifiers.rv -o build/test-ids-seed
 	timeout 20 build/test-ids-seed

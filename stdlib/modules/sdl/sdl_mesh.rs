@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Transfer checked vertex and pixel data to core/mesh.rv. The native and
+//! Transfer checked vertex and pixel data to core/sdl/mesh.rv. The native and
 //! WebAssembly hosts use the same topology, coverage and compositing rules.
 use super::policy::{
     self as port,

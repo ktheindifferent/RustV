@@ -4,7 +4,7 @@ See [RustV projects](../docs/toolchain.md#rustv-projects) for user-facing syntax
 
 ## Project settings and assistant tools
 
-[`bootstrap/project_tools.rs`](../bootstrap/project_tools.rs) resolves a project once and stages only embedded [RustV tools](../tools/project/README.md). Keep the launcher independent of package code. The Unix launcher owns the terminal restoration guard. The line editor also works without raw mode. [`core/dotenv.rv`](../core/dotenv.rv) is the common document parser. The editor stages a private replacement against the observed file stamp and checks Git before publishing. Cooperating writers lock the directory. External writers can still race a filesystem check.
+[`bootstrap/project_tools.rs`](../bootstrap/project_tools.rs) resolves a project once and stages only embedded [RustV tools](../tools/project/README.md). Keep the launcher independent of package code. The Unix launcher owns the terminal restoration guard. The line editor also works without raw mode. [`core/dotenv/dotenv.rv`](../core/dotenv/dotenv.rv) is the common document parser. The editor stages a private replacement against the observed file stamp and checks Git before publishing. Cooperating writers lock the directory. External writers can still race a filesystem check.
 
 A new Lantern project includes `.gitignore` alongside `main.rv` and `RustV.toml`. Keep its dotenv exclusions intact when exporting to WebAssembly. Check all three starter files before and after export with `python3 tests/sdk/web_target.py`.
 

@@ -11,7 +11,7 @@
 
 ## Command definitions
 
-`core/cli.rv` supplies the 42 argument and command builders. The public
+`core/cli/cli.rv` supplies the 42 argument and command builders. The public
 `cli.Argument` and `cli.Command` types keep all fields private. Represent
 recursive children with a list so old and derived definitions can share
 storage. `core/cli/cli_validation.rv` checks the finished definition at the
@@ -20,7 +20,7 @@ It checks names before relations and each child before its next sibling.
 Run `python3 tests/sdk/sdk_cli.py` and `python3 tests/sdk/docs.py` to compare
 diagnostics across consumers in `tests/programs/runtime/cli_builders.rv`.
 
-`cli.Matches` in `core/cli.rv` is an opaque RustV record. Its typed lists
+`cli.Matches` in `core/cli/cli.rv` is an opaque RustV record. Its typed lists
 retain source order and native paths. Track explicit presence separately
 from defaults. The child list contains at most one canonical name and its
 matches. `core/cli/cli_parse.rv` defers validation of detached values until
@@ -64,7 +64,7 @@ and `tools/build_portable_sdk.py`. The browser dispatch is in
 
 ## Usage patterns
 
-`core/docopt.rv` compiles each usage line to groups in child-first order.
+`core/docopt/docopt.rv` compiles each usage line to groups in child-first order.
 Expand `[options]` with the repetition rules known at that line. Later
 lines can change a key's result shape. Keep the alternatives independent
 when determining which keys can occur twice. Bare operands follow the
@@ -80,7 +80,7 @@ native and WebAssembly SDKs. Run `python3 tests/stages/data.py` and
 
 ## Identifier and QR dependencies
 
-Public `std ids` functions live in `core/ids.rv` with helpers in `core/ids/`. The [adapter](../stdlib/modules/ids.rs) supplies process and thread state and the OS machine name. RustV code still calls clock, task and random services. Preserve the `result<text>` signature for `ids.cuid1` and the permissive shape checks for saved data. See [the migration notes](migration.md) and run `python3 tests/stages/cuid.py` and `build/rustv1 run tests/programs/text/identifiers.rv` after changes.
+Public `std ids` functions live in `core/ids/ids.rv` with helpers in `core/ids/`. The [adapter](../stdlib/modules/ids.rs) supplies process and thread state and the OS machine name. RustV code still calls clock, task and random services. Preserve the `result<text>` signature for `ids.cuid1` and the permissive shape checks for saved data. See [the migration notes](migration.md) and run `python3 tests/stages/cuid.py` and `build/rustv1 run tests/programs/text/identifiers.rv` after changes.
 
 `core/qr/qr_data.rv` segments numbers, alphanumeric text, Shift JIS pairs
 and arbitrary bytes. Recompute merge costs at the version 10 and 27
@@ -115,13 +115,13 @@ erased message.
 
 ## Integer arithmetic
 
-The `integer` bound and its host traits in `bootstrap/scalar.rs` cover all eight integer types. Shifts reduce the count modulo `T::WIDTH`. Preserve unsigned bit patterns at the source width for base formatting and use signed mathematical values for checked conversions. `core/math.rv` adds the high bits with a carry from the low bit. Its low product splits off one bit before multiplying so every signed intermediate fits. The overflow check divides the wrapped product by a nonzero multiplier, handling the signed minimum divided by -1 separately. Keep the low product independent so wrapping arithmetic avoids that division. Run `python3 tests/stages/integer_math.py` to compare both signs at each width, both floating-point precisions and `no_std` slices.
+The `integer` bound and its host traits in `bootstrap/scalar.rs` cover all eight integer types. Shifts reduce the count modulo `T::WIDTH`. Preserve unsigned bit patterns at the source width for base formatting and use signed mathematical values for checked conversions. `core/math/math.rv` adds the high bits with a carry from the low bit. Its low product splits off one bit before multiplying so every signed intermediate fits. The overflow check divides the wrapped product by a nonzero multiplier, handling the signed minimum divided by -1 separately. Keep the low product independent so wrapping arithmetic avoids that division. Run `python3 tests/stages/integer_math.py` to compare both signs at each width, both floating-point precisions and `no_std` slices.
 
 Run `python3 tests/stages/widths.py` for all six narrow widths, C type spellings, constants, checked conversions, rotations and signed arithmetic. Use `python3 tests/stages/integer_math.py` for three-stage equality, every 8-bit pair, boundary cases at 16 and 32 bits, 4,096 pairs on each 64-bit type against a wide-integer reference, shifts up to the largest `int`, and freestanding code. Use `python3 tests/interop/native_library.py` for C99 and C++17 and `tests/sdk/language_programs.py` for native and compiled WebAssembly.
 
 ## Text algorithms
 
-`core/text.rv` and `core/bytes/byte_search.rv` share the substring matcher
+`core/text/text.rv` and `core/bytes/byte_search.rv` share the substring matcher
 with byte buffers. A byte match on a nonempty UTF-8 needle is necessarily
 aligned. Empty needles select the first or last caret. Pass readers to
 the synchronous matcher so closures borrow the input. Walk two byte
@@ -157,13 +157,13 @@ run `python3 tests/compiler/synchronous.py` to test standalone imports.
 `stdlib/modules/types/text_types.rs` defines the shared `text.View` representation.
 `core/text/text_storage.rv` owns builder edits and view offsets. `stdlib/modules/text/text_storage.rs` provides allocation, byte loads and copy-on-write primitives. Forward the capacity query in tail position so a temporary clone does not force a copy. `tests/stages/text_storage.py` checks the allocation through 120 appends. Only make a subview after checking both UTF-8 boundaries relative to the current view. Keep the entire backing buffer alive while any view references it. Unique builders update in place. Preserve snapshots by copying on a later edit. Inline the exact same storage implementation in `bootstrap/synchronous.rs`.
 
-`core/unicode.rv` converts typed UTF-16 units and rejects positions inside scalars and surrogate pairs. `core/unicode/unicode_views.rv` returns grapheme and word subviews. The SDK reexports the embedded view type so it can move whole vectors at the boundary.
+`core/unicode/unicode.rv` converts typed UTF-16 units and rejects positions inside scalars and surrogate pairs. `core/unicode/unicode_views.rv` returns grapheme and word subviews. The SDK reexports the embedded view type so it can move whole vectors at the boundary.
 In `core/text/text_views.rv`, reuse the prepared byte matcher for every field
 and trim from both ends at scalar boundaries. Join views by reserving
 the total size before appending. Keep the builder unique after the
 reservation so its first append can reuse the allocation. Run `python3 tests/stages/text_storage.py` to check shared addresses through an embedded host, snapshot behavior, overflow and Python UTF-16 comparisons. The Unicode module targets native and compiled web. The text module also supports embedded code.
 
-Synchronous hosts can import the five UTF-16 conversions from `core/unicode.rv`. Keep the allowlist in `bootstrap/parser.rs` aligned with that source. A regular program importing `unicode` still needs the native executor for segmentation, normalization and width tables. `tests/stages/synchronous_utf16.py` checks emitted code and diagnostics without those dependencies.
+Synchronous hosts can import the five UTF-16 conversions from `core/unicode/unicode.rv`. Keep the allowlist in `bootstrap/parser.rs` aligned with that source. A regular program importing `unicode` still needs the native executor for segmentation, normalization and width tables. `tests/stages/synchronous_utf16.py` checks emitted code and diagnostics without those dependencies.
 
 ## UTF-8 byte reads
 
@@ -171,7 +171,7 @@ Synchronous hosts can import the five UTF-16 conversions from `core/unicode.rv`.
 
 ## Ordered sequence callbacks
 
-`core/seq.rv` defines 56 operations. Keep generic parameters in declaration
+`core/seq/seq.rv` defines 56 operations. Keep generic parameters in declaration
 order for explicit calls and stored references. `seq.merge_by` computes every
 left key before any right key and takes the left item first on ties.
 `seq.group_by` takes a group out of the map during an append to keep the list
@@ -203,7 +203,7 @@ request buffer because nested SDK calls can overwrite it. Run
 
 ## Binary records
 
-`core/binary.rv` uses absolute byte offsets and an exclusive end. A section shares the input buffer. Check a requested length against the available size before adding it to the offset, including for manually constructed readers. Unsigned LEB128 accepts only the shortest encoding. The tenth byte may only contribute bit 63. Signed values use ZigZag, including the minimum `i64`.
+`core/binary/binary.rv` uses absolute byte offsets and an exclusive end. A section shares the input buffer. Check a requested length against the available size before adding it to the offset, including for manually constructed readers. Unsigned LEB128 accepts only the shortest encoding. The tenth byte may only contribute bit 63. Signed values use ZigZag, including the minimum `i64`.
 
 `Layout<T>` owns both conversion functions. Check the declared byte count on read and write. `Decoder<T>` uses width zero for framed bytes and positive widths for typed records. Keep prefix state across chunks and only join fragments at the end of a record. Each `feed` resets `items` but preserves the first failure. Check restored counts in `_pending_valid` before using them. An incomplete length can exceed the limit before its final byte determines the error. Validate fragment lengths in `_parts_valid` only when joining, to keep one-byte feeds linear. Translate loader errors to the stream's absolute offset. Run `python3 tests/stages/binary_layouts.py` for mixed-endian records, split points, malformed prefixes, fixed-width layouts and arbitrary signed widths.
 
@@ -211,13 +211,13 @@ Run `python3 tests/stages/binary.py` for fixed widths in both byte orders, indep
 
 ## Intervals and selections
 
-`core/ranges.rv` uses unsigned half-open spans. Set operations discard empty spans and merge touching neighbors. Coverage counts duplicates and scheduling keeps actual requests. The sparse index holds normalized spans with prefix offsets. `stdlib/modules/types/ranges_types.rs` supplies host definitions for native and synchronous imports.
+`core/ranges/ranges.rv` uses unsigned half-open spans. Set operations discard empty spans and merge touching neighbors. Coverage counts duplicates and scheduling keeps actual requests. The sparse index holds normalized spans with prefix offsets. `stdlib/modules/types/ranges_types.rs` supplies host definitions for native and synchronous imports.
 
 Run `python3 tests/stages/ranges.py` for boundary cases, native and synchronous examples, all 4,096 pairs of six-position sets and a maximum schedule oracle over 512 request lists.
 
 ## Optional and fallible values
 
-`core/option.rv` and `core/result.rv` define all 60 functions. The native
+`core/option/option.rv` and `core/result/result.rv` define all 60 functions. The native
 wrappers, `bootstrap/synchronous.rs` and the browser worker use the same
 sources. `playground/runtime.js` keeps the declaring program with a
 callback. In the result module, `ok` and `err` construct values while
@@ -235,15 +235,15 @@ and `node tests/browser/generic_bounds.cjs` for stored functions and callback se
 
 The detailed APIs in `stdlib/modules/{lib,net}.rs` and `stdlib/modules/io/{io_stream,io_writer}.rs` attach the operation to an immutable root that owns the original `std::io::Error`. Keep the legacy conversions at the boundary via `Error::plain`. An OS number can be absent and is never the portable key. `python3 tests/stages/detailed_errors.py` checks system failures, timeouts and EOF. For a reserved loopback port check the underlying refusal code. Some hosts silently drop these packets. Accept RustV's deadline only after the full wait and an independent native connection timeout to that same port. Its lint fixture exercises the expression slots collected by `bootstrap/parser.rs` and resolved after solving in `bootstrap/inference.rs` only for `rustv lint`. Do not infer discarded results from function names.
 
-`core/error.rv` builds, walks and formats immutable layers. `stdlib/modules/error_host.rs` unlinks unique layers on drop. Only `stdlib/modules/error_io.rs` in the native SDK retains the original OS error. Use a zero-sized `NativeCause` for synchronous and WebAssembly programs. The native and WebAssembly adapters in `stdlib/modules/error.rs` reuse the synchronous formatter for `Display` and expose the async ABI. `emit-sync --use-runtime crate::error` imports the shared prelude through that module so its `use std error` resolves to the same handle. Build `core/runtime/error_context.rv` as an async module for native callbacks and include its source alongside `core/error.rv` in `bootstrap/synchronous.rs`. Attach metadata by copying the outer layer only. Traverse, format and drop long chains iteratively. The compiler supplies the hidden location for `error.here` and `error.trace`, so `tools/docs_api.py` publishes their source signatures. Use `python3 tests/stages/structured_errors.py` for aliases, nested sites, Unicode, shared causes, 20,000 contexts and the exact reference output.
+`core/error/error.rv` builds, walks and formats immutable layers. `stdlib/modules/error_host.rs` unlinks unique layers on drop. Only `stdlib/modules/error_io.rs` in the native SDK retains the original OS error. Use a zero-sized `NativeCause` for synchronous and WebAssembly programs. The native and WebAssembly adapters in `stdlib/modules/error.rs` reuse the synchronous formatter for `Display` and expose the async ABI. `emit-sync --use-runtime crate::error` imports the shared prelude through that module so its `use std error` resolves to the same handle. Build `core/runtime/error_context.rv` as an async module for native callbacks and include its source alongside `core/error/error.rv` in `bootstrap/synchronous.rs`. Attach metadata by copying the outer layer only. Traverse, format and drop long chains iteratively. The compiler supplies the hidden location for `error.here` and `error.trace`, so `tools/docs_api.py` publishes their source signatures. Use `python3 tests/stages/structured_errors.py` for aliases, nested sites, Unicode, shared causes, 20,000 contexts and the exact reference output.
 
 Native API topics can follow the RustV block with a `text` fence. Confirm that output with `tests/stages/library_reference.py` in a focused test. Both HTML manuals label it as program output. Verify nested generic calls and links with `node tests/browser/docs_api.cjs` and the script-free output with `python3 tests/sdk/docs_read.py`.
 
 ## Sample statistics
 
-`core/stats.rv` implements finite sample operations and `core/stats/stats_series.rv` computes running population summaries and medians. `stdlib/modules/stats/stats_series.rs` shares list snapshots with the synchronous code. `stats_types.rs` supplies the fused multiply-add to recover the division remainder in a compensated mean. The column worker uses the same median on its private values. Both run on native, synchronous and compiled WebAssembly targets. `core/stats/stats_columns.rv` owns table selections, batch validation, repeated-handle merges, frequency counts, modes and ranking. Keep `Rows` bound to the native CSV rows to avoid copying the outer list. Check the widest requested column against the shortest input row before taking the lock. Each merge first snapshots the source and releases its lock. A ranking holds an immutable count map while the table can accept more rows. A limited result keeps only the best requested keys. Run `python3 tools/contracts.py stdlib.stats --measure-stdlib` and `python3 tests/stages/data.py`.
+`core/stats/stats.rv` implements finite sample operations and `core/stats/stats_series.rv` computes running population summaries and medians. `stdlib/modules/stats/stats_series.rs` shares list snapshots with the synchronous code. `stats_types.rs` supplies the fused multiply-add to recover the division remainder in a compensated mean. The column worker uses the same median on its private values. Both run on native, synchronous and compiled WebAssembly targets. `core/stats/stats_columns.rv` owns table selections, batch validation, repeated-handle merges, frequency counts, modes and ranking. Keep `Rows` bound to the native CSV rows to avoid copying the outer list. Check the widest requested column against the shortest input row before taking the lock. Each merge first snapshots the source and releases its lock. A ranking holds an immutable count map while the table can accept more rows. A limited result keeps only the best requested keys. Run `python3 tools/contracts.py stdlib.stats --measure-stdlib` and `python3 tests/stages/data.py`.
 
-In `core/stats.rv`, `_totals` uses base 2³² digits for each sign and
+In `core/stats/stats.rv`, `_totals` uses base 2³² digits for each sign and
 the weight sum. Finite samples have at most 2,098 bits in units of
 2⁻¹⁰⁷⁴. Doubling the numerator supplies the final rounding bit.
 `_divide_sample` divides by an ordinary window length one digit at a
@@ -267,7 +267,7 @@ Run `python3 tests/stages/stats_windows.py` for 5,352 windows compared with Pyth
 
 ## Complex arithmetic and integration
 
-`core/numeric.rv` uses double precision throughout. Normalize a complex divisor before squaring, use a scaled principal square root and recover the smaller real quadratic root from the product. Polynomial coefficients start at degree zero. The empty list denotes zero. Adaptive Simpson quadrature splits an absolute error budget, reuses parent samples and caps the number of callback evaluations. The error estimate assumes a smooth integrand.
+`core/numeric/numeric.rv` uses double precision throughout. Normalize a complex divisor before squaring, use a scaled principal square root and recover the smaller real quadratic root from the product. Polynomial coefficients start at degree zero. The empty list denotes zero. Adaptive Simpson quadrature splits an absolute error budget, reuses parent samples and caps the number of callback evaluations. The error estimate assumes a smooth integrand.
 
 For `quadratic`, split the squared scale across both coefficients using their biased exponents. This keeps the product finite when one coefficient is subnormal and the other is near the largest double. Near cancellation, recover the errors in both products before classifying the roots. `tests/programs/math/quadratic_cases.rv` exchanges bit patterns with `tests/stages/numeric.py` so the reference can use an exact rational discriminant. `tests/programs/math/numeric.rv` also exercises these boundaries on native and compiled WebAssembly targets.
 
@@ -275,7 +275,7 @@ Keep the `mut fn` marker on RustV library callbacks in `tools/docs_api.py` and t
 
 ## Linear algebra
 
-`core/matrix.rv` uses row-major `f64`, compensated dot products and partial row pivoting. LU reports a zero pivot as `ok(none())`. Least squares applies Givens rotations to the design matrix and target together. Check dimensions before indexing raw records. Embedded modules also need `seq` for allocation and row grouping.
+`core/matrix/matrix.rv` uses row-major `f64`, compensated dot products and partial row pivoting. LU reports a zero pivot as `ok(none())`. Least squares applies Givens rotations to the design matrix and target together. Check dimensions before indexing raw records. Embedded modules also need `seq` for allocation and row grouping.
 
 Run `python3 tests/stages/matrix.py` to compare all 512 binary matrices of order three with exact arithmetic and 64 scaled line fits with rational coefficients. It also checks the reference examples, imported record types, malformed shapes and embedded output. `tests/sdk/lantern_component.py` runs the compiled web fixture.
 
@@ -331,23 +331,23 @@ Run `python3 tests/stages/unicode.py` for grapheme boundaries, display width, re
 
 ## Algorithms
 
-`core/algorithms.rv` implements key-based binary searches, Knuth–Morris–Pratt matches, stable radix passes on positions, three-way selection with a sorting fallback and checked combinatorial counts. Reduce each denominator before multiplying in `choose`. Generators use `iter.unfold` to retain only the current state. Distinguish input positions unless generating unique permutations. Empty selections and a product of zero pools yield one empty list.
+`core/algorithms/algorithms.rv` implements key-based binary searches, Knuth–Morris–Pratt matches, stable radix passes on positions, three-way selection with a sorting fallback and checked combinatorial counts. Reduce each denominator before multiplying in `choose`. Generators use `iter.unfold` to retain only the current state. Distinguish input positions unless generating unique permutations. Empty selections and a product of zero pools yield one empty list.
 
 Run `python3 tests/stages/algorithms.py` for Python bisect, sorting, rank, count and itertools comparisons, key evaluation order and short prefixes from large inputs. `tests/stages/module_targets.py` checks the embedded dependency on the iterator module.
 
 ## Lazy iterators
 
-The fallible transformations in `core/iter.rv` return streams of results. Emit the first error once with an empty tail. `try_collect` and `try_for_each` stop at the first error. `split_at` returns a prefix and an unconsumed tail. Keep lazy callback aliases separate from the borrowed terminal callback slots in `bootstrap/operations.rs`. Run `python3 tests/stages/iter_pipelines.py` for pull counts, empty and long inputs, seven reference programs and 1,980 comparisons. The native and compiled WebAssembly fixture is registered in `tests/sdk/language_programs.py`.
+The fallible transformations in `core/iter/iter.rv` return streams of results. Emit the first error once with an empty tail. `try_collect` and `try_for_each` stop at the first error. `split_at` returns a prefix and an unconsumed tail. Keep lazy callback aliases separate from the borrowed terminal callback slots in `bootstrap/operations.rs`. Run `python3 tests/stages/iter_pipelines.py` for pull counts, empty and long inputs, seven reference programs and 1,980 comparisons. The native and compiled WebAssembly fixture is registered in `tests/sdk/language_programs.py`.
 
-`core/iter.rv` implements lazy sources and transformations with stored function values. The item and tail travel together. Do not prefetch past a loop exit. Each traversal starts at the original snapshot and can repeat effects. `fold` and `try_fold` borrow their callbacks. The other callbacks can outlive a call.
+`core/iter/iter.rv` implements lazy sources and transformations with stored function values. The item and tail travel together. Do not prefetch past a loop exit. Each traversal starts at the original snapshot and can repeat effects. `fold` and `try_fold` borrow their callbacks. The other callbacks can outlive a call.
 
 When `std iter` is imported, `bootstrap/parser.rs` emits loops over `Advance` from `stdlib/modules/types/iter_types.rs`. Both the ordinary iterator adapter and the lazy cursor preserve labelled exits through `try`. Keep native, synchronous and compiled WebAssembly forms in step. Run `python3 tests/stages/iter.py` for observable pull counts, references, ordinary collections and independent slice comparisons. `tests/sdk/lantern_component.py` runs the same fixture in WebAssembly.
 
 ## Bounded collections
 
-Keep native, synchronous and compiled web collection extensions after `// @compiled-only` in `core/collections.rv`. The manual lists the entire file but includes only its shared prefix in the example runner. The interpreter lacks compound bitwise stores and process-local hashing. Verify both sets with `make docs`, `python3 tests/sdk/docs_read.py` and `node tests/browser/docs_api.cjs`.
+Keep native, synchronous and compiled web collection extensions after `// @compiled-only` in `core/collections/collections.rv`. The manual lists the entire file but includes only its shared prefix in the example runner. The interpreter lacks compound bitwise stores and process-local hashing. Verify both sets with `make docs`, `python3 tests/sdk/docs_read.py` and `node tests/browser/docs_api.cjs`.
 
-`core/collections.rv` grows a ring only while new slots are needed. Head is the oldest element. Clear a popped slot to release the old value. Capacity zero returns any pushed item as displaced. Bitsets number the least significant bit of word zero first. Mask padding on complement so count and iteration remain valid. Keep `stdlib/modules/types/collections_types.rs` and the synchronous imports in step. `python3 tests/stages/rings.py` checks wraparound, snapshots, 64-bit boundaries and the manual examples against independent models.
+`core/collections/collections.rv` grows a ring only while new slots are needed. Head is the oldest element. Clear a popped slot to release the old value. Capacity zero returns any pushed item as displaced. Bitsets number the least significant bit of word zero first. Mask padding on complement so count and iteration remain valid. Keep `stdlib/modules/types/collections_types.rs` and the synchronous imports in step. `python3 tests/stages/rings.py` checks wraparound, snapshots, 64-bit boundaries and the manual examples against independent models.
 
 ## Ordered collections and graphs
 
@@ -355,21 +355,21 @@ The optional fourth column in `bootstrap/library_types.api` records comparison s
 
 The manual derives collection exports from the RustV implementation. Keep the output blocks in `docs/api/collections.md` in sync with the three native stack and multimap examples in `tests/stages/ordered_collections.py`. `tests/stages/library_reference.py` accepts either runnable or native RustV fences and checks any documented output against the native expectation.
 
-`core/collections.rv` defines stacks and ordered multimaps. `core/graph.rv` uses ordered maps and sets with iterative traversal. Raw adjacency maps can omit destinations. Keep the RustV constructor aliases in `stdlib/modules/types/*_types.rs`, generated signatures in `bootstrap/standard.api` and generators in `mk/library.mk`, `bootstrap/synchronous.rs` and `tools/build_portable_sdk.py` in step. Register every new guide in `docs/api.md` and `tools/docs_guides.py`.
+`core/collections/collections.rv` defines stacks and ordered multimaps. `core/graph/graph.rv` uses ordered maps and sets with iterative traversal. Raw adjacency maps can omit destinations. Keep the RustV constructor aliases in `stdlib/modules/types/*_types.rs`, generated signatures in `bootstrap/standard.api` and generators in `mk/library.mk`, `bootstrap/synchronous.rs` and `tools/build_portable_sdk.py` in step. Register every new guide in `docs/api.md` and `tools/docs_guides.py`.
 
 Run `python3 tests/stages/ordered_collections.py` for 400 generated operations and `python3 tests/stages/graph.py` for independent results on all 512 directed three-node graphs. `python3 tests/stages/graph_analysis.py` enumerates all simple paths, cycles and two-colorings on those graphs, then checks a 4,097-node chain. Each suite runs its native manual examples.
 
-In `core/graph.rv`, `reachable` includes zero steps. Transitive `closure` requires positive length, so self-edges denote cycles. DAG reduction searches only from branched vertices, avoiding quadratic storage on chains. Keep traversal iterative and preserve key order for ties. `tests/sdk/lantern_component.py` checks the installed WebAssembly runtime.
+In `core/graph/graph.rv`, `reachable` includes zero steps. Transitive `closure` requires positive length, so self-edges denote cycles. DAG reduction searches only from branched vertices, avoiding quadratic storage on chains. Keep traversal iterative and preserve key order for ties. `tests/sdk/lantern_component.py` checks the installed WebAssembly runtime.
 
 ## Streaming file operations
 
-`core/io.rv` runs native line, JSON Lines and chunk folds. Count lines from one and byte offsets from zero at the current cursor. Stop on an error before requesting another value. Reuse `io_stream.rs::bounded_line` for `fs.lines` and direct reads. A retained reader discards an oversized record through its delimiter to allow recovery. A producer that ends on error can stop immediately.
+`core/io/io.rv` runs native line, JSON Lines and chunk folds. Count lines from one and byte offsets from zero at the current cursor. Stop on an error before requesting another value. Reuse `io_stream.rs::bounded_line` for `fs.lines` and direct reads. A retained reader discards an oversized record through its delimiter to allow recovery. A producer that ends on error can stop immediately.
 
 `stdlib/modules/io/io_handle.rs` separates owners from weak scoped copies. The lifetime token prevents starting more operations during cleanup. Only the owner can close or publish. Keep locks on workers, outside callbacks. See `tests/stages/io_scopes.py` for escaped handles, cancellation from Rust, copy boundaries and the native reference programs. Also run `tests/library/streams.py` and `tests/library/file_streams.py`. File APIs remain native.
 
 ## GNU tar output
 
-`core/archive.rv` emits GNU headers with zero owner IDs and timestamps.
+`core/archive/archive.rv` emits GNU headers with zero owner IDs and timestamps.
 Keep the long-name and long-link records in that order. Their payloads
 include one NUL and use the original path spelling with native separators
 converted to slashes. The short name has a UTF-8-safe fallback. The
@@ -382,7 +382,7 @@ Python tar reader. The full SDK supplies this module.
 
 ## XML events
 
-`core/xml.rv` reads UTF-8 fragments and files with one tokenizer. It
+`core/xml/xml.rv` reads UTF-8 fragments and files with one tokenizer. It
 accepts open tags at EOF and checks closing names in stack order. A bad
 reference leaves the next tag or reference available. Quote and delimiter
 state survives input boundaries. Never expand entity declarations or
@@ -394,8 +394,8 @@ delimiters, malformed input and deep nesting, including installed drivers.
 
 ## Typed CSV
 
-Both SDK builders compile the synchronous codec from `core/csv.rv`,
-`core/csv/csv_columns.rv`, `core/bytes/byte_integer.rv`, `core/csv/csv_cursor.rv`, `core/decimal.rv`, `core/text/decimal_shortest.rv`,
+Both SDK builders compile the synchronous codec from `core/csv/csv.rv`,
+`core/csv/csv_columns.rv`, `core/bytes/byte_integer.rv`, `core/csv/csv_cursor.rv`, `core/text/decimal.rv`, `core/text/decimal_shortest.rv`,
 `core/csv/csv_float.rv`, `core/csv/csv_input.rv` and `core/csv/csv_output.rv`.
 It runs inside workers without an async runtime.
 `stdlib/modules/csv/csv_format.rs` adapts lists and native workers.
@@ -478,7 +478,7 @@ for calls whose codecs borrow callbacks. Test with
 `core/bytes/byte_integer.rv` checks signed and unsigned field ranges, with an
 optional hexadecimal prefix only for typed CSV. Statistics accepts decimal
 integers, then tries the finite binary64 reader.
-`core/decimal.rv` reads bytes from a callback for JSON, CSV, statistics and text.
+`core/text/decimal.rv` reads bytes from a callback for JSON, CSV, statistics and text.
 `_decimal` tracks up to 19 significant digits in a word. It validates
 the entire exponent even for zero and keeps the last nonzero position.
 Only a longer coefficient or an uncertain rounding decision needs a
@@ -534,7 +534,7 @@ Run `python3 tests/stages/schema_migration.py` and compare `tests/programs/stora
 `core/json/json_path.rv` handles JSON Pointer syntax for typed reads and edits.
 Decode escapes left to right so `~01` becomes the literal key `~1`.
 The root is empty and `/` addresses an empty key. All readers, including
-borrowed `json.pointer` calls, reject malformed escapes and padded indices. `core/json.rv` uses `json.real`
+borrowed `json.pointer` calls, reject malformed escapes and padded indices. `core/json/json.rv` uses `json.real`
 for the borrowed numeric view and `text.fixed` for up to 20 places.
 Run `python3 tools/contracts.py stdlib.json --stage 2 --cases 2048`
 for generated pointer round trips, malformed escapes and numeric limits.
@@ -644,7 +644,7 @@ Run `python3 tests/stages/json_stream.py` after `make compiler build/rustv2`. `t
 
 ## Scalar math
 
-`core/math.rv` implements scalar algorithms without a heap, including
+`core/math/math.rv` implements scalar algorithms without a heap, including
 binary16 and bfloat16, IEEE ordering, classification, signed floor
 multiples and integer roots. `mul_high` computes the upper word of a
 64-by-64 product. `mul_div` rejects a zero divisor or a high word at
@@ -746,7 +746,7 @@ for imported methods. Use
 ## Embedded byte buffers
 
 [The synchronous backend](../bootstrap/synchronous.rs) compiles
-[`core/bytes.rv`](../core/bytes.rv), `core/bytes/byte_runs.rv`,
+[`core/bytes/bytes.rv`](../core/bytes/bytes.rv), `core/bytes/byte_runs.rv`,
 `core/bytes/byte_segments.rv` and the shared `core/bytes/utf8_decode.rv` when a
 program or library imports `bytes`. `stdlib/modules/bytes/byte_storage.rs`
 supplies buffer allocation, bulk copies, length and panic boundaries.
@@ -937,7 +937,7 @@ executes it when the target matches the host.
 
 ## Generated tests
 
-`core/test.rv` implements row checks, property trials and reduction for `std test`. Trial `i` always receives `random.int_at(seed, i)`. The first failing reduction wins and the candidate budget prevents cycles. Use returned errors for reporting or reduction. Panics still end a runner process. Check the generated module in `mk/library.mk` and `tools/build_portable_sdk.py`, and the callback arities in `bootstrap/operations.rs`. Run `python3 tests/stages/test_cases.py` to compare all three stages, failure messages and the native reference programs.
+`core/test/test.rv` implements row checks, property trials and reduction for `std test`. Trial `i` always receives `random.int_at(seed, i)`. The first failing reduction wins and the candidate budget prevents cycles. Use returned errors for reporting or reduction. Panics still end a runner process. Check the generated module in `mk/library.mk` and `tools/build_portable_sdk.py`, and the callback arities in `bootstrap/operations.rs`. Run `python3 tests/stages/test_cases.py` to compare all three stages, failure messages and the native reference programs.
 
 `core/test/test_assertions.rv` checks equality by reference and only requests
 scalar diagnostics after a mismatch. `stdlib/modules/test.rs` raises the
@@ -977,16 +977,16 @@ check whenever the package is installed.
 
 ## gzip
 
-`core/deflate.rv` uses bounded match chains over the last 32 KiB. Level
+`core/compression/deflate.rv` uses bounded match chains over the last 32 KiB. Level
 zero writes stored blocks. Other levels vary the search depth and fall
 back to stored blocks if fixed codes would expand the data further.
-`core/inflate.rv` accepts stored, fixed and dynamic blocks. The two trees
+`core/compression/inflate.rv` accepts stored, fixed and dynamic blocks. The two trees
 share a scratch buffer with the code lengths. The reader validates a
 distance against the current member before expanding an overlapping copy.
-`core/compression/gzip_read.rv` and `core/compression/gzip_write.rv` use `core/checksum.rv`
+`core/compression/gzip_read.rv` and `core/compression/gzip_write.rv` use `core/compression/checksum.rv`
 for the header and payload checksums. The reader bounds each filename
 and comment at 65,535 bytes before NUL. Keep the status codes in
-`core/inflate.rv` and the diagnostics in `stdlib/compression.rs` in
+`core/compression/inflate.rv` and the diagnostics in `stdlib/compression.rs` in
 sync. `tests/programs/formats/compression.rs` checks every prefix of an optional header
 and distinguishes short input from overlong fields. The SVGZ path in
 `core/raster/svg/raster_svg.rv` deliberately reads only the first member,
@@ -1007,7 +1007,7 @@ Also check the older kit as described in [architecture](architecture.md).
 before compression. A set compares the exact bytes. The output budget
 covers local records, compressed bytes, the directory and end records.
 The host adapts each buffer to the borrowed-slice kernels in
-`core/checksum.rv` and `core/deflate.rv`. `core/compression/zip_layout.rv` is shared
+`core/compression/checksum.rv` and `core/compression/deflate.rv`. `core/compression/zip_layout.rv` is shared
 with application bundles. Keep creator system 3, the fixed date and Unix
 permissions on every host. ZIP64 offsets appear only in directory records.
 
@@ -1037,17 +1037,17 @@ streaming descriptors, ZIP64 fields and invalid archives.
 
 ## Collections
 
-In `core/collections.rv` update the owned deque fields directly. Copying one side to a local before a write can force a full list copy. Split an empty end's opposite stack before reversing it, trim a history in bulk and rotate by moving one suffix. Use `python3 tests/stages/queue_storage.py` to count application-level clones with a synchronous host and check every split of deques up to length 24 against vectors. A saved queue must still be independent.
+In `core/collections/collections.rv` update the owned deque fields directly. Copying one side to a local before a write can force a full list copy. Split an empty end's opposite stack before reversing it, trim a history in bulk and rotate by moving one suffix. Use `python3 tests/stages/queue_storage.py` to count application-level clones with a synchronous host and check every split of deques up to length 24 against vectors. A saved queue must still be independent.
 
-The map operations in `core/collections.rv` use RustV comprehensions, typed callbacks and local propagation. `bootstrap/operations.rs` registers every public constructor and function in this module. Calls with callbacks keep boxed futures so a callback can recurse. Keep the list in sync with the RustV declarations. The browser executes the same code through the helper library. `python3 tests/stages/queue_values.py` checks all stages, synchronous hosts, reference dictionaries and API output. Run `node tests/browser/map_operations.cjs` for callback scope and failure cases. `tests/compiler/value_calls.py` checks the lowering of callback and value-only calls.
+The map operations in `core/collections/collections.rv` use RustV comprehensions, typed callbacks and local propagation. `bootstrap/operations.rs` registers every public constructor and function in this module. Calls with callbacks keep boxed futures so a callback can recurse. Keep the list in sync with the RustV declarations. The browser executes the same code through the helper library. `python3 tests/stages/queue_values.py` checks all stages, synchronous hosts, reference dictionaries and API output. Run `node tests/browser/map_operations.cjs` for callback scope and failure cases. `tests/compiler/value_calls.py` checks the lowering of callback and value-only calls.
 
-`core/collections.rv` also defines `entries`, `from_entries` and `try_from_entries`. Key order follows the map's total ordering. The checked constructor reports the index of the first duplicate. `stdlib/modules/seq.rs` and `playground/seq.js` implement the list operations (`zip`, `zip_exact`, `unzip` and `enumerate`). The API index converts native tuple types in `tools/docs_api.py`. Verify nested tuple keys, unequal lengths, empty lists and snapshot isolation with `python3 tests/stages/queue_values.py` and `node tests/browser/tuples.cjs` after `make compiler build/rustv2 docs`.
+`core/collections/collections.rv` also defines `entries`, `from_entries` and `try_from_entries`. Key order follows the map's total ordering. The checked constructor reports the index of the first duplicate. `stdlib/modules/seq.rs` and `playground/seq.js` implement the list operations (`zip`, `zip_exact`, `unzip` and `enumerate`). The API index converts native tuple types in `tools/docs_api.py`. Verify nested tuple keys, unequal lengths, empty lists and snapshot isolation with `python3 tests/stages/queue_values.py` and `node tests/browser/tuples.cjs` after `make compiler build/rustv2 docs`.
 
-`core/collections.rv` implements deques and priority queues for native, synchronous and browser programs. The front stack is reversed. Rebalance when a requested end is empty. Priority groups use an ordered map with one deque per priority so ties stay in arrival order. Run `python3 tests/stages/queue_values.py` to compare with Python's deque and stable sort and compile a synchronous Rust host. Keep the map key operations in `bootstrap/maps.rs` and `playground/standard.js` in sync.
+`core/collections/collections.rv` implements deques and priority queues for native, synchronous and browser programs. The front stack is reversed. Rebalance when a requested end is empty. Priority groups use an ordered map with one deque per priority so ties stay in arrival order. Run `python3 tests/stages/queue_values.py` to compare with Python's deque and stable sort and compile a synchronous Rust host. Keep the map key operations in `bootstrap/maps.rs` and `playground/standard.js` in sync.
 
 The playground parses a bundled library with its own prefix in `playground/worker.js`. Type annotations keep this prefix when a generic record crosses into an application. The same-named records in `tests/programs/collections/collections.rv` exercise the distinction.
 
-`collections.remember` and `rotate` also run in synchronous hosts. `seq.partition` and `zip_longest` take callbacks registered in `bootstrap/operations.rs` and implemented in `core/seq.rv`. Keep `text.iter_trimmed_lines` lazy and reusable in `text_segments.rs` and `playground/segments.js`. Test `tests/programs/collections/sequence_tools.rv` with `python3 tests/stages/queue_values.py` and `tests/browser/docs_worker.cjs`.
+`collections.remember` and `rotate` also run in synchronous hosts. `seq.partition` and `zip_longest` take callbacks registered in `bootstrap/operations.rs` and implemented in `core/seq/seq.rv`. Keep `text.iter_trimmed_lines` lazy and reusable in `text_segments.rs` and `playground/segments.js`. Test `tests/programs/collections/sequence_tools.rv` with `python3 tests/stages/queue_values.py` and `tests/browser/docs_worker.cjs`.
 
 ## Typed JSON
 
@@ -1055,7 +1055,7 @@ Native and compiled web builds share [json.rs](../stdlib/modules/json.rs) and th
 
 ## Saves and desktop integration
 
-`core/storage.rv` owns the ordered slot maps, name and size limits, high score comparison, schema checks and save serialization. It builds with the JSON scanner so both native and browser hosts use the same escapes and exact payload spans. `stdlib/modules/storage.rs` supplies the worker, session mutex, file lock, environment and atomic file publication. On native systems a per-namespace lock covers reading, comparing a score and atomically publishing the result. Use an absolute `RUSTV_STORAGE_DIR` in tests. Frame captures, recordings, replays and the editor have temporary storage. A standalone page reads just its own snapshot and publishes changes after successful frames. The worker and compiled game share the same validator. Avoid silently replacing damaged data or a newer save from another tab.
+`core/storage/storage.rv` owns the ordered slot maps, name and size limits, high score comparison, schema checks and save serialization. It builds with the JSON scanner so both native and browser hosts use the same escapes and exact payload spans. `stdlib/modules/storage.rs` supplies the worker, session mutex, file lock, environment and atomic file publication. On native systems a per-namespace lock covers reading, comparing a score and atomically publishing the result. Use an absolute `RUSTV_STORAGE_DIR` in tests. Frame captures, recordings, replays and the editor have temporary storage. A standalone page reads just its own snapshot and publishes changes after successful frames. The worker and compiled game share the same validator. Avoid silently replacing damaged data or a newer save from another tab.
 
 Run `python3 tools/contracts.py stdlib.storage` for randomized transactions in a fresh temporary directory. Run `python3 tests/stages/storage.py` for compact file bytes, multiple processes and the three native stages. `tests/browser/game_storage.cjs` exercises the two workers. `tests/browser/storage_player.cjs` checks both export modes in actual browsers as part of `python3 tests/sdk/web_target.py build/lantern-local --browser --compare-playground`.
 
@@ -1075,13 +1075,13 @@ Only `full` includes `vault.rs` and its `protect` helper. Keep the vault
 function and its cryptography imports under the same feature flag. In
 `io_writer.rs` only Unix syncs the destination directory after publishing.
 
-`core/system.rv` enforces the clipboard and notification input limits before `stdlib/modules/system.rs` starts a helper. `core/ui/desktop_messages.rv` runs with the synchronous JSON scanner for Windows notifications, Linux markup escaping and the SDK display protocol. Compare decoded values for display readiness to accept insignificant spaces and escaped names. `python3 tools/contracts.py stdlib.system --measure-stdlib` checks rejected requests and message formatting without accessing a desktop. `python3 tests/stages/desktop_actions.py` passes invalid input before invoking a desktop helper and tests Linux calls with a temporary PATH. Keep automated tests isolated from the user's clipboard and notifications.
+`core/system/system.rv` enforces the clipboard and notification input limits before `stdlib/modules/system.rs` starts a helper. `core/desktop/desktop_messages.rv` runs with the synchronous JSON scanner for Windows notifications, Linux markup escaping and the SDK display protocol. Compare decoded values for display readiness to accept insignificant spaces and escaped names. `python3 tools/contracts.py stdlib.system --measure-stdlib` checks rejected requests and message formatting without accessing a desktop. `python3 tests/stages/desktop_actions.py` passes invalid input before invoking a desktop helper and tests Linux calls with a temporary PATH. Keep automated tests isolated from the user's clipboard and notifications.
 
 ## Sound and images
 
-`core/pcm.rv` implements an iterative radix-2 transform. The forward FFT keeps all complex bins. `pcm.spectrum` combines the two sides except at DC and Nyquist. The spectrogram uses a periodic Hann window with gain compensation. Run `python3 tests/stages/frequency.py` to check the inverse and compare with the direct Fourier definition on nine input sizes.
+`core/pcm/pcm.rv` implements an iterative radix-2 transform. The forward FFT keeps all complex bins. `pcm.spectrum` combines the two sides except at DC and Nyquist. The spectrogram uses a periodic Hann window with gain compensation. Run `python3 tests/stages/frequency.py` to check the inverse and compare with the direct Fourier definition on nine input sizes.
 
-The native, compiled web and playground paths share `core/raster.rv`. Borrow RGBA buffers only for the duration of an edit. Convert native words to `0xRRGGBBAA` before channel arithmetic. Clip overlay offsets before negating or adding to them. Crop tests use subtraction after checking each origin. Quarter turns transpose in 32-pixel tiles and preserve the raw channel bytes. Run `python3 tools/contracts.py stdlib.raster` to check transparent pixels, integer limits and aliases. Blur and pixelation sum color times alpha before dividing, so transparent pixels cannot tint a visible neighbor. The RustV blur stores one accumulator per column. Bound the radius by the larger dimension before adding to a coordinate. Identity operations return the immutable source after validating its dimensions. Run `python3 tests/stages/raster_filters.py` for independent reference calculations, including narrow images and radii wider than the image.
+The native, compiled web and playground paths share `core/raster/raster.rv`. Borrow RGBA buffers only for the duration of an edit. Convert native words to `0xRRGGBBAA` before channel arithmetic. Clip overlay offsets before negating or adding to them. Crop tests use subtraction after checking each origin. Quarter turns transpose in 32-pixel tiles and preserve the raw channel bytes. Run `python3 tools/contracts.py stdlib.raster` to check transparent pixels, integer limits and aliases. Blur and pixelation sum color times alpha before dividing, so transparent pixels cannot tint a visible neighbor. The RustV blur stores one accumulator per column. Bound the radius by the larger dimension before adding to a coordinate. Identity operations return the immutable source after validating its dimensions. Run `python3 tests/stages/raster_filters.py` for independent reference calculations, including narrow images and radii wider than the image.
 
 `core/raster/raster_resize.rv` computes the vertical filter first. Reuse one RGBA float row, one vertical window and a horizontal weight table. Round after the horizontal pass, using straight color channels even for transparent pixels. Thumbnails never enlarge the source and use 64-bit channel sums. Update `RASTER_SOURCES` and `tools/build_portable_sdk.py` together. `core/raster/raster_format.rv` detects image signatures and selects the codec. Explicit SVG decoding shares the same entry point across targets. Check the decompressed size before parsing a drawing. `core/raster/raster_qoi.rv` checks the header and the minimum stream size before allocating pixels. Reject runs that exceed the remaining output and require the eight-byte marker immediately after the last pixel. Run `python3 tools/contracts.py stdlib.raster` to exercise RGB, RGBA, runs, truncation and format selection.
 
@@ -1138,7 +1138,7 @@ digest of 327,691 bytes for input `0`. Run
 
 ## Cryptography
 
-`core/auth.rv` implements [HMAC](https://www.rfc-editor.org/rfc/rfc2104) and [HKDF](https://www.rfc-editor.org/rfc/rfc5869) over `core/sha256.rv`. `stdlib/modules/hash/auth.rs` passes the constant-time tag comparison to RustV on every target and dispatches native work to a worker. Keep the callback internal to the adapter. Run `python3 tools/contracts.py stdlib.crypto` for RFC 4231 and RFC 5869 vectors.
+`core/crypto/auth.rv` implements [HMAC](https://www.rfc-editor.org/rfc/rfc2104) and [HKDF](https://www.rfc-editor.org/rfc/rfc5869) over `core/hash/sha256.rv`. `stdlib/modules/hash/auth.rs` passes the constant-time tag comparison to RustV on every target and dispatches native work to a worker. Keep the callback internal to the adapter. Run `python3 tools/contracts.py stdlib.crypto` for RFC 4231 and RFC 5869 vectors.
 
 `stdlib/modules/crypto.rs` calls the AWS-LC provider already used by native TLS for entropy, AES-GCM and Ed25519. `crypto.seal` asks the provider to generate the nonce. The ciphertext with its appended tag works with `crypto.open` and the existing `encoding.open_aes256_gcm` spelling. `python3 tests/library/crypto.py` runs fixed independent test inputs on each compiler stage and optionally checks fresh output with the Python `cryptography` package. Keep secrets out of examples, logs and fixtures.
 
@@ -1200,11 +1200,11 @@ interoperability remain unverified.
 
 ## Networking
 
-`core/webapp.rv` separates paths from queries. Select a route shape before
+`core/webapp/webapp.rv` separates paths from queries. Select a route shape before
 considering methods so an unavailable literal cannot fall through to a
 parameter. Reverse links verify the selected route. Parse media parameters
 before comparing weights. Chromium can include a versioned media type even
-when the user requests HTML. `core/html.rv` keeps fragments opaque and
+when the user requests HTML. `core/html/html.rv` keeps fragments opaque and
 renders the standard form model. Both modules use all five targets.
 
 Use `_ows` at HTTP token boundaries. `text.trim` removed line breaks
@@ -1227,7 +1227,7 @@ squares before taking the root. With plain addition, 590 copies of the
 `python3 tools/contracts.py stdlib.pcm stdlib.html --stage 2 --replay 0`
 for the rounding regression and both column limits.
 
-Use `_sample_means` in [PCM](../core/pcm.rv) for mixing and centering.
+Use `_sample_means` in [PCM](../core/pcm/pcm.rv) for mixing and centering.
 The expansions retain small samples through nested cancellations.
 Keep the remainder of the mean separate until subtraction. For example,
 centering `[1.0, 2.0, t]` leaves `-t/3` at the first sample even if the
@@ -1249,7 +1249,7 @@ Run `build/rustv1 test examples/web/listening_room.rv` for host and origin
 checks, failed replacement, byte ranges, HEAD and validators. Verify
 seeking and saving in both browsers using the [recording guide](../docs/web-forms.md#compare-a-recording-in-listening-room).
 
-`core/http.rv` runs inside the existing full SDK server. Keep the include in
+`core/http/http.rv` runs inside the existing full SDK server. Keep the include in
 `stdlib/modules/http/http_server.rs` so the standalone HTTP client and portable
 kit have no server dependency. The transport owns connection framing,
 including HEAD suppression. Rebuild the SDK and run
@@ -1257,9 +1257,9 @@ including HEAD suppression. Rebuild the SDK and run
 suite opens ephemeral loopback listeners. Run
 `build/rustv1 run examples/web/horizon_press.rv` for a browser session.
 
-`core/multipart.rv` retains only unfinished headers or delimiters across
+`core/multipart/multipart.rv` retains only unfinished headers or delimiters across
 reads. An empty final piece can close a file. Finish with `eof=true` before
-using the result. `core/sse.rv` commits IDs on blank lines. Restart drops
+using the result. `core/sse/sse.rv` commits IDs on blank lines. Restart drops
 unfinished messages and preserves retry delays. These modules and the
 HTML file controls and SVG plots use all five targets. Only the full HTTP
 module connects them to a transport. `http.event_reply` sends a finite
@@ -1276,10 +1276,10 @@ API caller still receives status 417 for expectations. `tests/library/http_serve
 uses raw peers to check the two protocol versions, response replacement,
 limits, interim replies, trailers and private handler failures.
 
-`core/http_stream.rv` implements single-request HTTP/1.1 framing on
-all five targets. Keep `core/calendar.rv` and `core/utc.rv` in the same
+`core/http_stream/http_stream.rv` implements single-request HTTP/1.1 framing on
+all five targets. Keep `core/time/calendar.rv` and `core/time/utc.rv` in the same
 module for Date formatting. The decoder buffers bounded bodies. Trailers
-stay separate. `core/http.rv` runs `serve_streams` over `std net` on the
+stay separate. `core/http/http.rv` runs `serve_streams` over `std net` on the
 full SDK. The server writes a chunk before requesting another and ends
 a failed response without the final marker so readers see the failure.
 The caller owns the listener. Run
@@ -1334,7 +1334,7 @@ Run `build/rustv1 test examples/web/parcel.rv`. Check multi-file submission
 and receipt reloads in a browser after changing request headers.
 
 `core/http/http_response.rv` shares the line scanner, chunk extension grammar
-and trailer policy with `core/http_stream.rv`. The request side caps a
+and trailer policy with `core/http_stream/http_stream.rv`. The request side caps a
 buffered body. The response side returns each fragment directly. Pass
 the original method for HEAD and CONNECT, preserve bytes after the
 boundary and signal EOF only after a clean close. Keep the response
@@ -1375,7 +1375,7 @@ conditional requests. The same two digits can select 1970 or 2070 and
 the corresponding weekday must change. In the default policy an explicit
 `Retry-After` takes precedence over the rate-limit reset timestamp.
 
-`emit-sync` embeds `url.ip`, `url.Ip`, `url.segment` and `url.decode_segment` from `core/url.rv` and `core/url/url_address.rv`. The decoder assembles UTF-8 scalars directly. It continues scanning after a bad scalar so malformed escapes keep priority. Keep the restricted calls in `bootstrap/parser.rs`, `tools/target_matrix.py`, `playground/sdk.js`, `playground/bridge.rs` and the [import table](../docs/embedded.md#scope) in sync. Run `python3 tests/stages/synchronous_ip.py` and compare `tests/programs/network/url_segments.rv` with `python3 tests/sdk/language_programs.py --playground`.
+`emit-sync` embeds `url.ip`, `url.Ip`, `url.segment` and `url.decode_segment` from `core/url/url.rv` and `core/url/url_address.rv`. The decoder assembles UTF-8 scalars directly. It continues scanning after a bad scalar so malformed escapes keep priority. Keep the restricted calls in `bootstrap/parser.rs`, `tools/target_matrix.py`, `playground/sdk.js`, `playground/bridge.rs` and the [import table](../docs/embedded.md#scope) in sync. Run `python3 tests/stages/synchronous_ip.py` and compare `tests/programs/network/url_segments.rv` with `python3 tests/sdk/language_programs.py --playground`.
 
 Native, web and browser programs share the URL record and [WHATWG parsing rules](https://url.spec.whatwg.org/#url-parsing) in `core/url/url_value.rv`. `stdlib/modules/url.rs` links the existing RustV NFC implementation. `tools/idna_tables.py UCD.zip IdnaMappingTable.txt` checks the pinned Unicode 18 tables. Use `python3` to run it and pass `--write` to regenerate. Retain rejection of malformed `xn--` domains even on the ASCII fast path. `core/url/url_transport.rv` supplies HTTP, Git and WebSocket policy. Git also checks the origin against the transport parser before accepting a remote.
 
@@ -1390,7 +1390,7 @@ The companion uses `unicode.normalize(value,"NFC")` for the adapter hook.
 
 `core/url/url_scope.rv` checks continuations on normalized components. Avoid basing the decision on a string prefix of the whole URL. Keep the path prefix case sensitive, trim trailing slashes only on the base and require a component boundary. Run `build/rustv1 run tests/programs/network/url_scope.rv` and `make build/gitbox && python3 tests/gitbox/gitbox_pagination.py build/gitbox` after a change.
 
-Both native clients compile `core/http/http_client.rv`. Keep this source separate from the full server in `core/http.rv`. Send `json.encode_record` output so field order and single-precision numbers survive. `http.read_json` decodes only the unread text. Run `python3 tests/stages/http_client.py` to exercise the wire format and a partially consumed stream.
+Both native clients compile `core/http/http_client.rv`. Keep this source separate from the full server in `core/http/http.rv`. Send `json.encode_record` output so field order and single-precision numbers survive. `http.read_json` decodes only the unread text. Run `python3 tests/stages/http_client.py` to exercise the wire format and a partially consumed stream.
 
 `stdlib/modules/http/http_client.rs` manages stream cursors. `stdlib/modules/http/http_connection.rs` pools sockets by scheme, hostname and port. Each response holds an active permit until the body ends, fails, closes or drops. Release the permit as soon as the RustV receiver reports a complete message. The caller’s byte limit can reach zero before an unknown-length body ends. Check HTTP/1.1 reuse by counting requests per connection at the peer because a pool can choose any idle connection. Keep bytes in the shared cursor until the read completes so a cancelled reader cannot silently consume part of a body. Wake the reader before locking the cursor in `http.close`. Run `python3 tests/stages/http_client.py` for HTTP/1.1 reuse, bounded reads, delayed bodies, JSON and the three reference examples against loopback.
 
@@ -1424,7 +1424,7 @@ sum before allocating and the last possible match before adding an offset.
 The native slice length cannot represent every synthetic width supplied in
 `tests/contracts/stdlib/fs_policy.rv`. Run `python3 tools/contracts.py stdlib.fs_policy stdlib.fs_bounds` to check injected failures alongside real file operations.
 
-[`core/streams.rv`](../core/streams.rv) defines native `Reader` and `Writer` traits and the file, memory and buffered implementations. Readers return the next state with each chunk. A short read leaves the pipeline open. An empty chunk ends it. `pump` preserves prefetched bytes and queued writes across limits. `transfer` flushes to the underlying writer. The caller retains responsibility for `io.commit` or `io.discard`. File handles share state even in a memory snapshot. Run `python3 tests/stages/stream_traits.py` for custom implementations, copies, error paths and the [reference](../docs/api/streams.md).
+[`core/streams/streams.rv`](../core/streams/streams.rv) defines native `Reader` and `Writer` traits and the file, memory and buffered implementations. Readers return the next state with each chunk. A short read leaves the pipeline open. An empty chunk ends it. `pump` preserves prefetched bytes and queued writes across limits. `transfer` flushes to the underlying writer. The caller retains responsibility for `io.commit` or `io.discard`. File handles share state even in a memory snapshot. Run `python3 tests/stages/stream_traits.py` for custom implementations, copies, error paths and the [reference](../docs/api/streams.md).
 
 `core/fs/fs_write.rv` stages output before publishing it. Replacement syncs the
 parent on Unix, so a sync error can describe a file already visible to readers.
@@ -1450,13 +1450,13 @@ Run `python3 tests/stages/file_ops.py` for competing edits, native names, exchan
 
 ### File notifications
 
-`core/fs.rv` combines duplicate paths and removes roots already covered
+`core/fs/fs.rv` combines duplicate paths and removes roots already covered
 by a recursive ancestor. Native path keys sort by component, so a tree
 and its descendants occupy a single run. Use `fs.relative_to` for the
 prefix check to preserve non-UTF-8 paths and component boundaries. Keep
 both shallow roots when one contains the other. `stdlib/modules/fs/watch_events.rs` shares one notification queue between `watch_change` (coalesced) and `watch_next` (one event). If detail is lost the consumer gets a rescan request. Run `python3 tests/library/file_streams.py` and `python3 tests/library/streams.py`.
 
-On Linux and Android, `core/inotify.rv` registers each directory before
+On Linux and Android, `core/fs/inotify.rv` registers each directory before
 enumerating children, retires moved subtrees and matches rename cookies
 across reads. A move out of scope can lack a destination. Always report
 the first half. `watch_linux.rs` uses the existing rustix bindings, polls
@@ -1481,7 +1481,7 @@ on Windows for recursive edits, replacement and file filtering. Use a
 native Windows runner for existing subdirectories. Wine can miss edits
 below them.
 
-On macOS, `core/fsevents.rv` checks ancestors against canonical roots.
+On macOS, `core/fs/fsevents.rv` checks ancestors against canonical roots.
 A shallow root also matches its direct children. Watch the containing
 directory for a file and keep the file itself in the filter. Coalesced
 flags can describe multiple changes. Report drops and root moves as
@@ -1536,7 +1536,7 @@ so the backend can check whether a spawned task is sendable. Test retry
 timing with `tests/programs/concurrency/task_clock.rv`. Run
 `python3 tools/contracts.py stdlib.task stdlib.task_policy --cases 512 --seed 511049`
 for queue, pool and cancellation trials. The policy companion takes
-complete declarations from `_worker_limit` onward in `core/task.rv` plus
+complete declarations from `_worker_limit` onward in `core/task/task.rv` plus
 the state and schedule files. Supply limits and callbacks directly to
 check revision exhaustion, saturated delays, cache link ownership and
 secondary errors while draining without sleeping or creating giant pools.
@@ -1547,7 +1547,7 @@ secondary errors while draining without sleeping or creating giant pools.
 
 `stdlib/modules/task/task_pool.rs` runs a fixed set of scheduler tasks with one pending queue slot per worker. Register an idle worker's wakeup before looking at the queue and release it before running a job. Under the queue lock check shutdown and the scope seal before committing an index. On failure, signal cancellation and remove waiting siblings. Drop user futures outside the lock. The owner drains child guards before returning an ordinary success or error. Dropping the owner signals cancellation. A worker cannot wait on or submit to the same pool.
 
-`core/parallel.rv` batches a lazy input with `iter.split_at` and a scope per batch. A failed batch emits one error and ends the stream. Tails capture completed results so abandoned iterations leave no background jobs. Selection can consume more than one batch to find a match. Pairwise reduction needs a finite input. Run `python3 tests/stages/task_channels.py` and `python3 tests/stages/parallel.py` on the SDK. The `tests/programs/concurrency/task_pool.rs` recipe in `mk/check/standard.mk` checks reuse by task ID, bounded submission, drop, concurrent close, panics and sibling cancellation with barriers and notifications.
+`core/parallel/parallel.rv` batches a lazy input with `iter.split_at` and a scope per batch. A failed batch emits one error and ends the stream. Tails capture completed results so abandoned iterations leave no background jobs. Selection can consume more than one batch to find a match. Pairwise reduction needs a finite input. Run `python3 tests/stages/task_channels.py` and `python3 tests/stages/parallel.py` on the SDK. The `tests/programs/concurrency/task_pool.rs` recipe in `mk/check/standard.mk` checks reuse by task ID, bounded submission, drop, concurrent close, panics and sibling cancellation with barriers and notifications.
 
 `stdlib/trace.rs` scopes source frames to individual future polls. Holding a thread-local guard across an await would corrupt another task's diagnostics. Use `trace::child` when scheduling a RustV job so its original spawn location and parent travel with it. Wait guards record the current operation only in an opted-in registry. Windows readers can block replacement and opens can race deletion. `bootstrap/snapshot_file.rs` retries only the open or rename for up to 255 ms. Keep file contents and parsing outside that retry. The live snapshot test holds a reader across three update periods. Run `rustc --edition=2021 --test bootstrap/snapshot_file.rs -o build/test-snapshot-file` and `build/test-snapshot-file`. `bootstrap/source_sites.rs` emits basename-only tables in executable builds. Arithmetic sites in `compiler/expressions.rv` and its independent seed in `bootstrap/expression_ir.rs` use zero to keep ordinary module output unchanged. Run `python3 tests/stages/runtime_sites.py` to compare checked overflow, bounds, spawned panics, raw output and a stalled sender. Compare the default runtime with an earlier SDK using `python3 tools/bench_tasks.py --reference previous/rustv1`.
 
@@ -1565,4 +1565,4 @@ On a shared x86-64 Linux host, 15 interleaved optimized runs of 300,000 send/rec
 
 `hash` implies equality, independently of `ord`. `integer` implies both. Keep `compiler/{constraints,obligations,parameters}.rv` and their seed paths in sync. `bootstrap/pure.rs` uses one process-local seed so calls on equal values agree. Cross-target tests must compare lookup results or equality, never a literal hash code. Run `python3 tests/stages/hash_keys.py` for nested, generic, recursive and imported keys.
 
-`HashMap` and `HashSet` in `core/collections.rv` use separate chaining with one-based links, zero for the end, and insertion-ordered optional rows. Rebuild from live pairs across processes. The 75% fullness threshold counts vacant rows, rebuilding below half full to amortize churn. Preserve transfers in `table = hash_put(table, key, ())` and final projections when editing the compiler. Run `python3 tests/stages/hash_tables.py` for forced collisions, removal at each link, shrinking, snapshot isolation and an independent dictionary oracle.
+`HashMap` and `HashSet` in `core/collections/collections.rv` use separate chaining with one-based links, zero for the end, and insertion-ordered optional rows. Rebuild from live pairs across processes. The 75% fullness threshold counts vacant rows, rebuilding below half full to amortize churn. Preserve transfers in `table = hash_put(table, key, ())` and final projections when editing the compiler. Run `python3 tests/stages/hash_tables.py` for forced collisions, removal at each link, shrinking, snapshot isolation and an independent dictionary oracle.

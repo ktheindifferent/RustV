@@ -306,7 +306,7 @@ Create a point with `sdl.point(x, y)` or a rectangle with `sdl.rect(x, y, width,
 | `"mul"` | Combine modulation with a share of the destination based on the remaining opacity. |
 | `"blend-premultiplied"` and `"add-premultiplied"` | The source RGB bytes already include opacity. For half red use `0x80000080`. |
 
-Additive and multiplicative modes keep destination alpha. For a glow, start with an opaque background. Each batch accepts up to 4096 items. The [RustV adapter](../core/ink.rv) checks the whole batch first. It counts clipped pixels for points and rectangles and the inclusive length of each clipped segment for lines. A shared endpoint can count toward two segments. The limit per call is 2,097,152 on the web and 67,108,864 on desktop.
+Additive and multiplicative modes keep destination alpha. For a glow, start with an opaque background. Each batch accepts up to 4096 items. The [RustV adapter](../core/sdl/ink.rv) checks the whole batch first. It counts clipped pixels for points and rectangles and the inclusive length of each clipped segment for lines. A shared endpoint can count toward two segments. The limit per call is 2,097,152 on the web and 67,108,864 on desktop.
 
 ## Copy part of an image
 
@@ -375,7 +375,7 @@ fn main() -> result<unit> {
 | Indices | Up to 12,288 valid indices in triples. An empty list uses consecutive triples and requires a multiple of three vertices. |
 | Work per call | Sum of the clipped bounding box areas, up to 2,097,152 pixels in a browser or 67,108,864 on desktop. |
 
-The entire batch is checked before drawing. [RustV-SDL](../stdlib/sdl/src/triangle.rv) computes edge coverage and weights. [RustV's mesh code](../core/mesh.rv) uses these weights for texture sampling, tint and opacity.
+The entire batch is checked before drawing. [RustV-SDL](../stdlib/sdl/src/triangle.rv) computes edge coverage and weights. [RustV's mesh code](../core/sdl/mesh.rv) uses these weights for texture sampling, tint and opacity.
 
 ## Map a controller
 

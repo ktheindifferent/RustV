@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 
 from module_examples import ROOT, STAGES, SUFFIX
 
-SOURCE = ROOT / "core/collections.rv"
+SOURCE = ROOT / "core/collections/collections.rv"
 
 with TemporaryDirectory(prefix="RustV queue storage ") as directory:
     work = Path(directory)

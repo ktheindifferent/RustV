@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std encoding;
+use std fs;
+use std process;
+use std text;
+
+// Report every missing or empty guide in one invocation. Read only named,
+// tracked documentation files and decline symbolic links and special files.
+fn main() -> result<unit> {
+    let files = process.capture_command(path("git"), ["ls-files", "--cached", "-z"])?;
+    if !files.success { return err("Run this check in a Git checkout of RustV."); }
+    let names = text_split(files.stdout, "\0");
+    let inventory = set_from(names);
+    if !set_contains(inventory, "tools/repository/main.rv") {
+        return err("Run from the repository root with the guide checker staged.");
+    }
+    let expected = required_guides(names)?;
+    let mut issues = list<text>();
+    let mut reference = "";
+    for name in expected {
+        if !set_contains(inventory, name) {
+            push(issues, "Missing from Git · " + name);
+            continue;
+        }
+        let ok(data) = fs.read_regular_bounded(path(name), 4194304) else {
+            push(issues, "Unreadable guide · " + name);
+            continue;
+        };
+        let ok(source) = encoding.text(data) else {
+            push(issues, "Invalid UTF-8 · " + name);
+            continue;
+        };
+        if text.trim(source) == "" { push(issues, "Empty guide · " + name); }
+        if name == "docs/api/README.md" { reference = source; }
+    }
+    if reference != "" {
+        for missing in unlisted_modules(names, reference) {
+            push(issues, "Expected one link in docs/api/README.md · " + missing);
+        }
+    }
+    if list_len(issues) > 0 { return err(text_join(issues, "\n")); }
+    print(f"Checked {list_len(expected)} directory guides and the API index.");
+    ok(())
+}

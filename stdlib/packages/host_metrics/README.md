@@ -1,0 +1,15 @@
+# host_metrics
+
+Read memory and CPU counters. Import with `use sdk host_metrics;`.
+
+[API guide](../../../docs/api/host_metrics.md) · [module index](../../../docs/api/README.md)
+
+| Task | Start with |
+| --- | --- |
+| Size a worker pool | `host_metrics.parallelism`, `host_metrics.logical_processors`, `host_metrics.memory` |
+| Describe the processor | `host_metrics.topology` |
+| Inspect a running system | `host_metrics.cpu`, `host_metrics.load`, `host_metrics.uptime` |
+
+Check [Cargo.toml](Cargo.toml) for the package boundary and [lib.rs](lib.rs) for the implementation. See the [SDK package index](../README.md) for the other bundled packages.
+
+Check the package examples from the repository root with `python3 tests/sdk/docs_api.py --check` after building the native SDK.

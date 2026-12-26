@@ -497,8 +497,8 @@ fn compile_pass<S: AsRef<str>>(
         return compile_units(sources, libraries, files, report, &[]);
     }
     let mut expanded = sources.iter().map(|(path, text)| (*path, text.as_ref())).collect::<Vec<_>>();
-    let path = Path::new("core/streams.rv");
-    let text = include_str!("../core/streams.rv");
+    let path = Path::new("core/streams/streams.rv");
+    let text = include_str!("../core/streams/streams.rv");
     expanded.push((path, text));
     files.push(tokenize_file(path, text, report)?);
     compile_units(&expanded, libraries, files, report, &["streams"])

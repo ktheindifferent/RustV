@@ -108,7 +108,7 @@ with tempfile.TemporaryDirectory(prefix="RustV typed host ") as folder:
     source = work / "measure.rv"
     generated = work / "device.rs"
     for stage in STAGES:
-        fast(stage, [ROOT / "core/stats.rv"])
+        fast(stage, [ROOT / "core/stats/stats.rv"])
         fast(stage, [ROOT / "core/stats/stats_series.rv"])
         for code, message in BAD:
             source.write_text(code, encoding="utf-8")

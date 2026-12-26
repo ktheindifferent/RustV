@@ -143,7 +143,7 @@ fn main() -> result<unit> {
 def main():
     with TemporaryDirectory(dir=ROOT / "build") as tmp:
         work = Path(tmp)
-        source = ROOT / "core/encoding.rv"
+        source = ROOT / "core/encoding/encoding.rv"
         output = work / "codecs.rs"
         for mode in ("emit-module", "emit-sync"):
             previous = None

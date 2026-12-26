@@ -21,9 +21,9 @@ COMPILER_SOURCES += bootstrap/declarations.rs bootstrap/constructor_checks.rs bo
     bootstrap/literals.rs bootstrap/interpolation.rs bootstrap/patterns.rs bootstrap/pattern_types.rs \
     bootstrap/list_patterns.rs bootstrap/pattern_matrix.rs bootstrap/coverage.rs bootstrap/inference.rs \
     bootstrap/semantic_types.rs bootstrap/shape_adapter.rs bootstrap/collection_literals.rs bootstrap/sets.rs \
-    core/seq.rv stdlib/modules/types/seq_types.rs
+    core/seq/seq.rv stdlib/modules/types/seq_types.rs
 COMPILER_SOURCES += core/lantern/lantern_collision.rv core/lantern/lantern_rect.rv core/lantern/lantern_grid.rv \
-    core/lantern/lantern_mesh.rv core/lantern/lantern_movement.rv core/tween.rv
+    core/lantern/lantern_mesh.rv core/lantern/lantern_movement.rv core/tween/tween.rv
 COMPILER_SOURCES += core/lantern/lantern_camera.rv
 COMPILER_SOURCES += bootstrap/playground_export.rs bootstrap/workspace.rs $(wildcard bootstrap/workspace/*.rs) \
     bootstrap/frontend.rs bootstrap/type_report.rs bootstrap/incremental.rs bootstrap/lockfile.rs \
@@ -49,85 +49,85 @@ COMPILER_SOURCES += $(wildcard bootstrap/lsp/*.rs) bootstrap/lsp/catalog.api boo
 COMPILER_SOURCES += core/lantern/lantern_clock.rv core/lantern/lantern_rhythm.rv
 COMPILER_SOURCES += core/lantern/lantern_scene.rv core/lantern/lantern_motion.rv core/lantern/lantern_animation.rv
 COMPILER_SOURCES += core/lantern/lantern_burst.rv core/lantern/lantern_sparks.rv
-COMPILER_SOURCES += core/lantern/lantern_terrain.rv core/editing.rv stdlib/modules/types/editing_types.rs
-COMPILER_SOURCES += core/unicode.rv
-COMPILER_SOURCES += core/graph.rv stdlib/modules/types/graph_types.rs
-COMPILER_SOURCES += core/tracing.rv core/json/json_string.rv stdlib/modules/types/tracing_types.rs
-COMPILER_SOURCES += core/algorithms.rv core/parallel.rv core/streams.rv
-COMPILER_SOURCES += core/binary.rv stdlib/modules/types/binary_types.rs
-COMPILER_SOURCES += core/ranges.rv stdlib/modules/types/ranges_types.rs
-COMPILER_SOURCES += core/iter.rv stdlib/modules/types/iter_types.rs
-COMPILER_SOURCES += core/matrix.rv stdlib/modules/types/matrix_types.rs
-COMPILER_SOURCES += core/initrd.rv core/cpio.rv stdlib/modules/types/initrd_types.rs
-COMPILER_SOURCES += core/physics.rv core/physics/physics_contacts.rv core/physics/physics_solver.rv \
+COMPILER_SOURCES += core/lantern/lantern_terrain.rv core/editing/editing.rv stdlib/modules/types/editing_types.rs
+COMPILER_SOURCES += core/unicode/unicode.rv
+COMPILER_SOURCES += core/graph/graph.rv stdlib/modules/types/graph_types.rs
+COMPILER_SOURCES += core/tracing/tracing.rv core/json/json_string.rv stdlib/modules/types/tracing_types.rs
+COMPILER_SOURCES += core/algorithms/algorithms.rv core/parallel/parallel.rv core/streams/streams.rv
+COMPILER_SOURCES += core/binary/binary.rv stdlib/modules/types/binary_types.rs
+COMPILER_SOURCES += core/ranges/ranges.rv stdlib/modules/types/ranges_types.rs
+COMPILER_SOURCES += core/iter/iter.rv stdlib/modules/types/iter_types.rs
+COMPILER_SOURCES += core/matrix/matrix.rv stdlib/modules/types/matrix_types.rs
+COMPILER_SOURCES += core/initrd/initrd.rv core/initrd/cpio.rv stdlib/modules/types/initrd_types.rs
+COMPILER_SOURCES += core/physics/physics.rv core/physics/physics_contacts.rv core/physics/physics_solver.rv \
     stdlib/modules/types/physics_types.rs
-COMPILER_SOURCES += core/autodiff.rv core/tensor/autodiff_ops.rv core/tensor/autodiff_recurrent.rv \
+COMPILER_SOURCES += core/autodiff/autodiff.rv core/tensor/autodiff_ops.rv core/tensor/autodiff_recurrent.rv \
     stdlib/modules/types/autodiff_types.rs
-COMPILER_SOURCES += core/safetensors.rv stdlib/modules/types/safetensors_types.rs
-COMPILER_SOURCES += core/multipart.rv stdlib/modules/types/multipart_types.rs
-COMPILER_SOURCES += core/sse.rv stdlib/modules/types/sse_types.rs
-COMPILER_SOURCES += core/parquet.rv core/packed.rv stdlib/modules/types/packed_types.rs
-COMPILER_SOURCES += core/sensors.rv core/arduino/sensors_trace.rv stdlib/modules/types/sensors_types.rs
-COMPILER_SOURCES += core/datagrid.rv stdlib/modules/types/datagrid_types.rs
-COMPILER_SOURCES += core/tokenizer.rv stdlib/modules/types/tokenizer_types.rs
-COMPILER_SOURCES += core/transformer.rv stdlib/modules/types/transformer_types.rs
-COMPILER_SOURCES += core/http_stream.rv core/calendar.rv core/utc.rv core/http/http_date.rv \
+COMPILER_SOURCES += core/safetensors/safetensors.rv stdlib/modules/types/safetensors_types.rs
+COMPILER_SOURCES += core/multipart/multipart.rv stdlib/modules/types/multipart_types.rs
+COMPILER_SOURCES += core/sse/sse.rv stdlib/modules/types/sse_types.rs
+COMPILER_SOURCES += core/parquet/parquet.rv core/packed/packed.rv stdlib/modules/types/packed_types.rs
+COMPILER_SOURCES += core/sensors/sensors.rv core/arduino/sensors_trace.rv stdlib/modules/types/sensors_types.rs
+COMPILER_SOURCES += core/datagrid/datagrid.rv stdlib/modules/types/datagrid_types.rs
+COMPILER_SOURCES += core/tokenizer/tokenizer.rv stdlib/modules/types/tokenizer_types.rs
+COMPILER_SOURCES += core/transformer/transformer.rv stdlib/modules/types/transformer_types.rs
+COMPILER_SOURCES += core/http_stream/http_stream.rv core/time/calendar.rv core/time/utc.rv core/http/http_date.rv \
     core/http/http_content.rv core/http/http_response.rv core/http/http_tus.rv \
     stdlib/modules/types/http_stream_types.rs
-COMPILER_SOURCES += core/dsp.rv stdlib/modules/types/dsp_types.rs
-COMPILER_SOURCES += core/plot.rv stdlib/modules/types/plot_types.rs
-COMPILER_SOURCES += core/strokes.rv stdlib/modules/types/strokes_types.rs core/syntax/syntax_tree.rv
-COMPILER_SOURCES += core/vision.rv stdlib/modules/types/vision_types.rs
-COMPILER_SOURCES += core/atlas.rv stdlib/modules/types/atlas_types.rs
-COMPILER_SOURCES += core/fat.rv core/uefi/fat_tables.rv stdlib/modules/types/fat_types.rs
-COMPILER_SOURCES += core/disk.rv core/uefi/disk_tables.rv stdlib/modules/types/disk_types.rs
-COMPILER_SOURCES += core/buffer.rv stdlib/modules/types/buffer_types.rs
-COMPILER_SOURCES += core/elf.rv stdlib/modules/types/elf_types.rs
-COMPILER_SOURCES += core/pe.rv stdlib/modules/types/pe_types.rs
-COMPILER_SOURCES += core/uefi.rv core/uefi/uefi_serial.rv core/uefi/uefi_ata.rv core/uefi/uefi_io.rv \
+COMPILER_SOURCES += core/dsp/dsp.rv stdlib/modules/types/dsp_types.rs
+COMPILER_SOURCES += core/plot/plot.rv stdlib/modules/types/plot_types.rs
+COMPILER_SOURCES += core/strokes/strokes.rv stdlib/modules/types/strokes_types.rs core/syntax/syntax_tree.rv
+COMPILER_SOURCES += core/vision/vision.rv stdlib/modules/types/vision_types.rs
+COMPILER_SOURCES += core/atlas/atlas.rv stdlib/modules/types/atlas_types.rs
+COMPILER_SOURCES += core/fat/fat.rv core/uefi/fat_tables.rv stdlib/modules/types/fat_types.rs
+COMPILER_SOURCES += core/disk/disk.rv core/uefi/disk_tables.rv stdlib/modules/types/disk_types.rs
+COMPILER_SOURCES += core/buffer/buffer.rv stdlib/modules/types/buffer_types.rs
+COMPILER_SOURCES += core/elf/elf.rv stdlib/modules/types/elf_types.rs
+COMPILER_SOURCES += core/pe/pe.rv stdlib/modules/types/pe_types.rs
+COMPILER_SOURCES += core/uefi/uefi.rv core/uefi/uefi_serial.rv core/uefi/uefi_ata.rv core/uefi/uefi_io.rv \
     core/uefi/uefi_timer.rv core/uefi/uefi_events.rv core/uefi/uefi_fault.rv core/uefi/uefi_link.rv \
     stdlib/modules/types/uefi_types.rs
-COMPILER_SOURCES += core/arduino.rv core/arduino/arduino_records.rv core/arduino/arduino_blocks.rv \
+COMPILER_SOURCES += core/arduino/arduino.rv core/arduino/arduino_records.rv core/arduino/arduino_blocks.rv \
     core/arduino/arduino_control.rv core/arduino/arduino_avr.rv stdlib/modules/types/arduino_types.rs
-COMPILER_SOURCES += core/firmware.rv stdlib/modules/types/firmware_types.rs
-COMPILER_SOURCES += core/source.rv stdlib/modules/types/source_types.rs
-COMPILER_SOURCES += core/modbus.rv stdlib/modules/types/modbus_types.rs
-COMPILER_SOURCES += core/mqtt.rv stdlib/modules/types/mqtt_types.rs
-COMPILER_SOURCES += core/wire.rv stdlib/modules/types/wire_types.rs
-COMPILER_SOURCES += core/devices.rv stdlib/modules/types/devices_types.rs
-COMPILER_SOURCES += core/encoding.rv core/bytes/encoding_sync.rv
-COMPILER_SOURCES += core/html.rv stdlib/modules/types/html_types.rs
-COMPILER_SOURCES += core/webapp.rv stdlib/modules/types/webapp_types.rs
-COMPILER_SOURCES += core/ui.rv core/ui/ui_view.rv core/ui/ui_overlay.rv core/ui/ui_canvas.rv \
+COMPILER_SOURCES += core/firmware/firmware.rv stdlib/modules/types/firmware_types.rs
+COMPILER_SOURCES += core/source/source.rv stdlib/modules/types/source_types.rs
+COMPILER_SOURCES += core/modbus/modbus.rv stdlib/modules/types/modbus_types.rs
+COMPILER_SOURCES += core/mqtt/mqtt.rv stdlib/modules/types/mqtt_types.rs
+COMPILER_SOURCES += core/wire/wire.rv stdlib/modules/types/wire_types.rs
+COMPILER_SOURCES += core/devices/devices.rv stdlib/modules/types/devices_types.rs
+COMPILER_SOURCES += core/encoding/encoding.rv core/bytes/encoding_sync.rv
+COMPILER_SOURCES += core/html/html.rv stdlib/modules/types/html_types.rs
+COMPILER_SOURCES += core/webapp/webapp.rv stdlib/modules/types/webapp_types.rs
+COMPILER_SOURCES += core/ui/ui.rv core/ui/ui_view.rv core/ui/ui_overlay.rv core/ui/ui_canvas.rv \
     stdlib/modules/types/ui_types.rs
-COMPILER_SOURCES += core/layout.rv stdlib/modules/types/layout_types.rs
-COMPILER_SOURCES += core/forms.rv stdlib/modules/types/forms_types.rs
-COMPILER_SOURCES += core/navigation.rv stdlib/modules/types/navigation_types.rs
-COMPILER_SOURCES += core/neural.rv stdlib/modules/types/neural_types.rs
-COMPILER_SOURCES += core/tensor.rv core/tensor/tensor_quantized.rv core/tensor/tensor_spatial.rv \
+COMPILER_SOURCES += core/layout/layout.rv stdlib/modules/types/layout_types.rs
+COMPILER_SOURCES += core/forms/forms.rv stdlib/modules/types/forms_types.rs
+COMPILER_SOURCES += core/navigation/navigation.rv stdlib/modules/types/navigation_types.rs
+COMPILER_SOURCES += core/neural/neural.rv stdlib/modules/types/neural_types.rs
+COMPILER_SOURCES += core/tensor/tensor.rv core/tensor/tensor_quantized.rv core/tensor/tensor_spatial.rv \
     stdlib/modules/types/tensor_types.rs
-COMPILER_SOURCES += core/numeric.rv stdlib/modules/types/numeric_types.rs
-COMPILER_SOURCES += core/stats.rv core/stats/stats_series.rv stdlib/modules/types/stats_types.rs
-COMPILER_SOURCES += core/grid.rv stdlib/modules/types/grid_types.rs
-COMPILER_SOURCES += core/collections.rv stdlib/modules/types/collections_types.rs
-COMPILER_SOURCES += core/history.rv stdlib/modules/types/history_types.rs
-COMPILER_SOURCES += core/music.rv core/notes.rv stdlib/modules/types/music_types.rs
-COMPILER_SOURCES += core/geo.rv core/pcm.rv stdlib/modules/types/geo_types.rs stdlib/modules/types/pcm_types.rs
-COMPILER_SOURCES += core/resample.rv stdlib/modules/types/resample_types.rs
-COMPILER_SOURCES += core/random.rv core/random/random_draw.rv core/seeded.rv
-COMPILER_SOURCES += core/math.rv core/math/elementary.rv core/math/angles.rv core/text/math_text.rv core/url.rv core/url/url_address.rv
+COMPILER_SOURCES += core/numeric/numeric.rv stdlib/modules/types/numeric_types.rs
+COMPILER_SOURCES += core/stats/stats.rv core/stats/stats_series.rv stdlib/modules/types/stats_types.rs
+COMPILER_SOURCES += core/grid/grid.rv stdlib/modules/types/grid_types.rs
+COMPILER_SOURCES += core/collections/collections.rv stdlib/modules/types/collections_types.rs
+COMPILER_SOURCES += core/history/history.rv stdlib/modules/types/history_types.rs
+COMPILER_SOURCES += core/music/music.rv core/music/notes.rv stdlib/modules/types/music_types.rs
+COMPILER_SOURCES += core/geo/geo.rv core/pcm/pcm.rv stdlib/modules/types/geo_types.rs stdlib/modules/types/pcm_types.rs
+COMPILER_SOURCES += core/resample/resample.rv stdlib/modules/types/resample_types.rs
+COMPILER_SOURCES += core/random/random.rv core/random/random_draw.rv core/random/seeded.rv
+COMPILER_SOURCES += core/math/math.rv core/math/elementary.rv core/math/angles.rv core/text/math_text.rv core/url/url.rv core/url/url_address.rv
 COMPILER_SOURCES += $(wildcard core/native/native_*.rv)
-COMPILER_SOURCES += core/text.rv core/text/text_case.rv core/text/text_views.rv core/text/text_segments.rv core/text/text_ranges.rv core/text/text_storage.rv core/decimal.rv \
+COMPILER_SOURCES += core/text/text.rv core/text/text_case.rv core/text/text_views.rv core/text/text_segments.rv core/text/text_ranges.rv core/text/text_storage.rv core/text/decimal.rv \
     core/text/decimal_shortest.rv core/text/text_decimal.rv core/text/unicode_case.bin \
     core/unicode/LICENSE.unicode.txt stdlib/modules/types/text_types.rs
-BYTE_SOURCES := core/bytes.rv core/bytes/byte_search.rv core/bytes/byte_runs.rv core/bytes/byte_segments.rv \
+BYTE_SOURCES := core/bytes/bytes.rv core/bytes/byte_search.rv core/bytes/byte_runs.rv core/bytes/byte_segments.rv \
     core/bytes/utf8_decode.rv core/bytes/utf8_text.rv core/bytes/utf8_convert.rv
 COMPILER_SOURCES += $(BYTE_SOURCES) stdlib/modules/bytes.rs stdlib/modules/bytes/byte_storage.rs \
     stdlib/modules/bytes/byte_segments.rs
 COMPILER_SOURCES += bootstrap/spelling.rs bootstrap/constants.rs bootstrap/constant_bridge.rs bootstrap/lengths.rs \
     bootstrap/record_rules.rs
-COMPILER_SOURCES += bootstrap/operations.rs stdlib/modules/error_host.rs core/runtime/error_context.rv core/error.rv \
-    core/option.rv core/result.rv
+COMPILER_SOURCES += bootstrap/operations.rs stdlib/modules/error_host.rs core/runtime/error_context.rv core/error/error.rv \
+    core/option/option.rv core/result/result.rv
 COMPILER_SOURCES += bootstrap/starters.rs bootstrap/exercises.rs $(wildcard examples/lantern/*.rv \
     examples/lantern/*.json)
 COMPILER_SOURCES += $(wildcard docs/tutorials/*.rv docs/tutorials/*.json docs/tutorials/ferry/* docs/tutorials/post/*)

@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Work from the Git index so build products, ignored files and the
+// internals of independently maintained submodules are outside this walk.
+use std text;
+
+// A gitlink counts as an entry in its parent's directory. Each project
+// checks its own tree, including documentation-only folders.
+fn required_guides(list<text> paths) -> result<list<text>> {
+    let mut guides = set<text>();
+    for file in paths {
+        if file == "" { continue; }
+        let parts = text_split(file, "/");
+        if list_contains(parts, "") || list_contains(parts, ".") || list_contains(parts, "..") {
+            return err("Expected repository-relative file names.");
+        }
+        let mut prefix = "";
+        for part in parts {
+            set_insert(guides, prefix + "README.md");
+            prefix += part + "/";
+        }
+    }
+    let mut names = [for guide in guides { guide }];
+    list_sort(names);
+    ok(names)
+}
+
+// The API index should contain one named link for each published guide.
+// Check the relative target so a mention in another row cannot satisfy it.
+fn unlisted_modules(list<text> files, text reference) -> list<text> {
+    let mut gaps = list<text>();
+    for file in files {
+        if !text.starts_with(file, "docs/api/") || !text.ends_with(file, ".md") { continue; }
+        let components = text_split(file, "/");
+        if list_len(components) != 3 || components[2] == "README.md" { continue; }
+        let link = "](" + components[2] + ")";
+        if list_len(text_split(reference, link)) != 2 { push(gaps, file); }
+    }
+    gaps
+}

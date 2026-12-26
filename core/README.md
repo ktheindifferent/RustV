@@ -1,19 +1,26 @@
 # RustV library sources
 
-Start with the module name. For example, `use std tensor;` leads to [tensor.rv](tensor.rv). Its spatial and quantized operations live in [tensor/](tensor/). A file in a folder can contribute to several modules. The [library recipes](../mk/library.mk) list the inputs in the order they are compiled.
+This is the RustV implementation of the standard library. Start with
+[the module index](../docs/api/README.md) or follow an import directly.
+For example, `use std tensor;` leads to [tensor/](tensor/README.md).
+Its entry points, spatial and quantized operations share the folder.
+
+[The SDK tree](../stdlib/README.md) connects these functions to host services,
+platform adapters and packages. A helper can serve several modules.
+[The build recipes](../mk/library.mk) list the inputs in compilation order.
 
 | Area | Entry points and related code |
 | --- | --- |
-| Games and graphics | [Lantern](lantern.rv) and [engine helpers](lantern/), [SDL](sdl/), [audio](audio.rv) and [playback](audio/), [physics](physics/), [navigation](navigation.rv), [raster images](raster/), [color](color/), [QR codes](qr/) |
-| Applications | [UI](ui.rv) and [widget helpers](ui/), [forms](forms.rv), [data grids](datagrid.rv), [layout](layout.rv), [command lines](cli/) |
-| Web and networking | [Sockets](net.rv) and [WebSocket helpers](net/), [HTTP](http.rv), [streaming](http_stream.rv), [client, protocol and storage](http/), [web applications](webapp.rv), [URLs](url/) |
+| Games and graphics | [Lantern](lantern/lantern.rv) and [engine helpers](lantern/), [SDL](sdl/), [audio](audio/audio.rv) and [playback](audio/), [physics](physics/), [navigation](navigation/navigation.rv), [raster images](raster/), [color](color/), [QR codes](qr/) |
+| Applications | [UI](ui/ui.rv) and [widget helpers](ui/), [forms](forms/forms.rv), [data grids](datagrid/datagrid.rv), [layout](layout/layout.rv), [command lines](cli/) |
+| Web and networking | [Sockets](net/net.rv) and [WebSocket helpers](net/), [HTTP](http/http.rv), [streaming](http_stream/http_stream.rv), [client, protocol and storage](http/), [web applications](webapp/webapp.rv), [URLs](url/) |
 | Databases | [SQL builders, PostgreSQL, MySQL and SQL Server](database/) |
-| Models and data | [Tensors and differentiation](tensor/), [neural networks](neural.rv), [transformers](transformer.rv), [vision](vision.rv), [statistics](stats/), [random numbers](random/) |
-| Operating systems | [UEFI](uefi.rv) and [image builder](uefi/), [freestanding routines](native/), [ELF](elf.rv), [disk layouts](disk.rv), [FAT](fat.rv) |
-| Boards and devices | [Arduino](arduino.rv) and [board helpers](arduino/), [sensors](sensors.rv), [wire formats](wire.rv), [Modbus](modbus.rv), [MQTT](mqtt.rv) |
+| Models and data | [Tensors and differentiation](tensor/), [neural networks](neural/neural.rv), [transformers](transformer/transformer.rv), [vision](vision/vision.rv), [statistics](stats/), [random numbers](random/) |
+| Operating systems | [UEFI](uefi/uefi.rv) and [image builder](uefi/), [freestanding routines](native/), [ELF](elf/elf.rv), [disk layouts](disk/disk.rv), [FAT](fat/fat.rv) |
+| Boards and devices | [Arduino](arduino/arduino.rv) and [board helpers](arduino/), [sensors](sensors/sensors.rv), [wire formats](wire/wire.rv), [Modbus](modbus/modbus.rv), [MQTT](mqtt/mqtt.rv) |
 | Text | [Text and decimal conversion](text/), [Unicode](unicode/), [regular expressions](regex/), [syntax](syntax/), [time zones](time/) |
 | Files and formats | [Files and directories](fs/), [Git history](git/), [streams](io/), [bytes](bytes/), [compression and archives](compression/), [CSV](csv/), [JSON](json/), [Parquet](parquet/), [TOML](toml/) |
-| Shared code | [Test helpers](test/), [processes](process.rv), [runtime helpers](runtime/), [hashes](hash/), [identifiers](ids/) |
+| Shared code | [Test helpers](test/), [processes](process/process.rv), [runtime helpers](runtime/), [hashes](hash/), [identifiers](ids/) |
 
 Large image codecs have their own folders under [raster/](raster/). Keep embedded tables next to the source that reads them. Source paths are independent of RustV import names.
 

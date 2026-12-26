@@ -1,0 +1,9 @@
+# Operating system integration
+
+The platform adapters cover [desktop helpers](desktop.py),
+[tray actions](desktop_tray.py), [service integration](service_shell.rs)
+and [private state](private_state.rs). Windows uses separate
+[argument](windows_arguments.rs) and [state](private_state_windows.rs)
+handling. Consult [desktop](../../../docs/api/desktop.md),
+[system](../../../docs/api/system.md) and
+[service](../../../docs/api/service.md) for the public interfaces.

@@ -1,6 +1,6 @@
 # Animate a value or sample a curve
 
-Import `use std tween;` to move a sprite, change a meter or sample a time series. Supply the time yourself. In a [Lantern sketch](../lantern.md), `event.elapsed` starts at zero and advances in seconds. These functions also work without a display. The [module is written in RustV](../../core/tween.rv).
+Import `use std tween;` to move a sprite, change a meter or sample a time series. Supply the time yourself. In a [Lantern sketch](../lantern.md), `event.elapsed` starts at zero and advances in seconds. These functions also work without a display. The [module is written in RustV](../../core/tween/tween.rv).
 
 ## Change the range of a measurement
 

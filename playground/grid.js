@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Called after generic argument checking. Keep small boards and structural
 // values in the interpreter. Large scalar boards can use the compiled copy
-// of core/grid.rv with a compact, per-call encoding of cell equality.
+// of core/grid/grid.rv with a compact, per-call encoding of cell equality.
 function gridTraversal(vm, name, args, at) {
     if (name !== "region" && name !== "regions" && name !== "flood_fill" &&
         name !== "neighbor_counts" && name !== "routes_to") return;

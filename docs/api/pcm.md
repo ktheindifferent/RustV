@@ -1,6 +1,6 @@
 # Process audio samples
 
-Use interleaved, floating-point samples from a decoder or the [WAV module](wav.md). One frame has one sample per channel in channel order. A stereo frame takes two adjacent values. Durations count whole frames so left and right get the same gain. The [RustV source](../../core/pcm.rv) also runs inside synchronous callbacks.
+Use interleaved, floating-point samples from a decoder or the [WAV module](wav.md). One frame has one sample per channel in channel order. A stereo frame takes two adjacent values. Durations count whole frames so left and right get the same gain. The [RustV source](../../core/pcm/pcm.rv) also runs inside synchronous callbacks.
 
 ## Prepare a mono clip
 

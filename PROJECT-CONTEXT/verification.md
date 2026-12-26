@@ -53,7 +53,7 @@ In `tests/sdk/docs_api.py`, select the SDK from the example's resolved `uses`. T
 
 For portable releases, build the manual once after changing `VERSION`. Use that archive for Pages and the kits tested on all six native runners. Keep source paths sorted in `tools/docs_api.py` so filesystem order cannot change the record index in `compiled/manual.js`. When comparing independent builds, different zlib versions can produce different PNG bytes for identical pixels. Compare decoded RGBA with `tests/sdk/lantern_pixels.py`.
 
-The interpreter loads `core/option.rv` and `core/result.rv` through `tools/build_docs.py`. After changing the browser operation set, rebuild the manual, run `python3 tools/target_matrix.py --write --playground build/site/compiled/playground.json`, review `bootstrap/capabilities.api` and rebuild the drivers and manual. Run `node tests/browser/docs_api.cjs` for the runnable API examples, `node tests/browser/generic_bounds.cjs` for empty and typed values and `python3 tests/stages/validation.py` for ordering and resource release.
+The interpreter loads `core/option/option.rv` and `core/result/result.rv` through `tools/build_docs.py`. After changing the browser operation set, rebuild the manual, run `python3 tools/target_matrix.py --write --playground build/site/compiled/playground.json`, review `bootstrap/capabilities.api` and rebuild the drivers and manual. Run `node tests/browser/docs_api.cjs` for the runnable API examples, `node tests/browser/generic_bounds.cjs` for empty and typed values and `python3 tests/stages/validation.py` for ordering and resource release.
 
 The packager checks `compiled/playground.json` against the kit so a stale development manual cannot break offline exports. Run `python3 tests/sdk/sdk_package_list.py` for the packaging checks. `tests/sdk/installers.py` exercises the scripts against a local distribution. Test installed commands from a fresh directory and include paths containing spaces. Check live download links separately after publication.
 
@@ -89,7 +89,7 @@ Run `make build/rustv2` and `python3 tools/check_compatibility.py --reference /p
 
 Against `v0.0.4`, all stages at `edb1c6f` emitted the 413 standalone modules accepted by the reference. They agreed on code and diagnostics. The reference rejected 99 other files. A separate standalone lint pass needs complete declarations. Of 59 lint rejections, 57 passed with their siblings.
 
-- Recheck `core/lantern.rv core/lantern/*.rv`, `native/lantern/*.rv` and `examples/modules/*.rv` as three groups using `rustv lint --json`. Use the reference Makefile's CLI and GUI source lists under `ports/` for the other two groups.
+- Recheck `core/lantern/*.rv`, `native/lantern/*.rv` and `examples/modules/*.rv` as three groups using `rustv lint --json`. Use the reference Makefile's CLI and GUI source lists under `ports/` for the other two groups.
 - The two remaining modules use `Checkout` and `SharedText` supplied by the Rust host. Compare all stages' output with `build/gitbox_checkouts.rs` and `build/gitbox_research.rs`. Exercise the host with `python3 tests/gitbox/gitbox_prune.py build/gitbox` and `python3 tests/gitbox/gitbox_export_api.py build/gitbox-research-export` after building both applications.
 
 ## Language and offline upgrade checks
@@ -172,7 +172,7 @@ python3 tools/bench_sdk.py --revision c7a97f7f --jobs 6 > build/after.json
 
 The script exports each commit under `build/` and times offline
 `make compiler` with fresh build outputs, an unchanged rebuild, a
-`core/csv.rv` edit and a `core/binary.rv` edit. JSON includes elapsed
+`core/csv/csv.rv` edit and a `core/binary/binary.rv` edit. JSON includes elapsed
 and child CPU seconds. The first edit regenerates a library. The second
 also changes the driver because synchronous hosts embed that source. Digest
 checks verify both effects. The export and digest checks are outside the
@@ -294,7 +294,7 @@ Run `python3 tools/contracts.py stdlib.matrix --seed 123456 --cases 4096`
 and `python3 tests/stages/matrix.py`. Replay input `0` uses the smallest subnormal.
 Two equal entries previously produced a direction of length √2 and a fit
 of 2 for a unit slope. Keep the vector length in scaled units for division
-in `core/matrix.rv`. A mixed target can also include the largest finite
+in `core/matrix/matrix.rv`. A mixed target can also include the largest finite
 value, so fit normal and subnormal contributions separately in that case.
 The storage test checks invalid extents before arithmetic or allocation.
 
@@ -342,7 +342,7 @@ with arbitrary arguments inside the callback test.
 
 Run `python3 tools/contracts.py stdlib.glob stdlib.glob_collect stdlib.platform --stage 2 --seed 1154137 --cases 512 --sdk-coverage --timeout 1200`.
 Keep the byte and scalar models in [glob.rv](../tests/contracts/stdlib/glob.rv)
-separate. Link only `paths` from `core/glob.rv` into the scripted cursor
+separate. Link only `paths` from `core/glob/glob.rv` into the scripted cursor
 test so a read error after partial progress is repeatable. The real
 filesystem tests also check traversal order and recursive deduplication.
 
@@ -413,7 +413,7 @@ Check scores and checkpoint indices independently of that choice.
 Run `python3 tools/contracts.py stdlib.time stdlib.time_zones stdlib.url stdlib.url_inputs stdlib.url_policy --stage 2 --cases 256 --seed 449122 --sdk-coverage --timeout 1200`.
 The time anchors come from the IANA 2025b transitions pinned in
 `tools/zone_offsets.py`. Recheck both signed timestamp limits and the
-local transition dates when updating that data. Link `core/url.rv` in
+local transition dates when updating that data. Link `core/url/url.rv` in
 the policy suite to construct inconsistent IP records and prefix widths.
 Keep valid IPv6 bit checks on the public SDK path in `url_inputs.rv`.
 
@@ -573,7 +573,7 @@ Run `python3 tools/contracts.py stdlib.mqtt stdlib.mqtt_session --stage 2 --case
 
 Run `python3 tools/contracts.py stdlib.docopt --stage 2 --seed 673257 --cases 1024 --sdk-coverage`.
 Use full edit-distance rows on short Unicode names in the tests so the
-oracle is independent of the five-cell band in `core/docopt.rv`.
+oracle is independent of the five-cell band in `core/docopt/docopt.rv`.
 The repeated optional group tests rely on duplicate positions being
 discarded even when an alternative consumes no input.
 
@@ -598,13 +598,13 @@ Run `python3 tools/contracts.py stdlib.layout --seed 3011534 --cases 16384`
 for track allocation, pixel clipping and the exact grid and visible row
 limits. Replay `0` includes an 11 by 12 image in a 10 by 10 box. A
 truncated height of 10 can still exceed the box before rounding. In
-`core/layout.rv`, use the height when the computed height ties the limit.
+`core/layout/layout.rv`, use the height when the computed height ties the limit.
 
 Run `python3 tools/contracts.py stdlib.tween --seed 4484465 --cases 65536`
 for constant lines, polynomial references, keyframe boundaries and motion.
 Replay input `0` includes the maximum finite extrapolation in either
 direction. At that scale even binary64 rounds `1 - t` to `-t`, so
-`core/tween.rv` returns the common finite endpoint directly.
+`core/tween/tween.rv` returns the common finite endpoint directly.
 
 For gradients and model files, run
 `python3 tools/contracts.py stdlib.autodiff stdlib.safetensors --seed 49204 --cases 1024`.
@@ -641,7 +641,7 @@ the two axes at tangency. Moving one by another 1/8 must clear contact.
 
 Run `python3 tools/contracts.py stdlib.navigation --stage 2 --seed 1108117 --cases 512 --sdk-coverage --timeout 1200`.
 In `test_navigation_sight_lines`, keep `navigation_touches` independent
-of the stepping algorithm in `core/navigation.rv`. Test overlaps on
+of the stepping algorithm in `core/navigation/navigation.rv`. Test overlaps on
 both grid axes and project the
 unit square onto the ray normal using doubled integer distances. Check
 `first_wall`, `line_clear` in both directions and the entire `visible`
@@ -649,7 +649,7 @@ mask. Keep the million-cell inputs in `test_navigation_bounds` on replay 0.
 
 Run `python3 tools/contracts.py stdlib.platform stdlib.archive --stage 2 --cases 256 --seed 970312 --sdk-coverage --timeout 1200`.
 The `archive` fragment in `tools/contracts.py` includes the GNU tar
-record builder from `core/archive.rv`. The platform fixture supplies
+record builder from `core/archive/archive.rv`. The platform fixture supplies
 only zeroed fields and padding of up to 512 bytes. Test binary sizes
 through the header alone to avoid allocating the payload. The regular
 archive suite still exercises the host writer and staged publication.
@@ -767,7 +767,7 @@ calling the scanner. Recheck with
 The generated-only run previously missed version reporting, hex color
 parsing and FAT32 free-space hints. Keep `stdlib.cli` version messages
 bounded and verify the exact text before reporting. `stdlib.fat_info`
-links `_fsinfo` from `core/fat.rv` so each draw can test full and nearly
+links `_fsinfo` from `core/fat/fat.rv` so each draw can test full and nearly
 full layouts in 512 bytes. `stdlib.fat` checks the full volume and backup
 on fixed inputs. Keep the 40-sector FAT12 image for generated tests.
 It has 23 data clusters after the reserved sector, two copies of the
@@ -1057,7 +1057,7 @@ inside `build/unicode_text.rs`. The SDK calls those definitions directly.
 The two gitlinks in `.gitmodules` contain upstream repositories with their
 own RustV programs. In `tools/contracts.py`, `source_files` prunes only
 `stdlib/lantern` and `stdlib/rustv-sdl` at the top level. Continue to scan
-RustV's `core/lantern.rv`, `core/lantern/`, `stdlib/sdl/src` and new local subdirectories.
+RustV's `core/lantern/lantern.rv`, `core/lantern/`, `stdlib/sdl/src` and new local subdirectories.
 Otherwise a recursive checkout adds duplicate SDL files and external
 examples with no corresponding SDK probes. Run `python3 tests/contract_runner.py`
 to check both forms of checkout and changes to the compiled sources.
@@ -1124,8 +1124,8 @@ timeout. The 64-slot test gets 5,160 bytes plus a checked 16-byte tail
 from `tests/contracts/kernel_host.rs`, even at the maximum clock tick.
 
 Keep this scan independent of Make and the public registry. The two
-functions in `core/notes.rv` have distinct music and kernel probes but
-each has only one source identity. The same applies to `core/cpio.rv`
+functions in `core/music/notes.rv` have distinct music and kernel probes but
+each has only one source identity. The same applies to `core/initrd/cpio.rv`
 through `stdlib.initrd` and `kernel.initrd`. Run
 `python3 tools/contracts.py stdlib.initrd kernel.initrd --stage 2 --seed 1167137 --cases 384 --sdk-coverage --timeout 1200`.
 Keep the hand-built records independent of the archive writer. The
@@ -1277,7 +1277,7 @@ Run `python3 tools/contracts.py stdlib.binary --stage 2 --cases 512 --seed 10515
 In `test_binary_restored_limit`, replay 0 for a one-byte frame restored
 with a zero limit. Keep the successful control using the original decoder.
 Exercise both a canonical length above the limit and a redundant last
-group following the same incomplete prefix. See `core/binary.rv` and
+group following the same incomplete prefix. See `core/binary/binary.rv` and
 `tests/stages/binary_layouts.py` for the implementation and independent
 field vectors.
 
@@ -1583,7 +1583,7 @@ of `result.using` when changing cleanup. Acquisition failure skips both
 callbacks. If both the body and cleanup fail, the body error comes first.
 
 Run `python3 tools/contracts.py stdlib.error --cases 4096` for changes to
-`core/error.rv`, `core/runtime/error_context.rv` and `stdlib/modules/error_host.rs`. The generated chains
+`core/error/error.rv`, `core/runtime/error_context.rv` and `stdlib/modules/error_host.rs`. The generated chains
 use the last assigned code at each layer and search from the outermost
 layer. Check the preserved OS number against the original failure in a
 temporary directory. Keep the 20,001-layer walk in
@@ -1870,7 +1870,7 @@ and inspect `library.source_only` in the JSON report. The SDK entry
 requirement for public functions stays independent of source LCOV.
 
 Use `python3 tools/contracts.py stdlib.xml stdlib.xml_input --stage 2 --cases 128 --seed 882093 --sdk-coverage`
-to compare the file cursor with the direct byte reader in `core/xml.rv`.
+to compare the file cursor with the direct byte reader in `core/xml/xml.rv`.
 The latter injects short reads and a terminal read failure inside a token.
 Keep the SDK and direct counts separate. A callback failure on demand
 requires the direct fixture.
@@ -1926,7 +1926,7 @@ at least 65,536 and checks both signs of infinity.
 
 Run `python3 tools/contracts.py kernel.checksum kernel.blocks --stage 2 --sdk-coverage --cases 256`.
 The hash module calls `native.adler32` and `native.crc32` directly.
-Keep the four `core/checksum.rv` exports in `contract_kernels.sources`
+Keep the four `core/compression/checksum.rv` exports in `contract_kernels.sources`
 to test the slice entry points. The runner maps actual kernel probes
 by full name and source file into `library.source_only` for shared
 helpers. A hit in `core/native/native_checksum.rv` cannot cover the wrapper.
@@ -1988,7 +1988,7 @@ records its own calls, all inside trials.
 
 Use private temporary files for I/O. The SDK tests in `stdlib.audio`
 pass only invalid or empty WAVs to `audio.play_wav`. For nonempty frames
-`stdlib.playback` links the playback loop from `core/audio.rv` and all
+`stdlib.playback` links the playback loop from `core/audio/audio.rv` and all
 five bodies from `core/audio/audio_device.rv`. Its in-memory reader and sink
 use [local types](../tests/contracts/playback_host.rv) and a simulated
 clock. The runner redirects the host import and blanks host function
@@ -2052,7 +2052,7 @@ of the bytes it returns, including malformed short and long replies.
 Run `python3 tools/contracts.py stdlib.forms --stage 2 --cases 512 --seed 913658 --sdk-coverage`.
 Keep large schema and character limits on input 0. Check both the
 retained draft and the output of `forms.pairs` for disabled fields,
-malformed dates and invalid controls. In `core/forms.rv`, a field can
+malformed dates and invalid controls. In `core/forms/forms.rv`, a field can
 only enter the private visited set after a successful lookup. A missing
 name in `forms.message` returns before the second lookup.
 
@@ -2142,7 +2142,7 @@ client slot exercises release on a size error before the next request.
 Read only the binary prefix before calling `http.read_json` and check the
 field path on a type mismatch.
 `test_html_numeric_controls` checks the transition from a maximum of
-2^53 − 1 to 2^53 in `core/html.rv`. Preserve the original decimal bytes
+2^53 − 1 to 2^53 in `core/html/html.rv`. Preserve the original decimal bytes
 and the escaped invalid draft. Replays 1 and 2 check the two sides.
 Run `python3 tools/contracts.py stdlib.html --stage 2 --cases 512 --seed 1051537 --sdk-coverage`.
 Run `python3 tools/contracts.py stdlib.http stdlib.http_stream stdlib.http_content stdlib.html stdlib.multipart stdlib.sse --cases 256`.
@@ -2163,7 +2163,7 @@ Set `URL` to the printed address. Fetch a prefix with
 replace the archive.
 
 Run `python3 tools/contracts.py stdlib.document --stage 2 --cases 128 --seed 934100 --sdk-coverage`
-to check `core/runtime/document.rv`. Restrict the large buffers to
+to check `core/document/document.rv`. Restrict the large buffers to
 the first four edge cases. Reject excess input before calling the
 converter and count the output bytes after conversion. Verify the
 four public calls against a missing converter pack.
@@ -2175,7 +2175,7 @@ arguments to that loader. Assert the final event, EOF, the previous
 capture after a failed signature check and the new bytes on success.
 
 Keep `stdlib.system` desktop requests on the rejected side of validation. The runner clears both Linux display variables before the no-session clipboard test. The test checks them again when run independently.
-`stdlib.desktop_input` links the checks from `core/system.rv` directly to
+`stdlib.desktop_input` links the checks from `core/system/system.rv` directly to
 in-memory stand-ins through `COMPANIONS` and `FRAGMENTS` in
 `tools/contracts.py`. This checks valid forwarding and host errors without
 starting a clipboard or notification helper. Reproduce with

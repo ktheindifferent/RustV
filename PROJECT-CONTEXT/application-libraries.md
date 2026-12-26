@@ -4,9 +4,9 @@ Keep public implementations and tests in RustV. The [library guide](library.md#a
 
 ## Tensors and dense networks
 
-`core/tensor.rv` validates shape and finiteness before exposing an opaque tensor. Row-major projection uses zero strides for singleton axes so broadcasting does not allocate two expanded operands. The 32-axis and 16,777,216-element limits also apply to computed shapes. Attention stores one score row and omits future positions before computing any dots. Image filters use NHWC inputs and HWIO kernels.
+`core/tensor/tensor.rv` validates shape and finiteness before exposing an opaque tensor. Row-major projection uses zero strides for singleton axes so broadcasting does not allocate two expanded operands. The 32-axis and 16,777,216-element limits also apply to computed shapes. Attention stores one score row and omits future positions before computing any dots. Image filters use NHWC inputs and HWIO kernels.
 
-`core/neural.rv` uses the same matrix products for prediction and derivatives. A hidden layer applies its activation after bias. Leave the last layer linear so cross entropy can use log-softmax directly. The parameter order is input by output followed by biases, in layer order. `RVN1` and `RVA1` use distinct headers so an inference-only save cannot silently reset Adam. See the [wire format](../docs/api/neural.md#resume-a-shuffled-epoch) before changing either. The scaler and data order belong to the application.
+`core/neural/neural.rv` uses the same matrix products for prediction and derivatives. A hidden layer applies its activation after bias. Leave the last layer linear so cross entropy can use log-softmax directly. The parameter order is input by output followed by biases, in layer order. `RVN1` and `RVA1` use distinct headers so an inference-only save cannot silently reset Adam. See the [wire format](../docs/api/neural.md#resume-a-shuffled-epoch) before changing either. The scaler and data order belong to the application.
 
 Run `make compiler build/rustv2`, `python3 tools/contracts.py stdlib.tensor stdlib.neural` and `build/rustv1 run examples/shape_classifier.rv -- build/marks.rvn`. The contracts include numerical derivatives, a resumed short batch, truncated files, index extremes and an independent batched product. The classifier uses held-out noise on the same set of stroke positions. Use `python3 tests/stages/module_targets.py` and `make docs && node tests/browser/docs_api.cjs` for embedded and playground coverage.
 
@@ -22,7 +22,7 @@ art is part of the source. Its RVAT export is also the game fixture.
 
 ## Vision
 
-`core/vision.rv` accepts tightly packed RGBA bytes so model input, feature resizing, mask processing and box association can also run in synchronous imports. The public [vision guide](../docs/api/vision.md) uses NHWC like `tensor.conv2d`. Keep integer resize placement with each frame. Recomputing a single ideal scale loses the rounding on the second dimension. An area filter shrinks the smaller output axis first when the other axis grows. Clip inverse taps to the visible crop before iterating to avoid expanding a long thin image into a giant square.
+`core/vision/vision.rv` accepts tightly packed RGBA bytes so model input, feature resizing, mask processing and box association can also run in synchronous imports. The public [vision guide](../docs/api/vision.md) uses NHWC like `tensor.conv2d`. Keep integer resize placement with each frame. Recomputing a single ideal scale loses the rounding on the second dimension. An area filter shrinks the smaller output axis first when the other axis grows. Clip inverse taps to the visible crop before iterating to avoid expanding a long thin image into a giant square.
 
 Run `python3 tools/contracts.py stdlib.vision stdlib.tensor --stage 2 --cases 256`. [Vision tests](../tests/contracts/stdlib/vision.rv) cover area conservation, byte-level compositing, half-pixel centers, extreme aspect ratios, NMS ordering, target reuse, and region connectivity. Numeric spot checks used [PyTorch bilinear](https://docs.pytorch.org/docs/stable/generated/torch.nn.functional.interpolate.html) with corner alignment and antialiasing disabled, separate overlap weights for area sampling and SciPy region labeling. Those external checks are supplementary.
 
@@ -36,15 +36,15 @@ Run the training command in the guide followed by `cmp build/learned.safetensors
 
 ## Sprite sheets
 
-`core/atlas.rv` uses `vision.segment` to isolate alpha-connected sprites even when boxes overlap. Packing preserves frame order and untrimmed origins for animation and hit testing. The skyline search is deterministic and bounded, without rotation or a fit guarantee. [RVAT v1](../docs/api/atlas.md#atlasdirectory) stores the same directory before raw pixels or beside a separate PNG. Imported frames may alias texels. Limits apply independently to output and total original area so repeated references cannot expand without bound.
+`core/atlas/atlas.rv` uses `vision.segment` to isolate alpha-connected sprites even when boxes overlap. Packing preserves frame order and untrimmed origins for animation and hit testing. The skyline search is deterministic and bounded, without rotation or a fit guarantee. [RVAT v1](../docs/api/atlas.md#atlasdirectory) stores the same directory before raw pixels or beside a separate PNG. Imported frames may alias texels. Limits apply independently to output and total original area so repeated references cannot expand without bound.
 
 Run `python3 tools/contracts.py stdlib.atlas stdlib.vision --stage 2 --cases 256` for generated trimmed round trips, placement, label and malformed input checks. See the [Lantern example](../docs/lantern.md#draw-a-trimmed-frame) for display coordinates.
 
 ## Differentiable graphs and weight exchange
 
-`core/autodiff.rv` records only a requested target’s dependencies. `core/tensor/autodiff_ops.rv` implements the reverse rules and is included in the same module. Keep the parts below the browser source size limit. A shared input gets contributions from every path. Inverted dropout replays its mask, and attention recomputes each score row. Adam compares parameter values with the trace and clips the joint gradient before updating either moment.
+`core/autodiff/autodiff.rv` records only a requested target’s dependencies. `core/tensor/autodiff_ops.rv` implements the reverse rules and is included in the same module. Keep the parts below the browser source size limit. A shared input gets contributions from every path. Inverted dropout replays its mask, and attention recomputes each score row. Adam compares parameter values with the trace and clips the joint gradient before updating either moment.
 
-`core/safetensors.rv` parses the restricted JSON directory directly to detect duplicate names before any map can overwrite one. Validate byte ranges independently of member order. Raw inspection permits empty entries and nonfinite bit patterns. Converting to a tensor enforces dense, finite values. Round binary64 directly to the two 16-bit formats to preserve ties around a binary32 rounding boundary.
+`core/safetensors/safetensors.rv` parses the restricted JSON directory directly to detect duplicate names before any map can overwrite one. Validate byte ranges independently of member order. Raw inspection permits empty entries and nonfinite bit patterns. Converting to a tensor enforces dense, finite values. Round binary64 directly to the two 16-bit formats to preserve ties around a binary32 rounding boundary.
 
 Run `python3 tools/contracts.py stdlib.autodiff stdlib.safetensors` for central differences, masked attention, deterministic replay, optimizer restart, malformed files and conversion edges. [Ink Lab](../docs/learning.md) uses the same RustV graph for training and interactive inference. Regenerate the original `examples/ai/ink.safetensors` with the guide’s trainer and verify the two `ink_test.rv` cases. Its JSON replay exercises the sample buttons, drawing and undo.
 
@@ -84,7 +84,7 @@ transpose. The last slot stores the carry, even for a row of length zero.
 Reverse within the valid prefix and write outputs back in original order.
 Recompute gates from the trajectory during backpropagation to avoid a
 graph proportional to sequence length. Skip the discrete length edge in
-`core/autodiff.rv` for the same reason as embedding IDs.
+`core/autodiff/autodiff.rv` for the same reason as embedding IDs.
 
 Run `python3 tools/contracts.py stdlib.recurrent stdlib.autodiff --stage 2 --cases 256`.
 `tests/contracts/stdlib/recurrent.rv` checks all operands by central
@@ -112,19 +112,19 @@ training, the held-out check and compiled web export.
 
 ## Tokenization and indexed losses
 
-`core/tokenizer.rv` orders candidate pairs by rule ID and byte offset. Existing entries in the heap can become stale after another merge. Check both current neighbors before applying a candidate. Raw ID files from [the converter](../examples/ai/tokens.rv) carry no vocabulary ID, so keep them with the exact vocabulary. The stream decoder validates incomplete UTF-8 prefixes before saving them.
+`core/tokenizer/tokenizer.rv` orders candidate pairs by rule ID and byte offset. Existing entries in the heap can become stale after another merge. Check both current neighbors before applying a candidate. Raw ID files from [the converter](../examples/ai/tokens.rv) carry no vocabulary ID, so keep them with the exact vocabulary. The stream decoder validates incomplete UTF-8 prefixes before saving them.
 
-`core/tensor.rv` stores exact indices in ordinary dense tensors. The top-k heap keeps the weakest selected class at its root and resolves equal scores by lower index. In `core/autodiff.rv` and `core/tensor/autodiff_ops.rv`, embedding and sparse loss skip their discrete input edge during backpropagation. Passing a zero into a singular derivative would still allow a spurious failure. Run `python3 tools/contracts.py stdlib.tokenizer stdlib.tensor stdlib.autodiff --stage 2 --cases 256` to compare with sequential rule application, independent rankings, a dense loss and numerical derivatives.
+`core/tensor/tensor.rv` stores exact indices in ordinary dense tensors. The top-k heap keeps the weakest selected class at its root and resolves equal scores by lower index. In `core/autodiff/autodiff.rv` and `core/tensor/autodiff_ops.rv`, embedding and sparse loss skip their discrete input edge during backpropagation. Passing a zero into a singular derivative would still allow a spurious failure. Run `python3 tools/contracts.py stdlib.tokenizer stdlib.tensor stdlib.autodiff --stage 2 --cases 256` to compare with sequential rule application, independent rankings, a dense loss and numerical derivatives.
 
 Run `python3 tests/sdk/docs.py` after `make compiler-lantern docs` to compare the `token-batch` example in `docs/text-models.md` with the playground and the native driver. Its two rows of three token IDs each produce four features per input position.
 
 ## Causal decoder
 
-`core/transformer.rv` has two paths. The graph scores selected positions for prediction and backpropagation. A cache computes only the new query, appending immutable key and value tensors along the time axis. Appending copies prior rows. Keep attention scaling, normalization epsilon and head ordering identical. `python3 tools/contracts.py stdlib.transformer --stage 2 --cases 256` compares prefixes, derivatives, chunked sampling and archive validation.
+`core/transformer/transformer.rv` has two paths. The graph scores selected positions for prediction and backpropagation. A cache computes only the new query, appending immutable key and value tensors along the time axis. Appending copies prior rows. Keep attention scaling, normalization epsilon and head ordering identical. `python3 tools/contracts.py stdlib.transformer --stage 2 --cases 256` compares prefixes, derivatives, chunked sampling and archive validation.
 
 `core/tensor/tensor_quantized.rv` stores signed levels in row order with
 symmetric limits, F32 scales and low nibbles first. Start each row at
-a new byte even for odd widths. The compact path in `core/transformer.rv`
+a new byte even for odd widths. The compact path in `core/transformer/transformer.rv`
 transposes projections so each dot product reads one contiguous row.
 Read lookup tables in their original order. Share cache and sampling
 logic with dense models and keep accumulation in feature order for
@@ -139,15 +139,15 @@ or storage format.
 
 ## Weighted navigation
 
-`core/navigation.rv` indexes a heap by cell so a better route can move an existing entry up. A* and multi-goal fields search backwards. Charge the cost of the cell the actor enters on the forward journey. The forward budget search charges its neighbor instead. Sight lines compare rational crossing times and test both side cells at a corner. Clearance is a horizontal and vertical pass over the wall mask, including the exterior.
+`core/navigation/navigation.rv` indexes a heap by cell so a better route can move an existing entry up. A* and multi-goal fields search backwards. Charge the cost of the cell the actor enters on the forward journey. The forward budget search charges its neighbor instead. Sight lines compare rational crossing times and test both side cells at a corner. Clearance is a horizontal and vertical pass over the wall mask, including the exterior.
 
 Run `python3 tools/contracts.py stdlib.navigation` to compare both searches to repeated forward relaxation on generated boards. With the [Lantern SDK](lantern.md), run `build/lantern-local/rustv1 test examples/lantern/night_ferry.rv`. Set `RUSTV_LANTERN_REPLAY=examples/lantern/night_ferry.json` and `RUSTV_LANTERN_PREVIEW_FILE=build/voyage.png` when running the example with a fresh preview path. The replay should print `Harbor lit` with 48 fuel left. Cache the closest route between voyages and the pointer route while a tile stays selected. Re-running both searches on every idle frame can dominate the interpreted replay.
 
 ## Forms and layout
 
-`core/forms.rv` keeps the schema, saved values, draft values and interaction state separate. Field-level errors are visible on touch or submission. Built-in errors take priority over application rules. A change to any value invalidates custom errors because a rule can span fields. Binding a submission rejects repeated, disabled and unknown keys before exporting pairs. Do not let a missing key re-use the initial value. A missing checkbox is unchecked.
+`core/forms/forms.rv` keeps the schema, saved values, draft values and interaction state separate. Field-level errors are visible on touch or submission. Built-in errors take priority over application rules. A change to any value invalidates custom errors because a rule can span fields. Binding a submission rejects repeated, disabled and unknown keys before exporting pairs. Do not let a missing key re-use the initial value. A missing checkbox is unchecked.
 
-`core/layout.rv` uses half-open rectangles and checked extents. Track allocation removes saturated tracks before rounding cumulative proportional shares. This gives the last flexible track any remaining pixel without exceeding its cap. Virtual scrolling clips first and last rows without allocating the full list.
+`core/layout/layout.rv` uses half-open rectangles and checked extents. Track allocation removes saturated tracks before rounding cumulative proportional shares. This gives the last flexible track any remaining pixel without exceeding its cap. Virtual scrolling clips first and last rows without allocating the full list.
 
 Run `python3 tools/contracts.py stdlib.forms stdlib.layout` for malformed submissions, dates, whole-number extremes, 400 generated track sets and per-pixel scroll hits. Run `make docs && node tests/browser/docs_api.cjs` to exercise the same guides in the playground. For character scans in interpreted helpers use `text.codepoints`. The worker lacks the core byte-at-offset call.
 
@@ -161,7 +161,7 @@ The browser player limits each callback. The editor advances one 12 × 9 input t
 
 ## Interactive panels
 
-`core/ui.rv` is a value-based state machine. Store keyboard focus and pointer capture separately. A button requires both edges over the same control. Disabled controls block hits and skip traversal. A change of model or geometry preserves focus by name and cancels capture. Text offsets are scalar indices. Multiplication for stepped sliders uses `math.mul_div` and the low word of the exact remainder to round even at the full unsigned range.
+`core/ui/ui.rv` is a value-based state machine. Store keyboard focus and pointer capture separately. A button requires both edges over the same control. Disabled controls block hits and skip traversal. A change of model or geometry preserves focus by name and cancels capture. Text offsets are scalar indices. Multiplication for stepped sliders uses `math.mul_div` and the low word of the exact remainder to round even at the full unsigned range.
 
 `native/lantern/panel.rv` shares geometry between drawing and hit testing. It uses the comfortable bitmap face at seven logical pixels per scalar, an 18-pixel line, a nine-pixel horizontal inset and nine-pixel endpoint padding for slider thumbs. Mouse clicks use release coordinates. Immediate actions live for one step. Pass changed models back through `ui.replace`. Windowed and browser inputs are normalized before calling `ui.step`.
 
@@ -179,7 +179,7 @@ Build the [Lantern SDK](lantern.md), test `examples/lantern/print_studio.rv`, th
 
 ## Nested scroll panes
 
-`core/ui/ui_view.rv` shares the panel's pointer and keyboard transitions in `core/ui.rv`. Intersect in the parent’s content coordinates before translating into screen pixels. Keep the offset into the original control as well as the visible rectangle. This avoids signed coordinates and supports a full-width `int` extent. Parent-first order and disjoint siblings let one forward pass refresh descendants. Wheel movement consumes distance inside out. Drag deltas use the initial thumb position to avoid rounding drift.
+`core/ui/ui_view.rv` shares the panel's pointer and keyboard transitions in `core/ui/ui.rv`. Intersect in the parent’s content coordinates before translating into screen pixels. Keep the offset into the original control as well as the visible rectangle. This avoids signed coordinates and supports a full-width `int` extent. Parent-first order and disjoint siblings let one forward pass refresh descendants. Wheel movement consumes distance inside out. Drag deltas use the initial thumb position to avoid rounding drift.
 
 `native/lantern/view.rv` draws full controls directly. For a partial control it draws at a negative local origin into a transparent frame and freezes just the visible region. This keeps the text grid, slider inset and pointer coordinates aligned. `tests/programs/lantern/lantern.rv` compares five crops against an unscrolled panel.
 
@@ -193,7 +193,7 @@ Keep the source after `ui_view.rv` in compiler, portable, Playground and module 
 
 ## Virtual tables
 
-`core/datagrid.rv` stores row indices and the geometry of one heading per column. Keep the scroll range in rows. Multiplying the full count by a stride would exclude large virtual sources. `window` bounds the last page before adding the first index. The scrollbar uses a full-width quotient and keeps the original row on a press and release at the same pixel. `order` sorts indices with an explicit tie break in either direction.
+`core/datagrid/datagrid.rv` stores row indices and the geometry of one heading per column. Keep the scroll range in rows. Multiplying the full count by a stride would exclude large virtual sources. `window` bounds the last page before adding the first index. The scrollbar uses a full-width quotient and keeps the original row on a press and release at the same pixel. `order` sorts indices with an explicit tie break in either direction.
 
 `native/lantern/table.rv` shares the event conversion and fixed character grid in `native/lantern/panel.rv`. It checks row and column counts before painting. [Signal Desk](../docs/lantern.md#inspect-rows-in-a-virtual-table) keeps the displayed row index separate from the pinned record ID. Give one widget at a time keyboard traversal.
 
@@ -201,7 +201,7 @@ Run `python3 tools/contracts.py stdlib.datagrid stdlib.ui stdlib.layout`. On the
 
 ## Pen and pointer input
 
-`core/strokes.rv` has no renderer dependency. Keep original ticks in
+`core/strokes/strokes.rv` has no renderer dependency. Keep original ticks in
 `at_time` so rounding a large absolute timestamp through a float never
 changes it. For distance, clipping and nearest-point queries, `_time`
 takes the two components of the ratio. Rounding 3/10 first can move the
@@ -226,7 +226,7 @@ from ordinary simplification.
 
 ## Signal plots
 
-`core/plot.rv` keeps coordinates independent of the renderer. Windows
+`core/plot/plot.rv` keeps coordinates independent of the renderer. Windows
 are half open and refer to the original recording. Keep projection and
 pointer rounding in sync. The integer inverse of the pixel map bounds
 each group, splitting at gaps even inside one column. Return first,
@@ -256,7 +256,7 @@ See [the walkthrough](../docs/boards.md#inspect-a-recording).
 
 ## Digital filters
 
-`core/dsp.rv` keeps normalized, real second-order sections separate from
+`core/dsp/dsp.rv` keeps normalized, real second-order sections separate from
 per-channel delay state. Filter order and arithmetic stay fixed across
 packet boundaries. Only `process_pcm` rounds outputs to single precision.
 Keep the source in the synchronous, portable and playground lists when
@@ -281,17 +281,17 @@ distribution across rows can differ.
 
 ## Sensor and protocol state
 
-Embedded MQTT imports `encoding`. `core/encoding.rv` supplies conversions
+Embedded MQTT imports `encoding`. `core/encoding/encoding.rv` supplies conversions
 and `core/bytes/encoding_sync.rv` supplies the UTF-8 adapters without SDK calls.
 Keep the parser's exclusions and `tools/target_matrix.py` aligned. Embedded
 code excludes digest and decryption APIs. Include `encoding` in the partial
 import list in `Libraries::serial_entry` because native callers can still
 use the rest of the module.
 
-`core/devices.rv` takes explicit clock and input samples. Poll a wrapping
+`core/devices/devices.rv` takes explicit clock and input samples. Poll a wrapping
 clock in less than half a cycle to distinguish a wrap from a backwards
-jump. `core/wire.rv` bounds the unfinished COBS or SLIP frame and drops
-an overrun up to the next delimiter. `core/mqtt.rv` separates byte decoding
+jump. `core/wire/wire.rv` bounds the unfinished COBS or SLIP frame and drops
+an overrun up to the next delimiter. `core/mqtt/mqtt.rv` separates byte decoding
 from the client session so both run on all targets. MQTT protocol errors
 invalidate the stream. Keep outgoing identifiers until the final receipt.
 Incoming QoS 2 publications wait for PUBREL to prevent duplicate delivery.
@@ -309,7 +309,7 @@ for the shared protocol code and the smaller AVR subset. The
 `python3 tests/sdk/sdk_cli.py` and `python3 tests/stages/module_targets.py`
 after changing either list.
 
-`core/sensors.rv` separates I²C command plans from checked reply decoding.
+`core/sensors/sensors.rv` separates I²C command plans from checked reply decoding.
 SHT3x and SHT4x share framing but use different humidity scaling. The
 1-Wire CRC processes the low bit first. The 280-series compensation curves
 share the signed, truncated fine temperature. Keep the register order
