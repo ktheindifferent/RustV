@@ -88,7 +88,7 @@ COMPILER_SOURCES += core/uefi/uefi.rv core/uefi/uefi_serial.rv core/uefi/uefi_at
     core/uefi/uefi_timer.rv core/uefi/uefi_events.rv core/uefi/uefi_fault.rv core/uefi/uefi_link.rv \
     stdlib/modules/types/uefi_types.rs
 COMPILER_SOURCES += core/arduino/arduino.rv core/arduino/arduino_records.rv core/arduino/arduino_blocks.rv \
-    core/arduino/arduino_control.rv core/arduino/arduino_avr.rv stdlib/modules/types/arduino_types.rs
+    core/arduino/arduino_control.rv core/arduino/arduino_avr.rv core/arduino/avr_settings.rv stdlib/modules/types/arduino_types.rs
 COMPILER_SOURCES += core/firmware/firmware.rv stdlib/modules/types/firmware_types.rs
 COMPILER_SOURCES += core/source/source.rv stdlib/modules/types/source_types.rs
 COMPILER_SOURCES += core/modbus/modbus.rv stdlib/modules/types/modbus_types.rs

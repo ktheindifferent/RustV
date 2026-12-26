@@ -43,6 +43,31 @@ On Linux with GNU timeout and QEMU's AVR emulator, `make check-arduino` compares
 
 QEMU covers CPU and USART behavior. SimAVR 1.6 also exercised digital output, pull-ups, PWM endpoints, ADC, EEPROM read-back and the no-device I²C path on the three MCU types. For that last case run `build/rustv-arduino uno examples/arduino/register_reader.rv build/register.hex` and `timeout 2s simavr -m atmega328p -f 16000000 build/register.hex`. Expect repeated `No response` output. For an EEPROM loop, check nested `eeprom_update(i, eeprom_read(j))` across byte 255. SimAVR read all 24 test values back on the three chips. Physical pin behavior, timing and transactions with attached SPI and I²C devices remain unverified.
 
+## Linked sources and persistent settings
+
+`arduino.compile_sources` shares one symbol table. `_board_sources` checks
+each file's imports and delimiter pairs before rebasing retained tokens.
+Source bytes, tokens, memory and routine counts apply to the whole image.
+Keep `arduino.compile` on the same path for identical diagnostics on one file.
+
+[avr_settings.rv](../core/arduino/avr_settings.rv) is a firmware input
+returned by `arduino.settings_source()`. It uses board host declarations.
+Bundle the original text in `bootstrap/synchronous.rs` for compiled programs
+and `tools/build_docs.py` before tokenizing SDK helpers. An attachment in a
+project must not shadow it. Link it exactly once with `--settings` or
+`--lib core/arduino/avr_settings.rv`.
+
+Run `make check-arduino`. The [host test](../tests/programs/arduino/arduino_settings.rv)
+replays changed bytes, since an update to an identical cell skips the
+physical write. It checks every cut, selected torn bytes, every single-bit
+change to the latest slot and generation wrap. This does not model
+low-voltage writes to other cells. Use a disposable EEPROM image for the
+[rotation fixture](../tests/fixtures/arduino_settings.rv). A separate SimAVR
+1.6 check on all four profiles yielded `0 1 2 3 4 5 6 settings ok`.
+For example, after the build, run
+`timeout 12s simavr -m atmega328p -f 16000000 build/avr-settings-uno.hex`.
+The idle loop runs until timeout. Hardware qualification remains open.
+
 ## Modbus on boards and desktop
 
 `core/modbus/modbus.rv` implements the PDU checks, four-table simulator, RTU timing and incremental TCP framing. Use the same input corpus through `tests/contracts/stdlib/modbus.rv` on stages 0, 1 and 2. The serial decoder takes silence between characters. `examples/arduino/register_bank.rv` instead samples a wrapping clock at the end of each character, so it adds one character time to both thresholds on a nonempty read.

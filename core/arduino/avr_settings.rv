@@ -1,0 +1,112 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A ring of 24-byte records for the AVR board compiler. Offsets 0 and 1
+// hold the commit marker and format. The next ten little-endian words are
+// schema, generation and eight values. CRC-16/MODBUS covers bytes 1..22.
+use std math;
+use std modbus;
+
+// Return the device capacity in bytes for the selected board.
+host fn eeprom_size() -> int;
+// Wait for a pending write and return the byte as a zero-extended word.
+host fn eeprom_read(int at) -> u16;
+// Write the low byte only when the cell differs, then wait for completion.
+host fn eeprom_update(int at, u16 value);
+
+const SETTINGS_BYTES = 24;
+const SETTINGS_WORDS = 8;
+const SETTINGS_READY: u16 = 165u16;
+const SETTINGS_FORMAT: u16 = 1u16;
+
+copy struct Settings(bool valid, int slot, u16 schema, u16 generation,
+    array<u16,SETTINGS_WORDS> values);
+
+// Check capacity before multiplying an untrusted slot count or adding a base.
+fn settings_fit(int base, int slots) -> bool {
+    let size: int = eeprom_size();
+    base <= size && slots >= 2 && slots <= (size-base)/SETTINGS_BYTES
+}
+
+// Return a zeroed record with no authority to replace saved values.
+fn settings_empty() -> Settings {
+    Settings(false,0,0u16,0u16,array[0u16;SETTINGS_WORDS])
+}
+
+// Only call after checking that the entire slot fits.
+fn settings_read_word(int at) -> u16 {
+    eeprom_read(at) | (eeprom_read(at+1)<<8)
+}
+
+// Check the tag and integrity of one slot before exposing its contents.
+fn settings_read(int base, int slot) -> Settings {
+    let size: int = eeprom_size();
+    if base > size || slot >= (size-base)/SETTINGS_BYTES { return settings_empty(); }
+    let at: int = base+slot*SETTINGS_BYTES;
+    if eeprom_read(at) != SETTINGS_READY || eeprom_read(at+1) != SETTINGS_FORMAT {
+        return settings_empty();
+    }
+    let mut crc = 65535u16;
+    for i in 1..22 { crc = modbus.update_crc(crc,eeprom_read(at+i)); }
+    if settings_read_word(at+22) != crc { return settings_empty(); }
+    let mut values = array[0u16;SETTINGS_WORDS];
+    for i in 0..SETTINGS_WORDS { values[i] = settings_read_word(at+6+2*i); }
+    Settings(true,slot,settings_read_word(at+2),settings_read_word(at+4),values)
+}
+
+// Read the latest complete record, including its application schema.
+// At most 170 consecutive generations fit on any supported target, so
+// wrap at 65535 cannot span half of the serial number space.
+fn settings_load(int base, int slots) -> Settings {
+    let mut best = settings_empty();
+    if !settings_fit(base,slots) { return best; }
+    for slot in 0..slots {
+        let item = settings_read(base,slot);
+        if item.valid {
+            let gap = math.wrapping_sub(item.generation,best.generation);
+            if !best.valid || (gap != 0u16 && gap < 32768u16) { best = item; }
+        }
+    }
+    best
+}
+
+// Verify each byte before advancing. A failed cell leaves the destination
+// invalid or unchanged. eeprom_update skips identical bytes in hardware.
+fn settings_put(int at, u16 value) -> bool {
+    eeprom_update(at,value&255u16);
+    eeprom_read(at) == (value&255u16)
+}
+
+// Store a little-endian word only while the slot is uncommitted.
+fn settings_write_word(int at, u16 value) -> bool {
+    settings_put(at,value) && settings_put(at+1,value>>8)
+}
+
+// Skip a write, including the marker, when no application value changed.
+fn settings_equal(Settings old, u16 schema, array<u16,SETTINGS_WORDS> values) -> bool {
+    if !old.valid || old.schema != schema { return false; }
+    for i in 0..SETTINGS_WORDS {
+        if old.values[i] != values[i] { return false; }
+    }
+    true
+}
+
+// Only mark the replacement complete after its body and checksum are
+// durable. Keep the previous slot intact throughout the operation.
+fn settings_save(int base, int slots, u16 schema, array<u16,SETTINGS_WORDS> values) -> bool {
+    if !settings_fit(base,slots) { return false; }
+    let old = settings_load(base,slots);
+    if settings_equal(old,schema,values) { return true; }
+    let next: int = if old.valid { (old.slot+1)%slots } else { 0 };
+    let generation = if old.valid { math.wrapping_add(old.generation,1u16) } else { 0u16 };
+    let at: int = base+next*SETTINGS_BYTES;
+    if !settings_put(at,0u16) || !settings_put(at+1,SETTINGS_FORMAT) { return false; }
+    if !settings_write_word(at+2,schema) || !settings_write_word(at+4,generation) {
+        return false;
+    }
+    for i in 0..SETTINGS_WORDS {
+        if !settings_write_word(at+6+2*i,values[i]) { return false; }
+    }
+    let mut crc = 65535u16;
+    for i in 1..22 { crc = modbus.update_crc(crc,eeprom_read(at+i)); }
+    if !settings_write_word(at+22,crc) { return false; }
+    settings_put(at,SETTINGS_READY)
+}

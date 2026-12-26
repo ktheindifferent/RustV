@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Build with --settings. Pull D2 low at power-on to save a new ADC
+// threshold. Leave it open to read the old threshold without writing.
+host fn serial_begin(int baud);
+host fn serial_text(text message);
+host fn serial_u16(u16 value);
+host fn pin_input(int pin, bool pullup);
+host fn pin_output(int pin);
+host fn digital_read(int pin) -> bool;
+host fn digital_write(int pin, bool active);
+host fn analog_read(int channel) -> u16;
+host fn delay_ms(u16 ms);
+
+const START = 0;
+const SLOTS = 16;
+const SCHEMA: u16 = 1u16;
+
+// Show the generation that was actually recovered, even if saving failed.
+fn setup() -> u16 {
+    serial_begin(115200);
+    pin_input(2,true);
+    pin_output(13);
+    if !digital_read(2) {
+        let mut values = array[0u16;SETTINGS_WORDS];
+        values[0] = analog_read(0);
+        if !settings_save(START,SLOTS,SCHEMA,values) { serial_text("save failed\n"); }
+    }
+    let current = settings_load(START,SLOTS);
+    if !current.valid || current.schema != SCHEMA || current.values[0] > 1023u16 {
+        serial_text("default 512\n");
+        return 512u16;
+    }
+    serial_text("generation ");
+    serial_u16(current.generation);
+    serial_text(" threshold ");
+    serial_u16(current.values[0]);
+    serial_text("\n");
+    current.values[0]
+}
+
+// Drive the LED from later samples without touching EEPROM again.
+fn cycle(u16 threshold) -> u16 {
+    digital_write(13,analog_read(0)>=threshold);
+    delay_ms(20u16);
+    threshold
+}

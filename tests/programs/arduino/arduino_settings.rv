@@ -1,0 +1,150 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Link the SDK's board functions to a file-backed EEPROM. The first 96
+// bytes hold four slots. Byte 96 limits physical writes, then (address,
+// value) pairs record the exact order of completed, changed cells.
+use std fs;
+use std env;
+use std io;
+use std test;
+use std bytes as buf;
+use std modbus as bus;
+
+fn storage_file() -> path {
+    let id = env.process_id();
+    path(f"build/avr-settings-{id}.bin")
+}
+
+fn save_image(bytes data) -> result<unit> {
+    let file = io.stage(storage_file())?;
+    io.write(file,data)?;
+    io.commit(file)
+}
+
+fn image() -> bytes {
+    let ok(data) = fs.read_bounded(storage_file(),256) else {
+        test.expect(false,"EEPROM image missing");
+        return b"";
+    };
+    test.expect(buf.len(data) >= 97,"truncated EEPROM image");
+    data
+}
+
+fn eeprom_size() -> int { 96 }
+
+fn eeprom_read(int at) -> u16 {
+    test.expect(at < eeprom_size(),"EEPROM read outside device");
+    option_unwrap_or(to_u16(image()[at]),256u16)
+}
+
+fn eeprom_update(int at, u16 value) {
+    test.expect(at < eeprom_size() && value <= 255u16,"EEPROM write outside device");
+    let mut data = image();
+    let byte = option_unwrap_or(to_int(value),256);
+    if data[at] == byte || (buf.len(data)-97)/2 >= data[96] { return; }
+    data[at] = byte;
+    let pair = option_unwrap_or(buf.from_octets([at,byte]),b"");
+    test.expect(is_ok(save_image(buf.concat(data,pair))),"cannot write EEPROM image");
+}
+
+// Reset the write budget and log without changing persistent data.
+fn snapshot() -> bytes { buf.index_range(image(),0,some(97),false) }
+
+// Save once, then replay the observed writes with power removed between
+// each pair. Also cover a torn byte in the next cell, even the marker.
+fn check_cuts(int slots, u16 schema, array<u16,8> values) -> result<unit> {
+    let mut before = snapshot();
+    let old = settings_load(0,slots);
+    save_image(before)?;
+    test.expect(settings_save(0,slots,schema,values),"save rejected");
+    let after = settings_load(0,slots);
+    test.expect(settings_equal(after,schema,values),"bad complete record");
+    let record = image();
+    let steps = (buf.len(record)-97)/2;
+    test.expect(steps >= 2 && steps <= 25,"unexpected physical write count");
+    if before[after.slot*24] != 0 {
+        test.equal(record[97],after.slot*24);
+        test.equal(record[98],0);
+    }
+    test.equal(record[buf.len(record)-2],after.slot*24);
+    test.equal(record[buf.len(record)-1],165);
+    for step in 0..steps {
+        let cell = record[97+step*2];
+        test.equal(cell/24,after.slot);
+        save_image(before)?;
+        test.equal(settings_load(0,slots),old);
+        for torn in [0,165,255,before[cell]^85] {
+            let mut damaged = before;
+            damaged[cell] = torn;
+            save_image(damaged)?;
+            let recovered = settings_load(0,slots);
+            test.expect(recovered == old || recovered == after,"mixed record after interrupted cell");
+        }
+        before[cell] = record[98+step*2];
+    }
+    save_image(before)?;
+    test.equal(settings_load(0,slots),after);
+    test.expect(settings_save(0,slots,schema,values),"identical save failed");
+    test.equal(image(),before);
+    ok(())
+}
+
+fn test_settings_recovery() -> result<unit> {
+    test.expect(fs.create_text(storage_file(),"")?,"scratch file already exists");
+    let mut erased = list<int>();
+    for _ in 0..97 { push(erased,255); }
+    save_image(option_ok_or(buf.from_octets(erased),"erased image")?)?;
+    let a = array[1u16,2u16,3u16,4u16,5u16,6u16,7u16,8u16];
+    let b = array[65535u16,32768u16,9u16,10u16,11u16,12u16,13u16,14u16];
+    for bounds in [(0,0),(0,1),(1,4),(49,2),(95,2),(65535,65535),(0,65535)] {
+        test.expect(!settings_save(bounds.0,bounds.1,0u16,a),"invalid ring accepted");
+        test.expect(!settings_load(bounds.0,bounds.1).valid,"invalid ring loaded");
+    }
+    test.expect(!settings_read(65535,65535).valid,"invalid slot accepted");
+    test.equal(buf.len(image()),97);
+    test.expect(settings_fit(48,2),"last two slots missing");
+    check_cuts(2,1u16,a)?;
+    check_cuts(2,2u16,b)?;
+    check_cuts(2,3u16,a)?;
+    let latest = settings_load(0,2);
+    let prior = settings_read(0,1);
+    test.equal((latest.slot,latest.generation,prior.generation),(0,2u16,1u16));
+    let stable = snapshot();
+    for i in 0..24 {
+        for bit in [1,2,4,8,16,32,64,128] {
+            let mut corrupt = stable;
+            corrupt[i] = corrupt[i]^bit;
+            save_image(corrupt)?;
+            test.equal(settings_load(0,2),prior);
+        }
+    }
+    // Model a stuck cell. No failed write may invalidate the latest copy.
+    save_image(stable)?;
+    test.expect(settings_save(0,2,4u16,b),"measure physical write count");
+    let writes = (buf.len(image())-97)/2;
+    test.expect(writes >= 2 && writes <= 25,"invalid measured write count");
+    for limit in 0..writes {
+        let mut blocked = stable;
+        blocked[96] = limit;
+        save_image(blocked)?;
+        test.expect(!settings_save(0,2,4u16,b),"incomplete write reported success");
+        test.equal(settings_load(0,2),latest);
+    }
+    // Seed one valid generation immediately before wrap and retire the other.
+    let mut wrap = stable;
+    wrap[24] = 0;
+    wrap[4] = 254;
+    wrap[5] = 255;
+    let mut crc = 65535u16;
+    for i in 1..22 { crc = bus.update_crc(crc,option_unwrap_or(to_u16(wrap[i]),0u16)); }
+    wrap[22] = option_unwrap_or(to_int(crc&255u16),0);
+    wrap[23] = option_unwrap_or(to_int(crc>>8),0);
+    save_image(wrap)?;
+    test.equal(settings_load(0,4).generation,65534u16);
+    check_cuts(4,7u16,b)?;
+    check_cuts(4,8u16,a)?;
+    test.equal(settings_load(0,4).generation,0u16);
+    check_cuts(4,9u16,b)?;
+    check_cuts(4,10u16,a)?;
+    test.equal(settings_load(0,4).slot,0);
+    fs.remove_file(storage_file())
+}

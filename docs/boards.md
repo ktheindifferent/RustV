@@ -14,6 +14,86 @@ build/rustv-arduino uno examples/arduino/blink.rv build/blink.hex
 
 In an installed SDK, use the included [command source](../examples/arduino/compile.rv) with `rustv run examples/arduino/compile.rv -- uno examples/arduino/blink.rv blink.hex`. A `.hex` destination receives Intel HEX. A `.bin` destination receives raw flash bytes starting at address zero. The compiler reports the required memory and publishes the output only after successful compilation. No AVR C compiler or assembler is needed.
 
+## Keep settings across restarts
+
+The [preferences example](../examples/arduino/preferences.rv) uses a saved
+threshold for its LED. On startup D2 selects whether to save A0 as the new
+threshold. The default is 512 when the record is missing, incompatible or
+out of range. To build the image without writing a device, run
+
+```sh
+build/rustv-arduino uno --settings examples/arduino/preferences.rv build/preferences.hex
+```
+
+Reserve an exclusive region of EEPROM. The example uses 16 slots starting
+at byte zero, so the next available address is 384. Call
+`settings_fit(base,slots)` before choosing a layout. You need at least two
+slots of 24 bytes each. Keep the base and slot count fixed across restarts.
+
+- `settings_load(base,slots)` returns a `Settings` record. Check `valid`
+  and `schema` before reading the eight `u16` words in `values`.
+  `slot` is zero-based. `generation` starts at zero and wraps after 65,535.
+  `settings_read(base,slot)` inspects an individual slot.
+- `settings_save(base,slots,schema,values)` verifies writes and returns
+  `false` on a bad region or failed read-back. Saving the same schema and
+  values succeeds without changing EEPROM. Saving different data writes
+  the next slot. Call it only when needed. Byte writes block the sketch.
+- A schema change is an application decision. Read and migrate the last
+  record before saving new values. The loader always selects the newest
+  complete record regardless of schema.
+
+Byte 0 is the commit marker `0xa5`. Byte 1 is format 1. The schema,
+generation and values occupy bytes 2 through 21 as little-endian words.
+The last word is the [Modbus CRC](api/modbus.md) of bytes 1 through 21.
+The writer clears the destination marker, checks the body and checksum,
+then sets the marker last. The previous slot survives an interrupted update.
+A checksum detects many accidental changes. It cannot authenticate data.
+
+This assumes a single writer and interruptions confined to the byte being
+programmed. Enable suitable reset and brown-out protection for the device.
+See Microchip's [EEPROM guidance](https://onlinedocs.microchip.com/oxy/GUID-74F8229E-4C43-4FA0-BE7D-1AA303C6F8A4-en-US-6/GUID-33B45CA0-6DBF-4BC2-A53A-0177831FA698.html)
+and [wear distribution note](https://www.microchip.com/en-us/application-notes/an2526).
+
+### Compile an EEPROM sketch from RustV
+
+Use the desktop SDK for a complete EEPROM program. This example reads
+the first saved value only when its schema is current. The board compiler
+includes the settings routines in the program's memory estimate.
+
+```rustv
+use std arduino;
+
+fn main() -> result<unit> {
+    let board = arduino.Board::Uno;
+    let setup = "fn setup() -> u16 { let saved = settings_load(0,4); " +
+        "if saved.valid && saved.schema == 1u16 { return saved.values[0]; } 42u16 }";
+    let cycle = "fn cycle(u16 current) -> u16 { current }";
+    let app = arduino.compile_sources(board,[arduino.settings_source(),setup,cycle])?;
+    let ram = app.static_ram + app.stack;
+    print(if ram <= arduino.profile(board).ram { "fits" } else { "too large" });
+    ok(())
+}
+```
+
+```text
+fits
+```
+
+## Share a board helper
+
+Put reusable declarations in a separate `.rv` file and pass `--lib FILE.rv`
+before the sketch. Repeat this option to link multiple files. In a checkout
+these two programs use the same source.
+
+```sh
+build/rustv-arduino uno --lib core/arduino/avr_settings.rv examples/arduino/preferences.rv build/linked.hex
+cmp build/preferences.hex build/linked.hex
+```
+
+The [library API](api/arduino.md#link-board-libraries) takes strings in the
+same order. Each file brings complete declarations. One namespace and
+memory budget cover all files, including the built-in `--settings` input.
+
 ## Language subset
 
 - Supply `fn setup()` and `fn cycle()` for a program with no persistent state. To [carry state between readings](#carry-state-between-readings), return a value from `setup` and accept and return the same type in `cycle`. Define helpers before calling them. A helper takes up to eight scalars, fixed arrays or records and returns `unit`, a scalar or a record. Recursive calls are unsupported.
@@ -315,6 +395,7 @@ Declare only the functions you need. For example, `host fn digital_write(int pin
 | `i2c_write(u16 value) -> bool` | Send the low byte and check the acknowledgement. |
 | `i2c_read(bool acknowledge) -> u16` | Request a byte. Pass `false` for the last one. Returns 65535 on failure. |
 | `i2c_stop() -> bool` | Request STOP and report completion. I²C operations use bounded polling. |
+| `eeprom_size() -> int` | Return the selected board’s EEPROM capacity in bytes. |
 | `eeprom_read(int address) -> u16` | Read one persistent byte. A computed address is checked before access. |
 | `eeprom_update(int address, u16 value)` | Check the byte address, write the low byte only if it differs and wait for completion. An invalid computed address halts the board. |
 

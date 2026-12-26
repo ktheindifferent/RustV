@@ -1,0 +1,38 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Link with --settings. This fixture overwrites the last three slots of
+// an emulator's EEPROM. Run it only on a disposable image.
+host fn serial_begin(int baud);
+host fn serial_text(text message);
+host fn serial_u16(u16 value);
+
+// Alternate the schema and rotate across all three slots twice.
+fn exercise_store() -> bool {
+    let base: int = eeprom_size()-72;
+    if settings_fit(base,4) || settings_fit(base+1,3) { return false; }
+    let mut values = array[0u16;SETTINGS_WORDS];
+    let mut turn = 0u16;
+    for _ in 0..7 {
+        let old = settings_load(base,3);
+        values[0] = 32768u16+turn;
+        values[7] = 65535u16-turn;
+        if !settings_save(base,3,turn,values) { return false; }
+        let current = settings_load(base,3);
+        if !settings_equal(current,turn,values) { return false; }
+        if old.valid && current.slot != (old.slot+1)%3 { return false; }
+        if !settings_save(base,3,turn,values) { return false; }
+        let repeat = settings_load(base,3);
+        if repeat.generation != current.generation { return false; }
+        serial_u16(current.generation);
+        serial_text(" ");
+        turn += 1u16;
+    }
+    true
+}
+
+fn setup() {
+    serial_begin(115200);
+    if exercise_store() { serial_text("settings ok\n"); }
+    else { serial_text("settings failed\n"); }
+}
+
+fn cycle() {}

@@ -86,7 +86,7 @@ fn serial(Board target, int baud) -> result<Serial> {
 
 // Parse the board interface before emitting code. Never step outside the
 // section being parsed, even for a truncated but balanced declaration.
-struct _Code(list<lex.Token> tokens, list<int> pair, list<text> names);
+struct _Code(list<lex.Token> tokens, list<int> pair, list<text> names, list<int> units);
 copy struct _Literal(int n, bool narrow);
 struct _Signature(list<text> types, text output);
 struct _Routine(text name, list<text> names, list<option<int>> lengths,
@@ -110,6 +110,10 @@ fn _word(_Code src, int i) -> text {
 fn _error(_Code src, int i, text why) -> text {
     if i >= list_len(src.tokens) { return f"end of file: {why}"; }
     let t = src.tokens[i];
+    if list_len(src.units) > 0 {
+        let part = src.units[i];
+        return f"source {part}, {t.line}:{t.column}: {why}";
+    }
     f"{t.line}:{t.column}: {why}"
 }
 
@@ -180,6 +184,7 @@ fn _interface(text name) -> option<_Signature> {
         "pin_output" | "serial_begin" | "i2c_begin" { some(_Signature(["int"], "unit")) }
         "pin_input" | "digital_write" { some(_Signature(["int", "bool"], "unit")) }
         "digital_read" { some(_Signature(["int"], "bool")) }
+        "eeprom_size" { some(_Signature(list<text>(), "int")) }
         "analog_read" | "eeprom_read" { some(_Signature(["int"], "u16")) }
         "analog_write" | "eeprom_update" { some(_Signature(["int", "u16"], "unit")) }
         "delay_ms" | "delay_us" | "serial_put" | "serial_u16" { some(_Signature(["u16"], "unit")) }
@@ -334,6 +339,7 @@ fn _host(_Context ctx, int at, text name, int fixed, int mode, text string,
         "i2c_write" { w = _i2c_write(w); }
         "i2c_read" { w = _i2c_read(w); }
         "i2c_stop" { w = _i2c_stop(w); }
+        "eeprom_size" { w = _pair(w,24,profile(board).eeprom); }
         "eeprom_read" | "eeprom_update" {
             if fixed >= profile(board).eeprom {
                 return err(_error(src, at, "byte address outside EEPROM"));
@@ -686,7 +692,19 @@ fn _binary(list<int> words) -> result<bytes> {
 // Compile one board source string into an `arduino.Program` with raw `flash` bytes and SRAM
 // usage.
 fn compile(Board target, text source) -> result<Program> {
-    let tree = _parse(target, source)?;
+    compile_sources(target,[source])
+}
+
+// Return the board library for eight-word, versioned settings. Put it before
+// the sketch in compile_sources so the firmware helpers are available.
+fn settings_source() -> text {
+    embed_text("avr_settings.rv")
+}
+
+// Compile up to 32 ordered sources as one board program. Each file owns
+// balanced declarations. Host names, aliases and constants are shared.
+fn compile_sources(Board target, list<text> sources) -> result<Program> {
+    let tree = _parse(target, sources)?;
     let info = profile(target);
     let base = _base(target);
     let sp = base + info.ram - 1;

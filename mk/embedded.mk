@@ -27,11 +27,21 @@ check-arduino: compiler-arduino
 	build/rustv1 check --fast --lib examples/arduino/trace.rv
 	build/rustv1 check --fast --lib examples/arduino/meter.rv
 	build/rustv1 check --fast --lib examples/arduino/register_bank.rv
+	build/rustv1 check --fast --lib core/arduino/avr_settings.rv examples/arduino/preferences.rv
+	build/rustv1 check --fast --lib core/arduino/avr_settings.rv tests/fixtures/arduino_settings.rv
 	build/rustv1 check --fast --lib tests/fixtures/arduino_clock.rv
 	build/rustv1 check --fast --lib tests/fixtures/arduino_arrays.rv
 	build/rustv1 check --fast --lib tests/fixtures/arduino_choices.rv
 	build/rustv1 check --fast --lib tests/fixtures/arduino_state.rv
 	build/rustv-arduino uno examples/arduino/blink.rv build/blink.hex
+	build/rustv-arduino uno --settings examples/arduino/preferences.rv build/avr-threshold.hex
+	build/rustv-arduino uno --lib core/arduino/avr_settings.rv examples/arduino/preferences.rv build/avr-linked.hex
+	cmp build/avr-threshold.hex build/avr-linked.hex
+	@set -eu; for board in uno nano duemilanove168 mega2560; do \
+	    build/rustv-arduino "$$board" --settings tests/fixtures/arduino_settings.rv "build/avr-settings-$$board.hex"; \
+	done
+	sed '/^host fn /d' core/arduino/avr_settings.rv > build/arduino-settings.rv
+	build/rustv1 test tests/programs/arduino/arduino_settings.rv build/arduino-settings.rv
 	sed '/^host fn /d' examples/arduino/climate.rv > build/arduino-climate.rv
 	build/rustv1 run tests/programs/arduino/arduino_bus.rv build/arduino-climate.rv
 	sed '/^host fn /d' examples/arduino/trace.rv > build/arduino-trace.rv

@@ -92,3 +92,54 @@ fn main() -> result<unit> {
 Compile one board source string into an `arduino.Program` with raw `flash` bytes and SRAM usage. It reuses the RustV [source scanner](source.md). Syntax and type errors usually include a one-based line and column. The compiler checks the selected board's pins, timers, flash and SRAM. [Firmware files](firmware.md) can carry the byte image to a simulator or programmer.
 
 Check the [board language guide](../boards.md#keep-samples-in-a-fixed-array) for array bounds, [stateful cycles and copy records](../boards.md#carry-state-between-readings), [pattern matching and guarded lookups](../boards.md#branch-on-a-reading), computed EEPROM addresses and the [temperature and humidity example](../boards.md#read-temperature-and-humidity). For repeated measurements, see [wrapping clocks](../boards.md#schedule-a-reading-without-blocking), [board arithmetic](../boards.md#choose-the-arithmetic-for-a-board-value) and [two-channel sampling](../boards.md#capture-two-channels).
+
+## Link board libraries
+
+Compile helper files before the sketch. This small calibration library
+limits a value to the Uno's ten-bit ADC range. The sketch calls the helper
+from a separate source and checks the SRAM budget. Before adding EEPROM
+support, check that its library still fits the compiler's source limit.
+The [desktop example](../boards.md#compile-an-eeprom-sketch-from-rustv) shows how to compile the full library.
+
+```rustv playground
+use std arduino;
+use std text;
+
+fn main() -> result<unit> {
+    let board = arduino.Board::Uno;
+    let library = "fn clipped(u16 raw) -> u16 { if raw > 1023u16 { return 1023u16; } raw }";
+    let setup = "fn setup() -> u16 { clipped(1200u16) }";
+    let cycle = "fn cycle(u16 current) -> u16 { current }";
+    let used = text.byte_len(library) + text.byte_len(setup) + text.byte_len(cycle);
+    let settings = text.byte_len(arduino.settings_source());
+    print(if used + settings <= 128 * 1024 { "settings fit" } else { "source too large" });
+    let app = arduino.compile_sources(board,[library,setup,cycle])?;
+    let ram = app.static_ram + app.stack;
+    print(if ram <= arduino.profile(board).ram { "fits" } else { "too large" });
+    ok(())
+}
+```
+
+```text
+settings fit
+fits
+```
+
+### `arduino.compile_sources`
+
+Pass the board and one to 32 source strings in declaration order. Each file
+starts with its own optional imports and contains complete declarations.
+All files share constants, imports, host declarations and helper names.
+Repeat an identical module alias in separate files if needed. An alias
+cannot refer to two modules. Define each helper before its first call.
+
+The whole input shares the single-source limits, including 128 KiB of
+UTF-8 and 32,768 tokens. The compiler checks delimiters before linking.
+A source number in a diagnostic counts from one.
+
+### `arduino.settings_source`
+
+Return RustV source for an EEPROM ring. Put it before the sketch once.
+It declares `eeprom_size`, `eeprom_read` and `eeprom_update` and imports
+`math` and `modbus`. [Save and recover eight words](../boards.md#keep-settings-across-restarts)
+with an application schema and a generation counter.

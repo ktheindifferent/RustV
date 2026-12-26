@@ -28,7 +28,7 @@ fn _board_code(list<lex.Token> words) -> result<_Code> {
         push(names,name);
         i += 1;
     }
-    ok(_Code(tokens,lex.matching(tokens)?,names))
+    ok(_Code(tokens,lex.matching(tokens)?,names,list<int>()))
 }
 
 // Parse a board record declaration and compute the storage occupied by its fields.
@@ -251,21 +251,71 @@ fn _header(_Code src, map<text, _Literal> constants, int start, bool host,
     ok(_Routine(name, names, lengths, changes, _Signature(types, output), i, src.pair[i]))
 }
 
-// Check the source size and assemble the board module's imports, constants, records and
-// routines.
-fn _parse(Board target, text source) -> result<_Module> {
-    if text.byte_len(source) > 131072 { return err("board source exceeds 128 KiB"); }
-    let words = lex.tokenize(source)?;
-    if list_len(words) > 32768 { return err("board source exceeds 32768 tokens"); }
-    let src = _board_code(words)?;
+// Tokenize files separately. Neither a trailing comment nor an unclosed
+// bracket can consume tokens from another source. Rebase the paired token
+// positions only after removing this file's imports.
+fn _board_sources(list<text> sources) -> result<(_Code,map<text,text>)> {
+    let count = list_len(sources);
+    if count == 0 || count > 32 { return err("expected 1 to 32 board sources"); }
+    let mut tokens = list<lex.Token>();
+    let mut pair = list<int>();
+    let mut names = list<text>();
+    let mut units = list<int>();
+    let mut imports = map<text,text>();
+    let mut bytes_left = 131072;
+    let mut words_left = 32768;
+    for index, source in sources {
+        let number = index+1;
+        let prefix = if count == 1 { "" } else { f"source {number}, " };
+        let size = text.byte_len(source);
+        if size > bytes_left { return err("board source exceeds 128 KiB"); }
+        bytes_left -= size;
+        let words = match lex.tokenize(source) {
+            ok(value) { value }
+            err(why) { return err(prefix+why); }
+        };
+        if list_len(words) > words_left { return err("board source exceeds 32768 tokens"); }
+        words_left -= list_len(words);
+        let part = match _board_code(words) {
+            ok(value) { value }
+            err(why) { return err(prefix+why); }
+        };
+        let (aliases, first) = match _board_imports(part) {
+            ok(value) { value }
+            err(why) { return err(prefix+why); }
+        };
+        for alias in map_keys(aliases) {
+            let module = option_ok_or(map_get(aliases,alias),"missing board module")?;
+            if let some(other) = map_get(imports,alias) {
+                if other != module { return err(prefix+f"conflicting board alias {alias}"); }
+            }
+            put(imports,alias,module);
+        }
+        let end = list_len(part.tokens);
+        if count > 1 && first < end && _word(part,end-1) != ";" && _word(part,end-1) != "}" {
+            return err(prefix+_error(part,end-1,"incomplete board declaration"));
+        }
+        let base = list_len(tokens);
+        for i in first..end {
+            push(tokens,part.tokens[i]);
+            push(names,part.names[i]);
+            push(pair,base+(part.pair[i]-first));
+            if count > 1 { push(units,number); }
+        }
+    }
+    ok((_Code(tokens,pair,names,units),imports))
+}
+
+// Assemble one shared namespace of imports, constants, records and routines.
+fn _parse(Board target, list<text> sources) -> result<_Module> {
+    let (src, imports) = _board_sources(sources)?;
     let mut records = map<text,_Record>();
     let mut constants = map<text, _Literal>();
     let mut hosts = map<text, _Signature>();
     let mut functions = list<_Routine>();
     let mut seen = set<text>();
-    let (imports, first) = _board_imports(src)?;
     for name in map_keys(imports) { set_insert(seen,name); }
-    let mut i = first;
+    let mut i = 0;
     while i < list_len(src.tokens) {
         let keyword = _word(src, i);
         let host = keyword == "host";

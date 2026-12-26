@@ -544,6 +544,11 @@ fn compile_imports(
                 inputs.push((Path::new("core/random/seeded.rv"), include_str!("../core/random/seeded.rv")));
             }
             if name == "arduino" {
+                dependencies.assets = super::assets::Assets::bundled(
+                    Path::new("core/arduino/arduino.rv"),
+                    "avr_settings.rv",
+                    include_bytes!("../core/arduino/avr_settings.rv"),
+                );
                 inputs.push((Path::new("core/arduino/arduino_records.rv"), include_str!("../core/arduino/arduino_records.rv")));
                 inputs.push((Path::new("core/arduino/arduino_blocks.rv"), include_str!("../core/arduino/arduino_blocks.rv")));
                 inputs.push((Path::new("core/arduino/arduino_control.rv"), include_str!("../core/arduino/arduino_control.rv")));

@@ -8,19 +8,20 @@ Compile RustV for Arduino boards. Import with `use std arduino;`.
 | --- | --- |
 | Choose a board and pin | `arduino.profile`, `arduino.pin`, `arduino.serial` |
 | Generate program bytes | `arduino.compile` |
+| Link helpers and [persistent settings](../../docs/boards.md#keep-settings-across-restarts) | `arduino.compile_sources`, `arduino.settings_source` |
 
 ## Source files
 
-[`arduino.rv`](arduino.rv) [`arduino_avr.rv`](arduino_avr.rv) [`arduino_blocks.rv`](arduino_blocks.rv) [`arduino_control.rv`](arduino_control.rv) [`arduino_records.rv`](arduino_records.rv) [View all sources](.)
+[`arduino.rv`](arduino.rv) [`arduino_avr.rv`](arduino_avr.rv) [`arduino_blocks.rv`](arduino_blocks.rv) [`arduino_control.rv`](arduino_control.rv) [`arduino_records.rv`](arduino_records.rv) [`avr_settings.rv`](avr_settings.rv) [View all sources](.)
 
 The [SDK adapter](../../stdlib/modules/arduino.rs) links the implementation to the native runtime.
 
 ## Tests
 
-[`stdlib.arduino`](../../tests/contracts/stdlib/arduino.rv) · [`stdlib.arduino_math`](../../tests/contracts/stdlib/arduino_math.rv)
+[`stdlib.arduino`](../../tests/contracts/stdlib/arduino.rv) · [`stdlib.arduino_compile`](../../tests/contracts/stdlib/arduino_compile.rv) · [`stdlib.arduino_math`](../../tests/contracts/stdlib/arduino_math.rv)
 
 Run from the repository root after building stage 2.
 
 ```sh
-python3 tools/contracts.py stdlib.arduino stdlib.arduino_math --stage 2
+python3 tools/contracts.py stdlib.arduino stdlib.arduino_compile stdlib.arduino_math --stage 2
 ```

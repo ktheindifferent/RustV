@@ -7,6 +7,7 @@ use std bytes as buf;
 use std encoding;
 use std fs;
 use std io;
+use std text;
 
 fn target(text board) -> result<arduino.Board> {
     match board {
@@ -20,14 +21,37 @@ fn target(text board) -> result<arduino.Board> {
 
 fn main() -> result<unit> {
     let files = args();
-    if list_len(files) != 3 {
-        return err("usage: rustv-arduino BOARD PROGRAM.rv OUTPUT.hex|OUTPUT.bin");
-    }
+    let count = list_len(files);
+    let usage = "usage: rustv-arduino BOARD [--settings] [--lib FILE.rv ...] PROGRAM.rv OUTPUT.hex|OUTPUT.bin";
+    if count < 3 { return err(usage); }
     let board = target(path_text(files[0])?)?;
-    if fs.extension(files[1]) != some(path("rv")) { return err("expected a .rv source file"); }
-    let ext = option_ok_or(fs.extension(files[2]), "use .hex or .bin")?;
-    let code = fs.read_text_bounded(files[1], 131072)?;
-    let program = arduino.compile(board, code)?;
+    let output = files[count-1];
+    let ext = option_ok_or(fs.extension(output), "use .hex or .bin")?;
+    let mut sources = list<text>();
+    let mut left = 131072;
+    let mut settings = false;
+    let mut i = 1;
+    while i < count-1 {
+        if list_len(sources) >= 32 { return err("expected at most 32 board sources"); }
+        let code = if i < count-2 && files[i] == path("--settings") {
+            if settings { return err("duplicate --settings"); }
+            settings = true;
+            arduino.settings_source()
+        } else {
+            if i < count-2 {
+                if files[i] != path("--lib") || i+1 >= count-2 { return err(usage); }
+                i += 1;
+            }
+            if fs.extension(files[i]) != some(path("rv")) { return err("expected a .rv source file"); }
+            fs.read_text_bounded(files[i], left)?
+        };
+        let size = text.byte_len(code);
+        if size > left { return err("board source exceeds 128 KiB"); }
+        left -= size;
+        push(sources,code);
+        i += 1;
+    }
+    let program = arduino.compile_sources(board, sources)?;
     let data = if ext == path("hex") {
         let image = firmware.image([firmware.Region(0, program.flash)], none())?;
         encoding.bytes(firmware.ihex(image, 16)?)
@@ -36,7 +60,7 @@ fn main() -> result<unit> {
     } else {
         return err("expected .hex or .bin output");
     };
-    let file = io.stage(files[2])?;
+    let file = io.stage(output)?;
     io.write(file, data)?;
     io.commit(file)?;
     let part = arduino.profile(board);

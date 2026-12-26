@@ -431,3 +431,74 @@ fn test_board_array_loops() -> result<unit> {
         ok(())
     })
 }
+
+// Link separate token streams and compare with a single source. The
+// equivalent aliases in two files must not duplicate the machine code.
+fn test_board_source_units() -> result<unit> {
+    trials(|n| {
+        let board = board_for(n);
+        let number = int_text(draw(n,1)&65535);
+        let alias = "fixed"+int_text(n);
+        let header = f"use std math as {alias}; ";
+        let lib = "fn sample(u16 x) -> u16 { " + alias+".wrapping_add(x,"+number+"u16) }";
+        let main = "fn setup() { sample(1u16); } fn cycle() {}";
+        let joined = a.compile(board,header+lib+" "+main)?;
+        test.equal(a.compile_sources(board,[header+lib+"// end",header+main])?,joined);
+        test.equal(a.compile_sources(board,[lib+"// ok",header+main])?,joined);
+        test.equal(a.compile_sources(board,[header+lib,"use std modbus as "+alias+"; "+main]),
+            err(f"source 2, conflicting board alias {alias}"));
+        test.equal(a.compile_sources(board,[lib,"\nfn sample() {}",header+main]),
+            err("source 2, 2:4: duplicate definition of sample"));
+        test.expect(is_err(a.compile_sources(board,["fn setup() {","} fn cycle() {}"])),
+            "one source consumed another");
+        test.expect(is_err(a.compile_sources(board,["fn setup()","{} fn cycle() {}"])),
+            "header split across sources");
+        test.expect(is_err(a.compile_sources(board,["use std math",main])),
+            "unfinished import");
+        test.expect(is_err(a.compile_sources(board,["\"unfinished",main])),"unfinished string");
+        if n == 0 {
+            let mut sources = [header+lib];
+            for _ in 0..30 { push(sources,""); }
+            push(sources,main);
+            test.equal(a.compile_sources(board,sources)?,joined);
+            push(sources,"");
+            test.equal(a.compile_sources(board,sources),err("expected 1 to 32 board sources"));
+            test.equal(a.compile_sources(board,list<text>()),err("expected 1 to 32 board sources"));
+        }
+        if n == 1 {
+            let raw = "// "+text.repeat("é",65530);
+            test.equal(a.compile_sources(board,[raw,main]),err("board source exceeds 128 KiB"));
+            test.equal(a.compile_sources(board,[text.repeat(";",32768),main]),
+                err("board source exceeds 32768 tokens"));
+        }
+        ok(())
+    })
+}
+
+// Compile the actual bundled persistence library for every memory map.
+// Check that the board primitive uses the selected device's byte limit.
+fn test_board_settings_source() -> result<unit> {
+    trials(|n| {
+        let board = board_for(n);
+        let info = a.profile(board);
+        let cap = int_text(info.eeprom);
+        let addr = int_text(n%info.eeprom);
+        let header = "host fn eeprom_size() -> int; ";
+        let read = "fn setup() -> int { eeprom_size() } fn cycle(int x) -> int { x }";
+        let constant = "fn setup() -> int { "+cap+" } fn cycle(int x) -> int { x }";
+        test.equal(a.compile(board,header+read)?,a.compile(board,constant)?);
+        let library = a.settings_source();
+        test.expect(text_contains(library,"fn settings_save("),"settings library missing");
+        if n <= 2 || n == 7 {
+            let task = "fn setup() { let v = array[0u16;8]; settings_save("+addr+
+                ",2,65535u16,v); } fn cycle() { let saved = settings_load(0,2); }";
+            let image = a.compile_sources(board,[library,task])?;
+            test.equal(a.compile(board,library+"\n"+task)?,image);
+            test.expect(buf.len(image.flash) < info.flash && image.static_ram+image.stack <= info.ram,
+                "firmware must fit the selected board");
+            test.expect(is_err(a.compile_sources(board,[library,header,task])),
+                "host declaration collision");
+        }
+        ok(())
+    })
+}

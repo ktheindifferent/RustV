@@ -502,6 +502,11 @@ def worker_source(wasm=BUILD / "rustv-frontend.wasm", *, entries=None):
                  "result": [(ROOT / "core/result/result.rv").read_text()],
                  "seq": [(ROOT / "core/seq/seq.rv").read_text()],
                  "tween": [(ROOT / "core/tween/tween.rv").read_text()]}
+    # The settings firmware belongs to the SDK. Resolve it before tokenizing
+    # this module so a project attachment cannot replace the library.
+    firmware = (ROOT / "core/arduino/avr_settings.rv").read_text()
+    libraries["arduino"][0] = libraries["arduino"][0].replace(
+        'embed_text("avr_settings.rv")', json.dumps(firmware, ensure_ascii=False))
     header.append("const RUSTV_LIBRARIES = " + helper_tokens(libraries, wasm) + ";")
     return "\n".join(header + [(ROOT / "playground" / (name + ".js")).read_text() for name in PARTS])
 

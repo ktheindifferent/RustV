@@ -118,7 +118,7 @@ Use the [board guide](docs/boards.md), [register station](examples/arduino/regis
 | Compile-time pin and peripheral planning | Diagnose a timer shared by a clock and an incompatible PWM output. Show both uses and offer an available pin for that board. |
 | Buffered interrupt-driven serial and input capture | Receive a burst while sampling an input edge. Preserve frame order and expose dropped-byte and overrun counts to the application. |
 | Sleep, wake and watchdog recovery | Put a logger to sleep between readings. Wake it from a timer and a pin, simulate a stalled sensor and report the reset cause on restart. |
-| Power-loss-tolerant settings | Rotate versioned records across EEPROM slots. Interrupt an update after each byte and recover either the old settings or the complete replacement. |
+| Physical EEPROM recovery | Cycle power on a board during [settings writes](docs/boards.md#keep-settings-across-restarts). Compare recovery with the byte interruption tests, including brown-out detection and worn cells. |
 | Reusable sensor and display drivers | Put an I²C environmental sensor and SPI display on the same board. Replay delayed acknowledgements, a missing sensor and reconnection using a simulated bus. |
 | Modbus TCP to RTU gateway | Queue two network clients behind one serial link. Match each reply to its transaction, isolate a timed-out station and resume after the required quiet interval. |
 | Persistent MQTT sessions and local buffering | Restart a device during a multi-packet acknowledgement. Recover pending identifiers and queued readings from bounded storage and honor the broker's session state. |
