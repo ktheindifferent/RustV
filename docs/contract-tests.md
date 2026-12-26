@@ -1729,6 +1729,19 @@ limits on a single read. The decoder accepts one MiB of input or
 input also tests server-sent events whose repeated ID fills the output
 budget. Splitting delivery across two reads must allow the last event.
 
+```sh
+python3 tools/contracts.py stdlib.wire --stage 2 --from-input 0 --cases 254
+```
+
+In [the packet tests](../tests/contracts/stdlib/wire.rv), these inputs
+cover every COBS block length from 1 to 254 data bytes. A truncation
+and a zero inside the block produce different errors. Input 0 also
+checks a 65,535-byte SLIP payload that doubles in size when escaped.
+The stream tests stop exactly at the buffer limit, add one more byte,
+then send a short checksum, a wrong checksum and a valid packet. Check
+that only the last packet arrives and that each discarded frame counts
+once.
+
 ## Check URL normalization and transport fields
 
 ```sh

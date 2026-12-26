@@ -2666,6 +2666,13 @@ the cell and row limits. The API fixture uses a local HTTP listener for a
 failed TLS handshake and requires the exact public transport error so
 a bearer value or a lower-level diagnostic cannot escape.
 
+Run `python3 tools/contracts.py stdlib.wire --stage 2 --cases 512 --seed 1345137 --sdk-coverage --timeout 1200`.
+In `tests/contracts/stdlib/wire.rv`, `test_wire_discard_boundaries`
+checks `core/wire/wire.rv` while discarding an oversized packet. A full
+decoder still has pending bytes. One extra byte discards them, and the
+next delimiter counts the oversized packet. Keep the original decoder
+to check that a later read leaves this checkpoint unchanged.
+
 Run `python3 tools/contracts.py stdlib.http_listener stdlib.http --stage 2 --cases 256 --seed 834150`.
 Use `tests/contracts/stdlib/http_listener.rv` to drive the buffered decoder
 with split headers, loopback names and wrong ports. Check the exact page

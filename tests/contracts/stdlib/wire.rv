@@ -194,3 +194,95 @@ fn test_wire_generated_inputs() -> result<unit> {
         ok(())
     })
 }
+
+fn test_wire_packet_limits() -> result<unit> {
+    trials(|n| {
+        let cobs = s.Format::Cobs;
+        let slip = s.Format::Slip;
+        let data = sample_bytes(n,n%64);
+        let previous = if n < 65536 { n+65536 } else { n };
+        test.equal(s.extend_crc16(previous,data),err("expected a 16-bit checksum"));
+        test.equal(s.frame(slip,b"",false),err("empty SLIP frames are indistinguishable from padding"));
+        test.equal(s.unstuff(cobs,b""),err("missing COBS run length"));
+        // One through 254 bytes in a single block. The code includes
+        // itself, and a zero is forbidden at any interior position.
+        let size = 1+n%254;
+        let block = buffer.fill(size,1)?;
+        let header = option_ok_or(buf.from_octets([size+1]),"block length")?;
+        let encoded = buf.concat(header,block);
+        test.equal(s.unstuff(cobs,encoded)?,block);
+        test.equal(s.unstuff(cobs,encoded[..size]),err("invalid COBS run length"));
+        let at = draw(n,1)%size+1;
+        let bad = buf.join([encoded[..at],hex"00",encoded[at+1..]],b"");
+        test.equal(s.unstuff(cobs,bad),err("zero in a COBS run"));
+        let packet = s.stuff(slip,data)?;
+        test.equal(s.unstuff(slip,buf.concat(packet,hex"c0")),err("unexpected SLIP delimiter"));
+        test.equal(s.unstuff(slip,buf.concat(packet,hex"db")),err("unfinished SLIP escape"));
+        test.equal(s.unstuff(slip,buf.concat(packet,hex"db00")),err("invalid SLIP escape"));
+        if n == 0 {
+            let full = buffer.fill(65535,192)?;
+            let escaped = s.stuff(slip,full)?;
+            test.equal(buf.len(escaped),131070);
+            test.equal(s.unstuff(slip,escaped)?,full);
+            let extra = buf.concat(full,hex"01");
+            let over = buf.concat(escaped,hex"00");
+            for kind in [cobs,slip] {
+                test.equal(s.stuff(kind,extra),err("payload exceeds 65535 bytes"));
+                test.equal(s.frame(kind,extra,false),err("payload exceeds 65535 bytes"));
+                test.equal(s.unstuff(kind,over),err("encoded packet too large"));
+                let count = if kind == cobs { 65537 } else { 65536 };
+                test.equal(s.unstuff(kind,buffer.fill(count,1)?),err("decoded payload exceeds 65535 bytes"));
+            }
+        }
+        ok(())
+    })
+}
+
+fn test_wire_discard_boundaries() -> result<unit> {
+    trials(|n| {
+        let limit = draw(n,0)%512;
+        for kind in [s.Format::Cobs,s.Format::Slip] {
+            let cobs = kind == s.Format::Cobs;
+            let stop = if cobs { hex"00" } else { hex"c0" };
+            let initial = s.decoder(kind,limit,true)?;
+            let raw = limit+2;
+            let budget = if cobs { raw+1+raw/254 } else { raw*2 };
+            // Stop exactly at the encoded limit, then cross it without
+            // consuming a delimiter. Discard until one arrives.
+            let full = s.feed(initial,buffer.fill(budget,1)?)?;
+            test.equal(s.pending(full.next),budget);
+            test.equal(s.finish(full.next),err("unterminated packet"));
+            let extra = s.feed(full.next,hex"01")?;
+            test.equal(s.pending(extra.next),0);
+            test.equal(s.finish(extra.next),err("unterminated oversized packet"));
+            test.equal((extra.oversized,extra.invalid,extra.corrupt),(0,0,0));
+            let tail = s.feed(extra.next,buffer.fill(n%31,2)?)?;
+            test.equal(s.pending(tail.next),0);
+            test.equal(s.finish(tail.next),err("unterminated oversized packet"));
+            // One decoded byte cannot hold the two checksum bytes.
+            let short = if cobs { hex"020100" } else { hex"01c0" };
+            let value = sample_bytes(n,limit);
+            let next = s.frame(kind,value,true)?;
+            // A complete but wrong checksum is a second corrupt frame.
+            // Follow both errors immediately with a valid one.
+            let crc = s.crc16(value);
+            let wrong = option_ok_or(buf.from_octets([crc >> 8,(crc & 255) ^ 1]),"checksum")?;
+            let damaged = s.stuff(kind,buf.concat(value,wrong))?;
+            let stream = buf.join([stop,short,damaged,stop,next],b"");
+            let batch = s.feed(tail.next,stream)?;
+            test.equal((batch.oversized,batch.invalid,batch.corrupt),(1,0,2));
+            test.equal(batch.frames,[value]);
+            test.equal(batch.next,initial);
+            s.finish(batch.next)?;
+            let plain = buf.concat(hex"00c0db",value);
+            let no_crc = s.decoder(kind,limit+3,false)?;
+            let unprotected = s.feed(no_crc,s.frame(kind,plain,false)?)?;
+            test.equal(unprotected.frames,[plain]);
+            test.equal(unprotected.next,no_crc);
+            // Passing a decoder by value leaves the original checkpoint intact.
+            test.equal(s.pending(full.next),budget);
+            test.equal(s.finish(full.next),err("unterminated packet"));
+        }
+        ok(())
+    })
+}
