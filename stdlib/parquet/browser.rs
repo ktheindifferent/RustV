@@ -4,7 +4,7 @@ use super::{rv__Catalog as Catalog, rv__Window, Column, Failure, RvList};
 use rustv_std::block_on;
 use std::{
     fs::File,
-    io::{Read, Seek, SeekFrom},
+    io::{Seek, SeekFrom},
     path::Path,
     sync::Arc,
 };
@@ -23,23 +23,21 @@ pub(super) fn open(path: &Path) -> Result<File, Failure> {
     Ok(file)
 }
 
+fn segment(file: &mut File, at: u64, size: u64) -> Result<Vec<u8>, Failure> {
+    file.seek(SeekFrom::Start(at))?;
+    let mut data = Vec::new();
+    data.try_reserve_exact(size.try_into()?)?;
+    rustv_modules::io::read_prefix(file, size, &mut data)?;
+    Ok(data)
+}
+
 pub(super) fn catalog(file: &mut File) -> Result<Catalog, Failure> {
     let size = file.metadata()?.len();
-    let mut header = [0; 4];
-    file.rewind()?;
-    file.read_exact(&mut header)?;
-    let mut tail = [0; 8];
-    file.seek(SeekFrom::End(-8))?;
-    file.read_exact(&mut tail)?;
-    let (offset, len) = block_on(super::rv__footer_window(size, header.into(), tail.into()))?;
-    file.seek(SeekFrom::Start(offset))?;
-    let mut raw = Vec::new();
-    raw.try_reserve_exact(len.try_into()?)?;
-    rustv_modules::io::read_prefix(file, len, &mut raw)?;
-    if raw.len() as u64 != len {
-        return Err("truncated Parquet footer".into());
-    }
-    Ok(block_on(super::rv__catalog(Arc::from(raw), offset))?)
+    let read = rustv_std::RvDirect(async |(at, len)| {
+        segment(file, at, len).map(Arc::from).map_err(|e| e.to_string())
+    });
+    let (raw, offset) = block_on(super::rv__read_footer(size, read))?;
+    Ok(block_on(super::rv__catalog(raw, offset))?)
 }
 
 pub(super) fn inspect(path: &Path) -> Result<Metadata, Failure> {
@@ -65,11 +63,8 @@ struct Pages<'a> {
 
 impl Pages<'_> {
     fn read(&mut self, part: Payload) -> Result<Arc<[u8]>, Failure> {
-        self.file.seek(SeekFrom::Start(part.p_at))?;
-        let mut data = Vec::new();
-        data.try_reserve_exact(part.p_stored.try_into()?)?;
-        let n = rustv_modules::io::read_prefix(&mut *self.file, part.p_stored, &mut data)?;
-        if n != part.p_stored {
+        let data = segment(self.file, part.p_at, part.p_stored)?;
+        if data.len() as u64 != part.p_stored {
             return Err("failed to fill whole buffer".into());
         }
         let prefix = usize::try_from(part.p_prefix)?;

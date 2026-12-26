@@ -121,3 +121,15 @@ fn _page_body(_Payload part, mut fn(_Payload) -> result<bytes> read) -> result<b
     if buf.len(data)!=part.plain { return err("wrong decompressed Parquet length"); }
     ok(data)
 }
+
+// Ask the same file for the signature, trailer and exact metadata range.
+// Bound the trailer offset even on a file shorter than the two signatures.
+fn _read_footer(int size, mut fn(int,int) -> result<bytes> read) -> result<(bytes,int)> {
+    if size<12 { return err("invalid Parquet footer length"); }
+    let header = read(0,4)?;
+    let tail = read(size-8,8)?;
+    let (at,length) = _footer_window(size,header,tail)?;
+    let data = read(at,length)?;
+    if buf.len(data)!=length { return err("truncated Parquet footer"); }
+    ok((data,at))
+}

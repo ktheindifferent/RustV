@@ -296,3 +296,43 @@ fn test_parquet_payloads() -> result<unit> {
         ok(())
     })
 }
+
+fn test_parquet_footer_ranges() -> result<unit> {
+    trials(|n| {
+        let body = sample_bytes(n,n%31);
+        let meta = sample_bytes(draw(n,0),1+draw(n,1)%89);
+        let tail = buf.concat(enc.uint_le(buf.len(meta),4)?,b"PAR1");
+        let raw = buf.join([b"PAR1",body,meta,tail],b"");
+        let size = buf.len(raw);
+        let offset = 4+buf.len(body);
+        let mut ranges = list<(int,int)>();
+        let footer = _read_footer(size,|at,count| {
+            push(ranges,(at,count));
+            ok(raw[at..at+count])
+        })?;
+        test.equal(footer,(meta,offset));
+        test.equal(ranges,[(0,4),(size-8,8),(offset,buf.len(meta))]);
+        let err(short) = _read_footer(size,|at,count| {
+            if at==offset { return ok(meta[1..]); }
+            ok(raw[at..at+count])
+        }) else { return err("accepted short footer"); };
+        test.equal(short,"truncated Parquet footer");
+        let err(tiny) = _read_footer(n%12,|_,_| err("unexpected read"))
+            else { return err("accepted tiny file"); };
+        test.equal(tiny,"invalid Parquet footer length");
+        for failure in [0,size-8,offset] {
+            let err(issue) = _read_footer(size,|at,count| {
+                if at==failure { return err("seek failed"); }
+                ok(raw[at..at+count])
+            }) else { return err("lost read error"); };
+            test.equal(issue,"seek failed");
+        }
+        let mut calls = 0;
+        let err(bad) = _read_footer(~0,|at,_| {
+            calls += 1;
+            ok(if at==0 { b"PAR1" } else { hex"ffffffff50415231" })
+        }) else { return err("accepted huge footer"); };
+        test.equal((bad,calls),("invalid Parquet footer length",2));
+        ok(())
+    })
+}
