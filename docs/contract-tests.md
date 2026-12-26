@@ -3439,7 +3439,21 @@ synchronous entry across all compiler stages.
 ```sh
 python3 tools/contracts.py compiler.literal_bounds compiler.literals language.generics --stage 2 --seed 1254137 --cases 512
 python3 tests/stages/collection_literals.py
+python3 tests/compiler/compiler_fuzz.py --collections --native --seed 1400000 --cases 1024
+python3 tools/contracts.py language.diagnostics language.iteration --stage 2 --cases 128 --seed 1266137 --timeout 1200
 ```
+
+The collection fuzzer generates 32 forms of list, map and set expressions.
+It predicts errors and byte ranges before asking the compiler, compares
+the emitted code of accepted programs and uses `--native` to type-check
+each distinct accepted sample. Repeat a failing program by using its seed
+with `--cases 1`.
+
+Use `test_language_literal_keys` to check that the fast checker rejects a
+floating-point key inside nested collections and accepts a floating-point
+map value. For runtime behavior, `test_language_literal_spreads` compares
+sorted keys with a row-by-row scan. It checks which write survives a
+duplicate, removes entries from a copy and verifies the original contents.
 
 The [collection tests](../tests/contracts/compiler/literal_bounds.rv)
 give each reader a token position. A successful read must advance and

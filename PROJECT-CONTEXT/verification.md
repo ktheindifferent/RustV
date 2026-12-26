@@ -1476,6 +1476,16 @@ alone would miss a shared spelling error. For the compiler rows in
 `tools/test_lab/checks.tsv`, verify each named target in the specific
 case's references and trial hits after a measured compiler run.
 
+Run `python3 tests/compiler/compiler_fuzz.py --collections --native --seed 1400000 --cases 1024`
+and `python3 tests/stages/collection_literals.py`. A bare
+`let x = map[1.0 => 2];` inside a function used to pass all three fast
+checkers. Include a case with no later use of the map so a bound from
+a lookup cannot hide a missing constructor constraint. Run
+`python3 tools/contracts.py language.diagnostics language.iteration compiler.callbacks --stage 2 --cases 128 --seed 1266137 --timeout 1200`
+to check inferred keys, spread order and synchronous callback forwarding.
+For `sync_callback`, build the expected comma list with repetition and
+check that both borrowed forms skip the use scan, including 256 arguments.
+
 Run `python3 tools/contracts.py compiler.literal_bounds compiler.literals language.generics --stage 2 --cases 512 --seed 1254137`.
 Substitute a reader at each operand position, including the count and
 map value. These direct helper tests can violate assumptions that the

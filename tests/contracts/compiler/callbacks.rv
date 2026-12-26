@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std test;
+use std text;
 
 // The recognizer only decides whether to parse an expression. The
 // parser remains responsible for closing a truncated list or call.
@@ -181,7 +182,7 @@ fn test_callback_emission_ranges() -> result<unit> {
     trials(|n| {
         let name = "work_" + int_text(n);
         let p = "p_"+name;
-        let arity = if n == 0 { 0 } else if n == 1 { 1 } else { draw(n,0)%33 };
+        let arity = if n == MAX_INT { 256 } else if n <= 1 { n } else { draw(n,0)%33 };
         let mut args = "";
         for i in 0..arity {
             if i > 0 { args += ","; }
@@ -191,11 +192,15 @@ fn test_callback_emission_ranges() -> result<unit> {
         let call = "async |"+args+"| "+p+".rv_invoke("+tuple+").await";
         let no_scan = || { test.expect(false,"scanned a callback without forwarding it"); false };
         test.equal(_callback_names(arity),args);
-        let mut inputs = list<text>();
-        for i in 0..arity { push(inputs,"_"); }
-        let shape = "(" + text_join(inputs,",") + ") -> _";
-        test.equal(sync_callback(name,arity,true),"&mut "+p+" as &mut dyn FnMut"+shape);
-        test.equal(sync_callback(name,arity,false),"&"+p+" as &dyn Fn"+shape);
+        // Assemble the comma list independently of the emitter's join.
+        let slots = if arity == 0 { "" } else { "_" + text.repeat(",_",arity-1) };
+        let shape = "(" + slots + ") -> _";
+        for stateful in [true,false] {
+            let expected = if stateful { "&mut "+p+" as &mut dyn FnMut"+shape }
+                else { "&"+p+" as &dyn Fn"+shape };
+            test.equal(sync_callback(name,arity,stateful),expected);
+            test.equal(callback_pass(name,arity,stateful,true,true,n%2==0,no_scan),(expected,false));
+        }
         test.equal(native_callback(name,arity),call);
         test.equal(callback_pass(name,arity,true,false,false,false,no_scan),(call,false));
         test.equal(callback_pass(name,arity,false,false,false,false,no_scan),

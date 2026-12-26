@@ -349,6 +349,67 @@ def marked_case(head, source, message="", hint="", code=None):
     return marked_program(head + source + " }\n", message, help_lines, code)
 
 
+def generate_collections(seed):
+    """Build ordered literals, comprehensions and spreads with known types and byte spans."""
+    rng = random.Random(seed)
+    n = rng.randrange(65536)
+    word = rng.choice(['"雪"', '"🫖"', '"é"', '"a"', '"Ω"'])
+    flag = rng.choice(["true", "false"])
+    space = rng.choice([" ", "\n    ", "\t", "  "])
+    head = f"// seed {seed}\nfn sample() {{ let label = {word};{space}let x = "
+    tail = "; }\n"
+    # Wrapping a floating point value in an ordered container cannot make
+    # it a valid key. The same type is valid on the value side of a map.
+    scalar = rng.choice(["f32", "f64"])
+    bad = f"{n}{scalar}"
+    good = str(n)
+    bad_type, good_type = scalar, "int"
+    for _ in range(rng.randrange(4)):
+        value, ty = rng.choice([("some({})", "option<{}>"), ("[{}]", "list<{}>"),
+                                ("({}, true)", "({}, bool)"), ("array[{};2]", "array<{}, 2>")])
+        bad, good = value.format(bad), value.format(good)
+        bad_type, good_type = ty.format(bad_type), ty.format(good_type)
+    bound = f"expected a totally ordered type, found `{scalar}`"
+    conflict = "expected `int`, found `bool`"
+    forms = [
+        (f"set[{good}, ..set[{good}], {good},]",),
+        (f"map[{word} => {bad}, ..map[{word} => {bad}]]",),
+        (f"map<{good_type}, _>[{good} => {bad}, {good} => {bad}]",),
+        (f"set[for i in 0..{n % 16} if i > 0 {{ ({good}, i) }}]",),
+        (f"map[for i, k in [{good}, {good}] {{ (k, (i, {bad})) }}]",),
+        (f"list<{bad_type}>[{bad}; {n % 32}]",),
+        (f"[{good}, ..[{good}], {good}]",),
+        (f"map<{good_type}, {bad_type}>()",),
+        (f"@set@[{bad}]", bound, "E0277"),
+        (f"@map@[{bad} => {flag}]", bound, "E0277"),
+        (f"@map@<_, int>[{bad} => {n}]", bound, "E0277"),
+        (f"@set@<{bad_type}>[]", bound, "E0277"),
+        (f"@map@<{bad_type}, text>()", bound, "E0277"),
+        (f"@set@[for k in [{bad}] {{ k }}]", bound, "E0277"),
+        (f"@map@[for i in 0..{n} {{ ({bad}, i) }}]", bound, "E0277"),
+        (f"set[{n},{space}@{flag}@]", conflict, "E0308"),
+        (f"map[{n} => {word},{space}@{flag}@ => {word}]", conflict, "E0308"),
+        (f"map[{word} => {n},{space}{word} => @{flag}@]", conflict, "E0308"),
+        (f"list<int>[{n};{space}@{flag}@]", conflict, "E0308"),
+        (f"map<int,int>[for i in 0..{n} {{ @(@i,{flag}) }}]", conflict, "E0308"),
+        (f"set[{n}, ..@set@[{flag}]]", conflict, "E0308"),
+        (f"map[{word} => {n}, ..@set@[{n}]]", "expected `map<text, int>`, found `set<int>`", "E0308"),
+        (f"[{n}, ..@set@[{n}]]", "expected `list<int>`, found `set<int>`", "E0308"),
+        (f"set[{n}, ..@[@{n}]]", "expected `set<int>`, found `list<int>`", "E0308"),
+        (f"map[for i in 0..{n} {{ @i@ }}]", "a map comprehension needs a (key, value) pair, found `int`", "E0308"),
+        (f"map[@{word}@,{space}{n}]", "expected => between a map key and its value"),
+        (f"map[{word} =>{space}@]@", "expected an expression before ]"),
+        (f"map[{word} => {n}, @..@]", "expected a map expression after .."),
+        (f"set[{n}, @..@]", "expected a set expression after .."),
+        (f"[{n}, @..@]", "expected a list expression after .. in a list literal"),
+        (f"set[for i in 0..{n} {{ i @}}@, {n}]", "expected ] after a set comprehension"),
+        (f"map[for i in 0..{n} {{ (i, {n}) @}}@, {n} => {n}]", "expected ] after a map comprehension"),
+    ]
+    expression, *details = forms[seed % len(forms)]
+    message = details[0] if details else ""
+    return marked_program(head + expression + tail, message, code=details[1] if len(details) > 1 else None)
+
+
 def generate_inference(seed):
     """Predict holes or type conflicts from the construction, before checking any stage."""
     rng = random.Random(seed)
@@ -730,10 +791,10 @@ def generate_shapes(seed):
 
 
 def exercise(root, drivers, seed, declarations=False, floats=False, records=False, arguments=False, modules=(),
-             shapes=False, constructors=False, calls=False, imports=False, inference=False):
+             shapes=False, constructors=False, calls=False, imports=False, inference=False, collections=False):
     expected = None
-    if inference:
-        text, expected = generate_inference(seed)
+    if collections or inference:
+        text, expected = generate_collections(seed) if collections else generate_inference(seed)
         edits = expected is not None
     elif imports:
         text, expected = generate_imports(seed)
@@ -769,7 +830,7 @@ def exercise(root, drivers, seed, declarations=False, floats=False, records=Fals
             rows = response["diagnostics"]
             assert response["ok"] == (not rows) == (proc.returncode == 0), response
             assert len(rows) <= 64 and (edits or not rows), rows
-            if (constructors or calls or imports or inference) and expected:
+            if (constructors or calls or imports or inference or collections) and expected:
                 wanted = expected if isinstance(expected, list) else [expected]
                 assert len(rows) == len(wanted), (driver, wanted, response)
                 for issue, target in zip(rows, wanted):
@@ -805,7 +866,8 @@ def exercise(root, drivers, seed, declarations=False, floats=False, records=Fals
                 assert at["column"] == len(prefix.rsplit("\n", 1)[-1]) + 1, row
             assert baseline is None or baseline == response, (driver, baseline, response)
             baseline = response
-            if (floats or records or arguments or modules or shapes or constructors or calls or inference) and response["ok"]:
+            if response["ok"] and (floats or records or arguments or modules or shapes or constructors or calls
+                                   or inference or collections):
                 # Compare lowering in addition to the frontend diagnostics.
                 emit = ["emit-sync", "--inline"] if floats else ["emit-module"]
                 subprocess.run([driver, *emit, path, *modules, "-o", output],
@@ -865,6 +927,7 @@ def main():
     corpus.add_argument("--shapes", action="store_true", help="check nested generic declarations and bound locations")
     corpus.add_argument("--constructors", action="store_true", help="check variant payloads, field hints and matches")
     corpus.add_argument("--calls", action="store_true", help="check labels, default arguments and call diagnostics")
+    corpus.add_argument("--collections", action="store_true", help="check collection keys, spreads and comprehensions")
     corpus.add_argument("--inference", action="store_true", help="check inferred types, holes and diagnostic limits")
     cli.add_argument("--native", action="store_true",
                      help="also type-check each distinct accepted case with the last native driver")
@@ -881,7 +944,7 @@ def main():
         modules = import_modules(root) if args.imports else field_modules(root) if args.fields else ()
         results = pool.map(lambda seed: exercise(root, args.drivers, seed, args.declarations, args.floats,
                                                  args.records, args.arguments, modules, args.shapes, args.constructors,
-                                                 args.calls, args.imports, args.inference), seeds)
+                                                 args.calls, args.imports, args.inference, args.collections), seeds)
         total = 0
         distinct = {}
         for seed, text in zip(seeds, results):
@@ -892,7 +955,7 @@ def main():
                 # The seed comment is the only difference between many
                 # pristine samples. Keep the first seed for reproduction.
                 distinct.setdefault(text.partition("\n")[2], (seed, text))
-        if args.arguments or modules or args.shapes or args.constructors or args.calls or args.inference:
+        if args.arguments or modules or args.shapes or args.constructors or args.calls or args.inference or args.collections:
             check_sample_groups(root, args.drivers[-1], distinct.values(), modules)
         elif args.floats or args.records:
             # Each case declares a single item. Use unique names within

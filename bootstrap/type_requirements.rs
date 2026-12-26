@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Validate type applications even when no constructor is called.
-use super::{bounds, standard, variables, Definition, Model, Shape, Types, UNKNOWN};
+use super::{bounds, standard, variables, Definition, Id, Model, Shape, Types, UNKNOWN};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 #[cfg(rv_scanner)]
@@ -152,6 +152,18 @@ impl Types {
         let shape = Shape::read(words, &names, Some(&self.imports));
         let id = shape.instance(&mut self.graph, &self.model, &[]);
         self.graph.bound(site, id, bound, None);
+    }
+
+    // Literal and constructor arguments can be inferred without a type
+    // annotation. Apply the same requirements to their resolved slots.
+    pub fn collection_type(&mut self, site: usize, name: &'static str, args: &[Id]) -> Id {
+        let (definition, bounds) = self.model.requirements(name);
+        for (slot, bound) in bounds {
+            if let Some(&id) = args.get(*slot) {
+                self.graph.bound(site, id, bound, definition);
+            }
+        }
+        self.graph.term(name, args)
     }
 
     pub fn type_use(

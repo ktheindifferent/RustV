@@ -179,7 +179,7 @@ impl Parser {
             Collection::Set => "set",
             Collection::List => "list",
         };
-        let whole = self.declarations.typing.graph.term(container, args);
+        let whole = self.declarations.typing.collection_type(start, container, &args);
         if !self.at("[") || self.words.as_slice().get(1).is_some_and(|w| w == "]") {
             self.declarations.typing.graph.incomplete_value(start, whole);
         }

@@ -246,6 +246,13 @@ The parser records calls inside stored functions separately from ordinary recurs
 
 ## Collection construction
 
+`Types::collection_type` in `bootstrap/type_requirements.rs` attaches
+the declared bounds to a literal's inference slots before parsing the
+operands. An unannotated key can acquire its type from a spread or a
+comprehension. Reuse `Model::requirements` so only the key needs `ord`.
+Report a violation at the constructor token. The native checker can
+catch this after lowering, so include `check --fast` in regressions.
+
 The seed and `compiler/syntax.rv` keep `map[i]` and `set[i]` as subscripts when the name is bound. `bootstrap/collection_literals.rs` handles typed constructors and spread order. Each comprehension uses the ordinary `for_loop` and a collection-specific insertion. A leading spread shares the source until the first mutation. The browser frontend transfers the resolved literal positions as `@map`, `@set` and `@list` tokens with unchanged offsets. It never parses user source twice for name resolution. Check `python3 tests/stages/collection_literals.py`, `node tests/browser/collection_literals.cjs`, `node tests/browser/completion.cjs` and `python3 tests/compiler/lsp.py`.
 
 ## Type inference and generic headers

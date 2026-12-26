@@ -760,3 +760,56 @@ fn test_language_operand_diagnostics() -> result<unit> {
         check_operand_trial(driver, file, n, n % 20)
     })
 }
+
+// An implicit key and an explicit type argument must use the same ord
+// requirement. Wrapping the key never changes a floating point leaf.
+fn test_language_literal_keys() -> result<unit> {
+    let driver = option_ok_or(env.get("RUSTV_CONTRACT_DRIVER"),"use tools/contracts.py language.diagnostics")?;
+    let folder = fs.temporary()?;
+    let file = fs.join(folder.path,"literal keys.rv");
+    trials(|n| {
+        let family = if (n&1)==0 { "set" } else { "map" };
+        let mode = n/2%6;
+        let valid = (n/12)%2==0;
+        let scalar = if (n&32)==0 { "f32" } else { "f64" };
+        let mut ty = if valid { "int" } else { scalar };
+        let floating = int_text(draw(n,0)%65536)+scalar;
+        let mut item = if valid { int_text(draw(n,1)) } else { floating };
+        for i in 0..draw(n,2)%4 {
+            match draw(n,3+i)%4 {
+                0 { ty = "option<"+ty+">"; item = "some("+item+")"; }
+                1 { ty = "list<"+ty+">"; item = "["+item+"]"; }
+                2 { ty = "(bool,"+ty+")"; item = "(true,"+item+")"; }
+                _ { ty = "array<"+ty+",2>"; item = "array["+item+";2]"; }
+            }
+        }
+        let is_map = family=="map";
+        let args = if is_map { "<"+ty+","+scalar+">" } else { "<"+ty+">" };
+        let key = if is_map { item+" => "+floating } else { item };
+        let entry = if is_map { "(v,"+floating+")" } else { "v" };
+        let suffix = match mode {
+            0 { "["+key+"]" }
+            1 { args+"[]" }
+            2 { args+"()" }
+            3 { args+"["+key+","+key+"]" }
+            4 { "[for v in ["+item+"] { "+entry+" }]" }
+            _ { if is_map { "<_,_>["+key+"]" } else { "<_>["+key+"]" } }
+        };
+        let head = "fn sample() {\n"+text.repeat("\n",draw(n,7)%3);
+        let line = "    let label = \"雪🍐\"; let values = ";
+        let source = head+line+family+suffix+";\n}\n";
+        let report = contract_check(driver,file,source)?;
+        if report.ok != valid { return err("wrong key constraint for "+source); }
+        test.equal(list_len(report.diagnostics),if valid { 0 } else { 1 });
+        if !valid {
+            let issue = report.diagnostics[0];
+            test.equal((issue.severity,issue.code),("error",some("E0277")));
+            test.equal(issue.message,"expected a totally ordered type, found `"+scalar+"`");
+            let at = issue.location;
+            let offset = text.byte_len(head)+text.byte_len(line);
+            test.equal((at.start,at.end),(offset,offset+text.byte_len(family)));
+            test.equal((at.line,at.column),(2+draw(n,7)%3,text.char_count(line)+1));
+        }
+        ok(())
+    })
+}

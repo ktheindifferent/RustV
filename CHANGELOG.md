@@ -376,6 +376,7 @@
 
 ### Fixed
 
+- `check --fast` now rejects unordered keys in map and set literals, comprehensions and empty constructors. This includes floating-point keys nested inside tuples, lists, arrays and options. Floating-point values remain valid in maps. The [collection fuzzer](docs/contract-tests.md#check-collection-readers-and-callback-names) checks the error location and compares emitted code across all three compiler stages.
 - Synchronous RustV modules can pass a read-only or mutable callback through recursive calls without exceeding the backend's type recursion limit.
   Asynchronous functions also support direct and mutual recursion with callback parameters, including named arguments and stored functions.
 - Compiled web programs now round large JSON integers directly to `f32` when reading a parsed value. Integers next to a rounding midpoint retain the same precision as a direct read.

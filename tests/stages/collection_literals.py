@@ -29,6 +29,9 @@ with tempfile.TemporaryDirectory() as directory:
         ("map[for i in 0..3 { (i,i,i) }]", "a map comprehension needs a (key, value) pair"),
         ('map<text, int>[for i in 0..3 { ("x", false) }]', "expected `int`, found `bool`"),
         ("map[1.0 => 2]", "expected a totally ordered type"),
+        ("set[for v in [1f64] { some(v) }]", "expected a totally ordered type"),
+        ("map<(int, f32), bool>()", "expected a totally ordered type"),
+        ("set<list<f32>>[]", "expected a totally ordered type"),
         ("set[1, false]", "expected `int`, found `bool`"),
         ("list<int>[false]", "expected `int`, found `bool`"),
         ('map[1 => "yes", 2 => false]', "expected `text`, found `bool`"),
@@ -36,10 +39,11 @@ with tempfile.TemporaryDirectory() as directory:
         ("set[1, ..[2, 3]]", "expected `set<"),
     ]:
         invalid.write_text("fn main() { let a = " + expr + "; }", encoding="utf-8")
-        diagnostics = []
-        for stage in STAGES:
-            result = subprocess.run([stage, "check", invalid], text=True, capture_output=True)
-            assert result.returncode and error in result.stderr, (expr, stage, result.stderr)
-            diagnostics.append(result.stderr)
-        assert len(set(diagnostics)) == 1, diagnostics
-print("Collection literals, comprehensions, spread order, formatting and 14 diagnostics passed")
+        for flags in ([], ["--fast"]):
+            diagnostics = []
+            for stage in STAGES:
+                result = subprocess.run([stage, "check", *flags, invalid], text=True, capture_output=True, timeout=45)
+                assert result.returncode == 1 and error in result.stderr, (expr, stage, flags, result.stderr)
+                diagnostics.append(result.stderr)
+            assert len(set(diagnostics)) == 1, diagnostics
+print("Collection literals, comprehensions, spread order, formatting and 17 native and fast diagnostics passed")

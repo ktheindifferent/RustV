@@ -197,3 +197,63 @@ fn test_language_iterator_offsets() -> result<unit> {
         ok(())
     })
 }
+
+// Nested keys are ordered lexicographically. Use row and column loops
+// to predict the iteration order independently of maps, sets and sort.
+fn test_language_literal_spreads() -> result<unit> {
+    trials(|n| {
+        let mut keys = list<(int,int)>();
+        for i in 0..n%32 {
+            push(keys,(draw(n,2*i)%4,draw(n,2*i+1)%3));
+        }
+        let count = list_len(keys);
+        let split = draw(n,64)%(count+1);
+        let first = keys[..split];
+        let rest = keys[split..];
+        let pivot = (draw(n,65)%4,draw(n,66)%3);
+        let last = (draw(n,67)%4,draw(n,68)%3);
+        let left = map[for i, key in first { (key,i) }];
+        let right = map[for i, key in rest { (key,split+i) }];
+        let before = set[for key in first { key }];
+        let after = set[for key in rest { key }];
+        let mut joined = map<(int,int),_>[..left,pivot => MAX_INT,..right,last => MAX_INT-1];
+        let mut unique = set[..before,pivot,..after,last];
+        let snapshot = joined;
+        let original = unique;
+        let mut expected = list<(int,int)>();
+        let mut values = list<int>();
+        for row in 0..4 {
+            for col in 0..3 {
+                let key = (row,col);
+                let mut found = none::<int>();
+                for i, value in keys {
+                    if i == split && key == pivot { found = some(MAX_INT); }
+                    if key == value { found = some(i); }
+                }
+                if split == count && key == pivot { found = some(MAX_INT); }
+                if key == last { found = some(MAX_INT-1); }
+                test.equal(map_get(snapshot,key),found);
+                test.equal(set_contains(original,key),is_some(found));
+                if let some(value) = found {
+                    push(expected,key);
+                    push(values,value);
+                    test.equal(map_take(joined,key),some(value));
+                    set_remove(unique,key);
+                }
+            }
+        }
+        test.equal((map_len(joined),set_len(unique)),(0,0));
+        test.equal((map_keys(snapshot),map_values(snapshot)),(expected,values));
+        test.equal(set_values(original),expected);
+        test.equal(map_get(snapshot,(MAX_INT,MAX_INT)),none());
+        test.equal(map_get_before(snapshot,(MAX_INT,0)),list_last(values));
+        let combined = list<(int,int)>[..first,pivot,..rest,last];
+        test.equal(list_len(combined),count+2);
+        test.equal(list_get(combined,split),some(pivot));
+        test.equal(list_get(combined,count+1),some(last));
+        test.equal(list_get(combined,count+2),none());
+        test.equal(combined[..split],first);
+        test.equal(combined[split+1..count+1],rest);
+        ok(())
+    })
+}
