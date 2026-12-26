@@ -471,3 +471,52 @@ fn test_compiler_operand_literals() -> result<unit> {
         ok(())
     })
 }
+
+fn test_compiler_reduction_plan() -> result<unit> {
+    trials(|n| {
+        let x = n%16;
+        let a = some((64,x));
+        let b = some((64,3));
+        let c = some((64,2));
+        let six = some((64,6));
+        let unknown = none::<(int,int)>();
+        test.equal(fold_operands(Opcode::Multiply,b,c),six);
+        test.equal(fold_operands(Opcode::Add,a,unknown),unknown);
+        test.equal(fold_operands(Opcode::Add,unknown,b),unknown);
+        for (leaves,levels,constants) in [
+            (["x"],list<int>(),[unknown]),
+            (["x","y"],list<int>(),[a,b]),
+            (["x","y"],[8],[a]),
+        ] {
+            let mut touched = false;
+            let invalid = reduce_binary(leaves,levels,constants,
+                |left,i| { touched = true; Opcode::Add },|i| { 0 });
+            test.equal(invalid,("",unknown));
+            test.expect(!touched,"rejected plans reached the checker");
+        }
+        let mut checks = list<(int,int)>();
+        let mut sites = list<int>();
+        let ops = [Opcode::Multiply,Opcode::Add,Opcode::Multiply];
+        let mixed = reduce_binary(["two","three","x","y"],[9,8,9],[c,b,unknown,unknown],
+            |left,i| { push(checks,(left,i)); ops[i] },
+            |i| { push(sites,i); i+1 });
+        test.equal(checks,[(0,0),(2,2),(0,1)]);
+        test.equal(sites,[2,1]);
+        let product = binary_pair("x",Opcode::Multiply,"y",3);
+        test.equal(mixed,(binary_pair("6u64",Opcode::Add,product,2),unknown));
+        let rhs = reduce_binary(["x","two","three"],[8,9],[unknown,c,b],
+            |left,i| { if i==0 { Opcode::Subtract } else { Opcode::Multiply } },
+            |i| { n });
+        test.equal(rhs,(binary_pair("x",Opcode::Subtract,"6u64",n),unknown));
+        let mut calls = 0;
+        let folded = reduce_binary(["x","three","two"],[8,9],[a,b,c],
+            |left,i| { if i==0 { Opcode::Add } else { Opcode::Multiply } },
+            |i| { calls += 1; 0 });
+        test.equal(folded,(int_text(x+6)+"u64",some((64,x+6))));
+        test.equal(calls,0);
+        let overflow = reduce_binary(["max","two"],[8],[some((64,~0)),c],
+            |left,i| { Opcode::Add },|i| { 7 });
+        test.equal(overflow,(binary_pair("max",Opcode::Add,"two",7),unknown));
+        ok(())
+    })
+}

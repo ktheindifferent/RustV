@@ -54,6 +54,8 @@ fn dynamic_shift(int x) -> bool { 1 << 7 == x + 2 * 5 }
 fn parenthesized() -> int { ((12 + 3)) * ((0x2_0)) }
 fn folded_boolean() -> bool { (((2 * 3) == 6)) && true }
 fn boundary() -> u16 { 10u16 * ((0x2fu16 + 1u16)) }
+fn mixed_reductions(int x, int y) -> int { 5 * 7 - x * y + 3 * 9 }
+fn compared() -> bool { 1 * 2 + 3 == 7 - 2 && 6 < 8 }
 """ + "fn long_chain() -> int { " + " + ".join(["1"] * 6000) + " }\n")
     output = work / "fold.rs"
     bodies = []
@@ -61,7 +63,8 @@ fn boundary() -> u16 { 10u16 * ((0x2fu16 + 1u16)) }
         subprocess.run([compiler, "emit-module", source, "-o", output], check=True, timeout=90)
         body = output.read_text()
         bodies.append(body)
-        for name, expected in [("parenthesized", "480u64"), ("folded_boolean", "true"), ("boundary", "480u16")]:
+        for name, expected in [("parenthesized", "480u64"), ("folded_boolean", "true"), ("boundary", "480u16"),
+                               ("compared", "true")]:
             pattern = rf"fn (?:__scalar_)?rv_{name}\(\) -> \w+ \{{\s*{expected}\s*\}}"
             assert re.search(pattern, body), (compiler, name)
         values = dict(re.findall(r"fn (?:__scalar_)?rv_fold_(\d+)\(\) -> \w+ \{\s*([0-9]+u[0-9]+|true|false)\s*\}", body))
@@ -70,6 +73,7 @@ fn boundary() -> u16 { 10u16 * ((0x2fu16 + 1u16)) }
         for retained in ("RvAdd::rv_plus(255u8,1u8)", "(0u64 - 1u64)", "(32768u16 * 2u16)",
                          "(2u64 / 0u64)", "(4u64 % 0u64)", "rv_plus(p_x,6u64)", "6000u64",
                          "rv_plus(RvAdd::rv_plus(6u64,p_x),35u64)", "rv_plus(50u8,210u8)",
+                         "rv_plus((35u64 - (p_x * p_y)),27u64)",
                          "128u64 == RvAdd::rv_plus(p_x,10u64)"):
             assert retained in body, (compiler, retained)
     assert len(set(bodies)) == 1

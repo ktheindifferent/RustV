@@ -79,3 +79,48 @@ fn operand_literal(list<text> tokens, mut int first, mut int end,
     if signed_integer_type(kind) { return none(); }
     some((integer_width(kind),value))
 }
+
+// Both operands must be constants before an operation can be removed.
+// Reuse the same width checks for individual pairs and longer chains.
+fn fold_operands(Opcode op, option<(int,int)> left,
+                 option<(int,int)> right) -> option<(int,int)> {
+    let some((width,a)) = left else { return none(); };
+    let some((other,b)) = right else { return none(); };
+    folded_literal(op,width,a,other,b)
+}
+
+// Check every operation in precedence order, including the ones we fold.
+// Keep a surviving expression as a slot number. Render a reduced literal
+// only when a nonconstant operation consumes it or it is the final result.
+fn reduce_binary(mut list<text> values, list<int> levels,
+                 mut list<option<(int,int)>> constants,
+                 mut fn(int,int) -> Opcode check, mut fn(int) -> int site)
+                 -> (text,option<(int,int)>) {
+    let count = list_len(values);
+    if count < 2 || count != list_len(levels)+1 || count != list_len(constants) {
+        return ("",none());
+    }
+    let mut slots = [for i in 0..count { (i,none::<(int,int)>()) }];
+    let mut steps = list<BinaryStep>();
+    for (left,i) in reductions(levels) {
+        let right = i+1;
+        let op = check(left,i);
+        let literal = fold_operands(op,constants[left],constants[right]);
+        constants[left] = literal;
+        if let some(pair) = literal {
+            slots[left] = (left,some(pair));
+            continue;
+        }
+        let (a,x) = slots[left];
+        let (b,y) = slots[right];
+        if let some((width,value)) = x { values[a] = literal_expression(width,value); }
+        if let some((width,value)) = y { values[b] = literal_expression(width,value); }
+        slots[left] = (count+list_len(steps),none());
+        push(steps,BinaryStep(op,a,b,site(i)));
+    }
+    let result = constants[0];
+    if let some((width,value)) = result {
+        return (literal_expression(width,value),result);
+    }
+    (binary_expression(values,steps),none())
+}

@@ -2410,9 +2410,17 @@ impl Parser {
     }
 
     fn runtime_site(&mut self, pos: usize) -> Option<usize> {
-        let sites = self.runtime_sites.as_mut()?;
+        Self::register_site(&mut self.runtime_sites, &self.runtime_function, pos)
+    }
+
+    fn register_site(
+        sites: &mut Option<Vec<(usize, String)>>,
+        function: &str,
+        pos: usize,
+    ) -> Option<usize> {
+        let sites = sites.as_mut()?;
         let index = sites.len();
-        sites.push((pos, self.runtime_function.clone()));
+        sites.push((pos, function.to_owned()));
         Some(index)
     }
 

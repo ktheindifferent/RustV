@@ -2,15 +2,15 @@
 //! Build a typed, postorder program before rendering an infix expression.
 //! Each leaf and each surviving operation has exactly one use.
 use super::super::{
-    inference::Id,
+    inference::{Graph, Id},
     ir::{Checked, Instruction, Op, Value},
 };
 use super::{infix_at, FlowOp, Parser, Result, Scope, PREFIX};
 
 #[cfg(rv_scanner)]
 use super::super::scanner::{
-    binary_expression as emit, reductions, rv_BinaryStep as Step, rv_binary_pair as pair,
-    rv_binary_binding as binding, rv_folded_literal as folded_literal, rv_literal_expression as literal_expression,
+    rv_binary_binding as binding, rv_binary_pair as pair, rv_fold_operands,
+    rv_literal_expression as literal_expression, rv_reduce_binary, RvList,
 };
 
 #[cfg(not(rv_scanner))]
@@ -54,19 +54,21 @@ struct Slot {
     value: Value,
     constant: Option<Literal>,
     index: u64,
+    #[cfg(not(rv_scanner))]
     pending_literal: bool,
 }
 
 impl Slot {
     // Only surviving constants need a spelling. A chain of constant
     // reductions can use the same leaf without formatting each prefix.
+    #[cfg(not(rv_scanner))]
     fn materialize(self, values: &mut [String]) {
         if let (true, Some(value)) = (self.pending_literal, self.constant) {
             values[self.index as usize] = value.render();
         }
     }
 
-    fn checked(self, op: Infix, right: Self, parser: &mut Parser) -> Checked {
+    fn checked(self, op: Infix, right: Self, graph: &mut Graph) -> Checked {
         let instruction = Instruction {
             op: op.op,
             site: op.site,
@@ -74,11 +76,7 @@ impl Slot {
             right: right.value,
             update: false,
         };
-        parser
-            .declarations
-            .typing
-            .graph
-            .check_operation(instruction)
+        graph.check_operation(instruction)
     }
 }
 
@@ -142,6 +140,14 @@ impl Literal {
         }
     }
 
+    #[cfg(rv_scanner)]
+    fn evaluate(checked: &Checked, a: Option<Self>, b: Option<Self>) -> Option<Self> {
+        let parts = |v: Self| (v.width, v.value);
+        let (width, value) = rv_fold_operands(checked.instruction.op, a.map(parts), b.map(parts))?;
+        Some(Self { width, value })
+    }
+
+    #[cfg(not(rv_scanner))]
     fn evaluate(checked: &Checked, a: Option<Self>, b: Option<Self>) -> Option<Self> {
         let (a, b) = (a?, b?);
         let op = checked.instruction.op;
@@ -176,8 +182,16 @@ fn literal_expression(width: u64, value: u64) -> String {
 
 impl Parser {
     fn arithmetic_site(&mut self, op: Infix) -> u64 {
+        Self::record_arithmetic(&mut self.runtime_sites, &self.runtime_function, op)
+    }
+
+    fn record_arithmetic(
+        sites: &mut Option<Vec<(usize, String)>>,
+        function: &str,
+        op: Infix,
+    ) -> u64 {
         if op.located {
-            self.runtime_site(op.site).map_or(0, |n| n as u64 + 1)
+            Self::register_site(sites, function, op.site).map_or(0, |n| n as u64 + 1)
         } else { 0 }
     }
 
@@ -202,6 +216,7 @@ impl Parser {
             },
             constant: Literal::from_source(self, token, self.words.pos),
             index,
+            #[cfg(not(rv_scanner))]
             pending_literal: false,
         }
     }
@@ -249,7 +264,7 @@ impl Parser {
                 if optional {
                     self.flow.close();
                 }
-                let checked = input.checked(op, right, self);
+                let checked = input.checked(op, right, &mut self.declarations.typing.graph);
                 let literal = Literal::evaluate(&checked, input.constant, right.constant);
                 self.save_result(first, checked.result, literal);
                 return Ok(match literal {
@@ -276,11 +291,52 @@ impl Parser {
         if optional {
             self.flow.close();
         }
+        self.reduce_chain(first, slots, values, operators, levels)
+    }
+
+    #[cfg(rv_scanner)]
+    fn reduce_chain(
+        &mut self,
+        first: usize,
+        mut slots: Vec<Slot>,
+        values: Vec<String>,
+        operators: Vec<Infix>,
+        levels: Vec<u64>,
+    ) -> Result<String> {
+        let constants = slots.iter().map(|s| s.constant.map(|v| (v.width, v.value))).collect();
+        let graph = &mut self.declarations.typing.graph;
+        let (sites, function) = (&mut self.runtime_sites, &self.runtime_function);
+        let (text, result) = rv_reduce_binary(
+            RvList::new(values),
+            RvList::new(levels),
+            RvList::new(constants),
+            |left, i| {
+                let (left, i) = (left as usize, i as usize);
+                let checked = slots[left].checked(operators[i], slots[i + 1], graph);
+                slots[left].value.ty = checked.result;
+                checked.instruction.op
+            },
+            |i| Self::record_arithmetic(sites, function, operators[i as usize]),
+        );
+        let literal = result.map(|(width, value)| Literal { width, value });
+        self.save_result(first, slots[0].value.ty, literal);
+        Ok(text)
+    }
+
+    #[cfg(not(rv_scanner))]
+    fn reduce_chain(
+        &mut self,
+        first: usize,
+        mut slots: Vec<Slot>,
+        mut values: Vec<String>,
+        operators: Vec<Infix>,
+        levels: Vec<u64>,
+    ) -> Result<String> {
         let mut program = Vec::with_capacity(operators.len());
         for (left, i) in reductions(levels) {
             let (left, i) = (left as usize, i as usize);
             let (a, b) = (slots[left], slots[i + 1]);
-            let checked = a.checked(operators[i], b, self);
+            let checked = a.checked(operators[i], b, &mut self.declarations.typing.graph);
             let constant = Literal::evaluate(&checked, a.constant, b.constant);
             let index = if constant.is_some() {
                 left as u64

@@ -2607,14 +2607,6 @@ mod scanner {
         (Arc::unwrap_or_clone(parsed.p_params.0), output.p_next as usize, result)
     }
 
-    pub fn reductions(levels: Vec<u64>) -> Vec<(u64, u64)> {
-        rv_reductions(RvList::new(levels)).into_vec()
-    }
-
-    pub fn binary_expression(values: Vec<String>, steps: Vec<rv_BinaryStep>) -> String {
-        rv_binary_expression(RvList::new(values), RvList::new(steps))
-    }
-
     pub fn record_fields(tokens: Vec<String>) -> Option<Vec<usize>> {
         let fields = rv_record_layout(RvList::new(tokens))?;
         Some(fields.elements().map(|index| index as usize).collect())
