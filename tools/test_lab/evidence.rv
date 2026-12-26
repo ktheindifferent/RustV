@@ -6,11 +6,13 @@ use std text;
 
 struct Rule(text category, text suite, text check, list<text> names, text title);
 json struct Assessment(text category, text suite, text check, list<text> names, text title,
-                       text status, int inputs, list<text> observed, list<text> sampled);
+                       text status, int inputs, list<text> observed, list<text> sampled, bool measured);
 json struct ResultCounts(int cases, int passed, int failed);
-struct Evidence(ResultCounts tests, ResultCounts safety, int hits, int trials);
+struct Evidence(ResultCounts tests, ResultCounts safety, int hits, int trials,
+                int measured_checks, int check_trials);
 json struct FunctionReview(Declaration api, text key, text result, text safety, text execution,
-                           ResultCounts tests, ResultCounts checks, int hits, int trials);
+                           ResultCounts tests, ResultCounts checks, int hits, int trials,
+                           int measured_checks, int check_trials);
 json struct Directory(list<FunctionReview> entries, list<Assessment> checks, bool complete,
                       int api_count, int omitted, text source, int referenced, int reached,
                       int tested, int protected_calls, ResultCounts totals);
@@ -84,17 +86,21 @@ fn assessment(Rule rule, option<Check> outcome) -> Assessment {
     let mut hits = list<text>();
     let mut sampled = list<text>();
     let mut inputs = 0;
+    let mut measured_trials = false;
     if let some(check) = outcome {
         inputs = option_unwrap_or(check.inputs, 0);
+        measured_trials = inputs > 0 && is_some(check.trial_hits) && is_some(check.hits);
         let measured = set_from(option_unwrap_or(check.hits, list<text>()));
         let trials = set_from(option_unwrap_or(check.trial_hits, list<text>()));
         for name in rule.names {
             if set_contains(measured, name) { push(hits, name); }
-            if set_contains(measured, name) && set_contains(trials, name) { push(sampled, name); }
+            if measured_trials && set_contains(measured, name) && set_contains(trials, name) {
+                push(sampled, name);
+            }
         }
     }
     let state = count_status(add_case(empty_counts(), outcome));
-    Assessment(rule.category, rule.suite, rule.check, rule.names, rule.title, state, inputs, hits, sampled)
+    Assessment(rule.category, rule.suite, rule.check, rule.names, rule.title, state, inputs, hits, sampled, measured_trials)
 }
 
 // Only current cases and their exact references supply test results.
@@ -104,7 +110,7 @@ fn collect_evidence(Report catalog, map<text, Suite> reports, list<Rule> rules)
     let mut data = map<text, Evidence>();
     let mut assessments = list<Assessment>();
     let mut summary_counts = empty_counts();
-    let empty = Evidence(empty_counts(), empty_counts(), 0, 0);
+    let empty = Evidence(empty_counts(), empty_counts(), 0, 0, 0, 0);
     let mut indexed = map<text, Rule>();
     for rule in rules { put(indexed, rule.suite + "/" + rule.check, rule); }
     for suite in catalog.suites {
@@ -136,10 +142,17 @@ fn collect_evidence(Report catalog, map<text, Suite> reports, list<Rule> rules)
             let some(rule) = map_get(indexed, suite.name + "/" + name) else { continue; };
             if !linked_rule(rule, suite) { continue; }
             summary_counts = add_case(summary_counts, outcome);
-            push(assessments, assessment(rule, outcome));
+            // Keep reviewed cases separate from all other hits. A failing
+            // trial still reached the target, and a passing example may
+            // have no per-trial measurement at all.
+            let reviewed = assessment(rule, outcome);
+            let sampled = set_from(reviewed.sampled);
+            push(assessments, reviewed);
             for target in rule.names {
                 let mut info = option_unwrap_or(map_get(data, target), empty);
                 info.safety = add_case(info.safety, outcome);
+                if reviewed.measured { info.measured_checks += 1; }
+                if set_contains(sampled, target) { info.check_trials += 1; }
                 put(data, target, info);
             }
         }
@@ -182,7 +195,7 @@ fn directory(ApiSources api, Report catalog, Report shown, map<text, Suite> repo
     let mut tested = 0;
     let mut protected_calls = 0;
     let mut linked = 0;
-    let empty = Evidence(empty_counts(), empty_counts(), 0, 0);
+    let empty = Evidence(empty_counts(), empty_counts(), 0, 0, 0, 0);
     for key in names {
         let some(item) = map_get(declarations, key) else { continue; };
         let evidence = option_unwrap_or(map_get(data, key), empty);
@@ -193,7 +206,8 @@ fn directory(ApiSources api, Report catalog, Report shown, map<text, Suite> repo
         if result_status == "passed" { tested += 1; }
         if evidence.safety.cases > 0 { protected_calls += 1; }
         push(rows, FunctionReview(item, key, result_status, safety, execution_status(evidence),
-            evidence.tests, evidence.safety, evidence.hits, evidence.trials));
+            evidence.tests, evidence.safety, evidence.hits, evidence.trials,
+            evidence.measured_checks, evidence.check_trials));
     }
     Directory(rows, checks, api.complete, map_len(api.calls), list_len(rules) - list_len(checks),
               source, linked, reached, tested, protected_calls, totals)

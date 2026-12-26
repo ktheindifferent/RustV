@@ -47,7 +47,9 @@ Read the three columns separately.
 - **Safety** covers the specific assertions listed under **Safety**.
   Filter by category to inspect input validation, resource limits,
   security, integrity or concurrency checks. **No safety check** finds
-  functions that still need review. A passing result describes the
+  functions that still need review. **Missing trial evidence** finds
+  functions with at least one reviewed case that lacks a trial hit.
+  A passing result describes the
   tested inputs and conditions. It cannot certify arbitrary programs
   or prove the absence of vulnerabilities.
 
@@ -56,6 +58,14 @@ the signed stream bound. Input 4 leaves only three bytes for the four-byte
 WAVE tag. Search for `test_mssql_table_limits` to compare the row and
 cell limits. Open a check to see its test, the functions it covers and
 the result for the selected run.
+
+**Trial hits** counts reviewed cases per function in **Functions** and
+named functions per case in **Safety**. For example, if a case checks two
+functions and only one ran during an input trial, choose **Some functions
+hit** to find it. A hit in another case cannot fill that gap. **No functions
+hit** means probes recorded no trial hit for the named functions. **No
+trial data** includes fixed examples, unmeasured cases and unrun tests.
+A failing trial can still record a hit.
 
 The index uses the current checkout. A report with a different or
 missing source identifier can still be inspected under **Suites**.
@@ -127,7 +137,7 @@ Choose **Configure** and **Run full check** to run every suite with
 measurement and the requirements of `--require-all`. This uses your stage,
 seed and trial settings and leaves the current selection intact. A single
 replay input or a short range can leave required functions or branches untested.
-Check the trial counts on **Compiler lines** and **Branch outcomes**.
+Check the trial counts on **Compiler lines** and **Compiler branches**.
 A line or outcome reached only by a fixed example still leaves a gap.
 If all cases pass but coverage falls short, expand **Unmet requirements**.
 Choose **Review compiler gaps** to show only functions missed in trials

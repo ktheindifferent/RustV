@@ -1700,6 +1700,10 @@ uses case references from the catalog and outcomes from matching source
 identities. A probe hit alone cannot satisfy a direct test or assign
 a safety property. Keep [checks.tsv](../tools/test_lab/checks.tsv) aligned
 with the assertions in each named case. Rebuild after editing that file.
+For trial counts, intersect the rule's names with both hit lists in that
+exact case and require a positive input count. Missing probes and fixed
+examples have no trial data. Keep pass status independent of hits. The
+`verify_safety_trials` fixture covers a hit in an unrelated case.
 Verify the join with
 `build/rustv1 test tools/test_lab/model.rv tools/test_lab/directory.rv tools/test_lab/evidence.rv tests/programs/runtime/test_lab_index.rv`.
 The browser fixtures also exercise a checkout without API tables.

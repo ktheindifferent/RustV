@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Run the local RustV dashboard in a private workspace with a real suite."""
 from concurrent.futures import ThreadPoolExecutor
+from html import unescape
 from http.client import HTTPConnection
 import json
 from pathlib import Path
@@ -203,6 +204,49 @@ def verify_catalog_edits(work, original):
         path.write_bytes(original)
 
 
+def verify_safety_trials(work, original):
+    """A hit in another case cannot complete a named safety check."""
+    connect, execute = "postgres.connect", "postgres.execute"
+    cases = {
+        "test_postgres_authentication": ([connect], [connect]),
+        "test_postgres_session": ([connect, execute], [connect]),
+        "test_postgres_row_bounds": (["postgres.data_row", "postgres.columns"], []),
+        "test_postgres_transactions": (["postgres.transaction"], None),
+        "test_another_case": ([execute], [execute]),
+    }
+    refs = {name: [dict(name=key, line=i) for key in names]
+            for i, (name, (names, _)) in enumerate(cases.items(), 1)}
+    calls = sorted({key for names, _ in cases.values() for key in names})
+    suite = dict(name="stdlib.postgres", source="tests/contracts/stdlib/postgres.rv", cases=list(cases),
+                 properties=list(cases), calls=calls, references=refs)
+    catalog = dict(stage=2, trials=3, seed="42", source_id="b" * 64, compiler=0,
+                   stdlib=len(calls), missing=[], suites=[suite])
+    results = {}
+    for name, (hits, trials) in cases.items():
+        row = dict(passed=True, inputs=3, hits=hits, detail="")
+        if trials is not None:
+            row["trial_hits"] = trials
+        results[name] = row
+    shown = dict(catalog, seconds=1, suites=[dict(suite, passed=True, results=results)])
+    source = work / "safety-trials.json"
+    source.write_text(json.dumps(shown), encoding="utf-8")
+    path = work / "catalog.json"
+    path.write_text(json.dumps(catalog), encoding="utf-8")
+    try:
+        subprocess.run([LAB, "--export", source], cwd=work, check=True, capture_output=True, timeout=45)
+        page = (work / "build/contracts/index.html").read_text(encoding="utf-8")
+        data = json.loads(unescape(page.split("<div id='index-data' hidden>", 1)[1].split("</div>", 1)[0]))
+        by_key = {entry["key"]: entry for entry in data["entries"]}
+        assert by_key[connect]["check_trials"] == 2 and by_key[connect]["measured_checks"] == 2
+        assert by_key[execute]["execution"] == "trial" and by_key[execute]["safety"] == "passed"
+        assert by_key[execute]["check_trials"] == 0 and by_key[execute]["measured_checks"] == 1
+        assert by_key["postgres.transaction"]["measured_checks"] == 0
+        if "--browser" in sys.argv:
+            (work / "safety-trials.html").write_text(page, encoding="utf-8")
+    finally:
+        path.write_bytes(original)
+
+
 def verify_file_edits(work, original):
     def suite(name, calls=()):
         path = f"tests/contracts/{name.replace('.', '/')}.rv"
@@ -301,6 +345,7 @@ def export(work):
     (work / "catalog.json").write_bytes(catalog)
     verify_comparison(work)
     verify_catalog_edits(work, catalog)
+    verify_safety_trials(work, catalog)
     verify_file_edits(work, catalog)
     fixture = json.loads(catalog)
     fixture["suites"] = [s for s in fixture["suites"] if s["name"] == "stdlib.bytes"]

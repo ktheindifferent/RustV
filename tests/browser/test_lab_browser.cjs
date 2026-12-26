@@ -28,6 +28,44 @@ async function saveRun(page, format) {
     return fs.readFileSync(name, "utf8");
 }
 
+async function reviewSafetyTrials(page) {
+    await page.goto(pathToFileURL("safety-trials.html").href);
+    const tab = key => page.click('#lab-nav [data-pane="' + key + '"]');
+    const rows = page.locator("#index-items .index-row");
+    await tab("functions");
+    await page.selectOption("#index-safety", "hits");
+    assert.equal(await rows.count(), 1);
+    assert.match(await rows.textContent(), /postgres\.connect/);
+    assert.equal(await rows.locator(".index-trials").textContent(), "Trial hits · 2/2");
+    await page.selectOption("#index-safety", "gaps");
+    assert.equal(await rows.count(), 4);
+    await page.selectOption("#index-execution", "trial");
+    assert.equal(await rows.count(), 1);
+    assert.match(await rows.textContent(), /postgres\.execute/);
+    assert.equal(await rows.locator(".index-trials").textContent(), "Trial hits · 0/1");
+    await rows.click();
+    assert.match(await page.textContent("#function-profile"), /Hit only outside input trials/);
+    await page.keyboard.press("Escape");
+    await tab("safety");
+    for (const [mode, key, note] of [
+        ["full", "authentication", "Trial hits · 1/1"], ["partial", "session", "Trial hits · 1/2"],
+        ["none", "row_bounds", "Trial hits · 0/2"], ["unknown", "transactions", "No trial data"]
+    ]) {
+        await page.selectOption("#index-trial", mode);
+        assert.equal(await rows.count(), 1);
+        assert.ok((await rows.textContent()).includes("test_postgres_" + key));
+        assert.equal(await rows.locator(".index-trials").textContent(), note);
+    }
+    await page.click("#index-clear");
+    assert.equal(await rows.count(), 4);
+    for (const width of [1280, 900, 390, 320]) {
+        await page.setViewportSize({width, height: 800});
+        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), width);
+        assert.ok(await rows.evaluateAll(items => items.every(row => row.scrollWidth <= row.clientWidth + 1)), width);
+    }
+    await page.setViewportSize({width: 1280, height: 800});
+}
+
 // These fixtures intentionally have no compiler API tables. The contract
 // index and exact check links must keep working in that partial checkout.
 async function reviewIndex(page) {
@@ -215,6 +253,7 @@ async function test(browser) {
     assert.equal(await page.getAttribute("tr.current", "data-name"), "stdlib.bytes");
     assert.equal(await page.locator(".inspector:visible li:focus").count(), 1);
     await page.setViewportSize({width: 1280, height: 800});
+    await reviewSafetyTrials(page);
     await page.goto(pathToFileURL("legacy.html").href);
     await reviewIndex(page);
     await page.reload();

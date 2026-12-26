@@ -76,6 +76,9 @@ fn test_lab_provenance() -> result<unit> {
     test.expect(partial.entries[1].result == "pending" && partial.entries[1].execution == "trial", "indirect hit");
     test.expect(partial.entries[2].result == "missing" && partial.entries[2].execution == "hit", "unreferenced hit");
     test.expect(list_len(partial.checks[0].observed) == 0 && partial.checks[0].inputs == 3, "exact targets");
+    test.expect(a.measured_checks == 1 && a.check_trials == 0, "measured miss");
+    test.expect(partial.checks[0].measured && !partial.checks[1].measured, "unrun check");
+    test.expect(partial.entries[1].check_trials == 0, "indirect hit cannot support another check");
     let html = directory_data(partial);
     test.expect(!text_contains(html, "<script>") && text_contains(html, "&lt;/div&gt;&amp;&lt;script&gt;"), "escape JSON text");
     put(results, "second", Check(false, some("9"), "failure", some(["demo.a"]), some(1), some(["demo.a"]), none()));
@@ -84,6 +87,24 @@ fn test_lab_provenance() -> result<unit> {
     let failed = directory(api, catalog, shown, reports, rules);
     test.expect(failed.entries[0].result == "failed" && failed.entries[1].safety == "failed", "failure wins");
     test.expect(failed.checks[1].sampled == ["demo.a"] && failed.totals.failed == 1, "failed trial retained");
+    test.expect(failed.entries[0].check_trials == 1 && failed.entries[0].measured_checks == 2,
+                "count each reviewed target inside its own case");
+    test.expect(failed.entries[1].measured_checks == 1 && failed.entries[1].check_trials == 0,
+                "a second target can be missed");
+    put(results, "first", Check(true, none(), "", some(["demo.a"]), some(3), none(), none()));
+    put(results, "second", Check(true, none(), "", some(["demo.a","demo.b"]), some(0), some([]), none()));
+    suite.results = some(results);
+    put(reports, suite.name, suite);
+    let examples = directory(api, catalog, shown, reports, rules);
+    test.expect(examples.entries[0].safety == "passed" && examples.entries[0].measured_checks == 0,
+                "legacy and fixed hits supply no trial evidence");
+    put(results, "first", Check(true, none(), "", some(["demo.a"]), some(3), some(["demo.a"]), none()));
+    put(results, "second", Check(true, none(), "", some(["demo.a","demo.b"]), some(2),
+                                  some(["demo.b","demo.a"]), none()));
+    suite.results = some(results);
+    put(reports, suite.name, suite);
+    let full = directory(api,catalog,shown,reports,rules);
+    test.expect(full.entries[0].check_trials == 2 && full.entries[1].check_trials == 1, "all checks measured");
     let bad = read_rules("Limits\tstdlib.demo\tfirst\tdemo.b\tWrong test\n" +
         "Inputs\tstdlib.demo\tsecond\tdemo.a demo.a\tInvalid target\nInvalid");
     let unlinked = directory(api, catalog, shown, reports, bad);
@@ -97,6 +118,8 @@ fn test_lab_provenance() -> result<unit> {
     shown.source_id = some("old");
     let stale = directory(api, catalog, shown, reports, rules);
     test.expect(stale.source == "stale" && stale.reached == 0 && stale.totals.passed == 0, "stale results");
+    test.expect(stale.entries[0].check_trials == 0 && stale.entries[0].measured_checks == 0,
+                "stale measurements");
     shown.source_id = none();
     let legacy = directory(api, catalog, shown, reports, rules);
     test.expect(legacy.source == "unknown" && legacy.reached == 0 && legacy.totals.failed == 0, "no identity");
