@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A blocked receiver can acquire a type later. A known receiver that
+// lacks the requested member is final but cannot unlock another read.
+copy enum ReadProgress { Blocked, Missing, Resolved }
+struct ReadPass(bool changed, list<int> pending);
+
+// Merge the two increasing sequences of constraint indices. A named
+// field reserves a direct edge when created, so it cannot also occur in
+// the queue of projections. Visiting in this order lets a subsequent
+// read see the type just inferred for its receiver.
+fn deferred_reads(int fields, int projections, fn(int) -> int field_edge,
+                  fn(int) -> int projection_edge,
+                  mut fn(int, option<int>) -> ReadProgress visit) -> ReadPass {
+    let mut changed = false;
+    let mut pending = list<int>();
+    let mut next = 0;
+    for field in 0..fields {
+        let edge = field_edge(field);
+        while next < projections {
+            let projected = projection_edge(next);
+            if projected >= edge { break; }
+            // Type inference rebuilds blocked projections on every pass.
+            if visit(projected, none()) == ReadProgress::Resolved { changed = true; }
+            next += 1;
+        }
+        match visit(edge, some(field)) {
+            ReadProgress::Blocked { push(pending, field); }
+            ReadProgress::Missing {}
+            ReadProgress::Resolved { changed = true; }
+        }
+    }
+    while next < projections {
+        if visit(projection_edge(next), none()) == ReadProgress::Resolved { changed = true; }
+        next += 1;
+    }
+    ReadPass(changed, pending)
+}

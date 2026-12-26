@@ -1,0 +1,74 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+// A result is visible immediately, including when the only successful
+// projection is at the end of the input. Missing members are never retried.
+fn test_deferred_chains() -> result<unit> {
+    let fields = [1,5,8,12];
+    let projections = [3,6,9,13,19];
+    let mut source = 0;
+    let pass = deferred_reads(4,5,|i| fields[i],|i| projections[i],|edge,field| {
+        if edge == 1 || edge == 9 || edge == 12 { return ReadProgress::Blocked; }
+        if edge == 3 || edge == 13 { return ReadProgress::Missing; }
+        test.equal(source,if edge == 5 { 0 } else if edge == 6 { 5 } else if edge == 8 { 6 } else { 8 });
+        source = edge;
+        ReadProgress::Resolved
+    });
+    test.equal(source,19);
+    test.equal(pass.pending,[0,3]);
+    test.expect(pass.changed,"a successful chain needs another pass");
+    for last in [false,true] {
+        let retry = deferred_reads(4,5,|i| fields[i],|i| projections[i],|edge,field| {
+            if last && edge == 19 { return ReadProgress::Resolved; }
+            if edge % 2 == 0 { ReadProgress::Missing } else { ReadProgress::Blocked }
+        });
+        test.equal(retry.changed,last);
+        test.equal(retry.pending,[0,1]);
+    }
+    ok(())
+}
+
+fn test_deferred_order() -> result<unit> {
+    trials(|n| {
+        let mut fields = list<int>();
+        let mut projected = list<int>();
+        let mut order = list<(int,option<int>)>();
+        let mut pending = list<int>();
+        let mut progress = false;
+        let limit = if n % 11 == 0 { 0 } else { 1+draw(n,0)%128 };
+        for i in 0..limit {
+            let edge = 4*i+draw(n,i+1)%4;
+            let field = match n % 6 {
+                0 { true }
+                1 { false }
+                2 { i % 2 == 0 }
+                3 { i % 2 == 1 }
+                _ { draw(n,i+131)%2 == 0 }
+            };
+            if field {
+                let slot = list_len(fields);
+                push(fields,edge);
+                push(order,(edge,some(slot)));
+                if edge % 3 == 0 { push(pending,slot); }
+            } else {
+                push(projected,edge);
+                push(order,(edge,none()));
+            }
+            if edge % 3 == 2 { progress = true; }
+        }
+        let mut seen = list<(int,option<int>)>();
+        let pass = deferred_reads(list_len(fields),list_len(projected),
+            |i| fields[i],|i| projected[i],|edge,field| {
+                push(seen,(edge,field));
+                match edge % 3 {
+                    0 { ReadProgress::Blocked }
+                    1 { ReadProgress::Missing }
+                    _ { ReadProgress::Resolved }
+                }
+            });
+        test.equal(seen,order);
+        test.equal(pass.pending,pending);
+        test.equal(pass.changed,progress);
+        ok(())
+    })
+}

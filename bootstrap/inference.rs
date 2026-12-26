@@ -1313,43 +1313,87 @@ impl Graph {
         // and resolve structural dependencies on a later call or annotation.
         let mut fields = std::mem::take(&mut self.deferred_fields);
         while !fields.is_empty() || !solution.waiting.is_empty() {
-            let mut reads: Vec<_> = fields.drain(..)
-                .map(|(edge, source, name)| (edge, source, Some(name)))
-                .collect();
-            for &edge in &solution.waiting {
-                let i = edge as usize;
-                reads.push((i, self.edges[i].actual, None));
-            }
-            reads.sort_unstable_by_key(|read| read.0);
-            let mut changed = false;
-            for (edge, receiver, field) in reads {
+            // The graph owns field names and the resolver can add terms or
+            // nested reads. Only their indices cross the compiler boundary.
+            let mut visit = |edge: usize, named: Option<(Id, &Read)>| {
+                let (receiver, field) = match named {
+                    Some((id, name)) => (id, Some(name)),
+                    None => (self.edges[edge].actual, None),
+                };
                 let source = root(&solution.links, receiver);
                 if source == UNKNOWN || self.terms.at(source).name == "?" {
-                    if let Some(name) = field {
-                        fields.push((edge, receiver, name));
-                    }
-                    continue;
+                    return None;
                 }
                 let position = self.positions[edge];
                 self.projection_site = position;
                 let value = match field {
-                    Some(name) => resolve(self, position, source, &name),
+                    Some(name) => resolve(self, position, source, name),
                     None => self.edges[edge].access.select(&self.terms.at(source)),
                 };
                 let read = &mut self.edges[edge];
                 read.actual = value;
                 read.access = Projection::Direct;
                 if value == UNKNOWN {
-                    continue;
+                    return Some(UNKNOWN);
                 }
-                changed = true;
                 let links = &mut solution.links;
                 links.extend(links.len() as Id..self.terms.len() as Id);
                 let target = root(links, read.expected);
                 if self.terms.at(target).name == "?" {
                     links[target as usize] = root(links, value);
                 }
-            }
+                Some(value)
+            };
+            #[cfg(not(rv_scanner))]
+            let changed = {
+                let mut reads: Vec<_> = fields.drain(..)
+                    .map(|(edge, source, name)| (edge, Some((source, name))))
+                    .collect();
+                reads.extend(solution.waiting.iter().map(|&index| (index as usize, None)));
+                reads.sort_unstable_by_key(|read| read.0);
+                let mut changed = false;
+                for (edge, field) in reads {
+                    match visit(edge, field.as_ref().map(|(id, name)| (*id, name))) {
+                        None => {
+                            if let Some((receiver, name)) = field {
+                                fields.push((edge, receiver, name));
+                            }
+                        }
+                        Some(UNKNOWN) => {}
+                        Some(_) => changed = true,
+                    }
+                }
+                changed
+            };
+            #[cfg(rv_scanner)]
+            let changed = {
+                use super::scanner::{rv_deferred_reads, rv_ReadProgress as Progress};
+                let pass = rv_deferred_reads(
+                    fields.len() as u64,
+                    solution.waiting.len() as u64,
+                    |i| fields[i as usize].0 as u64,
+                    |i| solution.waiting[i as usize],
+                    |edge, field| {
+                        let named = field.map(|index| {
+                            let (_, receiver, ref name) = fields[index as usize];
+                            (receiver, name)
+                        });
+                        match visit(edge as usize, named) {
+                            None => Progress::v_Blocked,
+                            Some(UNKNOWN) => Progress::v_Missing,
+                            Some(_) => Progress::v_Resolved,
+                        }
+                    },
+                );
+                // The retained indices are increasing. Compact in place
+                // without cloning names or disturbing constraint order.
+                let pending = pass.p_pending.into_vec();
+                for (dest, index) in pending.iter().enumerate() {
+                    fields.swap(dest, *index as usize);
+                }
+                fields.truncate(pending.len());
+                pass.p_changed
+            };
             // Resolving T::Item can expose another projection such as
             // S::Item inside its definition. Retain these new constraints
             // for the next pass, even when the outer value was a tuple.
