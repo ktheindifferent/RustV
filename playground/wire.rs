@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Keep the interpreter's positional calls and tagged replies on the SDK
 //! JSON model. A missing optional argument has the same meaning as null.
-use super::{ready, Reply, MAX_WIRE};
+use super::MAX_WIRE;
 pub(super) use crate::json::Value;
 use crate::json_scan::rustv::{self as rv, rv__Node as Node};
 use std::{collections::BTreeMap, io};
@@ -21,10 +21,6 @@ pub(super) fn array(items: Vec<Value>) -> Value {
 
 pub(super) fn fields<const N: usize>(entries: [(&str, Value); N]) -> Value {
     Value::from(BTreeMap::from(entries.map(|(k, v)| (k.to_owned(), v))))
-}
-
-pub(super) fn reply<T: serde::Serialize>(data: T) -> Reply {
-    ready(crate::json::message_value(data))
 }
 
 // Enforce the limit while writing. On error discard the incomplete frame

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Adapt the RustV scanner to the interpreter's typed JSON wire format.
 //! Keep duplicate names in order until the destination type is known.
-use super::{Reply, MAX_ITEMS, MAX_TEXT};
+use super::{MAX_ITEMS, MAX_TEXT};
 use crate::json_scan::rustv::{self as rv, rv__Node as Node};
-use super::{array, fields, Value};
+use super::wire::{array, fields, Value};
 
 pub(super) fn tree(item: &rv::rv_Value) -> Value {
     match &item.p_node {
@@ -27,7 +27,7 @@ fn object(entries: Vec<Value>) -> Value {
     fields([("fields", array(entries))])
 }
 
-pub(super) fn decode(text: &str) -> Reply {
+pub(super) fn decode(text: &str) -> Result<Value, String> {
     if text.len() > MAX_TEXT {
         return Err("JSON exceeds the playground text limit".into());
     }

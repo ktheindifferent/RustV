@@ -53,21 +53,8 @@ mod values {
         }
     }
 
-    // The worker also returns borrowed slices and tuples. Feed the
-    // serializer directly into the same RustV traversal used by json.value.
-    #[cfg(target_family = "wasm")]
-    pub(crate) async fn message_value<T: serde::Serialize>(
-        value: T,
-    ) -> Result<crate::json::Value, String> {
-        Ok(rv__dynamic_value(host::rv_serialized(value).await?).await)
-    }
-
     include!(concat!(env!("RUSTV_CORE_DIR"), "/json.rs"));
 }
-
-#[cfg(target_family = "wasm")]
-#[allow(unused_imports)]
-pub(crate) use values::message_value;
 
 pub use values::{
     rv_encode_lines, rv_encode_pretty, rv_encode_record, rv_encode_record_pretty, rv_fixed,

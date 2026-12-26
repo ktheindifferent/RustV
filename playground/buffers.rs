@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Keep byte offsets, malformed text and multi-byte separators identical
 //! to native builds. Buffers cross the SDK boundary as hexadecimal.
-use super::{bytes, flag, number, text, wire_hex, Reply, MAX_ITEMS};
+use super::{bytes, flag, number, text, wire_hex, reply, Reply, Value, MAX_ITEMS};
 use crate::byte_ops as buffer;
-use super::{reply, Value};
 
 pub(super) async fn dispatch(op: &str, args: &Value) -> Reply {
     let data = bytes(&args[1])?;

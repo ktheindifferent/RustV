@@ -37,8 +37,13 @@ macro_rules! csv_dialect {
             })
         }
 
-        fn wire_dialect(spec: csv::Dialect) -> Reply {
-            Ok(fields([ $((stringify!($field), reply(spec.$field)?)),+ ]))
+        impl serde::Serialize for csv::Dialect {
+            fn serialize<S: serde::Serializer>(&self, out: S) -> Result<S::Ok, S::Error> {
+                use serde::ser::SerializeMap;
+                let mut fields = out.serialize_map(None)?;
+                $(fields.serialize_entry(stringify!($field), &self.$field)?;)+
+                fields.end()
+            }
         }
     }
 }
@@ -55,11 +60,7 @@ pub(super) async fn dispatch(op: &str, v: &Value) -> Reply {
             let version = if d.is_null() { None } else { Some(text(d)?) };
             match docopt::rv_parse(text(a)?, RvList::new(strings(b)?), flag(c)?, version).await {
                 Ok(matches) => save(Object::Options(matches)),
-                Err(e) => Ok(fields([
-                    ("stderr", reply(e.p_stderr)?),
-                    ("message", Value::from(e.p_message)),
-                    ("status", reply(e.p_status)?),
-                ])),
+                Err(e) => diagnostic(e),
             }
         }
         "docopt.flag" => reply(docopt::rv_flag(handle!(a, Options), text(b)?).await),
@@ -81,28 +82,20 @@ pub(super) async fn dispatch(op: &str, v: &Value) -> Reply {
         )),
         "stats.summary" => stats::rv_summary(handle!(a, Series))
             .await
-            .map_or_else(|| Ok(Value::default()), summary),
+            .map_or_else(|| reply(()), summary),
         "stats.summarize" => summary(stats::rv_summarize(reals(a)?).await?),
         "stats.median" => reply(stats::rv_median(reals(a)?).await?.to_string()),
         "csv.row" => reply(csv::rv_row(RvList::new(strings(a)?)).await),
-        "csv.dialect" => wire_dialect(csv::rv_dialect().await),
+        "csv.dialect" => reply(csv::rv_dialect().await),
         "csv.parse" => {
             let rows = csv::codec::rv__parse(text(a)?, 16384)?;
             reply(rows.into_vec().into_iter().map(|row| row.into_vec()).collect::<Vec<_>>())
         }
         "csv.decode_rows" => {
             let rows = csv::codec::rv__decode_rows(bytes(a)?, dialect(b)?, 16384)?;
-            Ok(array(
-                rows.elements()
-                    .map(|row| {
-                        array(
-                            row.elements()
-                                .map(|v| Value::from(wire_hex(v)))
-                                .collect(),
-                        )
-                    })
-                    .collect(),
-            ))
+            reply(rows.elements()
+                .map(|row| row.elements().map(wire_hex).collect::<Vec<_>>())
+                .collect::<Vec<_>>())
         }
         "csv.encode_rows" => {
             let rows = a

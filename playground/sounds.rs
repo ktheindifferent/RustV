@@ -52,7 +52,7 @@ impl Selection {
 
     fn describe(id: &Value, range: std::ops::Range<usize>, rate: u32) -> Reply {
         let frames = range.len();
-        reply(((id, range.start, range.end), frames as f32 / rate as f32, frames))
+        reply(((id, range.start, range.end), f64::from(frames as f32 / rate as f32), frames))
     }
 }
 
@@ -64,7 +64,7 @@ fn store(clip: Clip) -> Reply {
     }
     let frames = clip.stereo.len() / 8;
     let rate = clip.rate;
-    let id = save(Object::Sound(Arc::new(clip)))?;
+    let id = Value::from(save_index(Object::Sound(Arc::new(clip)))? as i64);
     Selection::describe(&id, 0..frames, rate)
 }
 
@@ -142,7 +142,8 @@ pub(super) async fn dispatch(op: &str, v: &Value) -> Reply {
             let levels = sound::rv_clip_levels(clip.samples());
             let frames = clip.range.len();
             reply((
-                clip.master.rate, frames, frames as f32 / clip.master.rate as f32, levels.p_peak, levels.p_rms
+                clip.master.rate, frames, f64::from(frames as f32 / clip.master.rate as f32),
+                f64::from(levels.p_peak), f64::from(levels.p_rms)
             ))
         }
         "lantern.waveform" => {
@@ -152,8 +153,8 @@ pub(super) async fn dispatch(op: &str, v: &Value) -> Reply {
             if !sound::rv_clip_waveform(&mut peaks, clip.samples()) {
                 return Err("Invalid stereo samples".into());
             }
-            let data: Vec<f32> = peaks.chunks_exact(4)
-                .map(|s| f32::from_ne_bytes([s[0], s[1], s[2], s[3]])).collect();
+            let data: Vec<f64> = peaks.chunks_exact(4)
+                .map(|s| f64::from(f32::from_ne_bytes([s[0], s[1], s[2], s[3]]))).collect();
             reply(data)
         }
         "lantern.sound_slice" => {
@@ -172,7 +173,7 @@ pub(super) async fn dispatch(op: &str, v: &Value) -> Reply {
         }
         "lantern.sound" => store(Clip::wave(&bytes(a)?, remaining())?),
         "lantern.pcm" => store(Clip::pcm(bytes(a)?, text(b)?, number(c)?, number(d)?).await?),
-        "lantern.pitch" => reply(clips::pitch(string(a)?)?),
+        "lantern.pitch" => reply(f64::from(clips::pitch(string(a)?)?)),
         "lantern.note" => {
             let seconds = string(c)?.parse().map_err(|_| "invalid note duration")?;
             store(Clip::note(string(a)?, string(b)?, seconds)?)

@@ -10,7 +10,7 @@ use crate::regex_text::engine as regex;
 use crate::{cli, color, hash, qr, raster, seeded, settings, Image, RvList};
 #[path = "wire.rs"]
 mod wire;
-use wire::{array, fields, reply, Value};
+use wire::Value;
 use std::{
     cell::RefCell,
     future::Future,
@@ -19,7 +19,29 @@ use std::{
     task::{Context, Poll, Waker},
 };
 
-type Reply = Result<Value, String>;
+// Only a completed top-level response can produce a frame length.
+// Handles, offsets and audio sizes are still ordinary integers.
+struct Frame(usize);
+type Reply = Result<Frame, String>;
+
+fn reply<T: serde::Serialize>(data: T) -> Reply {
+    Ok(Frame(write_response(&Ok::<_, ()>(data))))
+}
+
+fn diagnostic(error: cli::Diagnostic) -> Reply {
+    #[derive(serde::Serialize)]
+    struct Diagnostic {
+        message: String,
+        status: u64,
+        stderr: bool,
+    }
+    reply(Diagnostic {
+        message: error.p_message,
+        status: error.p_status,
+        stderr: error.p_stderr,
+    })
+}
+
 const MAX_WIRE: usize = 3 * 1024 * 1024;
 const MAX_HANDLES: usize = 4096;
 const MAX_ITEMS: usize = 16_384;
@@ -57,7 +79,7 @@ thread_local! {
 }
 
 fn save(object: Object) -> Reply {
-    save_index(object).map(|index| Value::from(index as i64))
+    reply(save_index(object)?)
 }
 
 fn save_index(object: Object) -> Result<usize, String> {
@@ -156,6 +178,10 @@ fn bytes(value: &Value) -> Result<Arc<[u8]>, String> {
 // Write after consuming every argument. Only byte-returning bindings
 // interpret the reply as a byte count, including a successful empty result.
 fn byte_reply(value: impl AsRef<[u8]>) -> Reply {
+    reply(store_bytes(value)?)
+}
+
+fn store_bytes(value: impl AsRef<[u8]>) -> Result<usize, String> {
     let data = value.as_ref();
     if data.len() > MAX_TEXT {
         return Err("byte buffer exceeds 128 KiB".into());
@@ -164,7 +190,7 @@ fn byte_reply(value: impl AsRef<[u8]>) -> Reply {
         buf.clear();
         buf.extend_from_slice(data);
     });
-    reply(data.len())
+    Ok(data.len())
 }
 
 #[no_mangle]
@@ -263,8 +289,10 @@ fn request_buffer(size: usize) -> *mut u8 {
 
 #[no_mangle]
 pub extern "C" fn sdk_run() -> usize {
-    let answer = REQUEST.with_borrow(|request| run(request));
-    write_response(&answer)
+    match REQUEST.with_borrow(|request| run(request)) {
+        Ok(Frame(size)) => size,
+        Err(reason) => write_response(&Err::<(), _>(reason)),
+    }
 }
 
 // Frames arrive as RGBA bytes. Preserve the normal image limits and handle
@@ -763,7 +791,7 @@ async fn dispatch(op: &str, v: &Value) -> Reply {
         ),
         "storage.save_versioned" => {
             crate::storage::rv_save_versioned(text(a)?, text(b)?, number(c)?, text(&v[4])?).await?;
-            Ok(Value::default())
+            reply(())
         }
         "storage.keys" => reply(crate::storage::rv_keys(text(a)?)
             .await?
@@ -771,7 +799,7 @@ async fn dispatch(op: &str, v: &Value) -> Reply {
             .collect::<Vec<_>>()),
         "storage.save" => {
             crate::storage::rv_save(text(a)?, text(b)?, text(c)?).await?;
-            Ok(Value::default())
+            reply(())
         }
         "storage.best" => reply(crate::storage::rv_best(text(a)?, text(b)?, number(c)?)
             .await?
@@ -1069,11 +1097,7 @@ async fn command(op: &str, v: &Value) -> Reply {
             let argv = RvList::from_vec(strings(b)?.into_iter().map(PathBuf::from).collect());
             match cli::rv_parse(spec!(), argv).await {
                 Ok(matches) => save(Object::Matches(matches)),
-                Err(err) => Ok(fields([
-                    ("stderr", reply(err.p_stderr)?),
-                    ("message", Value::from(err.p_message)),
-                    ("status", reply(err.p_status)?),
-                ])),
+                Err(err) => diagnostic(err),
             }
         }
         "cli.has" => reply(cli::rv_has(found!(), text(b)?).await),
@@ -1099,7 +1123,7 @@ async fn command(op: &str, v: &Value) -> Reply {
         "cli.selected" => reply(cli::rv_selected(found!()).await),
         "cli.child" => match cli::rv_child(found!(), text(b)?).await {
             Some(child) => save(Object::Matches(child)),
-            None => Ok(Value::default()),
+            None => reply(()),
         },
         _ => save(Object::Arg(match op {
             "cli.positional" => cli::rv_positional(text(a)?, text(b)?, text(c)?).await,
@@ -1268,7 +1292,7 @@ fn checked_json(value: crate::json::Value) -> Reply {
 fn json_item(item: Option<crate::json::Value>) -> Reply {
     match item {
         Some(value) => save(Object::Json(Arc::new(value))),
-        None => Ok(Value::default()),
+        None => reply(()),
     }
 }
 
@@ -1288,15 +1312,15 @@ fn data(op: &str, v: &Value) -> Reply {
         };
     }
     match op {
-        "json.decode" => json_input::decode(string(a)?),
-        "json.from_value" => Ok(json_input::tree(value!().as_ref())),
+        "json.decode" => reply(json_input::decode(string(a)?)?),
+        "json.from_value" => reply(json_input::tree(value!().as_ref())),
         "json.raw_field" | "json.raw_array" => {
             use crate::json_scan::rustv as scan;
             if string(a)?.len() > MAX_TEXT {
                 return Err("raw JSON exceeds the playground text limit".into());
             }
             if op == "json.raw_field" {
-                return Ok(Value::from(scan::rv_raw_field(text(a)?, text(b)?)?));
+                return reply(scan::rv_raw_field(text(a)?, text(b)?)?);
             }
             let elements = scan::rv_raw_array(text(a)?)?;
             if elements.as_slice().len() > MAX_ITEMS {
@@ -1317,12 +1341,12 @@ fn data(op: &str, v: &Value) -> Reply {
         "json.with_field" => checked_json(model::rv_with_field(
             (*value!()).clone(), text(b)?, (*handle!(c, Json)).clone(),
         )?),
-        "json.array" => Ok(array(
+        "json.array" => reply(
             model::rv_array((*value!()).clone())?
                 .into_vec().into_iter()
-                .map(|v| json_item(Some(v)))
-                .collect::<Result<_, _>>()?,
-        )),
+                .map(|v| save_index(Object::Json(Arc::new(v))))
+                .collect::<Result<Vec<_>, _>>()?,
+        ),
         "regex.compile" => save(Object::Pattern(regex::rv__pattern(text(a)?, 2 << 20)?)),
         "regex.is_match" => reply(regex::rv_is_match(pattern!(), text(b)?)),
         "regex.find" => reply(regex::rv_find(pattern!(), text(b)?)),
@@ -1354,10 +1378,10 @@ fn data(op: &str, v: &Value) -> Reply {
 fn save_named(items: RvList<color::Named>) -> Reply {
     let mut names = Vec::with_capacity(items.len());
     for item in items.elements() {
-        let id = save(Object::Color(item.p_value))?;
-        names.push(array(vec![Value::from(item.p_name), id]));
+        let id = save_index(Object::Color(item.p_value))?;
+        names.push((item.p_name, id));
     }
-    Ok(array(names))
+    reply(names)
 }
 
 fn optional_color(input: &Value) -> Result<Option<color::Value>, String> {

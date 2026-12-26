@@ -630,6 +630,18 @@ fn main() -> result<unit> {
     const quotes = '"'.repeat(limit / 4);
     assert.deepEqual(request(["csv.row", [quotes]]), {Err: "SDK result exceeds playground memory limit"});
     assert.deepEqual(request(["csv.row", ["a", 'b"c']]), {Ok: 'a,"b""c"'});
+    // Frame lengths, handle numbers and payload sizes have distinct roles.
+    const vector = request(["json.parse", '[null,"é",18446744073709551615]']).Ok;
+    const elements = request(["json.array", vector]).Ok;
+    assert.equal(elements.length, 3);
+    assert.deepEqual(request(["json.is_null", elements[0]]), {Ok: true});
+    assert.deepEqual(request(["json.text", elements[1]]), {Ok: "é"});
+    assert.deepEqual(request(["json.int", elements[2]]), {Ok: "18446744073709551615"});
+    assert.deepEqual(request(["json.text", elements[0]]), {Ok: null});
+    const hist = request(["bytes.histogram", [0, 3]], [0, 0, 255]).Ok;
+    assert.equal(hist.length, 256);
+    assert.deepEqual([hist[0], hist[1], hist[255]], [2, 0, 1]);
+    assert.deepEqual(request(["csv.parse", 'a,"b""c"\n1,2']), {Ok: [["a", 'b"c'], ["1", "2"]]});
     assert.equal(wasm.sdk_octets(262145), 0);
     assert.equal(request(["sdl.crc32", "0", [0, 0]]).Ok, 0);
     assert.equal(request(["sdl.crc32", "0", [0, 9]], Buffer.from("123456789")).Ok, 0xcbf43926);

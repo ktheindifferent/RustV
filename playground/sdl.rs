@@ -194,12 +194,12 @@ pub(super) async fn dispatch(op: &str, args: &Value) -> Reply {
         "sdl.read_int" => reply(sdl::rv_read_int(handle!(a, Stream), text(b)?).await?.to_string()),
         "sdl.write_uint" => {
             sdl::rv_write_uint(handle!(a, Stream), text(b)?, number(c)?).await?;
-            Ok(Value::default())
+            reply(())
         }
         "sdl.write_int" => {
             let value = signed(c)?;
             sdl::rv_write_int(handle!(a, Stream), text(b)?, value).await?;
-            Ok(Value::default())
+            reply(())
         }
         "sdl.date" => date_fields(sdl::rv_date(signed(a)?, number(b)?, number(c)?).await?),
         "sdl.utc" => date_fields(sdl::rv_utc(signed(a)?).await),
@@ -381,7 +381,7 @@ pub(super) async fn dispatch(op: &str, args: &Value) -> Reply {
         "sdl.load_wav" => {
             let wave = sdl::rv_load_wav(bytes(a)?).await?;
             let spec = wave.p_spec;
-            let size = byte_reply(wave.p_samples)?;
+            let size = store_bytes(wave.p_samples)?;
             reply((
                 (spec.p_format, spec.p_channels, spec.p_rate),
                 wave.p_frames, wave.p_encoding, wave.p_bits, size

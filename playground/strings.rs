@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Share Unicode, literal and number formatting rules with the native SDK.
-use super::{flag, integers, number, real, text, Reply, MAX_ITEMS, MAX_TEXT};
+use super::{flag, integers, number, real, text, reply, Reply, Value, MAX_ITEMS, MAX_TEXT};
 use crate::{text_ops as strings, RvList};
-use super::{reply, Value};
 
 fn items(values: RvList<String>) -> Reply {
     if values.len() > MAX_ITEMS {
@@ -131,7 +130,7 @@ pub(super) async fn dispatch(op: &str, args: &Value) -> Reply {
             // output. Bound both the list and the copies before allocating.
             let len = value.chars().count() as u64;
             if width == 0 || width > len || limit == 0 {
-                return Ok(super::array(Vec::new()));
+                return reply(Vec::<String>::new());
             }
             let count = limit.min(len - width + 1);
             if count > MAX_ITEMS as u64 || width * count > MAX_TEXT as u64 {
