@@ -13,8 +13,8 @@ import tempfile
 from portable_sdk import ROOT, SUFFIX, check_directory_reader, check_file_metadata, check_target
 
 
-DEPENDENCIES = {"gzip": "rustv_std", "clock_metrics": "libc", "pressure_metrics": "libc",
-                "directory_reader": "libc", "file_metadata": "rustv_std",
+DEPENDENCIES = {"gzip": "rustv_std", "clock_metrics": "libc", "pressure_metrics": "rustix",
+                "directory_reader": "rustix", "file_metadata": "rustv_std",
                 "sqlite_store": "rusqlite"}
 
 
@@ -134,10 +134,20 @@ def exercise(source, work, bindings, sdk_root=None):
     setup["PATH"] = str(source / "toolchain/rust/bin") + os.pathsep + env.get("PATH", "")
     run(binding, reject, "incompatible", sdk=damaged)
     identity = subprocess.check_output(["rustc", "-vV"], env=setup, text=True)
-    (damaged / "sdk.version").write_text(identity + "target: fixture\nportable\n", encoding="utf-8")
+    def target(triple):
+        (damaged / "sdk.version").write_text(identity + f"target: {triple}\nportable\n", encoding="utf-8")
+
+    target("x86_64-unknown-linux-gnu")
     (damaged / "VERSION").write_text("0.0.0-unsupported\n", encoding="utf-8")
     run(binding, reject, "does not support SDK version", sdk=damaged)
     (damaged / "VERSION").write_text("0.0.2\n", encoding="utf-8")
+    if binding in ("directory_reader", "pressure_metrics"):
+        target("x86_64-pc-windows-msvc")
+        run(binding, reject, "exactly one precompiled rustv_std", sdk=damaged)
+        target("aarch64-apple-darwin")
+        first = "rustix" if binding == "directory_reader" else "rustv_std"
+        run(binding, reject, f"exactly one precompiled {first}", sdk=damaged)
+        target("x86_64-unknown-linux-gnu")
     run(binding, reject, f"exactly one precompiled {dependency}", sdk=damaged)
     deps = damaged / "stdlib-deps"
     deps.mkdir()

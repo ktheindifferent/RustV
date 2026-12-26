@@ -901,7 +901,12 @@ from the first 4,096 rows. Add a large member suffix only to retained paths.
 The [worker](../stdlib/packages/pressure_metrics/scope.rs) checks both sides
 of a sample for membership changes. Run `python3 tools/contracts.py stdlib.pressure_scope`
 and `make build/pressure_scope.rs` before testing the host package. The native reader only
-uses fixed files and directory-relative reads on verified filesystems.
+uses `rustix` to open fixed files relative to the selected directory and verify
+the filesystem at both ends. `pressure_metrics` forbids unsafe code. Linux
+exports the cgroup v2 filesystem identifier in `linux/magic.h`. The receipt
+reader in `ports/gitbox/storage/filter_receipt.rs` also selects nonblocking
+opens, since metadata can change after inspection. Run the
+`receipt_files` test in the `gitbox_storage` crate on Linux.
 See [the guide](../docs/api/pressure_metrics.md) for selection flags.
 
 Run `RUSTV_CORE_DIR="$PWD/build" cargo test --locked --offline --config build/vendor.toml --manifest-path stdlib/Cargo.toml --target-dir build/cargo -p pressure_metrics`

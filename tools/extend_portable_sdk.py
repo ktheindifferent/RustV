@@ -24,16 +24,25 @@ def package(name):
     manifest = tomllib.loads((path / "Cargo.toml").read_text(encoding="utf-8"))
     info = manifest["package"]
     metadata = info.get("metadata", {}).get("rustv", {})
-    # Only explicitly opted-in, direct library bindings. A direct rustc
-    # invocation cannot evaluate Cargo features, build scripts or cfg tables.
+    # Reuse the SDK's existing filesystem library on exactly the targets
+    # that use it. Never try to evaluate arbitrary Cargo feature tables.
+    fs_gate = None
+    if targets := manifest.get("target"):
+        allowed = {"dependencies": {"rustix": {"version": "1", "features": ["fs"]}}}
+        if targets == {"cfg(unix)": allowed}:
+            fs_gate = "unix"
+        elif targets == {'cfg(target_os = "linux")': allowed}:
+            fs_gate = 'target_os="linux"'
+        else:
+            raise ValueError(f"{name} needs a normal SDK build")
     if (info["name"] != name or metadata.get("portable") is not True
             or metadata.get("precompiled-deps") is not True
-            or set(manifest) - {"package", "lib", "dependencies"}
+            or set(manifest) - {"package", "lib", "dependencies", "target"}
             or manifest.get("lib") != {"path": "lib.rs"}
             or "build" in info or (path / "build.rs").exists()):
         raise ValueError(f"{name} needs a normal SDK build")
     return (path / "lib.rs", info["edition"], sorted(manifest.get("dependencies", {})),
-            metadata.get("compatible-sdk-versions", []))
+            metadata.get("compatible-sdk-versions", []), fs_gate)
 
 
 def library(pack, name):
@@ -100,7 +109,8 @@ def extend(pack, compiler, identity, packages, driver, work):
     target = targets[0]
     destination = pack / "packages"
     destination.mkdir(exist_ok=True)
-    for name, (source, edition, dependencies, compatible) in packages.items():
+    target_cfg = None
+    for name, (source, edition, dependencies, compatible, fs_gate) in packages.items():
         if installed != version and installed not in compatible:
             raise ValueError(f"{name} does not support SDK version {installed}")
         output = destination / f"lib{name}.rlib"
@@ -118,6 +128,13 @@ def extend(pack, compiler, identity, packages, driver, work):
                 raise ValueError(f"missing target standard library in {libs}")
             args.extend(["--sysroot", root])
         flags = args.copy()
+        if fs_gate is not None:
+            if target_cfg is None:
+                target_cfg = subprocess.check_output(
+                    [compiler, "--print", "cfg", "--target", target], text=True
+                ).splitlines()
+            if fs_gate in target_cfg:
+                args.extend(["--extern", f"rustix={library(pack, 'rustix')}"])
         for dep in dependencies:
             if dep == "rustv_temp" and name == "sqlite_store" and installed == "0.0.2":
                 legacy_temporary(pack, flags, driver, target, work, lines)

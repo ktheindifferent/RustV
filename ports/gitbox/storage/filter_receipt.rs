@@ -867,6 +867,19 @@ fn unique_partial_path(path: &Path) -> Result<PathBuf, String> {
     Ok(path.with_file_name(partial_name))
 }
 
+fn open_receipt(path: &Path) -> std::io::Result<File> {
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use rustix::fs::OFlags;
+        use std::os::unix::fs::OpenOptionsExt;
+        // A named pipe can replace the regular file after inspection.
+        options.custom_flags((OFlags::NOFOLLOW | OFlags::NONBLOCK).bits() as i32);
+    }
+    options.open(path)
+}
+
 fn read_regular_file(path: &Path) -> Result<Vec<u8>, String> {
     let before = fs::symlink_metadata(path)
         .map_err(|err| format!("cannot inspect filtered receipt {}: {err}", path.display()))?;
@@ -876,14 +889,7 @@ fn read_regular_file(path: &Path) -> Result<Vec<u8>, String> {
             path.display()
         ));
     }
-    let mut options = OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NOFOLLOW);
-    }
-    let file = options.open(path).map_err(|err| {
+    let file = open_receipt(path).map_err(|err| {
         format!(
             "cannot open filtered receipt {} safely: {err}",
             path.display()
@@ -987,5 +993,36 @@ impl Drop for PartialFile {
         if self.armed {
             let _ = fs::remove_file(&self.path);
         }
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod receipt_files {
+    use super::*;
+    use rustix::fs::{CWD, Mode, OFlags, fcntl_getfl, mkfifoat};
+    use std::os::unix::fs::symlink;
+
+    #[test]
+    fn receipt_limits_and_path_replacements() {
+        let dir = rustv_temp::Entry::scratch().unwrap();
+        let path = dir.path().join("receipt");
+        let link = dir.path().join("link");
+        let data = vec![b'x'; MAX_RECEIPT_BYTES as usize];
+        fs::write(&path, &data).unwrap();
+        assert_eq!(read_regular_file(&path).unwrap(), data);
+        assert!(
+            fcntl_getfl(open_receipt(&path).unwrap())
+                .unwrap()
+                .contains(OFlags::NONBLOCK)
+        );
+        fs::write(&path, vec![0; data.len() + 1]).unwrap();
+        assert!(read_regular_file(&path).unwrap_err().contains("exceeds"));
+        symlink(&path, &link).unwrap();
+        assert!(open_receipt(&link).is_err());
+        assert!(read_regular_file(&link).is_err());
+        fs::remove_file(&path).unwrap();
+        mkfifoat(CWD, &path, Mode::RUSR | Mode::WUSR).unwrap();
+        assert!(!open_receipt(&path).unwrap().metadata().unwrap().is_file());
+        assert!(read_regular_file(&path).is_err());
     }
 }

@@ -3,48 +3,36 @@
 //! later reads relative to the selected directory throughout a sample.
 use super::scope::{self, Directory, FILE_LIMIT};
 use super::{Group, Pressure};
-use std::ffi::CString;
+use rustix::fs::{fstatfs, openat, FsWord, Mode, OFlags, PROC_SUPER_MAGIC};
 use std::fs::File;
 use std::io::Read;
-use std::os::fd::{AsRawFd, FromRawFd};
+
+// CGROUP2_SUPER_MAGIC from Linux UAPI include/uapi/linux/magic.h.
+const CGROUP2_SUPER_MAGIC: FsWord = 0x6367_7270;
 
 struct Source {
     dir: File,
-    kind: libc::c_long,
+    kind: FsWord,
 }
 
-fn filesystem(file: &File) -> Option<libc::c_long> {
-    let mut stat = std::mem::MaybeUninit::<libc::statfs>::uninit();
-    // SAFETY: fstatfs fills the entire record on success. The descriptor
-    // belongs to a borrowed, open file throughout the call.
-    unsafe {
-        if libc::fstatfs(file.as_raw_fd(), stat.as_mut_ptr()) != 0 {
-            return None;
-        }
-        Some(stat.assume_init().f_type)
-    }
+fn filesystem(file: &File) -> Option<FsWord> {
+    Some(fstatfs(file).ok()?.f_type)
 }
 
-fn child(parent: &File, part: &str, mode: libc::c_int) -> Option<File> {
+fn child(parent: &File, part: &str, mode: OFlags) -> Option<File> {
     if matches!(part, "" | "." | "..") || part.contains('/') {
         return None;
     }
-    let part = CString::new(part).ok()?;
-    let flags = mode | libc::O_NOFOLLOW | libc::O_CLOEXEC;
-    // SAFETY: the component is NUL terminated and neither call site
-    // passes a create flag. Only an owned successful descriptor escapes.
-    unsafe {
-        let fd = libc::openat(parent.as_raw_fd(), part.as_ptr(), flags);
-        (fd >= 0).then(|| File::from_raw_fd(fd))
-    }
+    let flags = mode | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    Some(openat(parent, part, flags, Mode::empty()).ok()?.into())
 }
 
 impl Source {
-    fn at(path: &str, kind: libc::c_long) -> Option<Self> {
+    fn at(path: &str, kind: FsWord) -> Option<Self> {
         let mut dir = File::open("/").ok()?;
         if path != "/" {
             for part in path.strip_prefix('/')?.split('/') {
-                dir = child(&dir, part, libc::O_PATH | libc::O_DIRECTORY)?;
+                dir = child(&dir, part, OFlags::PATH | OFlags::DIRECTORY)?;
             }
         }
         (filesystem(&dir)? == kind).then_some(Self { dir, kind })
@@ -53,7 +41,7 @@ impl Source {
 
 impl Directory for Source {
     fn text(&self, name: &str, limit: usize) -> Option<String> {
-        let file = child(&self.dir, name, libc::O_RDONLY | libc::O_NONBLOCK)?;
+        let file = child(&self.dir, name, OFlags::RDONLY | OFlags::NONBLOCK)?;
         if filesystem(&file)? != self.kind || !file.metadata().ok()?.is_file() {
             return None;
         }
@@ -65,17 +53,15 @@ impl Directory for Source {
 
 pub(super) fn current_group() -> Option<Group> {
     let pid = std::process::id();
-    let process = Source::at(&format!("/proc/{pid}"), libc::PROC_SUPER_MAGIC)?;
-    scope::read_group(&process, pid, |path| {
-        Source::at(path, libc::CGROUP2_SUPER_MAGIC)
-    })
+    let process = Source::at(&format!("/proc/{pid}"), PROC_SUPER_MAGIC)?;
+    scope::read_group(&process, pid, |path| Source::at(path, CGROUP2_SUPER_MAGIC))
 }
 
 pub(super) fn system(cpu: bool, memory: bool, io: bool) -> Pressure {
     if !(cpu || memory || io) {
         return Pressure::default();
     }
-    let Some(dir) = Source::at("/proc/pressure", libc::PROC_SUPER_MAGIC) else {
+    let Some(dir) = Source::at("/proc/pressure", PROC_SUPER_MAGIC) else {
         return Pressure::default();
     };
     let read = |requested: bool, name| {
@@ -97,14 +83,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn directory_lookups_reject_links_and_multiple_components() {
+        let Ok(dir) = File::open("/proc") else { return };
+        let mode = OFlags::PATH | OFlags::DIRECTORY;
+        for name in ["", ".", "..", "self", "self/", "1/..", "1\0more"] {
+            assert!(child(&dir, name, mode).is_none(), "{name:?}");
+        }
+        if let Some(real) = child(&dir, &std::process::id().to_string(), mode) {
+            assert_eq!(filesystem(&real), Some(PROC_SUPER_MAGIC));
+        }
+    }
+
+    #[test]
     fn procfs_reads_respect_bounds_and_absent_names() {
-        let Some(dir) = Source::at("/proc", libc::PROC_SUPER_MAGIC) else {
+        let Some(dir) = Source::at("/proc", PROC_SUPER_MAGIC) else {
             return;
         };
         assert_eq!(dir.text("uptime", 0), None);
         assert_eq!(dir.text("self/status", FILE_LIMIT), None);
         assert_eq!(dir.text(".", FILE_LIMIT), None);
-        assert!(Source::at("/proc", libc::CGROUP2_SUPER_MAGIC).is_none());
+        assert!(Source::at("/proc", CGROUP2_SUPER_MAGIC).is_none());
         let _ = current_group();
     }
 }

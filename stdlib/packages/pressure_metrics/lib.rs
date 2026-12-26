@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#![forbid(unsafe_code)]
 //! Bounded, read-only Linux pressure sources for portable applications.
 //! Keep the kernel text so callers can choose windows, units and precision.
 //! A process scope and a procfs view are always separate observations.

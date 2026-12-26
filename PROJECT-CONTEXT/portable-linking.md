@@ -316,6 +316,14 @@ export. Validate the packs with the host driver and preserve the notices
 next to them. Use the new pack root with the same driver. Keeping the
 toolchain separate avoids copying a compiler for each extension.
 
+For offline upgrades, read target properties from the kit compiler's
+`--print cfg --target TRIPLE`. Only the exact precompiled filesystem
+dependency tables in `directory_reader` (Unix) and `pressure_metrics`
+(Linux) are accepted. Windows packs need neither filesystem library.
+Avoid inferring pack features from the host. Run
+`python3 tests/sdk/extend_portable_sdk.py SDK --package pressure_metrics --package directory_reader`
+on 0.0.2 kits.
+
 Run `python3 tests/sdk/extend_portable_sdk.py HOST --sdk-root PACKS --package directory_reader`
 with an export that lacks that package. Include a target absent from
 the host's rustlib directory. Without the pack sysroot, rustc fails with

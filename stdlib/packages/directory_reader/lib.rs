@@ -149,8 +149,9 @@ fn sample(path: &Path, maximum: u64) -> Result<Sample, String> {
     options.read(true);
     #[cfg(unix)]
     {
+        use rustix::fs::OFlags;
         use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+        options.custom_flags((OFlags::NOFOLLOW | OFlags::NONBLOCK).bits() as i32);
     }
     #[cfg(windows)]
     {
@@ -330,7 +331,10 @@ mod tests {
         if let Err(error) = fs::write(&path, b"hello") {
             // Some filesystems require valid Unicode names.
             assert!(
-                matches!(error.raw_os_error(), Some(libc::EILSEQ | libc::EINVAL)),
+                matches!(
+                    rustix::io::Errno::from_io_error(&error),
+                    Some(rustix::io::Errno::ILSEQ | rustix::io::Errno::INVAL)
+                ),
                 "{error}"
             );
             return;
