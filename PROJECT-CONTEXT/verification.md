@@ -1454,6 +1454,16 @@ same three helpers as the general emitter. Comparing those two results
 alone would miss a shared spelling error. For the compiler rows in
 `tools/test_lab/checks.tsv`, verify each named target in the specific
 case's references and trial hits after a measured compiler run.
+
+Run `python3 tools/contracts.py compiler.literal_bounds compiler.literals language.generics --stage 2 --cases 512 --seed 1254137`.
+Substitute a reader at each operand position, including the count and
+map value. These direct helper tests can violate assumptions that the
+source parser normally enforces. For callback resolution keep the
+local and declaration names equal in `test_language_callback_precedence`.
+Run `python3 tools/contracts.py compiler --stage 2 --cases 512 --seed 1254137 --sdk-coverage --timeout 1200 --report build/contracts/literal-review.json`
+then `build/contracts/test-lab --verify-checks compiler build/contracts/literal-review.json`
+to verify the loop, record and collection checks against their own trials.
+
 Run `python3 tools/contracts.py compiler.control compiler.deferred_reads compiler.types compiler.reads --stage 2 --cases 512 --seed 1210137 --sdk-coverage --timeout 1200`.
 For repeated pattern rows, `test_compiler_nested_pattern_budget` in
 `tests/contracts/compiler/control.rv` needs one visit per row for each

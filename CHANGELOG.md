@@ -375,6 +375,7 @@
 
 ### Fixed
 
+- [Collection literal helpers](compiler/collection_literals.rv) reject repeated arrays with missing, extra or spread operands and check that every successful operand read advances within the token stream. [Regression tests](tests/contracts/compiler/literal_bounds.rv) cover invalid positions and truncated lengths.
 - Native path tests can run alongside the file hashing tests. The UTF-16 callback now has a distinct name so a combined test program resolves it correctly.
 - The [Test Lab browser tests](tests/browser/test_lab_browser.cjs) close Chromium on timeout and give Playwright time to remove temporary profiles if the parent test is interrupted.
 - [`collections.bitset_from`](docs/api/collections.md#collectionsbitset_from) now checks every index before allocating the bitset. A bad index at the end of a large request returns `none()` without reserving space for the flags. [Collection tests](tests/contracts/stdlib/collections.rv) also check padding bits, duplicate keys and reinsertion order.

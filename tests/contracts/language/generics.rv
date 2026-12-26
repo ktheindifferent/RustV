@@ -170,3 +170,38 @@ fn test_language_tuple_call_widths() -> result<unit> {
         ok(())
     })
 }
+
+// A bare name selects a declaration in direct calls and callback
+// arguments, unless a callback parameter with that name is in scope.
+// Parentheses explicitly select a stored local function.
+fn contract_transform(int value) -> int { value ^ MAX_INT }
+
+fn contract_apply(int value, fn(int) -> int transform) -> int {
+    transform(value)
+}
+
+fn contract_relay(int value, fn(int) -> int contract_transform) -> (int,int) {
+    (contract_transform(value),contract_apply(value,contract_transform))
+}
+
+fn test_language_callback_precedence() -> result<unit> {
+    trials(|n| {
+        // Reserve the high bit to distinguish the stored transform
+        // from the declaration, even on zero and MAX_INT.
+        let mut mask = draw(n,0) >> 1;
+        let original = mask;
+        let contract_transform: fn(int) -> int = |value| value ^ mask;
+        mask ^= 1;
+        for input in [0,n,mask,MAX_INT] {
+            let declared = input ^ MAX_INT;
+            let stored = input ^ original;
+            test.equal(contract_transform(input),declared);
+            test.equal((contract_transform)(input),stored);
+            test.equal(contract_apply(input,contract_transform),declared);
+            test.equal(contract_apply(input,(contract_transform)),stored);
+            test.equal(contract_relay(input,(contract_transform)),(stored,stored));
+            test.equal(contract_relay(input,contract_transform),(declared,declared));
+        }
+        ok(())
+    })
+}

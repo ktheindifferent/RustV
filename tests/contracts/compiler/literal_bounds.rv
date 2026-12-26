@@ -1,0 +1,124 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+// The helper can be called independently of the parser. Missing items
+// must not index an empty list or let later operands disappear.
+fn test_compiler_array_repeat_shape() -> result<unit> {
+    trials(|n| {
+        let count = int_text(n);
+        let item = "value_" + count + "()";
+        let expected = "RvArray::<T," + count + ">::repeat(" + item + ")";
+        let problem = "a repeated array needs one value before ;";
+        test.equal(array_body("T",some(count),[(false,item)],some(count)),ok((expected,count)));
+        test.equal(array_body("T",none(),[],some(count)),err(problem));
+        test.equal(array_body("T",some(count),[(true,item)],some(count)),err(problem));
+        test.equal(array_body("T",none(),[(false,item),(false,"tail()")],some(count)),err(problem));
+        test.equal(array_body("T",none(),[],none()),ok(("RvArray::<T,0>([])","0")));
+        ok(())
+    })
+}
+
+// Compare positions without adding one to a possibly maximal cursor.
+// Errors can point at the end of the input, even for an empty stream.
+fn test_compiler_literal_steps() -> result<unit> {
+    trials(|n| {
+        let start = draw(n,0);
+        for limit in [0,n,MAX_INT] {
+            for at in [0,limit,start,MAX_INT-1,MAX_INT] {
+                for next in [0,limit,draw(n,1),MAX_INT] {
+                    let step = literal_step(at,limit,ok((next,"operand")));
+                    let issue = literal_step(at,limit,err((next,"reader")));
+                    if at > limit {
+                        test.equal(step,err((limit,"invalid collection start")));
+                        test.equal(issue,err((limit,"invalid collection start")));
+                    } else {
+                        let position = if next > limit { limit } else { next };
+                        test.equal(issue,err((position,"reader")));
+                        if at < next && next <= limit {
+                            test.equal(step,ok((next,"operand")));
+                        } else {
+                            test.equal(step,err((at,"invalid collection operand cursor")));
+                        }
+                    }
+                }
+            }
+        }
+        ok(())
+    })
+}
+
+fn check_literal_error(result<LiteralBody,(int,text)> item, (int,text) expected) -> result<unit> {
+    let err(issue) = item else { return err("invalid operand accepted"); };
+    test.equal(issue,expected);
+    ok(())
+}
+
+// Substitute a reader that accepts an operand but reports a stale or
+// non-advancing end. Try each callback slot, including map values and
+// the length between the semicolon and the closing bracket.
+fn test_compiler_collection_readers() -> result<unit> {
+    trials(|n| {
+        let label = int_text(n);
+        let words = [label,"]"];
+        let fault = "invalid collection operand cursor";
+        for start in [3 + n%99,MAX_INT] {
+            check_literal_error(sequence_literal(words,start,false,"",none(),|_,_| err((0,"called"))),
+                (2,"invalid collection start"))?;
+            check_literal_error(ordered_literal(words,start,true,|_,_| err((0,"called"))),
+                (2,"invalid collection start"))?;
+        }
+        for end in [0,3 + draw(n,0)%99,MAX_INT] {
+            check_literal_error(sequence_literal(words,0,false,"",none(),|_,_| ok((end,label))),(0,fault))?;
+            check_literal_error(ordered_literal(words,0,false,|_,_| ok((end,label))),(0,fault))?;
+        }
+        let spread = ["..",label,"]"];
+        let bad = if n%2 == 0 { 1 } else { MAX_INT };
+        check_literal_error(sequence_literal(spread,0,false,"",none(),|_,_| ok((bad,label))),(1,fault))?;
+        check_literal_error(ordered_literal(spread,0,true,|_,_| ok((bad,label))),(1,fault))?;
+        let pair = ["key","=",">",label,"]"];
+        check_literal_error(ordered_literal(pair,0,true,|at,_| ok((if at==0 { 1 } else { bad },label))),
+            (3,fault))?;
+        let repeat = ["x",";",label,"]"];
+        for fixed in [true,false] {
+            check_literal_error(sequence_literal(repeat,0,fixed,"T",none(),
+                |at,_| ok((if at==0 { 1 } else { bad },label))),(2,fault))?;
+        }
+        let longer = ["x",";",label,"+","0","]"];
+        let stop = 3 + n%2;
+        check_literal_error(sequence_literal(longer,0,true,"T",none(),
+            |at,_| ok((if at==0 { 1 } else { stop },label))),(2,"expected array length to stop at ]"))?;
+        // A count expression can consume several tokens. The caller
+        // still owns the delimiter, even for an inferred array length.
+        let ok(body) = sequence_literal(longer,0,true,"T",none(),
+            |at,_| ok((if at==0 { 1 } else { 5 },label))) else { return err("valid array length"); };
+        test.equal((body.next,body.size),(5,label));
+        ok(())
+    })
+}
+
+// The outer parser consumes the closing bracket. Preserve the first
+// unexpected token, even when the array also has the wrong length.
+fn test_compiler_array_delimiters() -> result<unit> {
+    trials(|n| {
+        let word = int_text(n);
+        let count = 2 + n%11;
+        let mut many = [word];
+        for i in 1..count { push(many,","); push(many,int_text(draw(n,i))); }
+        let separator = list_len(many);
+        let repeated = [..many,";",word,"]"];
+        check_literal_error(sequence_literal(repeated,0,true,"T",none(),
+            |at,_| ok((at+1,repeated[at]))),(separator,"a repeated array needs one value before ;"))?;
+        let cut = [word,";",..many];
+        check_literal_error(sequence_literal(cut,0,true,"T",none(),
+            |at,_| ok((at+1,cut[at]))),(2,"expected ] after array length"))?;
+        let wrong = [..many,"}","]"];
+        let ok(stopped) = sequence_literal(wrong,0,true,"T",some("1"),
+            |at,_| ok((at+1,wrong[at]))) else { return err("array length hid a bad delimiter"); };
+        test.equal((stopped.next,stopped.code,stopped.size),(separator,"",""));
+        let correct = [..many,"]"];
+        let ok(body) = sequence_literal(correct,0,true,"T",some(int_text(count)),
+            |at,_| ok((at+1,correct[at]))) else { return err("valid fixed array"); };
+        test.equal((body.next,body.size),(separator,int_text(count)));
+        ok(())
+    })
+}

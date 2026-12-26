@@ -3373,6 +3373,28 @@ eight- and nine-field tuples and check every returned field. Use
 `python3 tests/stages/direct_calls.py` to verify which calls use a
 synchronous entry across all compiler stages.
 
+## Check collection readers and callback names
+
+```sh
+python3 tools/contracts.py compiler.literal_bounds compiler.literals language.generics --stage 2 --seed 1254137 --cases 512
+python3 tests/stages/collection_literals.py
+```
+
+The [collection tests](../tests/contracts/compiler/literal_bounds.rv)
+give each reader a token position. A successful read must advance and
+stay within the stream. The tests try returning the original position,
+skipping past the end and stopping partway through a fixed array length.
+They also pass empty, spread and extra operands to the array builder.
+A repeated array requires exactly one ordinary value. An empty array
+without a repeat is valid.
+
+The [callback test](../tests/contracts/language/generics.rv) gives a
+local function and a declaration the same name. In a direct call or a
+callback argument the bare name selects the declaration. Parentheses
+select the stored local. A callback parameter takes precedence inside
+its function. The two functions return different high bits on every
+input, even when the other bits agree.
+
 ## Check byte lengths of temporary strings
 
 Run `python3 tools/contracts.py compiler.borrowed --stage 2 --replay 0`

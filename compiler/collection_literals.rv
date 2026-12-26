@@ -38,6 +38,9 @@ fn list_body(list<(bool,text)> items, bool spreads) -> text {
 // A type parameter has a generated prefix which is absent in source.
 fn array_body(text ty, option<text> wanted, list<(bool,text)> items,
               option<text> repeat) -> result<(text,text)> {
+    if is_some(repeat) && (list_len(items) != 1 || items[0].0) {
+        return err("a repeated array needs one value before ;");
+    }
     let size = option_unwrap_or(repeat,int_text(list_len(items)));
     if let some(n) = wanted {
         let actual = if utf8.starts_with(size,"rv_") { size[3..] } else { size };
@@ -49,11 +52,32 @@ fn array_body(text ty, option<text> wanted, list<(bool,text)> items,
     ok((prefix+"(["+text_join(values,",")+"])",size))
 }
 
+// A successful expression must consume input and leave a usable cursor.
+// Keep the reader's error and cap its position at the end of the stream.
+fn literal_step(int start, int limit, result<(int,text),(int,text)> item)
+                -> result<(int,text),(int,text)> {
+    if start > limit { return err((limit,"invalid collection start")); }
+    match item {
+        ok(next) {
+            if next.0 <= start || next.0 > limit {
+                return err((start,"invalid collection operand cursor"));
+            }
+            ok(next)
+        }
+        err(issue) {
+            if issue.0 > limit { return err((limit,issue.1)); }
+            err(issue)
+        }
+    }
+}
+
 // A repeated list accepts an ordinary expression for the count. A
 // fixed array uses the compiler's checked constant evaluator instead.
 fn sequence_literal(list<text> tokens, mut int at, bool fixed, text ty, option<text> wanted,
                     mut fn(int,LiteralSlot) -> result<(int,text),(int,text)> read)
                     -> result<LiteralBody,(int,text)> {
+    let limit = list_len(tokens);
+    if at > limit { return err((limit,"invalid collection start")); }
     let mut items = list<(bool,text)>();
     let mut repeat = none::<text>();
     let mut spreads = false;
@@ -68,7 +92,7 @@ fn sequence_literal(list<text> tokens, mut int at, bool fixed, text ty, option<t
             }
         }
         let slot = if spread { LiteralSlot::Spread } else { LiteralSlot::Item };
-        let (end,value) = read(at,slot)?;
+        let (end,value) = literal_step(at,limit,read(at,slot))?;
         at = end;
         if type_token(tokens,at) == ";" {
             if spread || list_len(items) != 0 {
@@ -77,13 +101,14 @@ fn sequence_literal(list<text> tokens, mut int at, bool fixed, text ty, option<t
             }
             at += 1;
             if !fixed {
-                let (stop,count) = read(at,LiteralSlot::Count)?;
+                let (stop,count) = literal_step(at,limit,read(at,LiteralSlot::Count))?;
                 return ok(LiteralBody(stop,"RvList::repeat("+value+","+count+")",""));
             }
             let mut close = at;
             while close < list_len(tokens) && tokens[close] != "]" { close += 1; }
             if close >= list_len(tokens) { return err((at,"expected ] after array length")); }
-            let (finish,size) = read(at,LiteralSlot::Length(close))?;
+            let (finish,size) = literal_step(at,limit,read(at,LiteralSlot::Length(close)))?;
+            if finish != close { return err((at,"expected array length to stop at ]")); }
             repeat = some(size);
             push(items,(false,value));
             at = finish;
@@ -108,6 +133,8 @@ fn sequence_literal(list<text> tokens, mut int at, bool fixed, text ty, option<t
 fn ordered_literal(list<text> tokens, mut int at, bool map_items,
                    mut fn(int,LiteralSlot) -> result<(int,text),(int,text)> read)
                    -> result<LiteralBody,(int,text)> {
+    let limit = list_len(tokens);
+    if at > limit { return err((limit,"invalid collection start")); }
     let name = if map_items { "map" } else { "set" };
     let family = if map_items { LiteralFamily::Map } else { LiteralFamily::Set };
     let mut code = "";
@@ -120,7 +147,7 @@ fn ordered_literal(list<text> tokens, mut int at, bool map_items,
             at += 1;
             let next = type_token(tokens,at);
             if next == "," || next == "]" { return err((at,"expected a "+name+" expression after ..")); }
-            let (end,source) = read(at,LiteralSlot::Spread)?;
+            let (end,source) = literal_step(at,limit,read(at,LiteralSlot::Spread))?;
             at = end;
             if first { text_append(code,source + "; "); }
             else {
@@ -129,13 +156,13 @@ fn ordered_literal(list<text> tokens, mut int at, bool map_items,
                     comprehension_sink(family)," } "],""));
             }
         } else {
-            let (end,key) = read(at,LiteralSlot::Item)?;
+            let (end,key) = literal_step(at,limit,read(at,LiteralSlot::Item))?;
             at = end;
             if map_items {
                 if type_token(tokens,at) != "=" || type_token(tokens,at+1) != ">" {
                     return err((at,"expected => between a map key and its value"));
                 }
-                let (stop,value) = read(at+2,LiteralSlot::Value)?;
+                let (stop,value) = literal_step(at+2,limit,read(at+2,LiteralSlot::Value))?;
                 at = stop;
                 text_append(code,text_join(["RvMap::insert(&mut __items, ",key,", ",value,"); "],""));
             } else {
