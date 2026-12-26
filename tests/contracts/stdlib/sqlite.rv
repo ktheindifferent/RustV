@@ -58,28 +58,82 @@ fn test_sqlite_caps() -> result<unit> {
     })
 }
 
+// Cover each action in all three modes. The built-in inputs 0, 1, 2
+// and 7 cover all combinations of trigger and foreign-database access.
 fn test_sqlite_authorizer() -> result<unit> {
-    let read = _SqlMode::Snapshot;
-    let create = _SqlMode::Schema;
-    let write = _SqlMode::Write;
-    for mode in [read,create,write] {
-        let snapshot = mode == read;
-        for indirect in [false,true] {
-            for foreign in [false,true] {
-                let direct = !indirect && !foreign;
-                for (action,allowed) in [
-                    (_SqlAction::Read,true),(_SqlAction::Function(false),true),
-                    (_SqlAction::Function(true),snapshot),(_SqlAction::Transaction,snapshot),
-                    (_SqlAction::Header,snapshot),(_SqlAction::Other,false),
-                    (_SqlAction::Create,mode == create),(_SqlAction::Reindex,mode == create),
-                    (_SqlAction::Edit(true),!snapshot),(_SqlAction::Edit(false),mode == write),
-                    (_SqlAction::Delete,mode == write)] {
-                    test.equal(_sql_allows(mode,action,indirect,foreign),allowed && (direct || snapshot));
-                }
-            }
+    trials(|n| {
+        let indirect = (n&1) != 0;
+        let foreign = (n&2) != 0;
+        let direct = !indirect && !foreign;
+        for (action,read,create,write) in [
+            (_SqlAction::Read,           true,  true,  true),
+            (_SqlAction::Function(false),true,  true,  true),
+            (_SqlAction::Function(true), true,  false, false),
+            (_SqlAction::Transaction,    true,  false, false),
+            (_SqlAction::Header,         true,  false, false),
+            (_SqlAction::Create,         false, true,  false),
+            (_SqlAction::Reindex,        false, true,  false),
+            (_SqlAction::Edit(true),     false, true,  true),
+            (_SqlAction::Edit(false),    false, false, true),
+            (_SqlAction::Delete,         false, false, true),
+            (_SqlAction::Other,          false, false, false)
+        ] {
+            test.equal(_sql_allows(_SqlMode::Snapshot,action,indirect,foreign),read);
+            test.equal(_sql_allows(_SqlMode::Schema,action,indirect,foreign),direct && create);
+            test.equal(_sql_allows(_SqlMode::Write,action,indirect,foreign),direct && write);
         }
-    }
-    ok(())
+        ok(())
+    })
+}
+
+fn test_sqlite_scalar_budgets() -> result<unit> {
+    trials(|n| {
+        let signed = bit_cast::<i64>(n);
+        // Clear one exponent bit to exclude infinities and NaNs.
+        let bits = n & 0xffefffffffffffff;
+        let real = bit_cast::<f64>(bits);
+        let spare = draw(n,1)%(_sql_limit()-7);
+        for writing in [false,true] {
+            let available = if writing { spare+8 } else { spare };
+            let a = _sql_parameter(_SqlValue::Null,available,writing)?;
+            let b = _sql_parameter(_SqlValue::Integer(signed),available,writing)?;
+            let c = _sql_parameter(_SqlValue::Real(some(real)),available,writing)?;
+            let _SqlArgument::Null = a.argument else { return err("null binding"); };
+            let _SqlArgument::Integer(i) = b.argument else { return err("integer binding"); };
+            let _SqlArgument::Real(f) = c.argument else { return err("real binding"); };
+            test.equal(bit_cast::<int>(i),n);
+            test.equal(bit_cast::<int>(f),bits);
+            test.equal(a.remaining,spare);
+            test.equal(b.remaining,spare);
+            test.equal(c.remaining,spare);
+        }
+        let small = n%8;
+        test.expect(is_err(_sql_parameter(_SqlValue::Integer(signed),small,true)),"short integer");
+        test.expect(is_err(_sql_parameter(_SqlValue::Real(some(real)),small,true)),"short real");
+        test.expect(is_err(_sql_bytes(n,none())),"no serialized size");
+        ok(())
+    })
+}
+
+fn test_sqlite_batch_boundaries() -> result<unit> {
+    trials(|n| {
+        let app = 1+n%2147483647;
+        let version = draw(n,0)%2147483648;
+        test.equal(_sql_header(true,app,version,0,0),ok(()));
+        test.equal(_sql_header(true,app,version,0,1),err("expected a new SQLite file"));
+        test.expect(is_err(_sql_header(true,app,version,app,0)),"occupied file");
+        test.expect(is_err(_sql_header(false,app,version,0,version)),"wrong application");
+        test.expect(is_err(_sql_header(false,app,version,app,version^1)),"wrong version");
+        test.expect(is_err(_sql_request(0,false,0,n)),"missing application");
+        test.equal(is_err(_sql_request(app,false,0,n)),n == 0 || n > 512);
+        test.equal(is_err(_sql_request(app,true,n,0)),n == 0 || n > 512);
+        test.equal(_sql_change(n,n,n,1000000),ok(()));
+        test.equal(_sql_change(n,n,n,1000001),err("SQLite transaction exceeds row limit"));
+        test.equal(_sql_change(n,n,n^1,1000001),
+            err("SQLite change "+int_text(n)+" affected "+int_text(n)+
+                " rows, expected "+int_text(n^1)));
+        ok(())
+    })
 }
 
 fn test_sqlite_statements() -> result<unit> {
@@ -139,6 +193,17 @@ fn test_sqlite_page() -> result<unit> {
         test.equal(_sql_scan(1,2,|room,budget| ok(_SqlStep::Row(none()))),
             err("SQLite result exceeds byte limit"));
         test.equal(_sql_scan(rows,exact,|room,budget| err("cursor")),err("cursor"));
+        // A second row needs a comma even if its size is zero. Fail
+        // before charging that row and never fetch a third one.
+        let mut visits = 0;
+        let separator = _sql_scan(2,width+2,|room,budget| {
+            visits += 1;
+            test.expect(room && visits <= 2,"stop after separator overflow");
+            test.equal(budget,if visits == 1 { width } else { 0 });
+            ok(_SqlStep::Row(some(if visits == 1 { width } else { 0 })))
+        });
+        test.equal(separator,err("SQLite result exceeds byte limit"));
+        test.equal(visits,2);
         ok(())
     })
 }

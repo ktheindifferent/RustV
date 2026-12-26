@@ -2538,6 +2538,16 @@ the temporary root supplied by the runner and compare the stored file
 before and after a rejected change. Test order can vary, so each case
 uses its own subdirectory.
 
+Run `python3 tools/contracts.py stdlib.sqlite stdlib.pressure_scope --stage 2 --cases 768 --seed 1325137 --sdk-coverage --timeout 1200`.
+Inspect **Direct source coverage** for `core/database/sqlite_policy.rv`
+and `core/system/pressure_scope.rv`. In `tests/contracts/stdlib/sqlite.rv`,
+the first four boundary inputs cover both access flags in every mode.
+Keep the failed comma charge distinct from a failed row-size charge.
+In `tests/contracts/stdlib/pressure_scope.rv`, count reads to detect
+counter access before membership and a retry after a failed recheck.
+Two branches remain outside the input model. Code point 12 is valid,
+and retained non-root mounts have already passed the prefix test.
+
 `stdlib.db_budget` links the shared `_db_charge` helper in
 `core/database/db_client.rv` to test byte accounting with small limits.
 Keep the endpoint and wire tests in the regular database cases as well.

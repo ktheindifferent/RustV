@@ -133,3 +133,108 @@ fn test_pressure_stable_group() -> result<unit> {
         ok(())
     })
 }
+
+// A cgroup2 mount can exist without being usable. Never read counters
+// from a rejected path or a group with a missing or different PID.
+fn test_pressure_fallback() -> result<unit> {
+    trials(|n| {
+        let pid = int_text(n);
+        let member = "/app/run";
+        let mounts = "bad"+pid+"\n1 2 3 / /root rw - cgroup2\n"+
+            "1 2 3 /app /branch rw - cgroup2\n1 2 3 /app/run /leaf rw - cgroup2";
+        let success = n%4 == 0;
+        let mut attempts = list<text>();
+        let mut probes = 0;
+        let mut counters = 0;
+        let group = _pressure_group(n,|name,budget| {
+            if name == "mountinfo" {
+                test.equal(budget,262144);
+                return some(mounts);
+            }
+            test.equal(name,"cgroup");
+            test.equal(budget,65536);
+            some("0::"+member)
+        },|path| {
+            push(attempts,path);
+            path != "/leaf"
+        },|name,budget| {
+            test.equal(budget,16384);
+            if name == "cgroup.procs" {
+                probes += 1;
+                if probes == 1 || !success {
+                    if n%2 == 0 { return none(); }
+                    return some(pid+"0\n1"+pid);
+                }
+                return some(pid);
+            }
+            test.equal(probes,2);
+            counters += 1;
+            some(name)
+        });
+        test.equal(attempts,["/leaf","/branch/run","/root/app/run"]);
+        test.equal(probes,if success { 3 } else { 2 });
+        test.equal(counters,if success { 7 } else { 0 });
+        test.equal(is_some(group),success);
+        test.equal(_pressure_member("2:cpu:/legacy/"+pid),none());
+        ok(())
+    })
+}
+
+// Force stable tie breaking on both sides of the retained list limit.
+// A more specific mount at the end displaces the final equal root.
+fn test_pressure_mount_limits() -> result<unit> {
+    trials(|n| {
+        let size = 14 + n%6;
+        let mut rows = list<text>();
+        let mut expected = ["/specific"];
+        for i in 0..size {
+            let path = "/m"+int_text(i);
+            push(rows,"1 2 3 / "+path+" rw - cgroup2");
+            if i < 15 { push(expected,path+"/app"); }
+        }
+        push(rows,"1 2 3 /app /specific rw - cgroup2");
+        test.equal(_pressure_candidates(text_join(rows,"\n"),"/app"),expected);
+        test.expect(!is_some(_pressure_mount("1 2 3 /../a /b rw - cgroup2")),"invalid root");
+        test.expect(!is_some(_pressure_mount("1 2 3 / /a/../b rw - cgroup2")),"invalid mount path");
+        if n%128 == 0 {
+            let last = "1 2 3 /app /last rw - cgroup2";
+            let next = "1 2 3 /app /outside rw - cgroup2";
+            let prefix = text.repeat("\n",4095);
+            test.equal(_pressure_candidates(prefix+last+"\n"+next,"/app"),["/last"]);
+        }
+        ok(())
+    })
+}
+
+// Reject an incomplete process snapshot before probing mounts. A read
+// failure on the last membership check also discards every counter.
+fn test_pressure_sources() -> result<unit> {
+    trials(|n| {
+        let kind = n%4;
+        let mut checks = 0;
+        let mut attempts = 0;
+        let mut reads = 0;
+        let sample = _pressure_group(n,|name,limit| {
+            if name == "cgroup" {
+                checks += 1;
+                if kind == 0 || checks > 1 { return none(); }
+                if kind == 1 { return some("4:cpu:/old"); }
+                return some("0::/run");
+            }
+            if kind == 2 { return none(); }
+            some("1 2 3 / /cg rw - cgroup2")
+        },|path| {
+            test.equal(path,"/cg/run");
+            attempts += 1;
+            true
+        },|name,limit| {
+            reads += 1;
+            some(int_text(n))
+        });
+        test.expect(!is_some(sample),"incomplete group must not escape");
+        test.equal(checks,if kind == 3 { 2 } else { 1 });
+        test.equal(attempts,if kind == 3 { 1 } else { 0 });
+        test.equal(reads,if kind == 3 { 8 } else { 0 });
+        ok(())
+    })
+}

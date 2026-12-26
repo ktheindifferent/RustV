@@ -1486,6 +1486,16 @@ or credentials.
 python3 tools/contracts.py stdlib.db stdlib.db_budget stdlib.postgres stdlib.mysql stdlib.mssql --stage 2 --seed 1168137 --cases 256 --sdk-coverage --timeout 1200
 ```
 
+The [SQLite trials](../tests/contracts/stdlib/sqlite.rv) check 132
+combinations of action, access mode, trigger origin and database origin.
+They compare signed integers and finite floating-point bindings by bit
+pattern and check the budget for a comma between two rows. These tests
+run against the shared RustV policy code without opening a database.
+
+```sh
+python3 tools/contracts.py stdlib.sqlite --stage 2 --seed 1325137 --cases 768 --sdk-coverage --timeout 1200
+```
+
 The [configuration tests](../tests/contracts/stdlib/db.rv) check port,
 timeout, parameter and UTF-8 name limits. They quote 63-byte identifiers
 with each dialect and reject a 64th byte. To review all 24 functions
@@ -2222,6 +2232,15 @@ parent must keep its original directory. The text suite checks all 25
 Unicode whitespace characters and their neighbors. The provider tests
 check request and response lengths, including the 16 MiB random byte
 limit at input 0.
+
+## Check Linux pressure samples
+
+Run `python3 tools/contracts.py stdlib.pressure_scope --stage 2 --seed 1325137 --cases 768 --sdk-coverage --timeout 1200`.
+The [pressure tests](../tests/contracts/stdlib/pressure_scope.rv) supply
+process and mount records in memory. They check the 4,096-line scan
+limit, which 16 mounts survive a tie, and whether each selected directory
+contains the exact process ID. A missing membership record after sampling
+must discard the entire observation.
 
 ## Check child processes
 
