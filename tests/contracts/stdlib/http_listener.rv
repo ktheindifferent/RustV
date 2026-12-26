@@ -253,3 +253,28 @@ fn test_loopback_poll_order() -> result<unit> {
         ok(())
     })
 }
+
+fn test_local_listener_shutdown() -> result<unit> {
+    trials(|n| {
+        let failure = "worker " + int_text(n);
+        let mut seen = list<_LocalStop>();
+        _local_shutdown(none(),|step| {
+            push(seen,step);
+            err("retired listener")
+        })?;
+        test.equal(list_len(seen),0);
+        let stopped = _local_shutdown(some(true),|step| {
+            push(seen,step);
+            if step==_LocalStop::Signal { return err("already exited"); }
+            if step==_LocalStop::Join { return err(failure); }
+            ok(())
+        });
+        test.equal(seen,[_LocalStop::Signal,_LocalStop::Join,_LocalStop::Retire]);
+        test.equal(stopped,err(failure));
+        let mut retry = list<_LocalStop>();
+        _local_shutdown(some(false),|step| { push(retry,step); ok(()) })?;
+        test.equal(retry,[_LocalStop::Join,_LocalStop::Retire]);
+        _local_shutdown(some(true),|step| ok(()))?;
+        ok(())
+    })
+}

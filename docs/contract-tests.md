@@ -1667,7 +1667,10 @@ python3 tools/contracts.py stdlib.http_listener stdlib.http_retry stdlib.http --
 
 The [listener tests](../tests/contracts/stdlib/http_listener.rv) feed
 request bytes in fragments, test the loopback host and port and check
-the 16 KiB request header, 64-field and 16 MiB page limits. The
+the 16 KiB request header, 64-field and 16 MiB page limits. Shutdown tests
+cover a worker that already exited, an interrupted join and repeated
+shutdown. The [native test](../stdlib/packages/local_http/tests.rs)
+drops the first caller before the worker returns its error. The
 [response tests](../tests/contracts/stdlib/http.rv) try every ASCII
 byte in header names and values and check which status codes allow a body.
 To check real connections, run `python3 tests/library/http_server.py build/rustv2`

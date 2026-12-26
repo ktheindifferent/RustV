@@ -242,19 +242,31 @@ pub fn next(listener: Listener, milliseconds: u64) -> TaskFuture<Result<Option<R
     })
 }
 
+use application::rv__LocalStop as Stop;
+
+struct Stopping<'a>(&'a mut Option<Worker>);
+
+impl rustv_std::RvAction<(Stop,), Result<(), String>> for Stopping<'_> {
+    async fn rv_invoke(&mut self, (step,): (Stop,)) -> Result<(), String> {
+        let worker = self.0.as_mut().expect("live listener worker");
+        match step {
+            Stop::v_Signal => {
+                let sender = worker.stop.take().expect("pending stop signal");
+                sender.send(()).map_err(|_| "worker already stopped".into())
+            }
+            Stop::v_Join => (&mut worker.task).await.map_err(|e| e.to_string())?,
+            Stop::v_Retire => {
+                *self.0 = None;
+                Ok(())
+            }
+        }
+    }
+}
+
 pub fn shutdown(listener: Listener) -> TaskFuture<Result<(), String>> {
     Box::pin(async move {
         let mut state = listener.state.shutdown.lock().await;
-        if let Some(worker) = state.as_mut() {
-            if let Some(stop) = worker.stop.take() {
-                let _ = stop.send(());
-            }
-            // A cancelled caller must leave the join handle available
-            // to the next shutdown. Only a completed join clears it.
-            let result = (&mut worker.task).await;
-            *state = None;
-            result.map_err(|e| e.to_string())??;
-        }
-        Ok(())
+        let worker = state.as_ref().map(|worker| worker.stop.is_some());
+        application::rv__local_shutdown(worker, &mut Stopping(&mut state)).await
     })
 }

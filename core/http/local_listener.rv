@@ -32,3 +32,22 @@ fn _local_receive<T>(mut fn() -> result<option<(T,bool)>> next) -> result<T> {
         if open { return ok(request); }
     }
 }
+
+eq enum _LocalStop { Signal, Join, Retire }
+
+// A missing worker is already stopped. A missing sender means a previous
+// caller started shutdown and left the original task ready to join.
+fn _local_shutdown(option<bool> worker, mut fn(_LocalStop) -> result<unit> perform)
+    -> result<unit> {
+    let some(signal) = worker else { return ok(()); };
+    if signal {
+        // The worker may already have exited. Its join reports why.
+        let _ = perform(_LocalStop::Signal);
+    }
+    let joined = perform(_LocalStop::Join);
+    // Only retire after the join returns, even when the worker failed.
+    // Cancelling a pending join leaves the task available for another call.
+    let retired = perform(_LocalStop::Retire);
+    joined?;
+    retired
+}
