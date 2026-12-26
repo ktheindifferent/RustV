@@ -208,3 +208,99 @@ fn infer_types(list<TypeTerm> terms, list<int> parts, list<TypeEdge> edges) -> I
     }
     InferredTypes(links, conflicts, waiting)
 }
+
+// Only a value-producing expression needs to have all its variables
+// resolved. An opaque host type or a diverging arm may stay unknown.
+// Read arguments in place. Shared aliases can name the same term many
+// times, so visiting every path could expand a short type exponentially.
+fn required_variables(int value, fn(int) -> (bool,int) inspect,
+                      fn(int,int) -> int part, mut fn(int) -> unit need) {
+    if value == 0 { return; }
+    let (open, arity) = inspect(value);
+    if open { need(value); return; }
+    if arity == 0 { return; }
+    let mut seen = set<int>();
+    let mut pending = [value];
+    while let some(id) = list_pop(pending) {
+        if id == 0 || !set_insert(seen,id) { continue; }
+        let (variable,count) = inspect(id);
+        if variable { need(id); continue; }
+        for i in 0..count { push(pending,part(id,i)); }
+    }
+}
+
+// Suggest an annotation only for a binding that contains this expression
+// and whose solved output still contains this particular open variable.
+fn inference_binding(int pos, int slot, int size, fn(int) -> (int,int,int) binding,
+                     fn(int) -> int resolve, fn(int) -> int arity,
+                     fn(int,int) -> int part) -> option<int> {
+    for i in 0..size {
+        let (name,end,output) = binding(i);
+        if name >= pos || pos >= end { continue; }
+        let mut pending = [output];
+        let mut seen = set<int>();
+        while let some(next) = list_pop(pending) {
+            let id = resolve(next);
+            if id == slot { return some(name); }
+            if id == 0 || !set_insert(seen,id) { continue; }
+            for j in 0..arity(id) { push(pending,part(id,j)); }
+        }
+    }
+    none()
+}
+
+enum TypeOrigin { Value(int), Argument(int,bool) }
+struct TypeRequest(int pos, int slot, TypeOrigin origin);
+
+fn inference_message(TypeOrigin origin, option<text> binding, fn(int) -> text describe) -> text {
+    let mut give = "";
+    if let some(name) = binding { give = "give `" + name + "` a concrete type"; }
+    match origin {
+        TypeOrigin::Value(id) {
+            let hint = if give == "" { "add a type annotation or explicit type arguments" }
+                       else { give + " or supply explicit type arguments" };
+            "cannot infer a complete type for `" + describe(id) + "`\n  = " + hint
+        }
+        TypeOrigin::Argument(index,reference) {
+            let start = "cannot infer type argument " + int_text(index + 1);
+            if reference {
+                let hint = if give == "" { "supply a concrete function type" } else { give };
+                return start + " for this function value\n  = " + hint;
+            }
+            let hint = if give == "" { "" } else { " or " + give };
+            start + " at this call\n  = supply explicit type arguments with ::<...>" + hint
+        }
+    }
+}
+
+// A literal is a more precise location than its enclosing call. Keep
+// the original request order for ties and report each root only once.
+fn inference_holes(int count, int limit, fn(int) -> TypeRequest request,
+                   fn(int) -> option<int> unresolved, fn(int,int) -> option<text> binding,
+                   fn(int) -> text describe) -> list<(int,text)> {
+    let mut notes = list<(int,text)>();
+    if count == 0 || limit == 0 { return notes; }
+    let mut order = list<(int,int,int)>();
+    for i in 0..count {
+        let item = request(i);
+        let rank = match item.origin {
+            TypeOrigin::Value(_) { 0 }
+            TypeOrigin::Argument(_,_) { 1 }
+        };
+        push(order,(rank,item.pos,i));
+    }
+    list_sort_unstable(order);
+    let mut reported = set<int>();
+    let mut sites = set<int>();
+    for entry in order {
+        let (rank,pos,i) = entry;
+        let item = request(i);
+        let some(slot) = unresolved(item.slot) else { continue; };
+        if !set_insert(reported,slot) { continue; }
+        if rank == 0 && !set_insert(sites,pos) { continue; }
+        let message = inference_message(item.origin,binding(pos,slot),describe);
+        push(notes,(pos,message));
+        if list_len(notes) >= limit { break; }
+    }
+    notes
+}

@@ -232,3 +232,57 @@ fn test_compiler_immediate_projections() -> result<unit> {
         ok(())
     })
 }
+
+// The two alias branches both lead to the same unsolved type. Walk
+// each distinct node once, even if a malformed projection loops back.
+fn test_compiler_type_requirements() -> result<unit> {
+    let mut found = list<int>();
+    required_variables(0, |id| (true,1), |id,i| 0, |id| push(found,id));
+    test.equal(found, list<int>());
+    required_variables(7, |id| (true,0), |id,i| 0, |id| push(found,id));
+    test.equal(found, [7]);
+    trials(|n| {
+        let depth = 2 + draw(n,0)%80;
+        let mut leaves = list<int>();
+        required_variables(depth, |id| (id == 1,2), |id,i| id-1,
+                           |id| push(leaves,id));
+        test.equal(leaves,[1]);
+        let bindings = [(4,8,depth),(6,11,depth),(1,12,1)];
+        let matched = inference_binding(8,1,3, |i| bindings[i],
+            |id| id, |id| 2, |id,i| if i == 0 { id } else { id-1 });
+        test.equal(matched,some(6));
+        test.equal(inference_binding(5,1,2, |i| bindings[i],
+            |id| if id == depth { 1 } else { id }, |id| 0, |id,i| 0),some(4));
+        test.equal(inference_binding(6,1,2, |i| bindings[i],
+            |id| id, |id| 2, |id,i| id),none());
+        ok(())
+    })
+}
+
+fn test_compiler_inference_notes() -> result<unit> {
+    let requests = [
+        TypeRequest(4, 3, TypeOrigin::Argument(0,false)),
+        TypeRequest(7, 2, TypeOrigin::Value(1)),
+        TypeRequest(7, 4, TypeOrigin::Value(2)),
+        TypeRequest(6, 5, TypeOrigin::Argument(1,true)),
+        TypeRequest(8, 9, TypeOrigin::Value(1)),
+        TypeRequest(6, 8, TypeOrigin::Argument(0,false)),
+        TypeRequest(1, 4, TypeOrigin::Argument(2,true))
+    ];
+    let value = inference_message(TypeOrigin::Value(1),some("entry"),|id| "option<_>");
+    test.equal(value,"cannot infer a complete type for `option<_>`\n  = give `entry` a concrete type or supply explicit type arguments");
+    let reference = inference_message(TypeOrigin::Argument(1,true),none(),|id| "");
+    let call = inference_message(TypeOrigin::Argument(0,false),none(),|id| "");
+    test.equal(reference,"cannot infer type argument 2 for this function value\n  = supply a concrete function type");
+    test.equal(call,"cannot infer type argument 1 at this call\n  = supply explicit type arguments with ::<...>");
+    trials(|n| {
+        let limit = draw(n,1)%6;
+        let notes = inference_holes(list_len(requests),limit,|i| requests[i],
+            |id| if id == 9 { none() } else { some(if id == 3 { 2 } else { id }) },
+            |pos,id| if pos == 7 && id == 2 { some("entry") } else { none() },
+            |id| "option<_>");
+        let expected = [(7,value),(6,reference),(6,call)];
+        test.equal(notes,expected[..if limit < 3 { limit } else { 3 }]);
+        ok(())
+    })
+}

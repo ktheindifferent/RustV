@@ -485,8 +485,67 @@ impl Graph {
         }
     }
 
+    #[cfg(rv_scanner)]
+    fn need_shape(&mut self, pos: usize, value: Id, cause: Need) {
+        let Some(requests) = &mut self.inferred else { return };
+        let terms = &self.terms;
+        super::scanner::rv_required_variables(
+            value,
+            |id| {
+                let node = terms.at(id);
+                (node.name == "?", node.args.len() as u64)
+            },
+            |id, index| terms.at(id).args[index as usize],
+            |slot| requests.push((pos, slot, cause)),
+        );
+    }
+
+    #[cfg(rv_scanner)]
+    fn binding_for(&self, links: &[Id], pos: usize, slot: Id) -> Option<usize> {
+        super::scanner::rv_inference_binding(
+            pos as u64, slot, self.bindings.len() as u64,
+            |index| {
+                let (name, end, output) = self.bindings[index as usize];
+                (name as u64, end as u64, output)
+            },
+            |id| root(links, id),
+            |id| self.terms.at(id).args.len() as u64,
+            |id, index| self.terms.at(id).args[index as usize],
+        ).map(|name| name as usize)
+    }
+
+    #[cfg(rv_scanner)]
+    fn check_holes(&mut self, links: &[Id], words: &[String]) {
+        use super::scanner::{rv_inference_holes, rv_TypeOrigin as Origin, rv_TypeRequest};
+        let Some(mut requests) = self.inferred.take() else { return };
+        for (value, literal) in std::mem::take(&mut self.empty_options) {
+            requests.push((literal.pos, literal.slot, Need::Value(value)));
+        }
+        let notes = rv_inference_holes(
+            requests.len() as u64, 64usize.saturating_sub(self.notes.len()) as u64,
+            |index| {
+                let (pos, slot, cause) = requests[index as usize];
+                let origin = match cause {
+                    Need::Value(id) => Origin::v_Value(id),
+                    Need::Argument { index, reference } => Origin::v_Argument(index as u64, reference),
+                };
+                rv_TypeRequest { p_pos: pos as u64, p_slot: slot, p_origin: origin }
+            },
+            |slot| {
+                let id = root(links, slot);
+                (self.terms.at(id).name == "?").then_some(id)
+            },
+            |pos, slot| self.binding_for(links, pos as usize, slot).map(|i| words[i].clone()),
+            |id| self.describe(links, id),
+        );
+        for (pos, message) in notes.into_vec() {
+            self.note(pos as usize, "E0282", message);
+        }
+    }
+
     // A type argument can itself contain placeholders, as in list<_>.
     // Visit shared subtrees once even if an alias repeats its argument.
+    #[cfg(not(rv_scanner))]
     fn need_shape(&mut self, pos: usize, value: Id, cause: Need) {
         if self.inferred.is_none() || value == UNKNOWN { return; }
         if self.terms.at(value).args.is_empty() {
@@ -540,6 +599,7 @@ impl Graph {
 
     // A type annotation can only help if the initializer's result still
     // contains the unresolved slot. Walk the solved graph, including aliases.
+    #[cfg(not(rv_scanner))]
     fn binding_for(&self, links: &[Id], pos: usize, slot: Id) -> Option<usize> {
         for &(name, end, output) in &self.bindings {
             if !(name < pos && pos < end) { continue; }
@@ -556,6 +616,7 @@ impl Graph {
         None
     }
 
+    #[cfg(not(rv_scanner))]
     fn check_holes(&mut self, links: &[Id], words: &[String]) {
         let Some(mut requests) = self.inferred.take() else { return };
         for (value, literal) in std::mem::take(&mut self.empty_options) {

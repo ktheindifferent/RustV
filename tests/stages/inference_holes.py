@@ -80,5 +80,15 @@ with TemporaryDirectory(prefix="RustV inference ") as tmp:
     check("fn sorted_with(int n)->int { n } fn example(){ let row = sorted_with(4); }")
     check("fn example(){ let mut xs=[]; let ys=xs; push(xs,42); let n=list_len(ys); }")
     check("fn example(){ let f = |v| v; let b = f(true); }")
+    # A literal nested in an otherwise inferred call describes the
+    # problem more precisely than the type variable of the wrapper.
+    holes = check("fn keep<T>(T x) -> T { x } fn example(){ let entry = keep(none()); }",
+                  "option<_>")
+    assert len(holes) == 1 and "`entry`" in holes[0]["help"][0], holes
+    separate = check("fn f(){ let a = none(); let b = none(); }", "option<_>")
+    assert len(separate) == 2 and "`a`" in separate[0]["help"][0] and "`b`" in separate[1]["help"][0], separate
+    capped = check("fn many(){ " + "".join(f"let v{i} = none();" for i in range(80)) + " }",
+                   "option<_>")
+    assert len(capped) == 64, capped
     program(work, ROOT / "tests/programs/types/inference_holes.rv", "inferred types ok\n")
 print("Unsolved types, constraints from later uses, sorted callbacks and diverging expressions passed")
