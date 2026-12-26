@@ -2983,6 +2983,15 @@ operations directly. They have their own test results in **Suites**.
 A kernel function can pass its named checks while some of its branches
 remain untested. Review those separately under **Kernel coverage by function**.
 
+To check [VirtIO reads](../tests/contracts/kernel/virtio.rv) through a
+ring index wrap, run the following command. The tests compare the queue
+before and after rejected requests and check the boundary between sector
+numbers and exit codes.
+
+```sh
+python3 tools/contracts.py kernel.virtio --stage 2 --seed 1316137 --cases 384 --sdk-coverage --timeout 1200
+```
+
 ### Check byte order on PowerPC64
 
 On Linux, install QEMU user-mode emulation with `qemu-ppc64` on the

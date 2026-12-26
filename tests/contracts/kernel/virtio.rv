@@ -169,3 +169,46 @@ export fn test_kernel_virtio_callback(int n, native.View data, native.Buffer out
     }
     return 0;
 }
+
+// A successful reply reserves 0..127 for stop codes. Compare the last
+// encodable sector with the first one that would wrap into a stop code.
+// Use a second window to check that failed requests leave the ring intact.
+export fn test_kernel_virtio_reply_bounds(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let entries = 4 << (n%6);
+    let some(q) = native.virtio_queue(entries,1) else { return violation(report,b"reply layout"); };
+    let first = native.region(out,0,q.bytes);
+    let saved = native.region(out,q.bytes,q.bytes);
+    let d = native.view(first);
+    let base = (~0-(q.bytes-1)) & ~4095;
+    let some(open) = native.virtio_event(0,entries,~0,0,b"")
+        else { return violation(report,b"full sector count"); };
+    let last = ~0-128;
+    if !native.virtio_init(first,entries) || !native.copy(saved,0,d,0,q.bytes) ||
+        is_some(native.virtio_control(open,native.virtio_read(last+1),first,base)) ||
+        is_some(native.virtio_control(open,native.virtio_read(last+1+n%126),first,base)) ||
+        is_some(native.virtio_control(open,native.virtio_read(last),first,base+4096)) ||
+        is_some(native.virtio_control(open,native.virtio_exit(128),first,base)) ||
+        native.virtio_control(open,native.virtio_exit(n%128),first,base)!=some(n%128) ||
+        !native.equal(d,native.view(saved)) {
+        return violation(report,b"rejected reply changed queue");
+    }
+    if native.virtio_control(open,native.virtio_read(last),first,base)!=some(~0) ||
+        native.u64(d,q.header+8)!=last || native.u16(d,q.available+2)!=1 ||
+        !native.copy(saved,0,d,0,q.bytes) {
+        return violation(report,b"last encodable sector");
+    }
+    let length = if n%2==0 { 511 } else { 513 };
+    let payload = native.slice(native.view(work),0,length);
+    let some(bad) = native.virtio_event(1,entries,~0,last,payload)
+        else { return violation(report,b"missing length fault"); };
+    let some(good) = native.virtio_event(1,entries,~0,last,native.slice(native.view(work),0,512))
+        else { return violation(report,b"missing sector"); };
+    if bad.fault!=4 || bad.opened || good.fault!=0 || good.lba!=last ||
+        is_some(native.virtio_event(2+n%3,entries,~0,last,payload)) ||
+        is_some(native.virtio_control(good,native.virtio_read(0),first,base)) ||
+        !native.equal(d,native.view(saved)) || !guard(out,2*q.bytes) {
+        return violation(report,b"completion length or pending read");
+    }
+    return 0;
+}

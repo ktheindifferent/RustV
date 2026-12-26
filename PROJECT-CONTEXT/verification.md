@@ -1423,6 +1423,14 @@ strides. Update the CRC after changing chunk content so parsing reaches
 the intended check. Query the 64 Mi pixel limit with a header and small
 buffers. The test never needs to allocate a full image at that size.
 
+Run `python3 tools/contracts.py kernel.virtio --stage 2 --seed 1316137 --cases 384 --sdk-coverage --timeout 1200`.
+In `tests/contracts/kernel/virtio.rv`, check the ring through index wrap
+and reuse. The callback reserves 0 through 127 for exits, so the last
+readable sector in its reply format is `~0-128`. Compare the entire queue
+with a saved copy after an unencodable request, an overflowing physical
+address or a second read while the first is pending. Try 511, 512 and
+513 bytes to distinguish a length fault from a valid sector.
+
 The manifest uses `kernel.native.` for native entries and `kernel.`
 for the other kernels. Link a function to the case that checks its
 result. For example, `kernel.fields` checks `put_uint` directly while
