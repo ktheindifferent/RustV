@@ -3,7 +3,7 @@
 
 WEB_SDK_SOURCES := native/polygons.rs native/replay_format.rs native/clips.rs build/sound.rs $(wildcard \
     playground/*.rs) playground/Cargo.toml playground/Cargo.lock $(addprefix stdlib/modules/,hash/auth.rs cli.rs \
-    color.rs csv/csv_format.rs docopt.rs hash.rs json/json_value.rs json/record_values.rs json/record_nodes.rs qr.rs raster.rs \
+    color.rs csv/csv_format.rs docopt.rs hash.rs json/json_value.rs json/record_values.rs json/record_nodes.rs json/replay.rs qr.rs raster.rs \
     raster_filters.rs sdl.rs sdl/sdl_bitmap.rs sdl/sdl_stream.rs sdl/sdl_audio_stream.rs sdl/sdl_wave.rs \
     sdl/sdl_mesh.rs sdl/sdl_index.rs sdl/sdl_stamp.rs stats.rs stats/stats_series.rs storage.rs toml.rs uuid.rs) \
     bootstrap/texture.rs

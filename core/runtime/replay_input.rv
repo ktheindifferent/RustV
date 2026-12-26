@@ -1,0 +1,154 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A replay is a closed schema. Consume fields in input order so duplicate
+// names, including escaped spellings, are diagnosed before reading the
+// second value. Keep the original number bytes until the width is known.
+use std text as utf8;
+
+// Add the field path once. Scanner messages already include a byte position.
+fn _input_at<T>(text path, result<T> read) -> result<T> {
+    match read {
+        ok(value) { ok(value) }
+        err(reason) { err(path + ": " + reason) }
+    }
+}
+
+// Report the source type and place the diagnostic at its consumed end.
+fn _input_type(_Source src, int pos, text path, text expected) -> text {
+    let ch = _peek(src,pos);
+    if ch == 91 || ch == 123 {
+        let kind = if ch == 91 { "list" } else { "object" };
+        return path + ": " + _problem(src,pos,"expected " + expected + ", found " + kind);
+    }
+    match _typed_item(src,pos) {
+        err(message) { path + ": " + message }
+        ok(pair) {
+            let (end,item) = pair;
+            let kind = match item.node {
+                _Node::String(_) { "text" }
+                _Node::Negative(_) | _Node::Unsigned(_) { "integer" }
+                _Node::Real(_) { "float" }
+                _Node::Flag(_) { "bool" }
+                _ { "null" }
+            };
+            path + ": " + _problem(src,end,"expected " + expected + ", found " + kind)
+        }
+    }
+}
+
+// Read a quoted string, including surrogate pairs and escaped controls.
+fn _input_text(_Source src, int pos, text path) -> result<(int,text)> {
+    if _peek(src,pos) != 34 { return err(_input_type(src,pos,path,"text")); }
+    _input_at(path,_quoted(src,pos,true))
+}
+
+// Read a Boolean flag without accepting numbers or strings.
+fn _input_flag(_Source src, int pos, text path) -> result<(int,bool)> {
+    let c = _peek(src,pos);
+    if c == 116 { return ok((_input_at(path,_literal_end(src,pos,"true"))?,true)); }
+    if c == 102 { return ok((_input_at(path,_literal_end(src,pos,"false"))?,false)); }
+    err(_input_type(src,pos,path,"bool"))
+}
+
+// Widths and tick counts use unsigned 64-bit integers.
+fn _input_count(_Source src, int pos, text path) -> result<(int,int)> {
+    _input_unsigned(src,pos,path,"int",0xffffffffffffffff)
+}
+
+// Contact identifiers and the replay format version are unsigned 32-bit integers.
+fn _input_id(_Source src, int pos, text path) -> result<(int,int)> {
+    _input_unsigned(src,pos,path,"u32",0xffffffff)
+}
+
+// Never round a real or a large integer to fit an identifier.
+fn _input_unsigned(_Source src, int pos, text path, text expected, int limit) -> result<(int,int)> {
+    if _digit(_peek(src,pos)) {
+        let (end,number) = _input_at(path,_typed_item(src,pos))?;
+        if let _Node::Unsigned(n) = number.node {
+            if n <= limit { return ok((end,n)); }
+        }
+    }
+    err(_input_type(src,pos,path,expected))
+}
+
+// Parse directly as binary32, including values just to either side of a tie.
+fn _input_float(_Source src, int pos, text path) -> result<(int,f32)> {
+    let some(pair) = _input_at(path,_json_single(src,pos))?
+        else { return err(_input_type(src,pos,path,"f32")); };
+    ok(pair)
+}
+
+// Only optional fields can contain a literal null.
+fn _input_optional<T>(_Source src, int pos, text path,
+                      fn(_Source,int,text) -> result<(int,T)> read) -> result<(int,option<T>)> {
+    if _peek(src,pos) == 110 {
+        return ok((_input_at(path,_literal_end(src,pos,"null"))?,none()));
+    }
+    let (end,value) = read(src,pos,path)?;
+    ok((end,some(value)))
+}
+
+// A list is consumed once with one additional element of lookahead. Check
+// limits before allocating the next item, especially for empty input frames.
+fn _input_list<T>(_Source src, int pos, text path, int limit, text expected, text excess,
+                  fn(_Source,int,text) -> result<(int,T)> read) -> result<(int,list<T>)> {
+    if _peek(src,pos) != 91 { return err(_input_type(src,pos,path,expected)); }
+    let mut cursor = _skip(src,pos+1);
+    let mut values = list<T>();
+    loop {
+        let index = list_len(values);
+        let (at,more) = _input_at(path,_typed_next(src,cursor,93,index == 0))?;
+        if !more { return ok((at+1,values)); }
+        if index == limit { return err(path + ": " + _unexpected(src,at,excess)); }
+        let (end,value) = read(src,at,f"{path}[{index}]")?;
+        push(values,value);
+        cursor = end;
+    }
+}
+
+// A record may also use the original positional representation. Later
+// fields with defaults can be omitted there, just as in a named object.
+fn _input_record(_Source src, int pos, text path, text name, list<text> fields,
+                 mut fn(text,int,text) -> result<int> read) -> result<int> {
+    let tag = _peek(src,pos);
+    if tag != 123 && tag != 91 { return err(_input_type(src,pos,path,"struct "+name)); }
+    let mut cursor = _skip(src,pos+1);
+    let mut seen = set<text>();
+    let mut index = 0;
+    loop {
+        if tag == 91 && index == list_len(fields) {
+            return _input_at(path,_typed_close(src,cursor,93));
+        }
+        let (at,more) = _input_at(path,_typed_next(src,cursor,tag+2,index == 0))?;
+        if !more {
+            if name == "Tape" {
+                if tag == 91 {
+                    return err(path+": "+_unexpected(src,at,f"expected struct Tape with 4 elements, found invalid length {index}"));
+                }
+                for key in ["version","frames"] {
+                    if !set_contains(seen,key) {
+                        return err(path+_member(key)+": "+_unexpected(src,at,"missing field `"+key+"`"));
+                    }
+                }
+            }
+            return ok(at+1);
+        }
+        if tag == 91 {
+            cursor = read(fields[index],at,f"{path}[{index}]")?;
+        } else {
+            let (end,key) = _input_at(path,_typed_key(src,at))?;
+            let field = path + _member(key);
+            if set_contains(seen,key) {
+                return err(field+": "+_problem(src,end,"duplicate field `"+key+"`"));
+            }
+            if !list_contains(fields,key) {
+                let mut accepted = list<text>();
+                for entry in fields { push(accepted,"`" + entry + "`"); }
+                let expected = text_join(accepted,", ");
+                return err(field+": "+_problem(src,end,"unknown field `"+key+"`, expected one of "+expected));
+            }
+            set_insert(seen,key);
+            cursor = read(key,_input_at(field,_typed_colon(src,end))?,field)?;
+        }
+        index += 1;
+    }
+}

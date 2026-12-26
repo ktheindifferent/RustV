@@ -217,30 +217,6 @@ impl Contact {
             ..*self
         })
     }
-
-    fn check(&self) -> Result<(), String> {
-        if ![self.x, self.y, self.dx, self.dy]
-            .iter()
-            .all(|n| n.is_finite())
-        {
-            return Err("contact coordinates must be finite".into());
-        }
-        if !(0.0..=1.0).contains(&self.pressure) {
-            return Err("contact pressure must be between 0 and 1".into());
-        }
-        if !(-90.0..=90.0).contains(&self.tilt_x) || !(-90.0..=90.0).contains(&self.tilt_y) {
-            return Err("pen tilt must be between -90 and 90 degrees".into());
-        }
-        if self.kind != Source::Pen
-            && (self.eraser || self.barrel || self.tilt_x != 0.0 || self.tilt_y != 0.0)
-        {
-            return Err("tilt, eraser and barrel require a pen".into());
-        }
-        if self.canceled && !self.released {
-            return Err("a canceled contact must be released".into());
-        }
-        Ok(())
-    }
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -298,72 +274,162 @@ pub struct Step {
     pub pad: Option<Pad>,
 }
 
-fn names<const N: usize>(available: &[&str], groups: [&[String]; N]) -> Result<(), String> {
-    for group in groups {
-        if group.len() > available.len() {
-            return Err("too many button names".into());
-        }
-        let mut mask = 0u128;
-        for name in group {
-            let i = available
-                .iter()
-                .position(|&s| s == name)
-                .ok_or_else(|| format!("unknown key or button {name:?}"))?;
-            if mask & (1 << i) != 0 {
-                return Err(format!("duplicate key or button {name:?}"));
-            }
-            mask |= 1 << i;
-        }
-    }
-    Ok(())
+// The JSON runtime owns parsing and validation. Convert the generated
+// records here to retain the engine field names and recording format.
+use rustv_modules::json::replay::{self as input, List};
+
+fn input_names() -> (List<String>, List<String>) {
+    static NAMES: std::sync::OnceLock<(List<String>, List<String>)> = std::sync::OnceLock::new();
+    NAMES.get_or_init(|| {
+        let names = |values: &[&str]| List::new(values.iter().map(|s| (*s).to_owned()).collect());
+        (names(KEY_NAMES), names(&BUTTONS))
+    }).clone()
 }
 
+impl From<input::Pad> for Pad {
+    fn from(row: input::Pad) -> Self {
+        Self {
+            axes: row.p_axes.into_vec(),
+            buttons: row.p_buttons.into_vec(),
+            pressed: row.p_pressed.into_vec(),
+            released: row.p_released.into_vec(),
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Pad {
+    fn sample(&self) -> input::Pad {
+        input::Pad {
+            p_axes: List::new(self.axes.clone()),
+            p_buttons: List::new(self.buttons.clone()),
+            p_pressed: List::new(self.pressed.clone()),
+            p_released: List::new(self.released.clone()),
+        }
+    }
+}
+
+impl From<input::Contact> for Contact {
+    fn from(row: input::Contact) -> Self {
+        Self {
+            id: row.p_id as u32,
+            kind: if row.p_pen { Source::Pen } else { Source::Touch },
+            x: row.p_x,
+            y: row.p_y,
+            dx: row.p_dx,
+            dy: row.p_dy,
+            pressure: row.p_pressure,
+            tilt_x: row.p_tilt_x,
+            tilt_y: row.p_tilt_y,
+            eraser: row.p_eraser,
+            barrel: row.p_barrel,
+            pressed: row.p_pressed,
+            released: row.p_released,
+            canceled: row.p_canceled,
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Contact {
+    fn sample(&self) -> input::Contact {
+        input::Contact {
+            p_id: self.id.into(),
+            p_pen: self.kind == Source::Pen,
+            p_x: self.x,
+            p_y: self.y,
+            p_dx: self.dx,
+            p_dy: self.dy,
+            p_pressure: self.pressure,
+            p_tilt_x: self.tilt_x,
+            p_tilt_y: self.tilt_y,
+            p_eraser: self.eraser,
+            p_barrel: self.barrel,
+            p_pressed: self.pressed,
+            p_released: self.released,
+            p_canceled: self.canceled,
+        }
+    }
+}
+
+impl From<input::Step> for Step {
+    fn from(row: input::Step) -> Self {
+        Self {
+            ticks: row.p_ticks,
+            dt: row.p_dt,
+            keys: row.p_keys.into_vec(),
+            repeated: row.p_repeated.into_vec(),
+            pressed: row.p_pressed.into_vec(),
+            released: row.p_released.into_vec(),
+            text: row.p_payload,
+            x: row.p_x,
+            y: row.p_y,
+            dx: row.p_dx,
+            dy: row.p_dy,
+            wheel: row.p_wheel,
+            left: row.p_left,
+            right: row.p_right,
+            left_pressed: row.p_left_pressed,
+            right_pressed: row.p_right_pressed,
+            left_released: row.p_left_released,
+            right_released: row.p_right_released,
+            clicked: row.p_clicked,
+            clicked_at: row.p_clicked_at.map(|(x, y)| [x, y]),
+            focused: row.p_focused,
+            focus_lost: row.p_focus_lost,
+            focus_gained: row.p_focus_gained,
+            contacts: row.p_contacts.into_vec().into_iter().map(Contact::from).collect(),
+            pad: row.p_pad.map(Pad::from),
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 impl Step {
+    fn sample(&self) -> input::Step {
+        input::Step {
+            p_ticks: self.ticks,
+            p_dt: self.dt,
+            p_keys: List::new(self.keys.clone()),
+            p_repeated: List::new(self.repeated.clone()),
+            p_pressed: List::new(self.pressed.clone()),
+            p_released: List::new(self.released.clone()),
+            p_payload: self.text.clone(),
+            p_x: self.x,
+            p_y: self.y,
+            p_dx: self.dx,
+            p_dy: self.dy,
+            p_wheel: self.wheel,
+            p_left: self.left,
+            p_right: self.right,
+            p_left_pressed: self.left_pressed,
+            p_right_pressed: self.right_pressed,
+            p_left_released: self.left_released,
+            p_right_released: self.right_released,
+            p_clicked: self.clicked,
+            p_clicked_at: self.clicked_at.map(|[x, y]| (x, y)),
+            p_focused: self.focused,
+            p_focus_lost: self.focus_lost,
+            p_focus_gained: self.focus_gained,
+            p_contacts: List::new(self.contacts.iter().map(Contact::sample).collect()),
+            p_pad: self.pad.as_ref().map(Pad::sample),
+        }
+    }
+
     pub fn check(&self) -> Result<(), String> {
-        if self.ticks == Some(0) {
-            return Err("ticks must be positive".into());
+        let (keys, buttons) = input_names();
+        input::check(self.sample(), keys, buttons)
+    }
+}
+
+impl From<input::Tape> for Tape {
+    fn from(row: input::Tape) -> Self {
+        Self {
+            version: row.p_version as u32,
+            width: row.p_width,
+            height: row.p_height,
+            frames: row.p_frames.into_vec().into_iter().map(Step::from).collect(),
         }
-        if self.dt.is_some_and(|t| !(0.0..=60.0).contains(&t)) {
-            return Err("dt must be between 0 and 60 seconds".into());
-        }
-        if self.text.len() > 4096 {
-            return Err("text exceeds 4096 bytes".into());
-        }
-        if [self.x, self.y, self.dx, self.dy, self.wheel]
-            .iter()
-            .any(|n| !n.is_finite())
-        {
-            return Err("pointer values must be finite".into());
-        }
-        if let Some([x, y]) = self.clicked_at {
-            if !self.clicked || !x.is_finite() || !y.is_finite() {
-                return Err("clickedAt needs a click and two finite coordinates".into());
-            }
-        }
-        names(KEY_NAMES, [&self.keys, &self.pressed, &self.repeated, &self.released])?;
-        if self.contacts.len() > 16 {
-            return Err("at most 16 contacts can share a frame".into());
-        }
-        for (i, contact) in self.contacts.iter().enumerate() {
-            if contact.id == 0 || self.contacts[..i].iter().any(|c| c.id == contact.id) {
-                return Err("contact IDs must be positive and unique in each frame".into());
-            }
-            contact.check()?;
-        }
-        if let Some(pad) = &self.pad {
-            if pad.axes.len() > 6
-                || pad.axes.iter().enumerate().any(|(i, &n)| {
-                    let min = if i < 4 { -1.0 } else { 0.0 };
-                    !(min..=1.0).contains(&n)
-                })
-            {
-                return Err(
-                    "expected up to four stick axes in -1..1 and two triggers in 0..1".into(),
-                );
-            }
-            names(&BUTTONS, [&pad.buttons, &pad.pressed, &pad.released])?;
-        }
-        Ok(())
     }
 }
 
@@ -372,28 +438,8 @@ impl Tape {
         if source.len() > BYTE_LIMIT {
             return Err("replay exceeds 2 MiB".into());
         }
-        let tape: Tape =
-            rustv_modules::json::read_message(source).map_err(|e| format!("invalid Lantern replay. {e}"))?;
-        if tape.version != 1 {
-            return Err("expected Lantern replay version 1".into());
-        }
-        if tape.width.is_some_and(|w| w != width) || tape.height.is_some_and(|h| h != height) {
-            return Err(format!(
-                "replay dimensions do not match the {width} × {height} window"
-            ));
-        }
-        if tape.frames.is_empty() {
-            return Err("replay needs at least one frame".into());
-        }
-        let mut ticks = 0;
-        for (i, step) in tape.frames.iter().enumerate() {
-            step.check()
-                .map_err(|e| format!("replay entry {}. {e}", i + 1))?;
-            ticks = u64::saturating_add(ticks, step.ticks.unwrap_or(1));
-            if ticks > TICK_LIMIT {
-                return Err(format!("replay exceeds {TICK_LIMIT} ticks"));
-            }
-        }
-        Ok((tape, ticks))
+        let (keys, buttons) = input_names();
+        let (tape, length) = input::read(source.into(), width, height, keys, buttons)?;
+        Ok((Self::from(tape), length))
     }
 }

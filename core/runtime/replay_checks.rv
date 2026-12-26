@@ -1,0 +1,105 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Replay ticks count rendered inputs, not compressed rows. A hold still
+// has exactly one initial frame with its text and edge transitions.
+use std text as utf8;
+use std math;
+
+// Keep key order and identifiers in the native and browser key tables.
+fn _input_buttons(list<text> available, list<list<text>> groups) -> result<unit> {
+    for names in groups {
+        if list_len(names) > list_len(available) { return err("too many button names"); }
+        let mut seen = set<text>();
+        for name in names {
+            if !list_contains(available,name) {
+                return err("unknown key or button " + _json_string(name));
+            }
+            if !set_insert(seen,name) {
+                return err("duplicate key or button " + _json_string(name));
+            }
+        }
+    }
+    ok(())
+}
+
+// Validate pointer samples before exposing them to the game loop.
+fn _input_check_contact(_InputContact item) -> result<unit> {
+    for n in [item.x,item.y,item.dx,item.dy] {
+        if !math.finite(n) { return err("contact coordinates must be finite"); }
+    }
+    if !(item.pressure >= 0.0 && item.pressure <= 1.0) {
+        return err("contact pressure must be between 0 and 1");
+    }
+    for tilt in [item.tilt_x,item.tilt_y] {
+        if !(tilt >= -90.0 && tilt <= 90.0) { return err("pen tilt must be between -90 and 90 degrees"); }
+    }
+    if !item.pen && (item.eraser || item.barrel || item.tilt_x != 0.0 || item.tilt_y != 0.0) {
+        return err("tilt, eraser and barrel require a pen");
+    }
+    if item.canceled && !item.released { return err("a canceled contact must be released"); }
+    ok(())
+}
+
+// Validate one sample independently of how many ticks will reuse it.
+fn _input_check(_InputStep row, list<text> keys, list<text> buttons) -> result<unit> {
+    if row.ticks == some(0) { return err("ticks must be positive"); }
+    if let some(dt) = row.dt {
+        if !(dt >= 0.0 && dt <= 60.0) { return err("dt must be between 0 and 60 seconds"); }
+    }
+    if utf8.byte_len(row.payload) > 4096 { return err("text exceeds 4096 bytes"); }
+    for n in [row.x,row.y,row.dx,row.dy,row.wheel] {
+        if !math.finite(n) { return err("pointer values must be finite"); }
+    }
+    if let some((x,y)) = row.clicked_at {
+        if !row.clicked || !math.finite(x) || !math.finite(y) {
+            return err("clickedAt needs a click and two finite coordinates");
+        }
+    }
+    _input_buttons(keys,[row.keys,row.pressed,row.repeated,row.released])?;
+    if list_len(row.contacts) > 16 { return err("at most 16 contacts can share a frame"); }
+    let mut ids = set<int>();
+    for item in row.contacts {
+        if item.id == 0 || !set_insert(ids,item.id) {
+            return err("contact IDs must be positive and unique in each frame");
+        }
+        _input_check_contact(item)?;
+    }
+    if let some(pad) = row.pad {
+        let message = "expected up to four stick axes in -1..1 and two triggers in 0..1";
+        if list_len(pad.axes) > 6 { return err(message); }
+        for i,n in pad.axes {
+            let low = if i < 4 { -1.0 } else { 0.0 };
+            if !(n >= low && n <= 1.0) { return err(message); }
+        }
+        _input_buttons(buttons,[pad.buttons,pad.pressed,pad.released])?;
+    }
+    ok(())
+}
+
+// Reject trailing input and check the total by subtraction to avoid overflow.
+fn _input_replay(bytes data, int width, int height, list<text> keys, list<text> buttons)
+    -> result<(_InputTape,int)> {
+    let size = length(data);
+    if size > 2097152 { return err("replay exceeds 2 MiB"); }
+    let src = _range_source(data,0,size,false);
+    let prefix = "invalid Lantern replay. ";
+    let (end,tape) = match _input_tape(src,_skip(src,0),"$") {
+        ok(record) { record }
+        err(reason) { return err(prefix+reason); }
+    };
+    if let err(reason) = _complete(src,end) { return err(prefix+"$: "+reason); }
+    if tape.version != 1 { return err("expected Lantern replay version 1"); }
+    if option_unwrap_or(tape.width,width) != width || option_unwrap_or(tape.height,height) != height {
+        return err(f"replay dimensions do not match the {width} × {height} window");
+    }
+    if list_len(tape.frames) == 0 { return err("replay needs at least one frame"); }
+    let mut ticks = 0;
+    for i,frame in tape.frames {
+        if let err(reason) = _input_check(frame,keys,buttons) {
+            return err("replay entry " + int_text(i+1) + ". " + reason);
+        }
+        let count = option_unwrap_or(frame.ticks,1);
+        if count > 36000-ticks { return err("replay exceeds 36000 ticks"); }
+        ticks += count;
+    }
+    ok((tape,ticks))
+}

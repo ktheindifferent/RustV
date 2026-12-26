@@ -5,6 +5,10 @@ pub use super::json_snapshot::{rv_read_zstd, rv_store_zstd};
 mod events;
 use crate::json_scan::rustv as syntax;
 
+#[doc(hidden)]
+#[path = "json/replay.rs"]
+pub mod replay;
+
 include!("json/json_value.rs");
 include!("json/json_typed.rs");
 include!("json/json_stream.rs");

@@ -1,0 +1,355 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// One record is built at a time. Keep schema order for positional inputs
+// and retain native field names only at the host boundary.
+
+// Accept both the bare unit variant and its externally tagged form.
+fn _input_kind(_Source src, int pos, text path) -> result<(int,bool)> {
+    let object = _peek(src,pos) == 123;
+    let start = if object { _skip(src,pos+1) } else { pos };
+    _input_at(path,_typed_variant(src,start,object))?;
+    let (end,key) = _input_text(src,start,path)?;
+    if key != "touch" && key != "pen" {
+        return err(path+": "+_problem(src,end,"expected `touch` or `pen`, found unknown variant `"+key+"`"));
+    }
+    if !object { return ok((end,key == "pen")); }
+    let at = _input_at(path,_typed_colon(src,end))?;
+    if _peek(src,at) != 110 { return err(_input_type(src,at,path,"unit")); }
+    let next = _input_at(path,_literal_end(src,at,"null"))?;
+    ok((_input_at(path,_typed_variant_end(src,next))?,key == "pen"))
+}
+
+// A click location is a tuple, so exactly two coordinates are required.
+fn _input_point(_Source src, int pos, text path) -> result<(int,(f32,f32))> {
+    let (end,coords) = _input_list(src,pos,path,2,"an array of length 2","trailing characters",_input_float)?;
+    if list_len(coords) != 2 {
+        let message = "expected an array of length 2, found invalid length " + int_text(list_len(coords));
+        return err(path+": "+_problem(src,end,message));
+    }
+    ok((end,(coords[0],coords[1])))
+}
+
+// Limit inputs before materializing lists that could never be used.
+fn _input_names(_Source src, int pos, text path) -> result<(int,list<text>)> {
+    _input_list(src,pos,path,128,"list","too many button names",_input_text)
+}
+
+// The first four axes are sticks and the remaining two are triggers.
+fn _input_axes(_Source src, int pos, text path) -> result<(int,list<f32>)> {
+    _input_list(src,pos,path,6,"list","expected up to four stick axes in -1..1 and two triggers in 0..1",_input_float)
+}
+
+// Read complete contacts, including terminal release and cancellation samples.
+fn _input_contacts(_Source src, int pos, text path) -> result<(int,list<_InputContact>)> {
+    _input_list(src,pos,path,16,"list","at most 16 contacts can share a frame",_input_contact)
+}
+
+// Holds are not expanded. The accumulated tick limit is checked separately.
+fn _input_frames(_Source src, int pos, text path) -> result<(int,list<_InputStep>)> {
+    _input_list(src,pos,path,36000,"a list of Lantern inputs","too many replay entries",_input_step)
+}
+
+struct _InputPad(list<f32> axes, list<text> buttons, list<text> pressed, list<text> released);
+
+// Read the version 1 pad fields in named or positional form.
+fn _input_pad(_Source src, int pos, text path) -> result<(int,_InputPad)> {
+    let fields = ["axes", "buttons", "pressed", "released"];
+    let mut row = _InputPad(list<f32>(), list<text>(), list<text>(), list<text>());
+    let end = _input_record(src,pos,path,"Pad",fields,|key,at,field| {
+        match key {
+            "axes" {
+                let (next,value) = _input_axes(src,at,field)?;
+                row.axes = value;
+                ok(next)
+            }
+            "buttons" {
+                let (next,value) = _input_names(src,at,field)?;
+                row.buttons = value;
+                ok(next)
+            }
+            "pressed" {
+                let (next,value) = _input_names(src,at,field)?;
+                row.pressed = value;
+                ok(next)
+            }
+            "released" {
+                let (next,value) = _input_names(src,at,field)?;
+                row.released = value;
+                ok(next)
+            }
+            _ { err("unrecognized replay field") }
+        }
+    })?;
+    ok((end,row))
+}
+
+struct _InputContact(int id, bool pen, f32 x, f32 y, f32 dx, f32 dy, f32 pressure,
+    f32 tilt_x, f32 tilt_y, bool eraser, bool barrel, bool pressed, bool released,
+    bool canceled);
+
+// Read the version 1 contact fields in named or positional form.
+fn _input_contact(_Source src, int pos, text path) -> result<(int,_InputContact)> {
+    let fields = ["id", "kind", "x", "y", "dx", "dy", "pressure", "tiltX", "tiltY", "eraser",
+    "barrel", "pressed", "released", "canceled"];
+    let mut row = _InputContact(0, false, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, false, false,
+    false, false, false);
+    let end = _input_record(src,pos,path,"Contact",fields,|key,at,field| {
+        match key {
+            "id" {
+                let (next,value) = _input_id(src,at,field)?;
+                row.id = value;
+                ok(next)
+            }
+            "kind" {
+                let (next,value) = _input_kind(src,at,field)?;
+                row.pen = value;
+                ok(next)
+            }
+            "x" {
+                let (next,value) = _input_float(src,at,field)?;
+                row.x = value;
+                ok(next)
+            }
+            "y" {
+                let (next,value) = _input_float(src,at,field)?;
+                row.y = value;
+                ok(next)
+            }
+            "dx" {
+                let (next,value) = _input_float(src,at,field)?;
+                row.dx = value;
+                ok(next)
+            }
+            "dy" {
+                let (next,value) = _input_float(src,at,field)?;
+                row.dy = value;
+                ok(next)
+            }
+            "pressure" {
+                let (next,value) = _input_float(src,at,field)?;
+                row.pressure = value;
+                ok(next)
+            }
+            "tiltX" {
+                let (next,value) = _input_float(src,at,field)?;
+                row.tilt_x = value;
+                ok(next)
+            }
+            "tiltY" {
+                let (next,value) = _input_float(src,at,field)?;
+                row.tilt_y = value;
+                ok(next)
+            }
+            "eraser" {
+                let (next,value) = _input_flag(src,at,field)?;
+                row.eraser = value;
+                ok(next)
+            }
+            "barrel" {
+                let (next,value) = _input_flag(src,at,field)?;
+                row.barrel = value;
+                ok(next)
+            }
+            "pressed" {
+                let (next,value) = _input_flag(src,at,field)?;
+                row.pressed = value;
+                ok(next)
+            }
+            "released" {
+                let (next,value) = _input_flag(src,at,field)?;
+                row.released = value;
+                ok(next)
+            }
+            "canceled" {
+                let (next,value) = _input_flag(src,at,field)?;
+                row.canceled = value;
+                ok(next)
+            }
+            _ { err("unrecognized replay field") }
+        }
+    })?;
+    ok((end,row))
+}
+
+struct _InputStep(option<int> ticks, option<f32> dt, list<text> keys, list<text> repeated,
+    list<text> pressed, list<text> released, text payload, f32 x, f32 y, f32 dx, f32 dy,
+    f32 wheel, bool left, bool right, bool left_pressed, bool right_pressed,
+    bool left_released, bool right_released, bool clicked, option<(f32,f32)> clicked_at,
+    option<bool> focused, bool focus_lost, bool focus_gained, list<_InputContact> contacts,
+    option<_InputPad> pad);
+
+// Read the version 1 step fields in named or positional form.
+fn _input_step(_Source src, int pos, text path) -> result<(int,_InputStep)> {
+    let fields = ["ticks", "dt", "keys", "repeated", "pressed", "released", "text", "x", "y",
+    "dx", "dy", "wheel", "left", "right", "leftPressed", "rightPressed", "leftReleased",
+    "rightReleased", "clicked", "clickedAt", "focused", "focusLost", "focusGained",
+    "contacts", "pad"];
+    let mut row = _InputStep(none(), none(), list<text>(), list<text>(), list<text>(),
+    list<text>(), "", 0.0, 0.0, 0.0, 0.0, 0.0, false, false, false, false, false, false,
+    false, none(), none(), false, false, list<_InputContact>(), none());
+    let end = _input_record(src,pos,path,"Step",fields,|key,at,field| {
+        match key {
+            "ticks" {
+                let (next,value) = _input_optional(src,at,field,_input_count)?;
+                row.ticks = value;
+                ok(next)
+            }
+            "dt" {
+                let (next,value) = _input_optional(src,at,field,_input_float)?;
+                row.dt = value;
+                ok(next)
+            }
+            "keys" {
+                let (next,value) = _input_names(src,at,field)?;
+                row.keys = value;
+                ok(next)
+            }
+            "repeated" {
+                let (next,value) = _input_names(src,at,field)?;
+                row.repeated = value;
+                ok(next)
+            }
+            "pressed" {
+                let (next,value) = _input_names(src,at,field)?;
+                row.pressed = value;
+                ok(next)
+            }
+            "released" {
+                let (next,value) = _input_names(src,at,field)?;
+                row.released = value;
+                ok(next)
+            }
+            "text" {
+                let (next,value) = _input_text(src,at,field)?;
+                row.payload = value;
+                ok(next)
+            }
+            "x" {
+                let (next,value) = _input_float(src,at,field)?;
+                row.x = value;
+                ok(next)
+            }
+            "y" {
+                let (next,value) = _input_float(src,at,field)?;
+                row.y = value;
+                ok(next)
+            }
+            "dx" {
+                let (next,value) = _input_float(src,at,field)?;
+                row.dx = value;
+                ok(next)
+            }
+            "dy" {
+                let (next,value) = _input_float(src,at,field)?;
+                row.dy = value;
+                ok(next)
+            }
+            "wheel" {
+                let (next,value) = _input_float(src,at,field)?;
+                row.wheel = value;
+                ok(next)
+            }
+            "left" {
+                let (next,value) = _input_flag(src,at,field)?;
+                row.left = value;
+                ok(next)
+            }
+            "right" {
+                let (next,value) = _input_flag(src,at,field)?;
+                row.right = value;
+                ok(next)
+            }
+            "leftPressed" {
+                let (next,value) = _input_flag(src,at,field)?;
+                row.left_pressed = value;
+                ok(next)
+            }
+            "rightPressed" {
+                let (next,value) = _input_flag(src,at,field)?;
+                row.right_pressed = value;
+                ok(next)
+            }
+            "leftReleased" {
+                let (next,value) = _input_flag(src,at,field)?;
+                row.left_released = value;
+                ok(next)
+            }
+            "rightReleased" {
+                let (next,value) = _input_flag(src,at,field)?;
+                row.right_released = value;
+                ok(next)
+            }
+            "clicked" {
+                let (next,value) = _input_flag(src,at,field)?;
+                row.clicked = value;
+                ok(next)
+            }
+            "clickedAt" {
+                let (next,value) = _input_optional(src,at,field,_input_point)?;
+                row.clicked_at = value;
+                ok(next)
+            }
+            "focused" {
+                let (next,value) = _input_optional(src,at,field,_input_flag)?;
+                row.focused = value;
+                ok(next)
+            }
+            "focusLost" {
+                let (next,value) = _input_flag(src,at,field)?;
+                row.focus_lost = value;
+                ok(next)
+            }
+            "focusGained" {
+                let (next,value) = _input_flag(src,at,field)?;
+                row.focus_gained = value;
+                ok(next)
+            }
+            "contacts" {
+                let (next,value) = _input_contacts(src,at,field)?;
+                row.contacts = value;
+                ok(next)
+            }
+            "pad" {
+                let (next,value) = _input_optional(src,at,field,_input_pad)?;
+                row.pad = value;
+                ok(next)
+            }
+            _ { err("unrecognized replay field") }
+        }
+    })?;
+    ok((end,row))
+}
+
+struct _InputTape(int version, option<int> width, option<int> height,
+    list<_InputStep> frames);
+
+// Read the version 1 tape fields in named or positional form.
+fn _input_tape(_Source src, int pos, text path) -> result<(int,_InputTape)> {
+    let fields = ["version", "width", "height", "frames"];
+    let mut row = _InputTape(0, none(), none(), list<_InputStep>());
+    let end = _input_record(src,pos,path,"Tape",fields,|key,at,field| {
+        match key {
+            "version" {
+                let (next,value) = _input_id(src,at,field)?;
+                row.version = value;
+                ok(next)
+            }
+            "width" {
+                let (next,value) = _input_optional(src,at,field,_input_count)?;
+                row.width = value;
+                ok(next)
+            }
+            "height" {
+                let (next,value) = _input_optional(src,at,field,_input_count)?;
+                row.height = value;
+                ok(next)
+            }
+            "frames" {
+                let (next,value) = _input_frames(src,at,field)?;
+                row.frames = value;
+                ok(next)
+            }
+            _ { err("unrecognized replay field") }
+        }
+    })?;
+    ok((end,row))
+}
