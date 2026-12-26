@@ -80,6 +80,56 @@ pub(super) struct Decoder {
     zstd: Option<zstd::bulk::Decompressor<'static>>,
 }
 
+struct Pages<'a> {
+    file: &'a mut File,
+    decoder: &'a mut Decoder,
+}
+
+use super::{rv__PageCodec as Codec, rv__Payload as Payload};
+
+impl Pages<'_> {
+    fn read(&mut self, part: Payload) -> Result<Arc<[u8]>, Failure> {
+        self.file.seek(SeekFrom::Start(part.p_at))?;
+        let mut data = vec![0; part.p_stored.try_into()?];
+        self.file.read_exact(&mut data)?;
+        let prefix = usize::try_from(part.p_prefix)?;
+        let expected = usize::try_from(part.p_plain)?;
+        let (levels, packed) = data.split_at(prefix);
+        let mut raw = Vec::new();
+        match part.p_codec {
+            Codec::v_Plain => return Ok(data.into()),
+            Codec::v_Snappy => {
+                if snap::raw::decompress_len(packed)? != expected - prefix {
+                    return Err("wrong Snappy page length".into());
+                }
+                raw.try_reserve_exact(expected)?;
+                raw.extend_from_slice(levels);
+                raw.resize(expected, 0);
+                let n = snap::raw::Decoder::new().decompress(packed, &mut raw[prefix..])?;
+                raw.truncate(prefix + n);
+            }
+            Codec::v_Zstd => {
+                if self.decoder.zstd.is_none() {
+                    self.decoder.zstd = Some(zstd::bulk::Decompressor::new()?);
+                }
+                let decoder = self.decoder.zstd.as_mut().ok_or("missing Parquet decompressor")?;
+                raw.try_reserve_exact(expected)?;
+                raw.extend_from_slice(levels);
+                let mut cursor = Cursor::new(&mut raw);
+                cursor.set_position(part.p_prefix);
+                decoder.decompress_to_buffer(packed, &mut cursor)?;
+            }
+        }
+        Ok(raw.into())
+    }
+}
+
+impl rustv_std::RvAction<(Payload,), Result<Arc<[u8]>, String>> for Pages<'_> {
+    async fn rv_invoke(&mut self, (part,): (Payload,)) -> Result<Arc<[u8]>, String> {
+        self.read(part).map_err(|e| e.to_string())
+    }
+}
+
 impl Decoder {
     fn body(
         &mut self,
@@ -88,44 +138,8 @@ impl Decoder {
         head: &Head,
         codec: u64,
     ) -> Result<Arc<[u8]>, Failure> {
-        file.seek(SeekFrom::Start(at))?;
-        let mut data = vec![0; head.p_stored.try_into()?];
-        file.read_exact(&mut data)?;
-        let expected = usize::try_from(head.p_plain)?;
-        if codec == 0 || !head.p_compressed {
-            if data.len() != expected {
-                return Err("wrong Parquet page length".into());
-            }
-            return Ok(data.into());
-        }
-        let prefix = usize::try_from(head.p_rep_bytes + head.p_def_bytes)?;
-        let (levels, packed) = data.split_at(prefix);
-        let mut raw = Vec::new();
-        raw.try_reserve_exact(expected)?;
-        raw.extend_from_slice(levels);
-        let written = match codec {
-            1 => {
-                if snap::raw::decompress_len(packed)? != expected - prefix {
-                    return Err("wrong Snappy page length".into());
-                }
-                raw.resize(expected, 0);
-                snap::raw::Decoder::new().decompress(packed, &mut raw[prefix..])?
-            }
-            6 => {
-                if self.zstd.is_none() {
-                    self.zstd = Some(zstd::bulk::Decompressor::new()?);
-                }
-                let decoder = self.zstd.as_mut().ok_or("missing Parquet decompressor")?;
-                let mut cursor = Cursor::new(&mut raw);
-                cursor.set_position(prefix as u64);
-                decoder.decompress_to_buffer(packed, &mut cursor)?
-            }
-            _ => return Err(format!("unsupported Parquet compression {codec}").into()),
-        };
-        if written + prefix != expected {
-            return Err("wrong decompressed Parquet length".into());
-        }
-        Ok(raw.into())
+        let part = block_on(super::rv__page_payload(at, head.clone(), codec))?;
+        Ok(block_on(super::rv__page_body(part, Pages { file, decoder: self }))?)
     }
 
     fn read_leaf(

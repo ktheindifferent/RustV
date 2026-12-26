@@ -256,3 +256,43 @@ fn test_parquet_header_probes() -> result<unit> {
         ok(())
     })
 }
+
+fn test_parquet_payloads() -> result<unit> {
+    trials(|n| {
+        let offset = draw(n,0);
+        let reps = n%7;
+        let defs = draw(n,1)%5;
+        let prefix = reps+defs;
+        let data = sample_bytes(n,prefix+9);
+        let plain = buf.len(data);
+        let stored = prefix+4;
+        let head = _Head(3,12,stored,plain,7,0,3,3,reps,defs,true,7,0);
+        for codec in [1,6] {
+            let part = _page_payload(offset,head,codec)?;
+            test.equal((part.at,part.stored,part.plain,part.prefix),(offset,stored,plain,prefix));
+            let size = _page_body(part,|request| {
+                if codec==1 { test.equal(request.codec,_PageCodec::Snappy); }
+                else { test.equal(request.codec,_PageCodec::Zstd); }
+                ok(data)
+            })?;
+            test.equal(size,data);
+            let err(short) = _page_body(part,|_| ok(data[1..]))
+                else { return err("accepted short decompressed frame"); };
+            test.equal(short,"wrong decompressed Parquet length");
+            test.expect(is_err(_page_body(part,|_| ok(buf.concat(data,b"!")))),"overlong decompressed frame");
+            let err(io) = _page_body(part,|_| err("decode failed"))
+                else { return err("lost decompression error"); };
+            test.equal(io,"decode failed");
+        }
+        test.expect(is_err(_page_payload(offset,head,0)),"bad uncompressed length");
+        let err(unsupported) = _page_payload(offset,head,5) else { return err("unknown codec"); };
+        test.equal(unsupported,"unsupported Parquet compression 5");
+        for codec in [0,1,6,99] {
+            let raw = _Head(3,12,plain,plain,7,0,3,3,reps,defs,codec==0,7,0);
+            let part = _page_payload(offset,raw,codec)?;
+            test.equal((part.codec,part.prefix),(_PageCodec::Plain,0));
+            test.equal(_page_body(part,|_| ok(data))?,data);
+        }
+        ok(())
+    })
+}

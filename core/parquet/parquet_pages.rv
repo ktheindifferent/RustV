@@ -98,3 +98,26 @@ fn _probe_header(int remaining, mut fn(int) -> result<bytes> read) -> result<_He
         }
     }
 }
+
+copy enum _PageCodec { Plain, Snappy, Zstd }
+struct _Payload(int at, int stored, int plain, int prefix, _PageCodec codec);
+
+// V2 level streams stay in front of the compressed values. Never lend
+// those bytes to the codec or count them toward the decoded value size.
+fn _page_payload(int at, _Head head, int codec) -> result<_Payload> {
+    if codec==0 || !head.compressed {
+        if head.stored!=head.plain { return err("wrong Parquet page length"); }
+        return ok(_Payload(at,head.stored,head.plain,0,_PageCodec::Plain));
+    }
+    let prefix = head.rep_bytes+head.def_bytes;
+    if codec==1 { return ok(_Payload(at,head.stored,head.plain,prefix,_PageCodec::Snappy)); }
+    if codec==6 { return ok(_Payload(at,head.stored,head.plain,prefix,_PageCodec::Zstd)); }
+    err("unsupported Parquet compression "+int_text(codec))
+}
+
+// Validate the decoded frame before inspecting any row or dictionary.
+fn _page_body(_Payload part, mut fn(_Payload) -> result<bytes> read) -> result<bytes> {
+    let data = read(part)?;
+    if buf.len(data)!=part.plain { return err("wrong decompressed Parquet length"); }
+    ok(data)
+}
