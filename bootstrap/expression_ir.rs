@@ -3,7 +3,6 @@
 //! Each leaf and each surviving operation has exactly one use.
 use super::super::{
     inference::Id,
-    integers::Integer,
     ir::{Checked, Instruction, Op, Value},
 };
 use super::{infix_at, FlowOp, Parser, Result, Scope, PREFIX};
@@ -84,7 +83,24 @@ impl Slot {
 }
 
 impl Literal {
+    #[cfg(rv_scanner)]
+    fn from_source(parser: &Parser, first: usize, end: usize) -> Option<Self> {
+        use super::super::scanner::{rv_operand_literal, shared_tokens};
+        let previous = parser.folded.as_ref().map(|v| {
+            (v.start as u64, v.end as u64, v.literal.width, v.literal.value)
+        });
+        let (width, value) = rv_operand_literal(
+            shared_tokens(parser.words.all.clone()),
+            first as u64,
+            end as u64,
+            previous,
+        )?;
+        Some(Self { width, value })
+    }
+
+    #[cfg(not(rv_scanner))]
     fn from_source(parser: &Parser, mut first: usize, mut end: usize) -> Option<Self> {
+        use super::super::integers::Integer;
         let words = &parser.words.all;
         if first >= end {
             return None;

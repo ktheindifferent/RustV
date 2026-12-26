@@ -56,3 +56,26 @@ fn literal_expression(int width, int value) -> text {
     text_append(out, int_text(width));
     out
 }
+
+// Reuse a reduction only when parentheses surround its exact token
+// range. A block, call or second operand must still run at evaluation.
+fn operand_literal(list<text> tokens, mut int first, mut int end,
+                   option<(int,int,int,int)> previous) -> option<(int,int)> {
+    if first>=end || end>list_len(tokens) { return none(); }
+    while end-first>=3 && tokens[first]=="(" && tokens[end-1]==")" {
+        first += 1;
+        end -= 1;
+        if let some(saved) = previous {
+            let (start,stop,width,value) = saved;
+            if first==start && end==stop { return some((width,value)); }
+        }
+    }
+    if end-first!=1 { return none(); }
+    let word = tokens[first];
+    if word=="true" { return some((1,1)); }
+    if word=="false" { return some((1,0)); }
+    if word=="" || !digit(text_byte_at(word,0)) { return none(); }
+    let ok((value,kind)) = read_integer(word,false) else { return none(); };
+    if signed_integer_type(kind) { return none(); }
+    some((integer_width(kind),value))
+}

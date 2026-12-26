@@ -51,6 +51,9 @@ fn mixed(int x) -> int { x + 2 * 3 + 4 }
 fn both_sides(int x) -> int { 2 * 3 + x + 5 * 7 }
 fn late_overflow() -> u8 { 10u8 * 5u8 + 15u8 * 14u8 }
 fn dynamic_shift(int x) -> bool { 1 << 7 == x + 2 * 5 }
+fn parenthesized() -> int { ((12 + 3)) * ((0x2_0)) }
+fn folded_boolean() -> bool { (((2 * 3) == 6)) && true }
+fn boundary() -> u16 { 10u16 * ((0x2fu16 + 1u16)) }
 """ + "fn long_chain() -> int { " + " + ".join(["1"] * 6000) + " }\n")
     output = work / "fold.rs"
     bodies = []
@@ -58,6 +61,9 @@ fn dynamic_shift(int x) -> bool { 1 << 7 == x + 2 * 5 }
         subprocess.run([compiler, "emit-module", source, "-o", output], check=True, timeout=90)
         body = output.read_text()
         bodies.append(body)
+        for name, expected in [("parenthesized", "480u64"), ("folded_boolean", "true"), ("boundary", "480u16")]:
+            pattern = rf"fn (?:__scalar_)?rv_{name}\(\) -> \w+ \{{\s*{expected}\s*\}}"
+            assert re.search(pattern, body), (compiler, name)
         values = dict(re.findall(r"fn (?:__scalar_)?rv_fold_(\d+)\(\) -> \w+ \{\s*([0-9]+u[0-9]+|true|false)\s*\}", body))
         for i, (_, expr, expected) in enumerate(samples):
             assert values.get(str(i)) == expected, (compiler, i, expr, expected, values.get(str(i)))
