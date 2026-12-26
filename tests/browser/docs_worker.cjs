@@ -11,6 +11,22 @@ assert.equal(execute({binary: bytes, source: 'fn main() { print("ok"); }', args:
 
 const run = (source, args = [], stdin = "") => execute({binary, source, args, stdin});
 {
+    // Exercise the build-time entry point with the same parser and binary
+    // that package Arduino and UEFI. Limits count UTF-8 bytes, not characters.
+    const parser = fs.readFileSync(path.join(build, "../playground/parser.js"), "utf8");
+    const compile = require("node:vm").runInThisContext("(() => {\n" + parser + "\nreturn frontend; })()");
+    const body = "//雪\nfn extra() -> int { 42 }";
+    const sized = n => body + " ".repeat(n - Buffer.byteLength(body));
+    const result = compile(binary, sized(131072), [], true);
+    assert.equal(result.tokens.find(t => t.word === "extra").line, 2);
+    assert.throws(() => compile(binary, sized(131072) + " ", [], true), /128 KiB/);
+    assert.throws(() => compile(binary, body, [["bad.rv", new Uint8Array()]], true), /project files/);
+    assert.throws(() => compile(binary, sized(32769)), /32 KiB/);
+    assert.match(execute({binary, source: sized(32769), assets: [], library: true, args: [], stdin: ""}).error, /32 KiB/);
+    const main = "fn main() {}";
+    assert.equal(run(main.padEnd(32768)).error, undefined);
+}
+{
     const cast = run(`use std math;
         fn main() -> result<unit> {
             let a = bit_cast::<f32>(0x7f800001u32);

@@ -6,6 +6,7 @@
 const utf8 = new TextEncoder();
 const decode = new TextDecoder("utf-8", {fatal: true, ignoreBOM: true});
 const MAX_INPUT = 32768;
+const MAX_PROJECT_INPUT = 131072;
 const MAX_TEXT = 131072;
 const MAX_ITEMS = 16384;
 const MAX_INT = (1n << 64n) - 1n;
@@ -20,14 +21,21 @@ class Diagnostic extends Error {
 
 function frontend(binary, source, assets = [], library = false) {
     const bytes = utf8.encode(source);
-    if (bytes.length > MAX_INPUT) throw new Error("The editor accepts up to 32 KiB of RustV source.");
+    // Only the offline manual builder requests a single SDK module. Keep
+    // its comments and locations without changing the user file budget.
+    if (library) {
+        if (bytes.length > MAX_PROJECT_INPUT) throw Error("SDK helper exceeds 128 KiB.");
+        if (assets.length) throw Error("An SDK helper cannot include project files.");
+    } else if (bytes.length > MAX_INPUT) {
+        throw Error("The editor accepts up to 32 KiB of RustV source.");
+    }
     const files = [["main.rv", source]], sources = [bytes];
     let total = bytes.length;
     if (!Array.isArray(assets) || assets.length > 32) throw Error("Choose up to 32 attached files.");
     for (const [name, data] of assets) {
         if (typeof name !== "string" || !name.endsWith(".rv")) continue;
         if (files.some(([existing]) => existing === name)) throw Error("Duplicate source " + name);
-        if (!(data instanceof Uint8Array) || data.length > MAX_INPUT || (total += data.length) > 131072) {
+        if (!(data instanceof Uint8Array) || data.length > MAX_INPUT || (total += data.length) > MAX_PROJECT_INPUT) {
             throw Error("Use up to 32 KiB per .rv file and 128 KiB of source in total.");
         }
         try { files.push([name, decode.decode(data)]); }
@@ -38,7 +46,7 @@ function frontend(binary, source, assets = [], library = false) {
     const request = multi ? utf8.encode(JSON.stringify(files)) : bytes;
     const module = binary instanceof WebAssembly.Module ? binary : new WebAssembly.Module(binary);
     const wasm = new WebAssembly.Instance(module).exports;
-    const ptr = multi ? wasm.project_source(request.length) : wasm.source(bytes.length);
+    const ptr = multi || library ? wasm.project_source(request.length) : wasm.source(bytes.length);
     if (request.length && !ptr) throw Error("This project exceeds the compiler's input limit.");
     new Uint8Array(wasm.memory.buffer, ptr, request.length).set(request);
     let size;

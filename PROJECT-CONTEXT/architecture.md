@@ -48,7 +48,7 @@ The parser collects `copy`, `eq` and `ord` for both records and enums. Pass the 
 
 Run `python3 tests/stages/ordered_types.py` for 5,776 pair comparisons against a Python tuple oracle, sorted graphs, recursive keys and related type errors. Run `python3 tests/stages/comparisons.py` for the compiler versus native checking across mixed shapes.
 
-`tools/build_docs.py::helper_tokens` validates the original SDK sources and packs `copy ord` helper declarations as `copy` for the manual's metadata reader. The helper retains equality. Preserve the original source locations and leave user programs unchanged. Check the packaged reference with `make docs`, `node tests/browser/docs_api.cjs` and `python3 tests/sdk/docs_read.py`.
+`tools/build_docs.py::helper_tokens` validates the original SDK sources and packs `copy ord` helper declarations as `copy` for the manual's metadata reader. The helper retains equality. Keep comments for accurate source locations. The build uses the project buffer for one SDK module at a time up to 128 KiB. The worker always uses the 32 KiB file limit and 128 KiB project limit for editor programs. Run `printf '[]' | node tests/browser/docs_worker.cjs` after regenerating the worker to check the byte boundaries. Check the packaged reference with `make docs`, `node tests/browser/docs_api.cjs` and `python3 tests/sdk/docs_read.py`.
 
 ## Recursive data
 

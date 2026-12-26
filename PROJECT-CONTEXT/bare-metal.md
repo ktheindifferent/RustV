@@ -71,7 +71,8 @@ write-enable pair. The handler only touches SREG and r25:r24.
 
 Keep the import parser beside the lexer alias in `core/arduino/arduino.rv`,
 expression lowering in `core/arduino/arduino_blocks.rv` and arithmetic emitters
-in `core/arduino/arduino_avr.rv` to fit the per-file playground limit. Board
+in `core/arduino/arduino_avr.rv`. The manual checks each SDK helper with
+comments against the 128 KiB build limit. Board
 `math` calls use `u16` data so host tests see the same width. Count
 the left operand on the stack and keep checked presence in r20.
 

@@ -362,7 +362,8 @@ per key, checks split sequences and exercises [line editing](../docs/api/native.
 
 `rustv-os --serial` replaces the entry with a checked callback. The CLI
 in `examples/os/compile.rv` builds the typed adapter. The COM1 code lives
-in `core/uefi/uefi_serial.rv` to keep each Playground source below 32 KiB. It
+in `core/uefi/uefi_serial.rv`. The manual accepts SDK helpers up to 128 KiB,
+including source comments. The COM1 adapter
 keeps the same six argument registers, rewrites three stack arguments
 on every call and reserves 4 KiB of output plus 32 stack bytes. R14 holds
 the header, R12 the output pointer, R13 accumulated UART status and R15
