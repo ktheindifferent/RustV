@@ -426,14 +426,6 @@ fn main() {
 8.0
 ```
 
-### `math.from_int`
-
-Convert an unsigned integer to `f32`. All integers through 2²⁴ are represented exactly, while larger values can round.
-
-### `math.from_i64`
-
-Convert a signed integer to `f32`, preserving its sign and rounding as needed.
-
 ### `math.real`
 
 Convert an unsigned integer to `f64`. Counts through 2⁵³ are exact. Use this form before double-precision division.
@@ -449,6 +441,38 @@ Convert an `f32` to `f64`. Finite single-precision values are represented exactl
 ### `math.narrow`
 
 Convert a double to single precision. The value can round, underflow to zero or overflow to infinity.
+
+## Round large integers once
+
+When the destination is single precision, convert the integer directly.
+The first count below is one above the midpoint between two adjacent
+`f32` values. Going through `f64` loses that one and changes the result.
+
+```rustv playground
+use std math;
+
+fn main() {
+    let just_above = 9223372586610589697;
+    let offset = -4611686293305294849i64;
+    if math.bits(math.from_int(just_above)) == 0x5f000001 { print("above midpoint"); }
+    if math.bits(math.narrow(math.real(just_above))) == 0x5f000000 { print("rounded twice"); }
+    if math.bits(math.from_i64(offset)) == 0xde800001 { print("negative offset"); }
+}
+```
+
+```text
+above midpoint
+rounded twice
+negative offset
+```
+
+### `math.from_int`
+
+Convert an unsigned integer to `f32`. All integers through 2²⁴ are represented exactly, while larger values round to the nearest representable value. Exact ties go to the even significand.
+
+### `math.from_i64`
+
+Convert a signed integer to `f32`, preserving its sign. The same nearest-even rule applies as for `math.from_int`.
 
 ## Convert coordinates to whole pixels
 

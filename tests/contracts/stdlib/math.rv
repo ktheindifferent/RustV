@@ -392,6 +392,21 @@ fn test_math_cast_limits() -> result<unit> {
         let word = draw(n, 19);
         let small = word & 0xffffff;
         let edge = if n%2 == 0 { 8388608 } else { 16777216 };
+        // Every binade above 2^24 has integer midpoints. Generate
+        // neighbors from the bits of adjacent floats, including carries
+        // across powers of two and the final interval below 2^64.
+        let exponent = 24 + n % 40;
+        let shift = exponent - 23;
+        let fraction = if n % 7 == 0 { 0x7fffff } else { draw(n,21) & 0x7fffff };
+        let lower = ((exponent + 127) << 23) | fraction;
+        let tie = ((0x800000 | fraction) << shift) + (1 << (shift - 1));
+        for (number, expected) in [(tie - 1,lower),(tie,lower + (fraction & 1)),(tie + 1,lower + 1)] {
+            test.equal(m.bits(m.from_int(number)),expected);
+            if number < 0x8000000000000000 {
+                let magnitude = m.i64_from_bits(number);
+                test.equal(m.bits(m.from_i64(0i64 - magnitude)),expected | 0x80000000);
+            }
+        }
         let near = edge+(draw(n,20) & 2047)-1024;
         test.equal(m.bits(m.from_int(near)), m.bits(m.narrow(m.real(near))));
         let medium = word & 0x1fffffffffffff;

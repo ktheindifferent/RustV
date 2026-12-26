@@ -576,21 +576,27 @@ fn _nearest(int word, int distance) -> int {
     keep
 }
 
-// Above 24 significant bits the carried leading bit contributes one
-// to the exponent. Addition also handles a carry from rounding.
-fn _binary32(int value) -> int {
-    let leading = 63-leading_zeros(value);
-    ((leading+126) << 23) + _nearest(value,leading-23)
+// Convert at most 46 bits using two exactly representable 23-bit
+// pieces. At 2^23 the spacing between floats is one. Subtracting
+// that bias and shifting the upper part are exact. Only the sum rounds.
+fn _pair32(int word) -> f32 {
+    let high = raw.from_bits(0x4b000000 | (word >> 23)) - 8388608.0;
+    let low = raw.from_bits(0x4b000000 | (word & 0x7fffff)) - 8388608.0;
+    high * 8388608.0 + low
 }
 
-// Convert unsigned integers directly to binary32. Starting at 2^23
-// the spacing is exactly one. Biasing a small integer into this binade
-// and subtracting the bias is exact, including zero. Byte channels,
-// pixel coordinates and glyph metrics can skip the leading-bit search.
+// Convert unsigned integers directly to binary32. Keep the exact
+// small paths for channels, pixel coordinates and glyph metrics.
 fn from_int(int value) -> f32 {
     if value < 0x800000 { return raw.from_bits(0x4b000000 | value)-8388608.0; }
     if value < 0x1000000 { return raw.from_bits(0x4a800000+value); }
-    raw.from_bits(_binary32(value))
+    if value < 0x400000000000 { return _pair32(value); }
+    // Keeping the upper 46 bits leaves at least 29 significant bit
+    // positions here. Bit zero is below the rounding bit for every
+    // such input. Fold any discarded one into it to distinguish an
+    // exact tie from a value above the midpoint. Scaling back is exact.
+    let sticky = if (value & 0x3ffff) == 0 { 0 } else { 1 };
+    _pair32((value >> 18) | sticky) * 262144.0
 }
 
 // Convert a signed integer to `f32`, preserving its sign and rounding as needed.

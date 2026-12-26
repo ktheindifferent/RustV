@@ -675,10 +675,16 @@ signed range fits in `int`.
 
 For `from_int` and `from_i64`, binary32 spacing is one on [2²³, 2²⁴).
 Use those fraction bits directly or subtract 2²³ for a smaller integer.
-`_binary32` receives only magnitudes at least 2²⁴. It rounds the 64-bit
-value directly to avoid double rounding. Run [the consecutive integer
-check](../tools/kernels/README.md) and `python3 tools/contracts.py
-stdlib.math --stage 2` for larger ties and both precision boundaries.
+For 2²⁴ through 2⁴⁶−1, `_pair32` adds two scaled, exact 23-bit pieces.
+For larger values keep the upper 46 bits and set their low bit if any
+discarded bit was set. Even at 2⁴⁶ this leaves 29 significant positions,
+so this sticky bit is below the rounding bit. The final scale by 2¹⁸ is
+exact. Keep the integer intact through `playground/math_calls.rs`.
+Passing a JavaScript Number first can erase a single bit above a midpoint.
+Run [the consecutive integer check](../tools/kernels/README.md),
+`python3 tools/contracts.py stdlib.math --stage 2 --cases 1024` for all
+40 exponent ranges and `make docs && node tests/browser/docs_api.cjs`
+for the two signed and unsigned examples in `docs/api/math.md`.
 `real` converts two 32-bit halves exactly before one binary64 addition. `_whole_magnitude` shifts only after checking the exponent.
 Keep NaN, the signed minimum and the 2^64 boundary in the cast tests.
 

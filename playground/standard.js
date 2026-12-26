@@ -205,7 +205,7 @@ function standard(vm) {
         return v < lo ? lo : v > hi ? hi : v;
     });
     def("sqrt", "f32", n => Math.fround(Math.sqrt(n)));
-    def("math.from_int", "int", n => Math.fround(Number(n)));
+    def("math.from_int", "int", n => vm.wasm.math_from_int(n));
     def("math.real", "int", n => new Double(Number(n)));
     def("math.real_i64", "i64", n => new Double(Number(n.value)));
     // i64 results arrive as signed BigInts, including unsigned RustV words.
@@ -321,7 +321,7 @@ function standard(vm) {
         : n >= Number(high) ? high : BigInt(Math.trunc(n));
     def("math.saturating_int", "f32", n => saturate(n, 0n, MAX_INT));
     def("math.saturating_i64", "f32", n => new Signed(saturate(n, MIN_I64, MAX_I64)));
-    def("math.from_i64", "i64", n => Math.fround(Number(n.value)));
+    def("math.from_i64", "i64", n => vm.wasm.math_from_i64(n.value));
     // Only values escape these shared views. Avoid allocating a new
     // ArrayBuffer for every conversion inside a tensor or audio loop.
     const f32Cell = new Float32Array(1), u32Cell = new Uint32Array(f32Cell.buffer);

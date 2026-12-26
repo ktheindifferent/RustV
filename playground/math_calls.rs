@@ -15,6 +15,8 @@ macro_rules! scalar {
 }
 
 scalar! {
+    math_from_int(value: u64) -> f32 = rv_from_int;
+    math_from_i64(value: i64) -> f32 = rv_from_i64;
     math_magnitude(value: i64) -> u64 = rv_magnitude;
     math_swap_bytes16(bits: u64) -> u64 = rv_swap_bytes16;
     math_swap_bytes32(bits: u64) -> u64 = rv_swap_bytes32;
