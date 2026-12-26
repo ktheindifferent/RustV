@@ -1110,7 +1110,11 @@ The runner snapshots the RustV tests and all RustV files under `core`,
 `compiler` and `stdlib` before discovery. A port can add tests while an
 instrumented SDK is compiling. `standard_functions` in `tools/contract_coverage.py`
 reads the registered module paths from the copy so public names, probes
-and direct calls agree. `source_id` in `tools/contracts.py` identifies the
+and direct calls agree. Compute source paths once per file in the library,
+Lantern and kernel indexes. For discovery changes, compare
+`python3 tools/contracts.py --list --strict --json` before and after on the
+same snapshot. Only `started` should differ for a change in indexing cost.
+`source_id` in `tools/contracts.py` identifies the
 snapshot by sorted relative paths and file contents. Include the Unicode
 and URL tables and the kernel test adapter. Exclude compiled outputs.
 Keep `file_ids` optional in `tools/test_lab/model.rv`. `source_manifest`

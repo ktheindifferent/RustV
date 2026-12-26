@@ -205,14 +205,15 @@ def standard_functions(root=ROOT, *, owners=None):
     """Use the registry's paths but read declarations from this run's copy."""
     functions = {}
     for module, path in docs_api.rustv_sources():
-        source = root / path.relative_to(ROOT)
+        relative = path.relative_to(ROOT)
+        source = root / relative
         names = functions.setdefault(module, set())
         for name, *_ in docs_api.rustv_exports(source, module):
             if name[0].islower():
                 entry = f"{module}.{name}"
                 names.add(entry)
                 if owners is not None:
-                    owners[entry] = source.relative_to(root).as_posix()
+                    owners[entry] = relative.as_posix()
     return functions
 
 
@@ -220,12 +221,13 @@ def lantern_functions(root=ROOT, *, owners=None):
     """The headless core module is separate from the optional window bindings."""
     names = {}
     for source in docs_api.lantern_sources(root):
+        relative = source.relative_to(root).as_posix()
         for name in FUNCTION.findall(source.read_text(encoding="utf-8")):
             if name in names:
                 raise ValueError(f"Duplicate Lantern function {source}/{name}")
             names[name] = "lantern." + name
             if owners is not None:
-                owners[names[name]] = source.relative_to(root).as_posix()
+                owners[names[name]] = relative
     return names
 
 

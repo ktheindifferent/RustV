@@ -53,9 +53,12 @@ def source_prefixes(root):
 
 
 def origins(root):
-    return {prefix + name: f"{path.relative_to(root).as_posix()}/{name}"
-            for path, prefix in source_prefixes(root).items()
-            for name in contract_coverage.definitions(path)}
+    paths = {}
+    for path, prefix in source_prefixes(root).items():
+        relative = path.relative_to(root).as_posix()
+        for name in contract_coverage.definitions(path):
+            paths[prefix + name] = f"{relative}/{name}"
+    return paths
 
 
 def source_hits(root, suites):
