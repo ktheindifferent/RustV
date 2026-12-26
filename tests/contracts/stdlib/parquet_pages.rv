@@ -204,7 +204,7 @@ fn test_parquet_catalog() -> result<unit> {
 // Use small compact-Thrift fields so every positive i32 fits one byte.
 // The values are independent of the SDK writer and its choice of codec.
 fn encoded_values(path file, int kind, int codec, bytes raw, bytes dictionary, bool second,
-                  int nulls = 0, int rows = 3)
+                  int nulls = 0, int rows = 3, int width = 0, bytes logical = b"")
     -> result<list<text>> {
     let tag = e.uint_le(kind*2,1)?;
     let size = e.uint_le(buf.len(raw)*2,1)?;
@@ -219,8 +219,11 @@ fn encoded_values(path file, int kind, int codec, bytes raw, bytes dictionary, b
     let length = e.uint_le(2*buf.len(body),1)?;
     let start = e.uint_le(8+2*buf.len(dictionary),1)?;
     let index = if buf.len(dictionary)==0 { b"" } else { hex"2608" };
+    test.expect(buf.len(body)<64,"fixture length needs a second compact byte");
+    let repetition = if kind == 7 { buf.join([hex"15",e.uint_le(2*width,1)?,hex"15"],b"") }
+                     else { hex"25" };
     let footer = buf.join([
-        hex"1502192c48017415020015",tag,hex"2500180176001606191c191c26001c15",tag,
+        hex"1502192c48017415020015",tag,repetition,hex"00180176",logical,hex"001606191c191c26001c15",tag,
         hex"192500",enc,hex"191801761500160616",length,hex"16",length,hex"26",start,index,
         hex"000016",length,hex"16060000"
     ],b"");
@@ -315,10 +318,22 @@ fn test_parquet_dictionary_window() -> result<unit> {
     let file = fs.join(tmp.path,"run.parquet");
     let value = t.repeat("x",4096);
     io.with_writer(file,|out| io.write(out,parquet_run(value,hex"00",hex"ae40")))?;
-    let page = p.read_page(file,65536,1,[])?;
-    test.equal(page.total,65537);
-    test.equal(page.rows,["{\"v\":\""+value+"\"}"]);
-    test.expect(is_err(p.read_page(file,0,MAX_INT,[])),"excessive dictionary expansion");
+    let row = "{\"v\":\""+value+"\"}";
+    trials(|n| {
+        let start = if n == 0 { 65536 } else { n%65537 };
+        let limit = 1+draw(n,0)%4;
+        let count = if limit > 65537-start { 65537-start } else { limit };
+        let page = p.read_page(file,start,limit,[])?;
+        test.equal((page.offset,page.total),(start,65537));
+        test.equal(page.rows,[row;count]);
+        test.equal(is_some(page.previous),start>0);
+        test.equal(is_some(page.next),start+count<65537);
+        if n == 0 {
+            let err(problem) = p.read_page(file,0,MAX_INT,[]) else { return err("expanded whole dictionary"); };
+            test.expect(t.ends_with(problem,"Parquet dictionary expansion exceeds size limit"),problem);
+        }
+        ok(())
+    })?;
     for bad in [parquet_run(value,hex"02",hex"ae40"),parquet_run(value,hex"00",hex"b040")] {
         io.with_writer(file,|out| io.write(out,bad))?;
         test.expect(is_err(p.read_page(file,0,1,[])),"wrong null count or data offset");
@@ -384,6 +399,9 @@ fn test_parquet_packed_values() -> result<unit> {
                                 hex"02000000",e.u64_le(first+4*second)],b"");
         let rows = [for item in [base,middle,last] { "{\"v\":"+f"{item}"+"}" }];
         test.equal(encoded_values(file,1,5,encoded,b"",v2)?,rows);
+        test.equal(encoded_values(file,2,5,encoded,b"",v2)?,rows);
+        pq_reject_values(encoded_values(file,2,5,buf.concat(encoded,b"\0"),b"",v2),
+                         "unused Parquet delta data")?;
         test.expect(is_err(encoded_values(file,1,5,encoded[..17],b"",v2)),"short padded mini-block");
         ok(())
     })
@@ -476,8 +494,20 @@ fn test_parquet_byte_lengths() -> result<unit> {
         let plain = [for item in [a,b,c] { "{\"v\":\""+e.hex(item)+"\"}" }];
         let full = [a,buf.concat(a,b),buf.join([a,b,c],b"")];
         let nested = [for item in full { "{\"v\":\""+e.hex(item)+"\"}" }];
+        let at = draw(n,4)%3;
+        let raw = buf.join([pq_sized_bytes(a)?,pq_sized_bytes(b)?,pq_sized_bytes(c)?],b"");
+        test.equal(encoded_values(file,6,0,raw,b"",v2)?,plain);
+        test.equal(p.read_page(file,at,1,["v"])?.rows,[plain[at]]);
+        pq_reject_values(encoded_values(file,6,0,raw[..buf.len(raw)-1],b"",v2),
+                         "truncated Parquet byte array")?;
+        pq_reject_values(encoded_values(file,6,0,buf.concat(raw,b"\0"),b"",v2),
+                         "unused Parquet string data")?;
         test.equal(encoded_values(file,6,6,body,b"",v2)?,plain);
+        test.equal(p.read_page(file,at,1,["v"])?.rows,[plain[at]]);
+        pq_reject_values(encoded_values(file,6,6,buf.concat(body,b"\0"),b"",v2),
+                         "unused Parquet byte-array data")?;
         test.equal(encoded_values(file,6,7,shared,b"",v2)?,nested);
+        test.equal(p.read_page(file,at,1,["v"])?.rows,[nested[at]]);
         test.expect(is_err(encoded_values(file,6,6,body[..buf.len(body)-1],b"",v2)),"short suffix");
         test.expect(is_err(encoded_values(file,6,7,buf.concat(lengths,body),b"",v2)),"prefix on first value");
         ok(())
@@ -486,6 +516,11 @@ fn test_parquet_byte_lengths() -> result<unit> {
 
 // Integer dictionaries have fixed-width values. Use raw byte strings to
 // exercise expansion accounting for empty, repeated and unequal entries.
+fn pq_dictionary(bytes data) -> result<bytes> {
+    let size = e.uint_le(2*buf.len(data),1)?;
+    ok(buf.join([hex"150415",size,hex"15",size,hex"4c150415000000",data],b""))
+}
+
 fn test_parquet_binary_dictionary() -> result<unit> {
     let tmp = fs.temporary()?;
     let file = fs.join(tmp.path,"bytes.parquet");
@@ -494,8 +529,7 @@ fn test_parquet_binary_dictionary() -> result<unit> {
         let second = sample_bytes(draw(n,0),draw(n,1)%8);
         let data = buf.join([e.uint_le(buf.len(first),4)?,first,
                              e.uint_le(buf.len(second),4)?,second],b"");
-        let size = e.uint_le(2*buf.len(data),1)?;
-        let dictionary = buf.join([hex"150415",size,hex"15",size,hex"4c150415000000",data],b"");
+        let dictionary = pq_dictionary(data)?;
         let indices = draw(n,2)%8;
         let bits = buf.concat(hex"0103",e.uint_le(indices,1)?);
         let entries = [for item in [first,second] { "{\"v\":\""+e.hex(item)+"\"}" }];
@@ -692,6 +726,106 @@ fn test_parquet_arrow_time_types() -> result<unit> {
         let expected = int_text(months/12)+" years "+int_text(months%12)+" mons";
         test.equal(parquet_cell(file,years)?,"\""+expected+"\"");
         test.equal(p.inspect(file)?.columns[0].data_type,"Interval(YearMonth)");
+        ok(())
+    })
+}
+
+// A run of three equal bits and a literal group of eight bits both
+// occupy two bytes. Only the first three values belong to the page.
+fn test_parquet_boolean_runs() -> result<unit> {
+    let tmp = fs.temporary()?;
+    let file = fs.join(tmp.path,"flags.parquet");
+    trials(|n| {
+        let second = draw(n,0)%2 == 0;
+        let bit = n%2;
+        let values = ["{\"v\":false}","{\"v\":true}"];
+        let mask = n%256;
+        let raw = e.uint_le(mask,1)?;
+        let expected = [for i in 0..3 { values[(mask >> i)&1] }];
+        let literal = buf.concat(hex"03",raw);
+        let run = buf.concat(hex"06",e.uint_le(bit,1)?);
+        test.equal(encoded_values(file,0,0,raw,b"",second)?,expected);
+        test.equal(encoded_values(file,0,3,buf.concat(hex"02000000",literal),b"",second)?,expected);
+        test.equal(encoded_values(file,0,3,buf.concat(hex"02000000",run),b"",second)?,[values[bit];3]);
+        let length = [1,3,0xffffffff][draw(n,1)%3];
+        let bad = buf.concat(e.uint_le(length,4)?,literal);
+        pq_reject_values(encoded_values(file,0,3,bad,b"",second),"invalid Boolean RLE length")?;
+        pq_reject_values(encoded_values(file,0,0,literal,b"",second),"invalid Parquet Boolean count")?;
+        pq_reject_values(encoded_values(file,1,3,run,b"",second),"unsupported Parquet value encoding 3")?;
+        ok(())
+    })
+}
+
+fn pq_reject_values(result<list<text>> rows, text message) -> result<unit> {
+    let err(reason) = rows else { return err("expected "+message); };
+    test.expect(t.ends_with(reason,message),reason);
+    ok(())
+}
+
+// Store byte 0 of every value, then byte 1, and so on. The expected
+// signed integers and binary strings come from the original rows.
+fn pq_split(list<bytes> rows, int width) -> result<bytes> {
+    let mut octets = list<int>();
+    for j in 0..width {
+        for row in rows { push(octets,row[j]); }
+    }
+    option_ok_or(buf.from_octets(octets),"invalid fixture octets")
+}
+
+fn test_parquet_byte_split() -> result<unit> {
+    let tmp = fs.temporary()?;
+    let file = fs.join(tmp.path,"split.parquet");
+    trials(|n| {
+        let second = draw(n,0)%2 == 0;
+        let words = [n,draw(n,1),n^(1<<63)];
+        let cells = [for word in words { e.u64_le(word) }];
+        let raw = pq_split(cells,8)?;
+        let expected = [for word in words { "{\"v\":"+f"{math.i64_from_bits(word)}"+"}" }];
+        test.equal(encoded_values(file,2,9,raw,b"",second)?,expected);
+        let at = n%3;
+        test.equal(p.read_page(file,at,1,["v"])?.rows,[expected[at]]);
+        pq_reject_values(encoded_values(file,2,9,raw[..23],b"",second),"invalid Parquet value length")?;
+        let width = 1+n%8;
+        let octets = [for item in cells { item[..width] }];
+        let binary = [for item in octets { "{\"v\":\""+e.hex(item)+"\"}" }];
+        let split = pq_split(octets,width)?;
+        test.equal(encoded_values(file,7,9,split,b"",second,width: width)?,binary);
+        test.equal(p.read_page(file,at,1,["v"])?.rows,[binary[at]]);
+        let excess = buf.concat(split,b"\0");
+        pq_reject_values(encoded_values(file,7,9,excess,b"",second,width: width),
+                         "invalid Parquet value length")?;
+        ok(())
+    })
+}
+
+// The same two indices can refer to a multibyte string or a signed
+// fixed-length coefficient. Project just the selected row in each file.
+fn test_parquet_dictionary_types() -> result<unit> {
+    let tmp = fs.temporary()?;
+    let file = fs.join(tmp.path,"dictionary.parquet");
+    trials(|n| {
+        let v2 = draw(n,0)%2 == 0;
+        let at = draw(n,1)%3;
+        let flags = draw(n,2)%8;
+        let bits = buf.concat(hex"0103",e.uint_le(flags,1)?);
+        let value = "雪"+int_text(n%10);
+        let entries = ["{\"v\":\"\"}","{\"v\":\""+value+"\"}"];
+        let strings = [for i in 0..3 { entries[(flags>>i)&1] }];
+        let raw = buf.concat(hex"00000000",pq_sized_bytes(e.bytes(value))?);
+        test.equal(encoded_values(file,6,8,bits,pq_dictionary(raw)?,v2,logical: hex"2500")?,strings);
+        test.equal(p.read_page(file,at,1,["v"])?.rows,[strings[at]]);
+        let amount = 1+n%9999;
+        let coefficients = buf.concat(e.uint_be(amount,2)?,e.uint_be(65536-amount,2)?);
+        let decimal = hex"250a15001508";
+        let numbers = [for i in 0..3 {
+            let sign = if (flags>>i)&1 == 0 { "" } else { "-" };
+            "{\"v\":"+sign+int_text(amount)+"}"
+        }];
+        test.equal(encoded_values(file,7,8,bits,pq_dictionary(coefficients)?,v2,
+                                  width: 2,logical: decimal)?,numbers);
+        test.equal(p.read_page(file,at,1,["v"])?.rows,[numbers[at]]);
+        pq_reject_values(encoded_values(file,7,8,bits,b"",v2,width: 2,logical: decimal),
+                         "missing Parquet dictionary")?;
         ok(())
     })
 }

@@ -1397,6 +1397,14 @@ up to 32 bytes wide and dictionary indices. They compare delta-encoded
 lengths with the actual byte strings, reject a truncated suffix and check
 that a V2 page's row and null counts agree with the decoded values.
 
+The page checks also compare a single projected row with the same row
+from the complete page. They cover split byte streams, plain and delta
+lengths, UTF-8 dictionaries and signed decimal values. A Boolean page
+with three values must ignore its padding bits and reject an incorrect
+run length. Replay `0` in `test_parquet_dictionary_window` to read the
+last row from a long run. Expanding all 65,537 copies of its 4 KiB value
+would exceed the 256 MiB limit and must fail.
+
 Run `python3 tools/contracts.py stdlib.parquet_pages --stage 2 --seed 1090457 --cases 96 --sdk-coverage --timeout 1200`.
 Replay `0` in `test_parquet_julian_columns` for the last nanosecond
 before the Unix epoch and `1` for midnight. Clock tests reject a negative

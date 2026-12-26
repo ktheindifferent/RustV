@@ -1220,6 +1220,14 @@ return physical day, integer and fixed binary columns for the other
 fixtures. Check the RustV type and display string separately. Run
 `python3 tools/contracts.py stdlib.parquet_pages --stage 2 --seed 1090457 --cases 96 --sdk-coverage --timeout 1200`.
 
+Run `python3 tools/contracts.py stdlib.parquet_pages --stage 2 --sdk-coverage --cases 96 --seed 1377137 --timeout 2400`.
+For the split and dictionary cases, compare three-row V1 and V2 files
+with `pyarrow.parquet.ParquetFile(path).read().column("v").to_pylist()`.
+The independent check covered 112 files including signed INT64,
+fixed binary widths 1 through 8, plain and RLE Booleans, UTF-8 and
+decimal(4, 0). Keep the 65,537-row run on one four-KiB entry. Replay
+zero to check the last row and reject a request for the entire run.
+
 Run `python3 tools/contracts.py stdlib.parquet_pages stdlib.parquet_nested --stage 2 --sdk-coverage --cases 256 --seed 559061 --timeout 2400`.
 The four-row fixture in `tests/contracts/stdlib/parquet_nested.rv` uses
 PyArrow 26.0.1, uncompressed V2 pages and no statistics. Only `at` uses a
