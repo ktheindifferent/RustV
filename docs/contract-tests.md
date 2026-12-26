@@ -3097,6 +3097,15 @@ Replay `0`, `1` and `2` in `test_kernel_zstd_invalid_tables` to check
 zero runs that use all the remaining symbols or skip beyond the end.
 In both cases the distribution is missing states.
 
+Run `python3 tools/contracts.py kernel.zstandard --from-input 0 --cases 48`
+to move the start of a 1 KiB window through eight positions.
+`test_kernel_zstd_history` checks the decoded bytes after three successive
+matches, including copies that overlap their own output. Replay `0` and
+`1` for the initial repeated distances of four and eight bytes, or `3`
+for a reference exactly one window back. `test_kernel_zstd_match_limits`
+checks rejected distances, short and excess offset bits, missing
+literals and invalid counts. Each rejection must return error 5.
+
 The [Zstandard trials](../tests/contracts/kernel/zstandard.rv) decode
 a frame made by the `zstd` command and compare its content with an
 independent byte sequence. They also exercise the streaming and

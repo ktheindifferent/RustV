@@ -524,3 +524,121 @@ export fn test_kernel_zstd_invalid_tables(int n, native.View data, native.Buffer
     }
     0
 }
+
+// A block with no literals and a single match. Each sequence table
+// has one symbol. In the last field the high bit of the offset value
+// doubles as the bitstream end marker.
+fn _zs_match_block(native.Buffer packet, int at, int value, int length, bool last) -> int {
+    let mut code = 0;
+    while (2 << code) <= value { code += 1; }
+    native.copy(packet,at+3,hex"00015400",0,4);
+    native.put_u8(packet,at+7,code);
+    native.put_u8(packet,at+8,length-3);
+    let width = 1 + code/8;
+    for i in 0..width { native.put_u8(packet,at+9+i,(value >> (8*i)) & 255); }
+    let end = at+9+width;
+    _zs_sequence_header(packet,at,end,last);
+    end
+}
+
+// Fill a 1 KiB window, wrap its start and use three successive
+// matches. Compute the reference in a flat array, one byte at a time.
+// No ring indexing or block copies are shared with the decoder.
+export fn test_kernel_zstd_history(int n, native.View data, native.Buffer arena,
+    native.Buffer work, native.Buffer report) -> int {
+    let packet = native.region(arena,1040000,131084);
+    let tail = 1 + n/6%8;
+    let base = _draw(n,5) & 255;
+    for i in 0..(1024+tail) { native.put_u8(work,i,(base+i+47*(i/251)) & 255); }
+    native.copy(packet,0,hex"28b52ffd0000002000",0,9);
+    native.copy(packet,9,native.view(work),0,1024);
+    native.fill_u8(packet,1033,3,0);
+    native.put_u8(packet,1033,tail << 3);
+    native.copy(packet,1036,native.view(work),1024,tail);
+    let kind = n % 6;
+    let first = match kind {
+        0 { 4 } 1 { 8 } 2 { 2 } 3 { 1024 }
+        4 { 3 + _draw(n,0)%30 } _ { 33 + _draw(n,0)%992 }
+    };
+    let mut pos = 1036 + tail;
+    let mut total = 1024 + tail;
+    for block in 0..3 {
+        // With no literals, values 1 and 2 select the second and third
+        // distances. Value 3 decrements the previous distance, moving
+        // that previous value into the second slot for our final block.
+        let value = if block == 2 { 1 } else if block == 1 { 3 }
+                    else if kind < 2 { kind+1 } else { first+3 };
+        let distance = if block == 1 { first-1 } else { first };
+        let length = 3 + _draw(n,block+1)%32;
+        pos = _zs_match_block(packet,pos,value,length,block == 2);
+        for i in 0..length {
+            native.put_u8(work,total,native.u8(native.view(work),total-distance));
+            total += 1;
+        }
+    }
+    let frame = native.slice(native.view(packet),0,pos);
+    let plain = native.slice(native.view(work),0,total);
+    if _zs_decode(frame,arena,plain,true) != 0 || !_zs_guards(arena) {
+        return violation(report,b"wrapped history or reused distance changed bytes");
+    }
+    for i in 0..16 {
+        if native.u8(native.view(arena),901024+i) != 0xa5 {
+            return violation(report,b"history exceeded frame window");
+        }
+    }
+    0
+}
+
+// Keep a valid sequence header and check each failure against the
+// decoder's corrupt-block result. Earlier blocks may already be visible.
+export fn test_kernel_zstd_match_limits(int n, native.View data, native.Buffer arena,
+    native.Buffer work, native.Buffer report) -> int {
+    let packet = native.region(arena,1040000,131084);
+    let given = 1 + n % 32;
+    native.copy(packet,0,hex"28b52ffd0000",0,6);
+    native.fill_u8(packet,6,3,0);
+    let raw = given << 3;
+    native.put_u8(packet,6,raw & 255);
+    native.put_u8(packet,7,raw >> 8);
+    native.fill_u8(packet,9,given,_draw(n,4) & 255);
+    let at = 9+given;
+    for attempt in 0..10 {
+        let value = match attempt {
+            0 { given + 4 } // one byte before the start of the frame
+            1 { 1028 }      // one past the declared window
+            2 { 3 }         // decrementing the initial distance of one
+            _ { 4 }         // distance one is otherwise legal
+        };
+        let end = _zs_match_block(packet,at,value,3 + _draw(n,1)%32,true);
+        if attempt == 3 { native.put_u8(packet,at+6,1); } // missing literal
+        if attempt == 4 { native.put_u8(packet,at+7,3); } // insufficient offset bits
+        if attempt == 5 { native.put_u8(packet,at+7,1); } // unused trailing bit
+        if attempt == 6 { native.copy(packet,at+4,hex"ff0000",0,3); }
+        if attempt == 7 { native.copy(packet,at+4,hex"8000",0,2); }
+        if attempt == 8 { native.put_u8(packet,at+4,0); } // data after zero sequences
+        if attempt == 9 { native.put_u8(packet,at+5,0x55); } // reserved mode bit
+        let frame = native.slice(native.view(packet),0,end);
+        if _zs_decode(frame,arena,native.view(work),false) != 5 || !_zs_guards(arena) {
+            return violation(report,b"invalid match or sequence count");
+        }
+    }
+    // Two matches, no literals. State zero selects the first symbol
+    // in a 16/16 literal-length table. The bitstream needs five bits
+    // for that state, two per offset and one to advance the table.
+    native.copy(packet,at+3,hex"000294103f02000004",0,9);
+    _zs_sequence_header(packet,at,at+12,true);
+    native.fill_u8(work,0,given+6,_draw(n,4) & 255);
+    let expected = native.slice(native.view(work),0,given+6);
+    if _zs_decode(native.slice(native.view(packet),0,at+12),arena,expected,true) != 0 ||
+       !_zs_guards(arena) {
+        return violation(report,b"two distance-one matches");
+    }
+    // Leave just the initial state and the first offset.
+    native.put_u8(packet,at+10,0x80);
+    _zs_sequence_header(packet,at,at+11,true);
+    if _zs_decode(native.slice(native.view(packet),0,at+11),arena,expected,false) != 5 ||
+       !_zs_guards(arena) {
+        return violation(report,b"missing sequence state transition");
+    }
+    0
+}

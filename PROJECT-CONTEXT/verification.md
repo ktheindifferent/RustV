@@ -1265,6 +1265,16 @@ The expected bytes come from the final 1, 4 or 8 literals of the block.
 Keep these hand-built frames independent of the writer, which uses
 predefined tables. Run
 `python3 tools/contracts.py kernel.zstandard --stage 2 --cases 512 --seed 1067123 --sdk-coverage`.
+Run `python3 tools/contracts.py kernel.zstandard --stage 2 --from-input 0 --cases 48 --sdk-coverage --timeout 1200`.
+`test_kernel_zstd_history` fills a 1 KiB window, overwrites one to eight
+bytes and follows three zero-literal matches. For the single-symbol
+tables the offset value carries the end marker in its high bit.
+Compare with a flat byte array to keep the expected result independent
+of the circular history. Input 2 decrements distance two to one.
+For the two-match control, `00 04` encodes ten zero bits and an end
+marker. Replacing it with `80` leaves only the five initial state bits
+and two offset bits. The decoder must refuse the missing transition.
+
 In `test_kernel_zstd_invalid_tables` start zero-run inputs with `10 fe`.
 The low bit of the second byte still belongs to the first probability.
 Test both skipping beyond the alphabet and skipping exactly 35, 31 or
