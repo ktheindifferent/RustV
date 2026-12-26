@@ -772,6 +772,14 @@ impl Parser {
         super::spelling::unknown("value", name, names.map(String::as_str))
     }
 
+    #[cfg(rv_scanner)]
+    fn check_binding(&self, name: &str) -> Result<()> {
+        let constant = self.declarations.constants.contains_key(name)
+            || self.declarations.lengths.contains(name);
+        syntax::rv_binding_conflict(name.to_owned(), constant)
+    }
+
+    #[cfg(not(rv_scanner))]
     fn check_binding(&self, name: &str) -> Result<()> {
         if name == "defer" { return Err("defer is a reserved keyword".into()); }
         if self.declarations.constants.contains_key(name) || self.declarations.lengths.contains(name) {

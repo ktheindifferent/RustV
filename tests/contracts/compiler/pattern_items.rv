@@ -76,3 +76,50 @@ fn test_pattern_items_lists() -> result<unit> {
         ok(())
     })
 }
+
+
+fn test_pattern_capture() -> result<unit> {
+    trials(|n| {
+        let label = "part"+int_text(n);
+        test.equal(pattern_identifier([label],0),ok((1,label)));
+        test.equal(pattern_identifier(["@}"],0),
+            err((1,"expected an identifier before the end of the interpolation field")));
+        test.equal(pattern_identifier([],0),err((0,"unexpected end of file")));
+        test.equal(binding_conflict("defer",true),err("defer is a reserved keyword"));
+        test.equal(binding_conflict(label,true),err("binding "+label+" conflicts with a constant"));
+        binding_conflict(label,false)?;
+        let mut assigned = ("",0);
+        let got = pattern_capture(["x","as",label,"="],1,|at,name| {
+            assigned = (name,at);
+            ok(())
+        });
+        test.equal(assigned,(label,2));
+        test.equal(got,ok((3,some(label))));
+        test.equal(pattern_capture(["x"],1,|at,name| err(name)),ok((1,none::<text>())));
+        test.equal(pattern_capture(["as"],0,|at,name| err(name)),err((1,"unexpected end of file")));
+        for word in ["_","let","defer","as"] {
+            test.equal(pattern_capture(["as",word],0,|at,name| err(name)),
+                err((2,"expected a binding name after as, got "+word)));
+        }
+        let twice = ["as",label,"as","again"];
+        test.equal(pattern_capture(twice,0,|at,name| ok(())),
+            err((2,"a pattern can have only one as binding")));
+        test.equal(pattern_capture(twice,0,|at,name| err("duplicate binding "+name)),
+            err((2,"duplicate binding "+label)));
+        ok(())
+    })
+}
+
+fn test_pattern_wrapper() -> result<unit> {
+    trials(|n| {
+        let x = "x"+int_text(n);
+        for pair in [("some","Option::Some"),("ok","Result::Ok"),("err","Result::Err")] {
+            test.equal(pattern_wrapper([x,")","as",x],1,pair.0),ok((2,pair.1)));
+            test.equal(pattern_wrapper([x,",",")"],1,pair.0),ok((3,pair.1)));
+            test.equal(pattern_wrapper([x,",",x,")"],1,pair.0),err((2,"expected ), got ,")));
+            test.equal(pattern_wrapper([],0,pair.0),err((0,"unexpected end of file")));
+        }
+        test.equal(pattern_wrapper([")"],0,x),err((0,"unknown variant pattern "+x)));
+        ok(())
+    })
+}

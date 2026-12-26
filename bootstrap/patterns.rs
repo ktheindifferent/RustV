@@ -695,6 +695,44 @@ impl Parser {
         depth: usize,
     ) -> Result<Case> {
         let pattern = self.pattern_atom(token, names, depth)?;
+        self.pattern_capture(pattern, names)
+    }
+
+    // Keep the error location even when the last token belongs to the
+    // enclosing interpolation or the parser has already consumed EOF.
+    #[cfg(rv_scanner)]
+    fn pattern_result<T>(&mut self, result: std::result::Result<(u64, T), (u64, String)>) -> Result<T> {
+        match result {
+            Ok((next, value)) => {
+                self.words.pos = next as usize;
+                Ok(value)
+            }
+            Err((next, error)) => {
+                self.words.pos = next as usize;
+                Err(error)
+            }
+        }
+    }
+
+    #[cfg(rv_scanner)]
+    fn pattern_capture(&mut self, pattern: Case, names: &mut BTreeSet<String>) -> Result<Case> {
+        let result = syntax::rv_pattern_capture(
+            syntax::pattern_tokens(self.words.all.clone()),
+            self.words.pos as u64,
+            |at, name| {
+                self.check_binding(&name)?;
+                self.declarations.typing.graph.local(at as usize, 0);
+                bind(names, name).map(drop)
+            },
+        );
+        match self.pattern_result(result)? {
+            Some(name) => Ok(Case::Capture(name, Box::new(pattern))),
+            None => Ok(pattern),
+        }
+    }
+
+    #[cfg(not(rv_scanner))]
+    fn pattern_capture(&mut self, pattern: Case, names: &mut BTreeSet<String>) -> Result<Case> {
         if !self.at("as") { return Ok(pattern); }
         self.discard()?;
         let name = self.name()?;
@@ -740,11 +778,7 @@ impl Parser {
                 Ok(self.words.pos as u64)
             },
         );
-        let items = result.map_err(|(next, error)| {
-            self.words.pos = next as usize;
-            error
-        })?;
-        self.words.pos = items.p_next as usize;
+        let items = self.pattern_result(result.map(|items| (items.p_next, items)))?;
         Ok((cases, items))
     }
 
@@ -791,6 +825,15 @@ impl Parser {
             }
             v_Named => self.named_pattern(token, names, depth, pos),
             v_Empty => Ok(Case::Unit("Option::None".into())),
+            #[cfg(rv_scanner)]
+            v_Wrapped(word) => {
+                let item = self.pattern(names, depth + 1)?;
+                let result = syntax::rv_pattern_wrapper(
+                    syntax::pattern_tokens(self.words.all.clone()), self.words.pos as u64, word,
+                );
+                Ok(Case::Positional(self.pattern_result(result)?, vec![item]))
+            }
+            #[cfg(not(rv_scanner))]
             v_Wrapped(word) => {
                 let tag = match word.as_str() {
                     "ok" => "Result::Ok",

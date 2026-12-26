@@ -10,7 +10,12 @@ struct PatternItems(int next, bool grouped, int before, option<text> rest);
 fn pattern_middle(list<text> tokens, int pos) -> result<(int,text),(int,text)> {
     let word = type_token(tokens,pos);
     if word == "," || word == "]" { return ok((pos,"_")); }
-    if word == "@}" {
+    pattern_identifier(tokens,pos)
+}
+
+// Name errors in interpolations use the closing field as the cursor.
+fn pattern_identifier(list<text> tokens, int pos) -> result<(int,text),(int,text)> {
+    if type_token(tokens,pos) == "@}" {
         return err((pos+1,"expected an identifier before the end of the interpolation field"));
     }
     let name = type_name_at(tokens,pos);
@@ -58,4 +63,43 @@ fn pattern_items(list<text> tokens, int start, PatternLayout layout,
     }
     let next = pattern_close(tokens,pos,close)?;
     ok(PatternItems(next,grouped,before,rest))
+}
+
+
+// Bind the completed pattern before checking for a second capture. This
+// preserves the first error and the binding's source location in the editor.
+fn pattern_capture(list<text> tokens, int start, mut fn(int,text) -> result<unit> bind)
+    -> result<(int,option<text>),(int,text)> {
+    if type_token(tokens,start) != "as" { return ok((start,none::<text>())); }
+    let (next,name) = pattern_identifier(tokens,start+1)?;
+    if reserved_name(name) {
+        return err((next,"expected a binding name after as, got " + name));
+    }
+    if let err(message) = bind(next-1,name) { return err((next,message)); }
+    if type_token(tokens,next) == "as" {
+        return err((next,"a pattern can have only one as binding"));
+    }
+    ok((next,some(name)))
+}
+
+// The inner pattern has consumed exactly one argument. Permit a comma
+// only immediately before the closing parenthesis.
+fn pattern_wrapper(list<text> tokens, int pos, text word) -> result<(int,text),(int,text)> {
+    let tag = match word {
+        "ok" { "Result::Ok" }
+        "err" { "Result::Err" }
+        "some" { "Option::Some" }
+        _ { return err((pos,"unknown variant pattern " + word)); }
+    };
+    let comma = type_token(tokens,pos) == "," && type_token(tokens,pos+1) == ")";
+    let next = pattern_close(tokens,pos+int_from_flag(comma),")")?;
+    ok((next,tag))
+}
+
+// Keep the keyword diagnostic ahead of constant conflicts. Array lengths
+// and declared constants share the same namespace for binding purposes.
+fn binding_conflict(text name, bool constant) -> result<unit> {
+    if name == "defer" { return err("defer is a reserved keyword"); }
+    if constant { return err("binding " + name + " conflicts with a constant"); }
+    ok(())
 }
