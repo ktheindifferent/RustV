@@ -75,6 +75,31 @@ fn scientific(f64 value, int places) -> result<text> { t.scientific(value, place
                     probe, "-o", app], check=True, timeout=120)
     subprocess.run([app], check=True, timeout=90)
 
+    # A lowered read no longer references the text module. Keep types,
+    # transitive imports, fixed64 and consumer-facing exports available.
+    fixture = work / "borrow.rv"
+    for body, flags, keep in [
+        ("use std text as t; fn size(text s) -> int { t.byte_len(s) }", [], False),
+        ("use std text as t; fn size(text s) -> int { t.byte_len(s) }", ["--export-runtime"], True),
+        ("use std text as t; fn value(t.View v) -> t.View { v }", [], True),
+        ("use std text as t; fn parse(text s) -> option<int> { t.parse_u64(s) }", [], True),
+        ("use std math as m; fn label(f64 x) -> option<text> { m.fixed64(x,2) }", [], True),
+        ("use lantern; fn probe() {}", ["--export-runtime"], True),
+        ("use std encoding as e; fn label(bytes x) -> text { e.hex(x) }", [], True),
+    ]:
+        fixture.write_text(body + "\n", encoding="utf-8")
+        emitted = set()
+        for driver in STAGES:
+            subprocess.run([driver, "emit-sync", *flags, fixture, "-o", code], check=True, timeout=60)
+            emitted.add(code.read_bytes())
+        assert len(emitted) == 1, body
+        result = emitted.pop()
+        assert (b"pub mod text {" in result) == keep, body
+        if not keep:
+            assert b"String::as_str(&p_s).len()" in result
+        subprocess.run(["rustc", "--edition=2021", "--crate-type=lib", "--emit=metadata",
+                        code, "-o", work / "borrow.rmeta"], check=True, timeout=90)
+
     # A math-only owner must provide fixed64 to consumers. Ordinary
     # scalar programs should stay free of the decimal and Unicode code.
     owner = work / "owner.rs"

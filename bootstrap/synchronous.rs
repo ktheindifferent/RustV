@@ -578,11 +578,24 @@ pub(super) fn module(items: &str, libraries: &Libraries, executable: bool) -> Re
         imports.extend(core.standard);
         Some(code)
     } else { None };
-    // Exported runtimes must support consumers that use fixed64 even
-    // when the owner only calls scalar math. Keep standalone numeric
-    // programs free of the text module and its Unicode data.
-    if imports.contains("math") && (export || items.contains("rustv_modules::math::rv_fixed64")) {
-        imports.insert("text".to_owned());
+    // Check the emitted program and its Lantern helpers after read
+    // lowering. The transitive module walk can still add text.
+    let direct = imports.contains("text");
+    let math = imports.contains("math");
+    if direct || math {
+        let uses = |name: &str| items.contains(name)
+            || lantern.as_ref().is_some_and(|source| source.contains(name));
+        let references = || uses("rustv_modules::text::");
+        let formats = || uses("rustv_modules::math::rv_fixed64");
+        #[cfg(rv_scanner)]
+        let needed = super::scanner::rv_needs_text(export, direct, math, references, formats);
+        #[cfg(not(rv_scanner))]
+        let needed = (direct && (export || references())) || (math && (export || formats()));
+        if needed && !direct {
+            imports.insert("text".to_owned());
+        } else if !needed && direct {
+            imports.remove("text");
+        }
     }
     let mut embedded = compile_imports(&mut imports)?;
     let text = imports.contains("text");

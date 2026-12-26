@@ -528,7 +528,7 @@ with the native compiler.
 
 ## Libraries and targets
 
-`bootstrap/synchronous.rs` declares RustV sources and host aliases in `embedded_modules!`. Its `supports` predicate drives both import checking and the CLI. `compile_imports` expands actual imports from the embedded RustV sources, including Lantern helpers. Compile each module once even through a self-import, then emit in registry order to keep output deterministic. Native pack restrictions remain in `bootstrap/targets.rs` and compiled WebAssembly imports in `bootstrap/web.rs`.
+`bootstrap/synchronous.rs` declares RustV sources and host aliases in `embedded_modules!`. Its `supports` predicate drives both import checking and the CLI. `compiler/units.rv` checks direct text references and `math.fixed64` after read lowering. Keep the library for exported runtimes and let transitive imports restore it. Check type-only, borrowed, formatted and shared cases with `python3 tests/stages/decimal_text.py`. `compile_imports` expands actual imports from the embedded RustV sources, including Lantern helpers. Compile each module once even through a self-import, then emit in registry order to keep output deterministic. Native pack restrictions remain in `bootstrap/targets.rs` and compiled WebAssembly imports in `bootstrap/web.rs`.
 
 The [data profile](../docs/portable-sdk.md#precompile-data-libraries) uses
 `rustv_modules/portable-data` in the same locked Cargo invocation as the
