@@ -8,7 +8,7 @@ mod generated {
     use super::super::host;
     include!(concat!(env!("RUSTV_CORE_DIR"), "/bytes.rs"));
 }
-pub(super) use generated::rustv;
+pub(crate) use generated::rustv;
 
 pub type AsciiRun = rustv::rv_AsciiRun;
 

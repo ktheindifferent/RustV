@@ -29,3 +29,8 @@ pub(super) fn rv_segment_width(width: u64) -> u64 {
     assert!(width != 0, "byte segment width must be non-zero");
     width
 }
+
+pub(super) fn rv_fill_bytes(size: u64, read: impl Fn(u64) -> u64) -> Arc<[u8]> {
+    let count = usize::try_from(size).expect("byte buffer too large");
+    (0..count).map(|i| u8::try_from(read(i as u64)).expect("invalid byte")).collect()
+}

@@ -6,7 +6,7 @@ use rustv_std::prelude::TaskFuture;
 use std::sync::Arc;
 
 pub async fn rv_bytes(text: String) -> Arc<[u8]> {
-    Arc::from(text.into_bytes())
+    crate::bytes::rustv::rv_bytes(text)
 }
 pub async fn rv_text(bytes: Arc<[u8]>) -> Result<String, String> {
     String::from_utf8(bytes.to_vec()).map_err(|e| e.to_string())

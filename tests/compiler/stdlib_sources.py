@@ -37,7 +37,7 @@ def main():
     assert {"http.request", "http.query", "http.set_header", "http.send", "http.json_body",
             "http.read_json", "http.get", "http.get_retry", "http.get_retry_all", "http.link",
             "http.get_text", "http.get_public_bytes"} <= set(functions["http"]["rustv"])
-    assert {"encoding.base64", "encoding.hex", "encoding.sha1",
+    assert {"encoding.bytes", "encoding.base64", "encoding.hex", "encoding.sha1",
             "encoding.sha1_parts", "encoding.sha1_bucket", "encoding.sha256",
             "encoding.sha256_parts", "encoding.u64_le", "encoding.uint_le", "encoding.uint_be",
             "encoding.read_uint_le", "encoding.read_uint_be", "encoding.decode_utf16"} <= set(functions["encoding"]["rustv"])

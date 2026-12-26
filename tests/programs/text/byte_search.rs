@@ -9,6 +9,9 @@ include!(concat!(env!("RUSTV_CORE_DIR"), "/bytes.rs"));
 
 fn check_utf8(input: &[u8]) {
     let data: Arc<[u8]> = input.into();
+    if let Ok(text) = std::str::from_utf8(input) {
+        assert_eq!(&*rustv::rv_bytes(text.to_owned()), input);
+    }
     let valid = std::str::from_utf8(input).is_ok();
     let plain = valid && !input.iter().any(|b| matches!(b, 0..=8 | 14..=31 | 127));
     assert_eq!(rustv::rv_valid_utf8(data.clone()), valid, "{input:?}");

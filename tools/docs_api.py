@@ -358,6 +358,7 @@ def rustv_sources():
     yield "hash", ROOT / "core/hash/hash_files.rv"
     yield "encoding", ROOT / "core/hash/sha1_api.rv"
     yield "encoding", ROOT / "core/hash/sha256_api.rv"
+    yield "encoding", ROOT / "core/bytes/utf8_convert.rv"
     yield "crypto", ROOT / "core/auth.rv"
     yield "ids", ROOT / "core/ids/object_id.rv"
     yield "ids", ROOT / "core/cuid.rv"
