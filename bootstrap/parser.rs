@@ -197,6 +197,7 @@ struct Scope {
     // Present only in an arm consisting of one integer counter update.
     counter_guard: Option<Box<str>>,
     return_end: usize,
+    return_block: usize,
     output_hint: Option<std::rc::Rc<str>>,
     tail_type: super::inference::Id,
     receivers: HashMap<String, String>,
@@ -2840,8 +2841,10 @@ impl Parser {
                 // argument must retain a snapshot until the call begins.
                 // A projected field can leave on its receiver's final
                 // occurrence too. The transfer scan excludes method calls.
-                let last = start < scope.return_end
-                    && self.words.all[start + 1..scope.return_end].iter().all(|word| word != token);
+                let last = !scalar && start < scope.return_end && syntax::final_read(
+                    self.words.all.clone(), start, scope.return_end, scope.return_block,
+                    local.map_or(0, |entry| entry.declared),
+                );
                 if matches!(binding, Some(Binding::LocalList { finish }) if finish == start) {
                     format!("RvList::from_vec({place})")
                 } else if scalar || last || scope.transfer == Some(start)
@@ -3267,12 +3270,11 @@ impl Parser {
         if !scope.in_callback {
             let start = first + usize::from(explicit);
             let input = self.words.all.get(start..).unwrap_or_default();
-            if explicit || block == 0 {
-                scope.return_end = syntax::return_end(self.words.all.clone(), start, explicit, |name| {
-                    !scope.bindings.contains_key(name)
-                        && self.standard.contains(self.aliases.get(name).map_or(name, String::as_str))
-                });
-            }
+            scope.return_block = if explicit { 0 } else { block };
+            scope.return_end = syntax::return_end(self.words.all.clone(), start, explicit, |name| {
+                !scope.bindings.contains_key(name)
+                    && self.standard.contains(self.aliases.get(name).map_or(name, String::as_str))
+            });
             if !explicit && scope.return_end == 0 {
                 let write = matches!(input, [name, open, ..] if open == "(" && Mutation::named(name).is_some());
                 let binding = self.at("let") && input.get(1).is_some_and(|name| {
@@ -3288,6 +3290,7 @@ impl Parser {
         self.statement_inner(scope, code)?;
         scope.transfer = None;
         scope.return_end = 0;
+        scope.return_block = 0;
         if let Some(trace) = &mut self.trace {
             trace.record(first..self.words.pos, &code[offset..]);
         }
@@ -3522,7 +3525,7 @@ impl Parser {
                 }
                 use std::fmt::Write;
                 writeln!(code, "let {mutable}p_{local}{annotation} = {value};").unwrap();
-                if scope.bindings.define(local, binding, ty).is_some() {
+                if scope.bindings.define_at(local, binding, ty, token).is_some() {
                     return Err(format!("duplicate binding {}", self.words.all[token]));
                 }
             }

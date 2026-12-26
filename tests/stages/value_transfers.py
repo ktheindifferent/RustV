@@ -73,6 +73,19 @@ with TemporaryDirectory(prefix="RustV value transfer ") as folder:
             assert call in code, (mode, call)
     program(work, source, "import transfers ok\n")
 
+    source = ROOT / "tests/programs/language/branch_transfers.rv"
+    for mode in ("emit-sync", "emit-module"):
+        code, = set(emitted(driver, source, mode) for driver in STAGES)
+        # The guard borrows the payload until the selected arm owns it.
+        # Locals from an enclosing block still need their snapshots.
+        for fragment in ("rv_wrap(Clone::clone(&p_payload))", "Result::Ok(p_payload)",
+                         "rv_wrap(p_other)", "Result::Err(p_problem)",
+                         "rv_wrap(Clone::clone(&p_item))", ",p_item,)",
+                         "rv_wrap(p_local)", "rv_wrap(Clone::clone(&p_outer))",
+                         "rv_wrap(Clone::clone(&p_lasting))", "rv_wrap(Clone::clone(&p_message))"):
+            assert fragment in code, (mode, fragment)
+    program(work, source, "branch transfers ok\n")
+
     source = (Path(__file__).resolve().parents[1] / "programs/language/write_inputs.rv")
     for mode in ("emit-sync", "emit-module"):
         code, = set(emitted(driver, source, mode) for driver in STAGES)

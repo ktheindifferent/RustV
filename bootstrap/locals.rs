@@ -9,6 +9,8 @@ use std::{collections::HashMap, rc::Rc};
 pub(super) struct Local {
     pub binding: Option<Binding>,
     pub ty: Option<Id>,
+    // A position inside this binding's block, or zero for an outer input.
+    pub declared: usize,
 }
 
 #[derive(Clone)]
@@ -70,13 +72,24 @@ impl Locals {
     }
 
     pub fn define(&mut self, name: String, kind: Binding, ty: Id) -> Option<Binding> {
+        self.define_at(name, kind, ty, 0)
+    }
+
+    pub fn define_at(&mut self, name: String, kind: Binding, ty: Id, at: usize) -> Option<Binding> {
         let slot = self.slot(name);
         slot.ty = (ty != 0).then_some(ty);
+        slot.declared = at;
         slot.binding.replace(kind)
     }
 
     pub fn bind(&mut self, name: String, kind: Binding) -> Option<Binding> {
-        self.slot(name).binding.replace(kind)
+        let slot = self.slot(name);
+        slot.declared = 0;
+        slot.binding.replace(kind)
+    }
+
+    pub fn mark_local(&mut self, name: &str, at: usize) {
+        self.slot(name.to_owned()).declared = at;
     }
 
     pub fn infer(&mut self, name: &str, ty: Id) -> Id {

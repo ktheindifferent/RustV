@@ -1,0 +1,58 @@
+// SPDX-License-Identifier: GPL-3.0-only
+fn wrap(text word) -> text { "["+word+"]" }
+
+fn guarded(result<text> row) -> result<text> {
+    match row {
+        ok(payload) if wrap(payload) == "[abc]" { ok(payload) }
+        ok(other) { ok(wrap(other)) }
+        err(problem) { err(problem) }
+    }
+}
+
+fn repeated(option<text> input, text base) -> (text,text) {
+    match input {
+        some(item) { (wrap(item),item) }
+        none() { (base,base) }
+    }
+}
+
+fn branches(text outer, bool left) -> (text,text) {
+    let answer = if left {
+        let local = outer + "!";
+        wrap(local)
+    } else {
+        wrap(outer)
+    };
+    (outer,answer)
+}
+
+fn nested(text lasting, bool success) -> text {
+    let mut output = "";
+    for i in 0..3 {
+        let message = lasting + int_text(i);
+        let row = if success { wrap(message) } else { wrap(lasting) };
+        output = output + row + message;
+    }
+    output
+}
+
+fn run_twice(fn() -> text read) -> text { read() + read() }
+
+fn capture(text captured) -> text {
+    run_twice(|| if true { wrap(captured) } else { captured })
+}
+
+fn main() -> result<unit> {
+    if guarded(ok("abc"))? != "abc" || guarded(ok("def"))? != "[def]" ||
+       guarded(err("bad")) != err("bad") { return err("guard"); }
+    if repeated(some("seen"),"") != ("[seen]","seen") ||
+       repeated(none(),"same") != ("same","same") { return err("tuple"); }
+    if branches("x",true) != ("x","[x!]") || branches("x",false) != ("x","[x]") {
+        return err("branch");
+    }
+    if nested("a",true) != "[a0]a0[a1]a1[a2]a2" ||
+       nested("a",false) != "[a]a0[a]a1[a]a2" { return err("nested"); }
+    if capture("again") != "[again][again]" { return err("closure"); }
+    print("branch transfers ok");
+    ok(())
+}

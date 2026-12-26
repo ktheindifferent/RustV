@@ -998,6 +998,10 @@ impl Parser {
                 None
             };
             let mut body = String::new();
+            // Guards borrow their inputs. Only the selected arm owns them.
+            for name in &names {
+                inner.bindings.mark_local(name, self.words.pos + 1);
+            }
             let hit = self.arm_probe(pos, "match", arms.len());
             self.block_with_prefix(inner, &mut body, &hit, output)?;
             arms.push(Arm {

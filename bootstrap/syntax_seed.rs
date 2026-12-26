@@ -169,6 +169,13 @@ pub(super) fn final_input(words: Arc<Vec<String>>, first: usize, block: usize) -
     None
 }
 
+pub(super) fn final_read(
+    words: Arc<Vec<String>>, first: usize, end: usize, block: usize, declared: usize,
+) -> bool {
+    block <= declared && declared <= first && first < end && end <= words.len()
+        && !words[first + 1..end].contains(&words[first])
+}
+
 pub(super) fn return_end(
     words: Arc<Vec<String>>, start: usize, explicit: bool, imported: impl Fn(&str) -> bool,
 ) -> usize {

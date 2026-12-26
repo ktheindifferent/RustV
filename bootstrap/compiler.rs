@@ -2420,6 +2420,12 @@ mod scanner {
         (pos != 0).then_some(pos)
     }
 
+    pub fn final_read(
+        words: Arc<Vec<String>>, first: usize, end: usize, block: usize, declared: usize,
+    ) -> bool {
+        rv_final_read(RvList(words), first as u64, end as u64, block as u64, declared as u64)
+    }
+
     pub fn return_end(
         words: Arc<Vec<String>>, start: usize, explicit: bool, imported: impl Fn(&str) -> bool,
     ) -> usize {

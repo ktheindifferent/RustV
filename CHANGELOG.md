@@ -180,7 +180,7 @@
 
 ### Changed
 
-- An update such as `items = apply(items, Edit::Add(n))?;` can reuse the owned collection. A repeated read in the variant or a local `try` that can observe the previous value still keeps its snapshot.
+- An update such as `items = apply(items, Edit::Add(n))?;` can reuse the owned collection. A repeated read in the variant or a local `try` that can observe the previous value still keeps its snapshot. Returning a local from a nested block or passing a matched value out of its arm now avoids a copy on the last read.
 
 - The [library source index](core/README.md) groups implementation files and embedded tables by family. [SDK adapters](stdlib/README.md) group supporting files by subsystem and share record declarations in `stdlib/modules/types/`. Update direct file references such as `core/native_fault.rv` to `core/native/native_fault.rv`. Public RustV imports and module entry paths are unchanged.
 - The [test index](tests/README.md) groups Python drivers by suite, programs under `tests/programs/<topic>/` and Node checks under `tests/browser/`. Update scripts that run individual files, for example `python3 tests/stages/type_arguments.py` and `node tests/browser/type_arguments.cjs`. Make targets and application test discovery are unchanged.
