@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std qr;
+use std buffer;
 use std encoding;
 use std raster;
 use std text;
@@ -142,6 +143,40 @@ fn test_qr_layout_overflow() -> result<unit> {
         test.equal(qr.dark(code,n,size),none());
         test.equal(qr.dark(code,MAX_INT,n),none());
         test.expect(is_err(qr.encode(b"x","medium"+int_text(n))),"unknown correction level");
+        ok(())
+    })
+}
+
+// At level L, version 40 has room for 7089 digits or 2953 arbitrary
+// bytes. Check both modes at the last symbol size without rasterizing it.
+fn test_qr_capacity_and_reflection() -> result<unit> {
+    for (octet,count) in [(49,7089),(255,2953)] {
+        let full = qr.encode(buffer.fill(count,octet)?,"L")?;
+        test.equal(qr.version(full),40);
+        test.equal(qr.size(full),177);
+        test.expect(is_err(qr.encode(buffer.fill(count+1,octet)?,"L")), "too many symbols");
+    }
+    trials(|n| {
+        // Single-byte mode limits at version 1, from L through H.
+        let mode = n%4;
+        let length = [17,14,11,7][mode];
+        let level = ["L","M","Q","H"][mode];
+        let octet = 240 + draw(n,1)%16;
+        let data = buffer.fill(length,octet)?;
+        let full = qr.encode(data,level)?;
+        test.equal(qr.version(full),1);
+        test.equal(qr.version(qr.encode(buffer.fill(length+1,octet)?,level)?),2);
+        test.expect(is_err(qr.encode(buffer.fill(7090+n%32,49)?,level)), "global data cap");
+        let scale = 3 + draw(n,2)%3;
+        let positive = qr.image(full,4,scale,false)?;
+        let negative = qr.image(full,4,scale,true)?;
+        test.equal(image_pixel(negative,0,0),0xff);
+        for row in 0..21 {
+            let x = draw(n,row+3)%21;
+            let want = if qr.dark(full,x,row) == some(true) { 0xffffffff } else { 0xff };
+            test.equal(image_pixel(negative,(4+x)*scale,(4+row)*scale),want);
+        }
+        test.equal(qr.read_bytes(raster.flip(positive,n%2==1)?)?,[data]);
         ok(())
     })
 }

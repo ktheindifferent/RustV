@@ -348,7 +348,35 @@ fn test_layout_output_limits() -> result<unit> {
     test.equal(last.bounds, l.Rect(0, 1048575, 1, 1));
     test.equal(last.index, 1048575);
     test.equal(last.clipped, 0);
-    ok(())
+    trials(|n| {
+        let w = 2 + draw(n,0) % 127;
+        let h = 2 + draw(n,1) % 127;
+        let edge = l.Rect(MAX_INT-w, MAX_INT-h, w, h);
+        let bad = l.Rect(edge.x+1, edge.y, w, h);
+        let one = l.Size(1,1);
+        let corner = l.Rect(edge.x,edge.y,1,1);
+        test.equal(l.intersect(edge,bad),none());
+        test.equal(l.place(edge,one,l.Align::Start,l.Align::Start)?,corner);
+        test.expect(is_err(l.place(edge,l.Size(w+1,1),l.Align::Start,l.Align::Start)), "wide item");
+        test.equal(l.fit(edge,l.Size(1,MAX_INT))?,l.Rect(edge.x+w/2,edge.y,0,h));
+        test.equal(l.sizes(w,[],MAX_INT)?,[]);
+        test.expect(is_err(l.sizes(w,[track,track],w+1)), "gap exceeds width");
+        test.expect(is_err(l.sizes(w,[track;4097],0)), "excess tracks");
+        test.expect(is_err(l.columns(bad,[track],0)), "column overflow");
+        test.expect(is_err(l.rows(bad,[track],0)), "row overflow");
+        test.expect(is_err(l.grid(edge,[track;1025],side,0,0)), "excess cells");
+        test.expect(is_err(l.wrap(bad,[one],0,0)), "invalid container");
+        test.expect(is_err(l.wrap(edge,[l.Size(w+1,1)],0,0)), "line too wide");
+        test.expect(is_err(l.wrap(edge,[l.Size(1,h+1)],0,0)), "item too tall");
+        test.expect(is_err(l.wrap(edge,[l.Size(w,h),one],0,1)), "gap after last row");
+        test.equal(l.wrap(edge,[l.Size(w,h-1),one],0,0)?[1],l.Rect(edge.x,MAX_INT-1,1,1));
+        test.expect(is_err(l.scroll(h,n,0,0)), "zero stride");
+        test.expect(is_err(l.visible_rows(bad,1,1,0)), "bad viewport");
+        let excess = 1048576+w;
+        let tall = l.Rect(0,MAX_INT-excess,1,excess);
+        test.expect(is_err(l.visible_rows(tall,excess,1,n)), "excess rows");
+        ok(())
+    })
 }
 
 fn test_layout_aspect_limits() -> result<unit> {

@@ -47,3 +47,35 @@ fn test_geo_coordinates() -> result<unit> {
         ok(())
     })
 }
+
+fn test_geo_poles_and_limits() -> result<unit> {
+    trials(|n| {
+        let level = n%32;
+        let edge = 1 << level;
+        let longitude = math.real(1+draw(n,0)%100000)*360f64 + 180f64;
+        let north = geo.Point(90f64,longitude);
+        let south = geo.Point(-90f64,-longitude);
+        test.equal(geo.tile(north,level),some(geo.Tile(edge-1,0,level)));
+        test.equal(geo.tile(south,level),some(geo.Tile(0,edge-1,level)));
+        test.equal(geo.tile_bounds(geo.Tile(edge,0,level)),none());
+        test.equal(geo.tile_bounds(geo.Tile(0,edge,level)),none());
+        test.equal(geo.tile(north,32+level),none());
+        test.equal(geo.tile_bounds(geo.Tile(0,0,32+level)),none());
+        test.equal(geo.great_circle(north,geo.Point(90f64,0f64),1f64),some(0f64));
+        test.equal(geo.great_circle(north,south,1f64),some(math.pi64()));
+        test.equal(geo.great_circle(north,south,math.from_bits64(0x7fefffffffffffff)),none());
+        test.equal(geo.great_circle(north,south,-1f64),none());
+        let view = geo.View(geo.Point(0f64,0f64),20f64);
+        let extra = math.from_bits64(0x7ff0000000000000 | (n%256));
+        let bad = geo.Pixel(extra,1f64);
+        let center = geo.Pixel(1f64,1f64);
+        test.equal(geo.pan(view,bad,2,2),view);
+        test.equal(geo.zoom_at(view,center,extra,2,2),view);
+        test.equal(geo.zoom_at(view,center,0f64,2,2).span_lat,0.003f64);
+        test.equal(geo.zoom_at(view,center,10f64,2,2).span_lat,180f64);
+        test.equal(geo.project(view,south,n,0),geo.Pixel(0f64,0f64));
+        test.equal(geo.unproject(view,center,0,n),view.center);
+        test.equal(geo.bounds(view,n,0),geo.Bounds(0f64,0f64,0f64,0f64));
+        ok(())
+    })
+}

@@ -2292,6 +2292,30 @@ Replay `2` also checks the root mean square of 79 readings. Only one
 magnitude differs, by four binary64 steps. The result must stay within
 the observed magnitudes and at least as large as the absolute mean.
 
+## Review graphics and geometry together
+
+Use both input suites when checking pixels and model outputs. The
+same report can verify the layout, projection and selection operations
+used alongside them.
+
+```sh
+python3 tools/contracts.py stdlib.atlas stdlib.vision stdlib.layout \
+    stdlib.plot stdlib.strokes stdlib.tween stdlib.navigation stdlib.geo \
+    stdlib.qr stdlib.algorithms stdlib.atlas_inputs stdlib.vision_inputs \
+    --stage 2 --seed 1273137 --cases 256 --sdk-coverage --timeout 2400 \
+    --report build/contracts/graphics.json
+build/contracts/test-lab --verify-checks stdlib.atlas stdlib.vision \
+    stdlib.layout stdlib.plot stdlib.strokes stdlib.tween stdlib.navigation \
+    stdlib.geo stdlib.qr stdlib.algorithms build/contracts/graphics.json
+```
+
+The layout checks place rectangles against the largest integer
+coordinate and try moving one edge past it. The geography checks use
+both poles, invalid tile addresses and distances that overflow. In the
+selection tests each new maximum goes in the middle. This forces a run
+of uneven partitions before checking the selected rank and the original
+list.
+
 ## Check sprite atlases and vision inputs
 
 Run both groups with the same seed to compare a failing input across stages.
@@ -2325,6 +2349,11 @@ the individual modules of an encoded symbol. A perspective transform
 varies the module size across the page. Some inputs also rotate the
 page by a quarter turn. The reader must return the original bytes and
 find no symbols in a crop only 20 pixels wide or high.
+
+The capacity tests check 7,089 digits and 2,953 binary bytes at the
+lowest correction level, then one extra in each case. They also vary
+the last payload that fits version 1 at each correction level, inspect
+inverted pixels and decode reflected images.
 
 The layout checks derive the first overflowing margin and scale from
 the symbol width. They check the raster, SVG and terminal renderers

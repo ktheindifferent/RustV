@@ -475,6 +475,13 @@ Inspect the file bytes before decoding to distinguish errors that
 cancel each other on a round trip.
 
 Run `python3 tools/contracts.py stdlib.qr --stage 1 --cases 128 --seed 923670 --sdk-coverage --timeout 1200`.
+The [graphics and geometry run](../docs/contract-tests.md#review-graphics-and-geometry-together)
+covers all ten modules with a single report. In `test_algorithm_repeated_splits`
+put the next maximum at the pivot index and check that low ranks survive
+the selection fallback. In `test_atlas_rejects` use a one-pixel sheet
+with a 4,096 by 4,096 original frame. A second original pixel exceeds
+the extraction budget without requiring a large sheet.
+
 Keep the grid generator in `tests/contracts/stdlib/qr.rv` independent of
 `core/qr/qr_project.rv`. It maps pixel centers back to input modules
 with integer ratios. Vary both perspective coefficients and compare
