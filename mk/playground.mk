@@ -20,7 +20,7 @@ WEB_SDK_SOURCES += stdlib/modules/tracing.rs stdlib/modules/types/tracing_types.
 WEB_SDK_SOURCES += stdlib/modules/json/json_scan.rs stdlib/modules/json/json_model.rs build/json_scan.rs build/json.rs
 WEB_SDK_SOURCES += stdlib/modules/json/json_input.rs stdlib/modules/json/json_pages.rs \
     stdlib/modules/json/json_tree.rs stdlib/modules/json/json_typed.rs stdlib/modules/json/json_stream.rs \
-    stdlib/modules/json/json_events.rs
+    stdlib/modules/json/json_events.rs stdlib/modules/json/json_output.rs
 WEB_SDK_SOURCES += stdlib/modules/regex/regex_text.rs build/regex.rs build/regex_template.rs
 WEB_SDK_SOURCES += stdlib/modules/random/seeded.rs build/random.rs build/seeded.rs
 build/light_pass.rs: core/lantern/light_pass.rv build/rustv0 $(GENERATOR_RULES) mk/playground.mk

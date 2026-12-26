@@ -35,9 +35,32 @@ pub async fn rv_decode<T: serde::de::DeserializeOwned>(text: String) -> Result<T
 pub async fn rv_decode_bytes<T: serde::de::DeserializeOwned>(
     bytes: std::sync::Arc<[u8]>,
 ) -> Result<T, String> {
+    read_bytes(bytes)
+}
+
+fn read_bytes<T: serde::de::DeserializeOwned>(bytes: std::sync::Arc<[u8]>) -> Result<T, String> {
     let mut item = None;
     syntax::rv_decode_bytes(bytes, |src, at| typed(&mut item, src, at))?;
     Ok(item.expect("successful JSON read"))
+}
+
+// The desktop recorder and the browser's frame loop are synchronous.
+// Feed their typed records through the same RustV reader and writer as
+// ordinary SDK calls without running an executor inside a callback.
+#[doc(hidden)]
+pub fn read_message<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T, String> {
+    read_bytes(std::sync::Arc::from(bytes))
+}
+
+#[path = "json_output.rs"]
+mod output;
+
+#[doc(hidden)]
+pub fn write_message<T: serde::Serialize>(
+    target: &mut dyn std::io::Write,
+    value: &T,
+) -> Result<(), String> {
+    output::write(target, value)
 }
 
 pub async fn rv_pointer_text(parts: super::RvList<String>) -> String {

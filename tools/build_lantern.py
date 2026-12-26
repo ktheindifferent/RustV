@@ -318,7 +318,7 @@ def test_contacts(sdk, visual, work):
         raise RuntimeError("recording leaked a hardware identifier")
 
 
-def bind_engine(staging, visual, tokio, replay_libs):
+def bind_engine(staging, visual, tokio, serde):
     # Older compatible engines have no F6 variant in their key enum.
     input_api = engine_api("input")
     key_flags = ["--cfg", "lantern_key_f6"] if re.search(r"^\s*F6\s*=", input_api, re.M) else []
@@ -338,7 +338,7 @@ def bind_engine(staging, visual, tokio, replay_libs):
         "--extern", f"rustv_lantern={staging / 'librustv_lantern.rlib'}",
         "--extern", f"lantern_engine={visual / 'liblantern_engine.rlib'}",
         "--extern", f"tokio={tokio}",
-        *replay_libs,
+        "--extern", f"serde={serde}",
         "-L", staging, "-L", staging / "stdlib-deps", "-L", visual,
         ROOT / "native/lantern.rs",
     ]
@@ -359,9 +359,7 @@ def build(repository, test=False):
         rustv_sdl.include_sources(staging / "sources/rustv-sdl")
         base_version, tokio = snapshot_sdk(staging)
         matched = dict(line.split() for line in (staging / "packages/host-libraries.txt").read_text().splitlines())
-        replay_libs = [flag for name in ("serde", "serde_json")
-                       for flag in ("--extern", f"{name}={staging / 'stdlib-deps' / matched[name]}")]
-        binding = bind_engine(staging, visual, tokio, replay_libs)
+        binding = bind_engine(staging, visual, tokio, staging / "stdlib-deps" / matched["serde"])
         if test:
             probe = Path(directory) / "test-visual"
             subprocess.run([*binding, "--test", "-o", probe], check=True, cwd=ROOT)

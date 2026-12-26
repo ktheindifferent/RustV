@@ -205,10 +205,10 @@ impl<T: WebExit> WebExit for Result<T, String> {
 }
 
 pub fn start<T: WebExit>(main: impl Future<Output = T> + 'static, console: bool) -> usize {
-    let options = STATE.with_borrow(|b| serde_json::from_slice::<Options>(&b.bytes));
+    let options = STATE.with_borrow(|b| crate::json::read_message::<Options>(&b.bytes));
     let mut options = match options {
         Ok(value) => value,
-        Err(error) => return respond(Err(error.to_string())),
+        Err(error) => return respond(Err(error)),
     };
     if console {
         if options.record || options.replay.is_some() {
@@ -245,10 +245,10 @@ pub fn start<T: WebExit>(main: impl Future<Output = T> + 'static, console: bool)
 
 #[cfg(not(feature = "console-only"))]
 pub fn step() -> usize {
-    let input = STATE.with_borrow(|b| serde_json::from_slice::<Step>(&b.bytes));
+    let input = STATE.with_borrow(|b| crate::json::read_message::<Step>(&b.bytes));
     let input = match input {
         Ok(value) => value,
-        Err(error) => return respond(Err(error.to_string())),
+        Err(error) => return respond(Err(error)),
     };
     if let Err(error) = input.check() {
         return respond(Err(error));
@@ -329,7 +329,7 @@ fn respond(result: Result<Option<u8>, String>) -> usize {
             reply.game = None;
         }
         b.bytes.clear();
-        serde_json::to_writer(&mut b.bytes, &reply).expect("serializable frame");
+        crate::json::write_message(&mut b.bytes, &reply).expect("serializable frame");
         b.bytes.len()
     })
 }

@@ -2,6 +2,8 @@
 //! Portable Lantern input. Both the native game loop and the browser worker
 //! check this schema. A row specifies a complete input state for one or more
 //! ticks. One-shot input belongs to the first tick in the row.
+#[cfg(target_arch = "wasm32")]
+use crate as rustv_modules;
 use serde::{Deserialize, Serialize};
 
 pub const BYTE_LIMIT: usize = 2 * 1024 * 1024;
@@ -371,7 +373,7 @@ impl Tape {
             return Err("replay exceeds 2 MiB".into());
         }
         let tape: Tape =
-            serde_json::from_slice(source).map_err(|e| format!("invalid Lantern replay. {e}"))?;
+            rustv_modules::json::read_message(source).map_err(|e| format!("invalid Lantern replay. {e}"))?;
         if tape.version != 1 {
             return Err("expected Lantern replay version 1".into());
         }

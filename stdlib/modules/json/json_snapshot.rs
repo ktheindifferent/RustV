@@ -10,9 +10,6 @@ use std::{
 
 include!(concat!(env!("RUSTV_CORE_DIR"), "/json_snapshot.rs"));
 
-#[path = "json_output.rs"]
-mod output;
-
 struct Bounded<R> {
     source: R,
     left: u64,
@@ -152,7 +149,7 @@ pub fn rv_store_zstd<T: serde::Serialize + Send + 'static>(
 ) -> TaskFuture<Result<(), String>> {
     Box::pin(worker(move || {
         write_snapshot(&path, max_bytes, max_decoded, &mut |target| {
-            output::write(target, &value)
+            crate::json::write_message(target, &value)
         })
     }))
 }

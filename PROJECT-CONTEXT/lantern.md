@@ -244,3 +244,7 @@ a transposed board can have the expected number of cells.
 Run `build/lantern-local/rustv1 run tests/programs/lantern/tiles.rv` with a Lantern SDK.
 The manual and web checks exercise the same fixture. [Pocket Cove](../docs/api/lantern.md#paint-a-tile-map)
 uses a second sprite palette to conceal treasure without changing its ID.
+
+### Replay and browser messages
+
+The synchronous entry points in `stdlib/modules/json/json_typed.rs` call the RustV scanner and compact token writer used for typed JSON and snapshots. `native/replay_format.rs` reads the same version 1 tapes on desktop and WebAssembly. Keep the 2 MiB limit ahead of the input copy and validate tick counts, keys and contacts after parsing. `native/replay.rs` prepares each frame separately so the recording limit can never split a JSON record. `web/game.rs` uses the same path for worker messages, including console input and changed saves. Record derives still use Serde. Run `python3 tests/library/json_snapshots.py` to compare old and new readers and exercise malformed input.

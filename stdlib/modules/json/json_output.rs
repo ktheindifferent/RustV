@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Bridge the current record derives to RustV's compact token writer.
+//! Feed snapshots, replays and browser replies to RustV's compact token writer.
 //! No intermediate record tree or complete output string is built.
 use crate::json_scan::rustv::{self as rv, rv__PageAtom as Atom};
 use serde::{

@@ -178,7 +178,10 @@ async fn writers(file: PathBuf) {
     assert_eq!(text.get(), serde_json::to_string(&values).unwrap());
 }
 
+mod replay_json;
+
 fn main() {
+    replay_json::check();
     rustv_std::block_on(readers("record.zst".into()));
     rustv_std::block_on(writers("saved.zst".into()));
 }

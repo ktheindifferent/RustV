@@ -234,7 +234,8 @@ impl Stream {
                 }
                 let step = capture(event);
                 step.check()?;
-                let raw = serde_json::to_vec(&step).map_err(|e| e.to_string())?;
+                let mut raw = Vec::new();
+                rustv_modules::json::write_message(&mut raw, &step)?;
                 if bytes.len() + raw.len() + 5 > BYTE_LIMIT || event.p_frame >= TICK_LIMIT {
                     *full = true;
                     eprintln!("Lantern recording limit reached after {} frames. Saving the recorded portion.", event.p_frame);
