@@ -6,19 +6,35 @@ use super::super::{
     integers::Integer,
     ir::{Checked, Instruction, Op, Value},
 };
-use super::{infix_at, operator_level, FlowOp, Parser, Result, Scope, PREFIX};
+use super::{infix_at, FlowOp, Parser, Result, Scope, PREFIX};
 
 #[cfg(rv_scanner)]
 use super::super::scanner::{
     binary_expression as emit, reductions, rv_BinaryStep as Step, rv_binary_pair as pair,
-    rv_folded_literal as folded_literal, rv_literal_expression as literal_expression,
+    rv_binary_binding as binding, rv_folded_literal as folded_literal, rv_literal_expression as literal_expression,
 };
+
+#[cfg(not(rv_scanner))]
+fn binding(op: Op, minimum: u64) -> Option<(u64, bool, bool)> {
+    use Op::*;
+    let level = u64::from(super::operator_level(op));
+    if level == 0 || level < minimum {
+        return None;
+    }
+    Some((
+        level,
+        matches!(op, v_And | v_Or),
+        matches!(op, v_Add | v_Subtract | v_Multiply | v_Divide | v_Remainder),
+    ))
+}
 
 #[derive(Clone, Copy)]
 pub(super) struct Infix {
     site: usize,
     op: Op,
     level: u8,
+    conditional: bool,
+    located: bool,
     width: usize,
 }
 
@@ -144,22 +160,20 @@ fn literal_expression(width: u64, value: u64) -> String {
 
 impl Parser {
     fn arithmetic_site(&mut self, op: Infix) -> u64 {
-        use Op::*;
-        if matches!(op.op, v_Add | v_Subtract | v_Multiply | v_Divide | v_Remainder) {
+        if op.located {
             self.runtime_site(op.site).map_or(0, |n| n as u64 + 1)
         } else { 0 }
     }
 
     pub(super) fn infix(&self, minimum: u8) -> Option<Infix> {
         let (op, width) = infix_at(self.words.as_slice())?;
-        let level = operator_level(op);
-        if level < minimum {
-            return None;
-        }
+        let (level, conditional, located) = binding(op, minimum.into())?;
         Some(Infix {
             site: self.words.pos,
             op,
-            level,
+            level: level as u8,
+            conditional,
+            located,
             width,
         })
     }
@@ -204,7 +218,7 @@ impl Parser {
         let mut input = self.operand(scope, first, 0);
         let mut text = lhs;
         loop {
-            if !optional && matches!(op.op, Op::v_And | Op::v_Or) {
+            if !optional && op.conditional {
                 optional = true;
                 self.flow.push(FlowOp::v_Optional);
             }

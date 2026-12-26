@@ -116,7 +116,7 @@ pub(super) fn precedence(token: &str) -> u8 {
     }
 }
 
-#[cfg(rv_scanner)]
+#[cfg(all(rv_scanner, browser_frontend))]
 pub(super) fn operator_level(op: super::ir::Op) -> u8 {
     super::scanner::rv_binary_operator(op) as u8
 }
