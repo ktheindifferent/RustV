@@ -1,0 +1,34 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Bounds are inclusive offsets from the minimum value of the subject type.
+// The index retains disjoint, nonadjacent intervals. Store both endpoints
+// at the lower bound so a predecessor lookup can also identify its key.
+struct MatchRanges(map<int,(int,int)> spans, bool duplicate, bool complete);
+
+// map_get_before is strict. Use the final key directly at the top of the
+// word domain to avoid ever representing 2^64.
+fn range_predecessor(map<int,(int,int)> spans, int limit) -> option<(int,int)> {
+    if limit != 18446744073709551615 { return map_get_before(spans,limit+1); }
+    let key = map_last_key(spans)?;
+    map_get(spans,key)
+}
+
+// A guarded arm can be redundant but does not cover its interval. Merge
+// from right to left so each interval is removed at most once. The largest
+// neighbor of the original right endpoint is also the last one to join.
+fn range_observe(mut map<int,(int,int)> spans, int start, int end, int maximum, bool guarded) -> MatchRanges {
+    if let some(previous) = range_predecessor(spans,start) {
+        if previous.1 >= end { return MatchRanges(spans,true,false); }
+    }
+    if guarded { return MatchRanges(spans,false,false); }
+    let mut low = start;
+    let mut high = end;
+    let limit = if end == maximum { end } else { end+1 };
+    while let some(item) = range_predecessor(spans,limit) {
+        if item.1 < low && low-item.1 > 1 { break; }
+        map_take(spans,item.0);
+        if item.0 < low { low = item.0; }
+        if item.1 > high { high = item.1; }
+    }
+    put(spans,low,(low,high));
+    MatchRanges(spans,false,low==0 && high==maximum)
+}

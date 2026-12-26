@@ -220,6 +220,9 @@ struct Coverage {
     #[cfg(not(rv_scanner))]
     lists: Vec<lists::List>,
     // Disjoint, non-adjacent inclusive intervals, keyed by their lower bound.
+    #[cfg(rv_scanner)]
+    ranges: Option<syntax::RvMap<u64, (u64, u64)>>,
+    #[cfg(not(rv_scanner))]
     ranges: BTreeMap<i128, i128>,
     // Some / None or Ok / Err, with each payload checked independently.
     branches: [Option<Box<Self>>; 2],
@@ -295,6 +298,27 @@ impl VariantCoverage {
 const UNREACHABLE: &str = "duplicate or unreachable match arm";
 
 impl Coverage {
+    #[cfg(rv_scanner)]
+    fn range(&mut self, width: Width, start: i128, end: i128, guarded: bool) -> Result<()> {
+        // Shift the signed domains before narrowing. The widest unsigned
+        // domain maps to itself, including the limit for list lengths.
+        let (base, last) = width.bounds();
+        let result = syntax::rv_range_observe(
+            self.ranges.take().unwrap_or_else(syntax::RvMap::new),
+            (start - base) as u64,
+            (end - base) as u64,
+            (last - base) as u64,
+            guarded,
+        );
+        self.ranges = Some(result.p_spans);
+        if result.p_duplicate {
+            return Err(UNREACHABLE.into());
+        }
+        self.complete = result.p_complete;
+        Ok(())
+    }
+
+    #[cfg(not(rv_scanner))]
     fn range(&mut self, width: Width, mut start: i128, mut end: i128, guarded: bool) -> Result<()> {
         if let Some((&lo, &hi)) = self.ranges.range(..=start).next_back() {
             if hi >= end {

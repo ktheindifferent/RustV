@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_range_edges() -> result<unit> {
+    trials(|n| {
+        let last = 18446744073709551615;
+        let mut spans = map<int,(int,int)>();
+        test.expect(is_none(range_predecessor(spans,last)),"empty predecessor");
+        let right = range_observe(spans,last,last,last,false);
+        test.equal(range_predecessor(right.spans,last),some((last,last)));
+        test.expect(is_none(range_predecessor(right.spans,last-1)),"no earlier key");
+        test.expect(range_observe(right.spans,last,last,last,true).duplicate,"guarded late point");
+        let split = n%65536;
+        let left = range_observe(right.spans,0,split,last,false);
+        let trial = range_observe(left.spans,split+1,last-1,last,true);
+        test.expect(!trial.complete && !trial.duplicate,"a guard leaves a hole");
+        test.equal(trial.spans,left.spans);
+        let joined = range_observe(trial.spans,split+1,last-1,last,false);
+        test.expect(joined.complete && !joined.duplicate,"adjacent fragments cover a word");
+        test.equal(map_len(joined.spans),1);
+        test.equal(range_predecessor(joined.spans,n),some((0,last)));
+        let again = range_observe(joined.spans,n,n,last,false);
+        test.expect(again.duplicate,"middle of an existing range");
+        test.equal(again.spans,joined.spans);
+        ok(())
+    })
+}
+
+fn test_range_sets() -> result<unit> {
+    trials(|n| {
+        let mut spans = map<int,(int,int)>();
+        let mut seen = 0;
+        let mut source = n;
+        for step in 0..16 {
+            let first = source%16;
+            let width = (source/16)%5;
+            let end = if first+width > 15 { 15 } else { first+width };
+            let guarded = step%4 == 2;
+            source = (source/16) ^ ((step+1)*1789);
+            let mask = ((1 << (end-first+1))-1) << first;
+            let covered = (seen & mask)==mask;
+            let result = range_observe(spans,first,end,15,guarded);
+            test.equal(result.duplicate,covered);
+            if !guarded { seen = seen | mask; }
+            test.equal(result.complete,!guarded && !covered && seen==65535);
+            spans = result.spans;
+            let mut observed = 0;
+            let mut next = 0;
+            for key in map_keys(spans) {
+                let some(interval) = map_get(spans,key) else { return err("missing range"); };
+                test.equal(interval.0,key);
+                test.expect(key >= next && key<=interval.1 && interval.1<=15,"ordered, disjoint, nonadjacent");
+                for bit in key..interval.1+1 { observed = observed | (1 << bit); }
+                next = interval.1+2;
+            }
+            test.equal(observed,seen);
+        }
+        ok(())
+    })
+}
