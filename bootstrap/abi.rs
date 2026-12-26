@@ -334,13 +334,13 @@ impl Interface {
         // Shared expression lowering spells range and result paths as std.
         code.push_str("use core as std;\nuse core::convert::{TryFrom as _, TryInto as _};\n");
         let math = scalar_prelude(&mut code, items);
-        code.push_str("\npub mod rustv_modules { pub mod native {\n");
+        code.push_str("\npub mod rustv_modules { pub mod native {\nuse core as std;\n");
         code.push_str("use core::convert::TryFrom as _;\n");
         code.push_str(include_str!("abi_slices.rs"));
         code.push_str(include_str!("abi_bytes.rs"));
         code.push_str(include_str!("abi_arrays.rs"));
         if items.contains("rustv_modules::native::") {
-            code.push_str(&super::synchronous::native_algorithms(true)?);
+            code.push_str(&super::synchronous::native_algorithms(true, items)?);
         }
         code.push_str("\n} pub mod math {\n");
         code.push_str(&SCALAR_MATH.replace("async fn ", "fn "));
@@ -401,11 +401,11 @@ impl Interface {
             "\n#[forbid(unsafe_code)]\nmod rustv {\nuse core as std;\n",
         );
         let math = scalar_prelude(&mut code, items);
-        code.push_str("\nmod rustv_modules { pub mod native { pub use crate::memory::*;\n");
+        code.push_str("\nmod rustv_modules { pub mod native { pub use crate::memory::*;\nuse core as std;\n");
         code.push_str(include_str!("abi_bytes.rs"));
         code.push_str(include_str!("abi_arrays.rs"));
         if items.contains("rustv_modules::native::") {
-            code.push_str(&super::synchronous::native_algorithms(false)?);
+            code.push_str(&super::synchronous::native_algorithms(false, items)?);
         }
         code.push_str("\n} pub mod math {\n");
         code.push_str(&SCALAR_MATH.replace("async fn ", "fn "));

@@ -1,0 +1,59 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// PNG still images for callers that own their memory. The same pure
+// scanline and compression code also backs std raster.
+use native;
+
+copy struct Png(int width, int height, int depth, int color, bool interlaced,
+                bool transparency, int pixels, int scratch);
+copy struct PngSpace(int output, int scratch);
+
+// Require three disjoint windows, including when a RustV program derives
+// several regions from a single host buffer.
+fn _png_separate(native.View source, native.Buffer output, native.Buffer work) -> bool {
+    let out = native.view(output);
+    let scratch = native.view(work);
+    !native.overlaps(source, out) && !native.overlaps(source, scratch) &&
+        !native.overlaps(out, scratch)
+}
+
+// Check framing, CRCs and the palette before exposing any sizes. There
+// may be one IDAT per byte. Only retain the total size and first offset.
+fn png_layout(native.View data) -> option<Png> {
+    if native.length(data) > 2147483647 { return none(); }
+    let ok(info) = _png_info(data, 134217728, false) else { return none(); };
+    let alpha = info.kind == 4 || info.kind == 6 || info.alpha != 0;
+    some(Png(info.w, info.h, info.depth, info.kind, info.interlaced,
+             alpha, info.w * info.h * 4, _png_scratch(data, info)))
+}
+
+// Decode to tightly packed straight RGBA8. Select high-byte truncation
+// for 16-bit textures, or nearest rounding for std raster parity. Check
+// the source again so callers cannot reuse stale dimensions. A damaged
+// zlib stream or pixel can leave partial data. Only publish on success.
+fn png_decode(native.View data, bool high_byte, native.Buffer pixels, native.Buffer work) -> bool {
+    if native.length(data) > 2147483647 || !_png_separate(data, pixels, work) { return false; }
+    let ok(info) = _png_info(data, 134217728, high_byte) else { return false; };
+    if native.capacity(pixels) != info.w * info.h * 4 ||
+       native.capacity(work) < _png_scratch(data, info) { return false; }
+    let ok(used) = _png_unpack(data, info, pixels, work) else { return false; };
+    used == _png_bytes(info)
+}
+
+// Return the maximum file size and workspace for a non-interlaced 8-bit image.
+// Channels select gray, gray/alpha, RGB or RGBA in that order.
+fn png_space(int width, int height, int channels) -> option<PngSpace> {
+    if channels < 1 || channels > 4 || !_png_dimensions(width, height) { return none(); }
+    some(PngSpace(_png_bound(width, height, channels), _png_pack_scratch(width, height, channels)))
+}
+
+// Reject mismatched pixel counts, aliases and undersized windows before
+// writing. The returned byte count excludes any unused output capacity.
+fn png_encode(native.View pixels, int width, int height, int channels,
+              native.Buffer output, native.Buffer work) -> option<int> {
+    let space = png_space(width, height, channels)?;
+    if native.length(pixels) != width * height * channels || native.capacity(output) < space.output ||
+       native.capacity(work) < space.scratch || !_png_separate(pixels, output, work) { return none(); }
+    let size = _png_pack(pixels, width, height, channels, output, work);
+    if size == 0 { return none(); }
+    some(size)
+}

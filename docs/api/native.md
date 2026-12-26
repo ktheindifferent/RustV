@@ -126,7 +126,7 @@ Write a scalar and return the number of bytes written. An invalid scalar or insu
 
 ## Copy a bounded window
 
-Pass a source with at least eight bytes and a destination with room for four. Copy the second group of four bytes into the start of the destination. An invalid window is empty, so check the lengths before using it.
+Pass a source with at least eight bytes and a destination with room for four. This example refuses shared bytes before copying the second group of four bytes into the start of the destination. An invalid window is empty, so check the lengths before using it.
 
 ```rustv
 use native;
@@ -135,6 +135,7 @@ export fn copy_field(native.View input, native.Buffer output) -> bool {
     let field = native.slice(input, 4, 4);
     let start = native.region(output, 0, 4);
     if native.length(field) != 4 || native.capacity(start) != 4 { return false; }
+    if native.overlaps(field, native.view(start)) { return false; }
     return native.copy(start, 0, field, 0, 4);
 }
 ```
@@ -154,6 +155,10 @@ Return the readable byte count of a view. A null pointer or advertised size abov
 ### `native.capacity`
 
 Return the writable byte count of a buffer. Null pointers and lengths beyond the signed pointer range give zero.
+
+### `native.overlaps`
+
+Return `true` when two views share at least one byte. Empty views and adjacent byte ranges never overlap. Convert writable buffers with `native.view` before comparing. This tests storage, independently of the contents.
 
 ### `native.copy`
 
@@ -819,6 +824,67 @@ Draw a single line of printable ASCII in transparent six-by-nine cells using [th
 ### `native.canvas_number`
 
 Draw an unsigned number in base 2 through 36, using uppercase digits. Width gives the minimum number of cells from 0 through 64. Leading zeroes pad a shorter number. A longer number must fit in full.
+
+## Load and save PNG images without a heap
+
+A boot screen, game or tool can read a still image from a byte window. Ask for the layout first, apply a local memory budget and supply your own pixel and scratch windows. A single allocation can contain all the windows if they are disjoint. For an application with the full SDK, [raster.decode](raster.md#round-trip-a-tiny-png) allocates the image for you.
+
+This example accepts images up to 512 by 512, caps scratch storage at 4 MiB and leaves unused space in the caller's buffers available for other assets. Only display the new pixels after success.
+
+```rustv
+use native;
+
+export fn load_icon(native.View file, native.Buffer rgba, native.Buffer scratch) -> bool {
+    let some(info) = native.png_layout(file) else { return false; };
+    if info.width > 512 || info.height > 512 || info.scratch > 4194304 { return false; }
+    let pixels = native.region(rgba, 0, info.pixels);
+    let work = native.region(scratch, 0, info.scratch);
+    native.png_decode(file, false, pixels, work)
+}
+
+// Accept a plain 32 by 32 RGBA8 sprite for a fixed tile slot.
+export fn tile_format(native.View file) -> bool {
+    let some(info) = native.png_layout(file) else { return false; };
+    let tile = native.Png(32,32,8,6,false,true,4096,info.scratch);
+    info == tile
+}
+
+export fn capture(native.View rgba, int width, int height,
+                  native.Buffer file, native.Buffer scratch) -> int {
+    let some(space) = native.png_space(width, height, 4) else { return 0; };
+    let available = native.PngSpace(native.capacity(file),native.capacity(scratch));
+    if available.output < space.output || available.scratch < space.scratch {
+        return 0;
+    }
+    let some(count) = native.png_encode(rgba, width, height, 4, file, scratch)
+        else { return 0; };
+    count
+}
+```
+
+### `native.Png`
+
+Describe a layout to compare with a scanned file. Supply width, height, sample depth, color type, interlace flag, transparency flag, RGBA byte count and workspace byte count in order. Construction trusts these fields and does not validate a file. The decoder always scans the original bytes.
+
+### `native.PngSpace`
+
+Group two byte counts for a file and workspace budget. Check both counts against `native.png_space` before allocating.
+
+### `native.png_layout`
+
+Read the signature, header, chunk order, palette bounds and CRCs through the image end. Return a [Png](../api-types.md#nativepng) description or `none()`. Use positive dimensions and at most 67,108,864 pixels in total. Long strips can span more than 65,535 pixels on one axis. Applications can impose a smaller per-edge limit. Files over 2,147,483,647 bytes are refused. This scan does not decompress the stream or check individual pixels.
+
+### `native.png_decode`
+
+Decode one image to exactly `info.pixels` bytes of straight RGBA8, row by row from the top. Reserve at least `info.scratch` bytes for the decoder. Choose `true` to keep the high byte of each 16-bit channel for a texture or `false` to round to the nearest 8-bit value as in `raster.decode`. Palette, grayscale, truecolor, transparency and Adam7 images share the same checks. The decoder rechecks the input and rejects overlaps before writing. A malformed compressed stream, row filter or palette index can leave partial output. Discard it when the call returns `false`.
+
+### `native.png_space`
+
+Return the [output and workspace sizes](../api-types.md#nativepngspace) for 8-bit samples. Specify 1 channel for grayscale, 2 for grayscale with alpha, 3 for RGB or 4 for RGBA. Invalid dimensions or channel counts give `none()`. The output size includes space for the entire file even when compression does not save any bytes.
+
+### `native.png_encode`
+
+Write a non-interlaced PNG from exactly `width * height * channels` interleaved bytes. Use straight alpha for two or four channels. Source, output and scratch must be disjoint. Reserve the capacities given by `native.png_space`. Keep only the returned prefix of the output. Ignore the output if the result is `none()`.
 
 ## Draw sprites from an atlas
 

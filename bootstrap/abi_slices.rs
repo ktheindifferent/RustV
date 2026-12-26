@@ -141,6 +141,14 @@ pub fn rv_length(v: View<'_>) -> u64 {
         View::Cells(s) => s.len() as u64,
     }
 }
+// Read-only slices and regions borrowed from a writable buffer share
+// the same byte coordinates. Comparing addresses needs no dereference.
+fn byte_start(view: View<'_>) -> u64 {
+    match view {
+        View::Read(bytes) => bytes.as_ptr().addr() as u64,
+        View::Cells(bytes) => bytes.as_ptr().addr() as u64,
+    }
+}
 pub fn rv_capacity(b: Buffer<'_>) -> u64 {
     b.0.len() as u64
 }

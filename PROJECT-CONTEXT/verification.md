@@ -456,7 +456,7 @@ Run `python3 tools/contracts.py stdlib.quantized stdlib.tensor_quantized stdlib.
 The quantized trials cover row selection, code padding, projection order,
 archive ranges and cache limits. The PNG writer always emits 8-bit RGBA.
 Build the indexed, interlaced and 16-bit inputs independently to reach
-`_channel`, `_octet` and `_png_pixel` in `core/raster/raster_png.rv`.
+`_channel`, `_octet` and `_png_pixel` in `core/raster/raster_png_blocks.rv`.
 Keep dimensions fixed during QOI payload mutation so the oracle can
 require exactly four output bytes for each declared pixel.
 

@@ -6,6 +6,7 @@ Use `use native;` for the host buffer operations in the public guide. The freest
 
 | Task | Start with |
 | --- | --- |
+| Compare window storage | `native.overlaps` |
 | Compare binary markers | `native.equal`, `native.equal_ascii_case` |
 | Iterate UTF-8 in a borrowed byte window | `native.utf8_width`, `native.utf8_codepoint`, `native.utf8_previous` |
 | Convert editor positions | `native.utf8_to_utf16_index`, `native.utf16_to_utf8_index` |
@@ -27,6 +28,7 @@ Use `use native;` for the host buffer operations in the public guide. The freest
 | Allocate physical frames | `native.frame_bytes`, `native.frame_init`, `native.frame_from_boot` |
 | Draw on a linear framebuffer | `native.surface`, `native.boot_surface`, `native.surface_read` |
 | Draw a scaled panel | `native.canvas_at`, `native.canvas_fit`, `native.canvas_region` |
+| Load and save PNG images without a heap | `native.png_layout`, `native.png_decode`, `native.png_space`, `native.png_encode` |
 | Draw sprites from an atlas | `native.atlas_storage`, `native.atlas_open`, `native.atlas_frame` |
 | Sample and export RGBA pixels | `native.sprite`, `native.sprite_rgba`, `native.atlas_grid_size` |
 | Write to a framebuffer console | `native.console`, `native.console_colors`, `native.console_clear` |

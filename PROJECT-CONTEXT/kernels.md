@@ -164,6 +164,12 @@ The tests compare triangle coverage with an independent area calculation,
 exercise reversed endpoints, guard row padding and compare glyph output
 to the console. See the [panel example](../docs/api/native.md#draw-a-scaled-panel).
 
+## PNG images in caller-owned memory
+
+`core/native/native_png.rv` wraps the shared `core/raster/raster_png_blocks.rv` parser, pass decoder and writer. `bootstrap/synchronous.rs` adds these and DEFLATE only when a translated native call or type needs them. Keep both `build-lib` and `emit-sync --slices` usable without a heap. Only the adapters implement pointer range comparison. RustV can compare windows but cannot obtain addresses.
+
+Preserve the two 16-bit conversion modes. The full raster reader rounds samples. Texture imports can discard the low byte after comparing the original value with tRNS. `png_layout` verifies framing through IEND. Validate dimensions and apply caller budgets before allocating. Publish pixels only if `png_decode` succeeds. Run `python3 tools/contracts.py kernel.png stdlib.raster_png --stage 2 --cases 900` and `python3 tests/stages/raster_filters.py`.
+
 ## Freestanding sprites
 
 `core/native/native_atlas.rv` reads RVAT v1, the same [format](../docs/api/atlas.md#save-and-load-a-sheet)

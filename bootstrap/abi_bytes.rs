@@ -27,6 +27,18 @@ pub fn rv_equal(left: View, right: View) -> bool {
     same_bytes::<false>(left, right)
 }
 
+// A one-past-the-end address can wrap. Compare the distance between
+// starts against the length of the earlier window instead.
+#[inline]
+pub fn rv_overlaps(left: View, right: View) -> bool {
+    let (n, m) = (rv_length(left), rv_length(right));
+    if n == 0 || m == 0 {
+        return false;
+    }
+    let (a, b) = (byte_start(left), byte_start(right));
+    if a <= b { b - a < n } else { a - b < m }
+}
+
 // A view can contain arbitrary bytes, including writable cells. Read at most
 // four bytes and validate the scalar without creating an aliased &str.
 #[inline]

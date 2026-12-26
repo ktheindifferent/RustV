@@ -1,0 +1,178 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use native;
+
+// Relate random RGBA bytes to a complete encoded file. Share one outer
+// buffer between several adjacent windows to check the disjoint case.
+export fn test_kernel_png_roundtrip(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let w = 1 + n % 13;
+    let h = 1 + (n / 13) % 8;
+    let bytes = w * h * 4;
+    let raw = native.region(work, 0, bytes);
+    let src = native.view(raw);
+    for i in 0..w*h {
+        let pixel = match n%3 {
+            0 { _draw(n,i)&0xffffffff }
+            1 { _draw(n,0)&0xffffffff }
+            _ { i*0x01020304 }
+        };
+        if !native.put_uint(raw,4*i,pixel,4,false) {
+            return violation(report,b"sample generation");
+        }
+    }
+    let some(bound) = native.png_space(w,h,4)
+        else { return violation(report,b"valid dimensions"); };
+    let file = native.region(work, bytes, bound.output);
+    let dst = native.region(work, bytes + bound.output, bytes);
+    let scratch = native.region(out, 0, bound.scratch);
+    if bound.output < 63 || bound.scratch == 0 ||
+        native.png_encode(src,w,h,4,native.region(file,0,bound.output-1),scratch) != none() ||
+        native.png_encode(src,w,h,4,file,native.region(out,0,bound.scratch-1)) != none() ||
+        native.png_encode(native.slice(src,0,bytes-1),w,h,4,file,scratch) != none() ||
+        !guard(work,bytes) || !guard(out,0) {
+        return violation(report,b"encode preflight");
+    }
+    let some(size) = native.png_encode(src,w,h,4,file,scratch)
+        else { return violation(report,b"encode"); };
+    if size > bound.output || !guard(work,bytes+bound.output) || !guard(out,bound.scratch) {
+        return violation(report,b"write limits");
+    }
+    let png = native.slice(native.view(file),0,size);
+    let some(info) = native.png_layout(png) else { return violation(report,b"header"); };
+    if info.width != w || info.height != h || info.depth != 8 || info.color != 6 ||
+        info.interlaced || !info.transparency || info.pixels != bytes ||
+        info.scratch < bound.scratch || info.scratch >= native.capacity(out) {
+        return violation(report,b"layout");
+    }
+    if native.png_decode(png,false,dst,native.region(out,0,info.scratch-1)) ||
+        native.png_decode(png,false,native.region(dst,0,bytes-1),out) ||
+        native.png_decode(png,false,native.region(work,bytes+bound.output,bytes+1),out) ||
+        !guard(work,bytes+bound.output) || !guard(out,bound.scratch) {
+        return violation(report,b"decode preflight");
+    }
+    if !native.png_decode(png,n%2==1,dst,native.region(out,0,info.scratch)) ||
+        !native.equal(src,native.view(dst)) || !guard(work,2*bytes+bound.output) ||
+        !guard(out,info.scratch) { return violation(report,b"RGBA round trip"); }
+    0
+}
+
+// Independent zlib streams for a 16-bit pixel, split around an empty
+// IDAT. The second stream has a valid checksum and a forbidden filter.
+export fn test_kernel_png_stream(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let sample = hex"89504e470d0a1a0a0000000d49484452000000010000000110060000004f8518ca0000000249444154789c62a4912b000000004944415435af061e0000000f494441546360f82fc4f08fc1e13f000ce5034fbddebada0000000049454e44ae426082";
+    let invalid = hex"89504e470d0a1a0a0000000d49484452000000010000000110060000004f8518ca0000000249444154789c62a4912b000000004944415435af061e0000000f494441546365f82fc4f08fc1e13f000d120354bb2f1f6b0000000049454e44ae426082";
+    let some(info) = native.png_layout(sample) else { return violation(report,b"split IDAT"); };
+    let dst = native.region(work,0,4);
+    let scratch = native.region(out,0,info.scratch);
+    if info.depth != 16 || info.pixels != 4 || info.scratch != 9+4416+17 ||
+        native.png_layout(invalid) != some(info) ||
+        native.png_decode(invalid,false,dst,scratch) ||
+        !native.png_decode(sample,false,dst,scratch) || !native.equal(native.view(dst),hex"0112fd41") ||
+        !native.png_decode(sample,true,dst,scratch) || !native.equal(native.view(dst),hex"0012fe40") ||
+        !guard(out,info.scratch) || !guard(work,4) {
+        return violation(report,b"filter or 16-bit normalization");
+    }
+    let size = native.length(sample);
+    let pos = n%size;
+    let corrupt = native.region(work,16,size);
+    native.copy(corrupt,0,sample,0,size);
+    let cut = native.slice(sample,0,pos);
+    if native.png_layout(cut) != none() || native.png_decode(cut,false,dst,out) {
+        return violation(report,b"truncated file");
+    }
+    for bit in 0..8 {
+        native.put_u8(corrupt,pos,native.u8(sample,pos)^(1<<bit));
+        if native.png_layout(native.view(corrupt)) != none() ||
+            native.png_decode(native.view(corrupt),true,dst,out) ||
+            !native.equal(native.view(dst),hex"0012fe40") || !guard(work,16+size) {
+            return violation(report,b"damaged file");
+        }
+    }
+    0
+}
+
+// Compare the native interval predicate with an index-based oracle.
+// Include zero lengths and adjacent ranges. Never disclose addresses.
+export fn test_kernel_png_aliases(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let x = n%64;
+    let y = (n/71)%64;
+    let a = _draw(n,0)%65;
+    let b = _draw(n,1)%65;
+    let first = native.slice(native.view(out),x,a);
+    let second = native.slice(native.view(out),y,b);
+    let hit = a>0 && b>0 && x<y+b && y<x+a;
+    if native.overlaps(first,second) != hit || native.overlaps(second,first) != hit ||
+        native.overlaps(first,data) || native.overlaps(first,native.view(work)) ||
+        native.overlaps(native.slice(first,0,0),first) { return violation(report,b"overlap"); }
+
+    let sample = hex"89504e470d0a1a0a0000000d49484452000000010000000110060000004f8518ca0000000249444154789c62a4912b000000004944415435af061e0000000f494441546360f82fc4f08fc1e13f000ce5034fbddebada0000000049454e44ae426082";
+    let width = 1+n%8;
+    let bytes = width*4;
+    let src = native.slice(native.view(work),32,bytes);
+    let pixels = native.region(work,32,4);
+    let file = native.region(work,0,512);
+    if native.png_space(0,1,4) != none() || native.png_space(1,~0,4) != none() ||
+        native.png_space(67108865,1,4) != none() || native.png_space(16384,4097,4) != none() ||
+        native.png_space(65537,1,4) == none() || native.png_space(1,65537,4) == none() ||
+        native.png_space(16384,4096,4) == none() ||
+        native.png_encode(src,width,1,4,file,out) != none() ||
+        native.png_encode(src,width,1,4,out,work) != none() ||
+        native.png_encode(src,width,1,4,out,out) != none() ||
+        native.png_decode(sample,true,native.region(out,0,4),out) ||
+        !guard(out,0) || !guard(work,0) { return violation(report,b"disjoint output"); }
+    native.copy(file,0,sample,0,native.length(sample));
+    let input = native.slice(native.view(file),0,native.length(sample));
+    if native.png_decode(input,false,pixels,out) || !native.equal(input,sample) ||
+        !guard(out,0) { return violation(report,b"source overlaps pixels"); }
+    native.copy(out,0,sample,0,native.length(sample));
+    let packed = native.slice(native.view(out),0,native.length(sample));
+    if native.png_decode(packed,false,pixels,out) || !native.equal(packed,sample) ||
+        !native.equal(input,sample) || !guard(out,native.length(sample)) {
+        return violation(report,b"source overlaps workspace");
+    }
+    0
+}
+
+// Authoring paths retain the original 8-bit sample count. Verify the
+// header and independently expand each pixel to the reader's RGBA form.
+export fn test_kernel_png_channels(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let channels = 1+n%4;
+    let w = 1+_draw(n,0)%15;
+    let h = 1+_draw(n,1)%7;
+    let count = w*h;
+    let raw = native.region(work,0,count*channels);
+    let src = native.view(raw);
+    for i in 0..count*channels {
+        native.put_u8(raw,i,_draw(n,i+2)&255);
+    }
+    if native.png_space(w,h,0) != none() || native.png_space(w,h,5) != none() ||
+        native.png_space(w,h,~0) != none() { return violation(report,b"channel range"); }
+    let some(space) = native.png_space(w,h,channels) else { return violation(report,b"size"); };
+    let file = native.region(work,512,space.output);
+    let some(size) = native.png_encode(src,w,h,channels,file,native.region(out,0,space.scratch))
+        else { return violation(report,b"pack channels"); };
+    let input = native.slice(native.view(file),0,size);
+    let some(header) = native.png_layout(input) else { return violation(report,b"metadata"); };
+    let types = array[0,4,2,6];
+    let dst = native.region(work,1024,count*4);
+    if header.color != types[channels-1] || header.transparency != (channels%2 == 0) ||
+        !native.png_decode(input,false,dst,out) || !guard(work,1024+4*count) ||
+        !guard(out,header.scratch) { return violation(report,b"header and decode"); }
+    let rgba = native.view(dst);
+    for i in 0..count {
+        for c in 0..4 {
+            let expected = if c == 3 {
+                if channels%2 == 0 { native.u8(src,(i+1)*channels-1) } else { 255 }
+            } else {
+                native.u8(src,i*channels+(if channels<3 { 0 } else { c }))
+            };
+            if native.u8(rgba,4*i+c) != expected {
+                return violation(report,b"sample or opacity mismatch");
+            }
+        }
+    }
+    0
+}

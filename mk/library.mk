@@ -245,7 +245,7 @@ build/csv.rs: $(CSV_SOURCES) build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync --inline $(CSV_SOURCES))
 
 RASTER_SOURCES := core/raster/raster.rv core/raster/raster_resize.rv core/raster/raster_format.rv core/raster/raster_qoi.rv \
-    core/raster/raster_png.rv core/raster/raster_png_write.rv core/raster/raster_farbfeld.rv \
+    core/raster/raster_png_blocks.rv core/raster/raster_png.rv core/raster/raster_png_write.rv core/raster/raster_farbfeld.rv \
     core/raster/raster_tga.rv core/raster/raster_pnm.rv core/raster/raster_dds.rv core/raster/raster_hdr.rv \
     core/raster/raster_ico.rv core/raster/raster_gif.rv core/raster/raster_palette.rv \
     core/raster/raster_gif_write.rv core/raster/jpeg/raster_jpeg.rv core/raster/jpeg/raster_jpeg_layout.rv \

@@ -2155,6 +2155,8 @@ and the exact inflated byte count. A transparent color has to match
 before a 16-bit sample is reduced to eight bits. Invalid cases include
 corrupt checksums and malformed chunks with valid checksums.
 
+The [kernel PNG checks](../tests/contracts/kernel/png.rv) use the same row code with caller-owned memory. They compare round trips, test independently compressed 16-bit samples and distinguish an invalid filter from a bad checksum. They also check short buffers, overlapping windows and untouched guard bytes. Run `python3 tools/contracts.py kernel.png --stage 2 --cases 900`.
+
 The [QOI trials](../tests/contracts/stdlib/raster_qoi.rv) predict
 individual samples from the opcodes, including color differences
 that wrap, indexed pixels and repeated runs. Only the payload goes

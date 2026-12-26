@@ -1,106 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use native;
 
-// Try the five PNG predictors on a bounded sample. Only materialize
-// the winning row in the DEFLATE input.
-fn _score(int value, int prediction) -> int {
-    let delta = _distance(value, prediction);
-    _min(delta, 256 - delta)
-}
-
-// Estimate row filter cost on sampled pixels and choose a filter.
-fn _choose_filter(native.View data, int start, int stride) -> int {
-    let step = 4 * _max(1, stride / 256);
-    let mut scores = array[0; 5];
-    let mut x = 0;
-    while x < stride {
-        for c in 0..4 {
-            let at = start + x + c;
-            let value = native.u8(data, at);
-            let left = if x == 0 { 0 } else { native.u8(data, at - 4) };
-            let up = if start == 0 { 0 } else { native.u8(data, at - stride) };
-            let diag = if start == 0 || x == 0 { 0 } else { native.u8(data, at - stride - 4) };
-            for f in 0..5 {
-                scores[f] = scores[f] + _score(value, _predict(f, left, up, diag));
-            }
-        }
-        x = x + step;
-    }
-    let mut best = 0;
-    for f in 1..5 {
-        if scores[f] < scores[best] { best = f; }
-    }
-    best
-}
-
-// Prefix rows with their selected filter and write residual bytes.
-fn _filter_rows(native.View data, native.Buffer raw, int width, int height) {
-    let stride = width * 4;
-    for y in 0..height {
-        let start = y * stride;
-        let row = start + y;
-        let filter = _choose_filter(data, start, stride);
-        native.put_u8(raw, row, filter);
-        if filter == 0 {
-            native.copy(raw, row + 1, data, start, stride);
-            continue;
-        }
-        for x in 0..stride {
-            let i = start + x;
-            let left = if x < 4 { 0 } else { native.u8(data, i - 4) };
-            let up = if y == 0 { 0 } else { native.u8(data, i - stride) };
-            let diag = if x < 4 || y == 0 { 0 } else { native.u8(data, i - stride - 4) };
-            let prediction = _predict(filter, left, up, diag);
-            native.put_u8(raw, row + 1 + x, (256 + native.u8(data, i) - prediction) & 255);
-        }
-    }
-}
-
-// Write a big-endian 32-bit word at an output offset.
-fn _put32(native.Buffer out, int pos, int word) {
-    native.put_u32(out, pos, _word(word));
-}
-
-// Complete a PNG chunk with its length and checksum.
-fn _chunk_end(native.Buffer out, int start, int length) -> int {
-    _put32(out, start, length);
-    let check = native.crc32(native.slice(native.view(out), start + 4, 4 + length));
-    _put32(out, start + 8 + length, check);
-    start + 12 + length
-}
-
 // Encode filtered RGBA scanlines and assemble the PNG chunks.
 fn _write_png(image source, bool icon) -> result<bytes> {
     let (width, height) = shape(source)?;
     if icon && (width > 256 || height > 256) { return err("icon exceeds 256 pixels per side"); }
     let prefix = if icon { 22 } else { 0 };
-    let length = (width * 4 + 1) * height;
-    let level = 3;
-    let bound = deflate_bound(length);
-    let workspace = deflate_workspace(length, level);
-    // Signature, header, a single zlib stream inside IDAT and IEND.
-    encode_pixels(source, prefix + bound + 63, |data, file| {
-        let out = native.region(file, prefix, bound + 63);
-        native.copy(out, 0, hex"89504e470d0a1a0a", 0, 8);
-        native.copy(out, 12, b"IHDR", 0, 4);
-        _put32(out, 16, width);
-        _put32(out, 20, height);
-        native.copy(out, 24, hex"0806000000", 0, 5);
-        let idat = _chunk_end(out, 8, 13);
-        native.copy(out, idat + 4, hex"49444154785e", 0, 6);
-        let compressed = storage(length + workspace, |work| {
-            let raw = native.region(work, 0, length);
-            _filter_rows(data, raw, width, height);
-            let table = native.region(work, length, workspace);
-            let block = native.region(out, idat + 10, bound);
-            let n = deflate(native.view(raw), level, block, table);
-            if n == 0 { return err("PNG compression failed"); }
-            _put32(out, idat + 10 + n, native.adler32(native.view(raw)));
-            ok(n)
+    let bound = _png_bound(width, height, 4);
+    encode_pixels(source, prefix + bound, |data, file| {
+        let out = native.region(file, prefix, bound);
+        let size = storage(_png_pack_scratch(width, height, 4), |work| {
+            let used = _png_pack(data, width, height, 4, out, work);
+            if used == 0 { return err("PNG compression failed"); }
+            ok(used)
         })?;
-        let end = _chunk_end(out, idat, compressed + 6);
-        native.copy(out, end + 4, b"IEND", 0, 4);
-        let size = _chunk_end(out, end, 0);
         if icon { _icon_header(file, width, height, size); }
         ok(prefix + size)
     })

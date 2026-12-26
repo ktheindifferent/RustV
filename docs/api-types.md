@@ -3236,6 +3236,16 @@ The physical PML4 address, width and allocation counts from `native.x64_stats`. 
 
 `int root` · `int physical_bits` · `int capacity` · `int tables` · `int small` · `int large` · `int huge`
 
+### `native.Png`
+
+The [PNG layout](api/native.md#load-and-save-png-images-without-a-heap) reports the original bit depth per sample and the color type number. Grayscale uses 0, RGB uses 2, indexed color uses 3, grayscale with alpha uses 4 and RGBA uses 6. `transparency` indicates an alpha channel or transparency chunk even if every pixel happens to be opaque. `pixels` counts RGBA8 **bytes** and `scratch` counts temporary bytes.
+
+`int width` · `int height` · `int depth` · `int color` · `bool interlaced` · `bool transparency` · `int pixels` · `int scratch`
+
+### `native.PngSpace`
+
+The [encoder](api/native.md#load-and-save-png-images-without-a-heap) needs a destination of at least `int output` bytes and a separate workspace of at least `int scratch` bytes. Save only the number of bytes reported by `native.png_encode`.
+
 ### `native.Atlas`
 
 The [atlas descriptor](api/native.md#draw-sprites-from-an-atlas) gives `int width` and `int height` in pixels and `int count` in frames. Keep the matching archive and index alive and unchanged.

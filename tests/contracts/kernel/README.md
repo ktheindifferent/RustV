@@ -3,7 +3,7 @@
 The [kernel runner](../../../tools/contract_kernels.py) pairs these
 suites with [native routines](../../../core/native/README.md), portable
 SDL functions and selected media kernels. [ATA](ata.rv), [bitmaps](bmp.rv)
-and [blit bounds](blit_bounds.rv) show how buffer tests are organized.
+[PNG](png.rv) and [blit bounds](blit_bounds.rv) show how buffer tests are organized.
 Use `python3 tools/contracts.py kernel --stage 2` for this group.
 Emulator coverage is listed separately in the
 [verification guide](../../../PROJECT-CONTEXT/verification.md).

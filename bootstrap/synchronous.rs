@@ -142,14 +142,14 @@ pub(super) fn translate_math(with_text: bool) -> Result<String> {
 }
 
 // Register the same allocation-free RustV helpers for both native ABIs.
-pub(super) fn native_algorithms(slices: bool) -> Result<String> {
+pub(super) fn native_algorithms(slices: bool, program: &str) -> Result<String> {
     let mut libraries = Libraries {
         synchronous: true,
         host_declarations: true,
         abi: Some(super::abi::Interface::new(slices)),
         ..Default::default()
     };
-    let sources = [
+    let mut sources = vec![
         (Path::new("core/native/native_fields.rv"), include_str!("../core/native/native_fields.rv")),
         (Path::new("core/native/native_checksum.rv"), include_str!("../core/native/native_checksum.rv")),
         (Path::new("core/native/native_boot.rv"), include_str!("../core/native/native_boot.rv")),
@@ -183,9 +183,24 @@ pub(super) fn native_algorithms(slices: bool) -> Result<String> {
         (Path::new("core/native/native_fat.rv"), include_str!("../core/native/native_fat.rv")),
         (Path::new("core/native/native_fat_stream.rv"), include_str!("../core/native/native_fat_stream.rv")),
     ];
+    // Keep compression and image code out of unrelated kernels. Native
+    // calls and explicit type annotations have canonical paths here.
+    // Even a focused contract run instruments the entire native inventory.
+    // Include optional bodies so an uncalled entry appears with zero hits.
+    let contract = slices && std::env::var_os("RUSTV_CONTRACT_KERNEL").is_some();
+    let png = contract || program.contains("native::rv_png_") || program.contains("native::Png");
+    let png_types = if png {
+        sources.extend([
+            (Path::new("core/compression/deflate.rv"), include_str!("../core/compression/deflate.rv")),
+            (Path::new("core/compression/inflate.rv"), include_str!("../core/compression/inflate.rv")),
+            (Path::new("core/raster/raster_png_blocks.rv"), include_str!("../core/raster/raster_png_blocks.rv")),
+            (Path::new("core/native/native_png.rv"), include_str!("../core/native/native_png.rv")),
+        ]);
+        "pub type Png = rv_Png; pub type PngSpace = rv_PngSpace;"
+    } else { "" };
     // The slice contract harness compiles from a frozen tree. Do not
     // attribute code embedded by an older compiler to an edited file.
-    let verified = if slices && std::env::var_os("RUSTV_CONTRACT_KERNEL").is_some() {
+    let verified = if contract {
         for (path, source) in &sources {
             if fs::read(path).ok().as_deref() != Some(source.as_bytes()) {
                 return Err(format!(
@@ -230,6 +245,7 @@ pub(super) fn native_algorithms(slices: bool) -> Result<String> {
         pub type PciLocation = rv_PciLocation;
         pub type Console = rv_Console;
         pub type Canvas = rv_Canvas;
+        {png_types}
         pub type Atlas = rv_Atlas;
         pub type Sprite = rv_Sprite;
         pub type Point = rv_Point;
@@ -658,7 +674,7 @@ pub(super) fn module(items: &str, libraries: &Libraries, executable: bool) -> Re
         code.push_str(include_str!("abi_slices.rs"));
         code.push_str(include_str!("abi_bytes.rs"));
         code.push_str(include_str!("abi_arrays.rs"));
-        code.push_str(&native_algorithms(true)?);
+        code.push_str(&native_algorithms(true, items)?);
         code.push_str("\n}\n");
     }
     let mut imports = libraries.standard.clone();

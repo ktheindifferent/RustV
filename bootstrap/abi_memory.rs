@@ -64,6 +64,11 @@ pub mod memory {
         }
     }
 
+    // Compare positions only. No numerical address escapes into a program.
+    pub(super) fn byte_start(view: View) -> u64 {
+        view.data.addr() as u64
+    }
+
     pub fn rv_capacity(output: Buffer) -> u64 {
         rv_length(rv_view(output))
     }
